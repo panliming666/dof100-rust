@@ -85,6 +85,7 @@ pub trait CharacterRepository: Send + Sync {
 #[derive(Default)]
 pub struct MemoryCharacterRepository {
     rows: RwLock<BTreeMap<CharacterId, VersionedCharacter>>,
+    account_cargo: RwLock<BTreeMap<AccountId, VersionedAccountCargo>>,
 }
 
 impl CharacterRepository for MemoryCharacterRepository {
@@ -157,4 +158,10 @@ pub use native_bag::{CharacterNativeBagRepository, NativeBagTransactionError, Na
 mod native_wear;
 pub use native_wear::{
     CharacterNativeWearRepository, NativeWearTransactionError, TitleExchangeReceipt,
+};
+
+mod account_cargo;
+pub use account_cargo::{
+    AccountCargoOpenRequest, AccountCargoReceipt, AccountCargoRepository,
+    AccountCargoTransactionError, AccountCargoVersion, VersionedAccountCargo,
 };
