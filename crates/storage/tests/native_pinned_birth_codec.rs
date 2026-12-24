@@ -229,3 +229,66 @@ fn ascii_nrb1_and_pinned_npb1_are_separate_formats_with_same_exact_birth_body() 
     assert_eq!(pinned_codec.decode(&nrb, pinned.role().identity(), 0), Err(E::Codec(B::InvalidMagic)));
     assert_eq!(old_codec.encode(old.role()).unwrap(), nrb);
 }
+
+#[test]
+fn actual_pinned_live_tutorial_completion_cannot_encode_birth_payload() {
+    use dof100_domain::native_tutorial::ordinary_tutorial;
+    use dof100_storage::memory_native_birth::MemoryPinnedTutorialStart;
+
+    let store = MemoryNativeBirthRepository::new_pinned_synthetic(genesis(10), PROFILE).unwrap();
+    let req = request(&store, NON_BMP, 0, 0);
+    let observed = store
+        .observe_pinned_account(realm(1), PROFILE, owner(1))
+        .unwrap();
+    let candidate = store.plan_pinned_birth(owner(1), &req, NOW).unwrap();
+    let receipt = store
+        .commit_pinned_birth(owner(1), &candidate, observed.wallet())
+        .unwrap();
+    let codec = codec();
+    let before = receipt.role();
+    let initial = codec.encode(before).unwrap();
+    let id = before.identity().id;
+    let mut session = store
+        .start_pinned_tutorial(
+            owner(1),
+            MemoryPinnedTutorialStart {
+                realm: realm(1),
+                profile_id: PROFILE.to_owned(),
+                character: id,
+                expected_role_revision: 0,
+                run: nz(1),
+                dungeon: ordinary_tutorial(0).unwrap().dungeon,
+            },
+        )
+        .unwrap();
+    let first = session.route().rooms[0];
+    session
+        .observe_loaded(session.scope(), first.map, first.x, first.y)
+        .unwrap();
+    let boss = session
+        .route()
+        .rooms
+        .iter()
+        .find(|row| row.map == session.route().boss_map)
+        .unwrap();
+    session
+        .observe_loaded(session.scope(), boss.map, boss.x, boss.y)
+        .unwrap();
+    session
+        .observe_settlement(session.scope(), boss.map, boss.enemies)
+        .unwrap();
+    store
+        .commit_pinned_tutorial(realm(1), PROFILE, owner(1), &session)
+        .unwrap();
+    let changed = store
+        .load_pinned_role(realm(1), PROFILE, owner(1), id)
+        .unwrap();
+    assert!(changed.tutorial_finished());
+    assert_eq!(changed.revision(), 1);
+    assert_eq!(changed.birth_profile(), before.birth_profile());
+    assert_eq!(codec.encode(&changed), Err(E::Codec(B::NotFreshBirth)));
+    assert_eq!(
+        codec.decode(&initial, changed.identity(), changed.revision()),
+        Err(E::Codec(B::NotFreshBirth))
+    );
+}
