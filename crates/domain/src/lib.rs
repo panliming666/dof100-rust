@@ -248,3 +248,6 @@ pub use native_wear::{
     TitleRecordEvidence, TrustedTitleRecordProjection, VerifiedTitleEligibility,
     original_title_metadata,
 };
+
+mod battle_pass_catalog;
+pub mod battle_pass;
