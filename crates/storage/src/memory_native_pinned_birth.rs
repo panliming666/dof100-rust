@@ -19,6 +19,10 @@ use dof100_domain::{
 };
 use std::sync::RwLock;
 
+#[path = "memory_native_pinned_fresh_deletion.rs"]
+mod fresh_deletion;
+pub use fresh_deletion::{MemoryPinnedFreshDeletionReceipt, NativePinnedFreshDeletionSelection, PinnedFreshRoleDeletionRequest};
+
 #[path = "memory_native_pinned_starter_move.rs"]
 mod starter_move;
 pub use starter_move::{MemoryPinnedStarterMoveReceipt, NativePinnedMemoryStarterSelection};

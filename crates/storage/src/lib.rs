@@ -200,3 +200,5 @@ pub mod memory_native_birth;
 pub mod native_birth_codec;
 
 pub mod native_pinned_birth_codec;
+
+pub mod native_pinned_live_codec;
