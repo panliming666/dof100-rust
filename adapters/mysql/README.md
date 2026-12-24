@@ -72,3 +72,31 @@ cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline 
   观察 `MYSQL84_DOUBLE_TRANSFER_RESTART_PASS` 后才可称双角色实际重启持久化通过。未知提交额外是纯合成回执测试，尚非真实网络断开。禁止自动重放。
 
 本次双角色独立切片在真实 Rust 1.100.1、原锁文件、离线环境下核心 214/214、适配器 6/6 普通测试通过；4 项真实 MySQL 单/双角色实际事务与停启测试明确 ignored，等待同一隔离 CI 实际执行。两 workspace fmt、clippy -D warnings 均通过；两个 Cargo.lock 与 ab1eff8 字节一致。
+
+## 独立 schema v2：C305 账号金库开通（待真实 MySQL 独立验收）
+
+原 `SyntheticMysqlConfig::new` 仍只允许 schema v1。隔离 v2 需显式选择 `new_with_account_cargo`，固定库/用户名、独立授权 Unix socket、规则代数及每次 fixture 的随机 marker，专门验证版本2及三张 InnoDB 表；v1/v2互拒，v1账号金库接口直接Unavailable。没有运行时 DDL、自动初始化、自动探测/迁移、真实账号注册或导入。**不得对已有 v1 或 C# 库运行 v2 fixture**。
+
+新表 `dof100_rust_account_cargo` 以非零 account_id 主键、独立 revision、capacity 0/1 保存共享账号头，缺失为NotFound；运行账号仅SELECT/UPDATE该表，已知合成账号由隔离fixture root初始化。角色 V4 编解码、原单/双角色接口及 v1 fixture 不变。共享 `prepare_locked` 以实际两实体 owner、版本、容量及原版角色条件（60级、100000金币、signed Int32金币域）计算候选；SQL 先账号主键 FOR UPDATE、再角色主键 FOR UPDATE。完整两份候选及角色快照验证后，依次账号 CAS UPDATE、角色 CAS UPDATE，各恰一行受影响。单一实际 COMMIT 成功才返回完整回执。非提交错误 rollback，提交结果不明丢弃短连接、不自动重试。现有角色事务不请求账号锁；后续账号事务不得逆序。
+
+### 显式测试，两套不同的全新隔离服务器
+
+1. 原 v1 fixture `tests/fixture.sql`、原单角色/双角色事务与实际停启测试按上文。另运行（独立 ID3999，不覆盖其他测试）：
+   ```sh
+   cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_v1_rejects_cargo_v2_without_migration -- --ignored --nocapture --test-threads=1
+   ```
+   预期 `MYSQL84_V1_CARGO_VERSION_GUARD_PASS`。v1保留且仓库接口拒绝，不创建v2表。
+2. **另一个全新独立、可丢弃的 MySQL 8.4 process/datadir/socket**，使用 `tests/fixture_v2.sql`（只替换经检查的随机十六进制marker/password），同前述安全环境变量和服务器选项。不能把它用于旧 v1 datadir，也不能复用原服务连接。该fixture预置合成账号100–109；ID2900触发器拒绝角色UPDATE，用于证明第二条SQL失败时账号UPDATE一同回滚。
+   ```sh
+   cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_v2_account_cargo_atomic_contract -- --ignored --nocapture --test-threads=1
+   ```
+   预期 `MYSQL84_V2_ACCOUNT_CARGO_CONTRACT_PASS`：验证v1/v2互拒、错误marker/generation、无INSERT权限、未知/错账号、等级/金币阈值、双CAS及revisionMAX、同账号双连接竞争、普通角色save竞争、原生状态、v2仍能使用单/双角色事务、第二SQL拒写后重开读取原两状态。
+3. 正常停止并重启**同一隔离 v2 datadir/socket**，另按名运行：
+   ```sh
+   cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_v2_account_cargo_restart_persistence -- --ignored --nocapture --test-threads=1
+   ```
+   必须实际重启并观察 `MYSQL84_V2_ACCOUNT_CARGO_RESTART_PASS` 才能认为本切片完成真实停启验收。不能执行全部ignored冒充真实重启。普通测试只验证严格版本与解码、未知提交一次性类型映射，不连接任何数据库，不构成真实 COMMIT 故障测试。
+
+已获证的原 v1 单/双角色事务及实际重启来自 6fd33c2 前一批隔离 MySQL 8.4.13 真实验证；当前 v2 新实现仍需明确独立真实验收。未实现 C305 wire、原版完整金库、账号点券、迁移或真实玩家资料。
+
+本次 v2 源码经真实 Rust 1.100.1、原锁文件、官方 crates.io fetch 后离线测试：核心241/241、adapter8/8，无失败，7项实际MySQL测试明确 ignored，双workspace fmt/Clippy -D warnings通过。云端未有Docker/mysqld，未连接真实数据库；现有 v1 真库历史证据不能替代新v2验收。

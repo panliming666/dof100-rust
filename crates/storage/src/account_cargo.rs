@@ -1,5 +1,5 @@
-//! 已知账号金库头与角色状态的内存双实体事务。
-//! 本切片不建立账号注册、仓库物品、文件或数据库持久化。
+//! 已知账号金库头与角色状态的双实体事务合同及内存参考实现。
+//! 不建立账号注册、仓库物品或文件持久化。
 use crate::{
     CharacterRepository, CharacterVersion, MemoryCharacterRepository, StoreError,
     VersionedCharacter,
@@ -56,6 +56,55 @@ impl From<AccountCargoError> for AccountCargoTransactionError {
     }
 }
 
+impl AccountCargoOpenRequest {
+    /// 先于 I/O 拒绝跨账号请求，不授权调用者。
+    pub fn validate_scope(self) -> Result<(), AccountCargoTransactionError> {
+        if self.character.owner != self.cargo.owner {
+            return Err(StoreError::NotFound.into());
+        }
+        Ok(())
+    }
+
+    /// 对已被仓储正确保护的两份记录计算候选，不执行 I/O。
+    /// 逻辑错误仍按角色、账号、版本、领域规则、版本加一顺序。
+    /// 调用方须持有两实体保护，直到同一次原子提交。
+    pub fn prepare_locked(
+        self,
+        character: Option<&VersionedCharacter>,
+        cargo: Option<&VersionedAccountCargo>,
+    ) -> Result<AccountCargoReceipt, AccountCargoTransactionError> {
+        self.validate_scope()?;
+        let current_character = character
+            .filter(|row| {
+                row.state.id() == self.character.id && row.state.owner() == self.character.owner
+            })
+            .ok_or(StoreError::NotFound)?;
+        let current_cargo = cargo
+            .filter(|row| row.state.owner() == self.cargo.owner)
+            .ok_or(StoreError::NotFound)?;
+        if current_character.revision != self.character.revision
+            || current_cargo.revision != self.cargo.revision
+        {
+            return Err(StoreError::RevisionConflict.into());
+        }
+        let plan = plan_account_cargo_open(&current_character.state, current_cargo.state)?;
+        let next_character =
+            current_character.checked_replacement(self.character.revision, plan.character)?;
+        let revision = current_cargo
+            .revision
+            .checked_add(1)
+            .ok_or(StoreError::RevisionOverflow)?;
+        let next_cargo = VersionedAccountCargo {
+            state: plan.cargo,
+            revision,
+        };
+        Ok(AccountCargoReceipt {
+            character: next_character,
+            cargo: next_cargo,
+        })
+    }
+}
+
 /// 调用层须先验证当前真实角色和账号权限。此 trait 不注册账号或隐式
 /// 建立金库记录。成功同时提交角色与账号的版本，失败不产生部分入账；
 /// 持久化实现未来须原样传播 CommitOutcomeUnknown，调用层不得自动重放。
@@ -108,9 +157,7 @@ impl AccountCargoRepository for MemoryCharacterRepository {
         &self,
         request: AccountCargoOpenRequest,
     ) -> Result<AccountCargoReceipt, AccountCargoTransactionError> {
-        if request.character.owner != request.cargo.owner {
-            return Err(StoreError::NotFound.into());
-        }
+        request.validate_scope()?;
 
         // 唯一的双锁顺序：角色表 -> 账号仓库表。普通角色事务只锁角色表，
         // 账号头读取/合成初始化只锁账号表，没有相反顺序的入口。
@@ -120,41 +167,14 @@ impl AccountCargoRepository for MemoryCharacterRepository {
             .account_cargo
             .write()
             .map_err(|_| StoreError::Unavailable)?;
-        let current_character = rows
-            .get(&request.character.id)
-            .filter(|row| {
-                row.state.id() == request.character.id
-                    && row.state.owner() == request.character.owner
-            })
-            .ok_or(StoreError::NotFound)?;
-        let current_cargo = cargo
-            .get(&request.cargo.owner)
-            .filter(|row| row.state.owner() == request.cargo.owner)
-            .ok_or(StoreError::NotFound)?;
-
-        if current_character.revision != request.character.revision
-            || current_cargo.revision != request.cargo.revision
-        {
-            return Err(StoreError::RevisionConflict.into());
-        }
-        let plan = plan_account_cargo_open(&current_character.state, current_cargo.state)?;
-        let next_character =
-            current_character.checked_replacement(request.character.revision, plan.character)?;
-        let revision = current_cargo
-            .revision
-            .checked_add(1)
-            .ok_or(StoreError::RevisionOverflow)?;
-        let next_cargo = VersionedAccountCargo {
-            state: plan.cargo,
-            revision,
-        };
+        let receipt = request.prepare_locked(
+            rows.get(&request.character.id),
+            cargo.get(&request.cargo.owner),
+        )?;
         // 两份候选、角色原生状态、版本和扣费均已验证，持锁一起替换。
-        rows.insert(request.character.id, next_character.clone());
-        cargo.insert(request.cargo.owner, next_cargo);
-        Ok(AccountCargoReceipt {
-            character: next_character,
-            cargo: next_cargo,
-        })
+        rows.insert(request.character.id, receipt.character.clone());
+        cargo.insert(request.cargo.owner, receipt.cargo);
+        Ok(receipt)
     }
 }
 
