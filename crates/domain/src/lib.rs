@@ -245,5 +245,5 @@ mod native_wear;
 pub use native_wear::{
     NativeTitleInstance, NativeWearError, NativeWearState, TITLE_ACTOR_SLOT, TITLE_INTERNAL_SLOT,
     TITLE_ITEM, TitleBagPosition, TitleExchangeOutcome, TitleExchangeRequest,
-    VerifiedTitleEligibility,
+    VerifiedTitleEligibility, OriginalTitleMetadata, original_title_metadata, TitleRecordEvidence, TrustedTitleRecordProjection,
 };

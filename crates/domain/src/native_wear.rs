@@ -10,6 +10,42 @@ pub const TITLE_ITEM: u32 = 400330062;
 pub const TITLE_INTERNAL_SLOT: u16 = 17;
 pub const TITLE_ACTOR_SLOT: u16 = 13;
 
+/// 固定 C# e8012992 / PVF 提取元数据已核验的唯一模板。
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub struct OriginalTitleMetadata {
+    pub minimum_level:u8,
+    pub rarity:u8,
+    pub internal_slot:u16,
+    pub maximum_durability:u16,
+}
+pub fn original_title_metadata(item:ItemId)->Option<OriginalTitleMetadata>{
+    (item.get()==u64::from(TITLE_ITEM)).then_some(OriginalTitleMetadata{
+        minimum_level:1, rarity:2, internal_slot:TITLE_INTERNAL_SLOT, maximum_durability:0,
+    })
+}
+/// 缺少记录不等于已证没有记录；真实属性/换装引用目前未建模。
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub enum TitleRecordEvidence {
+    Unknown,
+    PresentUnsupported,
+    ConfirmedAbsent,
+}
+/// 只能由可信完整来源核实；不从客户端或未迁移的 V4 缺字段产生。
+/// 两侧的装备记录和换装引用皆明确不存在，且绑定到同次角色版本及完整位置。
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub struct TrustedTitleRecordProjection{
+    pub owner:AccountId,
+    pub character:CharacterId,
+    pub revision:u64,
+    pub bag:ExpectedNativeSlot,
+    pub worn:Option<NativeTitleInstance>,
+    pub equipment_records:TitleRecordEvidence,
+    pub skill_switch_records:TitleRecordEvidence,
+}
+fn first_free_title_bag_slot(bag:&NativeBagState)->Option<u16>{
+    (9..=40 + bag.extra_slots()).find(|slot| bag.slot_identity(*slot).is_none() && !bag.locked_slots().any(|s| s==*slot))
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NativeTitleInstance {
     pub item: ItemId,
@@ -34,6 +70,8 @@ pub enum NativeWearError {
     LockedSlot,
     NoFreeEquipmentSlot,
     EligibilityRequired,
+    RecordScopeRequired,
+    RecordScopeMismatch,
     QuantityMismatch,
     Inventory(InventoryError),
     Bag(NativeBagError),
@@ -144,6 +182,50 @@ impl Character {
         wear.locked = locked;
         Ok(changed)
     }
+    /// 原版资格的限定实现。实际存档等级、模板与完整预计位置决定资格；
+    /// 无任何外部自定义资格批准输入。属性/换装引用未明则拒绝，不将V4缺失视为无记录。
+    pub fn exchange_original_title(
+        &mut self,revision:u64,rules:&InventoryRules,request:TitleExchangeRequest,
+        projection:Option<TrustedTitleRecordProjection>,
+    )->Result<TitleExchangeOutcome,NativeWearError>{
+        let p=projection.ok_or(NativeWearError::RecordScopeRequired)?;
+        if p.equipment_records!=TitleRecordEvidence::ConfirmedAbsent
+            || p.skill_switch_records!=TitleRecordEvidence::ConfirmedAbsent {
+            return Err(NativeWearError::RecordScopeRequired);
+        }
+        if p.owner!=self.owner() || p.character!=self.id() || p.revision!=revision {
+            return Err(NativeWearError::RecordScopeMismatch);
+        }
+        let bag=self.native_bag().ok_or(NativeWearError::MissingState)?;
+        let wear=self.native_wear().ok_or(NativeWearError::MissingState)?;
+        bag.verify_inventory(self.inventory())?;
+        wear.verify_bag(bag)?;
+        if request.actor_slot!=TITLE_ACTOR_SLOT{return Err(NativeWearError::InvalidSlot)}
+        if request.count>1{return Err(NativeWearError::InvalidQuantity)}
+        let slot=match request.bag{
+            TitleBagPosition::Explicit(b)=>b.slot,
+            TitleBagPosition::AutoUnequip=>first_free_title_bag_slot(bag).ok_or(NativeWearError::NoFreeEquipmentSlot)?,
+        };
+        let actual=ExpectedNativeSlot{slot,identity:bag.slot_identity(slot)};
+        if p.bag!=actual || p.worn!=wear.title() || p.worn!=request.expected_worn
+            || matches!(request.bag,TitleBagPosition::Explicit(expected) if expected!=actual) {
+            return Err(NativeWearError::RecordScopeMismatch);
+        }
+        // 实际入口 WeaponRules.CanWear + CanPutOn 仅称号内部位17/min1：
+        // 非武器、非特殊解锁位；rarity2不触发SecondMyth/rarity5护石或4/6穿戴绑定。
+        // 其他装备不在此目录，不能用默认参数通过。
+        let approval=if let Some(incoming)=actual.identity{
+            let meta=original_title_metadata(incoming.item).ok_or(NativeWearError::UnsupportedItem)?;
+            if meta.internal_slot!=TITLE_INTERNAL_SLOT || self.level()<meta.minimum_level {
+                return Err(NativeWearError::EligibilityRequired)
+            }
+            if incoming.quantity!=1{return Err(NativeWearError::InvalidQuantity)}
+            Some(VerifiedTitleEligibility{owner:self.owner(),character:self.id(),revision,item:incoming.item,
+                instance:incoming.instance.ok_or(NativeWearError::InvalidInstance)?})
+        }else{None};
+        self.exchange_native_title(revision,rules,request,approval)
+    }
+
     /// 仅特定称号的位置交换与守恒，不生成原版穿戴网络包。
     /// 资格由独立可信层送入，并绑定当前角色revision及具体实例。
     pub fn exchange_native_title(
@@ -183,11 +265,7 @@ impl Character {
                 if wear.title.is_none() {
                     return Err(NativeWearError::BothEmpty);
                 }
-                (9..=40 + bag.extra_slots())
-                    .find(|slot| {
-                        bag.slot_identity(*slot).is_none()
-                            && !bag.locked_slots().any(|s| s == *slot)
-                    })
+                first_free_title_bag_slot(bag)
                     .ok_or(NativeWearError::NoFreeEquipmentSlot)?
             }
         };
