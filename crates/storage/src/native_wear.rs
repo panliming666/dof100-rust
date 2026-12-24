@@ -5,7 +5,7 @@ use crate::{
 };
 use dof100_domain::{
     InventoryRules, NativeWearError, NativeWearState, TitleExchangeOutcome, TitleExchangeRequest,
-    VerifiedTitleEligibility, TrustedTitleRecordProjection,
+    TrustedTitleRecordProjection, VerifiedTitleEligibility,
 };
 use std::{error::Error, fmt};
 
@@ -67,14 +67,21 @@ pub trait CharacterNativeWearRepository: CharacterRepository {
     }
     /// 独立服务端原版资格检查，使用同次角色读取与 CAS；不接收外部资格批准。
     fn exchange_original_title(
-        &self, expected:CharacterVersion, rules:&InventoryRules, request:TitleExchangeRequest,
-        projection:Option<TrustedTitleRecordProjection>,
-    )->Result<TitleExchangeReceipt,NativeWearTransactionError>{
-        let mut row=self.load(expected.owner,expected.id)?;
-        if row.revision!=expected.revision{return Err(StoreError::RevisionConflict.into())}
-        let outcome=row.state.exchange_original_title(expected.revision,rules,request,projection)?;
-        let character=self.save(expected.revision,row.state)?;
-        Ok(TitleExchangeReceipt{character,outcome})
+        &self,
+        expected: CharacterVersion,
+        rules: &InventoryRules,
+        request: TitleExchangeRequest,
+        projection: Option<TrustedTitleRecordProjection>,
+    ) -> Result<TitleExchangeReceipt, NativeWearTransactionError> {
+        let mut row = self.load(expected.owner, expected.id)?;
+        if row.revision != expected.revision {
+            return Err(StoreError::RevisionConflict.into());
+        }
+        let outcome =
+            row.state
+                .exchange_original_title(expected.revision, rules, request, projection)?;
+        let character = self.save(expected.revision, row.state)?;
+        Ok(TitleExchangeReceipt { character, outcome })
     }
     fn exchange_native_title(
         &self,

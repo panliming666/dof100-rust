@@ -243,7 +243,8 @@ pub use native_bag::{
 
 mod native_wear;
 pub use native_wear::{
-    NativeTitleInstance, NativeWearError, NativeWearState, TITLE_ACTOR_SLOT, TITLE_INTERNAL_SLOT,
-    TITLE_ITEM, TitleBagPosition, TitleExchangeOutcome, TitleExchangeRequest,
-    VerifiedTitleEligibility, OriginalTitleMetadata, original_title_metadata, TitleRecordEvidence, TrustedTitleRecordProjection,
+    NativeTitleInstance, NativeWearError, NativeWearState, OriginalTitleMetadata, TITLE_ACTOR_SLOT,
+    TITLE_INTERNAL_SLOT, TITLE_ITEM, TitleBagPosition, TitleExchangeOutcome, TitleExchangeRequest,
+    TitleRecordEvidence, TrustedTitleRecordProjection, VerifiedTitleEligibility,
+    original_title_metadata,
 };
