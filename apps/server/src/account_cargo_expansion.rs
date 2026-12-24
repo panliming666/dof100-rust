@@ -2,8 +2,9 @@
 use crate::{AccountCargoContext, AccountCargoHeaderProjection, AccountCargoPhase, ErrorCode};
 use dof100_domain::{ACCOUNT_CARGO_FIRST_EXPANSION_SLOTS, AccountCargoExpansionError, AccountId};
 use dof100_storage::{
-    AccountCargoExpansionReceipt, AccountCargoExpansionRequest, AccountCargoExpansionTransactionError,
-    AccountCargoFirstExpansionRepository, AccountCargoVersion, CharacterVersion,
+    AccountCargoExpansionReceipt, AccountCargoExpansionRequest,
+    AccountCargoExpansionTransactionError, AccountCargoFirstExpansionRepository,
+    AccountCargoVersion, CharacterVersion,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

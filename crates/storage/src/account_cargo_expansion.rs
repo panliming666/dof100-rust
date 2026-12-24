@@ -73,7 +73,8 @@ impl AccountCargoExpansionRequest {
         {
             return Err(StoreError::RevisionConflict.into());
         }
-        let plan = plan_account_cargo_first_expansion(&current_character.state, current_cargo.state)?;
+        let plan =
+            plan_account_cargo_first_expansion(&current_character.state, current_cargo.state)?;
         let character =
             current_character.checked_replacement(self.character.revision, plan.character)?;
         let revision = current_cargo

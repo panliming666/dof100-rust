@@ -168,6 +168,6 @@ pub use account_cargo::{
 
 mod account_cargo_expansion;
 pub use account_cargo_expansion::{
-    AccountCargoExpansionReceipt, AccountCargoExpansionRequest, AccountCargoExpansionTransactionError,
-    AccountCargoFirstExpansionRepository,
+    AccountCargoExpansionReceipt, AccountCargoExpansionRequest,
+    AccountCargoExpansionTransactionError, AccountCargoFirstExpansionRepository,
 };
