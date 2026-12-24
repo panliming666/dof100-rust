@@ -117,6 +117,14 @@ impl<'a> SnapshotFileRepository<'a> {
         &self,
         op: impl FnOnce(&MemoryCharacterRepository) -> Result<T, E>,
     ) -> Result<T, E> {
+        self.transaction_with_replay(false, op)
+    }
+
+    fn transaction_with_replay<T, E: From<StoreError>>(
+        &self,
+        skip_equal: bool,
+        op: impl FnOnce(&MemoryCharacterRepository) -> Result<T, E>,
+    ) -> Result<T, E> {
         let mut current = self.rows.lock().map_err(|_| StoreError::Unavailable)?;
         let rows = current.as_ref().ok_or(StoreError::CommitOutcomeUnknown)?;
         let candidate = MemoryCharacterRepository {
@@ -128,6 +136,9 @@ impl<'a> SnapshotFileRepository<'a> {
             .rows
             .into_inner()
             .map_err(|_| StoreError::Unavailable)?;
+        if skip_equal && &next == rows {
+            return Ok(result);
+        }
         match write_rows(&self.guard.directory, &self.codec, &next) {
             Ok(()) => {
                 *current = Some(next);
@@ -169,6 +180,21 @@ impl CharacterRepository for SnapshotFileRepository<'_> {
 impl CharacterInventoryRepository for SnapshotFileRepository<'_> {}
 impl CharacterPurchaseRepository for SnapshotFileRepository<'_> {}
 impl CharacterQuestRepository for SnapshotFileRepository<'_> {}
+
+impl crate::CharacterFactionRepository for SnapshotFileRepository<'_> {
+    fn answer_native_faction(
+        &self,
+        expected: crate::CharacterVersion,
+        location: dof100_domain::native_faction_state::NativeFactionLocation,
+        request: dof100_domain::native_faction_question::QuestionRequest,
+    ) -> Result<crate::NativeFactionWrite, crate::FactionTransactionError> {
+        // Same directory lock and atomic replacement. A genuine same-answer
+        // replay leaves the file inode/content and role revision untouched.
+        self.transaction_with_replay(true, |store| {
+            crate::CharacterFactionRepository::answer_native_faction(store, expected, location, request)
+        })
+    }
+}
 impl CharacterGoldTransferRepository for SnapshotFileRepository<'_> {
     fn transfer_gold(&self, request: GoldTransfer) -> Result<TransferReceipt, TransferError> {
         self.transaction(|store| store.transfer_gold(request))
