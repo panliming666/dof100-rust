@@ -692,3 +692,291 @@ fn v4_file_reopen_wear_lock_qualification_and_write_failure_preserve_other_state
     drop(reopened);
     fs::remove_dir_all(path).unwrap();
 }
+
+fn title_scope(row: &VersionedCharacter, slot: u16) -> dof100_domain::TrustedTitleRecordProjection {
+    use dof100_domain::{TitleRecordEvidence, TrustedTitleRecordProjection};
+    TrustedTitleRecordProjection {
+        owner: row.state.owner(),
+        character: row.state.id(),
+        revision: row.revision,
+        bag: ExpectedNativeSlot {
+            slot,
+            identity: row.state.native_bag().unwrap().slot_identity(slot),
+        },
+        worn: row.state.native_wear().and_then(NativeWearState::title),
+        equipment_records: TitleRecordEvidence::ConfirmedAbsent,
+        skill_switch_records: TitleRecordEvidence::ConfirmedAbsent,
+    }
+}
+fn original<R: CharacterNativeWearRepository>(
+    store: &R,
+    rules: &InventoryRules,
+    row: &VersionedCharacter,
+    request: TitleExchangeRequest,
+    scope: Option<dof100_domain::TrustedTitleRecordProjection>,
+) -> Result<TitleExchangeReceipt, ErrorCode> {
+    NativeWearService::new(store, rules).exchange_original_trusted(
+        owner(1),
+        k(row),
+        ctx(row),
+        request,
+        scope,
+    )
+}
+#[test]
+fn original_title_metadata_exact_known_and_persisted_level_boundaries() {
+    use dof100_domain::{OriginalTitleMetadata, original_title_metadata};
+    assert_eq!(
+        original_title_metadata(item(TITLE_ITEM)),
+        Some(OriginalTitleMetadata {
+            minimum_level: 1,
+            rarity: 2,
+            internal_slot: 17,
+            maximum_durability: 0
+        })
+    );
+    for unknown in [1106, 400330061, 400330063, u32::MAX] {
+        assert_eq!(original_title_metadata(item(unknown)), None);
+    }
+    let rules = rules(128);
+    let store = MemoryCharacterRepository::default();
+    for (n, level) in [(1, 1), (2, 100)] {
+        let mut character = Character::restore_with_inventory(
+            id(n),
+            owner(1),
+            "合成原版资格".into(),
+            level,
+            99,
+            Inventory::from_counts(&rules, [(item(TITLE_ITEM), 1)]).unwrap(),
+        )
+        .unwrap();
+        character
+            .initialize_native_bag(
+                NativeBagState::restore(
+                    0,
+                    vec![stack(9, TITLE_ITEM, 1)],
+                    [],
+                    [instance(9, 1)],
+                    nz(2),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        character
+            .initialize_native_wear(NativeWearState::empty())
+            .unwrap();
+        let a = store.create(character).unwrap();
+        let e = original(&store, &rules, &a, req(&a, 9, 1), Some(title_scope(&a, 9))).unwrap();
+        assert_eq!(e.character.state.level(), level);
+        assert_eq!(worn(&e.character), Some(title(1)));
+        assert_conserved(&a, &e.character);
+    }
+    let invalid = Character::restore(id(3), owner(1), "合成无效等级".into(), 0, 0);
+    assert!(invalid.is_err());
+}
+#[test]
+fn original_title_projection_missing_unknown_or_present_records_rejects_without_commit() {
+    use dof100_domain::{TitleRecordEvidence as S, TrustedTitleRecordProjection as P};
+    let rules = rules(128);
+    let store = MemoryCharacterRepository::default();
+    let a = store
+        .create(state(
+            1,
+            vec![stack(9, TITLE_ITEM, 1)],
+            vec![],
+            vec![instance(9, 1)],
+            (2, 0),
+            Some(NativeWearState::empty()),
+            &rules,
+        ))
+        .unwrap();
+    let p = title_scope(&a, 9);
+    for bad in [
+        None,
+        Some(P {
+            equipment_records: S::Unknown,
+            ..p
+        }),
+        Some(P {
+            equipment_records: S::PresentUnsupported,
+            ..p
+        }),
+        Some(P {
+            skill_switch_records: S::Unknown,
+            ..p
+        }),
+        Some(P {
+            skill_switch_records: S::PresentUnsupported,
+            ..p
+        }),
+    ] {
+        assert_eq!(
+            original(&store, &rules, &a, req(&a, 9, 1), bad),
+            Err(ErrorCode::EligibilityRequired)
+        );
+        assert_eq!(read(&store, &a), a);
+    }
+    // 明确旧V3没有已知穿戴状态，不能只给投影就自动初始化。
+    let old = store
+        .create(state(
+            2,
+            vec![stack(9, TITLE_ITEM, 1)],
+            vec![],
+            vec![instance(9, 1)],
+            (2, 0),
+            None,
+            &rules,
+        ))
+        .unwrap();
+    let fake = title_scope(&old, 9);
+    assert_eq!(
+        original(&store, &rules, &old, req(&old, 9, 1), Some(fake)),
+        Err(ErrorCode::Unavailable)
+    );
+    assert_eq!(read(&store, &old), old);
+}
+#[test]
+fn original_title_projection_bound_to_role_owner_revision_and_exact_both_instances() {
+    use dof100_domain::TrustedTitleRecordProjection as P;
+    let rules = rules(128);
+    let store = MemoryCharacterRepository::default();
+    let a = store
+        .create(state(
+            1,
+            vec![stack(9, TITLE_ITEM, 1), stack(10, TITLE_ITEM, 1)],
+            vec![],
+            vec![instance(9, 1), instance(10, 3)],
+            (4, 0),
+            Some(NativeWearState::restore(Some(title(2)), false).unwrap()),
+            &rules,
+        ))
+        .unwrap();
+    let p = title_scope(&a, 9);
+    for forged in [
+        P {
+            owner: owner(2),
+            ..p
+        },
+        P {
+            character: id(2),
+            ..p
+        },
+        P { revision: 1, ..p },
+        P {
+            bag: title_scope(&a, 10).bag,
+            ..p
+        },
+        P {
+            worn: Some(title(3)),
+            ..p
+        },
+        P {
+            bag: ExpectedNativeSlot {
+                slot: 9,
+                identity: title_scope(&a, 10).bag.identity,
+            },
+            ..p
+        },
+    ] {
+        assert_eq!(
+            original(&store, &rules, &a, req(&a, 9, 1), Some(forged)),
+            Err(ErrorCode::Conflict)
+        );
+        assert_eq!(read(&store, &a), a);
+    }
+    assert_eq!(
+        NativeWearService::new(&store, &rules).exchange_original_trusted(
+            owner(2),
+            k(&a),
+            ctx(&a),
+            req(&a, 9, 1),
+            Some(p)
+        ),
+        Err(ErrorCode::CharacterUnavailable)
+    );
+    let b = original(&store, &rules, &a, req(&a, 9, 1), Some(p))
+        .unwrap()
+        .character;
+    assert_eq!(worn(&b), Some(title(1)));
+    assert_conserved(&a, &b);
+    assert_eq!(
+        original(&store, &rules, &a, req(&a, 9, 1), Some(p)),
+        Err(ErrorCode::Conflict)
+    );
+    assert_eq!(
+        original(&store, &rules, &b, req(&b, 9, 1), Some(p)),
+        Err(ErrorCode::Conflict)
+    );
+    assert_eq!(read(&store, &a), b);
+}
+#[test]
+fn original_title_unequip_auto_resolved_slot_and_locks_still_enforced() {
+    let rules = rules(128);
+    let store = MemoryCharacterRepository::default();
+    let a = store
+        .create(state(
+            1,
+            vec![stack(10, TITLE_ITEM, 1)],
+            vec![9],
+            vec![instance(10, 1)],
+            (3, 0),
+            Some(NativeWearState::restore(Some(title(2)), false).unwrap()),
+            &rules,
+        ))
+        .unwrap();
+    assert_eq!(
+        original(&store, &rules, &a, auto(&a), Some(title_scope(&a, 9))),
+        Err(ErrorCode::Conflict)
+    );
+    assert_eq!(
+        original(&store, &rules, &a, req(&a, 9, 1), Some(title_scope(&a, 9))),
+        Err(ErrorCode::ItemLocked)
+    );
+    let b = original(&store, &rules, &a, auto(&a), Some(title_scope(&a, 11)))
+        .unwrap()
+        .character;
+    assert_eq!(worn(&b), None);
+    assert_eq!(
+        b.state
+            .native_bag()
+            .unwrap()
+            .slot_identity(11)
+            .unwrap()
+            .instance,
+        Some(nz(2))
+    );
+    assert_conserved(&a, &b);
+    let c = store.set_native_title_lock(k(&b), true).unwrap();
+    assert_eq!(
+        original(
+            &store,
+            &rules,
+            &c,
+            req(&c, 11, 1),
+            Some(title_scope(&c, 11))
+        ),
+        Err(ErrorCode::ItemLocked)
+    );
+    assert_eq!(read(&store, &a), c);
+}
+#[test]
+fn original_title_rejects_unverified_template_even_if_projection_explicit() {
+    let rules = rules(128);
+    let store = MemoryCharacterRepository::default();
+    let a = store
+        .create(state(
+            1,
+            vec![stack(3, 1106, 1)],
+            vec![],
+            vec![],
+            (1, 0),
+            Some(NativeWearState::empty()),
+            &rules,
+        ))
+        .unwrap();
+    assert_eq!(
+        original(&store, &rules, &a, req(&a, 3, 1), Some(title_scope(&a, 3))),
+        Err(ErrorCode::InvalidCommand)
+    );
+    assert_eq!(read(&store, &a), a);
+}
