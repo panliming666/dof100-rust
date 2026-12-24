@@ -1,9 +1,17 @@
 //! Independent pinned-profile native birth fixture, never the legacy character adapter or a real account service.
 use dof100_domain::{
     AccountId, CharacterId, NativeBirthCareer, NativeRealmKey, NativeRosterAccount,
-    native_encoded_name::{NativeEncodedNameError, NativeEncodedRoleName, VerifiedNativeNameProfile},
-    native_pinned_birth_candidate::{NativePinnedBirthCandidate, NativePinnedBirthCandidateError, plan_native_pinned_birth_candidate},
-    native_pinned_roster::{NativePinnedRosterCompleteness, NativePinnedRosterError, NativePinnedRosterMember, NativePinnedRosterObservation, NativePinnedRosterRequest, NativePinnedRosterView},
+    native_encoded_name::{
+        NativeEncodedNameError, NativeEncodedRoleName, VerifiedNativeNameProfile,
+    },
+    native_pinned_birth_candidate::{
+        NativePinnedBirthCandidate, NativePinnedBirthCandidateError,
+        plan_native_pinned_birth_candidate,
+    },
+    native_pinned_roster::{
+        NativePinnedRosterCompleteness, NativePinnedRosterError, NativePinnedRosterMember,
+        NativePinnedRosterObservation, NativePinnedRosterRequest, NativePinnedRosterView,
+    },
 };
 use dof100_storage::native_pinned_birth_codec::{
     NativePinnedBirthCodec, NativePinnedBirthCodecError, ValidatedNativePinnedBirthPayload,
@@ -146,7 +154,9 @@ pub struct MysqlPinnedBirthWalletObservation {
     revision: u64,
 }
 impl MysqlPinnedBirthWalletObservation {
-    pub fn profile(self) -> VerifiedNativeNameProfile { self.profile }
+    pub fn profile(self) -> VerifiedNativeNameProfile {
+        self.profile
+    }
     pub fn amount(self) -> i32 {
         self.amount
     }
@@ -221,9 +231,12 @@ pub struct MysqlPinnedNativeBirthRepository {
     codec: NativePinnedBirthCodec,
 }
 impl MysqlPinnedNativeBirthRepository {
-    pub fn open(config: SyntheticMysqlPinnedNativeBirthConfig) -> Result<Self, MysqlPinnedNativeBirthError> {
+    pub fn open(
+        config: SyntheticMysqlPinnedNativeBirthConfig,
+    ) -> Result<Self, MysqlPinnedNativeBirthError> {
         let store = Self {
-            codec: NativePinnedBirthCodec::new(config.generation, config.profile.id()).map_err(MysqlPinnedNativeBirthError::Codec)?,
+            codec: NativePinnedBirthCodec::new(config.generation, config.profile.id())
+                .map_err(MysqlPinnedNativeBirthError::Codec)?,
             config,
         };
         drop(store.connect_verified()?);
@@ -274,14 +287,19 @@ impl MysqlPinnedNativeBirthRepository {
 
     fn verify_mode(&self, mode: (u8, Vec<u8>, Vec<u8>)) -> Result<(), MysqlPinnedNativeBirthError> {
         let (kind, id, hash) = mode;
-        if kind != PINNED_NAME_MODE || id.as_slice() != self.config.profile.id().as_bytes() || hash.as_slice() != profile_hash(self.config.profile)?.as_slice() {
+        if kind != PINNED_NAME_MODE
+            || id.as_slice() != self.config.profile.id().as_bytes()
+            || hash.as_slice() != profile_hash(self.config.profile)?.as_slice()
+        {
             return Err(MysqlPinnedNativeBirthError::ProfileMismatch);
         }
         Ok(())
     }
 
     fn check_profile(&self, profile_id: &str) -> Result<(), MysqlPinnedNativeBirthError> {
-        if profile_id != self.config.profile.id() { return Err(MysqlPinnedNativeBirthError::ProfileMismatch); }
+        if profile_id != self.config.profile.id() {
+            return Err(MysqlPinnedNativeBirthError::ProfileMismatch);
+        }
         Ok(())
     }
 
@@ -321,7 +339,8 @@ impl MysqlPinnedNativeBirthRepository {
         if ordinal_key(&name) != key {
             return Err(E::InvalidRecord);
         }
-        let career = NativeBirthCareer::from_raw_creation(job, branch).map_err(|e| E::Roster(e.into()))?;
+        let career =
+            NativeBirthCareer::from_raw_creation(job, branch).map_err(|e| E::Roster(e.into()))?;
         if career.branch() != branch {
             return Err(E::InvalidRecord);
         }
@@ -556,10 +575,15 @@ impl MysqlPinnedNativeBirthRepository {
 }
 
 fn ordinal_key(name: &NativeEncodedRoleName) -> Vec<u8> {
-    name.comparison_key().iter().flat_map(|scalar| scalar.to_le_bytes()).collect()
+    name.comparison_key()
+        .iter()
+        .flat_map(|scalar| scalar.to_le_bytes())
+        .collect()
 }
 
-fn profile_hash(profile: VerifiedNativeNameProfile) -> Result<[u8; 32], MysqlPinnedNativeBirthError> {
+fn profile_hash(
+    profile: VerifiedNativeNameProfile,
+) -> Result<[u8; 32], MysqlPinnedNativeBirthError> {
     use MysqlPinnedNativeBirthError as E;
     let (_, hash) = profile.id().rsplit_once(':').ok_or(E::ProfileMismatch)?;
     if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -567,7 +591,7 @@ fn profile_hash(profile: VerifiedNativeNameProfile) -> Result<[u8; 32], MysqlPin
     }
     let mut result = [0; 32];
     for (i, byte) in result.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hash[2*i..2*i+2], 16).map_err(|_| E::ProfileMismatch)?;
+        *byte = u8::from_str_radix(&hash[2 * i..2 * i + 2], 16).map_err(|_| E::ProfileMismatch)?;
     }
     Ok(result)
 }
