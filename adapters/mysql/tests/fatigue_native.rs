@@ -58,11 +58,12 @@ fn role(
     anchor: Option<FatigueDay>,
     entries: &[u64],
 ) -> Character {
-    let mut role = Character::restore(id(n), owner(401), format!("synthetic fatigue {n}"), 100, 42)
-        .unwrap();
+    let mut role =
+        Character::restore(id(n), owner(401), format!("synthetic fatigue {n}"), 100, 42).unwrap();
     role.initialize_native_bag(NativeBagState::restore(0, vec![], [], [], nz(10)).unwrap())
         .unwrap();
-    role.initialize_native_wear(NativeWearState::empty()).unwrap();
+    role.initialize_native_wear(NativeWearState::empty())
+        .unwrap();
     role.initialize_fatigue(
         FatigueState::restore(limit, remaining, anchor, entries.iter().copied().map(nz)).unwrap(),
     )
@@ -138,10 +139,7 @@ fn boundary_sequence(
         Err(E::InsufficientFatigue)
     );
     // A consumed event cannot trigger the next day refill or another charge.
-    assert_eq!(
-        admit(store, &first.character, 79_200, 11),
-        Err(E::Conflict)
-    );
+    assert_eq!(admit(store, &first.character, 79_200, 11), Err(E::Conflict));
     assert_eq!(read(store, initial), first.character);
     let second = admit(store, &first.character, 79_200, 12).unwrap();
     assert_eq!(
@@ -239,9 +237,7 @@ fn mysql84_v1_fatigue_service_contract() {
     assert_eq!(admit(&store, &missing, 79_200, 11), Err(E::Unavailable));
     assert_eq!(read(&other, &missing), missing);
 
-    let zero = store
-        .create(role(10004, 0, 0, Some(day(1)), &[]))
-        .unwrap();
+    let zero = store.create(role(10004, 0, 0, Some(day(1)), &[])).unwrap();
     assert_eq!(
         admit(&store, &zero, 79_200, 11),
         Err(E::InsufficientFatigue)
