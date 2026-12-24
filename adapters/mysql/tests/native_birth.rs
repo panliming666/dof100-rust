@@ -25,7 +25,7 @@ fn role(id: u64) -> CharacterId {
     CharacterId::new(id).unwrap()
 }
 
-fn config_with_wrong_marker(wrong: bool) -> SyntheticMysqlNativeBirthConfig {
+fn config_for(target_realm: NativeRealmKey, wrong: bool) -> SyntheticMysqlNativeBirthConfig {
     let hex =
         std::env::var("DOF100_MYSQL_TEST_MARKER").expect("explicit disposable native birth marker");
     assert_eq!(hex.len(), 32);
@@ -45,9 +45,12 @@ fn config_with_wrong_marker(wrong: bool) -> SyntheticMysqlNativeBirthConfig {
         std::env::var("DOF100_MYSQL_TEST_PASSWORD").expect("disposable password"),
         NonZeroU64::new(1).unwrap(),
         marker,
-        realm(),
+        target_realm,
     )
     .unwrap()
+}
+fn config_with_wrong_marker(wrong: bool) -> SyntheticMysqlNativeBirthConfig {
+    config_for(realm(), wrong)
 }
 fn config() -> SyntheticMysqlNativeBirthConfig {
     config_with_wrong_marker(false)
@@ -296,4 +299,136 @@ fn mysql_native_birth_restart() {
         role(106)
     );
     println!("MYSQL84_V5_NATIVE_BIRTH_RESTART_PASS");
+}
+
+fn boundary_realm() -> NativeRealmKey {
+    NativeRealmKey::new(NonZeroU64::new(2).unwrap())
+}
+
+fn boundary_store() -> MysqlNativeBirthRepository {
+    MysqlNativeBirthRepository::open(config_for(boundary_realm(), false)).unwrap()
+}
+
+fn boundary_request(
+    store: &MysqlNativeBirthRepository,
+    name: &[u8],
+) -> NativeRosterRequest {
+    let current = store.observe_account(boundary_realm(), owner(1)).unwrap();
+    NativeRosterRequest {
+        realm: boundary_realm(),
+        owner: owner(1),
+        expected_world_revision: current.world_revision,
+        expected_account_revision: current.roster_revision,
+        name: NativeAsciiRoleName::new(name).unwrap(),
+        job: 0,
+        raw_branch: 1,
+    }
+}
+
+#[test]
+#[ignore = "requires same isolated schema v5 with independent untouched boundary realm 2"]
+fn mysql_native_birth_id_boundary_contract() {
+    let store = boundary_store();
+    let before = store.observe_account(boundary_realm(), owner(1)).unwrap();
+    assert_eq!((before.world_revision, before.roster_revision), (70, 20));
+    assert!(before.roster.is_empty());
+    assert_eq!(
+        (before.wallet.unwrap().amount(), before.wallet.unwrap().revision()),
+        (2048, 18)
+    );
+
+    // Two distinct legal new names, observed at the same original version.
+    // The second uncommitted proposal must be stale after the first commit.
+    let first = store
+        .plan_birth(owner(1), &boundary_request(&store, b"LastTwoA"), NOW)
+        .unwrap();
+    let stale = store
+        .plan_birth(owner(1), &boundary_request(&store, b"LastTwoB"), NOW)
+        .unwrap();
+    assert_eq!(first.allocation().member().id, role(65534));
+    assert_eq!(stale.allocation().member().id, role(65534));
+    let first_receipt = store.commit_birth(owner(1), &first, before.wallet).unwrap();
+    assert_eq!(first_receipt.role.identity().id, role(65534));
+    assert_eq!(first_receipt.role.identity().slot, 0);
+    assert_eq!(first_receipt.next_id, 65535);
+    assert_eq!(first_receipt.account.wallet, before.wallet);
+    let middle = store.observe_account(boundary_realm(), owner(1)).unwrap();
+    assert_eq!(middle, first_receipt.account);
+    assert_eq!(
+        store.commit_birth(owner(1), &stale, before.wallet),
+        Err(E::Candidate(NativeBirthCandidateError::Roster(
+            NativeRosterError::StaleVersion
+        )))
+    );
+    assert_eq!(store.observe_account(boundary_realm(), owner(1)).unwrap(), middle);
+    assert_eq!(store.load_role(boundary_realm(), owner(1), role(65535)), Err(E::RoleNotFound));
+
+    // This is a new explicit legitimate observation and request, not retry
+    // of a failed SQL COMMIT or reuse of an unknown transaction result.
+    let fresh = store
+        .plan_birth(owner(1), &boundary_request(&store, b"LastTwoB"), NOW)
+        .unwrap();
+    assert_eq!(fresh.allocation().member().id, role(65535));
+    let last_receipt = store.commit_birth(owner(1), &fresh, middle.wallet).unwrap();
+    assert_eq!(last_receipt.role.identity().id, role(65535));
+    assert_eq!(last_receipt.role.identity().slot, 1);
+    assert_eq!(last_receipt.next_id, 65536);
+    let after = store.observe_account(boundary_realm(), owner(1)).unwrap();
+    assert_eq!(after, last_receipt.account);
+    assert_eq!((after.world_revision, after.roster_revision), (72, 22));
+    assert_eq!(after.wallet, before.wallet);
+    assert_eq!(after.roster.len(), 2);
+    assert_eq!(after.roster[0], *first_receipt.role.identity());
+    assert_eq!(after.roster[1], *last_receipt.role.identity());
+
+    for _ in 0..2 {
+        assert_eq!(
+            store.plan_birth(owner(1), &boundary_request(&store, b"NoWrap"), NOW),
+            Err(E::Candidate(NativeBirthCandidateError::Roster(
+                NativeRosterError::IdExhausted
+            )))
+        );
+        assert_eq!(store.observe_account(boundary_realm(), owner(1)).unwrap(), after);
+    }
+    assert_eq!(store.load_role(boundary_realm(), owner(1), role(1)), Err(E::RoleNotFound));
+    assert_eq!(store.load_role(boundary_realm(), owner(2), role(65534)), Err(E::RoleNotFound));
+    assert_eq!(store.load_role(boundary_realm(), owner(1), role(65534)).unwrap(), first_receipt.role);
+    assert_eq!(store.load_role(boundary_realm(), owner(1), role(65535)).unwrap(), last_receipt.role);
+    println!("MYSQL84_V5_NATIVE_BIRTH_ID_BOUNDARY_CONTRACT_PASS");
+}
+
+#[test]
+#[ignore = "requires same boundary realm after real server restart"]
+fn mysql_native_birth_id_boundary_restart() {
+    let store = boundary_store();
+    let after = store.observe_account(boundary_realm(), owner(1)).unwrap();
+    assert_eq!((after.world_revision, after.roster_revision), (72, 22));
+    assert_eq!(
+        (after.wallet.unwrap().amount(), after.wallet.unwrap().revision()),
+        (2048, 18)
+    );
+    assert_eq!(after.roster.len(), 2);
+    for (n, slot, name) in [(65534, 0, "LastTwoA"), (65535, 1, "LastTwoB")] {
+        let row = store.load_role(boundary_realm(), owner(1), role(n)).unwrap();
+        assert_eq!(row.identity(), &after.roster[usize::from(slot)]);
+        assert_eq!(row.identity().slot, slot);
+        assert_eq!(row.identity().name.raw(), name);
+        assert_eq!(row.profile().created_utc_seconds(), NOW);
+        assert_eq!(row.items().next_instance().get(), 7);
+        assert_eq!(row.revision(), 0);
+    }
+    assert_eq!(
+        store.plan_birth(owner(1), &boundary_request(&store, b"NoWrap"), NOW),
+        Err(E::Candidate(NativeBirthCandidateError::Roster(
+            NativeRosterError::IdExhausted
+        )))
+    );
+    assert_eq!(store.observe_account(boundary_realm(), owner(1)).unwrap(), after);
+    assert_eq!(store.load_role(boundary_realm(), owner(1), role(1)), Err(E::RoleNotFound));
+    assert_eq!(store.load_role(boundary_realm(), owner(2), role(65535)), Err(E::RoleNotFound));
+    let other = store.observe_account(boundary_realm(), owner(2)).unwrap();
+    assert!(other.roster.is_empty());
+    assert_eq!(other.roster_revision, 21);
+    assert_eq!((other.wallet.unwrap().amount(), other.wallet.unwrap().revision()), (0, 19));
+    println!("MYSQL84_V5_NATIVE_BIRTH_ID_BOUNDARY_RESTART_PASS");
 }
