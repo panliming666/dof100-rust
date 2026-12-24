@@ -4,6 +4,8 @@
 #[cfg(unix)]
 mod repository;
 #[cfg(unix)]
+mod seria_native;
+#[cfg(unix)]
 pub use repository::{MysqlCharacterRepository, SyntheticMysqlConfig};
 
 #[cfg(all(test, unix))]
