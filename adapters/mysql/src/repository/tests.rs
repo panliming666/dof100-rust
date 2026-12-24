@@ -394,3 +394,330 @@ fn mysql84_reopen_after_server_restart() {
     assert_eq!(store.load(owner(1), id(900)).unwrap().revision, 0);
     println!("MYSQL84_RESTART_PERSISTENCE_PASS");
 }
+
+fn transfer_key(row: &VersionedCharacter) -> CharacterVersion {
+    CharacterVersion {
+        owner: row.state.owner(),
+        id: row.state.id(),
+        revision: row.revision,
+    }
+}
+
+fn gold_request(
+    source: &VersionedCharacter,
+    target: &VersionedCharacter,
+    amount: u64,
+) -> GoldTransfer {
+    GoldTransfer {
+        source: transfer_key(source),
+        target: transfer_key(target),
+        amount,
+    }
+}
+
+fn reread(store: &MysqlCharacterRepository<'_>, row: &VersionedCharacter) -> VersionedCharacter {
+    store.load(row.state.owner(), row.state.id()).unwrap()
+}
+
+#[test]
+fn unknown_double_commit_has_no_receipt_or_retry() {
+    let source = VersionedCharacter {
+        state: state(1000, 1, 20),
+        revision: 0,
+    };
+    let target = VersionedCharacter {
+        state: state(1001, 1, 10),
+        revision: 0,
+    };
+    let candidate = gold_request(&source, &target, 5)
+        .prepare_locked(Some(&source), Some(&target))
+        .unwrap();
+    let calls = AtomicUsize::new(0);
+    let result: Result<TransferReceipt, TransferError> = committed_receipt(candidate, || {
+        calls.fetch_add(1, Ordering::SeqCst);
+        Err::<(), _>(io::Error::other("simulated missing COMMIT response"))
+    })
+    .map_err(TransferError::from);
+    assert_eq!(
+        result,
+        Err(TransferError::Store(StoreError::CommitOutcomeUnknown))
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!((source.state.gold(), target.state.gold()), (20, 10));
+}
+
+/// Run in the same fresh, expressly authorized MySQL fixture as the single
+/// character contract. Distinct IDs enable both before the same actual restart.
+#[test]
+#[ignore = "requires fresh explicitly authorized synthetic MySQL 8.4 fixture"]
+fn mysql84_double_character_transfer_contract() {
+    use dof100_domain::DomainError;
+
+    let rules = rules();
+    let quests = quests();
+    let marker = marker_from_env();
+    let store = MysqlCharacterRepository::open(config(1, marker), &rules, &quests).unwrap();
+    let other = MysqlCharacterRepository::open(config(1, marker), &rules, &quests).unwrap();
+
+    // Existing trusted storage contract supports distinct owners. The app's
+    // check_owner policy is unchanged; this is not a new gameplay endpoint.
+    let source = store.create(state(1000, 1, 120)).unwrap();
+    let target = store.create(state(1001, 2, 5)).unwrap();
+    assert_eq!(
+        store.transfer_gold(gold_request(&source, &source, 1)),
+        Err(TransferError::SameCharacter)
+    );
+    assert_eq!(
+        store.transfer_gold(gold_request(&source, &target, 0)),
+        Err(TransferError::ZeroAmount)
+    );
+    let mut forged = gold_request(&source, &target, 20);
+    forged.source.owner = owner(2);
+    assert_eq!(
+        store.transfer_gold(forged),
+        Err(StoreError::NotFound.into())
+    );
+    let mut forged = gold_request(&source, &target, 20);
+    forged.target.owner = owner(1);
+    assert_eq!(
+        store.transfer_gold(forged),
+        Err(StoreError::NotFound.into())
+    );
+    assert_eq!(reread(&store, &source), source);
+    assert_eq!(reread(&store, &target), target);
+    let request = gold_request(&source, &target, 20);
+    let receipt = store.transfer_gold(request).unwrap();
+    assert_eq!(
+        (receipt.source.state.gold(), receipt.target.state.gold()),
+        (100, 25)
+    );
+    assert_eq!((receipt.source.revision, receipt.target.revision), (1, 1));
+    assert_eq!(reread(&other, &source), receipt.source);
+    assert_eq!(reread(&other, &target), receipt.target);
+    assert_eq!(
+        store.transfer_gold(request),
+        Err(StoreError::RevisionConflict.into())
+    );
+
+    // Logical source error wins even if the lower-ID target is absent.
+    let absent_target = VersionedCharacter {
+        state: state(999, 1, 0),
+        revision: 0,
+    };
+    assert_eq!(
+        store.transfer_gold(gold_request(&source, &absent_target, 1)),
+        Err(StoreError::RevisionConflict.into())
+    );
+
+    let poor = store.create(state(1200, 1, 5)).unwrap();
+    let full = store.create(state(1201, 1, u64::MAX)).unwrap();
+    let mut stale_target = gold_request(&poor, &full, 10);
+    stale_target.target.revision = 1;
+    assert_eq!(
+        store.transfer_gold(stale_target),
+        Err(StoreError::RevisionConflict.into())
+    );
+    assert_eq!(
+        store.transfer_gold(gold_request(&poor, &full, 10)),
+        Err(TransferError::Domain(DomainError::InsufficientGold))
+    );
+    assert_eq!(
+        store.transfer_gold(gold_request(&poor, &full, 1)),
+        Err(TransferError::Domain(DomainError::GoldOverflow))
+    );
+    assert_eq!(reread(&store, &poor), poor);
+    assert_eq!(reread(&store, &full), full);
+
+    let regular = store.create(state(1300, 1, 10)).unwrap();
+    let max = VersionedCharacter {
+        state: state(1301, 1, 10),
+        revision: u64::MAX,
+    };
+    let mut fixture = store.connect_verified().unwrap();
+    seed(&mut fixture, &max, store.codec.encode(&max).unwrap());
+    assert_eq!(
+        store.transfer_gold(gold_request(&regular, &max, 1)),
+        Err(StoreError::RevisionOverflow.into())
+    );
+    assert_eq!(
+        store.transfer_gold(gold_request(&max, &regular, 1)),
+        Err(StoreError::RevisionOverflow.into())
+    );
+    assert_eq!(reread(&store, &regular), regular);
+    assert_eq!(reread(&store, &max), max);
+    drop(fixture);
+
+    // Shared source, independent repos/physical connections; only one version wins.
+    let from = store.create(state(1400, 1, 100)).unwrap();
+    let one = store.create(state(1401, 1, 0)).unwrap();
+    let two = store.create(state(1402, 1, 0)).unwrap();
+    let a = gold_request(&from, &one, 70);
+    let b = gold_request(&from, &two, 70);
+    let barrier = Barrier::new(2);
+    let out = std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            barrier.wait();
+            store.transfer_gold(a)
+        });
+        let second = scope.spawn(|| {
+            barrier.wait();
+            other.transfer_gold(b)
+        });
+        [first.join().unwrap(), second.join().unwrap()]
+    });
+    assert_eq!(out.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        out.iter()
+            .filter(|r| **r == Err(StoreError::RevisionConflict.into()))
+            .count(),
+        1
+    );
+    let from_after = reread(&store, &from);
+    let one_after = reread(&store, &one);
+    let two_after = reread(&store, &two);
+    assert_eq!((from_after.state.gold(), from_after.revision), (30, 1));
+    assert_eq!(one_after.state.gold() + two_after.state.gold(), 70);
+    assert_eq!(one_after.revision + two_after.revision, 1);
+
+    // Opposing directions exercise the same global ascending lock order.
+    let left = store.create(state(1500, 1, 100)).unwrap();
+    let right = store.create(state(1501, 1, 100)).unwrap();
+    let a = gold_request(&left, &right, 17);
+    let b = gold_request(&right, &left, 23);
+    let barrier = Barrier::new(2);
+    let out = std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            barrier.wait();
+            store.transfer_gold(a)
+        });
+        let second = scope.spawn(|| {
+            barrier.wait();
+            other.transfer_gold(b)
+        });
+        [first.join().unwrap(), second.join().unwrap()]
+    });
+    assert_eq!(out.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        out.iter()
+            .filter(|r| **r == Err(StoreError::RevisionConflict.into()))
+            .count(),
+        1
+    );
+    let left_after = reread(&store, &left);
+    let right_after = reread(&store, &right);
+    assert_eq!((left_after.revision, right_after.revision), (1, 1));
+    assert!(matches!(
+        (left_after.state.gold(), right_after.state.gold()),
+        (83, 117) | (123, 77)
+    ));
+
+    let source = store.create(state(1600, 1, 10)).unwrap();
+    let broken = VersionedCharacter {
+        state: state(1601, 1, 0),
+        revision: 0,
+    };
+    let mut payload = store.codec.encode(&broken).unwrap();
+    payload[0] ^= 1;
+    let mut fixture = store.connect_verified().unwrap();
+    seed(&mut fixture, &broken, payload);
+    drop(fixture);
+    assert_eq!(
+        store.transfer_gold(gold_request(&source, &broken, 1)),
+        Err(StoreError::Unavailable.into())
+    );
+    assert_eq!(reread(&store, &source), source);
+
+    let native_source = store.create(initialized_native(1700, 10, true)).unwrap();
+    let native_target = store.create(initialized_native(1701, 20, true)).unwrap();
+    let expected = gold_request(&native_source, &native_target, 5)
+        .prepare_locked(Some(&native_source), Some(&native_target))
+        .unwrap();
+    let actual = store
+        .transfer_gold(gold_request(&native_source, &native_target, 5))
+        .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(reread(&other, &native_source), expected.source);
+    assert_eq!(reread(&other, &native_target), expected.target);
+
+    // Lower ID UPDATE succeeds first, then the root-only fixture trigger
+    // rejects higher ID UPDATE. A real SQL error must rollback both rows.
+    let rejected_source = store.create(state(1800, 1, 50)).unwrap();
+    let rejected_target = store.create(state(1900, 1, 5)).unwrap();
+    assert_eq!(
+        store.transfer_gold(gold_request(&rejected_source, &rejected_target, 20)),
+        Err(StoreError::Unavailable.into())
+    );
+    drop(store);
+    drop(other);
+    let reopened = MysqlCharacterRepository::open(config(1, marker), &rules, &quests).unwrap();
+    assert_eq!(reread(&reopened, &rejected_source), rejected_source);
+    assert_eq!(reread(&reopened, &rejected_target), rejected_target);
+    println!("MYSQL84_DOUBLE_CHARACTER_TRANSFER_PASS");
+}
+
+/// Must run after the above contract and actual shutdown/restart of the
+/// same disposable datadir, orchestrated outside the Rust library.
+#[test]
+#[ignore = "requires explicit restart after synthetic double transfer contract"]
+fn mysql84_double_transfer_restart_persistence() {
+    let rules = rules();
+    let quests = quests();
+    let store =
+        MysqlCharacterRepository::open(config(1, marker_from_env()), &rules, &quests).unwrap();
+    let from = store.load(owner(1), id(1000)).unwrap();
+    let to = store.load(owner(2), id(1001)).unwrap();
+    assert_eq!(
+        (
+            from.state.gold(),
+            from.revision,
+            to.state.gold(),
+            to.revision
+        ),
+        (100, 1, 25, 1)
+    );
+    let from = store.load(owner(1), id(1400)).unwrap();
+    let one = store.load(owner(1), id(1401)).unwrap();
+    let two = store.load(owner(1), id(1402)).unwrap();
+    assert_eq!((from.state.gold(), from.revision), (30, 1));
+    assert_eq!(one.state.gold() + two.state.gold(), 70);
+    assert_eq!(one.revision + two.revision, 1);
+    let left = store.load(owner(1), id(1500)).unwrap();
+    let right = store.load(owner(1), id(1501)).unwrap();
+    assert_eq!((left.revision, right.revision), (1, 1));
+    assert!(matches!(
+        (left.state.gold(), right.state.gold()),
+        (83, 117) | (123, 77)
+    ));
+    let from = store.load(owner(1), id(1700)).unwrap();
+    let to = store.load(owner(1), id(1701)).unwrap();
+    assert_eq!(
+        (
+            from.state.gold(),
+            from.revision,
+            to.state.gold(),
+            to.revision
+        ),
+        (5, 1, 15, 1)
+    );
+    assert_eq!(from.state.native_bag().unwrap().next_instance(), nz(10));
+    assert_eq!(to.state.native_bag().unwrap().next_instance(), nz(20));
+    assert_eq!(from.state.native_wear(), Some(&NativeWearState::empty()));
+    assert_eq!(to.state.native_wear(), Some(&NativeWearState::empty()));
+    let from = store.load(owner(1), id(1800)).unwrap();
+    let to = store.load(owner(1), id(1900)).unwrap();
+    assert_eq!(
+        from,
+        VersionedCharacter {
+            state: state(1800, 1, 50),
+            revision: 0
+        }
+    );
+    assert_eq!(
+        to,
+        VersionedCharacter {
+            state: state(1900, 1, 5),
+            revision: 0
+        }
+    );
+    println!("MYSQL84_DOUBLE_TRANSFER_RESTART_PASS");
+}

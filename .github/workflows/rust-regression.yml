@@ -118,8 +118,10 @@ jobs:
           export DOF100_MYSQL_TEST_MARKER="$marker"
           export DOF100_MYSQL_TEST_PASSWORD="$password"
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_single_character_real_storage_contract -- --ignored --nocapture --test-threads=1
+          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_double_character_transfer_contract -- --ignored --nocapture --test-threads=1
           docker stop -t 30 "$cid" >/dev/null
           test "$(docker inspect --format '{{.State.Running}}' "$cid")" = false
           docker start "$cid" >/dev/null
           await_db
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_reopen_after_server_restart -- --ignored --nocapture --test-threads=1
+          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_double_transfer_restart_persistence -- --ignored --nocapture --test-threads=1
