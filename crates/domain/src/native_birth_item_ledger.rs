@@ -68,7 +68,8 @@ impl NativeBirthItemLedger {
         let mut rows = Vec::with_capacity(6);
         let mut next = NonZeroU64::MIN;
         for row in plan.rows() {
-            let item = ItemId::new(u64::from(row.metadata.template)).map_err(|_| E::TemplateMismatch)?;
+            let item =
+                ItemId::new(u64::from(row.metadata.template)).map_err(|_| E::TemplateMismatch)?;
             rows.push(BirthEquipmentInstance {
                 local_id: next,
                 item,
@@ -78,7 +79,9 @@ impl NativeBirthItemLedger {
                 attributes: row.attributes,
                 locked: false,
             });
-            next = next.get().checked_add(1)
+            next = next
+                .get()
+                .checked_add(1)
                 .and_then(NonZeroU64::new)
                 .ok_or(E::InstanceOverflow)?;
         }
@@ -111,7 +114,9 @@ impl NativeBirthItemLedger {
     /// Explicitly separate the fresh carrying view from worn assets. No worn
     /// equipment contributes to the carried/aggregate-material inventory.
     pub fn carried_equipment(&self) -> impl Iterator<Item = &BirthEquipmentInstance> {
-        self.instances.iter().filter(|row| matches!(row.position, BirthEquipmentPosition::Bag(_)))
+        self.instances
+            .iter()
+            .filter(|row| matches!(row.position, BirthEquipmentPosition::Bag(_)))
     }
 
     pub fn material_counts(&self) -> &[(ItemId, u64)] {
@@ -121,7 +126,9 @@ impl NativeBirthItemLedger {
     /// Fresh verified title position is empty. Never use this to infer a
     /// missing legacy title record or an existing character's worn state.
     pub fn title(&self) -> Option<&BirthEquipmentInstance> {
-        self.instances.iter().find(|row| row.position == BirthEquipmentPosition::WornTitle)
+        self.instances
+            .iter()
+            .find(|row| row.position == BirthEquipmentPosition::WornTitle)
     }
 
     /// Fresh known-empty bag/wear location locks (occupied row lock below is
@@ -158,8 +165,10 @@ impl NativeBirthItemLedger {
             if instance.local_id >= self.next_instance {
                 return Err(E::InstanceNotBelowNext);
             }
-            let expected_id = u64::try_from(index).ok()
-                .and_then(|n| n.checked_add(1)).ok_or(E::InstanceOverflow)?;
+            let expected_id = u64::try_from(index)
+                .ok()
+                .and_then(|n| n.checked_add(1))
+                .ok_or(E::InstanceOverflow)?;
             if instance.local_id.get() != expected_id {
                 return Err(E::NonCanonicalInstance);
             }
@@ -181,8 +190,10 @@ impl NativeBirthItemLedger {
                 return Err(E::UnexpectedLock);
             }
         }
-        let expected_next = u64::try_from(self.instances.len()).ok()
-            .and_then(|n| n.checked_add(1)).ok_or(E::InstanceOverflow)?;
+        let expected_next = u64::try_from(self.instances.len())
+            .ok()
+            .and_then(|n| n.checked_add(1))
+            .ok_or(E::InstanceOverflow)?;
         if self.next_instance.get() != expected_next {
             return Err(E::NonCanonicalCounter);
         }
@@ -203,37 +214,61 @@ mod tests {
 
         let mut wrong = ledger.clone();
         wrong.instances[1].local_id = wrong.instances[0].local_id;
-        assert_eq!(wrong.validate_fresh_against(&plan), Err(E::DuplicateInstance));
+        assert_eq!(
+            wrong.validate_fresh_against(&plan),
+            Err(E::DuplicateInstance)
+        );
         let mut wrong = ledger.clone();
         wrong.instances[1].position = wrong.instances[0].position;
-        assert_eq!(wrong.validate_fresh_against(&plan), Err(E::DuplicatePosition));
+        assert_eq!(
+            wrong.validate_fresh_against(&plan),
+            Err(E::DuplicatePosition)
+        );
 
-        for position in [BirthEquipmentPosition::Bag(9), BirthEquipmentPosition::WornTitle] {
+        for position in [
+            BirthEquipmentPosition::Bag(9),
+            BirthEquipmentPosition::WornTitle,
+        ] {
             let mut wrong = ledger.clone();
             wrong.instances[0].position = position;
             assert_eq!(wrong.validate_fresh_against(&plan), Err(E::InvalidPosition));
         }
         let mut wrong = ledger.clone();
         wrong.instances[1].item = ItemId::new(400330062).unwrap();
-        assert_eq!(wrong.validate_fresh_against(&plan), Err(E::TemplateMismatch));
+        assert_eq!(
+            wrong.validate_fresh_against(&plan),
+            Err(E::TemplateMismatch)
+        );
         let mut wrong = ledger.clone();
         wrong.instances[0].quantity = 2;
         assert_eq!(wrong.validate_fresh_against(&plan), Err(E::InvalidQuantity));
         let mut wrong = ledger.clone();
         wrong.instances[0].current_durability -= 1;
-        assert_eq!(wrong.validate_fresh_against(&plan), Err(E::DurabilityMismatch));
+        assert_eq!(
+            wrong.validate_fresh_against(&plan),
+            Err(E::DurabilityMismatch)
+        );
         let mut wrong = ledger.clone();
         wrong.instances[0].locked = true;
         assert_eq!(wrong.validate_fresh_against(&plan), Err(E::UnexpectedLock));
         let mut wrong = ledger.clone();
         wrong.next_instance = NonZeroU64::new(6).unwrap();
-        assert_eq!(wrong.validate_fresh_against(&plan), Err(E::InstanceNotBelowNext));
+        assert_eq!(
+            wrong.validate_fresh_against(&plan),
+            Err(E::InstanceNotBelowNext)
+        );
         let mut wrong = ledger.clone();
         wrong.next_instance = NonZeroU64::MAX;
-        assert_eq!(wrong.validate_fresh_against(&plan), Err(E::NonCanonicalCounter));
+        assert_eq!(
+            wrong.validate_fresh_against(&plan),
+            Err(E::NonCanonicalCounter)
+        );
         let mut wrong = ledger.clone();
         wrong.instances[0].local_id = NonZeroU64::new(6).unwrap();
-        assert_eq!(wrong.validate_fresh_against(&plan), Err(E::NonCanonicalInstance));
+        assert_eq!(
+            wrong.validate_fresh_against(&plan),
+            Err(E::NonCanonicalInstance)
+        );
         assert_eq!(ledger.validate_fresh_against(&plan), Ok(()));
     }
 }
