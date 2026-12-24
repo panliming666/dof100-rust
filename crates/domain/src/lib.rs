@@ -245,8 +245,8 @@ pub use native_bag::{
 
 mod native_material_drag;
 pub use native_material_drag::{
-    NativeDragTripleEvidence, NativeMaterialDragError, NativeMaterialDragPlan, NativeMaterialDragProof,
-    NativeMaterialDragRequest, plan_native_material_drag,
+    NativeDragTripleEvidence, NativeMaterialDragError, NativeMaterialDragPlan,
+    NativeMaterialDragProof, NativeMaterialDragRequest, plan_native_material_drag,
 };
 
 mod native_wear;

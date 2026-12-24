@@ -26,9 +26,15 @@ pub struct NativeMaterialDragResult {
     merged: bool,
 }
 impl NativeMaterialDragResult {
-    pub fn character(&self) -> &VersionedCharacter { &self.character }
-    pub fn outcome(&self) -> NativeMoveOutcome { self.outcome }
-    pub fn merged(&self) -> bool { self.merged }
+    pub fn character(&self) -> &VersionedCharacter {
+        &self.character
+    }
+    pub fn outcome(&self) -> NativeMoveOutcome {
+        self.outcome
+    }
+    pub fn merged(&self) -> bool {
+        self.merged
+    }
 }
 
 impl From<NativeMaterialDragError> for ErrorCode {
@@ -48,7 +54,9 @@ pub struct NativeMaterialDragService<'a, R> {
 }
 
 impl<'a, R: CharacterRepository> NativeMaterialDragService<'a, R> {
-    pub fn new(store: &'a R) -> Self { Self { store } }
+    pub fn new(store: &'a R) -> Self {
+        Self { store }
+    }
 
     /// This host-only API does not derive absence from C19 bytes or a partial Rust snapshot.
     /// The old NativeMoveService remains unchanged. Every valid original drag (including full
@@ -60,13 +68,16 @@ impl<'a, R: CharacterRepository> NativeMaterialDragService<'a, R> {
         request: NativeMaterialDragRequest,
         evidence: Option<TrustedNativeMaterialDragEvidence>,
     ) -> Result<NativeMaterialDragResult, ErrorCode> {
-        let expected = context.selected.filter(|v| v.owner == caller && context.current_player)
+        let expected = context
+            .selected
+            .filter(|v| v.owner == caller && context.current_player)
             .ok_or(ErrorCode::CharacterUnavailable)?;
         request.validate_shape()?;
         if !context.town {
             return Err(ErrorCode::EligibilityRequired);
         }
-        let evidence = evidence.filter(|e| e.character == expected && e.proof.validates(request))
+        let evidence = evidence
+            .filter(|e| e.character == expected && e.proof.validates(request))
             .ok_or(ErrorCode::EligibilityRequired)?;
         let current = self.store.load(caller, expected.id)?;
         if current.state.owner() != caller || current.state.id() != expected.id {
@@ -81,6 +92,10 @@ impl<'a, R: CharacterRepository> NativeMaterialDragService<'a, R> {
         if saved != next {
             return Err(ErrorCode::CommitOutcomeUnknown);
         }
-        Ok(NativeMaterialDragResult { character: saved, outcome: plan.outcome, merged: plan.merged })
+        Ok(NativeMaterialDragResult {
+            character: saved,
+            outcome: plan.outcome,
+            merged: plan.merged,
+        })
     }
 }
