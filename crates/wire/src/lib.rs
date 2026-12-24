@@ -1,6 +1,9 @@
 //! C# 基线中观察到的通用帧布局及少量普通业务消息体。
-//! 只做独立字节解析和编码；不认证输入、不建立连接、不计算校验、无登录或加密处理。
+//! 只做独立离线解析、普通完整性校验及有限业务帧编码；不认证输入、不建立连接、无登录或加密处理。
 use std::{error::Error, fmt};
+
+mod transport;
+pub use transport::{checksum, check_exact, check_prefix, CheckedFrame, CheckedOwnedFrame, FrameAssembler, encode_server_body_frame, encode_inventory_frame, encode_c19_fixture};
 
 mod inventory_sync;
 pub use inventory_sync::{InventoryNotification, InventoryRow153, MainBag13, ROW_LENGTH};
@@ -43,6 +46,9 @@ pub enum WireError {
     UnsupportedExtension,
     InvalidBodyLength,
     InvalidBodyValue,
+    InvalidChecksum,
+    StreamPoisoned,
+    StreamClosed,
 }
 impl fmt::Display for WireError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -117,25 +123,24 @@ impl<'a> UnverifiedFrame<'a> {
     }
 }
 
+// 共享前缀校验：流式装配器与原借用解析器严格相同的方向/长度界限。
+fn declared_length(direction: Direction, bytes: &[u8]) -> Result<usize, WireError> {
+    if bytes.len() < 7 { return Err(WireError::NeedMore { total: 7 }); }
+    let signed=i32::from_le_bytes(bytes[3..7].try_into().expect("fixed prefix"));
+    let total=usize::try_from(signed).map_err(|_|WireError::InvalidLength)?;
+    if total<direction.header_len(){return Err(WireError::InvalidLength);}
+    if total>MAX_FRAME_LENGTH{return Err(WireError::FrameTooLarge);}
+    Ok(total)
+}
+
 /// 解析一帧并返回未消费后缀；借用原数据，绝不按不可信长度分配内存。
 /// 若输入不足，报告本次至少需要的总长度，调用者不可将部分数据交给业务。
 pub fn parse_prefix(
     direction: Direction,
     bytes: &[u8],
 ) -> Result<(UnverifiedFrame<'_>, &[u8]), WireError> {
-    // 前七个字节包含完整总长，可在收到完整头之前拒绝非法长度。
-    if bytes.len() < 7 {
-        return Err(WireError::NeedMore { total: 7 });
-    }
-    let total = i32::from_le_bytes(bytes[3..7].try_into().expect("fixed prefix"));
-    let total = usize::try_from(total).map_err(|_| WireError::InvalidLength)?;
+    let total = declared_length(direction, bytes)?;
     let header = direction.header_len();
-    if total < header {
-        return Err(WireError::InvalidLength);
-    }
-    if total > MAX_FRAME_LENGTH {
-        return Err(WireError::FrameTooLarge);
-    }
     if bytes.len() < total {
         return Err(WireError::NeedMore { total });
     }
