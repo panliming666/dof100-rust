@@ -361,3 +361,4 @@ pub mod native_starter_repair;
 /// Exact original BlackCrow Weekly/Solo routes and synthetic reset decision only.
 pub mod black_crow_reset;
 pub mod native_skill179;
+pub mod native_fixed_tutorial_gold;

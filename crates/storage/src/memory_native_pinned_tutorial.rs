@@ -12,6 +12,10 @@ use dof100_domain::{
 };
 use std::{num::NonZeroU64, sync::Arc};
 
+#[path = "memory_native_pinned_skill179.rs"]
+mod skill179;
+pub use skill179::{MemoryPinnedSkill179Receipt, NativePinnedMemorySkill179Selection, SyntheticPinnedPostTutorialTownObservation};
+
 /// Issued by the actual Memory native role repository; binds the selected role
 /// snapshot and this repository's lifetime. Only trusted host observations can
 /// advance the underlying ordinary tutorial contract. No raw network input.
@@ -317,12 +321,13 @@ impl MemoryNativeBirthRepository {
         if row != &receipt.role || current.world_revision != receipt.world_revision {
             return Err(E::StaleRole);
         }
-        // This repository has no skill training or expert-profession writes.
+        // The initial pinned role has no skill training yet or expert-profession writes.
         // The complete original level-one initial skill profile is unchanged.
         // All 77 known stage-zero careers have identical free skill floors
         // at Lv1/Lv2, and no original expert_job is present at fresh creation.
         let profile = row.birth_profile();
-        if row.live_progression != OriginalLevelXp::level_one()
+        if row.live_skill179.is_some()
+            || row.live_progression != OriginalLevelXp::level_one()
             || profile.progression() != OriginalLevelXp::level_one()
             || profile.career().level() != 1
             || profile.career().awakening_stage() != 0
@@ -339,8 +344,19 @@ impl MemoryNativeBirthRepository {
         }
         let role_revision = row.revision.checked_add(1).ok_or(E::Overflow)?;
         let world_revision = current.world_revision.checked_add(1).ok_or(E::Overflow)?;
+        let live_skill = dof100_domain::native_skill179::NativeSkill179State::from_fresh(
+            dof100_domain::native_skill179::Skill179Scope {
+                owner: caller,
+                character: identity.id,
+                revision: 0,
+            },
+            profile,
+            plan.after,
+        )
+        .map_err(|_| E::NotInitialProgression)?;
         let mut role = row.clone();
         role.live_progression = plan.after;
+        role.live_skill179 = Some(live_skill);
         role.revision = role_revision;
         let mut staged = current.clone();
         staged.world_revision = world_revision;

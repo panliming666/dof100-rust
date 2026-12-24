@@ -115,6 +115,16 @@ impl NativeTutorialRun {
         self.route
     }
 
+    // Fixed original tutorial drop planning reads only this actual loaded
+    // room observation; no new mapping, traversal or mutation is exposed.
+    pub(crate) fn fixed_gold_can_start(&self) -> bool {
+        self.loaded.is_none() && self.phase == Phase::Pending
+    }
+
+    pub(crate) fn fixed_gold_loaded_room(&self) -> Option<TutorialRoom> {
+        if self.phase == Phase::Returned { None } else { self.loaded }
+    }
+
     fn verify(&self, scope: TutorialScope) -> Result<(), TutorialError> {
         if scope.owner != self.scope.owner
             || scope.character != self.scope.character
@@ -214,6 +224,25 @@ impl NativeTutorialRun {
         self.phase = Phase::Settled(candidate);
         self.scope = next;
         Ok(candidate)
+    }
+
+    /// Read-only check of the exact settled candidate belonging to this run.
+    /// No return, reward, saved-state mutation or committed proof is produced.
+    pub fn verify_settled_candidate(
+        &self,
+        origin: TutorialScope,
+        candidate: PendingTutorialCompletion,
+    ) -> Result<(), TutorialError> {
+        if self.origin != origin
+            || candidate.origin != origin
+            || self.phase != Phase::Settled(candidate)
+            || candidate.settled != self.scope
+            || candidate.dungeon != self.route.dungeon
+            || candidate.boss_map != self.route.boss_map
+        {
+            return Err(TutorialError::WrongCompletion);
+        }
+        Ok(())
     }
 
     /// Pure return planning using an explicit synthetic store confirmation.
