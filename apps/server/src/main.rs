@@ -4,6 +4,7 @@ use dof100_domain::{
     AccountId, Character, CharacterId, InventoryError, InventoryRules, ItemChange, ItemId, Product,
     ProductCatalog, ProductId, PurchaseLine,
 };
+use dof100_server::{CharacterRef, CharacterService, Command, ErrorCode, Response};
 use dof100_storage::{
     CharacterInventoryRepository, CharacterPurchaseRepository, CharacterRepository,
     CharacterVersion, InventoryBatchError, MemoryCharacterRepository, PurchaseTransactionError,
@@ -149,6 +150,53 @@ fn purchase_self_test() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn service_self_test() -> Result<(), Box<dyn Error>> {
+    let store = MemoryCharacterRepository::default();
+    let owner = AccountId::new(1)?;
+    let other = AccountId::new(2)?;
+    let id = CharacterId::new(1)?;
+    let item = ItemId::new(1)?;
+    let product = ProductId::new(1)?;
+    let rules = InventoryRules::new(1, [(item, 4)])?;
+    let catalog = ProductCatalog::new([Product {
+        id: product,
+        item,
+        gold_per_unit: 5,
+        items_per_unit: 2,
+    }])?;
+    let initial = store.create(Character::restore(id, owner, "合成服务".into(), 1, 40)?)?;
+    let expected = CharacterVersion {
+        owner,
+        id,
+        revision: initial.revision,
+    };
+    let service = CharacterService::new(&store, &catalog, &rules);
+    let command = Command::Purchase {
+        expected,
+        lines: vec![PurchaseLine { product, units: 2 }],
+    };
+    let Ok(Response::Purchased {
+        character,
+        gold_spent,
+    }) = service.execute(owner, command.clone())
+    else {
+        return Err(io::Error::other("synthetic service purchase failed").into());
+    };
+    let correct = gold_spent == 10
+        && character.revision == 1
+        && character.state.gold() == 30
+        && character.state.inventory().quantity(item) == 4
+        && service.execute(other, command.clone()) == Err(ErrorCode::CharacterUnavailable)
+        && service.execute(owner, command) == Err(ErrorCode::Conflict)
+        && service.execute(owner, Command::Read(CharacterRef { owner, id }))
+            == Ok(Response::Character(character));
+    if !correct {
+        return Err(io::Error::other("synthetic service self-test failed").into());
+    }
+    println!("SERVICE_SELF_TEST_PASS revision=1 gold=30 items=4 backend=memory network=disabled");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -173,19 +221,26 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        [flag] if flag == "--service-self-test" => match service_self_test() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
         [flag] if flag == "--version" => {
             println!("dof100-server {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         [] => {
             println!(
-                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test or --version."
+                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test or --version."
             );
             ExitCode::SUCCESS
         }
         [flag] if flag == "--help" || flag == "-h" => {
             println!(
-                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test or --version."
+                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test or --version."
             );
             ExitCode::SUCCESS
         }

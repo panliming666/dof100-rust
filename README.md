@@ -61,3 +61,17 @@ PURCHASE_SELF_TEST_PASS revision=1 spent=35 gold=65 items=7 backend=memory netwo
 ```
 
 这是合成规则自检，未接入真实商城 SKU、点券、支付、原版购物协议或 MySQL；版本冲突保护不等于持久化请求 ID 去重。
+
+类型化合成应用服务组合角色查询、金币购买和同一账号角色间转账。调用者账号单独提供，普通命令不能任意发放金币或物品；跨账号角色请求统一返回角色不可用，不返回他人快照。可信内部物品批处理单独入口，不可直接映射用户输入。响应错误使用合成枚举，版本冲突不自动重试。
+
+```sh
+cargo run -p dof100-server --release --locked --offline -- --service-self-test
+```
+
+预期输出：
+
+```text
+SERVICE_SELF_TEST_PASS revision=1 gold=30 items=4 backend=memory network=disabled
+```
+
+未实现身份认证、网络监听或真实 DNF 协议；调用方须独立校验身份和内部业务许可。
