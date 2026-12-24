@@ -3,7 +3,9 @@
 use crate::{
     AccountId, CharacterId, NATIVE_ROLE_MAX_ID, NATIVE_ROSTER_CAPACITY, NativeBirthCareer,
     NativeRealmKey, NativeRosterAccount, NativeRosterError,
-    native_encoded_name::{NativeEncodedNameError, NativeEncodedRoleName, VerifiedNativeNameProfile},
+    native_encoded_name::{
+        NativeEncodedNameError, NativeEncodedRoleName, VerifiedNativeNameProfile,
+    },
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -138,14 +140,18 @@ impl NativePinnedRosterView {
         observation: NativePinnedRosterObservation,
     ) -> Result<Self, NativePinnedRosterError> {
         use NativeRosterError as R;
-        if observation.completeness != NativePinnedRosterCompleteness::CompleteClosedPinnedSyntheticRealm {
+        if observation.completeness
+            != NativePinnedRosterCompleteness::CompleteClosedPinnedSyntheticRealm
+        {
             return Err(R::IncompleteAuthority.into());
         }
         let profile = VerifiedNativeNameProfile::require(&observation.profile_id)?;
         let limit = if observation.configured_max == 32 {
             NATIVE_ROSTER_CAPACITY
         } else {
-            observation.configured_max.clamp(0, i32::from(NATIVE_ROSTER_CAPACITY)) as u8
+            observation
+                .configured_max
+                .clamp(0, i32::from(NATIVE_ROSTER_CAPACITY)) as u8
         };
         let mut accounts = BTreeMap::new();
         for account in observation.accounts {
@@ -204,7 +210,10 @@ impl NativePinnedRosterView {
         if profile_id != self.profile.id() {
             return Err(NativeEncodedNameError::UnsupportedProfile.into());
         }
-        self.accounts.get(&owner).copied().ok_or(R::UnknownAccount.into())
+        self.accounts
+            .get(&owner)
+            .copied()
+            .ok_or(R::UnknownAccount.into())
     }
 
     /// C684-style bool only, not a reserve or another account's identity.
@@ -219,7 +228,10 @@ impl NativePinnedRosterView {
         if name.profile() != self.profile {
             return Err(NativeEncodedNameError::UnsupportedProfile.into());
         }
-        Ok(!self.members.iter().any(|m| m.name.ordinal_ignore_case_eq(name)))
+        Ok(!self
+            .members
+            .iter()
+            .any(|m| m.name.ordinal_ignore_case_eq(name)))
     }
 
     pub fn observe_account_roster(
@@ -229,7 +241,12 @@ impl NativePinnedRosterView {
         caller: AccountId,
     ) -> Result<Vec<NativePinnedRosterMember>, NativePinnedRosterError> {
         self.check_scope(realm, profile_id, caller)?;
-        let mut roster: Vec<_> = self.members.iter().filter(|m| m.owner == caller).cloned().collect();
+        let mut roster: Vec<_> = self
+            .members
+            .iter()
+            .filter(|m| m.owner == caller)
+            .cloned()
+            .collect();
         roster.sort_unstable_by_key(|m| m.slot);
         Ok(roster)
     }
@@ -241,8 +258,11 @@ impl NativePinnedRosterView {
         caller: AccountId,
         id: CharacterId,
     ) -> Result<Option<u16>, NativePinnedRosterError> {
-        Ok(self.observe_account_roster(realm, profile_id, caller)?.iter()
-            .position(|member| member.id == id).and_then(|i| u16::try_from(i).ok()))
+        Ok(self
+            .observe_account_roster(realm, profile_id, caller)?
+            .iter()
+            .position(|member| member.id == id)
+            .and_then(|i| u16::try_from(i).ok()))
     }
 
     /// Reuse the original proved career/capacity/ID rules; the complete pinned realm's
@@ -268,8 +288,15 @@ impl NativePinnedRosterView {
         let birth_career = NativeBirthCareer::from_raw_creation(request.job, request.raw_branch)?;
         let mut roster = self.observe_account_roster(request.realm, &request.profile_id, caller)?;
         let occupied: BTreeSet<_> = roster.iter().map(|m| m.slot).collect();
-        let slot = (0..self.limit).find(|s| !occupied.contains(s)).ok_or(R::RosterFull)?;
-        if !self.observe_name_available(request.realm, &request.profile_id, caller, &request.name)? {
+        let slot = (0..self.limit)
+            .find(|s| !occupied.contains(s))
+            .ok_or(R::RosterFull)?;
+        if !self.observe_name_available(
+            request.realm,
+            &request.profile_id,
+            caller,
+            &request.name,
+        )? {
             return Err(R::NameTaken.into());
         }
         let highest = self.members.iter().map(|m| m.id.get()).max().unwrap_or(0);
@@ -288,16 +315,24 @@ impl NativePinnedRosterView {
         };
         roster.push(member.clone());
         roster.sort_unstable_by_key(|m| m.slot);
-        let roster_index = roster.iter().position(|m| m.id == member.id)
-            .and_then(|i| u16::try_from(i).ok()).ok_or(R::InvalidRoster)?;
+        let roster_index = roster
+            .iter()
+            .position(|m| m.id == member.id)
+            .and_then(|i| u16::try_from(i).ok())
+            .ok_or(R::InvalidRoster)?;
         Ok(NativePinnedRosterAllocation {
             request: request.clone(),
             member,
             ordered_account_roster: roster,
             roster_index,
             proposed_next_id: u32::try_from(id + 1).map_err(|_| R::IdExhausted)?,
-            proposed_world_revision: self.world_revision.checked_add(1).ok_or(R::RevisionOverflow)?,
-            proposed_account_revision: account_revision.checked_add(1).ok_or(R::RevisionOverflow)?,
+            proposed_world_revision: self
+                .world_revision
+                .checked_add(1)
+                .ok_or(R::RevisionOverflow)?,
+            proposed_account_revision: account_revision
+                .checked_add(1)
+                .ok_or(R::RevisionOverflow)?,
         })
     }
 }

@@ -50,7 +50,9 @@ impl NativeMemoryTutorialSession<'_> {
         x: u8,
         y: u8,
     ) -> Result<(), MemoryTutorialError> {
-        self.run.observe_loaded(scope, map, x, y).map_err(MemoryTutorialError::Domain)
+        self.run
+            .observe_loaded(scope, map, x, y)
+            .map_err(MemoryTutorialError::Domain)
     }
 
     /// The trusted host, not a client death/exit packet, must supply the actual
@@ -61,7 +63,9 @@ impl NativeMemoryTutorialSession<'_> {
         map: u32,
         defeated: &[u16],
     ) -> Result<(), MemoryTutorialError> {
-        let candidate = self.run.observe_settlement(scope, map, defeated)
+        let candidate = self
+            .run
+            .observe_settlement(scope, map, defeated)
             .map_err(MemoryTutorialError::Domain)?;
         self.candidate = Some(candidate);
         Ok(())
@@ -85,7 +89,13 @@ impl NativeMemoryTutorialSession<'_> {
             return Err(E::WrongReceipt);
         }
         self.returned = true;
-        Ok(TutorialReturn { town: 38, area: 0, x: 1677, y: 222, direction: 5 })
+        Ok(TutorialReturn {
+            town: 38,
+            area: 0,
+            x: 1677,
+            y: 222,
+            direction: 5,
+        })
     }
 }
 
@@ -129,9 +139,14 @@ impl MemoryNativeBirthRepository {
         request: MemoryTutorialStart,
     ) -> Result<NativeMemoryTutorialSession<'_>, MemoryTutorialError> {
         use MemoryTutorialError as E;
-        let current = self.realm.read().map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let current = self
+            .realm
+            .read()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
         current.account(request.realm, caller).map_err(E::Store)?;
-        let before = current.roles.get(&request.character)
+        let before = current
+            .roles
+            .get(&request.character)
             .filter(|row| row.identity.owner == caller)
             .ok_or(E::Store(MemoryNativeBirthError::RoleNotFound))?;
         if before.revision != request.expected_role_revision {
@@ -140,12 +155,17 @@ impl MemoryNativeBirthRepository {
         if before.tutorial_finished {
             return Err(E::AlreadyFinished);
         }
-        let run = NativeTutorialRun::start(TutorialScope {
-            owner: caller,
-            character: request.character,
-            run: request.run,
-            revision: 0,
-        }, before.birth_profile(), request.dungeon).map_err(E::Domain)?;
+        let run = NativeTutorialRun::start(
+            TutorialScope {
+                owner: caller,
+                character: request.character,
+                run: request.run,
+                revision: 0,
+            },
+            before.birth_profile(),
+            request.dungeon,
+        )
+        .map_err(E::Domain)?;
         Ok(NativeMemoryTutorialSession {
             repository: self,
             before: before.clone(),
@@ -177,12 +197,20 @@ impl MemoryNativeBirthRepository {
         }
         let candidate = session.candidate.ok_or(E::NotSettled)?;
         let settled_scope = session.run.scope();
-        if settled_scope.owner != caller || settled_scope.character != identity.id || session.returned {
+        if settled_scope.owner != caller
+            || settled_scope.character != identity.id
+            || session.returned
+        {
             return Err(E::WrongRole);
         }
-        let mut current = self.realm.write().map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let mut current = self
+            .realm
+            .write()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
         current.account(realm, caller).map_err(E::Store)?;
-        let row = current.roles.get(&identity.id)
+        let row = current
+            .roles
+            .get(&identity.id)
             .filter(|role| role.identity.owner == caller)
             .ok_or(E::Store(MemoryNativeBirthError::RoleNotFound))?;
         if row != &session.before {

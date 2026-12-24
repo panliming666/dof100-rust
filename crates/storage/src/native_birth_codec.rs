@@ -2,7 +2,7 @@
 //! committed role restoration, account wallet, persistence or authentication.
 use crate::memory_native_birth::NativeCommittedRoleRecord;
 use dof100_domain::{
-    NativeRosterMember, NATIVE_ROLE_MAX_ID, NATIVE_ROSTER_CAPACITY,
+    NATIVE_ROLE_MAX_ID, NATIVE_ROSTER_CAPACITY, NativeRosterMember,
     native_birth_item_ledger::{BirthEquipmentPosition, NativeBirthItemLedger},
     native_fresh_role::{NativeFreshRoleProfile, plan_native_fresh_role},
     native_starter_equipment::FreshStarterAttributes,
@@ -36,13 +36,25 @@ pub struct ValidatedNativeBirthPayload {
     items: NativeBirthItemLedger,
 }
 impl ValidatedNativeBirthPayload {
-    pub fn identity(&self) -> &NativeRosterMember { &self.identity }
-    pub fn revision(&self) -> u64 { 0 }
-    pub fn profile(&self) -> &NativeFreshRoleProfile { &self.profile }
-    pub fn items(&self) -> &NativeBirthItemLedger { &self.items }
+    pub fn identity(&self) -> &NativeRosterMember {
+        &self.identity
+    }
+    pub fn revision(&self) -> u64 {
+        0
+    }
+    pub fn profile(&self) -> &NativeFreshRoleProfile {
+        &self.profile
+    }
+    pub fn items(&self) -> &NativeBirthItemLedger {
+        &self.items
+    }
     /// Decoded raw fields were canonically empty. No live ledger is created.
-    pub fn raw_accepted_quests(&self) -> &[u32] { &[] }
-    pub fn raw_completed_quests(&self) -> &[u32] { &[] }
+    pub fn raw_accepted_quests(&self) -> &[u32] {
+        &[]
+    }
+    pub fn raw_completed_quests(&self) -> &[u32] {
+        &[]
+    }
 }
 
 pub struct NativeBirthCodec {
@@ -55,7 +67,10 @@ impl NativeBirthCodec {
 
     /// Encode only a real committed in-memory birth record at revision zero.
     /// No path for encoding an uncommitted candidate or changed role.
-    pub fn encode(&self, role: &NativeCommittedRoleRecord) -> Result<Vec<u8>, NativeBirthCodecError> {
+    pub fn encode(
+        &self,
+        role: &NativeCommittedRoleRecord,
+    ) -> Result<Vec<u8>, NativeBirthCodecError> {
         use NativeBirthCodecError as E;
         if role.revision() != 0
             || role.birth_profile().tutorial_finished()
@@ -65,7 +80,8 @@ impl NativeBirthCodec {
             return Err(E::NotFreshBirth);
         }
         let profile = role.birth_profile();
-        let (expected_profile, expected_items) = canonical_birth(role.identity(), profile.created_utc_seconds())?;
+        let (expected_profile, expected_items) =
+            canonical_birth(role.identity(), profile.created_utc_seconds())?;
         if profile != &expected_profile || role.items() != &expected_items {
             return Err(E::NonCanonicalPayload);
         }
@@ -95,18 +111,33 @@ impl NativeBirthCodec {
         if body.get(..4).ok_or(E::Truncated)? != MAGIC {
             return Err(E::InvalidMagic);
         }
-        let version = u16::from_le_bytes(body.get(4..6).ok_or(E::Truncated)?.try_into().map_err(|_| E::Truncated)?);
+        let version = u16::from_le_bytes(
+            body.get(4..6)
+                .ok_or(E::Truncated)?
+                .try_into()
+                .map_err(|_| E::Truncated)?,
+        );
         if version != NATIVE_BIRTH_CODEC_VERSION {
             return Err(E::UnsupportedVersion);
         }
-        let generation = u64::from_le_bytes(body.get(6..14).ok_or(E::Truncated)?.try_into().map_err(|_| E::Truncated)?);
+        let generation = u64::from_le_bytes(
+            body.get(6..14)
+                .ok_or(E::Truncated)?
+                .try_into()
+                .map_err(|_| E::Truncated)?,
+        );
         if generation != self.generation.get() {
             return Err(E::RulesMismatch);
         }
         if expected_revision != 0 {
             return Err(E::NotFreshBirth);
         }
-        let revision = u64::from_le_bytes(body.get(38..46).ok_or(E::Truncated)?.try_into().map_err(|_| E::Truncated)?);
+        let revision = u64::from_le_bytes(
+            body.get(38..46)
+                .ok_or(E::Truncated)?
+                .try_into()
+                .map_err(|_| E::Truncated)?,
+        );
         if revision != 0 {
             return Err(E::NotFreshBirth);
         }
@@ -114,7 +145,12 @@ impl NativeBirthCodec {
         if body.get(..header.len()).ok_or(E::Truncated)? != header.as_slice() {
             return Err(E::IdentityMismatch);
         }
-        let created = i64::from_le_bytes(body.get(header.len()..header.len() + 8).ok_or(E::Truncated)?.try_into().map_err(|_| E::Truncated)?);
+        let created = i64::from_le_bytes(
+            body.get(header.len()..header.len() + 8)
+                .ok_or(E::Truncated)?
+                .try_into()
+                .map_err(|_| E::Truncated)?,
+        );
         let (profile, items) = canonical_birth(expected_identity, created)?;
         let canonical = self.canonical_bytes(expected_identity, &profile, &items)?;
         if bytes.len() < canonical.len() {
@@ -126,7 +162,11 @@ impl NativeBirthCodec {
         if bytes != canonical.as_slice() {
             return Err(E::NonCanonicalPayload);
         }
-        Ok(ValidatedNativeBirthPayload { identity: expected_identity.clone(), profile, items })
+        Ok(ValidatedNativeBirthPayload {
+            identity: expected_identity.clone(),
+            profile,
+            items,
+        })
     }
 
     fn header(&self, identity: &NativeRosterMember) -> Result<Vec<u8>, NativeBirthCodecError> {
@@ -190,7 +230,11 @@ impl NativeBirthCodec {
 
         put_count(&mut bytes, items.instances().len())?;
         put64(&mut bytes, items.next_instance().get());
-        for (item, worn) in items.instances().iter().zip(profile.starter_equipment().rows()) {
+        for (item, worn) in items
+            .instances()
+            .iter()
+            .zip(profile.starter_equipment().rows())
+        {
             let BirthEquipmentPosition::Worn(slot) = item.position else {
                 return Err(E::NonCanonicalPayload);
             };
@@ -200,7 +244,11 @@ impl NativeBirthCodec {
             // Explicit worn-position tag and both native slot namespaces.
             bytes.extend_from_slice(&[1, slot.internal_slot(), slot.actor_slot(), item.quantity]);
             put16(&mut bytes, item.current_durability);
-            bytes.extend_from_slice(&[metadata.rarity, metadata.minimum_level, metadata.repair_grade]);
+            bytes.extend_from_slice(&[
+                metadata.rarity,
+                metadata.minimum_level,
+                metadata.repair_grade,
+            ]);
             put16(&mut bytes, metadata.sell_price);
             put16(&mut bytes, metadata.repair_price);
             put16(&mut bytes, metadata.max_durability);
@@ -212,7 +260,9 @@ impl NativeBirthCodec {
                     bytes.push(u8::from(rule.light_skill_required));
                 }
             }
-            bytes.push(match item.attributes { FreshStarterAttributes::NoExplicitRecords => 0 });
+            bytes.push(match item.attributes {
+                FreshStarterAttributes::NoExplicitRecords => 0,
+            });
             bytes.push(u8::from(item.locked));
         }
         // Every original fresh empty field is encoded explicitly, not inferred
@@ -240,16 +290,28 @@ fn canonical_birth(
     created: i64,
 ) -> Result<(NativeFreshRoleProfile, NativeBirthItemLedger), NativeBirthCodecError> {
     use NativeBirthCodecError as E;
-    let profile = plan_native_fresh_role(identity.birth_career.job(), identity.birth_career.branch(), created)
+    let profile = plan_native_fresh_role(
+        identity.birth_career.job(),
+        identity.birth_career.branch(),
+        created,
+    )
+    .map_err(|_| E::NonCanonicalPayload)?;
+    let items = NativeBirthItemLedger::from_starter(profile.starter_equipment())
         .map_err(|_| E::NonCanonicalPayload)?;
-    let items = NativeBirthItemLedger::from_starter(profile.starter_equipment()).map_err(|_| E::NonCanonicalPayload)?;
     Ok((profile, items))
 }
 
-fn put16(out: &mut Vec<u8>, value: u16) { out.extend_from_slice(&value.to_le_bytes()); }
-fn put64(out: &mut Vec<u8>, value: u64) { out.extend_from_slice(&value.to_le_bytes()); }
+fn put16(out: &mut Vec<u8>, value: u16) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+fn put64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
 fn put_count(out: &mut Vec<u8>, count: usize) -> Result<(), NativeBirthCodecError> {
-    put16(out, u16::try_from(count).map_err(|_| NativeBirthCodecError::TooLarge)?);
+    put16(
+        out,
+        u16::try_from(count).map_err(|_| NativeBirthCodecError::TooLarge)?,
+    );
     Ok(())
 }
 
@@ -258,7 +320,11 @@ fn crc32(bytes: &[u8]) -> u32 {
     for &byte in bytes {
         crc ^= u32::from(byte);
         for _ in 0..8 {
-            crc = if crc & 1 == 0 { crc >> 1 } else { (crc >> 1) ^ 0xedb88320 };
+            crc = if crc & 1 == 0 {
+                crc >> 1
+            } else {
+                (crc >> 1) ^ 0xedb88320
+            };
         }
     }
     !crc
