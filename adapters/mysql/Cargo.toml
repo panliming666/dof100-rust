@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "dof100-mysql-adapter"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dev-dependencies]
+dof100-domain = { path = "../../crates/domain" }
+dof100-storage = { path = "../../crates/storage" }
+mysql = { version = "=28.0.4", default-features = false, features = ["minimal-rust"] }
+
+[lints.rust]
+unsafe_code = "forbid"

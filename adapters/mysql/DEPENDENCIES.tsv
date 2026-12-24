@@ -1,0 +1,109 @@
+name	version	license	declared_rust_version
+adler2	2.0.1	0BSD OR MIT OR Apache-2.0	
+aho-corasick	1.1.5	Unlicense OR MIT	1.60.0
+arc-swap	1.9.5	MIT OR Apache-2.0	
+autocfg	1.5.2	Apache-2.0 OR MIT	1.0
+base64	0.22.1	MIT OR Apache-2.0	1.48.0
+base64	0.23.1	MIT OR Apache-2.0	1.71.0
+bitflags	2.13.2	MIT OR Apache-2.0	1.56.0
+block-buffer	0.10.4	MIT OR Apache-2.0	
+btoi	0.5.0	MIT OR Apache-2.0	1.60
+bufstream	0.1.4	MIT/Apache-2.0	
+bumpalo	3.20.4	MIT OR Apache-2.0	1.71.1
+byteorder	1.5.1	Unlicense OR MIT	1.60
+bytes	1.12.2	MIT	1.57
+cfg-if	1.0.5	MIT OR Apache-2.0	1.32
+cpufeatures	0.2.17	MIT OR Apache-2.0	
+crc32fast	1.5.6	MIT OR Apache-2.0	1.63
+crossbeam-queue	0.3.14	MIT OR Apache-2.0	1.60
+crossbeam-utils	0.8.23	MIT OR Apache-2.0	1.60
+crypto-common	0.1.7	MIT OR Apache-2.0	
+derive_utils	0.16.0	Apache-2.0 OR MIT	1.71
+digest	0.10.7	MIT OR Apache-2.0	
+displaydoc	0.2.7	MIT OR Apache-2.0	1.71.0
+flate2	1.1.11	MIT OR Apache-2.0	1.67.0
+form_urlencoded	1.2.3	MIT OR Apache-2.0	1.51
+futures-core	0.3.34	MIT OR Apache-2.0	1.36
+futures-task	0.3.34	MIT OR Apache-2.0	1.71
+futures-util	0.3.34	MIT OR Apache-2.0	1.71
+generic-array	0.14.7	MIT	
+getrandom	0.3.4	MIT OR Apache-2.0	1.63
+icu_collections	2.4.0	Unicode-3.0	1.88
+icu_locale_core	2.4.0	Unicode-3.0	1.88
+icu_normalizer	2.4.0	Unicode-3.0	1.88
+icu_normalizer_data	2.4.0	Unicode-3.0	1.88
+icu_properties	2.4.0	Unicode-3.0	1.88
+icu_properties_data	2.4.0	Unicode-3.0	1.88
+icu_provider	2.4.0	Unicode-3.0	1.88
+idna	1.1.0	MIT OR Apache-2.0	1.57
+idna_adapter	1.2.2	Apache-2.0 OR MIT	1.86
+io-enum	1.3.0	Apache-2.0 OR MIT	1.71
+itoa	1.0.19	MIT OR Apache-2.0	1.68
+js-sys	0.3.107	MIT OR Apache-2.0	1.81
+libc	0.2.192	MIT OR Apache-2.0	1.65
+litemap	0.8.3	Unicode-3.0	1.82
+lru	0.18.5	MIT	1.85.0
+memchr	2.8.4	Unlicense OR MIT	1.61
+miniz_oxide	0.9.1	MIT OR Zlib OR Apache-2.0	
+mysql	28.0.4	MIT/Apache-2.0	
+mysql_common	0.37.3	MIT OR Apache-2.0	
+named_pipe	0.4.1	MIT OR Apache-2.0	
+num-bigint	0.4.8	MIT OR Apache-2.0	1.60
+num-integer	0.1.47	MIT OR Apache-2.0	1.31
+num-traits	0.2.19	MIT OR Apache-2.0	1.60
+pem	4.0.1	MIT	1.71.0
+percent-encoding	2.3.2	MIT OR Apache-2.0	1.51
+pin-project-lite	0.2.19	Apache-2.0 OR MIT	1.37
+potential_utf	0.1.6	Unicode-3.0	1.82
+proc-macro2	1.0.107	MIT OR Apache-2.0	1.71
+quote	1.0.47	MIT OR Apache-2.0	1.71
+r-efi	5.3.0	MIT OR Apache-2.0 OR LGPL-2.1-or-later	1.68
+regex	1.13.2	MIT OR Apache-2.0	1.65
+regex-automata	0.4.19	MIT OR Apache-2.0	1.65
+regex-syntax	0.8.12	MIT OR Apache-2.0	1.65
+rustversion	1.0.23	MIT OR Apache-2.0	1.31
+saturating	0.1.0	MIT	
+serde	1.0.230	MIT OR Apache-2.0	1.71
+serde_core	1.0.230	MIT OR Apache-2.0	1.71
+serde_derive	1.0.230	MIT OR Apache-2.0	1.71
+serde_json	1.0.157	MIT OR Apache-2.0	1.71
+sha1	0.10.7	MIT OR Apache-2.0	
+sha2	0.10.9	MIT OR Apache-2.0	
+simd-adler32	0.3.10	MIT	
+slab	0.4.12	MIT	1.51
+smallvec	1.16.7	MIT OR Apache-2.0	
+socket2	0.6.7	MIT OR Apache-2.0	1.70
+stable_deref_trait	1.2.1	MIT OR Apache-2.0	
+syn	3.0.10	MIT OR Apache-2.0	1.71
+synstructure	0.14.0	MIT	1.71
+thiserror	2.0.24	MIT OR Apache-2.0	1.77
+thiserror-impl	2.0.24	MIT OR Apache-2.0	1.77
+tinystr	0.8.5	Unicode-3.0	1.82
+twox-hash	2.1.5	MIT	1.81
+typenum	1.20.1	MIT OR Apache-2.0	1.41.0
+unicode-ident	1.0.27	(MIT OR Apache-2.0) AND Unicode-3.0	1.71
+url	2.5.9	MIT OR Apache-2.0	1.63
+utf8_iter	1.1.0	Apache-2.0 OR MIT	1.83
+utf_types	1.0.0	Apache-2.0 OR MIT	1.83
+uuid	1.26.1	Apache-2.0 OR MIT	1.85.0
+version_check	0.9.5	MIT/Apache-2.0	
+wasip2	1.0.4+wasi-0.2.12	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	1.87.0
+wasm-bindgen	0.2.130	MIT OR Apache-2.0	1.81
+wasm-bindgen-macro	0.2.130	MIT OR Apache-2.0	1.81
+wasm-bindgen-macro-support	0.2.130	MIT OR Apache-2.0	1.81
+wasm-bindgen-shared	0.2.130	MIT OR Apache-2.0	1.81
+winapi	0.3.9	MIT/Apache-2.0	
+winapi-i686-pc-windows-gnu	0.4.0	MIT/Apache-2.0	
+winapi-x86_64-pc-windows-gnu	0.4.0	MIT/Apache-2.0	
+windows-link	0.2.1	MIT OR Apache-2.0	1.71
+windows-sys	0.61.2	MIT OR Apache-2.0	1.71
+wit-bindgen	0.57.1	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	1.85.0
+writeable	0.6.4	Unicode-3.0	1.82
+yoke	0.8.4	Unicode-3.0	1.82
+yoke-derive	0.8.4	Unicode-3.0	1.82
+zerofrom	0.1.8	Unicode-3.0	1.71.1
+zerofrom-derive	0.1.8	Unicode-3.0	1.71.1
+zerotrie	0.2.5	Unicode-3.0	1.82
+zerovec	0.11.9	Unicode-3.0	1.83
+zerovec-derive	0.11.7	Unicode-3.0	1.83
+zmij	1.0.23	MIT	1.71

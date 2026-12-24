@@ -1,0 +1,53 @@
+//! 独立 MySQL 适配器的依赖验证边界。
+//!
+//! 此阶段仅验证驱动及核心仓储契约的编译可行性，不提供数据库连接、
+//! schema 初始化、角色持久化或原版 C# 存档迁移。主 workspace 不依赖本 crate。
+
+#[cfg(test)]
+mod tests {
+    use dof100_domain::{AccountId, CharacterId};
+    use dof100_storage::{CharacterRepository, MemoryCharacterRepository};
+    use mysql::{LocalInfileHandler, Opts, OptsBuilder, Pool, PoolConstraints, PoolOpts};
+    use std::{io, time::Duration};
+
+    #[test]
+    fn driver_pool_and_repository_contract_are_send_sync() {
+        fn send_sync<T: Send + Sync>() {}
+        fn repository<T: CharacterRepository>() {}
+        send_sync::<Pool>();
+        send_sync::<AccountId>();
+        send_sync::<CharacterId>();
+        repository::<MemoryCharacterRepository>();
+    }
+
+    #[test]
+    fn socket_only_options_can_be_built_without_connecting() {
+        // 仅合成配置、没有真实 socket 或凭据；不能证明服务器端已安全配置。
+        let handler = LocalInfileHandler::new(|_, _| {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "LOCAL INFILE is not supported",
+            ))
+        });
+        let opts: Opts = OptsBuilder::new()
+            .socket(Some("/synthetic/test-only/mysql.sock"))
+            .prefer_socket(false)
+            .db_name(Some("dof100_rust_test"))
+            .pool_opts(PoolOpts::default().with_constraints(PoolConstraints::new(1, 4).unwrap()))
+            .read_timeout(Some(Duration::from_secs(5)))
+            .write_timeout(Some(Duration::from_secs(5)))
+            .local_infile_handler(Some(handler.clone()))
+            .into();
+        assert_eq!(opts.get_socket(), Some("/synthetic/test-only/mysql.sock"));
+        assert_eq!(opts.get_db_name(), Some("dof100_rust_test"));
+        assert_eq!(opts.get_local_infile_handler(), Some(&handler));
+        assert!(!opts.get_prefer_socket());
+        assert_eq!(
+            opts.get_pool_opts().constraints(),
+            PoolConstraints::new(1, 4).unwrap()
+        );
+        assert_eq!(opts.get_read_timeout(), Some(&Duration::from_secs(5)));
+        assert_eq!(opts.get_write_timeout(), Some(&Duration::from_secs(5)));
+        assert!(opts.get_compress().is_none());
+    }
+}

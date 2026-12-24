@@ -38,3 +38,22 @@ jobs:
           for arg in --self-test --inventory-self-test --purchase-self-test --service-self-test --quest-self-test --fatigue-self-test; do
             cargo run -p dof100-server --release --locked --offline -- "$arg"
           done
+
+      - name: Verify core minimum toolchain with empty registry cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.0 --profile minimal
+          export CARGO_HOME="$(mktemp -d)"
+          export CARGO_TARGET_DIR="$(mktemp -d)"
+          cargo +1.85.0 test --workspace --locked --offline
+      - name: Verify standalone MySQL adapter dependency contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal
+          cargo +1.88.0 fetch --locked --manifest-path adapters/mysql/Cargo.toml
+          cargo +1.88.0 test --locked --offline --manifest-path adapters/mysql/Cargo.toml
+          cargo +1.100.1 fmt --all --check --manifest-path adapters/mysql/Cargo.toml
+          cargo +1.100.1 test --locked --offline --manifest-path adapters/mysql/Cargo.toml
+          cargo +1.100.1 clippy --locked --offline --manifest-path adapters/mysql/Cargo.toml --all-targets -- -D warnings
