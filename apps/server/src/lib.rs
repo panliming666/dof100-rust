@@ -285,3 +285,9 @@ pub use battle_pass::{BattlePassService, CommittedBattlePass, TrustedBattlePassC
 
 mod active_quest561;
 pub use active_quest561::{ActiveQuest561Service, TrustedActiveQuest561};
+
+mod collection33;
+pub use collection33::{
+    Collection33Progress, Collection33Service, SUPPORTED_COLLECTION33_QUESTS,
+    TrustedCollection33Context,
+};
