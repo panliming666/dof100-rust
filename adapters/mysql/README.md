@@ -100,3 +100,20 @@ cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline 
 已获证的原 v1 单/双角色事务及实际重启来自 6fd33c2 前一批隔离 MySQL 8.4.13 真实验证；当前 v2 新实现仍需明确独立真实验收。未实现 C305 wire、原版完整金库、账号点券、迁移或真实玩家资料。
 
 本次 v2 源码经真实 Rust 1.100.1、原锁文件、官方 crates.io fetch 后离线测试：核心241/241、adapter8/8，无失败，7项实际MySQL测试明确 ignored，双workspace fmt/Clippy -D warnings通过。云端未有Docker/mysqld，未连接真实数据库；现有 v1 真库历史证据不能替代新v2验收。
+
+
+## 第三套独立 v2：C305/C25 可信 typed 应用服务集成
+
+仅测试依赖 `dof100-server`，通过实际公开服务和 MySQL 仓储接口验证。此项不增生产依赖、网络、客户端报文/ACK或鉴权能力。原 v1/v2 fixture 的权限与运行时 SQL 不变；v2 合成 fixture 增加110–114账号头及3900/4900拒写角色。必须为本测试另初始化**第三套全新独立可丢弃的 v2 server/datadir/socket/随机 marker/password**，不可复用此前 repository 测试实例（此处使用不同的合成材料与任务规则目录，代数1只属于当前隔离世界）。禁止对真实存档使用。
+
+先运行：
+```sh
+cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_v2_typed_services_atomic_contract -- --ignored --nocapture --test-threads=1
+```
+预期 `MYSQL84_V2_TYPED_SERVICES_CONTRACT_PASS`。测试覆盖可信 C305 当前选角/区域/账号及两边CAS、扣100000金币、头部容量1/版本、同账号双实例争用、第二条SQL触发器拒绝后头和完整角色不变；C25 验证完成3515、材料槽实际扣发、扣金币及持久版本、错误上下文、同角色双实例争用、合法新版本重制、不足材料、SQL失败后完整快照不变。更进一步，两种不同业务并发同角色CAS仅一个成功，C305失败时账号头保持未开通，重新取版本后顺序完成另一操作。
+
+实际正常停止并重启同一第三套隔离服务器，另按名运行：
+```sh
+cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_v2_typed_services_restart_persistence -- --ignored --nocapture --test-threads=1
+```
+预期 `MYSQL84_V2_TYPED_SERVICES_RESTART_PASS`；未实际停启和观察标记不得声称验收。未知 COMMIT/no retry 仍是独立合成探针，不是假称真实断连试验。

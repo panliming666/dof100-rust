@@ -37,11 +37,14 @@ CREATE TABLE dof100_rust_account_cargo (
 INSERT INTO dof100_rust_account_cargo VALUES
     (100,0,0),(101,0,0),(102,18446744073709551615,0),(103,0,0),
     (104,0,0),(105,0,0),(106,0,0),(107,0,0),(108,0,0),(109,1,1);
+-- Typed-service tests use a separate fresh instance with distinct rules/catalog.
+INSERT INTO dof100_rust_account_cargo VALUES
+    (110,0,0),(111,0,0),(112,0,0),(113,0,0),(114,0,0);
 DELIMITER //
 CREATE TRIGGER dof100_rust_test_reject_update BEFORE UPDATE ON dof100_rust_characters
 FOR EACH ROW
 BEGIN
-    IF NEW.character_id IN (900,1900,2900) THEN
+    IF NEW.character_id IN (900,1900,2900,3900,4900) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'synthetic rollback fixture';
     END IF;
 END//
