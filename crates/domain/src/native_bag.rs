@@ -1,4 +1,4 @@
-//! 持久原生槽状态，仅支持已核对的普通赛丽亚物品子集。
+//! 持久原生槽状态，仅支持已核对的赛丽亚商品、晶块及原版 C25 材料子集。
 use crate::{
     COLORLESS_ITEM, COLORLESS_SLOT, Character, Inventory, ItemId, NativeBagView, NativeStack,
     SeriaOffer, SeriaSlotPlan, SeriaTab,
@@ -82,14 +82,7 @@ impl NativeBagState {
             if !occupied.insert(stack.slot) {
                 return Err(NativeBagError::DuplicateSlot);
             }
-            let id =
-                u32::try_from(stack.item.get()).map_err(|_| NativeBagError::UnsupportedItem)?;
-            let (tab, cap) = if id == COLORLESS_ITEM {
-                (SeriaTab::FixedCube(COLORLESS_SLOT), i32::MAX as u64)
-            } else {
-                let offer = SeriaOffer::lookup(id).map_err(|_| NativeBagError::UnsupportedItem)?;
-                (offer.tab, offer.stack_limit)
-            };
+            let (tab,cap)=known_native_item_rule(stack.item)?;
             if stack.quantity == 0 || stack.quantity > cap {
                 return Err(NativeBagError::InvalidQuantity);
             }
@@ -227,6 +220,14 @@ impl NativeBagState {
         Ok(next)
     }
 }
+// 原版已证白名单分类集中在同一处，恢复与移动共用；非本切片模板仍拒绝。
+fn known_native_item_rule(item:ItemId)->Result<(SeriaTab,u64),NativeBagError>{
+    let id=u32::try_from(item.get()).map_err(|_|NativeBagError::UnsupportedItem)?;
+    if id==COLORLESS_ITEM{return Ok((SeriaTab::FixedCube(COLORLESS_SLOT),i32::MAX as u64));}
+    if let Some(cap)=crate::roger_material_stack_limit(id){return Ok((SeriaTab::Material,cap));}
+    let offer=SeriaOffer::lookup(id).map_err(|_|NativeBagError::UnsupportedItem)?;
+    Ok((offer.tab,offer.stack_limit))
+}
 fn legal_for_tab(tab: SeriaTab, extra: u16, slot: u16) -> bool {
     match tab {
         SeriaTab::FixedCube(fixed) => slot == fixed,
@@ -336,16 +337,7 @@ impl NativeBagState {
             .ok_or(NativeBagError::EmptySlots)?
             .item;
         // 原版入口先校验双向类别可放置，哪怕随后是普通叠放。
-        let tab_of = |item: ItemId| -> Result<SeriaTab, NativeBagError> {
-            let id = u32::try_from(item.get()).map_err(|_| NativeBagError::UnsupportedItem)?;
-            if id == COLORLESS_ITEM {
-                Ok(SeriaTab::FixedCube(COLORLESS_SLOT))
-            } else {
-                Ok(SeriaOffer::lookup(id)
-                    .map_err(|_| NativeBagError::UnsupportedItem)?
-                    .tab)
-            }
-        };
+        let tab_of = |item:ItemId| known_native_item_rule(item).map(|rule|rule.0);
         for (occupant, to) in [(source, second), (destination, first)] {
             if let Some(entry) = occupant {
                 if !legal_for_tab(tab_of(entry.item)?, self.extra_slots, to) {
@@ -383,15 +375,7 @@ impl NativeBagState {
                 .map_or(0, |d| d.quantity)
                 .checked_add(quantity)
                 .ok_or(NativeBagError::StackLimit)?;
-            let id =
-                u32::try_from(source.item.get()).map_err(|_| NativeBagError::UnsupportedItem)?;
-            let cap = if id == COLORLESS_ITEM {
-                i32::MAX as u64
-            } else {
-                SeriaOffer::lookup(id)
-                    .map_err(|_| NativeBagError::UnsupportedItem)?
-                    .stack_limit
-            };
+            let (_,cap)=known_native_item_rule(source.item)?;
             if total > cap {
                 return Err(NativeBagError::StackLimit);
             }
