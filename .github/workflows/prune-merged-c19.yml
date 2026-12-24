@@ -1,0 +1,27 @@
+name: Rust 清理已合并C19分支
+on:
+  push:
+    branches: ['ci/rust-branch-cleanup']
+    paths: ['.github/workflows/prune-merged-c19.yml']
+permissions:
+  contents: read
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: true
+          sparse-checkout: .github/workflows
+          sparse-checkout-cone-mode: true
+      - name: Verify identical dev and feature refs and delete
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = 'c7b6557396a0f56edd59cb446dba7257779b0e58'
+          test "$(git ls-remote origin refs/heads/feature/c19-itemspace-contract | cut -f1)" = 'c7b6557396a0f56edd59cb446dba7257779b0e58'
+          git push --atomic '--force-with-lease=refs/heads/feature/c19-itemspace-contract:c7b6557396a0f56edd59cb446dba7257779b0e58' origin ':refs/heads/feature/c19-itemspace-contract'
+          test -z "$(git ls-remote origin refs/heads/feature/c19-itemspace-contract)"
