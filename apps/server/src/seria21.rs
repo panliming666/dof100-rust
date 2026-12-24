@@ -2,8 +2,8 @@
 //! 不实施身份认证、真实宿主接线或网络。
 use crate::ErrorCode;
 use dof100_domain::{
-    AccountId, ExpectedNativeSlot, InventoryRules, NativeBagError, NativeBagState, NativeSlotIdentity,
-    SeriaRoom, SeriaShopError, SeriaSlotPlan,
+    AccountId, ExpectedNativeSlot, InventoryRules, NativeBagError, NativeBagState,
+    NativeSlotIdentity, SeriaRoom, SeriaShopError, SeriaSlotPlan,
 };
 use dof100_storage::{
     CharacterRepository, CharacterVersion, SeriaTransactionError, VersionedCharacter,
@@ -205,7 +205,11 @@ impl<'a, R: CharacterRepository> Seria21Service<'a, R> {
         let old_bag = current.state.native_bag().ok_or(ErrorCode::Unavailable)?;
         let before_slots = slot_identities(old_bag);
         let after_slots = slot_identities(bag);
-        let slots: BTreeSet<_> = before_slots.keys().chain(after_slots.keys()).copied().collect();
+        let slots: BTreeSet<_> = before_slots
+            .keys()
+            .chain(after_slots.keys())
+            .copied()
+            .collect();
         let bag_changes: Vec<_> = slots
             .into_iter()
             .filter_map(|slot| {
