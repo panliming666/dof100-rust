@@ -104,3 +104,6 @@ pub use purchase::{CharacterPurchaseRepository, PurchaseReceipt, PurchaseTransac
 
 mod quest;
 pub use quest::{CharacterQuestRepository, QuestTransactionError};
+
+mod snapshot;
+pub use snapshot::{MAX_SNAPSHOT_BYTES, SNAPSHOT_VERSION, SnapshotCodec, SnapshotError};

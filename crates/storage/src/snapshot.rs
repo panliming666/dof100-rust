@@ -1,0 +1,484 @@
+//! 独立 Rust 角色快照格式 V1。不是 C# JSON 格式或 MySQL 协议。
+use crate::VersionedCharacter;
+use dof100_domain::{
+    AccountId, Character, CharacterId, Inventory, InventoryRules, ItemId, QuestCatalog, QuestId,
+    QuestJournal, QuestProgress,
+};
+use std::{error::Error, fmt, num::NonZeroU64};
+
+const MAGIC: &[u8; 4] = b"DRST";
+pub const SNAPSHOT_VERSION: u16 = 1;
+pub const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SnapshotError {
+    TooLarge,
+    Truncated,
+    InvalidMagic,
+    UnsupportedVersion,
+    RulesMismatch,
+    ChecksumMismatch,
+    InvalidState,
+    TrailingData,
+}
+
+impl fmt::Display for SnapshotError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "snapshot: {self:?}")
+    }
+}
+impl Error for SnapshotError {}
+
+/// 规则代数由可信部署配置管理；任何规则变动必须变更代数并显式迁移。
+pub struct SnapshotCodec<'a> {
+    generation: NonZeroU64,
+    rules: &'a InventoryRules,
+    quests: &'a QuestCatalog,
+}
+
+impl<'a> SnapshotCodec<'a> {
+    pub fn new(
+        generation: NonZeroU64,
+        rules: &'a InventoryRules,
+        quests: &'a QuestCatalog,
+    ) -> Self {
+        Self {
+            generation,
+            rules,
+            quests,
+        }
+    }
+
+    pub fn encode(&self, row: &VersionedCharacter) -> Result<Vec<u8>, SnapshotError> {
+        let state = &row.state;
+        // 同样验证写入与恢复规则；禁止生成当前配置自己无法读回的快照。
+        state
+            .inventory()
+            .occupied_slots(self.rules)
+            .map_err(|_| SnapshotError::InvalidState)?;
+        QuestJournal::restore(
+            self.quests,
+            state.quests().records(),
+            state.quests().consumed_events(),
+        )
+        .map_err(|_| SnapshotError::InvalidState)?;
+        let mut out = Vec::new();
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
+        push_u64(&mut out, self.generation.get());
+        push_u64(&mut out, row.revision);
+        push_u64(&mut out, state.id().get());
+        push_u64(&mut out, state.owner().get());
+        out.push(state.level());
+        push_u64(&mut out, state.gold());
+        let name = state.name().as_bytes();
+        push_count(&mut out, name.len())?;
+        out.extend_from_slice(name);
+        push_count(&mut out, state.inventory().counts().count())?;
+        for (id, qty) in state.inventory().counts() {
+            ensure_space(&out, 16)?;
+            push_u64(&mut out, id.get());
+            push_u64(&mut out, qty);
+        }
+        push_count(&mut out, state.quests().records().count())?;
+        for (id, progress) in state.quests().records() {
+            ensure_space(&out, 17)?;
+            push_u64(&mut out, id.get());
+            match progress {
+                QuestProgress::Active { next_step } => {
+                    out.push(0);
+                    push_u64(
+                        &mut out,
+                        u64::try_from(next_step).map_err(|_| SnapshotError::InvalidState)?,
+                    );
+                }
+                QuestProgress::Completed => {
+                    out.push(1);
+                    push_u64(&mut out, 0);
+                }
+            }
+        }
+        push_count(&mut out, state.quests().consumed_events().count())?;
+        for id in state.quests().consumed_events() {
+            ensure_space(&out, 8)?;
+            push_u64(&mut out, id.get());
+        }
+        // CRC32 只用于检测意外损坏，不是认证或加密。
+        let checksum = crc32(&out);
+        out.extend_from_slice(&checksum.to_le_bytes());
+        Ok(out)
+    }
+
+    pub fn decode(&self, bytes: &[u8]) -> Result<VersionedCharacter, SnapshotError> {
+        if bytes.len() > MAX_SNAPSHOT_BYTES {
+            return Err(SnapshotError::TooLarge);
+        }
+        let payload_len = bytes.len().checked_sub(4).ok_or(SnapshotError::Truncated)?;
+        let (payload, check) = bytes.split_at(payload_len);
+        if crc32(payload)
+            != u32::from_le_bytes(check.try_into().map_err(|_| SnapshotError::Truncated)?)
+        {
+            return Err(SnapshotError::ChecksumMismatch);
+        }
+        let mut input = Reader(payload);
+        if input.take(4)? != MAGIC {
+            return Err(SnapshotError::InvalidMagic);
+        }
+        if u16::from_le_bytes(input.array()?) != SNAPSHOT_VERSION {
+            return Err(SnapshotError::UnsupportedVersion);
+        }
+        if input.u64()? != self.generation.get() {
+            return Err(SnapshotError::RulesMismatch);
+        }
+        let revision = input.u64()?;
+        let id = CharacterId::new(input.u64()?).map_err(|_| SnapshotError::InvalidState)?;
+        let owner = AccountId::new(input.u64()?).map_err(|_| SnapshotError::InvalidState)?;
+        let level = input.byte()?;
+        let gold = input.u64()?;
+        let name_len = input.count(1)?;
+        let name =
+            std::str::from_utf8(input.take(name_len)?).map_err(|_| SnapshotError::InvalidState)?;
+        let mut counts = Vec::new();
+        for _ in 0..input.count(16)? {
+            let id = ItemId::new(input.u64()?).map_err(|_| SnapshotError::InvalidState)?;
+            counts.push((id, input.u64()?));
+        }
+        let mut records = Vec::new();
+        for _ in 0..input.count(17)? {
+            let id = QuestId::new(input.u64()?).map_err(|_| SnapshotError::InvalidState)?;
+            let tag = input.byte()?;
+            let step = input.u64()?;
+            let progress = match tag {
+                0 => QuestProgress::Active {
+                    next_step: usize::try_from(step).map_err(|_| SnapshotError::InvalidState)?,
+                },
+                1 if step == 0 => QuestProgress::Completed,
+                _ => return Err(SnapshotError::InvalidState),
+            };
+            records.push((id, progress));
+        }
+        let mut events = Vec::new();
+        for _ in 0..input.count(8)? {
+            events.push(NonZeroU64::new(input.u64()?).ok_or(SnapshotError::InvalidState)?);
+        }
+        if !input.0.is_empty() {
+            return Err(SnapshotError::TrailingData);
+        }
+        let inventory =
+            Inventory::from_counts(self.rules, counts).map_err(|_| SnapshotError::InvalidState)?;
+        let quests = QuestJournal::restore(self.quests, records, events)
+            .map_err(|_| SnapshotError::InvalidState)?;
+        let state =
+            Character::restore_with_inventory(id, owner, name.to_owned(), level, gold, inventory)
+                .map_err(|_| SnapshotError::InvalidState)?
+                .with_restored_quests(quests);
+        Ok(VersionedCharacter { state, revision })
+    }
+}
+
+fn ensure_space(out: &[u8], extra: usize) -> Result<(), SnapshotError> {
+    if out.len() > MAX_SNAPSHOT_BYTES - 4 - extra {
+        return Err(SnapshotError::TooLarge);
+    }
+    Ok(())
+}
+fn push_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+fn push_count(out: &mut Vec<u8>, count: usize) -> Result<(), SnapshotError> {
+    ensure_space(out, 4)?;
+    out.extend_from_slice(
+        &u32::try_from(count)
+            .map_err(|_| SnapshotError::TooLarge)?
+            .to_le_bytes(),
+    );
+    Ok(())
+}
+
+struct Reader<'a>(&'a [u8]);
+impl<'a> Reader<'a> {
+    fn take(&mut self, len: usize) -> Result<&'a [u8], SnapshotError> {
+        let (head, tail) = self
+            .0
+            .split_at_checked(len)
+            .ok_or(SnapshotError::Truncated)?;
+        self.0 = tail;
+        Ok(head)
+    }
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], SnapshotError> {
+        self.take(N)?
+            .try_into()
+            .map_err(|_| SnapshotError::Truncated)
+    }
+    fn byte(&mut self) -> Result<u8, SnapshotError> {
+        Ok(self.array::<1>()?[0])
+    }
+    fn u64(&mut self) -> Result<u64, SnapshotError> {
+        Ok(u64::from_le_bytes(self.array()?))
+    }
+    fn count(&mut self, min_size: usize) -> Result<usize, SnapshotError> {
+        let n = u32::from_le_bytes(self.array()?) as usize;
+        if n > self.0.len() / min_size {
+            return Err(SnapshotError::Truncated);
+        }
+        Ok(n)
+    }
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = !0_u32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
+        }
+    }
+    !crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn crc32_standard_check_value() {
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    }
+}
+
+#[cfg(test)]
+mod codec_tests {
+    use super::*;
+    use dof100_domain::{ItemChange, QuestDefinition, QuestSignal, QuestStep, VerifiedQuestEvent};
+
+    fn nz(n: u64) -> NonZeroU64 {
+        NonZeroU64::new(n).unwrap()
+    }
+    fn item(n: u64) -> ItemId {
+        ItemId::new(n).unwrap()
+    }
+    fn quest(n: u64) -> QuestId {
+        QuestId::new(n).unwrap()
+    }
+    fn signal() -> QuestSignal {
+        QuestSignal::NpcDialogue(nz(1))
+    }
+    fn rules() -> InventoryRules {
+        InventoryRules::new(2, [(item(1), 5), (item(2), 5)]).unwrap()
+    }
+    fn catalog() -> QuestCatalog {
+        let step = QuestStep {
+            signal: signal(),
+            materials: vec![],
+            rewards: vec![(item(2), 1)],
+            reward_gold: 3,
+        };
+        QuestCatalog::new([
+            QuestDefinition {
+                id: quest(1),
+                prerequisites: vec![],
+                steps: vec![step.clone()],
+            },
+            QuestDefinition {
+                id: quest(2),
+                prerequisites: vec![quest(1)],
+                steps: vec![step.clone(), step],
+            },
+        ])
+        .unwrap()
+    }
+    fn row(rules: &InventoryRules, catalog: &QuestCatalog) -> VersionedCharacter {
+        let mut state = Character::restore(
+            CharacterId::new(7).unwrap(),
+            AccountId::new(5).unwrap(),
+            "合成存档".into(),
+            42,
+            100,
+        )
+        .unwrap();
+        state
+            .apply_inventory_batch(
+                rules,
+                &[ItemChange::Grant {
+                    item: item(1),
+                    quantity: 5,
+                }],
+            )
+            .unwrap();
+        state.start_quest(catalog, quest(1)).unwrap();
+        state
+            .advance_quest(
+                catalog,
+                rules,
+                quest(1),
+                0,
+                VerifiedQuestEvent {
+                    id: nz(10),
+                    signal: signal(),
+                },
+            )
+            .unwrap();
+        state.start_quest(catalog, quest(2)).unwrap();
+        state
+            .advance_quest(
+                catalog,
+                rules,
+                quest(2),
+                0,
+                VerifiedQuestEvent {
+                    id: nz(11),
+                    signal: signal(),
+                },
+            )
+            .unwrap();
+        VersionedCharacter {
+            state,
+            revision: 99,
+        }
+    }
+    fn recheck(bytes: &mut [u8]) {
+        let p = bytes.len() - 4;
+        let crc = crc32(&bytes[..p]);
+        bytes[p..].copy_from_slice(&crc.to_le_bytes());
+    }
+
+    #[test]
+    fn full_roundtrip_preserves_progress_events_assets_and_revision() {
+        let rules = rules();
+        let catalog = catalog();
+        let codec = SnapshotCodec::new(nz(1), &rules, &catalog);
+        let original = row(&rules, &catalog);
+        let bytes = codec.encode(&original).unwrap();
+        let mut recovered = codec.decode(&bytes).unwrap();
+        assert_eq!(recovered, original);
+        assert_eq!(codec.encode(&recovered).unwrap(), bytes);
+        assert_eq!(
+            recovered.state.advance_quest(
+                &catalog,
+                &rules,
+                quest(2),
+                1,
+                VerifiedQuestEvent {
+                    id: nz(10),
+                    signal: signal()
+                }
+            ),
+            Err(dof100_domain::QuestError::DuplicateEvent)
+        );
+        recovered
+            .state
+            .advance_quest(
+                &catalog,
+                &rules,
+                quest(2),
+                1,
+                VerifiedQuestEvent {
+                    id: nz(12),
+                    signal: signal(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            recovered.state.quests().progress(quest(2)),
+            Some(QuestProgress::Completed)
+        );
+    }
+
+    #[test]
+    fn damaged_truncated_trailing_and_oversized_bytes_fail() {
+        let rules = rules();
+        let catalog = catalog();
+        let codec = SnapshotCodec::new(nz(1), &rules, &catalog);
+        let bytes = codec.encode(&row(&rules, &catalog)).unwrap();
+        for cut in 0..bytes.len() {
+            assert!(codec.decode(&bytes[..cut]).is_err(), "truncation at {cut}");
+        }
+        for index in 0..bytes.len() {
+            let mut damaged = bytes.clone();
+            damaged[index] ^= 1;
+            assert_eq!(codec.decode(&damaged), Err(SnapshotError::ChecksumMismatch));
+        }
+        let mut extra = bytes[..bytes.len() - 4].to_vec();
+        extra.extend_from_slice(&[1, 0, 0, 0, 0]);
+        recheck(&mut extra);
+        assert_eq!(codec.decode(&extra), Err(SnapshotError::TrailingData));
+        assert_eq!(
+            codec.decode(&vec![0; MAX_SNAPSHOT_BYTES + 1]),
+            Err(SnapshotError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn unsupported_version_wrong_rules_and_magic_fail_even_with_valid_checksum() {
+        let rules = rules();
+        let catalog = catalog();
+        let codec = SnapshotCodec::new(nz(1), &rules, &catalog);
+        let bytes = codec.encode(&row(&rules, &catalog)).unwrap();
+        let mut invalid = bytes.clone();
+        invalid[4..6].copy_from_slice(&2_u16.to_le_bytes());
+        recheck(&mut invalid);
+        assert_eq!(
+            codec.decode(&invalid),
+            Err(SnapshotError::UnsupportedVersion)
+        );
+        let mut invalid = bytes.clone();
+        invalid[0] = b'X';
+        recheck(&mut invalid);
+        assert_eq!(codec.decode(&invalid), Err(SnapshotError::InvalidMagic));
+        let other = SnapshotCodec::new(nz(2), &rules, &catalog);
+        assert_eq!(other.decode(&bytes), Err(SnapshotError::RulesMismatch));
+    }
+
+    #[test]
+    fn valid_checksum_does_not_bypass_domain_validation_or_bounds() {
+        let rules = rules();
+        let catalog = catalog();
+        let codec = SnapshotCodec::new(nz(1), &rules, &catalog);
+        let bytes = codec.encode(&row(&rules, &catalog)).unwrap();
+        // V1 布局：magic(4), version(2), generation(8), revision(8), id(8), owner(8), level(1), gold(8), name_len(4).
+        let mut invalid = bytes.clone();
+        invalid[22..30].fill(0);
+        recheck(&mut invalid);
+        assert_eq!(codec.decode(&invalid), Err(SnapshotError::InvalidState));
+        let mut invalid = bytes.clone();
+        invalid[38] = 0;
+        recheck(&mut invalid);
+        assert_eq!(codec.decode(&invalid), Err(SnapshotError::InvalidState));
+        let mut invalid = bytes.clone();
+        invalid[47..51].copy_from_slice(&u32::MAX.to_le_bytes());
+        recheck(&mut invalid);
+        assert_eq!(codec.decode(&invalid), Err(SnapshotError::Truncated));
+        let mut invalid = bytes.clone();
+        invalid[51] = 0xff;
+        recheck(&mut invalid);
+        assert_eq!(codec.decode(&invalid), Err(SnapshotError::InvalidState));
+        // 更严格规则不能恢复旧的超容量库存。
+        let limited = InventoryRules::new(1, [(item(1), 5), (item(2), 5)]).unwrap();
+        let constrained = SnapshotCodec::new(nz(1), &limited, &catalog);
+        assert_eq!(constrained.decode(&bytes), Err(SnapshotError::InvalidState));
+        assert_eq!(
+            constrained.encode(&row(&rules, &catalog)),
+            Err(SnapshotError::InvalidState)
+        );
+    }
+
+    #[test]
+    fn quest_restore_rejects_invalid_progress_prerequisite_and_event_log() {
+        let c = catalog();
+        assert_eq!(
+            QuestJournal::restore(&c, [(quest(1), QuestProgress::Active { next_step: 1 })], []),
+            Err(dof100_domain::QuestError::InvalidJournal)
+        );
+        assert_eq!(
+            QuestJournal::restore(&c, [(quest(2), QuestProgress::Active { next_step: 0 })], []),
+            Err(dof100_domain::QuestError::InvalidJournal)
+        );
+        assert_eq!(
+            QuestJournal::restore(&c, [(quest(1), QuestProgress::Completed)], []),
+            Err(dof100_domain::QuestError::InvalidJournal)
+        );
+        assert_eq!(
+            QuestJournal::restore(&c, [(quest(1), QuestProgress::Completed)], [nz(1), nz(1)]),
+            Err(dof100_domain::QuestError::InvalidJournal)
+        );
+    }
+}

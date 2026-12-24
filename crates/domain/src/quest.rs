@@ -11,6 +11,9 @@ use std::{
 pub struct QuestId(NonZeroU64);
 
 impl QuestId {
+    pub fn get(self) -> u64 {
+        self.0.get()
+    }
     pub fn new(id: u64) -> Result<Self, QuestError> {
         NonZeroU64::new(id)
             .map(Self)
@@ -55,6 +58,7 @@ pub enum QuestProgress {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QuestError {
     InvalidDefinition,
+    InvalidJournal,
     UnknownQuest,
     PrerequisiteMissing,
     AlreadyStarted,
@@ -150,6 +154,59 @@ pub struct QuestJournal {
 }
 
 impl QuestJournal {
+    /// 仅用于可信快照恢复；检查目录依赖、活动索引、重复记录及事件计数。
+    pub fn restore(
+        catalog: &QuestCatalog,
+        progress: impl IntoIterator<Item = (QuestId, QuestProgress)>,
+        consumed_events: impl IntoIterator<Item = NonZeroU64>,
+    ) -> Result<Self, QuestError> {
+        let mut journal = Self::default();
+        let mut completed_steps = 0_usize;
+        for (id, progress) in progress {
+            let definition = catalog.get(id)?;
+            let steps = match progress {
+                QuestProgress::Active { next_step } if next_step < definition.steps.len() => {
+                    next_step
+                }
+                QuestProgress::Active { .. } => return Err(QuestError::InvalidJournal),
+                QuestProgress::Completed => definition.steps.len(),
+            };
+            completed_steps = completed_steps
+                .checked_add(steps)
+                .ok_or(QuestError::InvalidJournal)?;
+            if journal.progress.insert(id, progress).is_some() {
+                return Err(QuestError::InvalidJournal);
+            }
+        }
+        for id in journal.progress.keys() {
+            if catalog
+                .get(*id)?
+                .prerequisites
+                .iter()
+                .any(|id| journal.progress(*id) != Some(QuestProgress::Completed))
+            {
+                return Err(QuestError::InvalidJournal);
+            }
+        }
+        for event in consumed_events {
+            if !journal.consumed_events.insert(event) {
+                return Err(QuestError::InvalidJournal);
+            }
+        }
+        if journal.consumed_events.len() != completed_steps {
+            return Err(QuestError::InvalidJournal);
+        }
+        Ok(journal)
+    }
+
+    pub fn records(&self) -> impl Iterator<Item = (QuestId, QuestProgress)> + '_ {
+        self.progress.iter().map(|(&id, &progress)| (id, progress))
+    }
+
+    pub fn consumed_events(&self) -> impl Iterator<Item = NonZeroU64> + '_ {
+        self.consumed_events.iter().copied()
+    }
+
     pub fn progress(&self, id: QuestId) -> Option<QuestProgress> {
         self.progress.get(&id).copied()
     }

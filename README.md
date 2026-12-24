@@ -89,3 +89,5 @@ QUEST_SELF_TEST_PASS revision=2 gold=5 items=2 backend=memory network=disabled
 ```
 
 仅为固定合成目录及内存任务日志验证，非真实 DNF 任务、NPC 对话协议、事件认证或 MySQL 存档。
+
+Rust 角色快照 V1 已提供独立字节编码/恢复接口 `SnapshotCodec`：包含账号/角色标识、角色 revision、基本属性、全部背包数量、任务进度及成功消费事件 ID。格式版本、规则代数、长度、CRC32 与领域约束不符均拒绝；CRC32 仅检测意外损坏，不提供认证。当前只是可供后续持久化层使用的编码，不是实际数据库、原版 C# 存档格式或兼容导入器。

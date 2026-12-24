@@ -105,6 +105,12 @@ impl Character {
         Ok(state)
     }
 
+    /// 仅供持久化边界恢复已经按目录校验的日志。
+    pub fn with_restored_quests(mut self, quests: QuestJournal) -> Self {
+        self.quests = quests;
+        self
+    }
+
     pub fn new(id: CharacterId, owner: AccountId, name: String) -> Result<Self, DomainError> {
         Self::restore(id, owner, name, 1, 0)
     }
