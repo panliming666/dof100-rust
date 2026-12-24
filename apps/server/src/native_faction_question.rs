@@ -63,15 +63,22 @@ impl<'a, R: CharacterRepository> FactionQuestionService<'a, R> {
             ..trusted.original
         };
         let proposal = plan_answer(current, request).map_err(map_error)?;
-        Ok(FactionAnswerPlan { version: expected, proposal })
+        Ok(FactionAnswerPlan {
+            version: expected,
+            proposal,
+        })
     }
 }
 
 fn map_error(error: FactionQuestionError) -> ErrorCode {
     match error {
-        FactionQuestionError::InvalidBody | FactionQuestionError::InvalidChoice => ErrorCode::InvalidCommand,
+        FactionQuestionError::InvalidBody | FactionQuestionError::InvalidChoice => {
+            ErrorCode::InvalidCommand
+        }
         FactionQuestionError::InvalidSavedState => ErrorCode::Unavailable,
-        FactionQuestionError::WrongLocation | FactionQuestionError::WrongJob | FactionQuestionError::Ineligible => ErrorCode::EligibilityRequired,
+        FactionQuestionError::WrongLocation
+        | FactionQuestionError::WrongJob
+        | FactionQuestionError::Ineligible => ErrorCode::EligibilityRequired,
         FactionQuestionError::ConflictingChoice => ErrorCode::Conflict,
     }
 }

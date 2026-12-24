@@ -3,8 +3,8 @@ use crate::{
     CommittedCharmMove, ErrorCode, InventorySyncError, NativeCharmService,
     TrustedInventoryProjection, inventory_sync::plan_main_bag,
 };
-use dof100_domain::{AccountId, ExpectedNativeSlot, NativeMoveRequest};
 use dof100_domain::native_charm::TrustedCharmMoveEvidence;
+use dof100_domain::{AccountId, ExpectedNativeSlot, NativeMoveRequest};
 use dof100_storage::{CharacterRepository, CharacterVersion};
 use dof100_wire::{InventoryNotification, MoveItemspaceReply, MoveItemspaceRequest, ServerBody};
 
@@ -91,7 +91,10 @@ impl<'a, R: CharacterRepository> CharmC19Service<'a, R> {
             slot: request.destination.slot,
             identity: request.source.identity,
         };
-        let bag = saved.state.native_bag().ok_or(ErrorCode::CommitOutcomeUnknown)?;
+        let bag = saved
+            .state
+            .native_bag()
+            .ok_or(ErrorCode::CommitOutcomeUnknown)?;
         if saved.state.owner() != caller
             || saved.state.id() != expected.id
             || Some(saved.revision) != expected.revision.checked_add(1)

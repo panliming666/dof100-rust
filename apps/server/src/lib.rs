@@ -271,4 +271,6 @@ mod charm_c19;
 pub use charm_c19::{CharmC19Context, CharmC19Service, CommittedCharmC19};
 
 mod native_faction_question;
-pub use native_faction_question::{FactionAnswerPlan, FactionQuestionService, TrustedFactionQuestionState};
+pub use native_faction_question::{
+    FactionAnswerPlan, FactionQuestionService, TrustedFactionQuestionState,
+};
