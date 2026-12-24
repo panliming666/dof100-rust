@@ -284,6 +284,7 @@ pub use charm_c19::{CharmC19Context, CharmC19Service, CommittedCharmC19};
 mod native_faction_question;
 pub use native_faction_question::{
     FactionAnswerPlan, FactionQuestionService, TrustedFactionQuestionState,
+    CommittedFactionAnswer, FactionAnswerService, TrustedFactionAnswerContext,
 };
 
 mod native_story_range;

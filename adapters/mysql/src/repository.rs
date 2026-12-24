@@ -617,6 +617,7 @@ impl AccountCargoRepository for MysqlCharacterRepository<'_> {
 mod battle_pass;
 mod cargo_expansion;
 mod quest_service;
+mod native_faction;
 
 #[cfg(test)]
 mod tests;

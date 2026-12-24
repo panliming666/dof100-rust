@@ -34,8 +34,8 @@ impl VersionedCharacter {
         if self.state.native_wear().is_some() && state.native_wear().is_none() {
             return Err(StoreError::NativeStateWouldBeLost);
         }
-        // Stage A only restores/initializes trusted faction state. Do not
-        // let a generic asset write erase or change established native evidence.
+        // Generic asset writes must not erase or change original faction evidence.
+        // Only the dedicated faction answer transaction can advance it.
         if self.state.native_faction().is_some()
             && self.state.native_faction() != state.native_faction()
         {
@@ -186,3 +186,6 @@ pub use battle_pass::{
 
 mod battle_pass_snapshot;
 pub use battle_pass_snapshot::{BattlePassSnapshotCodec, MAX_BATTLE_PASS_SNAPSHOT_BYTES};
+
+mod native_faction;
+pub use native_faction::{CharacterFactionRepository, FactionTransactionError, NativeFactionWrite};

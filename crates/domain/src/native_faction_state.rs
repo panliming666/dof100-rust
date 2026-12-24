@@ -49,7 +49,7 @@ pub struct NativeFactionLocation {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeFactionTransition {
-    /// A detached candidate. Stage A has no persistent answer mutation.
+    /// A detached candidate, not a successful persisted answer.
     Record(NativeFactionState),
     Replay,
 }
@@ -160,5 +160,41 @@ impl Character {
         }
         self.native_faction = Some(state);
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeFactionAnswerEffect {
+    Recorded,
+    Replay,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeFactionAnswerError {
+    MissingState,
+    WrongCharacter,
+    Question(FactionQuestionError),
+}
+
+impl Character {
+    /// Only the specialized repository answer CAS may persist this change.
+    /// Ordinary CharacterRepository::save still rejects any existing native
+    /// faction state difference. Uses actual saved role level/job/history.
+    pub fn apply_native_faction_answer(
+        &mut self,
+        location: NativeFactionLocation,
+        request: QuestionRequest,
+    ) -> Result<NativeFactionAnswerEffect, NativeFactionAnswerError> {
+        let state = self.native_faction.as_ref().ok_or(NativeFactionAnswerError::MissingState)?;
+        if state.snapshot().owner != self.owner() || state.snapshot().character != self.id() {
+            return Err(NativeFactionAnswerError::WrongCharacter);
+        }
+        match state.plan(self.level(), location, request).map_err(NativeFactionAnswerError::Question)? {
+            NativeFactionTransition::Replay => Ok(NativeFactionAnswerEffect::Replay),
+            NativeFactionTransition::Record(next) => {
+                self.native_faction = Some(next);
+                Ok(NativeFactionAnswerEffect::Recorded)
+            }
+        }
     }
 }

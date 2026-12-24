@@ -1,0 +1,7 @@
+# 原版阵营答题真实角色CAS（阶段B，待验证）
+
+固定 C#57de1c829bbfd0afaaf9f5be7b69d5b619ecd869：CharStore.FactionChoices.cs f98ce0b0，GameServer.FactionQuestion.cs e2918486，quest-catalog.json f83c616e 明确3868 非job11、3869 仅job11，[answer]规则与先前已验证 pure plan 相同。原职业Targets/NonTargets中grow/stage为wildcard；本接口使用真实已持久 NativeFactionState job/grow/active/completed，不猜新阶段限制也不接外部自报。真实角色level与已存前置3867、互斥历史、当前本人Town22/3，精确6字节C33才可规划。原C#首次回答原子保存answer和wisdom_map_ready，同样已ready答复不写，改答拒；已完成同一真实答复保留重放，缺答案的旧完成不回填。
+
+原V5可选状态已合并，缺失None不能答，不访问/迁移旧真实数据。独立Character专用回答只改变该选项与ready；旧通用save对已有Some的一切差异仍拒绝，禁止借通用资产保存替换状态。专用checked_faction_answer只接受真实版本和可信地点/request，不接受提交任意Character；Record+1 revision，Replay原完整row。Memory同锁更新；SnapshotFile同锁候选/同一原子写路径，仅专用Replay确认rows相同直接返回、不rename；MySQL现有锁/原事务、SELECT FOR UPDATE、Record才UPDATE，Replay无UPDATE，未知commit不重试。应用保存前独立计算预期，校验实返回回执完全一致并再次实际readback；如可能已经写入但不能确认返回 CommitOutcomeUnknown，不盲重试。旧read-only FactionQuestionService保持兼容；没有C34、任务完成、奖励、技能、登录、网络或真实账号。
+
+六个应用具名专项（Unix含实际文件重开及Replay inode不变），Memory全部5答案、同答/变更/身份等级/旧None/legacy、通用save拒、伪回执测试明确不作为实际写入证据。MySQL两个明确ignored入口必须仅使用新的独立已授权V1 fixture，现有固定角色900/1900触发器分别验证写入实际rollback和Replay不UPDATE；真实两连接同版本只一成功；实际重启同datadir后复读和Replay。命令为 `cargo test --manifest-path adapters/mysql/Cargo.toml --test native_faction mysql84_v1_native_faction_answer_contract -- --ignored --nocapture`，重启后 `... mysql84_v1_native_faction_answer_restart -- --ignored --nocapture`；标志 MYSQL84_V1_NATIVE_FACTION_ANSWER_CONTRACT_PASS / MYSQL84_V1_NATIVE_FACTION_ANSWER_RESTART_PASS。初稿尚未运行；等待统一CI，不写SQL schema或使用实际用户数据库。
