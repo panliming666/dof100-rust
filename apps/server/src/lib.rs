@@ -219,6 +219,11 @@ pub use native_sort::{
     NativeSortContext, NativeSortResult, NativeSortService, TrustedNativeSortEvidence,
 };
 
+mod native_material_sort;
+pub use native_material_sort::{
+    NativeMaterialSortResult, NativeMaterialSortService, TrustedNativeMaterialMergeEvidence,
+};
+
 mod native_wear;
 pub use native_wear::{NativeWearContext, NativeWearService};
 
@@ -324,4 +329,15 @@ pub use native_awakening_materials::{
 mod battle_pass1767;
 pub use battle_pass1767::{
     BattlePass1767Error, BattlePass1767Service, CommittedBattlePass1767, TrustedShopVisit1767,
+};
+
+mod native_faction_abandon;
+pub use native_faction_abandon::{
+    CommittedFactionAbandon, FactionAbandonService, TrustedFactionAbandonContext,
+};
+
+mod native_title_sale;
+pub use native_title_sale::{
+    CommittedNativeTitleSale, NativeTitleSaleContext, NativeTitleSaleService,
+    NativeTitleSaleServiceError,
 };

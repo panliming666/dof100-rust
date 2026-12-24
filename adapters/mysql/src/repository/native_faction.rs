@@ -27,3 +27,23 @@ impl CharacterFactionRepository for MysqlCharacterRepository<'_> {
         })
     }
 }
+
+impl dof100_storage::CharacterFactionAbandonRepository for MysqlCharacterRepository<'_> {
+    fn abandon_native_faction(
+        &self,
+        expected: CharacterVersion,
+        current_player: bool,
+        quest: u16,
+    ) -> Result<
+        dof100_storage::NativeFactionAbandonWrite,
+        dof100_storage::FactionAbandonTransactionError,
+    > {
+        self.write(|tx| {
+            let current = self.read_row(tx, true, expected.owner, expected.id)?;
+            let candidate = current.checked_faction_abandon(expected, current_player, quest)?;
+            let payload = self.encode_checked(candidate.row())?;
+            Self::update_checked(tx, candidate.row(), expected.revision, payload)?;
+            Ok(candidate)
+        })
+    }
+}

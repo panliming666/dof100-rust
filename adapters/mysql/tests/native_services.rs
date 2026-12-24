@@ -2,15 +2,17 @@
 #![cfg(unix)]
 use dof100_domain::{
     AccountId, Character, CharacterId, EquipmentInstance, ExpectedNativeSlot, FatigueDay,
-    FatigueState, Inventory, InventoryRules, ItemId, NativeBagState, NativeMoveRequest,
-    NativeSlotIdentity, NativeSortEvidence, NativeSortRequest, NativeStack, NativeTitleInstance,
-    NativeWearState, QuestCatalog, SeriaOffer, TITLE_ACTOR_SLOT, TITLE_ITEM, TitleBagPosition,
-    TitleExchangeRequest, TitleRecordEvidence, TrustedTitleRecordProjection,
+    FatigueState, Inventory, InventoryRules, ItemId, NATIVE_SORT_MERGE_MATERIALS, NativeBagState,
+    NativeMaterialTripleEvidence, NativeMoveRequest, NativeSlotIdentity, NativeSortEvidence,
+    NativeSortRequest, NativeStack, NativeTitleInstance, NativeWearState, QuestCatalog, SeriaOffer,
+    TITLE_ACTOR_SLOT, TITLE_ITEM, TitleBagPosition, TitleExchangeRequest, TitleRecordEvidence,
+    TrustedTitleRecordProjection,
 };
 use dof100_mysql_adapter::{MysqlCharacterRepository, SyntheticMysqlConfig};
 use dof100_server::{
-    ErrorCode as E, NativeMoveContext, NativeMoveService, NativeSortContext, NativeSortResult,
-    NativeSortService, NativeWearContext, NativeWearService, TrustedNativeSortEvidence,
+    ErrorCode as E, NativeMaterialSortResult, NativeMaterialSortService, NativeMoveContext,
+    NativeMoveService, NativeSortContext, NativeSortResult, NativeSortService, NativeWearContext,
+    NativeWearService, TrustedNativeMaterialMergeEvidence, TrustedNativeSortEvidence,
 };
 use dof100_storage::{
     CharacterNativeBagRepository, CharacterNativeWearRepository, CharacterRepository,
@@ -159,6 +161,97 @@ fn sort_role(n: u64, duplicate: bool) -> Character {
     )
     .unwrap();
     c
+}
+
+fn merge_role(n: u64, template: u32, first: u64, second: u64) -> Character {
+    let stacks = vec![
+        stack(121, template, first),
+        stack(3, 1106, 2),
+        stack(122, template, second),
+        stack(124, template, 6),
+        stack(9, TITLE_ITEM, 1),
+    ];
+    let mut counts = std::collections::BTreeMap::<ItemId, u64>::new();
+    for row in &stacks {
+        *counts.entry(row.item).or_default() += row.quantity;
+    }
+    let mut c = Character::restore_with_inventory(
+        id(n),
+        owner(204),
+        format!("synthetic merge {n}"),
+        100,
+        99,
+        Inventory::from_counts(&rules(), counts).unwrap(),
+    )
+    .unwrap();
+    c.initialize_native_bag(
+        NativeBagState::restore(8, stacks, [123, 124], [instance(9, 1)], nz(3)).unwrap(),
+    )
+    .unwrap();
+    c.initialize_native_wear(NativeWearState::restore(Some(title(2)), false).unwrap())
+        .unwrap();
+    c.initialize_fatigue(
+        FatigueState::restore(156, 20, Some(FatigueDay::from_ordinal(1)), [nz(5)]).unwrap(),
+    )
+    .unwrap();
+    c
+}
+
+fn merge_original(
+    store: &impl CharacterRepository,
+    row: &VersionedCharacter,
+) -> Result<NativeMaterialSortResult, E> {
+    NativeMaterialSortService::new(store).sort_merge_trusted(
+        row.state.owner(),
+        NativeSortContext {
+            selected: Some(version(row)),
+            current_player: true,
+            town: true,
+        },
+        SORT_MATERIALS,
+        Some(TrustedNativeMaterialMergeEvidence {
+            scope: TrustedNativeSortEvidence {
+                character: version(row),
+                category: SORT_MATERIALS.supported_category().unwrap(),
+                metadata: NativeSortEvidence::ConfirmedAbsent,
+                references: NativeSortEvidence::ConfirmedAbsent,
+            },
+            triples: NativeMaterialTripleEvidence::ConfirmedExact,
+        }),
+    )
+}
+
+fn assert_material_merge(row: &VersionedCharacter, template: u32, first: u64, second: u64) {
+    let before = merge_role(row.state.id().get(), template, first, second);
+    assert_eq!(row.state.inventory(), before.inventory());
+    assert_eq!(row.state.gold(), before.gold());
+    assert_eq!(row.state.quests(), before.quests());
+    assert_eq!(row.state.native_wear(), before.native_wear());
+    assert_eq!(row.state.fatigue(), before.fatigue());
+    let bag = row.state.native_bag().unwrap();
+    let previous = before.native_bag().unwrap();
+    assert_eq!(bag.next_instance(), previous.next_instance());
+    assert_eq!(
+        bag.locked_slots().collect::<Vec<_>>(),
+        previous.locked_slots().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        bag.equipment_instances().collect::<Vec<_>>(),
+        previous.equipment_instances().collect::<Vec<_>>()
+    );
+    let sum = first + second;
+    let mut actual = vec![
+        stack(3, 1106, 2),
+        stack(124, template, 6),
+        stack(9, TITLE_ITEM, 1),
+        stack(121, template, sum.min(1000)),
+    ];
+    if sum > 1000 {
+        actual.push(stack(122, template, sum - 1000));
+    }
+    assert_eq!(bag.stacks(), actual.as_slice());
+    bag.verify_inventory(row.state.inventory()).unwrap();
+    assert_eq!(row.revision, 1);
 }
 
 fn sort_original(
@@ -620,6 +713,59 @@ fn mysql84_v1_native_services_atomic_contract() {
         &actual
     );
     assert_sort_conserved(&actual);
+    // The original C# oracle verified these exact four templates as plain/free/cap1000/tab121.
+    for (offset, template) in NATIVE_SORT_MERGE_MATERIALS.into_iter().enumerate() {
+        let (first, second) = if offset % 2 == 0 { (6, 24) } else { (998, 5) };
+        let initial = store
+            .create(merge_role(8700 + offset as u64, template, first, second))
+            .unwrap();
+        assert_eq!(
+            sort_original(&store, &initial, SORT_MATERIALS),
+            Err(E::InvalidCommand)
+        );
+        let result = merge_original(&store, &initial).unwrap();
+        assert!(result.merged() && result.changed());
+        assert_material_merge(result.character(), template, first, second);
+        assert_eq!(read(&other, &initial), *result.character());
+        assert_eq!(merge_original(&other, &initial), Err(E::Conflict));
+        assert!(
+            !merge_original(&other, result.character())
+                .unwrap()
+                .changed()
+        );
+    }
+    // ID1900 has the unchanged existing isolated fixture's UPDATE rejection, unused by this stage.
+    let rejected = store.create(merge_role(1900, 2680313, 6, 24)).unwrap();
+    assert_eq!(merge_original(&store, &rejected), Err(E::Unavailable));
+    assert_eq!(read(&other, &rejected), rejected);
+    let raced = store.create(merge_role(8704, 2680314, 998, 5)).unwrap();
+    let gate = Barrier::new(2);
+    let results = std::thread::scope(|s| {
+        let a = s.spawn(|| {
+            gate.wait();
+            merge_original(&store, &raced)
+        });
+        let b = s.spawn(|| {
+            gate.wait();
+            merge_original(&other, &raced)
+        });
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        results.iter().filter(|r| **r == Err(E::Conflict)).count(),
+        1
+    );
+    let actual = read(&other, &raced);
+    assert_eq!(
+        results
+            .into_iter()
+            .find_map(Result::ok)
+            .unwrap()
+            .character(),
+        &actual
+    );
+    assert_material_merge(&actual, 2680314, 998, 5);
     println!("MYSQL84_V1_NATIVE_SERVICES_CONTRACT_PASS");
 }
 #[test]
@@ -711,5 +857,20 @@ fn mysql84_v1_native_services_restart_persistence() {
     assert_eq!(raced.revision, 1);
     assert!(slot(&raced, 66).is_some() ^ slot(&raced, 122).is_some());
     assert_sort_conserved(&raced);
+    for (offset, template) in NATIVE_SORT_MERGE_MATERIALS.into_iter().enumerate() {
+        let (first, second) = if offset % 2 == 0 { (6, 24) } else { (998, 5) };
+        let row = store.load(owner(204), id(8700 + offset as u64)).unwrap();
+        assert_material_merge(&row, template, first, second);
+        assert!(!merge_original(&store, &row).unwrap().changed());
+        assert_eq!(read(&store, &row), row);
+    }
+    assert_eq!(
+        store.load(owner(204), id(1900)).unwrap(),
+        VersionedCharacter {
+            state: merge_role(1900, 2680313, 6, 24),
+            revision: 0
+        }
+    );
+    assert_material_merge(&store.load(owner(204), id(8704)).unwrap(), 2680314, 998, 5);
     println!("MYSQL84_V1_NATIVE_SERVICES_RESTART_PASS");
 }
