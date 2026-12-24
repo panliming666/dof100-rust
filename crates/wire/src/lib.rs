@@ -299,3 +299,6 @@ mod emblem;
 pub use emblem::{
     EMBLEM907, EMBLEM908, Emblem907Entry, Emblem907Remaining, EmblemReply, EmblemRequest,
 };
+
+mod quest_command;
+pub use quest_command::{QUEST_ACCEPT31, QUEST_GIVEUP32, QuestCommandReply, QuestCommandRequest, QuestRejectCode};
