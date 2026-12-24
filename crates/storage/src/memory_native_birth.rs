@@ -14,7 +14,9 @@ use std::{collections::BTreeMap, sync::RwLock};
 
 #[path = "memory_native_tutorial.rs"]
 mod tutorial;
-pub use tutorial::{MemoryTutorialError, MemoryTutorialReceipt, MemoryTutorialStart, NativeMemoryTutorialSession};
+pub use tutorial::{
+    MemoryTutorialError, MemoryTutorialReceipt, MemoryTutorialStart, NativeMemoryTutorialSession,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyntheticCeraSeed {
