@@ -287,4 +287,6 @@ pub use roger_production::{
 };
 
 mod emblem;
-pub use emblem::{EMBLEM907, EMBLEM908, Emblem907Entry, Emblem907Remaining, EmblemReply, EmblemRequest};
+pub use emblem::{
+    EMBLEM907, EMBLEM908, Emblem907Entry, Emblem907Remaining, EmblemReply, EmblemRequest,
+};
