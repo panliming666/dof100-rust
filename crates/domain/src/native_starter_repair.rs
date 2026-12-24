@@ -1,10 +1,8 @@
 //! Pure original C23 gold-repair quote, restricted to verified starter templates.
 use crate::{
-    ItemId,
-    native_birth_item_ledger::BirthEquipmentPosition as Position,
+    ItemId, native_birth_item_ledger::BirthEquipmentPosition as Position,
     native_fresh_role::NativeFreshRoleProfile,
-    native_starter_equipment::starter_equipment_metadata,
-    native_starter_move::StarterMoveScope,
+    native_starter_equipment::starter_equipment_metadata, native_starter_move::StarterMoveScope,
 };
 use std::{collections::BTreeSet, num::NonZeroU64};
 
@@ -51,7 +49,8 @@ pub fn starter_repair_price(
     }
     // Match original order and f32 precision; known values are bounded.
     let mut cost = (f64::from(m.repair_price) * (f64::from(m.repair_grade) + 5.0) / 10.0)
-        * f64::from(REPAIR_RATE) / f64::from(m.max_durability)
+        * f64::from(REPAIR_RATE)
+        / f64::from(m.max_durability)
         * f64::from(m.max_durability - current);
     if quick {
         cost *= QUICK_MULTIPLIER;
@@ -69,7 +68,12 @@ pub struct StarterRepairScope {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StarterRepairScene {
     Town,
-    Dungeon { dungeon: u32, map: u32, alive: bool, settlement_published: bool },
+    Dungeon {
+        dungeon: u32,
+        map: u32,
+        alive: bool,
+        settlement_published: bool,
+    },
     Other,
 }
 
@@ -86,7 +90,11 @@ pub struct StarterRepairRow {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StarterRepairTarget {
-    One { local_id: NonZeroU64, item: ItemId, position: Position },
+    One {
+        local_id: NonZeroU64,
+        item: ItemId,
+        position: Position,
+    },
     /// Native manual C23 all: worn equipment and bag quick slots 3..8 ONLY.
     All,
 }
@@ -126,11 +134,21 @@ pub struct StarterRepairPlan {
 }
 
 impl StarterRepairPlan {
-    pub fn scope(&self) -> StarterRepairScope { self.scope }
-    pub fn changes(&self) -> &[StarterRepairChange] { &self.changes }
-    pub fn gold_before(&self) -> u64 { self.gold_before }
-    pub fn gold_after(&self) -> u64 { self.gold_after }
-    pub fn total(&self) -> u64 { self.gold_before - self.gold_after }
+    pub fn scope(&self) -> StarterRepairScope {
+        self.scope
+    }
+    pub fn changes(&self) -> &[StarterRepairChange] {
+        &self.changes
+    }
+    pub fn gold_before(&self) -> u64 {
+        self.gold_before
+    }
+    pub fn gold_after(&self) -> u64 {
+        self.gold_after
+    }
+    pub fn total(&self) -> u64 {
+        self.gold_before - self.gold_after
+    }
 }
 
 fn key(position: Position) -> Result<u32, StarterRepairError> {
@@ -153,8 +171,12 @@ pub fn plan_starter_repair(
     }
     match observed.scene {
         StarterRepairScene::Town => {}
-        StarterRepairScene::Dungeon { dungeon, map, alive, settlement_published }
-            if dungeon != 0 && map != 0 && alive && (request.quick || settlement_published) => {}
+        StarterRepairScene::Dungeon {
+            dungeon,
+            map,
+            alive,
+            settlement_published,
+        } if dungeon != 0 && map != 0 && alive && (request.quick || settlement_published) => {}
         _ => return Err(E::InvalidScene),
     }
     if observed.gold > i32::MAX as u64 {
@@ -178,7 +200,12 @@ pub fn plan_starter_repair(
         let template = u32::try_from(row.item.get()).map_err(|_| E::UnknownTemplate)?;
         let meta = starter_equipment_metadata(template).ok_or(E::UnknownTemplate)?;
         let index = usize::try_from(row.local_id.get() - 1).map_err(|_| E::InvalidIdentity)?;
-        let starter = observed.profile.starter_equipment().rows().get(index).ok_or(E::InvalidIdentity)?;
+        let starter = observed
+            .profile
+            .starter_equipment()
+            .rows()
+            .get(index)
+            .ok_or(E::InvalidIdentity)?;
         if starter.metadata != meta || row.quantity != 1 {
             return Err(E::InvalidIdentity);
         }
@@ -197,11 +224,20 @@ pub fn plan_starter_repair(
         }
     }
     let targets: Vec<_> = match request.target {
-        StarterRepairTarget::One { local_id, item, position } => vec![
-            observed.rows.iter().find(|r| r.local_id == local_id && r.item == item && r.position == position)
-                .ok_or(E::TargetChanged)?
+        StarterRepairTarget::One {
+            local_id,
+            item,
+            position,
+        } => vec![
+            observed
+                .rows
+                .iter()
+                .find(|r| r.local_id == local_id && r.item == item && r.position == position)
+                .ok_or(E::TargetChanged)?,
         ],
-        StarterRepairTarget::All => observed.rows.iter()
+        StarterRepairTarget::All => observed
+            .rows
+            .iter()
             .filter(|row| matches!(row.position, Position::Worn(_) | Position::Bag(3..=8)))
             .collect(),
     };
@@ -217,12 +253,30 @@ pub fn plan_starter_repair(
         if current == meta.max_durability {
             continue;
         }
-        let price = starter_repair_price(template,current,row.reinforcement.ok_or(E::UnknownReinforcement)?,request.quick)?;
+        let price = starter_repair_price(
+            template,
+            current,
+            row.reinforcement.ok_or(E::UnknownReinforcement)?,
+            request.quick,
+        )?;
         total = total.checked_add(price).ok_or(E::Overflow)?;
         // C23 permits a locked instance's same-slot repair; never change lock,
         // identifier, quantity, position or other attributes in this plan.
-        changes.push(StarterRepairChange { before: *row, maximum: meta.max_durability, price, canonical_key: key(row.position)? });
+        changes.push(StarterRepairChange {
+            before: *row,
+            maximum: meta.max_durability,
+            price,
+            canonical_key: key(row.position)?,
+        });
     }
-    let gold_after = observed.gold.checked_sub(total).ok_or(E::InsufficientGold)?;
-    Ok(StarterRepairPlan { scope: observed.scope, changes, gold_before: observed.gold, gold_after })
+    let gold_after = observed
+        .gold
+        .checked_sub(total)
+        .ok_or(E::InsufficientGold)?;
+    Ok(StarterRepairPlan {
+        scope: observed.scope,
+        changes,
+        gold_before: observed.gold,
+        gold_after,
+    })
 }
