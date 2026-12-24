@@ -3,13 +3,14 @@
 use dof100_domain::{
     AccountId, Character, CharacterId, EquipmentInstance, ExpectedNativeSlot, FatigueDay,
     FatigueState, Inventory, InventoryRules, ItemId, NativeBagState, NativeMoveRequest,
-    NativeSlotIdentity, NativeStack, NativeTitleInstance, NativeWearState, QuestCatalog,
-    SeriaOffer, TITLE_ACTOR_SLOT, TITLE_ITEM, TitleBagPosition, TitleExchangeRequest,
-    TitleRecordEvidence, TrustedTitleRecordProjection,
+    NativeSlotIdentity, NativeSortEvidence, NativeSortRequest, NativeStack, NativeTitleInstance,
+    NativeWearState, QuestCatalog, SeriaOffer, TITLE_ACTOR_SLOT, TITLE_ITEM, TitleBagPosition,
+    TitleExchangeRequest, TitleRecordEvidence, TrustedTitleRecordProjection,
 };
 use dof100_mysql_adapter::{MysqlCharacterRepository, SyntheticMysqlConfig};
 use dof100_server::{
-    ErrorCode as E, NativeMoveContext, NativeMoveService, NativeWearContext, NativeWearService,
+    ErrorCode as E, NativeMoveContext, NativeMoveService, NativeSortContext, NativeSortResult,
+    NativeSortService, NativeWearContext, NativeWearService, TrustedNativeSortEvidence,
 };
 use dof100_storage::{
     CharacterNativeBagRepository, CharacterNativeWearRepository, CharacterRepository,
@@ -108,6 +109,111 @@ fn role(n: u64) -> Character {
     .unwrap();
     c
 }
+const SORT_POTIONS: NativeSortRequest = NativeSortRequest {
+    list: 0,
+    category: 2,
+    order: 0,
+};
+const SORT_MATERIALS: NativeSortRequest = NativeSortRequest {
+    list: 0,
+    category: 3,
+    order: 0,
+};
+
+fn sort_role(n: u64, duplicate: bool) -> Character {
+    let mut stacks = vec![
+        stack(72, 1112, 2),
+        stack(67, 1113, 8),
+        stack(104, 1106, 7),
+        stack(70, 1106, 3),
+        stack(3, 1114, 4),
+        stack(9, TITLE_ITEM, 1),
+        stack(123, 2680314, 10),
+        stack(124, 2680313, 4),
+        stack(128, 2680313, 9),
+    ];
+    if duplicate {
+        stacks.push(stack(129, 2680313, 1));
+    }
+    let mut counts = std::collections::BTreeMap::<ItemId, u64>::new();
+    for row in &stacks {
+        *counts.entry(row.item).or_default() += row.quantity;
+    }
+    let mut c = Character::restore_with_inventory(
+        id(n),
+        owner(203),
+        format!("synthetic sort {n}"),
+        100,
+        99,
+        Inventory::from_counts(&rules(), counts).unwrap(),
+    )
+    .unwrap();
+    c.initialize_native_bag(
+        NativeBagState::restore(8, stacks, [65, 67, 121, 124], [instance(9, 1)], nz(3)).unwrap(),
+    )
+    .unwrap();
+    c.initialize_native_wear(NativeWearState::restore(Some(title(2)), false).unwrap())
+        .unwrap();
+    c.initialize_fatigue(
+        FatigueState::restore(156, 20, Some(FatigueDay::from_ordinal(1)), [nz(5)]).unwrap(),
+    )
+    .unwrap();
+    c
+}
+
+fn sort_original(
+    store: &impl CharacterRepository,
+    row: &VersionedCharacter,
+    request: NativeSortRequest,
+) -> Result<NativeSortResult, E> {
+    NativeSortService::new(store).sort_trusted(
+        row.state.owner(),
+        NativeSortContext {
+            selected: Some(version(row)),
+            current_player: true,
+            town: true,
+        },
+        request,
+        Some(TrustedNativeSortEvidence {
+            character: version(row),
+            category: request.supported_category().unwrap(),
+            metadata: NativeSortEvidence::ConfirmedAbsent,
+            references: NativeSortEvidence::ConfirmedAbsent,
+        }),
+    )
+}
+
+fn assert_sort_conserved(row: &VersionedCharacter) {
+    let before = sort_role(row.state.id().get(), false);
+    assert_eq!(row.state.inventory(), before.inventory());
+    assert_eq!(row.state.gold(), before.gold());
+    assert_eq!(row.state.quests(), before.quests());
+    assert_eq!(row.state.native_wear(), before.native_wear());
+    assert_eq!(row.state.fatigue(), before.fatigue());
+    let bag = row.state.native_bag().unwrap();
+    let old = before.native_bag().unwrap();
+    assert_eq!(bag.next_instance(), old.next_instance());
+    assert_eq!(
+        bag.locked_slots().collect::<Vec<_>>(),
+        old.locked_slots().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        bag.equipment_instances().collect::<Vec<_>>(),
+        old.equipment_instances().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        bag.stacks()
+            .iter()
+            .map(|s| (s.item, s.quantity))
+            .collect::<Vec<_>>(),
+        old.stacks()
+            .iter()
+            .map(|s| (s.item, s.quantity))
+            .collect::<Vec<_>>()
+    );
+    bag.verify_inventory(row.state.inventory()).unwrap();
+}
+
 fn version(row: &VersionedCharacter) -> CharacterVersion {
     CharacterVersion {
         owner: row.state.owner(),
@@ -439,6 +545,81 @@ fn mysql84_v1_native_services_atomic_contract() {
         Err(E::Unavailable)
     );
     assert_eq!(read(&other, &unknown), unknown);
+    // Same actual schema/driver/fixture; new sort role IDs do not overlap prior cases.
+    let initial = store.create(sort_role(8600, false)).unwrap();
+    let sorted = sort_original(&store, &initial, SORT_POTIONS).unwrap();
+    assert_eq!(sorted.character().revision, 1);
+    assert_eq!(
+        sorted
+            .moves()
+            .iter()
+            .map(|m| (m.before.slot, m.destination))
+            .collect::<Vec<_>>(),
+        vec![(70, 66), (104, 68), (72, 69)]
+    );
+    assert_eq!(read(&other, &initial), *sorted.character());
+    assert_eq!(slot(sorted.character(), 66).unwrap().quantity, 3);
+    assert_eq!(slot(sorted.character(), 68).unwrap().quantity, 7);
+    assert_eq!(slot(sorted.character(), 67), slot(&initial, 67));
+    assert_eq!(slot(sorted.character(), 3), slot(&initial, 3));
+    assert_eq!(
+        sort_original(&other, &initial, SORT_POTIONS),
+        Err(E::Conflict)
+    );
+    assert!(
+        !sort_original(&other, sorted.character(), SORT_POTIONS)
+            .unwrap()
+            .changed()
+    );
+    let materials = sort_original(&other, sorted.character(), SORT_MATERIALS).unwrap();
+    assert_eq!(materials.character().revision, 2);
+    assert_eq!(materials.moves().len(), 1);
+    assert_eq!(slot(materials.character(), 122).unwrap().quantity, 9);
+    assert_eq!(read(&store, &initial), *materials.character());
+    assert_sort_conserved(materials.character());
+
+    let duplicate = store.create(sort_role(8601, true)).unwrap();
+    assert_eq!(
+        sort_original(&store, &duplicate, SORT_MATERIALS),
+        Err(E::InvalidCommand)
+    );
+    assert_eq!(read(&other, &duplicate), duplicate);
+    // 900 is already in the v1 fixture's update-rejection trigger; unused by this isolated stage.
+    let rejected = store.create(sort_role(900, false)).unwrap();
+    assert_eq!(
+        sort_original(&store, &rejected, SORT_POTIONS),
+        Err(E::Unavailable)
+    );
+    assert_eq!(read(&other, &rejected), rejected);
+    let raced = store.create(sort_role(8602, false)).unwrap();
+    let gate = Barrier::new(2);
+    let results = std::thread::scope(|s| {
+        let a = s.spawn(|| {
+            gate.wait();
+            sort_original(&store, &raced, SORT_POTIONS)
+        });
+        let b = s.spawn(|| {
+            gate.wait();
+            sort_original(&other, &raced, SORT_MATERIALS)
+        });
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        results.iter().filter(|r| **r == Err(E::Conflict)).count(),
+        1
+    );
+    let actual = read(&other, &raced);
+    assert_eq!(actual.revision, 1);
+    assert_eq!(
+        results
+            .into_iter()
+            .find_map(Result::ok)
+            .unwrap()
+            .character(),
+        &actual
+    );
+    assert_sort_conserved(&actual);
     println!("MYSQL84_V1_NATIVE_SERVICES_CONTRACT_PASS");
 }
 #[test]
@@ -500,5 +681,35 @@ fn mysql84_v1_native_services_restart_persistence() {
     };
     assert_eq!(do_wear(&store, &rules, &old, 9), Err(E::Conflict));
     assert_eq!(read(&store, &row), row);
+    let sorted = store.load(owner(203), id(8600)).unwrap();
+    assert_eq!(sorted.revision, 2);
+    assert_eq!(slot(&sorted, 66).unwrap().quantity, 3);
+    assert_eq!(slot(&sorted, 68).unwrap().quantity, 7);
+    assert_eq!(slot(&sorted, 122).unwrap().quantity, 9);
+    assert!(
+        !sort_original(&store, &sorted, SORT_POTIONS)
+            .unwrap()
+            .changed()
+    );
+    assert!(
+        !sort_original(&store, &sorted, SORT_MATERIALS)
+            .unwrap()
+            .changed()
+    );
+    assert_eq!(read(&store, &sorted), sorted);
+    assert_sort_conserved(&sorted);
+    for (n, duplicate) in [(8601, true), (900, false)] {
+        assert_eq!(
+            store.load(owner(203), id(n)).unwrap(),
+            VersionedCharacter {
+                state: sort_role(n, duplicate),
+                revision: 0
+            }
+        );
+    }
+    let raced = store.load(owner(203), id(8602)).unwrap();
+    assert_eq!(raced.revision, 1);
+    assert!(slot(&raced, 66).is_some() ^ slot(&raced, 122).is_some());
+    assert_sort_conserved(&raced);
     println!("MYSQL84_V1_NATIVE_SERVICES_RESTART_PASS");
 }
