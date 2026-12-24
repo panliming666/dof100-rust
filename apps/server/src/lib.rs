@@ -257,3 +257,9 @@ pub use native_collection::{
 
 mod native_charm;
 pub use native_charm::{CommittedCharmMove, NativeCharmService};
+
+mod account_cargo_expansion;
+pub use account_cargo_expansion::{
+    AccountCargoExpansionService, CommittedAccountCargoExpansion, ExpansionCeraEvidence,
+    TrustedExpansionCeraEvidence,
+};

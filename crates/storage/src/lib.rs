@@ -165,3 +165,9 @@ pub use account_cargo::{
     AccountCargoOpenRequest, AccountCargoReceipt, AccountCargoRepository,
     AccountCargoTransactionError, AccountCargoVersion, VersionedAccountCargo,
 };
+
+mod account_cargo_expansion;
+pub use account_cargo_expansion::{
+    AccountCargoExpansionReceipt, AccountCargoExpansionRequest, AccountCargoExpansionTransactionError,
+    AccountCargoFirstExpansionRepository,
+};
