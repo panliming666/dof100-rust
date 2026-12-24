@@ -25,11 +25,18 @@ fn event(dungeon: u32, monster: u32) -> VerifiedHuntCredit {
 fn compare_projection(quest: u16, goals: &[u16], initial: u32) {
     let entry = definition(quest).unwrap();
     assert_eq!(
-        entry.targets.iter().map(|target| target.goal).collect::<Vec<_>>(),
+        entry
+            .targets
+            .iter()
+            .map(|target| target.goal)
+            .collect::<Vec<_>>(),
         goals
     );
     let zero = vec![0; goals.len()];
-    assert_eq!(project_quest(quest, &zero).unwrap().packed_remaining, initial);
+    assert_eq!(
+        project_quest(quest, &zero).unwrap().packed_remaining,
+        initial
+    );
     let states = [
         zero,
         goals
@@ -113,11 +120,14 @@ native_case!(quest_17004, 17004, &[1, 1, 1], 262657);
 #[test]
 fn exact_catalog_membership_and_special_sources() {
     assert_eq!(
-        definitions().iter().map(|entry| entry.quest).collect::<Vec<_>>(),
+        definitions()
+            .iter()
+            .map(|entry| entry.quest)
+            .collect::<Vec<_>>(),
         [
-            674, 675, 2635, 2942, 3203, 3260, 3263, 3472, 3520, 3542, 3574, 3577, 3583,
-            3731, 3739, 6115, 7344, 8723, 13031, 13033, 13036, 13037, 13040, 13041,
-            13044, 13047, 13050, 13053, 13056, 13605, 13606, 17004,
+            674, 675, 2635, 2942, 3203, 3260, 3263, 3472, 3520, 3542, 3574, 3577, 3583, 3731, 3739,
+            6115, 7344, 8723, 13031, 13033, 13036, 13037, 13040, 13041, 13044, 13047, 13050, 13053,
+            13056, 13605, 13606, 17004,
         ]
     );
     assert_eq!(
@@ -175,7 +185,10 @@ fn difficulty_and_cross_dungeon_targets_match_native_facts() {
             2635,
             &[0, 0],
             ELIGIBLE,
-            VerifiedHuntCredit { difficulty: 1, ..kill },
+            VerifiedHuntCredit {
+                difficulty: 1,
+                ..kill
+            },
         ),
         Ok(None)
     );
@@ -190,7 +203,10 @@ fn passive_object_does_not_credit_enemy_signal() {
             3577,
             &[0, 0, 0],
             ELIGIBLE,
-            VerifiedHuntCredit { kind: HuntKind::PassiveObject, ..object },
+            VerifiedHuntCredit {
+                kind: HuntKind::PassiveObject,
+                ..object
+            },
         ),
         Ok(Some(vec![0, 1, 0]))
     );
@@ -212,12 +228,17 @@ fn district_boss_credits_both_slots_but_not_other_district_or_kind() {
         plan_credit(13031, &[100, 2], ELIGIBLE, boss),
         Ok(Some(vec![100, 3]))
     );
+    assert_eq!(plan_credit(13031, &[100, 3], ELIGIBLE, boss), Ok(None));
     assert_eq!(
-        plan_credit(13031, &[100, 3], ELIGIBLE, boss),
-        Ok(None)
-    );
-    assert_eq!(
-        plan_credit(13031, &[0, 0], ELIGIBLE, VerifiedHuntCredit { dungeon: 44, ..boss }),
+        plan_credit(
+            13031,
+            &[0, 0],
+            ELIGIBLE,
+            VerifiedHuntCredit {
+                dungeon: 44,
+                ..boss
+            }
+        ),
         Ok(None)
     );
     assert_eq!(
@@ -225,7 +246,10 @@ fn district_boss_credits_both_slots_but_not_other_district_or_kind() {
             13031,
             &[0, 0],
             ELIGIBLE,
-            VerifiedHuntCredit { kind: HuntKind::PassiveObject, ..boss },
+            VerifiedHuntCredit {
+                kind: HuntKind::PassiveObject,
+                ..boss
+            },
         ),
         Ok(None)
     );
@@ -236,7 +260,12 @@ fn exact_boss_only_target_needs_boss_confirmation() {
     let kill = event(100000177, 107002223);
     assert_eq!(plan_credit(8723, &[0, 0], ELIGIBLE, kill), Ok(None));
     assert_eq!(
-        plan_credit(8723, &[0, 0], ELIGIBLE, VerifiedHuntCredit { boss: true, ..kill }),
+        plan_credit(
+            8723,
+            &[0, 0],
+            ELIGIBLE,
+            VerifiedHuntCredit { boss: true, ..kill }
+        ),
         Ok(Some(vec![1, 0]))
     );
     assert_eq!(
@@ -244,7 +273,11 @@ fn exact_boss_only_target_needs_boss_confirmation() {
             8723,
             &[0, 0],
             ELIGIBLE,
-            VerifiedHuntCredit { dungeon: 100000176, boss: true, ..kill },
+            VerifiedHuntCredit {
+                dungeon: 100000176,
+                boss: true,
+                ..kill
+            },
         ),
         Ok(None)
     );
@@ -255,10 +288,22 @@ fn eligibility_and_repeat_are_fail_closed_without_mutation() {
     let kill = event(24, 271);
     let before = [0, 0, 0];
     for eligibility in [
-        HuntEligibility { accepted: false, ..ELIGIBLE },
-        HuntEligibility { completed: true, ..ELIGIBLE },
-        HuntEligibility { step_eligible: false, ..ELIGIBLE },
-        HuntEligibility { character_eligible: false, ..ELIGIBLE },
+        HuntEligibility {
+            accepted: false,
+            ..ELIGIBLE
+        },
+        HuntEligibility {
+            completed: true,
+            ..ELIGIBLE
+        },
+        HuntEligibility {
+            step_eligible: false,
+            ..ELIGIBLE
+        },
+        HuntEligibility {
+            character_eligible: false,
+            ..ELIGIBLE
+        },
     ] {
         assert_eq!(plan_credit(3203, &before, eligibility, kill), Ok(None));
     }
@@ -267,7 +312,10 @@ fn eligibility_and_repeat_are_fail_closed_without_mutation() {
             3203,
             &before,
             ELIGIBLE,
-            VerifiedHuntCredit { unconsumed: false, ..kill },
+            VerifiedHuntCredit {
+                unconsumed: false,
+                ..kill
+            },
         ),
         Ok(None)
     );
@@ -287,7 +335,10 @@ fn over_goal_native_save_is_preserved_without_reducing_counts() {
     );
     assert_eq!(
         project_quest(3203, &before).unwrap(),
-        HuntProjection { total_remaining: 6, packed_remaining: 3072 }
+        HuntProjection {
+            total_remaining: 6,
+            packed_remaining: 3072
+        }
     );
     assert_eq!(before, [8, 0, 9]);
 }
@@ -299,7 +350,10 @@ fn paid_run_and_account_transaction_are_projection_only() {
             2942,
             &[0, 0],
             ELIGIBLE,
-            VerifiedHuntCredit { kind: HuntKind::PassiveObject, ..event(5097, 53764) },
+            VerifiedHuntCredit {
+                kind: HuntKind::PassiveObject,
+                ..event(5097, 53764)
+            },
         ),
         Err(NativeHuntError::DeferredCreditSource)
     );
@@ -308,12 +362,21 @@ fn paid_run_and_account_transaction_are_projection_only() {
             17004,
             &[0, 0, 0],
             ELIGIBLE,
-            VerifiedHuntCredit { boss: true, ..event(400002115, 109013881) },
+            VerifiedHuntCredit {
+                boss: true,
+                ..event(400002115, 109013881)
+            },
         ),
         Err(NativeHuntError::DeferredCreditSource)
     );
-    assert_eq!(project_quest(2942, &[0, 0]).unwrap().packed_remaining, 0x203);
-    assert_eq!(project_quest(17004, &[0, 0, 0]).unwrap().packed_remaining, 0x40201);
+    assert_eq!(
+        project_quest(2942, &[0, 0]).unwrap().packed_remaining,
+        0x203
+    );
+    assert_eq!(
+        project_quest(17004, &[0, 0, 0]).unwrap().packed_remaining,
+        0x40201
+    );
 }
 
 #[test]
@@ -324,7 +387,10 @@ fn native_projection_rejects_invalid_shapes_and_preserves_maximum_bits() {
         (&[1, 1, 1, 1][..], &[0, 0, 0, 0][..]),
         (&[1, 1][..], &[0][..]),
     ] {
-        assert_eq!(project_remaining(goals, counts), Err(NativeHuntError::InvalidShape));
+        assert_eq!(
+            project_remaining(goals, counts),
+            Err(NativeHuntError::InvalidShape)
+        );
     }
     for goals in [[0, 1], [512, 1]] {
         assert_eq!(
@@ -338,18 +404,27 @@ fn native_projection_rejects_invalid_shapes_and_preserves_maximum_bits() {
     );
     assert_eq!(
         project_remaining(&[511, 511, 511], &[0, 0, 0]).unwrap(),
-        HuntProjection { total_remaining: 1533, packed_remaining: 0x07ff_ffff }
+        HuntProjection {
+            total_remaining: 1533,
+            packed_remaining: 0x07ff_ffff
+        }
     );
     assert_eq!(
         projection_record(674, &[0, 0, 0]),
         Ok([0xa2, 0x02, 0x01, 0x02, 0x04, 0])
     );
-    assert_eq!(projection_record(3520, &[0, 0]), Ok([0xc0, 0x0d, 0x19, 0x02, 0, 0]));
+    assert_eq!(
+        projection_record(3520, &[0, 0]),
+        Ok([0xc0, 0x0d, 0x19, 0x02, 0, 0])
+    );
 }
 
 #[test]
 fn every_direct_target_has_independent_credit_and_wrong_kind_control() {
-    for entry in definitions().iter().filter(|entry| entry.source == HuntCreditSource::Ordinary) {
+    for entry in definitions()
+        .iter()
+        .filter(|entry| entry.source == HuntCreditSource::Ordinary)
+    {
         for (index, target) in entry.targets.iter().enumerate() {
             let dungeon = match target.dungeon {
                 HuntDungeon::Exact(id) => id,
@@ -367,16 +442,35 @@ fn every_direct_target_has_independent_credit_and_wrong_kind_control() {
                 boss: target.boss_only || target.monster == HuntMonster::Boss,
                 unconsumed: true,
             };
-            let mut remaining: Vec<_> = entry.targets.iter().map(|target| i32::from(target.goal)).collect();
+            let mut remaining: Vec<_> = entry
+                .targets
+                .iter()
+                .map(|target| i32::from(target.goal))
+                .collect();
             remaining[index] -= 1;
-            let complete: Vec<_> = entry.targets.iter().map(|target| i32::from(target.goal)).collect();
-            assert_eq!(plan_credit(entry.quest, &remaining, ELIGIBLE, accepted), Ok(Some(complete)));
+            let complete: Vec<_> = entry
+                .targets
+                .iter()
+                .map(|target| i32::from(target.goal))
+                .collect();
+            assert_eq!(
+                plan_credit(entry.quest, &remaining, ELIGIBLE, accepted),
+                Ok(Some(complete))
+            );
             let wrong_kind = match target.kind {
                 HuntKind::Enemy => HuntKind::PassiveObject,
                 HuntKind::PassiveObject => HuntKind::Enemy,
             };
             assert_eq!(
-                plan_credit(entry.quest, &remaining, ELIGIBLE, VerifiedHuntCredit { kind: wrong_kind, ..accepted }),
+                plan_credit(
+                    entry.quest,
+                    &remaining,
+                    ELIGIBLE,
+                    VerifiedHuntCredit {
+                        kind: wrong_kind,
+                        ..accepted
+                    }
+                ),
                 Ok(None)
             );
         }

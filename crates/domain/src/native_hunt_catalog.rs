@@ -133,8 +133,28 @@ pub(super) static DEFINITIONS: &[HuntDefinition] = &[
     HuntDefinition {
         quest: 6115,
         targets: &[
-            HuntTarget::district(&[291100268, 291100293, 291100308, 291100309, 291100317, 291100319, 7322, 5340, 5341, 5342, 5343, 5344, 5345, 7300, 7301, 7302, 7303, 7328, 7329, 7304, 7305, 7306, 7307, 7330, 7331, 7308, 7309, 7310, 7311, 7332, 7333, 7312, 7313, 7314, 7315, 7334, 7335, 7316, 7317, 7318, 7319, 7336, 7337, 7327, 7320, 7321, 7323, 7324, 7325, 7326, 530, 7191, 291100371], HuntMonster::Any, 150),
-            HuntTarget::district(&[291100268, 291100293, 291100308, 291100309, 291100317, 291100319, 7322, 5340, 5341, 5342, 5343, 5344, 5345, 7300, 7301, 7302, 7303, 7328, 7329, 7304, 7305, 7306, 7307, 7330, 7331, 7308, 7309, 7310, 7311, 7332, 7333, 7312, 7313, 7314, 7315, 7334, 7335, 7316, 7317, 7318, 7319, 7336, 7337, 7327, 7320, 7321, 7323, 7324, 7325, 7326, 530, 7191, 291100371], HuntMonster::Boss, 3),
+            HuntTarget::district(
+                &[
+                    291100268, 291100293, 291100308, 291100309, 291100317, 291100319, 7322, 5340,
+                    5341, 5342, 5343, 5344, 5345, 7300, 7301, 7302, 7303, 7328, 7329, 7304, 7305,
+                    7306, 7307, 7330, 7331, 7308, 7309, 7310, 7311, 7332, 7333, 7312, 7313, 7314,
+                    7315, 7334, 7335, 7316, 7317, 7318, 7319, 7336, 7337, 7327, 7320, 7321, 7323,
+                    7324, 7325, 7326, 530, 7191, 291100371,
+                ],
+                HuntMonster::Any,
+                150,
+            ),
+            HuntTarget::district(
+                &[
+                    291100268, 291100293, 291100308, 291100309, 291100317, 291100319, 7322, 5340,
+                    5341, 5342, 5343, 5344, 5345, 7300, 7301, 7302, 7303, 7328, 7329, 7304, 7305,
+                    7306, 7307, 7330, 7331, 7308, 7309, 7310, 7311, 7332, 7333, 7312, 7313, 7314,
+                    7315, 7334, 7335, 7316, 7317, 7318, 7319, 7336, 7337, 7327, 7320, 7321, 7323,
+                    7324, 7325, 7326, 530, 7191, 291100371,
+                ],
+                HuntMonster::Boss,
+                3,
+            ),
         ],
         source: HuntCreditSource::Ordinary,
     },
@@ -165,7 +185,11 @@ pub(super) static DEFINITIONS: &[HuntDefinition] = &[
     HuntDefinition {
         quest: 13033,
         targets: &[
-            HuntTarget::district(&[61, 50, 51, 52, 53, 242, 7123, 7146], HuntMonster::Any, 100),
+            HuntTarget::district(
+                &[61, 50, 51, 52, 53, 242, 7123, 7146],
+                HuntMonster::Any,
+                100,
+            ),
             HuntTarget::district(&[61, 50, 51, 52, 53, 242, 7123, 7146], HuntMonster::Boss, 3),
         ],
         source: HuntCreditSource::Ordinary,
@@ -173,15 +197,27 @@ pub(super) static DEFINITIONS: &[HuntDefinition] = &[
     HuntDefinition {
         quest: 13036,
         targets: &[
-            HuntTarget::district(&[144, 145, 146, 148, 7156, 7157, 7147, 9616], HuntMonster::Any, 100),
-            HuntTarget::district(&[144, 145, 146, 148, 7156, 7157, 7147, 9616], HuntMonster::Boss, 3),
+            HuntTarget::district(
+                &[144, 145, 146, 148, 7156, 7157, 7147, 9616],
+                HuntMonster::Any,
+                100,
+            ),
+            HuntTarget::district(
+                &[144, 145, 146, 148, 7156, 7157, 7147, 9616],
+                HuntMonster::Boss,
+                3,
+            ),
         ],
         source: HuntCreditSource::Ordinary,
     },
     HuntDefinition {
         quest: 13037,
         targets: &[
-            HuntTarget::district(&[156, 157, 158, 159, 160, 7158, 7148], HuntMonster::Any, 100),
+            HuntTarget::district(
+                &[156, 157, 158, 159, 160, 7158, 7148],
+                HuntMonster::Any,
+                100,
+            ),
             HuntTarget::district(&[156, 157, 158, 159, 160, 7158, 7148], HuntMonster::Boss, 3),
         ],
         source: HuntCreditSource::Ordinary,
@@ -197,48 +233,118 @@ pub(super) static DEFINITIONS: &[HuntDefinition] = &[
     HuntDefinition {
         quest: 13041,
         targets: &[
-            HuntTarget::district(&[80, 81, 82, 88, 89, 83, 84, 85, 90, 2005, 5107, 7150, 9615, 9614, 291100420, 291100424], HuntMonster::Any, 100),
-            HuntTarget::district(&[80, 81, 82, 88, 89, 83, 84, 85, 90, 2005, 5107, 7150, 9615, 9614, 291100420, 291100424], HuntMonster::Boss, 3),
+            HuntTarget::district(
+                &[
+                    80, 81, 82, 88, 89, 83, 84, 85, 90, 2005, 5107, 7150, 9615, 9614, 291100420,
+                    291100424,
+                ],
+                HuntMonster::Any,
+                100,
+            ),
+            HuntTarget::district(
+                &[
+                    80, 81, 82, 88, 89, 83, 84, 85, 90, 2005, 5107, 7150, 9615, 9614, 291100420,
+                    291100424,
+                ],
+                HuntMonster::Boss,
+                3,
+            ),
         ],
         source: HuntCreditSource::Ordinary,
     },
     HuntDefinition {
         quest: 13044,
         targets: &[
-            HuntTarget::district(&[86, 87, 92, 93, 91, 96, 94, 7151, 7542, 291100422], HuntMonster::Any, 110),
-            HuntTarget::district(&[86, 87, 92, 93, 91, 96, 94, 7151, 7542, 291100422], HuntMonster::Boss, 3),
+            HuntTarget::district(
+                &[86, 87, 92, 93, 91, 96, 94, 7151, 7542, 291100422],
+                HuntMonster::Any,
+                110,
+            ),
+            HuntTarget::district(
+                &[86, 87, 92, 93, 91, 96, 94, 7151, 7542, 291100422],
+                HuntMonster::Boss,
+                3,
+            ),
         ],
         source: HuntCreditSource::Ordinary,
     },
     HuntDefinition {
         quest: 13047,
         targets: &[
-            HuntTarget::district(&[70, 71, 72, 74, 75, 76, 77, 515, 516, 78, 517, 520, 8003, 7527, 7152, 5100, 100000195], HuntMonster::Any, 120),
-            HuntTarget::district(&[70, 71, 72, 74, 75, 76, 77, 515, 516, 78, 517, 520, 8003, 7527, 7152, 5100, 100000195], HuntMonster::Boss, 3),
+            HuntTarget::district(
+                &[
+                    70, 71, 72, 74, 75, 76, 77, 515, 516, 78, 517, 520, 8003, 7527, 7152, 5100,
+                    100000195,
+                ],
+                HuntMonster::Any,
+                120,
+            ),
+            HuntTarget::district(
+                &[
+                    70, 71, 72, 74, 75, 76, 77, 515, 516, 78, 517, 520, 8003, 7527, 7152, 5100,
+                    100000195,
+                ],
+                HuntMonster::Boss,
+                3,
+            ),
         ],
         source: HuntCreditSource::Ordinary,
     },
     HuntDefinition {
         quest: 13050,
         targets: &[
-            HuntTarget::district(&[101, 102, 103, 104, 522, 8010, 8011, 8004, 7530, 7153, 291100435], HuntMonster::Any, 130),
-            HuntTarget::district(&[101, 102, 103, 104, 522, 8010, 8011, 8004, 7530, 7153, 291100435], HuntMonster::Boss, 3),
+            HuntTarget::district(
+                &[
+                    101, 102, 103, 104, 522, 8010, 8011, 8004, 7530, 7153, 291100435,
+                ],
+                HuntMonster::Any,
+                130,
+            ),
+            HuntTarget::district(
+                &[
+                    101, 102, 103, 104, 522, 8010, 8011, 8004, 7530, 7153, 291100435,
+                ],
+                HuntMonster::Boss,
+                3,
+            ),
         ],
         source: HuntCreditSource::Ordinary,
     },
     HuntDefinition {
         quest: 13053,
         targets: &[
-            HuntTarget::district(&[190, 191, 192, 193, 194, 195, 7533, 8012, 7154], HuntMonster::Any, 140),
-            HuntTarget::district(&[190, 191, 192, 193, 194, 195, 7533, 8012, 7154], HuntMonster::Boss, 3),
+            HuntTarget::district(
+                &[190, 191, 192, 193, 194, 195, 7533, 8012, 7154],
+                HuntMonster::Any,
+                140,
+            ),
+            HuntTarget::district(
+                &[190, 191, 192, 193, 194, 195, 7533, 8012, 7154],
+                HuntMonster::Boss,
+                3,
+            ),
         ],
         source: HuntCreditSource::Ordinary,
     },
     HuntDefinition {
         quest: 13056,
         targets: &[
-            HuntTarget::district(&[310, 311, 312, 313, 314, 315, 316, 317, 7539, 7155, 291100331, 291100318, 291100332, 9613, 9611, 9612, 5406, 5407, 5335, 5336, 5337, 5338, 5339], HuntMonster::Any, 150),
-            HuntTarget::district(&[310, 311, 312, 313, 314, 315, 316, 317, 7539, 7155, 291100331, 291100318, 291100332, 9613, 9611, 9612, 5406, 5407, 5335, 5336, 5337, 5338, 5339], HuntMonster::Boss, 3),
+            HuntTarget::district(
+                &[
+                    310, 311, 312, 313, 314, 315, 316, 317, 7539, 7155, 291100331, 291100318,
+                    291100332, 9613, 9611, 9612, 5406, 5407, 5335, 5336, 5337, 5338, 5339,
+                ],
+                HuntMonster::Any,
+                150,
+            ),
+            HuntTarget::district(
+                &[
+                    310, 311, 312, 313, 314, 315, 316, 317, 7539, 7155, 291100331, 291100318,
+                    291100332, 9613, 9611, 9612, 5406, 5407, 5335, 5336, 5337, 5338, 5339,
+                ],
+                HuntMonster::Boss,
+                3,
+            ),
         ],
         source: HuntCreditSource::Ordinary,
     },
