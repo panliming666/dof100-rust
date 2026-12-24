@@ -1,0 +1,28 @@
+name: 清理已合入Rust 材料出售阵营分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-c20-title-faction-abandon.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "1e6ee9d2eb57c51a4c540e3d8d5d66c98ddbd6d6"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "1e6ee9d2eb57c51a4c540e3d8d5d66c98ddbd6d6"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent a8c2b3860acbdeee58fad4d6a85d65e30580158e'
+          test "$(git ls-remote origin refs/heads/feature/native-c20-material-merge | cut -f1)" = "a8c2b3860acbdeee58fad4d6a85d65e30580158e"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 702347b0397f6acbf43a3acba889fd21fb8dd8d6'
+          test "$(git ls-remote origin refs/heads/feature/native-title-sale | cut -f1)" = "702347b0397f6acbf43a3acba889fd21fb8dd8d6"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent ae3bfd6c94a37632dc440d94954587c002241cb0'
+          test "$(git ls-remote origin refs/heads/feature/native-faction-abandon | cut -f1)" = "ae3bfd6c94a37632dc440d94954587c002241cb0"
+          git push --atomic --force-with-lease=refs/heads/feature/native-c20-material-merge:a8c2b3860acbdeee58fad4d6a85d65e30580158e --force-with-lease=refs/heads/feature/native-title-sale:702347b0397f6acbf43a3acba889fd21fb8dd8d6 --force-with-lease=refs/heads/feature/native-faction-abandon:ae3bfd6c94a37632dc440d94954587c002241cb0 origin :refs/heads/feature/native-c20-material-merge :refs/heads/feature/native-title-sale :refs/heads/feature/native-faction-abandon
+          test -z "$(git ls-remote origin refs/heads/feature/native-c20-material-merge refs/heads/feature/native-title-sale refs/heads/feature/native-faction-abandon)"
