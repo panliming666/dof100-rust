@@ -196,3 +196,5 @@ pub use native_faction_abandon::{
 };
 
 pub mod memory_native_birth;
+
+pub mod native_birth_codec;
