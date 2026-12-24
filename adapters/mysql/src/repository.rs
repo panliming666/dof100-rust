@@ -5,9 +5,10 @@ use dof100_domain::{
 };
 use dof100_storage::{
     AccountCargoOpenRequest, AccountCargoReceipt, AccountCargoRepository,
-    AccountCargoTransactionError, CharacterGoldTransferRepository, CharacterRepository,
-    CharacterVersion, GoldTransfer, MAX_SNAPSHOT_BYTES, SnapshotCodec, StoreError, TransferError,
-    TransferReceipt, VersionedAccountCargo, VersionedCharacter,
+    AccountCargoTransactionError, CharacterGoldTransferRepository, CharacterNativeBagRepository,
+    CharacterNativeWearRepository, CharacterRepository, CharacterVersion, GoldTransfer,
+    MAX_SNAPSHOT_BYTES, SnapshotCodec, StoreError, TransferError, TransferReceipt,
+    VersionedAccountCargo, VersionedCharacter,
 };
 use mysql::prelude::Queryable;
 use mysql::{Conn, IsolationLevel, LocalInfileHandler, Opts, OptsBuilder, Transaction, TxOpts};
@@ -483,6 +484,11 @@ impl CharacterRepository for MysqlCharacterRepository<'_> {
         })
     }
 }
+
+// 默认实现使用同一个角色版本的完整快照 load -> 领域计划 -> save CAS。
+// MySQL save 验证所有原生状态并仅在实际提交成功后返回，禁止再次尝试不明结果。
+impl CharacterNativeBagRepository for MysqlCharacterRepository<'_> {}
+impl CharacterNativeWearRepository for MysqlCharacterRepository<'_> {}
 
 impl CharacterGoldTransferRepository for MysqlCharacterRepository<'_> {
     fn transfer_gold(&self, request: GoldTransfer) -> Result<TransferReceipt, TransferError> {
