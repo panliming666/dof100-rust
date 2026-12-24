@@ -122,7 +122,11 @@ impl NativeTutorialRun {
     }
 
     pub(crate) fn fixed_gold_loaded_room(&self) -> Option<TutorialRoom> {
-        if self.phase == Phase::Returned { None } else { self.loaded }
+        if self.phase == Phase::Returned {
+            None
+        } else {
+            self.loaded
+        }
     }
 
     fn verify(&self, scope: TutorialScope) -> Result<(), TutorialError> {

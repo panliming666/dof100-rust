@@ -14,8 +14,20 @@ pub struct FixedTutorialGoldRule {
 /// Neither unknown actor nor caller-supplied amount is an award rule.
 pub fn fixed_tutorial_gold_rule(key: u16) -> Option<FixedTutorialGoldRule> {
     match key {
-        415 => Some(FixedTutorialGoldRule {map:53129,actor:412,key,counter:1,gold:18}),
-        421 => Some(FixedTutorialGoldRule {map:53130,actor:416,key,counter:2,gold:17}),
+        415 => Some(FixedTutorialGoldRule {
+            map: 53129,
+            actor: 412,
+            key,
+            counter: 1,
+            gold: 18,
+        }),
+        421 => Some(FixedTutorialGoldRule {
+            map: 53130,
+            actor: 416,
+            key,
+            counter: 2,
+            gold: 17,
+        }),
         _ => None,
     }
 }
@@ -65,8 +77,12 @@ pub struct PendingFixedGold {
 }
 
 impl PendingFixedGold {
-    pub fn rule(&self) -> FixedTutorialGoldRule {self.rule}
-    pub fn scope(&self) -> TutorialScope {self.scope}
+    pub fn rule(&self) -> FixedTutorialGoldRule {
+        self.rule
+    }
+    pub fn scope(&self) -> TutorialScope {
+        self.scope
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -94,27 +110,44 @@ impl NativeFixedTutorialGold {
         if !run.fixed_gold_can_start() {
             return Err(FixedGoldError::AlreadyLoaded);
         }
-        Ok(Self {origin:run.scope(),published:[None;2],planned:[false;2]})
+        Ok(Self {
+            origin: run.scope(),
+            published: [None; 2],
+            planned: [false; 2],
+        })
     }
 
-    fn index(key:u16)->Result<usize,FixedGoldError>{
-        match key {415=>Ok(0),421=>Ok(1),_=>Err(FixedGoldError::UnknownKey)}
+    fn index(key: u16) -> Result<usize, FixedGoldError> {
+        match key {
+            415 => Ok(0),
+            421 => Ok(1),
+            _ => Err(FixedGoldError::UnknownKey),
+        }
     }
 
-    fn verify_current(&self,run:&NativeTutorialRun,scope:TutorialScope,map:u32)->Result<(),FixedGoldError>{
+    fn verify_current(
+        &self,
+        run: &NativeTutorialRun,
+        scope: TutorialScope,
+        map: u32,
+    ) -> Result<(), FixedGoldError> {
         use FixedGoldError as E;
-        if run.route().dungeon!=7115 || run.route().job!=0 {
+        if run.route().dungeon != 7115 || run.route().job != 0 {
             return Err(E::UnsupportedTutorial);
         }
-        if scope.owner!=self.origin.owner || scope.character!=self.origin.character || scope.run!=self.origin.run
-            || run.scope().owner!=self.origin.owner || run.scope().character!=self.origin.character
-            || run.scope().run!=self.origin.run {
+        if scope.owner != self.origin.owner
+            || scope.character != self.origin.character
+            || scope.run != self.origin.run
+            || run.scope().owner != self.origin.owner
+            || run.scope().character != self.origin.character
+            || run.scope().run != self.origin.run
+        {
             return Err(E::WrongRun);
         }
-        if scope!=run.scope() || scope.revision<self.origin.revision {
+        if scope != run.scope() || scope.revision < self.origin.revision {
             return Err(E::Stale);
         }
-        if run.fixed_gold_loaded_room().map(|r|r.map)!=Some(map) {
+        if run.fixed_gold_loaded_room().map(|r| r.map) != Some(map) {
             return Err(E::WrongRoom);
         }
         Ok(())
@@ -124,29 +157,32 @@ impl NativeFixedTutorialGold {
     /// request a desired amount or publish a drop merely by naming a key.
     pub fn observe_published(
         &mut self,
-        run:&NativeTutorialRun,
-        death:TrustedTutorialActorDeath,
-        publication:TrustedTutorialGoldPublication,
-    )->Result<PendingFixedGold,FixedGoldError>{
+        run: &NativeTutorialRun,
+        death: TrustedTutorialActorDeath,
+        publication: TrustedTutorialGoldPublication,
+    ) -> Result<PendingFixedGold, FixedGoldError> {
         use FixedGoldError as E;
-        self.verify_current(run,death.scope,death.map)?;
-        self.verify_current(run,publication.scope,publication.map)?;
-        let rule=fixed_tutorial_gold_rule(publication.key).ok_or(E::UnknownKey)?;
-        if death.map!=rule.map || publication.map!=rule.map {
+        self.verify_current(run, death.scope, death.map)?;
+        self.verify_current(run, publication.scope, publication.map)?;
+        let rule = fixed_tutorial_gold_rule(publication.key).ok_or(E::UnknownKey)?;
+        if death.map != rule.map || publication.map != rule.map {
             return Err(E::WrongRoom);
         }
-        if death.actor!=rule.actor || publication.actor!=rule.actor {
+        if death.actor != rule.actor || publication.actor != rule.actor {
             return Err(E::WrongActor);
         }
-        if publication.counter!=rule.counter || publication.gold!=rule.gold {
+        if publication.counter != rule.counter || publication.gold != rule.gold {
             return Err(E::WrongPublication);
         }
-        let index=Self::index(rule.key)?;
+        let index = Self::index(rule.key)?;
         if self.published[index].is_some() {
             return Err(E::AlreadyPublished);
         }
-        let pending=PendingFixedGold {scope:publication.scope,rule};
-        self.published[index]=Some(pending);
+        let pending = PendingFixedGold {
+            scope: publication.scope,
+            rule,
+        };
+        self.published[index] = Some(pending);
         Ok(pending)
     }
 
@@ -154,30 +190,35 @@ impl NativeFixedTutorialGold {
     /// wallet changes, reward execution or storage commit occur here.
     pub fn plan_pickup(
         &mut self,
-        run:&NativeTutorialRun,
-        scope:TutorialScope,
-        key:u16,
-        trusted_gold:u64,
-    )->Result<FixedGoldPickupPlan,FixedGoldError>{
+        run: &NativeTutorialRun,
+        scope: TutorialScope,
+        key: u16,
+        trusted_gold: u64,
+    ) -> Result<FixedGoldPickupPlan, FixedGoldError> {
         use FixedGoldError as E;
-        let rule=fixed_tutorial_gold_rule(key).ok_or(E::UnknownKey)?;
-        self.verify_current(run,scope,rule.map)?;
-        let index=Self::index(key)?;
+        let rule = fixed_tutorial_gold_rule(key).ok_or(E::UnknownKey)?;
+        self.verify_current(run, scope, rule.map)?;
+        let index = Self::index(key)?;
         if self.planned[index] {
             return Err(E::AlreadyPlanned);
         }
-        let pending=self.published[index].ok_or(E::NotPublished)?;
+        let pending = self.published[index].ok_or(E::NotPublished)?;
         // This narrow slice never carries publication proof across a room or
         // observation-version change. A stale proof cannot be refreshed by
         // another raw pickup request.
-        if pending.scope!=scope {
+        if pending.scope != scope {
             return Err(E::Stale);
         }
-        let gold_before=u32::try_from(trusted_gold).map_err(|_|E::GoldOutOfBounds)?;
-        let gold_after=gold_before.checked_add(rule.gold)
-            .filter(|&gold|gold<=i32::MAX as u32)
+        let gold_before = u32::try_from(trusted_gold).map_err(|_| E::GoldOutOfBounds)?;
+        let gold_after = gold_before
+            .checked_add(rule.gold)
+            .filter(|&gold| gold <= i32::MAX as u32)
             .ok_or(E::GoldOutOfBounds)?;
-        self.planned[index]=true;
-        Ok(FixedGoldPickupPlan {pending,gold_before,gold_after})
+        self.planned[index] = true;
+        Ok(FixedGoldPickupPlan {
+            pending,
+            gold_before,
+            gold_after,
+        })
     }
 }
