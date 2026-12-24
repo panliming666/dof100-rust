@@ -203,6 +203,24 @@ impl CharacterGoldTransferRepository for SnapshotFileRepository<'_> {
     }
 }
 
+impl crate::CharacterFactionAbandonRepository for SnapshotFileRepository<'_> {
+    fn abandon_native_faction(
+        &self,
+        expected: crate::CharacterVersion,
+        current_player: bool,
+        quest: u16,
+    ) -> Result<crate::NativeFactionAbandonWrite, crate::FactionAbandonTransactionError> {
+        self.transaction(|store| {
+            crate::CharacterFactionAbandonRepository::abandon_native_faction(
+                store,
+                expected,
+                current_player,
+                quest,
+            )
+        })
+    }
+}
+
 fn encode_rows(codec: &SnapshotCodec<'_>, rows: &Rows) -> Result<Vec<u8>, FileRepositoryError> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(MAGIC);
