@@ -266,3 +266,9 @@ pub use account_cargo_expansion::{
     AccountCargoExpansionService, CommittedAccountCargoExpansion, ExpansionCeraEvidence,
     TrustedExpansionCeraEvidence,
 };
+
+mod charm_c19;
+pub use charm_c19::{CharmC19Context, CharmC19Service, CommittedCharmC19};
+
+mod native_faction_question;
+pub use native_faction_question::{FactionAnswerPlan, FactionQuestionService, TrustedFactionQuestionState};
