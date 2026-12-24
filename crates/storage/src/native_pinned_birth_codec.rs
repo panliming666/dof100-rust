@@ -123,6 +123,23 @@ impl NativePinnedBirthCodec {
         self.canonical_bytes(identity, profile, role.items())
     }
 
+    /// Immutable birth facts for a distinct validated live-role codec.
+    /// This is not the committed-record encode path or a public restore.
+    pub(crate) fn encode_historical_birth(
+        &self,
+        identity: &NativePinnedRosterMember,
+        profile: &NativeFreshRoleProfile,
+        items: &NativeBirthItemLedger,
+    ) -> Result<Vec<u8>, NativePinnedBirthCodecError> {
+        use NativeBirthCodecError as E;
+        let (expected_profile, expected_items) =
+            self.canonical_birth(identity, profile.created_utc_seconds())?;
+        if profile != &expected_profile || items != &expected_items {
+            return Err(E::NonCanonicalPayload.into());
+        }
+        self.canonical_bytes(identity, profile, items)
+    }
+
     /// Only a sealed proposal's canonical uncommitted bytes. A future actual
     /// repository must revalidate the request/roster/wallet under its lock.
     pub fn prepare_uncommitted(
