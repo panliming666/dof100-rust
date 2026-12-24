@@ -1,0 +1,24 @@
+name: 清理已合并功能分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-c306-core.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "67c1fa1f66b4a4a0cfb1044760d036e0786b3e03"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "67c1fa1f66b4a4a0cfb1044760d036e0786b3e03"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 5376eb9ad64a80afdc09eb7a60477a6ae47ff2a8'
+          test "$(git ls-remote origin refs/heads/feature/c306-first-expansion-core | cut -f1)" = "5376eb9ad64a80afdc09eb7a60477a6ae47ff2a8"
+          git push --atomic --force-with-lease=refs/heads/feature/c306-first-expansion-core:5376eb9ad64a80afdc09eb7a60477a6ae47ff2a8 origin :refs/heads/feature/c306-first-expansion-core
+          test -z "$(git ls-remote origin refs/heads/feature/c306-first-expansion-core)"
