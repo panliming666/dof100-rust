@@ -3,15 +3,24 @@ use dof100_domain::{
     AccountId, CharacterId, NativeAsciiRoleName, NativeBirthCareer, NativeRealmKey,
     NativeRealmRosterView, NativeRosterAccount, NativeRosterCompleteness, NativeRosterError,
     NativeRosterMember, NativeRosterObservation, NativeRosterRequest,
-    native_birth_candidate::{NativeBirthCandidate, NativeBirthCandidateError, plan_native_birth_candidate},
+    native_birth_candidate::{
+        NativeBirthCandidate, NativeBirthCandidateError, plan_native_birth_candidate,
+    },
 };
 use dof100_storage::native_birth_codec::{
     NativeBirthCodec, NativeBirthCodecError, ValidatedNativeBirthPayload,
 };
-use mysql::{Conn, IsolationLevel, LocalInfileHandler, Opts, OptsBuilder, Transaction, TxOpts, prelude::Queryable};
+use mysql::{
+    Conn, IsolationLevel, LocalInfileHandler, Opts, OptsBuilder, Transaction, TxOpts,
+    prelude::Queryable,
+};
 use std::{
-    collections::BTreeMap, fs, io, num::NonZeroU64, os::unix::fs::{FileTypeExt, PermissionsExt},
-    path::{Path, PathBuf}, time::Duration,
+    collections::BTreeMap,
+    fs, io,
+    num::NonZeroU64,
+    os::unix::fs::{FileTypeExt, PermissionsExt},
+    path::{Path, PathBuf},
+    time::Duration,
 };
 
 const DB: &str = "dof100_rust_birth_test";
@@ -19,7 +28,18 @@ const USER: &str = "dof100_rust_birth_test";
 const AUTH_USER: &str = "dof100_rust_birth_test@localhost";
 const SCHEMA_VERSION: u32 = 5;
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
-type SqlRole = (u64, u64, u64, u8, Vec<u8>, Vec<u8>, u8, u8, u64, Option<Vec<u8>>);
+type SqlRole = (
+    u64,
+    u64,
+    u64,
+    u8,
+    Vec<u8>,
+    Vec<u8>,
+    u8,
+    u8,
+    u64,
+    Option<Vec<u8>>,
+);
 type SqlAccount = (u64, u64, Option<i32>, Option<u64>);
 const ALL_ROLES: &str = "SELECT realm_id,role_id,owner_id,slot,raw_name,name_key,job,branch,role_revision,CASE WHEN OCTET_LENGTH(payload) BETWEEN 1 AND 65536 THEN payload ELSE NULL END FROM native_birth_roles WHERE realm_id=? ORDER BY role_id";
 const ONE_ROLE: &str = "SELECT realm_id,role_id,owner_id,slot,raw_name,name_key,job,branch,role_revision,CASE WHEN OCTET_LENGTH(payload) BETWEEN 1 AND 65536 THEN payload ELSE NULL END FROM native_birth_roles WHERE realm_id=? AND role_id=? AND owner_id=?";
@@ -71,16 +91,28 @@ impl SyntheticMysqlNativeBirthConfig {
             .read_timeout(Some(Duration::from_secs(5)))
             .write_timeout(Some(Duration::from_secs(5)))
             .local_infile_handler(Some(LocalInfileHandler::new(|_, _| {
-                Err(io::Error::new(io::ErrorKind::PermissionDenied, "LOCAL INFILE disabled"))
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "LOCAL INFILE disabled",
+                ))
             })))
             .into();
-        Ok(Self { socket_dir: socket_dir.to_owned(), opts, generation, marker, realm })
+        Ok(Self {
+            socket_dir: socket_dir.to_owned(),
+            opts,
+            generation,
+            marker,
+            realm,
+        })
     }
 }
 fn verified_socket(dir: &Path) -> Result<PathBuf, MysqlNativeBirthError> {
     use MysqlNativeBirthError as E;
     if !dir.is_absolute()
-        || !dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(SOCKET_PREFIX) && n.len() > SOCKET_PREFIX.len())
+        || !dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(SOCKET_PREFIX) && n.len() > SOCKET_PREFIX.len())
         || dir.canonicalize().map_err(|_| E::Unavailable)? != dir
     {
         return Err(E::Unavailable);
@@ -90,7 +122,11 @@ fn verified_socket(dir: &Path) -> Result<PathBuf, MysqlNativeBirthError> {
         return Err(E::Unavailable);
     }
     let socket = dir.join("mysql.sock");
-    if !fs::symlink_metadata(&socket).map_err(|_| E::Unavailable)?.file_type().is_socket() {
+    if !fs::symlink_metadata(&socket)
+        .map_err(|_| E::Unavailable)?
+        .file_type()
+        .is_socket()
+    {
         return Err(E::Unavailable);
     }
     Ok(socket)
@@ -104,10 +140,18 @@ pub struct MysqlBirthWalletObservation {
     revision: u64,
 }
 impl MysqlBirthWalletObservation {
-    pub fn amount(self) -> i32 { self.amount }
-    pub fn revision(self) -> u64 { self.revision }
-    pub fn realm(self) -> NativeRealmKey { self.realm }
-    pub fn owner(self) -> AccountId { self.owner }
+    pub fn amount(self) -> i32 {
+        self.amount
+    }
+    pub fn revision(self) -> u64 {
+        self.revision
+    }
+    pub fn realm(self) -> NativeRealmKey {
+        self.realm
+    }
+    pub fn owner(self) -> AccountId {
+        self.owner
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,12 +181,28 @@ struct LockedRealm {
     accounts: BTreeMap<AccountId, (u64, Option<MysqlBirthWalletObservation>)>,
 }
 impl LockedRealm {
-    fn observe(&self, realm: NativeRealmKey, owner: AccountId) -> Result<MysqlBirthAccountObservation, MysqlNativeBirthError> {
+    fn observe(
+        &self,
+        realm: NativeRealmKey,
+        owner: AccountId,
+    ) -> Result<MysqlBirthAccountObservation, MysqlNativeBirthError> {
         use MysqlNativeBirthError as E;
-        let (roster_revision, wallet) = self.accounts.get(&owner).copied().ok_or(E::UnknownAccount)?;
-        let roster = self.view.observe_account_roster(realm, owner).map_err(E::Roster)?;
+        let (roster_revision, wallet) = self
+            .accounts
+            .get(&owner)
+            .copied()
+            .ok_or(E::UnknownAccount)?;
+        let roster = self
+            .view
+            .observe_account_roster(realm, owner)
+            .map_err(E::Roster)?;
         Ok(MysqlBirthAccountObservation {
-            realm, owner, world_revision: self.revision, roster_revision, wallet, roster,
+            realm,
+            owner,
+            world_revision: self.revision,
+            roster_revision,
+            wallet,
+            roster,
         })
     }
 }
@@ -153,7 +213,10 @@ pub struct MysqlNativeBirthRepository {
 }
 impl MysqlNativeBirthRepository {
     pub fn open(config: SyntheticMysqlNativeBirthConfig) -> Result<Self, MysqlNativeBirthError> {
-        let store = Self { codec: NativeBirthCodec::new(config.generation), config };
+        let store = Self {
+            codec: NativeBirthCodec::new(config.generation),
+            config,
+        };
         drop(store.connect_verified()?);
         Ok(store)
     }
@@ -168,8 +231,13 @@ impl MysqlNativeBirthRepository {
         let scope: (String, String, String, u64, u64, u64, u64) = conn.query_first_opt(
             "SELECT DATABASE(),CURRENT_USER(),VERSION(),CAST(@@GLOBAL.local_infile AS UNSIGNED),CAST(@@GLOBAL.skip_networking AS UNSIGNED),CAST(@@SESSION.max_allowed_packet AS UNSIGNED),CAST(@@SESSION.autocommit AS UNSIGNED)"
         ).map_err(|_| E::Unavailable)?.ok_or(E::Unavailable)?.map_err(|_| E::Unavailable)?;
-        if scope.0 != DB || scope.1 != AUTH_USER || !scope.2.starts_with("8.4.")
-            || scope.3 != 0 || scope.4 != 1 || scope.5 < 131072 || scope.6 != 1
+        if scope.0 != DB
+            || scope.1 != AUTH_USER
+            || !scope.2.starts_with("8.4.")
+            || scope.3 != 0
+            || scope.4 != 1
+            || scope.5 < 131072
+            || scope.6 != 1
         {
             return Err(E::Unavailable);
         }
@@ -181,7 +249,9 @@ impl MysqlNativeBirthRepository {
             "SELECT schema_version,rules_generation,CASE WHEN OCTET_LENGTH(marker)=16 THEN marker ELSE NULL END FROM native_birth_schema WHERE singleton=1",
             ()
         ).map_err(|_| E::Unavailable)?.ok_or(E::Unavailable)?.map_err(|_| E::Unavailable)?;
-        if tables != 4 || marker.0 != SCHEMA_VERSION || marker.1 != self.config.generation.get()
+        if tables != 4
+            || marker.0 != SCHEMA_VERSION
+            || marker.1 != self.config.generation.get()
             || marker.2.as_deref() != Some(self.config.marker.as_slice())
         {
             return Err(E::Unavailable);
@@ -189,10 +259,16 @@ impl MysqlNativeBirthRepository {
         Ok(conn)
     }
 
-    fn transaction<T>(&self, op: impl FnOnce(&mut Transaction<'_>) -> Result<T, MysqlNativeBirthError>) -> Result<T, MysqlNativeBirthError> {
+    fn transaction<T>(
+        &self,
+        op: impl FnOnce(&mut Transaction<'_>) -> Result<T, MysqlNativeBirthError>,
+    ) -> Result<T, MysqlNativeBirthError> {
         use MysqlNativeBirthError as E;
         let mut conn = self.connect_verified()?;
-        let mut tx = conn.start_transaction(TxOpts::default().set_isolation_level(Some(IsolationLevel::ReadCommitted)))
+        let mut tx = conn
+            .start_transaction(
+                TxOpts::default().set_isolation_level(Some(IsolationLevel::ReadCommitted)),
+            )
             .map_err(|_| E::Unavailable)?;
         match op(&mut tx) {
             Ok(receipt) => {
@@ -206,7 +282,10 @@ impl MysqlNativeBirthRepository {
         }
     }
 
-    fn decode_role(&self, row: SqlRole) -> Result<ValidatedNativeBirthPayload, MysqlNativeBirthError> {
+    fn decode_role(
+        &self,
+        row: SqlRole,
+    ) -> Result<ValidatedNativeBirthPayload, MysqlNativeBirthError> {
         use MysqlNativeBirthError as E;
         let (realm, id, owner, slot, raw, key, job, branch, revision, payload) = row;
         if realm != self.config.realm.get() {
@@ -224,12 +303,21 @@ impl MysqlNativeBirthRepository {
             realm: self.config.realm,
             id: CharacterId::new(id).map_err(|_| E::InvalidRecord)?,
             owner: AccountId::new(owner).map_err(|_| E::InvalidRecord)?,
-            slot, name, birth_career: career,
+            slot,
+            name,
+            birth_career: career,
         };
-        self.codec.decode(&payload.ok_or(E::InvalidRecord)?, &identity, revision).map_err(E::Codec)
+        self.codec
+            .decode(&payload.ok_or(E::InvalidRecord)?, &identity, revision)
+            .map_err(E::Codec)
     }
 
-    fn lock_realm(&self, tx: &mut Transaction<'_>, realm: NativeRealmKey, caller: AccountId) -> Result<LockedRealm, MysqlNativeBirthError> {
+    fn lock_realm(
+        &self,
+        tx: &mut Transaction<'_>,
+        realm: NativeRealmKey,
+        caller: AccountId,
+    ) -> Result<LockedRealm, MysqlNativeBirthError> {
         use MysqlNativeBirthError as E;
         if realm != self.config.realm {
             return Err(E::WrongRealm);
@@ -250,11 +338,19 @@ impl MysqlNativeBirthRepository {
         let mut accounts = BTreeMap::new();
         for next in rows {
             let (owner_id, roster_revision, amount, wallet_revision): SqlAccount =
-                mysql::from_row_opt(next.map_err(|_| E::Unavailable)?).map_err(|_| E::InvalidRecord)?;
+                mysql::from_row_opt(next.map_err(|_| E::Unavailable)?)
+                    .map_err(|_| E::InvalidRecord)?;
             let owner = AccountId::new(owner_id).map_err(|_| E::InvalidRecord)?;
             let wallet = match (amount, wallet_revision) {
                 (None, None) => None,
-                (Some(amount), Some(revision)) if amount >= 0 => Some(MysqlBirthWalletObservation { realm, owner, amount, revision }),
+                (Some(amount), Some(revision)) if amount >= 0 => {
+                    Some(MysqlBirthWalletObservation {
+                        realm,
+                        owner,
+                        amount,
+                        revision,
+                    })
+                }
                 _ => return Err(E::InvalidRecord),
             };
             if accounts.insert(owner, (roster_revision, wallet)).is_some() {
@@ -263,36 +359,73 @@ impl MysqlNativeBirthRepository {
         }
         let live = accounts.get(&caller).ok_or(E::UnknownAccount)?;
         let live_wallet = live.1;
-        if locked != (caller.get(), live.0, live_wallet.map(|w| w.amount), live_wallet.map(|w| w.revision)) {
+        if locked
+            != (
+                caller.get(),
+                live.0,
+                live_wallet.map(|w| w.amount),
+                live_wallet.map(|w| w.revision),
+            )
+        {
             return Err(E::InvalidRecord);
         }
         let mut members = Vec::new();
-        for next in tx.exec_iter(ALL_ROLES, (realm.get(),)).map_err(|_| E::Unavailable)? {
-            let row: SqlRole = mysql::from_row_opt(next.map_err(|_| E::Unavailable)?).map_err(|_| E::InvalidRecord)?;
+        for next in tx
+            .exec_iter(ALL_ROLES, (realm.get(),))
+            .map_err(|_| E::Unavailable)?
+        {
+            let row: SqlRole = mysql::from_row_opt(next.map_err(|_| E::Unavailable)?)
+                .map_err(|_| E::InvalidRecord)?;
             members.push(self.decode_role(row)?.identity().clone());
         }
         let view = NativeRealmRosterView::new_trusted(NativeRosterObservation {
             completeness: NativeRosterCompleteness::CompleteClosedAsciiSyntheticRealm,
-            realm, world_revision: revision, next_id: i32::try_from(next_id).map_err(|_| E::InvalidRecord)?,
+            realm,
+            world_revision: revision,
+            next_id: i32::try_from(next_id).map_err(|_| E::InvalidRecord)?,
             configured_max,
-            accounts: accounts.iter().map(|(&owner, &(revision, _))| NativeRosterAccount { owner, revision }).collect(),
+            accounts: accounts
+                .iter()
+                .map(|(&owner, &(revision, _))| NativeRosterAccount { owner, revision })
+                .collect(),
             members,
-        }).map_err(E::Roster)?;
-        Ok(LockedRealm { view, revision, next_id, accounts })
-    }
-
-    pub fn observe_account(&self, realm: NativeRealmKey, caller: AccountId) -> Result<MysqlBirthAccountObservation, MysqlNativeBirthError> {
-        self.transaction(|tx| self.lock_realm(tx, realm, caller)?.observe(realm, caller))
-    }
-
-    pub fn plan_birth(&self, caller: AccountId, request: &NativeRosterRequest, trusted_utc_seconds: i64) -> Result<NativeBirthCandidate, MysqlNativeBirthError> {
-        self.transaction(|tx| {
-            let state = self.lock_realm(tx, request.realm, caller)?;
-            plan_native_birth_candidate(&state.view, caller, request, trusted_utc_seconds).map_err(MysqlNativeBirthError::Candidate)
+        })
+        .map_err(E::Roster)?;
+        Ok(LockedRealm {
+            view,
+            revision,
+            next_id,
+            accounts,
         })
     }
 
-    pub fn commit_birth(&self, caller: AccountId, candidate: &NativeBirthCandidate, expected_wallet: Option<MysqlBirthWalletObservation>) -> Result<MysqlNativeBirthReceipt, MysqlNativeBirthError> {
+    pub fn observe_account(
+        &self,
+        realm: NativeRealmKey,
+        caller: AccountId,
+    ) -> Result<MysqlBirthAccountObservation, MysqlNativeBirthError> {
+        self.transaction(|tx| self.lock_realm(tx, realm, caller)?.observe(realm, caller))
+    }
+
+    pub fn plan_birth(
+        &self,
+        caller: AccountId,
+        request: &NativeRosterRequest,
+        trusted_utc_seconds: i64,
+    ) -> Result<NativeBirthCandidate, MysqlNativeBirthError> {
+        self.transaction(|tx| {
+            let state = self.lock_realm(tx, request.realm, caller)?;
+            plan_native_birth_candidate(&state.view, caller, request, trusted_utc_seconds)
+                .map_err(MysqlNativeBirthError::Candidate)
+        })
+    }
+
+    pub fn commit_birth(
+        &self,
+        caller: AccountId,
+        candidate: &NativeBirthCandidate,
+        expected_wallet: Option<MysqlBirthWalletObservation>,
+    ) -> Result<MysqlNativeBirthReceipt, MysqlNativeBirthError> {
         use MysqlNativeBirthError as E;
         self.transaction(|tx| {
             let request = candidate.request();
@@ -341,11 +474,22 @@ impl MysqlNativeBirthRepository {
         })
     }
 
-    fn read_on(&self, tx: &mut Transaction<'_>, realm: NativeRealmKey, caller: AccountId, id: CharacterId) -> Result<ValidatedNativeBirthPayload, MysqlNativeBirthError> {
+    fn read_on(
+        &self,
+        tx: &mut Transaction<'_>,
+        realm: NativeRealmKey,
+        caller: AccountId,
+        id: CharacterId,
+    ) -> Result<ValidatedNativeBirthPayload, MysqlNativeBirthError> {
         use MysqlNativeBirthError as E;
-        if realm != self.config.realm { return Err(E::WrongRealm); }
-        let row: SqlRole = tx.exec_first_opt(ONE_ROLE, (realm.get(), id.get(), caller.get()))
-            .map_err(|_| E::Unavailable)?.ok_or(E::RoleNotFound)?.map_err(|_| E::InvalidRecord)?;
+        if realm != self.config.realm {
+            return Err(E::WrongRealm);
+        }
+        let row: SqlRole = tx
+            .exec_first_opt(ONE_ROLE, (realm.get(), id.get(), caller.get()))
+            .map_err(|_| E::Unavailable)?
+            .ok_or(E::RoleNotFound)?
+            .map_err(|_| E::InvalidRecord)?;
         let decoded = self.decode_role(row)?;
         if decoded.identity().owner != caller || decoded.identity().id != id {
             return Err(E::InvalidRecord);
@@ -353,7 +497,12 @@ impl MysqlNativeBirthRepository {
         Ok(decoded)
     }
 
-    pub fn load_role(&self, realm: NativeRealmKey, caller: AccountId, id: CharacterId) -> Result<ValidatedNativeBirthPayload, MysqlNativeBirthError> {
+    pub fn load_role(
+        &self,
+        realm: NativeRealmKey,
+        caller: AccountId,
+        id: CharacterId,
+    ) -> Result<ValidatedNativeBirthPayload, MysqlNativeBirthError> {
         self.transaction(|tx| {
             use MysqlNativeBirthError as E;
             if realm != self.config.realm { return Err(E::WrongRealm); }
