@@ -18,6 +18,10 @@ impl NativeRealmKey {
     pub fn new(value: NonZeroU64) -> Self {
         Self(value)
     }
+
+    pub fn get(self) -> u64 {
+        self.0.get()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
