@@ -267,3 +267,6 @@ pub use roger_production::{
     RogerProductionError, RogerProductionPlan, RogerRecipe, plan_roger_production,
     roger_material_stack_limit,
 };
+
+// Native charm bag projection only; no live C19 or persistence path.
+pub mod native_charm;
