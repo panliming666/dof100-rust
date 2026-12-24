@@ -1,0 +1,28 @@
+name: 清理已合入Rust 固定名称建角修理与边界测试分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-pinned-memory-repair-boundary.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "5828498307b1137b2d682057d9bcbc72106f0de2"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "5828498307b1137b2d682057d9bcbc72106f0de2"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent c5c3d40ddcf2818de73a98851553668a48717f6a'
+          test "$(git ls-remote origin refs/heads/feature/native-pinned-memory-birth | cut -f1)" = "c5c3d40ddcf2818de73a98851553668a48717f6a"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent d17430040e44bbbd07907ba848b153caf4ac5442'
+          test "$(git ls-remote origin refs/heads/test/mysql-native-birth-boundary | cut -f1)" = "d17430040e44bbbd07907ba848b153caf4ac5442"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent aa3a1f25fa40703bfc75942ad78118b96fbf6e57'
+          test "$(git ls-remote origin refs/heads/feature/native-starter-repair-quote | cut -f1)" = "aa3a1f25fa40703bfc75942ad78118b96fbf6e57"
+          git push --atomic --force-with-lease=refs/heads/feature/native-pinned-memory-birth:c5c3d40ddcf2818de73a98851553668a48717f6a --force-with-lease=refs/heads/test/mysql-native-birth-boundary:d17430040e44bbbd07907ba848b153caf4ac5442 --force-with-lease=refs/heads/feature/native-starter-repair-quote:aa3a1f25fa40703bfc75942ad78118b96fbf6e57 origin :refs/heads/feature/native-pinned-memory-birth :refs/heads/test/mysql-native-birth-boundary :refs/heads/feature/native-starter-repair-quote
+          test -z "$(git ls-remote origin refs/heads/feature/native-pinned-memory-birth refs/heads/test/mysql-native-birth-boundary refs/heads/feature/native-starter-repair-quote)"
