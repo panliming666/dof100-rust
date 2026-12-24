@@ -54,7 +54,13 @@ fn success_and_known_fail7_have_independent_exact_shapes() {
         Err(WireError::InvalidBodyLength)
     );
     assert_eq!(
-        QuestTrigger33Reply::decode(MessageKey { class: 0, opcode: 33 }, &raw),
+        QuestTrigger33Reply::decode(
+            MessageKey {
+                class: 0,
+                opcode: 33
+            },
+            &raw
+        ),
         Err(WireError::UnsupportedMessage)
     );
 }

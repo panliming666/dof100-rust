@@ -19,11 +19,7 @@ pub struct AwakeningMaterialGate {
 }
 
 const fn gate(quest: u16, job: u8, branch: u8) -> AwakeningMaterialGate {
-    AwakeningMaterialGate {
-        quest,
-        job,
-        branch,
-    }
+    AwakeningMaterialGate { quest, job, branch }
 }
 
 pub const AWAKENING_MATERIAL_GATES: &[AwakeningMaterialGate] = &[
