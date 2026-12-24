@@ -323,3 +323,16 @@ pub use native_title_sale::{
 pub mod sirocco_solo_progress;
 
 pub mod native_initial_career;
+
+pub mod native_level_progression;
+
+/// Original verified Lv1 worn-equipment plan; no character creation or persistence.
+pub mod native_starter_equipment;
+
+mod native_roster;
+pub use native_roster::{
+    NATIVE_ROLE_MAX_ID, NATIVE_ROLE_NAME_BYTES, NATIVE_ROSTER_CAPACITY, NativeAsciiRoleName,
+    NativeBirthCareer, NativeRealmKey, NativeRealmRosterView, NativeRosterAccount,
+    NativeRosterAllocation, NativeRosterCompleteness, NativeRosterError, NativeRosterMember,
+    NativeRosterObservation, NativeRosterRequest,
+};
