@@ -1,0 +1,28 @@
+name: 清理已合入任务协议收集规则和验证文档
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-quest-collection.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "60cc194fcf6626e2afefdfea345aaf72e090d6a8"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "60cc194fcf6626e2afefdfea345aaf72e090d6a8"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 140fd0f0cd0cb7e4ea8ab6be6a00f4c565838363'
+          test "$(git ls-remote origin refs/heads/feature/quest-command-wire | cut -f1)" = "140fd0f0cd0cb7e4ea8ab6be6a00f4c565838363"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 50f9148fe3e158617672b44ca7837cfe2c1e564a'
+          test "$(git ls-remote origin refs/heads/feature/native-collection-quests | cut -f1)" = "50f9148fe3e158617672b44ca7837cfe2c1e564a"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 84fe6893e8849cdc1a3ee9bbd1f7c5a2a0e446c9'
+          test "$(git ls-remote origin refs/heads/docs/verified-history-887 | cut -f1)" = "84fe6893e8849cdc1a3ee9bbd1f7c5a2a0e446c9"
+          git push --atomic --force-with-lease=refs/heads/feature/quest-command-wire:140fd0f0cd0cb7e4ea8ab6be6a00f4c565838363 --force-with-lease=refs/heads/feature/native-collection-quests:50f9148fe3e158617672b44ca7837cfe2c1e564a --force-with-lease=refs/heads/docs/verified-history-887:84fe6893e8849cdc1a3ee9bbd1f7c5a2a0e446c9 origin :refs/heads/feature/quest-command-wire :refs/heads/feature/native-collection-quests :refs/heads/docs/verified-history-887
+          test -z "$(git ls-remote origin refs/heads/feature/quest-command-wire refs/heads/feature/native-collection-quests refs/heads/docs/verified-history-887)"
