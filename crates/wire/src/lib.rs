@@ -296,4 +296,6 @@ mod seria_shop;
 pub use seria_shop::{SERIA21_REPLY_KEY, Seria21Accepted, Seria21Reply, Seria21Request};
 
 mod emblem;
-pub use emblem::{EMBLEM907, EMBLEM908, Emblem907Entry, Emblem907Remaining, EmblemReply, EmblemRequest};
+pub use emblem::{
+    EMBLEM907, EMBLEM908, Emblem907Entry, Emblem907Remaining, EmblemReply, EmblemRequest,
+};

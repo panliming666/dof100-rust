@@ -132,13 +132,8 @@ pub struct Emblem907Remaining {
 pub enum EmblemReply {
     Rejected907,
     Rejected908,
-    Embedded907 {
-        remaining: Vec<Emblem907Remaining>,
-    },
-    Opened908 {
-        target_slot: u16,
-        tool_slot: u16,
-    },
+    Embedded907 { remaining: Vec<Emblem907Remaining> },
+    Opened908 { target_slot: u16, tool_slot: u16 },
 }
 impl EmblemReply {
     pub fn key(&self) -> MessageKey {
@@ -227,11 +222,19 @@ impl EmblemReply {
     pub fn matches_request(&self, request: &EmblemRequest) -> bool {
         match (self, request) {
             (
-                Self::Opened908 { target_slot, tool_slot },
-                EmblemRequest::Open908 { target_slot: target, tool_slot: tool, .. },
+                Self::Opened908 {
+                    target_slot,
+                    tool_slot,
+                },
+                EmblemRequest::Open908 {
+                    target_slot: target,
+                    tool_slot: tool,
+                    ..
+                },
             ) => target_slot == target && tool_slot == tool,
             (Self::Embedded907 { remaining }, EmblemRequest::Embed907 { entries, .. }) => {
-                if !(1..=2).contains(&entries.len()) || Self::validate_remaining(remaining).is_err() {
+                if !(1..=2).contains(&entries.len()) || Self::validate_remaining(remaining).is_err()
+                {
                     return false;
                 }
                 let mut sources = Vec::new();
@@ -240,7 +243,10 @@ impl EmblemReply {
                         sources.push(entry.source_slot);
                     }
                 }
-                sources.iter().copied().eq(remaining.iter().map(|r| r.source_slot))
+                sources
+                    .iter()
+                    .copied()
+                    .eq(remaining.iter().map(|r| r.source_slot))
             }
             // 明确失败体只含 opcode，无来源回显。
             (Self::Rejected907, EmblemRequest::Embed907 { .. })

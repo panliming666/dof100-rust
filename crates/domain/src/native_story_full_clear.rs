@@ -198,7 +198,9 @@ pub fn routes() -> &'static [FullClearRoute] {
 }
 
 pub fn route(quest: u16, dungeon: u32, maze: u8) -> Option<&'static FullClearRoute> {
-    routes().iter().find(|r| (r.quest, r.dungeon, r.maze) == (quest, dungeon, maze))
+    routes()
+        .iter()
+        .find(|r| (r.quest, r.dungeon, r.maze) == (quest, dungeon, maze))
 }
 
 /// The future server must bind this identity to an actual original entrance
@@ -263,7 +265,9 @@ pub enum FullClearError {
     EntryAlreadySettled,
 }
 
-fn current(snapshot: FullClearSnapshot) -> Result<(&'static FullClearRoute, usize), FullClearError> {
+fn current(
+    snapshot: FullClearSnapshot,
+) -> Result<(&'static FullClearRoute, usize), FullClearError> {
     if !snapshot.current_player {
         return Err(FullClearError::NotCurrentPlayer);
     }
@@ -275,13 +279,18 @@ fn current(snapshot: FullClearSnapshot) -> Result<(&'static FullClearRoute, usiz
     }
     let route = route(snapshot.quest, snapshot.dungeon, snapshot.maze)
         .ok_or(FullClearError::UnknownRoute)?;
-    let position = route.rooms.iter().position(|r| r.map == snapshot.map)
+    let position = route
+        .rooms
+        .iter()
+        .position(|r| r.map == snapshot.map)
         .ok_or(FullClearError::UnknownRoom)?;
     Ok((route, position))
 }
 
 fn cleared(snapshot: FullClearSnapshot, map: u32, evidence: &[FullClearEvidence]) -> bool {
-    evidence.iter().any(|e| e.entry == snapshot.entry && e.map == map)
+    evidence
+        .iter()
+        .any(|e| e.entry == snapshot.entry && e.map == map)
 }
 
 /// The route's ordinary-cell branch: only the previous or next native
@@ -297,7 +306,10 @@ pub fn plan_move_to_cell(
     if snapshot.stage != FullClearStage::Fighting {
         return Err(FullClearError::WrongStage);
     }
-    let to = route.rooms.iter().position(|r| (r.x, r.y) == (x, y))
+    let to = route
+        .rooms
+        .iter()
+        .position(|r| (r.x, r.y) == (x, y))
         .ok_or(FullClearError::NoSuchCell)?;
     if from.abs_diff(to) != 1 {
         return Err(FullClearError::NotAdjacent);
@@ -314,7 +326,11 @@ pub fn missing_rooms(
     evidence: &[FullClearEvidence],
 ) -> Result<usize, FullClearError> {
     let (route, _) = current(snapshot)?;
-    Ok(route.rooms.iter().filter(|room| !cleared(snapshot, room.map, evidence)).count())
+    Ok(route
+        .rooms
+        .iter()
+        .filter(|room| !cleared(snapshot, room.map, evidence))
+        .count())
 }
 
 fn terminal_and_full(
