@@ -1,0 +1,24 @@
+name: 清理已合入商店金币回包分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-seria-gold.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "3a2fbb8b2a23dc50eb24460637de75b8326ae4d3"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "3a2fbb8b2a23dc50eb24460637de75b8326ae4d3"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent b7cf09877f52787e0569926720c82fc3e514a75b'
+          test "$(git ls-remote origin refs/heads/feature/seria21-gold-wallet | cut -f1)" = "b7cf09877f52787e0569926720c82fc3e514a75b"
+          git push --atomic --force-with-lease=refs/heads/feature/seria21-gold-wallet:b7cf09877f52787e0569926720c82fc3e514a75b origin :refs/heads/feature/seria21-gold-wallet
+          test -z "$(git ls-remote origin refs/heads/feature/seria21-gold-wallet)"
