@@ -25,6 +25,8 @@ jobs:
           cargo --version
       - name: Check formatting without mutating source
         run: cargo fmt --all --check
+      - name: Check standalone adapter formatting early
+        run: cargo +1.100.1 fmt --all --check --manifest-path adapters/mysql/Cargo.toml
       - name: All locked workspace tests
         run: cargo test --workspace --locked --offline
       - name: Strict lint

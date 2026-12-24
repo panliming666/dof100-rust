@@ -74,7 +74,11 @@ impl CommittedSeria21 {
         if p.version != version {
             return Err(E::VersionMismatch);
         }
-        let bag = self.character.state.native_bag().ok_or(E::IdentityMismatch)?;
+        let bag = self
+            .character
+            .state
+            .native_bag()
+            .ok_or(E::IdentityMismatch)?;
         let stack = self.plan.gained;
         let actual = bag.slot_identity(stack.slot).ok_or(E::IdentityMismatch)?;
         if p.position.slot != stack.slot
@@ -134,27 +138,40 @@ impl<'a, R: CharacterRepository> Seria21Service<'a, R> {
         }
         let bag = current.state.native_bag().ok_or(ErrorCode::Unavailable)?;
         if let Some(wear) = current.state.native_wear() {
-            wear.verify_bag(bag).map_err(|_| ErrorCode::InvalidCommand)?;
+            wear.verify_bag(bag)
+                .map_err(|_| ErrorCode::InvalidCommand)?;
         }
-        let view = bag.view(&current.state, current.revision).map_err(|e: NativeBagError| {
-            ErrorCode::from(SeriaTransactionError::Domain(SeriaShopError::Native(e)))
-        })?;
+        let view = bag
+            .view(&current.state, current.revision)
+            .map_err(|e: NativeBagError| {
+                ErrorCode::from(SeriaTransactionError::Domain(SeriaShopError::Native(e)))
+            })?;
         let mut replacement = current.state.clone();
-        let plan = replacement.buy_seria_quantity(
-            self.rules, context.room, &view, request.item, request.quantity,
-        ).map_err(|e| ErrorCode::from(SeriaTransactionError::Domain(e)))?;
+        let plan = replacement
+            .buy_seria_quantity(
+                self.rules,
+                context.room,
+                &view,
+                request.item,
+                request.quantity,
+            )
+            .map_err(|e| ErrorCode::from(SeriaTransactionError::Domain(e)))?;
         let bag = replacement.native_bag().ok_or(ErrorCode::Unavailable)?;
         if !bag.stacks().contains(&plan.gained) {
             return Err(ErrorCode::InvalidCommand);
         }
         if let Some(wear) = replacement.native_wear() {
-            wear.verify_bag(bag).map_err(|_| ErrorCode::InvalidCommand)?;
+            wear.verify_bag(bag)
+                .map_err(|_| ErrorCode::InvalidCommand)?;
         }
         let next = current.checked_replacement(expected.revision, replacement)?;
         let saved = self.store.save(expected.revision, next.state.clone())?;
         if saved != next {
             return Err(ErrorCode::CommitOutcomeUnknown);
         }
-        Ok(CommittedSeria21 { character: saved, plan })
+        Ok(CommittedSeria21 {
+            character: saved,
+            plan,
+        })
     }
 }
