@@ -300,10 +300,12 @@ impl crate::Character {
                 ..*stack
             })
             .collect();
-        let instances = bag.equipment_instances().map(|instance| crate::EquipmentInstance {
-            slot: swap(instance.slot),
-            ..instance
-        });
+        let instances = bag
+            .equipment_instances()
+            .map(|instance| crate::EquipmentInstance {
+                slot: swap(instance.slot),
+                ..instance
+            });
         let next = crate::NativeBagState::restore(
             bag.extra_slots(),
             stacks,
