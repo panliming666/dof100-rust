@@ -42,8 +42,8 @@ fn request(bag: &CharmBagProjection, from: u16, to: u16, quantity: u32) -> Nativ
 #[test]
 fn exact_frozen_catalog_and_current_unopened_protocol_boundary() {
     let expected: [u32; 13] = [
-        400360007, 400360011, 400360012, 400360018, 400360019, 400360020, 400360021,
-        400360022, 400360023, 400360024, 400360025, 400360026, 400360027,
+        400360007, 400360011, 400360012, 400360018, 400360019, 400360020, 400360021, 400360022,
+        400360023, 400360024, 400360025, 400360026, 400360027,
     ];
     assert_eq!(NATIVE_CHARM_IDS, expected);
     for template in 400360006..=400360028 {
@@ -96,7 +96,12 @@ fn six_quick_slots_and_three_actual_equipment_expansions() {
             bag.plan_exchange(request(&bag, 3, final_slot + 1, 1)),
             Err(E::InvalidSlot),
         );
-        assert_eq!(moved.plan_exchange(request(&moved, final_slot, 3, 0)).unwrap(), bag);
+        assert_eq!(
+            moved
+                .plan_exchange(request(&moved, final_slot, 3, 0))
+                .unwrap(),
+            bag
+        );
     }
     assert!(!charm_slot_allowed(1, 9));
     assert_eq!(
