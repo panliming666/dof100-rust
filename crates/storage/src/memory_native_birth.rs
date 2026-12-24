@@ -15,7 +15,9 @@ use std::{collections::BTreeMap, sync::RwLock};
 
 #[path = "memory_native_starter_move.rs"]
 mod starter_move;
-pub use starter_move::{MemoryStarterMoveError, MemoryStarterMoveReceipt, NativeMemoryStarterSelection};
+pub use starter_move::{
+    MemoryStarterMoveError, MemoryStarterMoveReceipt, NativeMemoryStarterSelection,
+};
 
 #[path = "memory_native_tutorial.rs"]
 mod tutorial;
@@ -356,10 +358,15 @@ impl MemoryNativeBirthRepository {
             return Err(E::AllocationMismatch);
         }
         let live_starter = NativeStarterMoveState::from_birth(
-            StarterMoveScope { owner: caller, character: identity.id, revision: 0 },
+            StarterMoveScope {
+                owner: caller,
+                character: identity.id,
+                revision: 0,
+            },
             candidate.profile(),
             candidate.items(),
-        ).map_err(|_| E::AllocationMismatch)?;
+        )
+        .map_err(|_| E::AllocationMismatch)?;
         let role = NativeCommittedRoleRecord {
             identity: identity.clone(),
             revision: 0,
