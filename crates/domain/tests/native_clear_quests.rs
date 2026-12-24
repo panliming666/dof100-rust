@@ -77,17 +77,38 @@ fn exact_catalog_counts_and_scope() {
 #[test]
 fn daily_only_once_and_clock_rollback_does_not_credit() {
     let p = progress(13200);
-    for day in [DailyHistory::Never, DailyHistory::Recorded(FatigueDay::from_ordinal(99))] {
-        let ps = [ClearProgress { daily: day, saved_count: 3, ..p }];
-        let result = plan_clear(snapshot(&[13200], &ps), run(), 13200).unwrap().unwrap();
-        assert_eq!((result.count, result.remaining, result.day), (4, 1, Some(FatigueDay::from_ordinal(100))));
+    for day in [
+        DailyHistory::Never,
+        DailyHistory::Recorded(FatigueDay::from_ordinal(99)),
+    ] {
+        let ps = [ClearProgress {
+            daily: day,
+            saved_count: 3,
+            ..p
+        }];
+        let result = plan_clear(snapshot(&[13200], &ps), run(), 13200)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (result.count, result.remaining, result.day),
+            (4, 1, Some(FatigueDay::from_ordinal(100)))
+        );
     }
     for n in [100, 101] {
-        let ps = [ClearProgress { daily: DailyHistory::Recorded(FatigueDay::from_ordinal(n)), ..p }];
+        let ps = [ClearProgress {
+            daily: DailyHistory::Recorded(FatigueDay::from_ordinal(n)),
+            ..p
+        }];
         assert_eq!(plan_clear(snapshot(&[13200], &ps), run(), 13200), Ok(None));
     }
-    let ps = [ClearProgress { daily: DailyHistory::Unknown, ..p }];
-    assert_eq!(plan_clear(snapshot(&[13200], &ps), run(), 13200), Err(ClearError::UnknownDailyHistory));
+    let ps = [ClearProgress {
+        daily: DailyHistory::Unknown,
+        ..p
+    }];
+    assert_eq!(
+        plan_clear(snapshot(&[13200], &ps), run(), 13200),
+        Err(ClearError::UnknownDailyHistory)
+    );
 }
 
 #[test]
@@ -95,19 +116,94 @@ fn legitimate_settlement_identity_replay_and_eligibility() {
     let ps = [progress(13200)];
     let s = snapshot(&[13200], &ps);
     let r = run();
-    assert_eq!(plan_clear(s, ClearSettlement { settled: false, ..r }, 13200), Err(ClearError::UnverifiedSettlement));
-    assert_eq!(plan_clear(s, ClearSettlement { owner: AccountId::new(9).unwrap(), ..r }, 13200), Err(ClearError::WrongCharacter));
-    assert_eq!(plan_clear(s, ClearSettlement { dungeon: 9608, ..r }, 13200), Err(ClearError::WrongDungeon));
-    assert_eq!(plan_clear(ClearSnapshot { counted_runs: &[r.run], ..s }, r, 13200), Err(ClearError::RepeatedRun));
-    assert_eq!(plan_clear(ClearSnapshot { completed: &[13200], ..s }, r, 13200), Err(ClearError::Ineligible));
-    assert_eq!(plan_clear(ClearSnapshot { active: &[], ..s }, r, 13200), Err(ClearError::Ineligible));
-    assert_eq!(plan_clear(ClearSnapshot { progress: &[], ..s }, r, 13200), Err(ClearError::MissingProgress));
-    assert_eq!(plan_clear(ClearSnapshot { progress: &[ps[0], ps[0]], ..s }, r, 13200), Err(ClearError::AmbiguousProgress));
+    assert_eq!(
+        plan_clear(
+            s,
+            ClearSettlement {
+                settled: false,
+                ..r
+            },
+            13200
+        ),
+        Err(ClearError::UnverifiedSettlement)
+    );
+    assert_eq!(
+        plan_clear(
+            s,
+            ClearSettlement {
+                owner: AccountId::new(9).unwrap(),
+                ..r
+            },
+            13200
+        ),
+        Err(ClearError::WrongCharacter)
+    );
+    assert_eq!(
+        plan_clear(s, ClearSettlement { dungeon: 9608, ..r }, 13200),
+        Err(ClearError::WrongDungeon)
+    );
+    assert_eq!(
+        plan_clear(
+            ClearSnapshot {
+                counted_runs: &[r.run],
+                ..s
+            },
+            r,
+            13200
+        ),
+        Err(ClearError::RepeatedRun)
+    );
+    assert_eq!(
+        plan_clear(
+            ClearSnapshot {
+                completed: &[13200],
+                ..s
+            },
+            r,
+            13200
+        ),
+        Err(ClearError::Ineligible)
+    );
+    assert_eq!(
+        plan_clear(ClearSnapshot { active: &[], ..s }, r, 13200),
+        Err(ClearError::Ineligible)
+    );
+    assert_eq!(
+        plan_clear(ClearSnapshot { progress: &[], ..s }, r, 13200),
+        Err(ClearError::MissingProgress)
+    );
+    assert_eq!(
+        plan_clear(
+            ClearSnapshot {
+                progress: &[ps[0], ps[0]],
+                ..s
+            },
+            r,
+            13200
+        ),
+        Err(ClearError::AmbiguousProgress)
+    );
     for p in [
-        ClearProgress { parent_order_valid: false, ..ps[0] },
-        ClearProgress { character_eligible: false, ..ps[0] },
+        ClearProgress {
+            parent_order_valid: false,
+            ..ps[0]
+        },
+        ClearProgress {
+            character_eligible: false,
+            ..ps[0]
+        },
     ] {
-        assert_eq!(plan_clear(ClearSnapshot { progress: &[p], ..s }, r, 13200), Err(ClearError::Ineligible));
+        assert_eq!(
+            plan_clear(
+                ClearSnapshot {
+                    progress: &[p],
+                    ..s
+                },
+                r,
+                13200
+            ),
+            Err(ClearError::Ineligible)
+        );
     }
 }
 
@@ -115,47 +211,137 @@ fn legitimate_settlement_identity_replay_and_eligibility() {
 fn probability_metadata_never_assumes_a_hit() {
     let def = definition(9000).unwrap();
     assert_eq!(def.percent, 5);
-    let r = ClearSettlement { dungeon: 100000151, ..run() };
-    for (outcome, expected) in [(Outcome::NotProvided, Err(ClearError::UnknownOutcome)), (Outcome::VerifiedMiss, Ok(None))] {
-        let ps = [ClearProgress { outcome, ..progress(9000) }];
+    let r = ClearSettlement {
+        dungeon: 100000151,
+        ..run()
+    };
+    for (outcome, expected) in [
+        (Outcome::NotProvided, Err(ClearError::UnknownOutcome)),
+        (Outcome::VerifiedMiss, Ok(None)),
+    ] {
+        let ps = [ClearProgress {
+            outcome,
+            ..progress(9000)
+        }];
         assert_eq!(plan_clear(snapshot(&[9000], &ps), r, 9000), expected);
     }
-    let ps = [ClearProgress { outcome: Outcome::VerifiedHit, ..progress(9000) }];
-    assert_eq!(plan_clear(snapshot(&[9000], &ps), r, 9000).unwrap().unwrap().count, 1);
-    let full = [ClearProgress { saved_count: 3, ..ps[0] }];
+    let ps = [ClearProgress {
+        outcome: Outcome::VerifiedHit,
+        ..progress(9000)
+    }];
+    assert_eq!(
+        plan_clear(snapshot(&[9000], &ps), r, 9000)
+            .unwrap()
+            .unwrap()
+            .count,
+        1
+    );
+    let full = [ClearProgress {
+        saved_count: 3,
+        ..ps[0]
+    }];
     assert_eq!(plan_clear(snapshot(&[9000], &full), r, 9000), Ok(None));
 }
 
 #[test]
 fn raid_requires_native_finality_matching_mode_and_chaos() {
-    let r = ClearSettlement { dungeon: 100000411, ..run() };
-    let p = ClearProgress { requirement_quest: 8736, ..progress(8743) };
+    let r = ClearSettlement {
+        dungeon: 100000411,
+        ..run()
+    };
+    let p = ClearProgress {
+        requirement_quest: 8736,
+        ..progress(8743)
+    };
     let ps = [p];
     let s = snapshot(&[8736, 8743], &ps);
     assert_eq!(plan_clear(s, r, 8743), Err(ClearError::InvalidRaidResult));
-    let final_result = ClearSettlement { raid: RaidFinality::SiroccoCompleted, ..r };
-    assert_eq!(plan_clear(s, final_result, 8743).unwrap().unwrap().remaining, 11);
-    assert_eq!(plan_clear(ClearSnapshot { active: &[8743], ..s }, final_result, 8743), Err(ClearError::Ineligible));
-    let wrong_req = [ClearProgress { requirement_quest: 8743, ..p }];
-    assert_eq!(plan_clear(ClearSnapshot { progress: &wrong_req, ..s }, final_result, 8743), Err(ClearError::Ineligible));
+    let final_result = ClearSettlement {
+        raid: RaidFinality::SiroccoCompleted,
+        ..r
+    };
+    assert_eq!(
+        plan_clear(s, final_result, 8743)
+            .unwrap()
+            .unwrap()
+            .remaining,
+        11
+    );
+    assert_eq!(
+        plan_clear(
+            ClearSnapshot {
+                active: &[8743],
+                ..s
+            },
+            final_result,
+            8743
+        ),
+        Err(ClearError::Ineligible)
+    );
+    let wrong_req = [ClearProgress {
+        requirement_quest: 8743,
+        ..p
+    }];
+    assert_eq!(
+        plan_clear(
+            ClearSnapshot {
+                progress: &wrong_req,
+                ..s
+            },
+            final_result,
+            8743
+        ),
+        Err(ClearError::Ineligible)
+    );
 
     let ps = [progress(12435)];
     let s = snapshot(&[12435], &ps);
-    let r = ClearSettlement { dungeon: 100000612, ..run() };
-    for raid in [RaidFinality::NotVerifiedFinal, RaidFinality::SiroccoCompleted, RaidFinality::OzmaCompleted { chaos: 0 }] {
-        assert_eq!(plan_clear(s, ClearSettlement { raid, ..r }, 12435), Err(ClearError::InvalidRaidResult));
+    let r = ClearSettlement {
+        dungeon: 100000612,
+        ..run()
+    };
+    for raid in [
+        RaidFinality::NotVerifiedFinal,
+        RaidFinality::SiroccoCompleted,
+        RaidFinality::OzmaCompleted { chaos: 0 },
+    ] {
+        assert_eq!(
+            plan_clear(s, ClearSettlement { raid, ..r }, 12435),
+            Err(ClearError::InvalidRaidResult)
+        );
     }
-    assert_eq!(plan_clear(s, ClearSettlement { raid: RaidFinality::OzmaCompleted { chaos: 1 }, ..r }, 12435).unwrap().unwrap().count, 1);
+    assert_eq!(
+        plan_clear(
+            s,
+            ClearSettlement {
+                raid: RaidFinality::OzmaCompleted { chaos: 1 },
+                ..r
+            },
+            12435
+        )
+        .unwrap()
+        .unwrap()
+        .count,
+        1
+    );
 }
 
 #[test]
 fn batch_deduplicates_active_without_claiming_unrelated_tasks() {
     let ps = [progress(12735), progress(12786)];
     let s = snapshot(&[12735, 3868, 12735, 12786, 8886], &ps);
-    let r = ClearSettlement { dungeon: 144, difficulty: 1, ..run() };
+    let r = ClearSettlement {
+        dungeon: 144,
+        difficulty: 1,
+        ..run()
+    };
     let reports = plan_active_clears(s, r);
     assert_eq!(reports.len(), 2);
     assert_eq!(reports[0].0, 12735);
     assert_eq!(reports[1].0, 12786);
-    assert!(reports.iter().all(|(_, result)| matches!(result, Ok(Some(p)) if p.count == 1)));
+    assert!(
+        reports
+            .iter()
+            .all(|(_, result)| matches!(result, Ok(Some(p)) if p.count == 1))
+    );
 }
