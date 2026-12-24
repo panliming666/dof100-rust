@@ -80,7 +80,8 @@ impl<'a, R: CharacterRepository> NativeCharmService<'a, R> {
             return Err(ErrorCode::Conflict);
         }
         let mut candidate = current.state.clone();
-        let outcome = candidate.exchange_native_charm(expected.revision, request, Some(evidence))?;
+        let outcome =
+            candidate.exchange_native_charm(expected.revision, request, Some(evidence))?;
         let next = current.checked_replacement(expected.revision, candidate)?;
         let saved = self.store.save(expected.revision, next.state.clone())?;
         if saved != next {
