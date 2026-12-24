@@ -16,4 +16,4 @@ cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline 
 cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_v1_seria_native_restart_persistence -- --ignored --nocapture --test-threads=1
 ```
 
-预期 MYSQL84_V1_SERIA_NATIVE_RESTART_PASS。未实际停启前不得声称验收；当前草稿编译/真实MySQL待验。
+预期 MYSQL84_V1_SERIA_NATIVE_RESTART_PASS。未实际停启前不得声称验收；当前实际 MySQL 待验。Dot 官方 Rust 1.100.1 复用官方依赖缓存，实际 adapter locked/offline 9/9 普通测试（含合成商店规则自检），11 项真实 MySQL 明确 ignored，严格 Clippy 与 fmt 全绿。64 个恢复编译文件逐 Git blob 校验，格式化只改变本次两个新增 Rust 文件；核心、两个 Cargo.lock 和 SQL fixture 全部字节不变。

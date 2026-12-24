@@ -1,8 +1,6 @@
 //! Original Seria ordinary-shop persistence; only the verified native bag path is durable.
 use crate::MysqlCharacterRepository;
-use dof100_domain::{
-    InventoryRules, NativeBagError, NativeBagView, SeriaRoom, SeriaShopError,
-};
+use dof100_domain::{InventoryRules, NativeBagError, NativeBagView, SeriaRoom, SeriaShopError};
 use dof100_storage::{
     CharacterRepository, CharacterSeriaRepository, CharacterVersion, SeriaPurchaseReceipt,
     SeriaTransactionError, StoreError,
@@ -25,10 +23,18 @@ impl CharacterSeriaRepository for MysqlCharacterRepository<'_> {
         if snapshot.revision != expected.revision || view.revision() != expected.revision {
             return Err(StoreError::RevisionConflict.into());
         }
-        snapshot.state.native_bag().ok_or(SeriaShopError::Native(NativeBagError::MissingState))?;
+        snapshot
+            .state
+            .native_bag()
+            .ok_or(SeriaShopError::Native(NativeBagError::MissingState))?;
         // Core validates the view against the actual stored bag including all slots and locks.
-        let slot_plan = snapshot.state.buy_seria_quantity(rules, room, view, item, quantity)?;
+        let slot_plan = snapshot
+            .state
+            .buy_seria_quantity(rules, room, view, item, quantity)?;
         let character = self.save(expected.revision, snapshot.state)?;
-        Ok(SeriaPurchaseReceipt { character, slot_plan })
+        Ok(SeriaPurchaseReceipt {
+            character,
+            slot_plan,
+        })
     }
 }
