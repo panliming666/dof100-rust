@@ -40,7 +40,11 @@ impl BattlePass {
             return Ok(());
         }
         let (Some(anchor), Some(weekly_anchor), Some(day), Some(week), Some(login)) = (
-            self.anchor_day, self.weekly_anchor, self.day, self.week, self.last_login_day,
+            self.anchor_day,
+            self.weekly_anchor,
+            self.day,
+            self.week,
+            self.last_login_day,
         ) else {
             return Err(InvalidState);
         };
@@ -75,7 +79,13 @@ impl BattlePass {
         let mut out = Vec::with_capacity(ORDINARY_BATTLE_PASS_BODY_BYTES);
         out.extend_from_slice(&[1, self.level]);
         out.extend_from_slice(&self.experience.to_le_bytes());
-        for day in [self.anchor_day, self.weekly_anchor, self.day, self.week, self.last_login_day] {
+        for day in [
+            self.anchor_day,
+            self.weekly_anchor,
+            self.day,
+            self.week,
+            self.last_login_day,
+        ] {
             out.extend_from_slice(&day.ok_or(BattlePassError::InvalidState)?.to_le_bytes());
         }
         for row in self.daily.iter().chain(&self.weekly).chain(&self.seasonal) {
@@ -96,7 +106,11 @@ impl BattlePass {
             return Err(InvalidState);
         }
         let date = |offset: usize| -> Result<i64, BattlePassError> {
-            Ok(i64::from_le_bytes(body[offset..offset + 8].try_into().map_err(|_| InvalidState)?))
+            Ok(i64::from_le_bytes(
+                body[offset..offset + 8]
+                    .try_into()
+                    .map_err(|_| InvalidState)?,
+            ))
         };
         let mut result = Self::new(owner);
         result.level = body[1];
@@ -136,24 +150,36 @@ mod tests {
         AccountId::new(17).unwrap()
     }
     fn at(day: i64) -> BattlePassContext {
-        BattlePassContext { owner: owner(), unix_seconds: day * 86400 - 7200, activity_open: true }
+        BattlePassContext {
+            owner: owner(),
+            unix_seconds: day * 86400 - 7200,
+            activity_open: true,
+        }
     }
 
     #[test]
     fn ordinary_body_roundtrip_empty_claim_rollover_and_later_login() {
         let mut pass = BattlePass::new(owner());
         assert_eq!(pass.encode_ordinary_body().unwrap(), [0]);
-        assert_eq!(BattlePass::decode_ordinary_body(owner(), &[0]).unwrap(), pass);
+        assert_eq!(
+            BattlePass::decode_ordinary_body(owner(), &[0]).unwrap(),
+            pass
+        );
         for day in [7000, 7001, 7021, 7022, 7023, 7127] {
             pass.refresh(at(day)).unwrap();
             pass.record_shop_visit(at(day), 2, 1, 0).unwrap();
-            pass.claim_mission(at(day), MissionCategory::Daily, 2, 1).unwrap();
+            pass.claim_mission(at(day), MissionCategory::Daily, 2, 1)
+                .unwrap();
             if day == 7023 {
-                pass.claim_mission(at(day), MissionCategory::Weekly, 23, 1).unwrap();
+                pass.claim_mission(at(day), MissionCategory::Weekly, 23, 1)
+                    .unwrap();
             }
             let body = pass.encode_ordinary_body().unwrap();
             assert_eq!(body.len(), ORDINARY_BATTLE_PASS_BODY_BYTES);
-            assert_eq!(BattlePass::decode_ordinary_body(owner(), &body).unwrap(), pass);
+            assert_eq!(
+                BattlePass::decode_ordinary_body(owner(), &body).unwrap(),
+                pass
+            );
         }
     }
 
@@ -162,19 +188,39 @@ mod tests {
         let mut pass = BattlePass::new(owner());
         pass.refresh(at(7000)).unwrap();
         let body = pass.encode_ordinary_body().unwrap();
-        for (offset, value) in [(0, 2), (1, 0), (1, 101), (6, 0), (14, 0), (38, 0), (46, 2), (52, 4), (52, 2), (48, 1)] {
+        for (offset, value) in [
+            (0, 2),
+            (1, 0),
+            (1, 101),
+            (6, 0),
+            (14, 0),
+            (38, 0),
+            (46, 2),
+            (52, 4),
+            (52, 2),
+            (48, 1),
+        ] {
             let mut invalid = body.clone();
             invalid[offset] = value;
-            assert!(BattlePass::decode_ordinary_body(owner(), &invalid).is_err(), "offset {offset}");
+            assert!(
+                BattlePass::decode_ordinary_body(owner(), &invalid).is_err(),
+                "offset {offset}"
+            );
         }
         assert!(BattlePass::decode_ordinary_body(owner(), &body[..body.len() - 1]).is_err());
         let mut extra = body;
         extra.push(0);
         assert!(BattlePass::decode_ordinary_body(owner(), &extra).is_err());
         pass.premium = true;
-        assert_eq!(pass.encode_ordinary_body(), Err(BattlePassError::InvalidState));
+        assert_eq!(
+            pass.encode_ordinary_body(),
+            Err(BattlePassError::InvalidState)
+        );
         pass.premium = false;
         pass.experience = catalog::XP_FOR_LEVEL[1];
-        assert_eq!(pass.encode_ordinary_body(), Err(BattlePassError::InvalidState));
+        assert_eq!(
+            pass.encode_ordinary_body(),
+            Err(BattlePassError::InvalidState)
+        );
     }
 }
