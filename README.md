@@ -107,3 +107,6 @@ FATIGUE_SELF_TEST_PASS revision=1 remaining=155 used=1 limit=156 backend=memory 
 ```
 
 详见 [固定 C# 疲劳规则及边界](docs/FATIGUE_BASELINE.md)。
+
+
+原版原生背包 V3 第一切片：赛丽亚15商品及3037的原生槽、锁、扩展和独立称号实例同角色CAS持久化；V1/V2缺失保持None，不自动迁移。仅显式可信初始化的测试角色启用，通用未适配物品路径拒绝而不是造成双状态漂移。详见 [原生背包限定范围及验收](docs/NATIVE_BAG_STATE.md)。真实客户端/MySQL及其他装备类别未验，MOD暂缓。
