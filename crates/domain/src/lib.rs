@@ -223,4 +223,7 @@ pub use fatigue::{
 };
 
 mod seria_shop;
-pub use seria_shop::{COLORLESS_ITEM,COLORLESS_SLOT,SERIA_AREA,SERIA_NPC,SERIA_SHOP,SERIA_TOWN,NativeBagView,NativeStack,SeriaOffer,SeriaPrice,SeriaRoom,SeriaShopError,SeriaSlotPlan,SeriaTab};
+pub use seria_shop::{
+    COLORLESS_ITEM, COLORLESS_SLOT, NativeBagView, NativeStack, SERIA_AREA, SERIA_NPC, SERIA_SHOP,
+    SERIA_TOWN, SeriaOffer, SeriaPrice, SeriaRoom, SeriaShopError, SeriaSlotPlan, SeriaTab,
+};
