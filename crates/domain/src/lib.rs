@@ -344,3 +344,5 @@ pub mod native_birth_item_ledger;
 
 pub mod native_birth_candidate;
 pub mod native_starter_move;
+
+pub mod native_encoded_name;
