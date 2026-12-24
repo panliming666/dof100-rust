@@ -9,6 +9,7 @@ use dof100_domain::{
     },
     native_birth_item_ledger::NativeBirthItemLedger,
     native_fresh_role::NativeFreshRoleProfile,
+    native_level_progression::OriginalLevelXp,
     native_starter_move::{NativeStarterMoveState, StarterMoveScope},
 };
 use dof100_domain::{
@@ -28,10 +29,11 @@ pub use fresh_deletion::{
 #[path = "memory_native_pinned_birth.rs"]
 mod pinned;
 pub use pinned::{
-    MemoryPinnedStarterMoveReceipt, MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart,
-    NativePinnedBirthAccountObservation, NativePinnedBirthReceipt, NativePinnedCeraObservation,
-    NativePinnedCommittedRoleRecord, NativePinnedMemoryStarterSelection,
-    NativePinnedMemoryTutorialSession,
+    MemoryPinnedFreshDeletionReceipt, MemoryPinnedStarterMoveReceipt, MemoryPinnedTutorialReceipt,
+    MemoryPinnedTutorialStart, NativePinnedBirthAccountObservation, NativePinnedBirthReceipt,
+    NativePinnedCeraObservation, NativePinnedCommittedRoleRecord, NativePinnedFreshDeletionSelection,
+    NativePinnedMemoryStarterSelection, NativePinnedMemoryTutorialSession,
+    PinnedFreshRoleDeletionRequest,
 };
 
 #[path = "memory_native_starter_move.rs"]
@@ -43,7 +45,7 @@ pub use starter_move::{
 #[path = "memory_native_tutorial.rs"]
 mod tutorial;
 pub use tutorial::{
-    MemoryTutorialError, MemoryTutorialReceipt, MemoryTutorialStart, NativeMemoryTutorialSession,
+    MemoryTutorialError, MemoryTutorialLevelError, MemoryTutorialLevelReceipt, MemoryTutorialReceipt, MemoryTutorialStart, NativeMemoryTutorialSession,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +173,7 @@ pub struct NativeCommittedRoleRecord {
     birth_profile: NativeFreshRoleProfile,
     items: NativeBirthItemLedger,
     live_starter: NativeStarterMoveState,
+    live_progression: OriginalLevelXp,
     native_quests: NativeLiveQuestLedger,
     tutorial_finished: bool,
 }
@@ -192,6 +195,10 @@ impl NativeCommittedRoleRecord {
     /// Sole current starter asset authority, read-only outside this repository.
     pub fn live_starter(&self) -> &NativeStarterMoveState {
         &self.live_starter
+    }
+    /// Sole current level/EXP; the birth profile remains immutable history.
+    pub fn live_progression(&self) -> OriginalLevelXp {
+        self.live_progression
     }
     /// Actual live role flag; the birth profile remains immutable historical initialization.
     pub fn tutorial_finished(&self) -> bool {
@@ -462,6 +469,7 @@ impl MemoryNativeBirthRepository {
             birth_profile: candidate.profile().clone(),
             items: candidate.items().clone(),
             live_starter,
+            live_progression: candidate.profile().progression(),
             native_quests: NativeLiveQuestLedger::fresh(),
             tutorial_finished: false,
         };
