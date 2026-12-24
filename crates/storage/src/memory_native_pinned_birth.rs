@@ -19,6 +19,12 @@ use dof100_domain::{
 };
 use std::sync::RwLock;
 
+#[path = "memory_native_pinned_tutorial.rs"]
+mod tutorial;
+pub use tutorial::{
+    MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart, NativePinnedMemoryTutorialSession,
+};
+
 /// Observed pinned-mode wallet identity/value/version. Cannot be constructed from an ASCII receipt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativePinnedCeraObservation {
