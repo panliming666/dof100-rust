@@ -64,15 +64,23 @@ impl MemoryNativeBirthRepository {
         expected_role_revision: u64,
     ) -> Result<NativeMemoryStarterSelection<'_>, MemoryStarterMoveError> {
         use MemoryStarterMoveError as E;
-        let current = self.realm.read().map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let current = self
+            .realm
+            .read()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
         current.account(realm, caller).map_err(E::Store)?;
-        let row = current.roles.get(&character)
+        let row = current
+            .roles
+            .get(&character)
             .filter(|role| role.identity.owner == caller)
             .ok_or(E::Store(MemoryNativeBirthError::RoleNotFound))?;
         if row.revision != expected_role_revision {
             return Err(E::StaleRole);
         }
-        Ok(NativeMemoryStarterSelection { repository: self, before: row.clone() })
+        Ok(NativeMemoryStarterSelection {
+            repository: self,
+            before: row.clone(),
+        })
     }
 
     /// Recheck the complete repository-issued role snapshot under the single
@@ -90,13 +98,21 @@ impl MemoryNativeBirthRepository {
             return Err(E::WrongRepository);
         }
         let identity = &selected.before.identity;
-        if identity.realm != realm || identity.owner != caller
-            || request.scope.owner != caller || request.scope.character != identity.id {
+        if identity.realm != realm
+            || identity.owner != caller
+            || request.scope.owner != caller
+            || request.scope.character != identity.id
+        {
             return Err(E::WrongRole);
         }
-        let mut current = self.realm.write().map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let mut current = self
+            .realm
+            .write()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
         current.account(realm, caller).map_err(E::Store)?;
-        let row = current.roles.get(&identity.id)
+        let row = current
+            .roles
+            .get(&identity.id)
             .filter(|role| role.identity.owner == caller)
             .ok_or(E::Store(MemoryNativeBirthError::RoleNotFound))?;
         if row != &selected.before {

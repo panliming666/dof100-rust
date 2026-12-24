@@ -140,7 +140,9 @@ mod tests {
     use super::*;
     use crate::{
         NativeRealmKey, NativeRosterAccount,
-        native_encoded_name::{NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile},
+        native_encoded_name::{
+            NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+        },
         native_pinned_roster::{NativePinnedRosterCompleteness, NativePinnedRosterObservation},
     };
     use std::num::NonZeroU64;
@@ -158,7 +160,8 @@ mod tests {
             configured_max: 50,
             accounts: vec![NativeRosterAccount { owner, revision: 1 }],
             members: vec![],
-        }).unwrap();
+        })
+        .unwrap();
         let req = NativePinnedRosterRequest {
             realm,
             profile_id: VERIFIED_NATIVE_NAME_PROFILE_ID.to_owned(),
@@ -167,20 +170,26 @@ mod tests {
             expected_account_revision: 1,
             name: NativeEncodedRoleName::new(
                 VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap(),
-                &[0xbd,0xc7,0xc9,0xab],
-            ).unwrap(),
+                &[0xbd, 0xc7, 0xc9, 0xab],
+            )
+            .unwrap(),
             job: 0,
             raw_branch: 1,
         };
-        let original = plan_native_pinned_birth_candidate(&view,owner,&req,1766613600).unwrap();
+        let original = plan_native_pinned_birth_candidate(&view, owner, &req, 1766613600).unwrap();
         let mut wrong_profile = original.clone();
-        wrong_profile.profile = plan_native_fresh_role(1,0,1766613600).unwrap();
-        assert_eq!(wrong_profile.revalidate(&view,owner,&req),Err(NativePinnedBirthCandidateError::IdentityMismatch));
+        wrong_profile.profile = plan_native_fresh_role(1, 0, 1766613600).unwrap();
+        assert_eq!(
+            wrong_profile.revalidate(&view, owner, &req),
+            Err(NativePinnedBirthCandidateError::IdentityMismatch)
+        );
         let mut wrong_items = original.clone();
-        wrong_items.items = NativeBirthItemLedger::from_starter(
-            wrong_profile.profile.starter_equipment(),
-        ).unwrap();
-        assert!(matches!(wrong_items.revalidate(&view,owner,&req),Err(NativePinnedBirthCandidateError::Items(_))));
-        assert_eq!(original.revalidate(&view,owner,&req),Ok(()));
+        wrong_items.items =
+            NativeBirthItemLedger::from_starter(wrong_profile.profile.starter_equipment()).unwrap();
+        assert!(matches!(
+            wrong_items.revalidate(&view, owner, &req),
+            Err(NativePinnedBirthCandidateError::Items(_))
+        ));
+        assert_eq!(original.revalidate(&view, owner, &req), Ok(()));
     }
 }
