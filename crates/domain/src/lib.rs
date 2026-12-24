@@ -260,3 +260,10 @@ pub use account_cargo::{
     ACCOUNT_CARGO_INITIAL_SLOTS, ACCOUNT_CARGO_OPEN_GOLD, ACCOUNT_CARGO_OPEN_LEVEL,
     AccountCargoError, AccountCargoHeader, AccountCargoOpenPlan, plan_account_cargo_open,
 };
+
+mod roger_production;
+pub use roger_production::{
+    ROGER_MATERIAL_IDS, ROGER_MATERIAL_STACK_LIMIT, ROGER_RECIPE_IDS, RogerProductionDebit,
+    RogerProductionError, RogerProductionPlan, RogerRecipe, plan_roger_production,
+    roger_material_stack_limit,
+};
