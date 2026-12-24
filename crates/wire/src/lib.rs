@@ -1,0 +1,232 @@
+//! C# 基线中观察到的通用帧布局及少量普通业务消息体。
+//! 只做独立字节解析和编码；不认证输入、不建立连接、不计算校验、无登录或加密处理。
+use std::{error::Error, fmt};
+
+pub const MAX_FRAME_LENGTH: usize = 1_048_576;
+pub const CLIENT_HEADER_LENGTH: usize = 13;
+pub const SERVER_HEADER_LENGTH: usize = 16;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Direction {
+    ClientToServer,
+    ServerToClient,
+}
+impl Direction {
+    pub fn header_len(self) -> usize {
+        match self {
+            Self::ClientToServer => CLIENT_HEADER_LENGTH,
+            Self::ServerToClient => SERVER_HEADER_LENGTH,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MessageKey {
+    pub class: u8,
+    pub opcode: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WireError {
+    NeedMore { total: usize },
+    InvalidLength,
+    FrameTooLarge,
+    TrailingBytes,
+    UnsupportedDirection,
+    UnsupportedMessage,
+    UnsupportedExtension,
+    InvalidBodyLength,
+    InvalidBodyValue,
+}
+impl fmt::Display for WireError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "frame layout: {self:?}")
+    }
+}
+impl Error for WireError {}
+
+/// 未验证帧视图：范围和长度有效，但绝不表示校验或身份认证通过。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UnverifiedFrame<'a> {
+    direction: Direction,
+    key: MessageKey,
+    sequence: u16,
+    integrity_field: [u8; 4],
+    extension: &'a [u8],
+    body: &'a [u8],
+}
+
+impl<'a> UnverifiedFrame<'a> {
+    pub fn direction(self) -> Direction {
+        self.direction
+    }
+    pub fn key(self) -> MessageKey {
+        self.key
+    }
+    pub fn sequence(self) -> u16 {
+        self.sequence
+    }
+    /// 仅原始字节，不计算、不验证、不作为信任凭据。
+    pub fn integrity_field(self) -> [u8; 4] {
+        self.integrity_field
+    }
+    pub fn extension(self) -> &'a [u8] {
+        self.extension
+    }
+    pub fn body(self) -> &'a [u8] {
+        self.body
+    }
+
+    /// 只按观察到的 C# 普通未压缩消息体布局检查，不执行任何游戏行为。
+    pub fn inspect_supported_server_body(self) -> Result<ServerBody, WireError> {
+        if self.direction != Direction::ServerToClient {
+            return Err(WireError::UnsupportedDirection);
+        }
+        if self.extension != [0, 0, 0] {
+            return Err(WireError::UnsupportedExtension);
+        }
+        ServerBody::decode(self.key, self.body)
+    }
+}
+
+/// 解析一帧并返回未消费后缀；借用原数据，绝不按不可信长度分配内存。
+/// 若输入不足，报告本次至少需要的总长度，调用者不可将部分数据交给业务。
+pub fn parse_prefix(
+    direction: Direction,
+    bytes: &[u8],
+) -> Result<(UnverifiedFrame<'_>, &[u8]), WireError> {
+    // 前七个字节包含完整总长，可在收到完整头之前拒绝非法长度。
+    if bytes.len() < 7 {
+        return Err(WireError::NeedMore { total: 7 });
+    }
+    let total = i32::from_le_bytes(bytes[3..7].try_into().expect("fixed prefix"));
+    let total = usize::try_from(total).map_err(|_| WireError::InvalidLength)?;
+    let header = direction.header_len();
+    if total < header {
+        return Err(WireError::InvalidLength);
+    }
+    if total > MAX_FRAME_LENGTH {
+        return Err(WireError::FrameTooLarge);
+    }
+    if bytes.len() < total {
+        return Err(WireError::NeedMore { total });
+    }
+    let (frame, remaining) = bytes.split_at(total);
+    let key = MessageKey {
+        class: frame[0],
+        opcode: u16::from_le_bytes(frame[1..3].try_into().expect("fixed opcode")),
+    };
+    let sequence = u16::from_le_bytes(frame[11..13].try_into().expect("fixed sequence"));
+    let integrity_field = frame[7..11].try_into().expect("fixed integrity field");
+    Ok((
+        UnverifiedFrame {
+            direction,
+            key,
+            sequence,
+            integrity_field,
+            extension: &frame[13..header],
+            body: &frame[header..],
+        },
+        remaining,
+    ))
+}
+
+/// 只接受恰好一帧；禁止把多帧或尾部字节静默吞掉。
+pub fn parse_exact(direction: Direction, bytes: &[u8]) -> Result<UnverifiedFrame<'_>, WireError> {
+    let (frame, remaining) = parse_prefix(direction, bytes)?;
+    if !remaining.is_empty() {
+        return Err(WireError::TrailingBytes);
+    }
+    Ok(frame)
+}
+
+/// 仅三种在 C# c60393f 的构造及发送点均有证据的普通服务端消息体。
+/// 任务 ACK 仅表示观察到的成功消息体形状；绝不代表任务已授权或提交。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ServerBody {
+    Fatigue { used: u16, limit: u16 },
+    QuestAccepted { quest_id: u16 },
+    QuestGivenUp { quest_id: u16 },
+}
+
+impl ServerBody {
+    pub fn key(self) -> MessageKey {
+        match self {
+            Self::Fatigue { .. } => MessageKey {
+                class: 0,
+                opcode: 36,
+            },
+            Self::QuestAccepted { .. } => MessageKey {
+                class: 1,
+                opcode: 31,
+            },
+            Self::QuestGivenUp { .. } => MessageKey {
+                class: 1,
+                opcode: 32,
+            },
+        }
+    }
+
+    /// 仅编码消息体，不生成完整帧或校验字段。
+    pub fn encode(self) -> Vec<u8> {
+        match self {
+            Self::Fatigue { used, limit } => {
+                let mut body = vec![0; 10];
+                body[..2].copy_from_slice(&used.to_le_bytes());
+                body[2..4].copy_from_slice(&limit.to_le_bytes());
+                body
+            }
+            Self::QuestAccepted { quest_id } => {
+                let mut body = vec![1, 0, 0, 1, 0, 0, 0, 0];
+                body[1..3].copy_from_slice(&quest_id.to_le_bytes());
+                body
+            }
+            Self::QuestGivenUp { quest_id } => {
+                let mut body = vec![1, 0, 0];
+                body[1..3].copy_from_slice(&quest_id.to_le_bytes());
+                body
+            }
+        }
+    }
+
+    /// 对照当前已观察到的消息体子集，其他类型及保留字节拒绝。
+    pub fn decode(key: MessageKey, body: &[u8]) -> Result<Self, WireError> {
+        match (key.class, key.opcode) {
+            (0, 36) => {
+                if body.len() != 10 {
+                    return Err(WireError::InvalidBodyLength);
+                }
+                if body[4..] != [0; 6] {
+                    return Err(WireError::InvalidBodyValue);
+                }
+                Ok(Self::Fatigue {
+                    used: u16::from_le_bytes([body[0], body[1]]),
+                    limit: u16::from_le_bytes([body[2], body[3]]),
+                })
+            }
+            (1, 31) => {
+                if body.len() != 8 {
+                    return Err(WireError::InvalidBodyLength);
+                }
+                if body[0] != 1 || body[3] != 1 || body[4..] != [0; 4] {
+                    return Err(WireError::InvalidBodyValue);
+                }
+                Ok(Self::QuestAccepted {
+                    quest_id: u16::from_le_bytes([body[1], body[2]]),
+                })
+            }
+            (1, 32) => {
+                if body.len() != 3 {
+                    return Err(WireError::InvalidBodyLength);
+                }
+                if body[0] != 1 {
+                    return Err(WireError::InvalidBodyValue);
+                }
+                Ok(Self::QuestGivenUp {
+                    quest_id: u16::from_le_bytes([body[1], body[2]]),
+                })
+            }
+            _ => Err(WireError::UnsupportedMessage),
+        }
+    }
+}

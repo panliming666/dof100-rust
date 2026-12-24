@@ -20,3 +20,7 @@ version = "0.1.0"
 dependencies = [
  "dof100-domain",
 ]
+
+[[package]]
+name = "dof100-wire"
+version = "0.1.0"
