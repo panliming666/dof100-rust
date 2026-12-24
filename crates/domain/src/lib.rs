@@ -58,6 +58,7 @@ pub struct Character {
     level: u8,
     gold: u64,
     inventory: Inventory,
+    quests: QuestJournal,
 }
 
 impl Character {
@@ -86,6 +87,7 @@ impl Character {
             level,
             gold,
             inventory: Inventory::default(),
+            quests: QuestJournal::default(),
         })
     }
 
@@ -199,3 +201,9 @@ mod tests {
 
 mod purchase;
 pub use purchase::{Product, ProductCatalog, ProductId, PurchaseError, PurchaseLine};
+
+mod quest;
+pub use quest::{
+    QuestCatalog, QuestDefinition, QuestError, QuestId, QuestJournal, QuestProgress, QuestSignal,
+    QuestStep, VerifiedQuestEvent,
+};

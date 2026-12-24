@@ -2,15 +2,18 @@
 
 use dof100_domain::{
     AccountId, Character, CharacterId, InventoryError, InventoryRules, ItemChange, ItemId, Product,
-    ProductCatalog, ProductId, PurchaseLine,
+    ProductCatalog, ProductId, PurchaseLine, QuestCatalog, QuestDefinition, QuestId, QuestProgress,
+    QuestSignal, QuestStep, VerifiedQuestEvent,
 };
-use dof100_server::{CharacterRef, CharacterService, Command, ErrorCode, Response};
+use dof100_server::{
+    CharacterQuestEvent, CharacterRef, CharacterService, Command, ErrorCode, QuestService, Response,
+};
 use dof100_storage::{
     CharacterInventoryRepository, CharacterPurchaseRepository, CharacterRepository,
     CharacterVersion, InventoryBatchError, MemoryCharacterRepository, PurchaseTransactionError,
     StoreError,
 };
-use std::{error::Error, io, process::ExitCode};
+use std::{error::Error, io, num::NonZeroU64, process::ExitCode};
 
 fn self_test() -> Result<(), Box<dyn Error>> {
     let owner = AccountId::new(1)?;
@@ -197,6 +200,68 @@ fn service_self_test() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn quest_self_test() -> Result<(), Box<dyn Error>> {
+    let store = MemoryCharacterRepository::default();
+    let owner = AccountId::new(1)?;
+    let id = CharacterId::new(1)?;
+    let item = ItemId::new(1)?;
+    let quest = QuestId::new(1)?;
+    let npc = QuestSignal::NpcDialogue(NonZeroU64::new(1).unwrap());
+    let rules = InventoryRules::new(1, [(item, 4)])?;
+    let catalog = QuestCatalog::new([QuestDefinition {
+        id: quest,
+        prerequisites: vec![],
+        steps: vec![QuestStep {
+            signal: npc,
+            materials: vec![],
+            rewards: vec![(item, 2)],
+            reward_gold: 5,
+        }],
+    }])?;
+    let initial = store.create(Character::new(id, owner, "合成任务".into())?)?;
+    let key = CharacterVersion {
+        owner,
+        id,
+        revision: initial.revision,
+    };
+    let service = QuestService::new(&store, &catalog, &rules);
+    let Ok(Response::Character(started)) = service.start_trusted(owner, key, quest) else {
+        return Err(io::Error::other("synthetic quest activation failed").into());
+    };
+    let key = CharacterVersion {
+        revision: started.revision,
+        ..key
+    };
+    let event = CharacterQuestEvent {
+        owner,
+        character: id,
+        quest,
+        step: 0,
+        event: VerifiedQuestEvent {
+            id: NonZeroU64::new(1).unwrap(),
+            signal: npc,
+        },
+    };
+    let Ok(Response::Character(completed)) = service.advance_trusted(owner, key, event) else {
+        return Err(io::Error::other("synthetic quest advance failed").into());
+    };
+    let next = CharacterVersion {
+        revision: completed.revision,
+        ..key
+    };
+    let correct = completed.revision == 2
+        && completed.state.gold() == 5
+        && completed.state.inventory().quantity(item) == 2
+        && completed.state.quests().progress(quest) == Some(QuestProgress::Completed)
+        && service.advance_trusted(owner, next, event) == Err(ErrorCode::Conflict)
+        && store.load(owner, id)? == completed;
+    if !correct {
+        return Err(io::Error::other("synthetic quest self-test failed").into());
+    }
+    println!("QUEST_SELF_TEST_PASS revision=2 gold=5 items=2 backend=memory network=disabled");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -228,19 +293,26 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        [flag] if flag == "--quest-self-test" => match quest_self_test() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
         [flag] if flag == "--version" => {
             println!("dof100-server {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         [] => {
             println!(
-                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test or --version."
+                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test, --quest-self-test or --version."
             );
             ExitCode::SUCCESS
         }
         [flag] if flag == "--help" || flag == "-h" => {
             println!(
-                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test or --version."
+                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test, --quest-self-test or --version."
             );
             ExitCode::SUCCESS
         }

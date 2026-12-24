@@ -75,3 +75,17 @@ SERVICE_SELF_TEST_PASS revision=1 gold=30 items=4 backend=memory network=disable
 ```
 
 未实现身份认证、网络监听或真实 DNF 协议；调用方须独立校验身份和内部业务许可。
+
+合成任务流程：可信目录配置前置任务、有序步骤、NPC/对象事件、材料与奖励。必须先激活任务，匹配活动步骤及可信事件后才能推进；成功消费事件 ID、角色进度、材料与奖励共用一次角色版本提交。普通命令不开放任务推进，实际 NPC/对象事件来源必须由后续业务层独立核验。
+
+```sh
+cargo run -p dof100-server --release --locked --offline -- --quest-self-test
+```
+
+预期输出：
+
+```text
+QUEST_SELF_TEST_PASS revision=2 gold=5 items=2 backend=memory network=disabled
+```
+
+仅为固定合成目录及内存任务日志验证，非真实 DNF 任务、NPC 对话协议、事件认证或 MySQL 存档。

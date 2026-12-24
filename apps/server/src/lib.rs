@@ -186,3 +186,6 @@ where
         ))
     }
 }
+
+mod quest;
+pub use quest::{CharacterQuestEvent, QuestService};
