@@ -285,3 +285,6 @@ pub use roger_production::{
     Production25Accepted, Production25Debit, Production25Reply, Production25Request,
     ROGER_PRODUCTION_REPLY_KEY,
 };
+
+mod emblem;
+pub use emblem::{EMBLEM907, EMBLEM908, Emblem907Entry, Emblem907Remaining, EmblemReply, EmblemRequest};
