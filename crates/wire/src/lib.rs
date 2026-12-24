@@ -308,6 +308,12 @@ pub use quest_command::{
 mod gold_wallet;
 pub use gold_wallet::{GOLD_WALLET14_KEY, GoldWallet14};
 
+mod battle_pass_projection;
+pub use battle_pass_projection::{
+    BattlePass1851Row, OrdinaryBattlePass1850, OrdinaryBattlePass1851, BATTLE_PASS1850_BYTES,
+    BATTLE_PASS1850_KEY, BATTLE_PASS1851_BYTES, BATTLE_PASS1851_KEY,
+};
+
 mod account_cargo_expansion;
 pub use account_cargo_expansion::{
     ACCOUNT_CARGO306_REPLY_KEY, AccountCargo306Reply, AccountCargo306Request,
@@ -318,3 +324,9 @@ pub use active_quest561::{ACTIVE_QUEST561_KEY, ActiveQuest561, ActiveQuest561Row
 
 mod quest_trigger33;
 pub use quest_trigger33::{QUEST_TRIGGER33_REPLY_KEY, QuestTrigger33Reply, QuestTrigger33Request};
+
+mod battle_pass1767;
+pub use battle_pass1767::{
+    BATTLE_PASS1767_REPLY_KEY, BattlePass1767Intent, BattlePass1767Payload, BattlePass1767Reply,
+    BattlePass1767Request,
+};
