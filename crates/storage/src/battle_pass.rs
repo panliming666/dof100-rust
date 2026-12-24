@@ -69,6 +69,82 @@ impl From<BattlePassError> for BattlePassTransactionError {
     }
 }
 
+impl BattlePassRequest {
+    pub fn validate_scope(&self) -> Result<(), StoreError> {
+        if self.character.owner != self.pass.owner || self.character.owner != self.context.owner {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// 仅可信仓储在锁定实际两条记录后调用；纯计划，不写入或授权任何玩法。
+    pub fn prepare_locked(
+        &self,
+        character: Option<&VersionedCharacter>,
+        account: Option<&VersionedBattlePass>,
+    ) -> Result<BattlePassReceipt, BattlePassTransactionError> {
+        self.validate_scope()?;
+        let expected = self.character;
+        let current = character
+            .filter(|r| r.state.owner() == expected.owner && r.state.id() == expected.id)
+            .ok_or(StoreError::NotFound)?;
+        if current.revision != expected.revision {
+            return Err(StoreError::RevisionConflict.into());
+        }
+        let pass = account
+            .filter(|p| p.state.owner() == self.pass.owner)
+            .ok_or(StoreError::NotFound)?;
+        if pass.revision != self.pass.revision {
+            return Err(StoreError::RevisionConflict.into());
+        }
+
+        let mut candidate = pass.state.clone();
+        let claim = match self.operation {
+            BattlePassOperation::Refresh => {
+                candidate.refresh(self.context)?;
+                None
+            }
+            BattlePassOperation::ShopVisit {
+                mission_id,
+                visit_count,
+                reserved,
+            } => {
+                candidate.record_shop_visit(self.context, mission_id, visit_count, reserved)?;
+                None
+            }
+            BattlePassOperation::ClaimXp {
+                category,
+                mission_id,
+                index,
+            } => Some(candidate.claim_mission(self.context, category, mission_id, index)?),
+        };
+        let changed = candidate != pass.state;
+        if !changed {
+            return Ok(BattlePassReceipt {
+                character: current.clone(),
+                pass: pass.clone(),
+                changed,
+                claim,
+            });
+        }
+        let next_character =
+            current.checked_replacement(expected.revision, current.state.clone())?;
+        let next_pass = VersionedBattlePass {
+            state: candidate,
+            revision: pass
+                .revision
+                .checked_add(1)
+                .ok_or(StoreError::RevisionOverflow)?,
+        };
+        Ok(BattlePassReceipt {
+            character: next_character,
+            pass: next_pass,
+            changed,
+            claim,
+        })
+    }
+}
+
 /// 此边界不实施身份认证、活动/时钟校验来源或真实到访检测。
 /// 必须由可信宿主调用；没有File/MySQL实现，不能自动切换至内存。
 pub trait AccountBattlePassRepository: CharacterRepository {
@@ -125,9 +201,7 @@ impl AccountBattlePassRepository for MemoryCharacterRepository {
         request: BattlePassRequest,
     ) -> Result<BattlePassReceipt, BattlePassTransactionError> {
         let expected = request.character;
-        if expected.owner != request.pass.owner || expected.owner != request.context.owner {
-            return Err(StoreError::NotFound.into());
-        }
+        request.validate_scope()?;
         // 所有多记录操作统一先锁角色，后锁独立账号记录；不反向取锁。
         let mut rows = self.rows.write().map_err(|_| StoreError::Unavailable)?;
         let current = rows
@@ -149,53 +223,13 @@ impl AccountBattlePassRepository for MemoryCharacterRepository {
             return Err(StoreError::RevisionConflict.into());
         }
 
-        let mut candidate = pass.state.clone();
-        let claim = match request.operation {
-            BattlePassOperation::Refresh => {
-                candidate.refresh(request.context)?;
-                None
-            }
-            BattlePassOperation::ShopVisit {
-                mission_id,
-                visit_count,
-                reserved,
-            } => {
-                candidate.record_shop_visit(request.context, mission_id, visit_count, reserved)?;
-                None
-            }
-            BattlePassOperation::ClaimXp {
-                category,
-                mission_id,
-                index,
-            } => Some(candidate.claim_mission(request.context, category, mission_id, index)?),
-        };
-        let changed = candidate != pass.state;
-        if !changed {
-            return Ok(BattlePassReceipt {
-                character: current.clone(),
-                pass: pass.clone(),
-                changed,
-                claim,
-            });
+        let receipt = request.prepare_locked(Some(current), Some(pass))?;
+        if receipt.changed {
+            // 两个候选和所有版本均验证完，才在双锁内同时发布。
+            *current = receipt.character.clone();
+            *pass = receipt.pass.clone();
         }
-        let next_character =
-            current.checked_replacement(expected.revision, current.state.clone())?;
-        let next_pass = VersionedBattlePass {
-            state: candidate,
-            revision: pass
-                .revision
-                .checked_add(1)
-                .ok_or(StoreError::RevisionOverflow)?,
-        };
-        // 两个候选和所有版本均验证完，才在双锁内同时发布。
-        *current = next_character.clone();
-        *pass = next_pass.clone();
-        Ok(BattlePassReceipt {
-            character: next_character,
-            pass: next_pass,
-            changed,
-            claim,
-        })
+        Ok(receipt)
     }
 }
 

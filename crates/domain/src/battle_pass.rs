@@ -695,3 +695,8 @@ mod tests {
         assert_eq!(ids(&pass, MissionCategory::Seasonal), catalog::SEASONAL);
     }
 }
+
+mod ordinary_snapshot;
+pub use ordinary_snapshot::{
+    ORDINARY_BATTLE_PASS_BODY_BYTES, ORDINARY_BATTLE_PASS_CATALOG_GENERATION,
+};
