@@ -341,3 +341,4 @@ pub mod native_fresh_role;
 
 /// Independent fresh native item ledger; no actual Character or storage mutation.
 pub mod native_birth_item_ledger;
+pub mod native_starter_move;
