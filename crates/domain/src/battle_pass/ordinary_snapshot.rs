@@ -14,7 +14,7 @@ fn validate_rows(rows: &[MissionProgress], ids: &[u16]) -> Result<(), BattlePass
         let mission = catalog::mission(id).ok_or(InvalidState)?;
         let supported_fact = (mission.id == 2 && mission.fact_type == 11 && mission.param == -1)
             || (mission.fact_type == 30 && mission.param == -1)
-            || (mission.fact_type == 36 && matches!(mission.param, -1 | 0 | 1));
+            || (mission.fact_type == 36 && matches!(mission.param, -1..=1));
         if row.id != id
             || row.count > mission.required
             || row.ready != (row.count >= mission.required)
