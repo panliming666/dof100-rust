@@ -237,3 +237,6 @@ pub use roger_production::{
     CommittedRogerProduction, RogerProductionContext, RogerProductionPhase, RogerProductionRequest,
     RogerProductionService,
 };
+
+mod roger_production_wire;
+pub use roger_production_wire::{Production25ProjectionError, TrustedProduction25Projection};
