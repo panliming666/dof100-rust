@@ -208,6 +208,12 @@ pub use seria_shop::{SeriaShopContext, SeriaShopService};
 mod native_move;
 pub use native_move::{NativeMoveContext, NativeMoveService};
 
+mod native_material_drag;
+pub use native_material_drag::{
+    NativeMaterialDragContext, NativeMaterialDragResult, NativeMaterialDragService,
+    TrustedNativeMaterialDragEvidence,
+};
+
 mod native_sort;
 pub use native_sort::{
     NativeSortContext, NativeSortResult, NativeSortService, TrustedNativeSortEvidence,
