@@ -1,8 +1,9 @@
 //! 合成本地、纯离线、已独立授权选角后的普通 C19 路由。
 //! 仅可信宿主可打开/确认选角；不是实际身份认证、网络入口或原版序号算法。
 use crate::{
-    C19Intent, C19Result, C19Service, CommittedC19, ErrorCode, InventorySyncError,
-    NativeMoveContext, TrustedInventoryProjection, CharmC19Context, CharmC19Service, CommittedCharmC19,
+    C19Intent, C19Result, C19Service, CharmC19Context, CharmC19Service, CommittedC19,
+    CommittedCharmC19, ErrorCode, InventorySyncError, NativeMoveContext,
+    TrustedInventoryProjection,
 };
 use dof100_domain::native_charm::{CharmRecordEvidence, TrustedCharmMoveEvidence, is_native_charm};
 use dof100_domain::{
@@ -237,7 +238,8 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         {
             return Err(s.fail(LocalSessionError::Conflict));
         }
-        if s.pending_sync.is_none() && s.pending_charm.is_none() && s.deferred_title_sync.is_none() {
+        if s.pending_sync.is_none() && s.pending_charm.is_none() && s.deferred_title_sync.is_none()
+        {
             s.offered = Some(version);
             s.presented = None;
             s.title_scope = None;
@@ -285,7 +287,7 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         }
         s.presented = Some(row);
         s.title_scope = None;
-            s.charm_scope = None;
+        s.charm_scope = None;
         s.offered = None;
         s.awaiting_sync_confirmation = false;
         Ok(())
@@ -365,9 +367,18 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         if u32::from(sequence) != s.next_input {
             return Err(LocalSessionError::SequenceMismatch);
         }
-        let row = s.presented.as_ref().ok_or(LocalSessionError::NeedsPresentation)?;
-        let bag = row.state.native_bag().ok_or(LocalSessionError::NativeBagUnavailable)?;
-        let pos = |slot| ExpectedNativeSlot { slot, identity: bag.slot_identity(slot) };
+        let row = s
+            .presented
+            .as_ref()
+            .ok_or(LocalSessionError::NeedsPresentation)?;
+        let bag = row
+            .state
+            .native_bag()
+            .ok_or(LocalSessionError::NativeBagUnavailable)?;
+        let pos = |slot| ExpectedNativeSlot {
+            slot,
+            identity: bag.slot_identity(slot),
+        };
         let request = NativeMoveRequest {
             source: pos(wire.source.slot),
             destination: pos(wire.destination.slot),
@@ -375,21 +386,34 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         };
         let code = |p: ExpectedNativeSlot| p.identity.map(|i| i.item.get());
         let version = s.version(row);
-        if wire.source.list != 0 || wire.destination.list != 0
-            || wire.source.slot == wire.destination.slot || wire.count > 1
+        if wire.source.list != 0
+            || wire.destination.list != 0
+            || wire.source.slot == wire.destination.slot
+            || wire.count > 1
             || wire.source.template().map(u64::from) != code(request.source)
             || wire.destination.template().map(u64::from) != code(request.destination)
-            || ![request.source, request.destination].iter().any(|p| p.identity.is_some_and(|i| is_native_charm(i.item)))
-            || [request.source, request.destination].iter().any(|p| p.identity.is_some_and(|i| !is_native_charm(i.item)))
-            || evidence.owner != version.owner || evidence.character != version.id
-            || evidence.revision != version.revision || evidence.source != request.source
+            || ![request.source, request.destination]
+                .iter()
+                .any(|p| p.identity.is_some_and(|i| is_native_charm(i.item)))
+            || [request.source, request.destination]
+                .iter()
+                .any(|p| p.identity.is_some_and(|i| !is_native_charm(i.item)))
+            || evidence.owner != version.owner
+            || evidence.character != version.id
+            || evidence.revision != version.revision
+            || evidence.source != request.source
             || evidence.destination != request.destination
             || evidence.equipment_records != CharmRecordEvidence::ConfirmedAbsent
             || evidence.skill_switch_records != CharmRecordEvidence::ConfirmedAbsent
         {
             return Err(LocalSessionError::CharmScopeMismatch);
         }
-        s.charm_scope = Some(ArmedCharmScope { sequence, wire, request, evidence });
+        s.charm_scope = Some(ArmedCharmScope {
+            sequence,
+            wire,
+            request,
+            evidence,
+        });
         Ok(())
     }
 
@@ -442,21 +466,31 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
             if armed.sequence != frame.sequence() || armed.wire != wire {
                 return Err(s.fail(LocalSessionError::CharmScopeMismatch));
             }
-            let expected = s.version(s.presented.as_ref().ok_or(LocalSessionError::NeedsPresentation)?);
+            let expected = s.version(
+                s.presented
+                    .as_ref()
+                    .ok_or(LocalSessionError::NeedsPresentation)?,
+            );
             s.next_input += 1;
             let receipt = match CharmC19Service::new(store).execute_trusted(
                 handle.owner,
-                CharmC19Context { selected: Some(expected), current_player: true },
+                CharmC19Context {
+                    selected: Some(expected),
+                    current_player: true,
+                },
                 wire,
                 armed.request,
                 Some(armed.evidence),
             ) {
                 Ok(receipt) => receipt,
-                Err(ErrorCode::CommitOutcomeUnknown) => return Err(s.fail(LocalSessionError::CommitOutcomeUnknown)),
+                Err(ErrorCode::CommitOutcomeUnknown) => {
+                    return Err(s.fail(LocalSessionError::CommitOutcomeUnknown));
+                }
                 Err(error) => return Err(s.fail(LocalSessionError::Store(error))),
             };
             let version = s.version(receipt.receipt().character());
-            if version.owner != handle.owner || version.id != handle.character
+            if version.owner != handle.owner
+                || version.id != handle.character
                 || Some(version.revision) != expected.revision.checked_add(1)
             {
                 return Err(s.fail(LocalSessionError::Invariant));
@@ -469,7 +503,10 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
             s.pending_charm = Some(receipt);
             return Ok(LocalFeed {
                 consumed,
-                reply: Some(LocalMoveReply::Committed { revision: version.revision, ack }),
+                reply: Some(LocalMoveReply::Committed {
+                    revision: version.revision,
+                    ack,
+                }),
             });
         }
         let armed = s.title_scope.take();
@@ -583,11 +620,15 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         if let Some(receipt) = s.pending_charm.as_ref() {
             let saved = receipt.receipt().character();
             let version = s.version(saved);
-            let latest = store.load(handle.owner, handle.character).map_err(map_store)?;
+            let latest = store
+                .load(handle.owner, handle.character)
+                .map_err(map_store)?;
             if &latest != saved {
                 return Err(s.fail(LocalSessionError::Conflict));
             }
-            let main = receipt.plan_main_sync(Some(projection)).map_err(LocalSessionError::Sync)?;
+            let main = receipt
+                .plan_main_sync(Some(projection))
+                .map_err(LocalSessionError::Sync)?;
             if s.next_output > u32::from(u16::MAX) {
                 return Err(s.fail(LocalSessionError::SequenceExhausted));
             }

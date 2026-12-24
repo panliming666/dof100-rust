@@ -12,8 +12,24 @@ pub struct StoryRectangle {
     pub height: i32,
 }
 
-const fn rectangle(quest: u16, town: u16, area: u16, x: i32, y: i32, width: i32, height: i32) -> StoryRectangle {
-    StoryRectangle { quest, town, area, x, y, width, height }
+const fn rectangle(
+    quest: u16,
+    town: u16,
+    area: u16,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> StoryRectangle {
+    StoryRectangle {
+        quest,
+        town,
+        area,
+        x,
+        y,
+        width,
+        height,
+    }
 }
 
 const RECTANGLES: &[StoryRectangle] = &[
@@ -70,7 +86,9 @@ pub struct RangeRequest {
 impl RangeRequest {
     pub fn decode(body: &[u8]) -> Result<Self, RangeError> {
         match body {
-            [33, 0, low, high, 0, 0] => Ok(Self { quest: u16::from_le_bytes([*low, *high]) }),
+            [33, 0, low, high, 0, 0] => Ok(Self {
+                quest: u16::from_le_bytes([*low, *high]),
+            }),
             _ => Err(RangeError::InvalidBody),
         }
     }
@@ -107,7 +125,10 @@ pub enum RangeError {
     WrongLocation,
 }
 
-pub fn plan_range(state: RangeQuestState<'_>, request: RangeRequest) -> Result<RangeProposal, RangeError> {
+pub fn plan_range(
+    state: RangeQuestState<'_>,
+    request: RangeRequest,
+) -> Result<RangeProposal, RangeError> {
     use crate::native_quest_steps::{ChildEligibility, child_eligibility};
     let rectangle = destination(request.quest).ok_or(RangeError::UnsupportedQuest)?;
     if state.quest != request.quest
@@ -130,6 +151,8 @@ pub fn plan_range(state: RangeQuestState<'_>, request: RangeRequest) -> Result<R
     Ok(if state.ready {
         RangeProposal::AlreadyReady
     } else {
-        RangeProposal::RecordReady { quest: request.quest }
+        RangeProposal::RecordReady {
+            quest: request.quest,
+        }
     })
 }
