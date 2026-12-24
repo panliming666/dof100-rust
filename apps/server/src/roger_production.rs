@@ -130,16 +130,13 @@ impl<'a, R: CharacterRepository> RogerProductionService<'a, R> {
         if current.state.level() < 1
             || (melvin
                 && (current.state.level() < 63
-                    || current.state.quests().progress(gent_quest) != Some(QuestProgress::Completed)))
+                    || current.state.quests().progress(gent_quest)
+                        != Some(QuestProgress::Completed)))
         {
             return Err(ErrorCode::EligibilityRequired);
         }
-        let plan = plan_roger_production(
-            &current.state,
-            self.rules,
-            request.recipe,
-            request.quantity,
-        )?;
+        let plan =
+            plan_roger_production(&current.state, self.rules, request.recipe, request.quantity)?;
         // 明确比较完整预期记录。仓储返回异常的成功态不能作为支付/奖励的证明。
         let next = current.checked_replacement(expected.revision, plan.replacement().clone())?;
         let saved = self.store.save(expected.revision, next.state.clone())?;
