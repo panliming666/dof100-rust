@@ -300,3 +300,9 @@ pub use native_sort::{
     NativeSortCategory, NativeSortError, NativeSortEvidence, NativeSortMove, NativeSortPlan,
     NativeSortRequest, plan_native_sort,
 };
+
+mod native_material_sort;
+pub use native_material_sort::{
+    NATIVE_SORT_MERGE_MATERIALS, NATIVE_SORT_MERGE_STACK_LIMIT, NativeMaterialSortChange,
+    NativeMaterialSortPlan, NativeMaterialTripleEvidence, plan_native_material_sort,
+};

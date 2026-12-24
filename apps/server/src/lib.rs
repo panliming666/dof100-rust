@@ -213,6 +213,11 @@ pub use native_sort::{
     NativeSortContext, NativeSortResult, NativeSortService, TrustedNativeSortEvidence,
 };
 
+mod native_material_sort;
+pub use native_material_sort::{
+    NativeMaterialSortResult, NativeMaterialSortService, TrustedNativeMaterialMergeEvidence,
+};
+
 mod native_wear;
 pub use native_wear::{NativeWearContext, NativeWearService};
 
