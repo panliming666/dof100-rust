@@ -5,7 +5,9 @@ use crate::{
 };
 use dof100_domain::{
     AccountId,
-    battle_pass::{BattlePass, BattlePassContext, BattlePassError, MissionCategory, MissionXpClaim},
+    battle_pass::{
+        BattlePass, BattlePassContext, BattlePassError, MissionCategory, MissionXpClaim,
+    },
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -93,7 +95,10 @@ impl MemoryCharacterRepository {
         if row.revision != expected.revision {
             return Err(StoreError::RevisionConflict);
         }
-        let mut passes = self.battle_pass.write().map_err(|_| StoreError::Unavailable)?;
+        let mut passes = self
+            .battle_pass
+            .write()
+            .map_err(|_| StoreError::Unavailable)?;
         if passes.contains_key(&expected.owner) {
             return Err(StoreError::AlreadyExists);
         }
@@ -108,7 +113,10 @@ impl MemoryCharacterRepository {
 
 impl AccountBattlePassRepository for MemoryCharacterRepository {
     fn load_battle_pass(&self, owner: AccountId) -> Result<VersionedBattlePass, StoreError> {
-        let passes = self.battle_pass.read().map_err(|_| StoreError::Unavailable)?;
+        let passes = self
+            .battle_pass
+            .read()
+            .map_err(|_| StoreError::Unavailable)?;
         passes.get(&owner).cloned().ok_or(StoreError::NotFound)
     }
 
@@ -129,7 +137,10 @@ impl AccountBattlePassRepository for MemoryCharacterRepository {
         if current.revision != expected.revision {
             return Err(StoreError::RevisionConflict.into());
         }
-        let mut passes = self.battle_pass.write().map_err(|_| StoreError::Unavailable)?;
+        let mut passes = self
+            .battle_pass
+            .write()
+            .map_err(|_| StoreError::Unavailable)?;
         let pass = passes
             .get_mut(&request.pass.owner)
             .filter(|p| p.state.owner() == request.pass.owner)
@@ -171,7 +182,10 @@ impl AccountBattlePassRepository for MemoryCharacterRepository {
             current.checked_replacement(expected.revision, current.state.clone())?;
         let next_pass = VersionedBattlePass {
             state: candidate,
-            revision: pass.revision.checked_add(1).ok_or(StoreError::RevisionOverflow)?,
+            revision: pass
+                .revision
+                .checked_add(1)
+                .ok_or(StoreError::RevisionOverflow)?,
         };
         // 两个候选和所有版本均验证完，才在双锁内同时发布。
         *current = next_character.clone();
@@ -195,13 +209,20 @@ mod tests {
         let id = CharacterId::new(id).unwrap();
         let state = Character::new(id, owner, format!("role{}", id.get())).unwrap();
         store.create(state).unwrap();
-        CharacterVersion { owner, id, revision: 0 }
+        CharacterVersion {
+            owner,
+            id,
+            revision: 0,
+        }
     }
 
     fn refresh(role: CharacterVersion, revision: u64) -> BattlePassRequest {
         BattlePassRequest {
             character: role,
-            pass: BattlePassVersion { owner: role.owner, revision },
+            pass: BattlePassVersion {
+                owner: role.owner,
+                revision,
+            },
             context: BattlePassContext {
                 owner: role.owner,
                 unix_seconds: 7000 * 86400 - 7200,
@@ -219,10 +240,22 @@ mod tests {
             store.provision_empty_battle_pass(version).unwrap();
             let mut pass_rev = 0;
             if account_overflow {
-                store.battle_pass.write().unwrap().get_mut(&version.owner).unwrap().revision = u64::MAX;
+                store
+                    .battle_pass
+                    .write()
+                    .unwrap()
+                    .get_mut(&version.owner)
+                    .unwrap()
+                    .revision = u64::MAX;
                 pass_rev = u64::MAX;
             } else {
-                store.rows.write().unwrap().get_mut(&version.id).unwrap().revision = u64::MAX;
+                store
+                    .rows
+                    .write()
+                    .unwrap()
+                    .get_mut(&version.id)
+                    .unwrap()
+                    .revision = u64::MAX;
                 version.revision = u64::MAX;
             }
             let before_role = store.load(version.owner, version.id).unwrap();
@@ -241,12 +274,21 @@ mod tests {
         let store = MemoryCharacterRepository::default();
         let a = role(&store, 1);
         let b = role(&store, 2);
-        assert_eq!(store.apply_battle_pass(refresh(a, 0)), Err(StoreError::NotFound.into()));
-        assert_eq!(store.provision_empty_battle_pass(CharacterVersion { revision: 1, ..a }), Err(StoreError::RevisionConflict));
+        assert_eq!(
+            store.apply_battle_pass(refresh(a, 0)),
+            Err(StoreError::NotFound.into())
+        );
+        assert_eq!(
+            store.provision_empty_battle_pass(CharacterVersion { revision: 1, ..a }),
+            Err(StoreError::RevisionConflict)
+        );
         let new = store.provision_empty_battle_pass(a).unwrap();
         assert_eq!(new.revision, 0);
         assert_eq!(new.state.day(), None);
-        assert_eq!(store.provision_empty_battle_pass(b), Err(StoreError::AlreadyExists));
+        assert_eq!(
+            store.provision_empty_battle_pass(b),
+            Err(StoreError::AlreadyExists)
+        );
         assert_eq!(store.load_battle_pass(a.owner).unwrap(), new);
     }
 }
