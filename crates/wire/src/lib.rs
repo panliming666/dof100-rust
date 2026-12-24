@@ -315,3 +315,6 @@ pub use account_cargo_expansion::{
 
 mod active_quest561;
 pub use active_quest561::{ACTIVE_QUEST561_KEY, ActiveQuest561, ActiveQuest561Row};
+
+mod quest_trigger33;
+pub use quest_trigger33::{QUEST_TRIGGER33_REPLY_KEY, QuestTrigger33Reply, QuestTrigger33Request};

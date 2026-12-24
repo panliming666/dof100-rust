@@ -29,6 +29,7 @@ enum SyntheticSchema {
     CharactersV1,
     AccountCargoV2,
     AccountCargoFirstExpansionV3,
+    OrdinaryBattlePassV4,
 }
 impl SyntheticSchema {
     fn version(self) -> u32 {
@@ -36,6 +37,7 @@ impl SyntheticSchema {
             Self::CharactersV1 => 1,
             Self::AccountCargoV2 => 2,
             Self::AccountCargoFirstExpansionV3 => 3,
+            Self::OrdinaryBattlePassV4 => 4,
         }
     }
 }
@@ -144,6 +146,22 @@ impl SyntheticMysqlConfig {
             generation,
             marker,
             SyntheticSchema::AccountCargoFirstExpansionV3,
+        )
+    }
+
+    /// Explicit independent ordinary battle-pass fixture, not a v3 upgrade or superset.
+    pub fn new_with_ordinary_battle_pass(
+        socket_dir: &Path,
+        password: String,
+        generation: NonZeroU64,
+        marker: [u8; 16],
+    ) -> Result<Self, StoreError> {
+        Self::new_for_schema(
+            socket_dir,
+            password,
+            generation,
+            marker,
+            SyntheticSchema::OrdinaryBattlePassV4,
         )
     }
 
@@ -266,6 +284,10 @@ impl<'a> MysqlCharacterRepository<'a> {
                 "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME IN ('dof100_rust_schema','dof100_rust_characters','dof100_rust_account_cargo') AND ENGINE='InnoDB'",
                 3,
             ),
+            SyntheticSchema::OrdinaryBattlePassV4 => (
+                "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME IN ('dof100_rust_schema','dof100_rust_characters','dof100_rust_battle_pass') AND ENGINE='InnoDB'",
+                3,
+            ),
         };
         let tables: u64 = conn
             .exec_first_opt(tables_sql, (DATABASE,))
@@ -330,7 +352,10 @@ impl<'a> MysqlCharacterRepository<'a> {
     }
 
     fn require_account_cargo_schema(&self) -> Result<(), StoreError> {
-        if self.config.schema == SyntheticSchema::CharactersV1 {
+        if !matches!(
+            self.config.schema,
+            SyntheticSchema::AccountCargoV2 | SyntheticSchema::AccountCargoFirstExpansionV3
+        ) {
             return Err(StoreError::Unavailable);
         }
         Ok(())
@@ -360,7 +385,9 @@ impl<'a> MysqlCharacterRepository<'a> {
             SyntheticSchema::AccountCargoFirstExpansionV3 => {
                 cargo_expansion::decode_cargo_row_v3(owner, row)
             }
-            SyntheticSchema::CharactersV1 => Err(StoreError::Unavailable),
+            SyntheticSchema::CharactersV1 | SyntheticSchema::OrdinaryBattlePassV4 => {
+                Err(StoreError::Unavailable)
+            }
         }
     }
 
@@ -587,6 +614,7 @@ impl AccountCargoRepository for MysqlCharacterRepository<'_> {
     }
 }
 
+mod battle_pass;
 mod cargo_expansion;
 mod quest_service;
 
