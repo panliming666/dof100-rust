@@ -96,8 +96,12 @@ impl<'a> UnverifiedFrame<'a> {
 
     /// 仅观察普通未压缩 N13 主背包和限定 N14 单行通知。
     pub fn inspect_inventory_notification(self) -> Result<InventoryNotification, WireError> {
-        if self.direction != Direction::ServerToClient { return Err(WireError::UnsupportedDirection); }
-        if self.extension != [0, 0, 0] { return Err(WireError::UnsupportedExtension); }
+        if self.direction != Direction::ServerToClient {
+            return Err(WireError::UnsupportedDirection);
+        }
+        if self.extension != [0, 0, 0] {
+            return Err(WireError::UnsupportedExtension);
+        }
         InventoryNotification::decode(self.key, self.body)
     }
 

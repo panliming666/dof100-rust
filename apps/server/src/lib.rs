@@ -212,7 +212,10 @@ mod native_wear;
 pub use native_wear::{NativeWearContext, NativeWearService};
 
 mod c19;
-pub use c19::{C19Intent, C19Result, C19Service, C19Execution, CommittedC19};
+pub use c19::{C19Execution, C19Intent, C19Result, C19Service, CommittedC19};
 
 mod inventory_sync;
-pub use inventory_sync::{TrustedInventoryProjection,ProjectedBagAttributes,ProjectedWornAttributes,InventorySyncPlan,InventorySyncError};
+pub use inventory_sync::{
+    InventorySyncError, InventorySyncPlan, ProjectedBagAttributes, ProjectedWornAttributes,
+    TrustedInventoryProjection,
+};

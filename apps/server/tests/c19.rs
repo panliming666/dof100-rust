@@ -378,109 +378,230 @@ fn ambiguous_commit_produces_neither_ack_nor_fail_even_if_saved() {
     assert_eq!(read(&repo, &a).revision, 1);
 }
 
-fn projection(row:&VersionedCharacter,include_worn:bool)->dof100_server::TrustedInventoryProjection {
-    use dof100_server::{ProjectedBagAttributes,ProjectedWornAttributes,TrustedInventoryProjection};
+fn projection(
+    row: &VersionedCharacter,
+    include_worn: bool,
+) -> dof100_server::TrustedInventoryProjection {
+    use dof100_server::{
+        ProjectedBagAttributes, ProjectedWornAttributes, TrustedInventoryProjection,
+    };
     // 合成测试显式指定所有属性字节。不同实例有不同模式，验证没有错位或默认为零。
-    let bag=row.state.native_bag().unwrap();
-    let attrs=|slot:ExpectedNativeSlot| {
-        let mut opaque=[0x42;143];
-        if let Some(instance)=slot.identity.unwrap().instance {opaque[0]=instance.get() as u8;}
-        ProjectedBagAttributes{position:slot,opaque}
+    let bag = row.state.native_bag().unwrap();
+    let attrs = |slot: ExpectedNativeSlot| {
+        let mut opaque = [0x42; 143];
+        if let Some(instance) = slot.identity.unwrap().instance {
+            opaque[0] = instance.get() as u8;
+        }
+        ProjectedBagAttributes {
+            position: slot,
+            opaque,
+        }
     };
     TrustedInventoryProjection {
-        version:key(row), wallet1:37, wallet0_attributes:[0;143],wallet1_attributes:[0;143],
-        bag:bag.stacks().iter().map(|stack|attrs(exp(row,stack.slot))).collect(),
-        worn_title:if include_worn {
-            row.state.native_wear().unwrap().title().map(|item| ProjectedWornAttributes{item,opaque:[item.instance.get() as u8;143]})
-        }else{None},
+        version: key(row),
+        wallet1: 37,
+        wallet0_attributes: [0; 143],
+        wallet1_attributes: [0; 143],
+        bag: bag
+            .stacks()
+            .iter()
+            .map(|stack| attrs(exp(row, stack.slot)))
+            .collect(),
+        worn_title: if include_worn {
+            row.state
+                .native_wear()
+                .unwrap()
+                .title()
+                .map(|item| ProjectedWornAttributes {
+                    item,
+                    opaque: [item.instance.get() as u8; 143],
+                })
+        } else {
+            None
+        },
     }
 }
-fn with_receipt<R:CharacterNativeBagRepository+CharacterNativeWearRepository>(
-    repo:&R,row:&VersionedCharacter,w:MoveItemspaceRequest,intent:C19Intent,
-)->dof100_server::C19Execution{
-    C19Service::new(repo,&rules()).execute_with_receipt_trusted(owner(1),key(row),context(row),w,intent)
+fn with_receipt<R: CharacterNativeBagRepository + CharacterNativeWearRepository>(
+    repo: &R,
+    row: &VersionedCharacter,
+    w: MoveItemspaceRequest,
+    intent: C19Intent,
+) -> dof100_server::C19Execution {
+    C19Service::new(repo, &rules()).execute_with_receipt_trusted(
+        owner(1),
+        key(row),
+        context(row),
+        w,
+        intent,
+    )
 }
 #[test]
 fn sync_bag_rows_match_exact_committed_version_and_sorted_wallet() {
-    use dof100_wire::InventoryNotification;
     use dof100_server::InventorySyncError;
-    let repo=MemoryCharacterRepository::default();let a=setup(&repo);
-    let w=wire(pos(0,65,1106),pos(0,66,0),2);
-    let e=with_receipt(&repo,&a,w,bag(&a,65,66,2));
-    assert_eq!(e.result(),yes(w,1,2,66));
-    let c=e.committed().unwrap();let b=read(&repo,&a);
-    assert_eq!(c.version(),key(&b));
-    let p=projection(&b,false);
-    let plan=c.plan_inventory_sync(&p).unwrap();
-    let InventoryNotification::MainBag(ref main)=plan.main else {panic!("main expected")};
-    let rows=main.rows();
-    assert_eq!(rows.iter().map(|r|(r.slot,r.template,r.quantity)).collect::<Vec<_>>(),
-        vec![(0,0,99),(1,1,37),(9,TITLE_ITEM,1),(10,TITLE_ITEM,1),(65,1106,3),(66,1106,2)]);
-    assert_eq!(rows[2].attributes[0],1);assert_eq!(rows[3].attributes[0],2);
-    assert!(!plan.requires_actor_refresh);assert_eq!(plan.emptied_bag,None);assert_eq!(plan.worn_title,None);
-    let raw=plan.main.encode().unwrap();assert_eq!(InventoryNotification::decode(plan.main.key(),&raw).unwrap(),plan.main);
+    use dof100_wire::InventoryNotification;
+    let repo = MemoryCharacterRepository::default();
+    let a = setup(&repo);
+    let w = wire(pos(0, 65, 1106), pos(0, 66, 0), 2);
+    let e = with_receipt(&repo, &a, w, bag(&a, 65, 66, 2));
+    assert_eq!(e.result(), yes(w, 1, 2, 66));
+    let c = e.committed().unwrap();
+    let b = read(&repo, &a);
+    assert_eq!(c.version(), key(&b));
+    let p = projection(&b, false);
+    let plan = c.plan_inventory_sync(&p).unwrap();
+    let InventoryNotification::MainBag(ref main) = plan.main else {
+        panic!("main expected")
+    };
+    let rows = main.rows();
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.slot, r.template, r.quantity))
+            .collect::<Vec<_>>(),
+        vec![
+            (0, 0, 99),
+            (1, 1, 37),
+            (9, TITLE_ITEM, 1),
+            (10, TITLE_ITEM, 1),
+            (65, 1106, 3),
+            (66, 1106, 2)
+        ]
+    );
+    assert_eq!(rows[2].attributes[0], 1);
+    assert_eq!(rows[3].attributes[0], 2);
+    assert!(!plan.requires_actor_refresh);
+    assert_eq!(plan.emptied_bag, None);
+    assert_eq!(plan.worn_title, None);
+    let raw = plan.main.encode().unwrap();
+    assert_eq!(
+        InventoryNotification::decode(plan.main.key(), &raw).unwrap(),
+        plan.main
+    );
     // 原始或更新后的投影都不是这次 receipt 的版本。
-    assert_eq!(c.plan_inventory_sync(&projection(&a,false)),Err(InventorySyncError::VersionMismatch));
-    let w2=wire(pos(0,66,1106),pos(0,67,0),1);
-    assert_eq!(run(&repo,&b,w2,bag(&b,66,67,1)),yes(w2,2,1,67));
-    let d=read(&repo,&a);
-    assert_eq!(c.plan_inventory_sync(&projection(&d,false)),Err(InventorySyncError::VersionMismatch));
-    assert_eq!(c.plan_inventory_sync(&p).unwrap(),plan);
+    assert_eq!(
+        c.plan_inventory_sync(&projection(&a, false)),
+        Err(InventorySyncError::VersionMismatch)
+    );
+    let w2 = wire(pos(0, 66, 1106), pos(0, 67, 0), 1);
+    assert_eq!(run(&repo, &b, w2, bag(&b, 66, 67, 1)), yes(w2, 2, 1, 67));
+    let d = read(&repo, &a);
+    assert_eq!(
+        c.plan_inventory_sync(&projection(&d, false)),
+        Err(InventorySyncError::VersionMismatch)
+    );
+    assert_eq!(c.plan_inventory_sync(&p).unwrap(), plan);
 }
 #[test]
-fn sync_title_uses_actual_receipt_empty_bag_delta_and_explicit_worn_attributes(){
-    use dof100_wire::InventoryNotification;
+fn sync_title_uses_actual_receipt_empty_bag_delta_and_explicit_worn_attributes() {
     use dof100_server::InventorySyncError;
-    let repo=MemoryCharacterRepository::default();let a=setup(&repo);
-    let w=wire(pos(0,9,TITLE_ITEM),pos(17,u16::MAX,0),1);
-    let e=with_receipt(&repo,&a,w,title(&a,TitleBagPosition::Explicit(exp(&a,9)),1,Some(approve(&a,1))));
-    let c=e.committed().unwrap();let b=read(&repo,&a);
-    let mut p=projection(&b,true);
-    let plan=c.plan_inventory_sync(&p).unwrap();
-    let Some(InventoryNotification::BagDelta(cleared))=&plan.emptied_bag else {panic!("clear expected")};
-    assert_eq!((cleared.slot,cleared.template,cleared.quantity),(9,u32::MAX,0));
-    assert_eq!(cleared.attributes,[0;143]);
-    let Some(InventoryNotification::WornTitleDelta(worn))=&plan.worn_title else {panic!("title expected")};
-    assert_eq!((worn.slot,worn.template,worn.quantity),(13,TITLE_ITEM,1));
-    assert_eq!(worn.attributes,[1;143]);assert!(plan.requires_actor_refresh);
-    assert_eq!(plan.worn_title.as_ref().unwrap().encode().unwrap().len(),156);
-    p.worn_title=None;
-    assert_eq!(c.plan_inventory_sync(&p),Err(InventorySyncError::IncompleteProjection));
-    let w=wire(pos(3,13,TITLE_ITEM),pos(0,u16::MAX,0),1);
-    let e=with_receipt(&repo,&b,w,title(&b,TitleBagPosition::AutoUnequip,1,None));
-    assert_eq!(e.result(),yes(w,2,1,9));
-    let d=read(&repo,&a);
-    let plan=e.committed().unwrap().plan_inventory_sync(&projection(&d,true)).unwrap();
-    assert_eq!(plan.emptied_bag,None);
-    assert_eq!(plan.worn_title,Some(InventoryNotification::WornTitleDelta(dof100_wire::InventoryRow153::cleared(13))));
+    use dof100_wire::InventoryNotification;
+    let repo = MemoryCharacterRepository::default();
+    let a = setup(&repo);
+    let w = wire(pos(0, 9, TITLE_ITEM), pos(17, u16::MAX, 0), 1);
+    let e = with_receipt(
+        &repo,
+        &a,
+        w,
+        title(
+            &a,
+            TitleBagPosition::Explicit(exp(&a, 9)),
+            1,
+            Some(approve(&a, 1)),
+        ),
+    );
+    let c = e.committed().unwrap();
+    let b = read(&repo, &a);
+    let mut p = projection(&b, true);
+    let plan = c.plan_inventory_sync(&p).unwrap();
+    let Some(InventoryNotification::BagDelta(cleared)) = &plan.emptied_bag else {
+        panic!("clear expected")
+    };
+    assert_eq!(
+        (cleared.slot, cleared.template, cleared.quantity),
+        (9, u32::MAX, 0)
+    );
+    assert_eq!(cleared.attributes, [0; 143]);
+    let Some(InventoryNotification::WornTitleDelta(worn)) = &plan.worn_title else {
+        panic!("title expected")
+    };
+    assert_eq!(
+        (worn.slot, worn.template, worn.quantity),
+        (13, TITLE_ITEM, 1)
+    );
+    assert_eq!(worn.attributes, [1; 143]);
+    assert!(plan.requires_actor_refresh);
+    assert_eq!(
+        plan.worn_title.as_ref().unwrap().encode().unwrap().len(),
+        156
+    );
+    p.worn_title = None;
+    assert_eq!(
+        c.plan_inventory_sync(&p),
+        Err(InventorySyncError::IncompleteProjection)
+    );
+    let w = wire(pos(3, 13, TITLE_ITEM), pos(0, u16::MAX, 0), 1);
+    let e = with_receipt(
+        &repo,
+        &b,
+        w,
+        title(&b, TitleBagPosition::AutoUnequip, 1, None),
+    );
+    assert_eq!(e.result(), yes(w, 2, 1, 9));
+    let d = read(&repo, &a);
+    let plan = e
+        .committed()
+        .unwrap()
+        .plan_inventory_sync(&projection(&d, true))
+        .unwrap();
+    assert_eq!(plan.emptied_bag, None);
+    assert_eq!(
+        plan.worn_title,
+        Some(InventoryNotification::WornTitleDelta(
+            dof100_wire::InventoryRow153::cleared(13)
+        ))
+    );
 }
 #[test]
-fn sync_rejects_projection_mismatch_duplicate_and_cross_account_without_changing_store(){
+fn sync_rejects_projection_mismatch_duplicate_and_cross_account_without_changing_store() {
     use dof100_server::InventorySyncError as E;
-    let repo=MemoryCharacterRepository::default();let a=setup(&repo);
-    let w=wire(pos(0,9,TITLE_ITEM),pos(0,10,TITLE_ITEM),1);
-    let e=with_receipt(&repo,&a,w,bag(&a,9,10,1));
-    let c=e.committed().unwrap();let b=read(&repo,&a);
-    let p=projection(&b,false);
-    let mut wrong=p.clone();wrong.version.owner=owner(2);
-    assert_eq!(c.plan_inventory_sync(&wrong),Err(E::VersionMismatch));
-    let mut wrong=p.clone();wrong.bag.pop();
-    assert_eq!(c.plan_inventory_sync(&wrong),Err(E::IncompleteProjection));
-    let mut wrong=p.clone();wrong.bag.push(wrong.bag[0].clone());
-    assert_eq!(c.plan_inventory_sync(&wrong),Err(E::DuplicatePosition));
-    let mut wrong=p.clone();wrong.bag.iter_mut().find(|row|row.position.slot==9).unwrap().position=exp(&a,9);
-    assert_eq!(c.plan_inventory_sync(&wrong),Err(E::IdentityMismatch));
-    assert_eq!(read(&repo,&a),b);
+    let repo = MemoryCharacterRepository::default();
+    let a = setup(&repo);
+    let w = wire(pos(0, 9, TITLE_ITEM), pos(0, 10, TITLE_ITEM), 1);
+    let e = with_receipt(&repo, &a, w, bag(&a, 9, 10, 1));
+    let c = e.committed().unwrap();
+    let b = read(&repo, &a);
+    let p = projection(&b, false);
+    let mut wrong = p.clone();
+    wrong.version.owner = owner(2);
+    assert_eq!(c.plan_inventory_sync(&wrong), Err(E::VersionMismatch));
+    let mut wrong = p.clone();
+    wrong.bag.pop();
+    assert_eq!(c.plan_inventory_sync(&wrong), Err(E::IncompleteProjection));
+    let mut wrong = p.clone();
+    wrong.bag.push(wrong.bag[0].clone());
+    assert_eq!(c.plan_inventory_sync(&wrong), Err(E::DuplicatePosition));
+    let mut wrong = p.clone();
+    wrong
+        .bag
+        .iter_mut()
+        .find(|row| row.position.slot == 9)
+        .unwrap()
+        .position = exp(&a, 9);
+    assert_eq!(c.plan_inventory_sync(&wrong), Err(E::IdentityMismatch));
+    assert_eq!(read(&repo, &a), b);
 }
 #[test]
-fn sync_rejection_and_uncertain_commit_never_return_receipt(){
-    let repo=MemoryCharacterRepository::default();let a=setup(&repo);
-    let w=wire(pos(0,9,TITLE_ITEM),pos(0,11,0),1);
-    let e=with_receipt(&repo,&a,w,bag(&a,9,11,1));
-    assert_eq!(e.result(),no(w,ErrorCode::ItemLocked));assert!(e.committed().is_none());
-    let repo=UnknownRepo(MemoryCharacterRepository::default());let a=setup(&repo);
-    let w=wire(pos(0,65,1106),pos(0,66,0),2);
-    let e=with_receipt(&repo,&a,w,bag(&a,65,66,2));
-    assert_eq!(e.result(),C19Result::CommitUnknown);assert!(e.committed().is_none());
-    assert_eq!(read(&repo,&a).revision,1);
+fn sync_rejection_and_uncertain_commit_never_return_receipt() {
+    let repo = MemoryCharacterRepository::default();
+    let a = setup(&repo);
+    let w = wire(pos(0, 9, TITLE_ITEM), pos(0, 11, 0), 1);
+    let e = with_receipt(&repo, &a, w, bag(&a, 9, 11, 1));
+    assert_eq!(e.result(), no(w, ErrorCode::ItemLocked));
+    assert!(e.committed().is_none());
+    let repo = UnknownRepo(MemoryCharacterRepository::default());
+    let a = setup(&repo);
+    let w = wire(pos(0, 65, 1106), pos(0, 66, 0), 2);
+    let e = with_receipt(&repo, &a, w, bag(&a, 65, 66, 2));
+    assert_eq!(e.result(), C19Result::CommitUnknown);
+    assert!(e.committed().is_none());
+    assert_eq!(read(&repo, &a).revision, 1);
 }

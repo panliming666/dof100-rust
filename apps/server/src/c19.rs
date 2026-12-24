@@ -7,7 +7,8 @@ use dof100_domain::{
     TitleExchangeRequest, VerifiedTitleEligibility,
 };
 use dof100_storage::{
-    CharacterNativeBagRepository, CharacterNativeWearRepository, CharacterVersion, VersionedCharacter,
+    CharacterNativeBagRepository, CharacterNativeWearRepository, CharacterVersion,
+    VersionedCharacter,
 };
 use dof100_wire::{MoveItemspaceReply, MoveItemspaceRequest, ServerBody};
 
@@ -37,25 +38,38 @@ pub enum C19Result {
     Unsupported,
 }
 /// 只有 C19Service 对已提交事务的 receipt 才能构造此凭据。
-#[derive(Clone,Debug,Eq,PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommittedC19 {
     pub(crate) character: VersionedCharacter,
     /// 称号交换后的真实背包槽；普通同背包移动为 None。
     pub(crate) title_bag_slot: Option<u16>,
 }
-#[derive(Clone,Debug,Eq,PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct C19Execution {
     result: C19Result,
     committed: Option<CommittedC19>,
 }
 impl C19Execution {
-    pub fn result(&self)->C19Result { self.result }
-    pub fn committed(&self)->Option<&CommittedC19>{self.committed.as_ref()}
-    fn failed(result:C19Result)->Self{ Self{result,committed:None} }
+    pub fn result(&self) -> C19Result {
+        self.result
+    }
+    pub fn committed(&self) -> Option<&CommittedC19> {
+        self.committed.as_ref()
+    }
+    fn failed(result: C19Result) -> Self {
+        Self {
+            result,
+            committed: None,
+        }
+    }
 }
 impl CommittedC19 {
-    pub fn version(&self)->CharacterVersion {
-        CharacterVersion{owner:self.character.state.owner(),id:self.character.state.id(),revision:self.character.revision}
+    pub fn version(&self) -> CharacterVersion {
+        CharacterVersion {
+            owner: self.character.state.owner(),
+            id: self.character.state.id(),
+            revision: self.character.revision,
+        }
     }
 }
 
@@ -76,33 +90,47 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> C19Ser
         wire: MoveItemspaceRequest,
         intent: C19Intent,
     ) -> C19Result {
-        self.execute_with_receipt_trusted(caller,expected,context,wire,intent).result()
+        self.execute_with_receipt_trusted(caller, expected, context, wire, intent)
+            .result()
     }
     /// 返回同次真实提交的快照供离线同步规划，绝不重新查询或重试。
     pub fn execute_with_receipt_trusted(
-        &self, caller: AccountId, expected: CharacterVersion, context: NativeMoveContext,
-        wire: MoveItemspaceRequest, intent:C19Intent,
-    )->C19Execution {
-        let reject = |error| C19Execution::failed(C19Result::Rejected {
-            body: ServerBody::MoveItemspace(MoveItemspaceReply::Rejected {
-                error: 2,
-                source_list: wire.source.list,
-                destination_list: wire.destination.list,
-                raw_source_code: wire.source.code,
-            }),
-            error,
-        });
-        let accepted = |character:VersionedCharacter, move_value, destination_slot, title_bag_slot| C19Execution {
-            result:C19Result::Accepted { revision:character.revision,
-            body: ServerBody::MoveItemspace(MoveItemspaceReply::Accepted {
-                source_list: wire.source.list,
-                source_slot: wire.source.slot,
-                move_value,
-                destination_list: wire.destination.list,
-                destination_slot,
-            }),
+        &self,
+        caller: AccountId,
+        expected: CharacterVersion,
+        context: NativeMoveContext,
+        wire: MoveItemspaceRequest,
+        intent: C19Intent,
+    ) -> C19Execution {
+        let reject = |error| {
+            C19Execution::failed(C19Result::Rejected {
+                body: ServerBody::MoveItemspace(MoveItemspaceReply::Rejected {
+                    error: 2,
+                    source_list: wire.source.list,
+                    destination_list: wire.destination.list,
+                    raw_source_code: wire.source.code,
+                }),
+                error,
+            })
+        };
+        let accepted = |character: VersionedCharacter,
+                        move_value,
+                        destination_slot,
+                        title_bag_slot| C19Execution {
+            result: C19Result::Accepted {
+                revision: character.revision,
+                body: ServerBody::MoveItemspace(MoveItemspaceReply::Accepted {
+                    source_list: wire.source.list,
+                    source_slot: wire.source.slot,
+                    move_value,
+                    destination_list: wire.destination.list,
+                    destination_slot,
+                }),
             },
-            committed:Some(CommittedC19{character,title_bag_slot}),
+            committed: Some(CommittedC19 {
+                character,
+                title_bag_slot,
+            }),
         };
         let failure = |error| {
             if error == ErrorCode::CommitOutcomeUnknown {
