@@ -27,3 +27,5 @@
 `AccountCargoHeader::restore_known` 只接受容量0/1，拒绝未实现扩容。不通过角色推断账号，也不新增真实账号注册。核心 `AccountCargoOpenRequest::prepare_locked` 共享原 Memory 开通候选检查；MySQL 仅在已验证的独立 v2 库中实现读取和开通，两实体真实锁保护到同一次提交。账号行先 UPDATE、角色行后 UPDATE，均以 owner/revision 约束且恰一行受影响；先完整候选及角色原快照编解码，再写入。失败显式 rollback；未知 COMMIT 不返回成功回执、不自动重试、不退回内存。
 
 v1 的原角色能力不变；v1 同名库、v2 同名库由显式构造器、随机 marker 和 schema 版本严格区分，不能跨打开。真实合成 v2 fixture 指南及两个不同版本测试见 [adapter README](../adapters/mysql/README.md)。目前没有完整账户钱包、仓库储物或真实客户端路径。
+
+合成 v2 源码在隔离 Dot 云真实 Rust 1.100.1、原两 Lock 文件与离线模式下通过 241/241 核心及 8/8 adapter 普通测试、两 workspace fmt 与严格 Clippy；7 个真实数据库测试明确 ignored（包括原v1四项及新增三项）。此次云无 mysqld/Docker socket，不执行任何真实数据库测试。当前源码的1.85/1.88及真实v1/v2 MySQL验收待独立运行。

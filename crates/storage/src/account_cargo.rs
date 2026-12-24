@@ -75,7 +75,9 @@ impl AccountCargoOpenRequest {
     ) -> Result<AccountCargoReceipt, AccountCargoTransactionError> {
         self.validate_scope()?;
         let current_character = character
-            .filter(|row| row.state.id() == self.character.id && row.state.owner() == self.character.owner)
+            .filter(|row| {
+                row.state.id() == self.character.id && row.state.owner() == self.character.owner
+            })
             .ok_or(StoreError::NotFound)?;
         let current_cargo = cargo
             .filter(|row| row.state.owner() == self.cargo.owner)
@@ -86,10 +88,20 @@ impl AccountCargoOpenRequest {
             return Err(StoreError::RevisionConflict.into());
         }
         let plan = plan_account_cargo_open(&current_character.state, current_cargo.state)?;
-        let next_character = current_character.checked_replacement(self.character.revision, plan.character)?;
-        let revision = current_cargo.revision.checked_add(1).ok_or(StoreError::RevisionOverflow)?;
-        let next_cargo = VersionedAccountCargo { state: plan.cargo, revision };
-        Ok(AccountCargoReceipt { character: next_character, cargo: next_cargo })
+        let next_character =
+            current_character.checked_replacement(self.character.revision, plan.character)?;
+        let revision = current_cargo
+            .revision
+            .checked_add(1)
+            .ok_or(StoreError::RevisionOverflow)?;
+        let next_cargo = VersionedAccountCargo {
+            state: plan.cargo,
+            revision,
+        };
+        Ok(AccountCargoReceipt {
+            character: next_character,
+            cargo: next_cargo,
+        })
     }
 }
 

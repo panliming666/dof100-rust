@@ -1,11 +1,13 @@
 //! 仅用于独立、显式授权的 Unix socket 合成 MySQL 8.4 角色仓储。
 //! 不开放 SQL、网络监听、库初始化或 C# 存档导入。
-use dof100_domain::{AccountCargoHeader, AccountId, Character, CharacterId, InventoryRules, QuestCatalog};
+use dof100_domain::{
+    AccountCargoHeader, AccountId, Character, CharacterId, InventoryRules, QuestCatalog,
+};
 use dof100_storage::{
-    AccountCargoOpenRequest, AccountCargoReceipt, AccountCargoRepository, AccountCargoTransactionError, VersionedAccountCargo,
-    CharacterGoldTransferRepository, CharacterRepository, CharacterVersion, GoldTransfer,
-    MAX_SNAPSHOT_BYTES, SnapshotCodec, StoreError, TransferError, TransferReceipt,
-    VersionedCharacter,
+    AccountCargoOpenRequest, AccountCargoReceipt, AccountCargoRepository,
+    AccountCargoTransactionError, CharacterGoldTransferRepository, CharacterRepository,
+    CharacterVersion, GoldTransfer, MAX_SNAPSHOT_BYTES, SnapshotCodec, StoreError, TransferError,
+    TransferReceipt, VersionedAccountCargo, VersionedCharacter,
 };
 use mysql::prelude::Queryable;
 use mysql::{Conn, IsolationLevel, LocalInfileHandler, Opts, OptsBuilder, Transaction, TxOpts};
@@ -28,7 +30,10 @@ enum SyntheticSchema {
 }
 impl SyntheticSchema {
     fn version(self) -> u32 {
-        match self { Self::CharactersV1 => 1, Self::AccountCargoV2 => 2 }
+        match self {
+            Self::CharactersV1 => 1,
+            Self::AccountCargoV2 => 2,
+        }
     }
 }
 const SOCKET_NAME: &str = "mysql.sock";
@@ -46,19 +51,22 @@ const INSERT_ROW: &str =
 const UPDATE_ROW: &str = "UPDATE dof100_rust_characters SET revision=?,snapshot=? WHERE character_id=? AND owner_id=? AND revision=?";
 const SELECT_CARGO: &str =
     "SELECT account_id,revision,capacity FROM dof100_rust_account_cargo WHERE account_id=?";
-const SELECT_CARGO_LOCKED: &str =
-    "SELECT account_id,revision,capacity FROM dof100_rust_account_cargo WHERE account_id=? FOR UPDATE";
+const SELECT_CARGO_LOCKED: &str = "SELECT account_id,revision,capacity FROM dof100_rust_account_cargo WHERE account_id=? FOR UPDATE";
 const UPDATE_CARGO: &str =
     "UPDATE dof100_rust_account_cargo SET revision=?,capacity=? WHERE account_id=? AND revision=?";
 type SqlRow = (u64, u64, u64, Option<Vec<u8>>);
 type CargoSqlRow = (u64, u64, u16);
 
-fn decode_cargo_row(owner: AccountId, row: CargoSqlRow) -> Result<VersionedAccountCargo, StoreError> {
+fn decode_cargo_row(
+    owner: AccountId,
+    row: CargoSqlRow,
+) -> Result<VersionedAccountCargo, StoreError> {
     let (account, revision, capacity) = row;
     if account != owner.get() {
         return Err(StoreError::Unavailable);
     }
-    let state = AccountCargoHeader::restore_known(owner, capacity).ok_or(StoreError::Unavailable)?;
+    let state =
+        AccountCargoHeader::restore_known(owner, capacity).ok_or(StoreError::Unavailable)?;
     Ok(VersionedAccountCargo { state, revision })
 }
 type SessionScope = (String, String, String, u64, u64, u64, u64);
@@ -95,7 +103,13 @@ impl SyntheticMysqlConfig {
         generation: NonZeroU64,
         marker: [u8; 16],
     ) -> Result<Self, StoreError> {
-        Self::new_for_schema(socket_dir, password, generation, marker, SyntheticSchema::CharactersV1)
+        Self::new_for_schema(
+            socket_dir,
+            password,
+            generation,
+            marker,
+            SyntheticSchema::CharactersV1,
+        )
     }
 
     /// 仅显式新建并授权的合成 schema v2；不自动探测/变更 v1。
@@ -105,7 +119,13 @@ impl SyntheticMysqlConfig {
         generation: NonZeroU64,
         marker: [u8; 16],
     ) -> Result<Self, StoreError> {
-        Self::new_for_schema(socket_dir, password, generation, marker, SyntheticSchema::AccountCargoV2)
+        Self::new_for_schema(
+            socket_dir,
+            password,
+            generation,
+            marker,
+            SyntheticSchema::AccountCargoV2,
+        )
     }
 
     fn new_for_schema(
@@ -224,7 +244,8 @@ impl<'a> MysqlCharacterRepository<'a> {
                 3,
             ),
         };
-        let tables: u64 = conn.exec_first_opt(tables_sql, (DATABASE,))
+        let tables: u64 = conn
+            .exec_first_opt(tables_sql, (DATABASE,))
             .map_err(|_| StoreError::Unavailable)?
             .ok_or(StoreError::Unavailable)?
             .map_err(|_| StoreError::Unavailable)?;
@@ -299,10 +320,16 @@ impl<'a> MysqlCharacterRepository<'a> {
         owner: AccountId,
     ) -> Result<VersionedAccountCargo, StoreError> {
         self.require_account_cargo_schema()?;
-        let row: CargoSqlRow = query.exec_first_opt(
-            if locked { SELECT_CARGO_LOCKED } else { SELECT_CARGO },
-            (owner.get(),),
-        ).map_err(|_| StoreError::Unavailable)?
+        let row: CargoSqlRow = query
+            .exec_first_opt(
+                if locked {
+                    SELECT_CARGO_LOCKED
+                } else {
+                    SELECT_CARGO
+                },
+                (owner.get(),),
+            )
+            .map_err(|_| StoreError::Unavailable)?
             .ok_or(StoreError::NotFound)?
             .map_err(|_| StoreError::Unavailable)?;
         decode_cargo_row(owner, row)
@@ -315,8 +342,14 @@ impl<'a> MysqlCharacterRepository<'a> {
     ) -> Result<(), StoreError> {
         tx.exec_drop(
             UPDATE_CARGO,
-            (row.revision, row.state.capacity(), row.state.owner().get(), expected_revision),
-        ).map_err(|_| StoreError::Unavailable)?;
+            (
+                row.revision,
+                row.state.capacity(),
+                row.state.owner().get(),
+                expected_revision,
+            ),
+        )
+        .map_err(|_| StoreError::Unavailable)?;
         if tx.affected_rows() != 1 {
             return Err(StoreError::Unavailable);
         }

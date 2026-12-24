@@ -724,11 +724,15 @@ fn mysql84_double_transfer_restart_persistence() {
 
 fn config_v2(generation: u64, marker: [u8; 16]) -> SyntheticMysqlConfig {
     SyntheticMysqlConfig::new_with_account_cargo(
-        Path::new(&std::env::var("DOF100_MYSQL_TEST_SOCKET_DIR").expect("explicit isolated Unix socket directory")),
+        Path::new(
+            &std::env::var("DOF100_MYSQL_TEST_SOCKET_DIR")
+                .expect("explicit isolated Unix socket directory"),
+        ),
         std::env::var("DOF100_MYSQL_TEST_PASSWORD").expect("dedicated synthetic runtime password"),
         nz(generation),
         marker,
-    ).unwrap()
+    )
+    .unwrap()
 }
 
 fn cargo_role(n: u64, who: u64, level: u8, gold: u64) -> Character {
@@ -742,7 +746,8 @@ fn cargo_request(
     AccountCargoOpenRequest {
         character: transfer_key(row),
         cargo: dof100_storage::AccountCargoVersion {
-            owner: cargo.state.owner(), revision: cargo.revision,
+            owner: cargo.state.owner(),
+            revision: cargo.revision,
         },
     }
 }
@@ -752,12 +757,21 @@ fn schema_selection_and_cargo_decoder_fail_closed_without_connection() {
     assert_eq!(SyntheticSchema::CharactersV1.version(), 1);
     assert_eq!(SyntheticSchema::AccountCargoV2.version(), 2);
     let known = decode_cargo_row(owner(1), (1, u64::MAX, 0)).unwrap();
-    assert_eq!((known.state.owner(), known.state.capacity(), known.revision), (owner(1), 0, u64::MAX));
+    assert_eq!(
+        (known.state.owner(), known.state.capacity(), known.revision),
+        (owner(1), 0, u64::MAX)
+    );
     let opened = decode_cargo_row(owner(1), (1, 2, 1)).unwrap();
     assert_eq!((opened.state.capacity(), opened.revision), (1, 2));
-    assert_eq!(decode_cargo_row(owner(1), (2, 0, 0)), Err(StoreError::Unavailable));
+    assert_eq!(
+        decode_cargo_row(owner(1), (2, 0, 0)),
+        Err(StoreError::Unavailable)
+    );
     for capacity in [2, 8, u16::MAX] {
-        assert_eq!(decode_cargo_row(owner(1), (1, 0, capacity)), Err(StoreError::Unavailable));
+        assert_eq!(
+            decode_cargo_row(owner(1), (1, 0, capacity)),
+            Err(StoreError::Unavailable)
+        );
     }
     // Construct only a pure v1 test value. The fake path is not a socket.
     // Both account endpoints must reject before even trying to connect.
@@ -767,29 +781,53 @@ fn schema_selection_and_cargo_decoder_fail_closed_without_connection() {
         config: SyntheticMysqlConfig {
             socket_dir: PathBuf::from("/synthetic/nonexistent"),
             opts: build_opts("/synthetic/nonexistent/mysql.sock", "synthetic".into()),
-            generation: nz(1), marker: [1;16], schema: SyntheticSchema::CharactersV1,
+            generation: nz(1),
+            marker: [1; 16],
+            schema: SyntheticSchema::CharactersV1,
         },
         codec: SnapshotCodec::new(nz(1), &rules, &quests),
         gate: Mutex::new(()),
     };
-    let row = VersionedCharacter { state: cargo_role(2000, 1, 60, 100000), revision: 0 };
-    assert_eq!(store.load_account_cargo(owner(1)), Err(StoreError::Unavailable));
-    assert_eq!(store.open_account_cargo(cargo_request(&row, known)), Err(StoreError::Unavailable.into()));
+    let row = VersionedCharacter {
+        state: cargo_role(2000, 1, 60, 100000),
+        revision: 0,
+    };
+    assert_eq!(
+        store.load_account_cargo(owner(1)),
+        Err(StoreError::Unavailable)
+    );
+    assert_eq!(
+        store.open_account_cargo(cargo_request(&row, known)),
+        Err(StoreError::Unavailable.into())
+    );
 }
 
 #[test]
 fn unknown_cargo_commit_returns_no_receipt_or_retry() {
-    let character = VersionedCharacter { state: cargo_role(2000, 1, 60, 100000), revision: 0 };
-    let cargo = VersionedAccountCargo { state: AccountCargoHeader::known_uncreated(owner(1)), revision: 0 };
-    let candidate = cargo_request(&character, cargo).prepare_locked(Some(&character), Some(&cargo)).unwrap();
+    let character = VersionedCharacter {
+        state: cargo_role(2000, 1, 60, 100000),
+        revision: 0,
+    };
+    let cargo = VersionedAccountCargo {
+        state: AccountCargoHeader::known_uncreated(owner(1)),
+        revision: 0,
+    };
+    let candidate = cargo_request(&character, cargo)
+        .prepare_locked(Some(&character), Some(&cargo))
+        .unwrap();
     let calls = AtomicUsize::new(0);
-    let result: Result<AccountCargoReceipt, AccountCargoTransactionError> = committed_receipt(candidate, || {
-        calls.fetch_add(1, Ordering::SeqCst);
-        Err::<(), _>(io::Error::other("synthetic missing COMMIT response"))
-    }).map_err(AccountCargoTransactionError::from);
+    let result: Result<AccountCargoReceipt, AccountCargoTransactionError> =
+        committed_receipt(candidate, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err::<(), _>(io::Error::other("synthetic missing COMMIT response"))
+        })
+        .map_err(AccountCargoTransactionError::from);
     assert_eq!(result, Err(StoreError::CommitOutcomeUnknown.into()));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!((character.state.gold(), cargo.state.capacity()), (100000, 0));
+    assert_eq!(
+        (character.state.gold(), cargo.state.capacity()),
+        (100000, 0)
+    );
 }
 
 /// Explicit v1 fixture only; old schema must still support character operations,
@@ -801,11 +839,23 @@ fn mysql84_v1_rejects_cargo_v2_without_migration() {
     let quests = quests();
     let marker = marker_from_env();
     let store = MysqlCharacterRepository::open(config(1, marker), &rules, &quests).unwrap();
-    assert!(matches!(MysqlCharacterRepository::open(config_v2(1, marker), &rules, &quests), Err(StoreError::Unavailable)));
+    assert!(matches!(
+        MysqlCharacterRepository::open(config_v2(1, marker), &rules, &quests),
+        Err(StoreError::Unavailable)
+    ));
     let row = store.create(cargo_role(3999, 299, 60, 100000)).unwrap();
-    let nonexistent = VersionedAccountCargo { state: AccountCargoHeader::known_uncreated(owner(299)), revision: 0 };
-    assert_eq!(store.load_account_cargo(owner(299)), Err(StoreError::Unavailable));
-    assert_eq!(store.open_account_cargo(cargo_request(&row, nonexistent)), Err(StoreError::Unavailable.into()));
+    let nonexistent = VersionedAccountCargo {
+        state: AccountCargoHeader::known_uncreated(owner(299)),
+        revision: 0,
+    };
+    assert_eq!(
+        store.load_account_cargo(owner(299)),
+        Err(StoreError::Unavailable)
+    );
+    assert_eq!(
+        store.open_account_cargo(cargo_request(&row, nonexistent)),
+        Err(StoreError::Unavailable.into())
+    );
     assert_eq!(store.load(owner(299), id(3999)).unwrap(), row);
     println!("MYSQL84_V1_CARGO_VERSION_GUARD_PASS");
 }
@@ -821,181 +871,329 @@ fn mysql84_v2_account_cargo_atomic_contract() {
     let marker = marker_from_env();
     let store = MysqlCharacterRepository::open(config_v2(1, marker), &rules, &quests).unwrap();
     let other = MysqlCharacterRepository::open(config_v2(1, marker), &rules, &quests).unwrap();
-    assert!(matches!(MysqlCharacterRepository::open(config(1, marker), &rules, &quests), Err(StoreError::Unavailable)));
+    assert!(matches!(
+        MysqlCharacterRepository::open(config(1, marker), &rules, &quests),
+        Err(StoreError::Unavailable)
+    ));
     let mut wrong = marker;
     wrong[0] ^= 1;
-    assert!(matches!(MysqlCharacterRepository::open(config_v2(1, wrong), &rules, &quests), Err(StoreError::Unavailable)));
-    assert!(matches!(MysqlCharacterRepository::open(config_v2(2, marker), &rules, &quests), Err(StoreError::Unavailable)));
+    assert!(matches!(
+        MysqlCharacterRepository::open(config_v2(1, wrong), &rules, &quests),
+        Err(StoreError::Unavailable)
+    ));
+    assert!(matches!(
+        MysqlCharacterRepository::open(config_v2(2, marker), &rules, &quests),
+        Err(StoreError::Unavailable)
+    ));
 
     // Runtime user has no account-header INSERT privilege. A role may exist
     // without a known cargo header; it is never inferred as uncreated.
     let mut fixture = store.connect_verified().unwrap();
-    assert!(fixture.exec_drop("INSERT INTO dof100_rust_account_cargo VALUES (?,?,?)", (199_u64,0_u64,0_u16)).is_err());
+    assert!(
+        fixture
+            .exec_drop(
+                "INSERT INTO dof100_rust_account_cargo VALUES (?,?,?)",
+                (199_u64, 0_u64, 0_u16)
+            )
+            .is_err()
+    );
     drop(fixture);
-    let unknown = store.create(cargo_role(2999,199,60,100000)).unwrap();
-    let nonexistent = VersionedAccountCargo { state: AccountCargoHeader::known_uncreated(owner(199)), revision: 0 };
-    assert_eq!(store.load_account_cargo(owner(199)), Err(StoreError::NotFound));
-    assert_eq!(store.open_account_cargo(cargo_request(&unknown, nonexistent)), Err(StoreError::NotFound.into()));
-    assert_eq!(reread(&store,&unknown), unknown);
+    let unknown = store.create(cargo_role(2999, 199, 60, 100000)).unwrap();
+    let nonexistent = VersionedAccountCargo {
+        state: AccountCargoHeader::known_uncreated(owner(199)),
+        revision: 0,
+    };
+    assert_eq!(
+        store.load_account_cargo(owner(199)),
+        Err(StoreError::NotFound)
+    );
+    assert_eq!(
+        store.open_account_cargo(cargo_request(&unknown, nonexistent)),
+        Err(StoreError::NotFound.into())
+    );
+    assert_eq!(reread(&store, &unknown), unknown);
 
     let cargo = store.load_account_cargo(owner(100)).unwrap();
     let outsider = store.load_account_cargo(owner(101)).unwrap();
-    let row = store.create(cargo_role(2000,100,100,i32::MAX as u64)).unwrap();
-    assert_eq!((cargo.state.capacity(), cargo.revision), (0,0));
-    assert_eq!(store.open_account_cargo(cargo_request(&row, outsider)), Err(StoreError::NotFound.into()));
+    let row = store
+        .create(cargo_role(2000, 100, 100, i32::MAX as u64))
+        .unwrap();
+    assert_eq!((cargo.state.capacity(), cargo.revision), (0, 0));
+    assert_eq!(
+        store.open_account_cargo(cargo_request(&row, outsider)),
+        Err(StoreError::NotFound.into())
+    );
     let mut forged = cargo_request(&row, outsider);
     forged.character.owner = owner(101);
-    assert_eq!(store.open_account_cargo(forged), Err(StoreError::NotFound.into()));
-    let mut stale_role = cargo_request(&row,cargo);
+    assert_eq!(
+        store.open_account_cargo(forged),
+        Err(StoreError::NotFound.into())
+    );
+    let mut stale_role = cargo_request(&row, cargo);
     stale_role.character.revision = 1;
-    assert_eq!(store.open_account_cargo(stale_role), Err(StoreError::RevisionConflict.into()));
-    let mut stale_cargo = cargo_request(&row,cargo);
+    assert_eq!(
+        store.open_account_cargo(stale_role),
+        Err(StoreError::RevisionConflict.into())
+    );
+    let mut stale_cargo = cargo_request(&row, cargo);
     stale_cargo.cargo.revision = 1;
-    assert_eq!(store.open_account_cargo(stale_cargo), Err(StoreError::RevisionConflict.into()));
-    assert_eq!(reread(&store,&row),row);
-    assert_eq!(store.load_account_cargo(owner(100)).unwrap(),cargo);
-    let receipt = store.open_account_cargo(cargo_request(&row,cargo)).unwrap();
-    assert_eq!((receipt.character.state.gold(),receipt.character.revision), (i32::MAX as u64 - 100000,1));
-    assert_eq!((receipt.cargo.state.capacity(),receipt.cargo.revision), (1,1));
-    assert_eq!(other.load_account_cargo(owner(100)).unwrap(),receipt.cargo);
-    assert_eq!(reread(&other,&row),receipt.character);
-    assert_eq!(store.open_account_cargo(cargo_request(&row,cargo)), Err(StoreError::RevisionConflict.into()));
-    assert_eq!(store.open_account_cargo(cargo_request(&receipt.character,receipt.cargo)), Err(AccountCargoError::AlreadyOpened.into()));
+    assert_eq!(
+        store.open_account_cargo(stale_cargo),
+        Err(StoreError::RevisionConflict.into())
+    );
+    assert_eq!(reread(&store, &row), row);
+    assert_eq!(store.load_account_cargo(owner(100)).unwrap(), cargo);
+    let receipt = store
+        .open_account_cargo(cargo_request(&row, cargo))
+        .unwrap();
+    assert_eq!(
+        (receipt.character.state.gold(), receipt.character.revision),
+        (i32::MAX as u64 - 100000, 1)
+    );
+    assert_eq!(
+        (receipt.cargo.state.capacity(), receipt.cargo.revision),
+        (1, 1)
+    );
+    assert_eq!(other.load_account_cargo(owner(100)).unwrap(), receipt.cargo);
+    assert_eq!(reread(&other, &row), receipt.character);
+    assert_eq!(
+        store.open_account_cargo(cargo_request(&row, cargo)),
+        Err(StoreError::RevisionConflict.into())
+    );
+    assert_eq!(
+        store.open_account_cargo(cargo_request(&receipt.character, receipt.cargo)),
+        Err(AccountCargoError::AlreadyOpened.into())
+    );
 
     for (n, level, gold, error) in [
-        (2100,59,100000,AccountCargoError::LevelTooLow),
-        (2101,60,99999,AccountCargoError::InsufficientGold),
-        (2102,60,i32::MAX as u64 + 1,AccountCargoError::GoldOutsideOriginalRange),
+        (2100, 59, 100000, AccountCargoError::LevelTooLow),
+        (2101, 60, 99999, AccountCargoError::InsufficientGold),
+        (
+            2102,
+            60,
+            i32::MAX as u64 + 1,
+            AccountCargoError::GoldOutsideOriginalRange,
+        ),
     ] {
-        let row = store.create(cargo_role(n,101,level,gold)).unwrap();
-        assert_eq!(store.open_account_cargo(cargo_request(&row,outsider)),Err(error.into()));
-        assert_eq!(reread(&store,&row),row);
-        assert_eq!(store.load_account_cargo(owner(101)).unwrap(),outsider);
+        let row = store.create(cargo_role(n, 101, level, gold)).unwrap();
+        assert_eq!(
+            store.open_account_cargo(cargo_request(&row, outsider)),
+            Err(error.into())
+        );
+        assert_eq!(reread(&store, &row), row);
+        assert_eq!(store.load_account_cargo(owner(101)).unwrap(), outsider);
     }
 
     let header = store.load_account_cargo(owner(102)).unwrap();
-    let row = store.create(cargo_role(2200,102,60,100000)).unwrap();
-    assert_eq!(header.revision,u64::MAX);
-    assert_eq!(store.open_account_cargo(cargo_request(&row,header)),Err(StoreError::RevisionOverflow.into()));
-    assert_eq!(reread(&store,&row),row);
-    assert_eq!(store.load_account_cargo(owner(102)).unwrap(),header);
+    let row = store.create(cargo_role(2200, 102, 60, 100000)).unwrap();
+    assert_eq!(header.revision, u64::MAX);
+    assert_eq!(
+        store.open_account_cargo(cargo_request(&row, header)),
+        Err(StoreError::RevisionOverflow.into())
+    );
+    assert_eq!(reread(&store, &row), row);
+    assert_eq!(store.load_account_cargo(owner(102)).unwrap(), header);
 
     let header = store.load_account_cargo(owner(103)).unwrap();
-    let row = VersionedCharacter { state: cargo_role(2300,103,60,100000), revision: u64::MAX };
+    let row = VersionedCharacter {
+        state: cargo_role(2300, 103, 60, 100000),
+        revision: u64::MAX,
+    };
     let mut fixture = store.connect_verified().unwrap();
-    seed(&mut fixture,&row,store.codec.encode(&row).unwrap());
+    seed(&mut fixture, &row, store.codec.encode(&row).unwrap());
     drop(fixture);
-    assert_eq!(store.open_account_cargo(cargo_request(&row,header)),Err(StoreError::RevisionOverflow.into()));
-    assert_eq!(reread(&store,&row),row);
-    assert_eq!(store.load_account_cargo(owner(103)).unwrap(),header);
+    assert_eq!(
+        store.open_account_cargo(cargo_request(&row, header)),
+        Err(StoreError::RevisionOverflow.into())
+    );
+    assert_eq!(reread(&store, &row), row);
+    assert_eq!(store.load_account_cargo(owner(103)).unwrap(), header);
 
     let header = store.load_account_cargo(owner(104)).unwrap();
-    let first = store.create(cargo_role(2400,104,60,120000)).unwrap();
-    let second = store.create(cargo_role(2401,104,60,120000)).unwrap();
+    let first = store.create(cargo_role(2400, 104, 60, 120000)).unwrap();
+    let second = store.create(cargo_role(2401, 104, 60, 120000)).unwrap();
     let barrier = Barrier::new(2);
     let outcomes = std::thread::scope(|scope| {
-        let a = scope.spawn(|| { barrier.wait(); store.open_account_cargo(cargo_request(&first,header)) });
-        let b = scope.spawn(|| { barrier.wait(); other.open_account_cargo(cargo_request(&second,header)) });
-        [a.join().unwrap(),b.join().unwrap()]
+        let a = scope.spawn(|| {
+            barrier.wait();
+            store.open_account_cargo(cargo_request(&first, header))
+        });
+        let b = scope.spawn(|| {
+            barrier.wait();
+            other.open_account_cargo(cargo_request(&second, header))
+        });
+        [a.join().unwrap(), b.join().unwrap()]
     });
-    assert_eq!(outcomes.iter().filter(|r|r.is_ok()).count(),1);
-    assert_eq!(outcomes.iter().filter(|r|**r==Err(StoreError::RevisionConflict.into())).count(),1);
+    assert_eq!(outcomes.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|r| **r == Err(StoreError::RevisionConflict.into()))
+            .count(),
+        1
+    );
     let winner = outcomes.into_iter().find_map(Result::ok).unwrap();
-    let a = reread(&store,&first);
-    let b = reread(&store,&second);
-    assert_eq!(a.state.gold()+b.state.gold(),140000);
-    assert_eq!(a.revision+b.revision,1);
-    assert_eq!(store.load_account_cargo(owner(104)).unwrap(),winner.cargo);
-    let (observed, losing, old_loser) = if winner.character.state.id()==a.state.id() {
-        (&a,&b,&second)
+    let a = reread(&store, &first);
+    let b = reread(&store, &second);
+    assert_eq!(a.state.gold() + b.state.gold(), 140000);
+    assert_eq!(a.revision + b.revision, 1);
+    assert_eq!(store.load_account_cargo(owner(104)).unwrap(), winner.cargo);
+    let (observed, losing, old_loser) = if winner.character.state.id() == a.state.id() {
+        (&a, &b, &second)
     } else {
-        (&b,&a,&first)
+        (&b, &a, &first)
     };
-    assert_eq!(observed,&winner.character);
-    assert_eq!(losing,old_loser);
-    assert_eq!(store.open_account_cargo(cargo_request(losing,winner.cargo)),Err(AccountCargoError::AlreadyOpened.into()));
+    assert_eq!(observed, &winner.character);
+    assert_eq!(losing, old_loser);
+    assert_eq!(
+        store.open_account_cargo(cargo_request(losing, winner.cargo)),
+        Err(AccountCargoError::AlreadyOpened.into())
+    );
 
     let header = store.load_account_cargo(owner(105)).unwrap();
-    let row = store.create(cargo_role(2500,105,60,120000)).unwrap();
-    let mut next = row.state.clone(); next.credit_gold(5).unwrap();
+    let row = store.create(cargo_role(2500, 105, 60, 120000)).unwrap();
+    let mut next = row.state.clone();
+    next.credit_gold(5).unwrap();
     let barrier = Barrier::new(2);
-    let (open,save) = std::thread::scope(|scope| {
-        let a=scope.spawn(||{barrier.wait();store.open_account_cargo(cargo_request(&row,header))});
-        let b=scope.spawn(||{barrier.wait();other.save(row.revision,next)});
-        (a.join().unwrap(),b.join().unwrap())
+    let (open, save) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            barrier.wait();
+            store.open_account_cargo(cargo_request(&row, header))
+        });
+        let b = scope.spawn(|| {
+            barrier.wait();
+            other.save(row.revision, next)
+        });
+        (a.join().unwrap(), b.join().unwrap())
     });
-    let observed=reread(&store,&row);
-    let cargo=store.load_account_cargo(owner(105)).unwrap();
-    match (open,save) {
-        (Ok(receipt),Err(StoreError::RevisionConflict))=>{
-            assert_eq!((observed.state.gold(),observed.revision),(20000,1));
-            assert_eq!(observed,receipt.character);assert_eq!(cargo,receipt.cargo);
+    let observed = reread(&store, &row);
+    let cargo = store.load_account_cargo(owner(105)).unwrap();
+    match (open, save) {
+        (Ok(receipt), Err(StoreError::RevisionConflict)) => {
+            assert_eq!((observed.state.gold(), observed.revision), (20000, 1));
+            assert_eq!(observed, receipt.character);
+            assert_eq!(cargo, receipt.cargo);
         }
-        (Err(AccountCargoTransactionError::Store(StoreError::RevisionConflict)), Ok(saved))=>{
-            assert_eq!((observed.state.gold(),observed.revision),(120005,1));
-            assert_eq!(observed,saved);assert_eq!(cargo,header);
+        (Err(AccountCargoTransactionError::Store(StoreError::RevisionConflict)), Ok(saved)) => {
+            assert_eq!((observed.state.gold(), observed.revision), (120005, 1));
+            assert_eq!(observed, saved);
+            assert_eq!(cargo, header);
         }
-        unexpected=>panic!("unexpected v2 concurrent outcome: {unexpected:?}"),
+        unexpected => panic!("unexpected v2 concurrent outcome: {unexpected:?}"),
     }
 
-    let header=store.load_account_cargo(owner(106)).unwrap();
-    let mut native=cargo_role(2600,106,60,100000);
-    native.initialize_native_bag(NativeBagState::restore(0,vec![],[],[],nz(20)).unwrap()).unwrap();
-    native.initialize_native_wear(NativeWearState::empty()).unwrap();
-    let row=store.create(native).unwrap();
-    let receipt=store.open_account_cargo(cargo_request(&row,header)).unwrap();
-    let mut expected=row.state.clone(); expected.spend_gold(100000).unwrap();
-    assert_eq!(receipt.character.state,expected);
-    assert_eq!(reread(&other,&row),receipt.character);
+    let header = store.load_account_cargo(owner(106)).unwrap();
+    let mut native = cargo_role(2600, 106, 60, 100000);
+    native
+        .initialize_native_bag(NativeBagState::restore(0, vec![], [], [], nz(20)).unwrap())
+        .unwrap();
+    native
+        .initialize_native_wear(NativeWearState::empty())
+        .unwrap();
+    let row = store.create(native).unwrap();
+    let receipt = store
+        .open_account_cargo(cargo_request(&row, header))
+        .unwrap();
+    let mut expected = row.state.clone();
+    expected.spend_gold(100000).unwrap();
+    assert_eq!(receipt.character.state, expected);
+    assert_eq!(reread(&other, &row), receipt.character);
 
-    let header=store.load_account_cargo(owner(108)).unwrap();
-    let source=store.create(cargo_role(2800,108,60,100)).unwrap();
-    let target=store.create(cargo_role(2801,108,60,0)).unwrap();
-    let mut next=source.state.clone();next.credit_gold(5).unwrap();
-    let source=store.save(source.revision,next).unwrap();
-    let transfer=store.transfer_gold(gold_request(&source,&target,10)).unwrap();
-    assert_eq!((transfer.source.state.gold(),transfer.source.revision,transfer.target.state.gold(),transfer.target.revision),(95,2,10,1));
-    assert_eq!(store.load_account_cargo(owner(108)).unwrap(),header);
+    let header = store.load_account_cargo(owner(108)).unwrap();
+    let source = store.create(cargo_role(2800, 108, 60, 100)).unwrap();
+    let target = store.create(cargo_role(2801, 108, 60, 0)).unwrap();
+    let mut next = source.state.clone();
+    next.credit_gold(5).unwrap();
+    let source = store.save(source.revision, next).unwrap();
+    let transfer = store
+        .transfer_gold(gold_request(&source, &target, 10))
+        .unwrap();
+    assert_eq!(
+        (
+            transfer.source.state.gold(),
+            transfer.source.revision,
+            transfer.target.state.gold(),
+            transfer.target.revision
+        ),
+        (95, 2, 10, 1)
+    );
+    assert_eq!(store.load_account_cargo(owner(108)).unwrap(), header);
 
-    let already=store.load_account_cargo(owner(109)).unwrap();
-    let row=store.create(cargo_role(2990,109,60,100000)).unwrap();
-    assert_eq!((already.state.capacity(),already.revision),(1,1));
-    assert_eq!(store.open_account_cargo(cargo_request(&row,already)),Err(AccountCargoError::AlreadyOpened.into()));
-    assert_eq!(reread(&store,&row),row);
+    let already = store.load_account_cargo(owner(109)).unwrap();
+    let row = store.create(cargo_role(2990, 109, 60, 100000)).unwrap();
+    assert_eq!((already.state.capacity(), already.revision), (1, 1));
+    assert_eq!(
+        store.open_account_cargo(cargo_request(&row, already)),
+        Err(AccountCargoError::AlreadyOpened.into())
+    );
+    assert_eq!(reread(&store, &row), row);
 
     // Fixture trigger rejects role UPDATE 2900. Account UPDATE is first.
-    let header=store.load_account_cargo(owner(107)).unwrap();
-    let row=store.create(cargo_role(2900,107,60,130000)).unwrap();
-    assert_eq!(store.open_account_cargo(cargo_request(&row,header)),Err(StoreError::Unavailable.into()));
-    drop(store);drop(other);
-    let reopened=MysqlCharacterRepository::open(config_v2(1,marker),&rules,&quests).unwrap();
-    assert_eq!(reread(&reopened,&row),row);
-    assert_eq!(reopened.load_account_cargo(owner(107)).unwrap(),header);
+    let header = store.load_account_cargo(owner(107)).unwrap();
+    let row = store.create(cargo_role(2900, 107, 60, 130000)).unwrap();
+    assert_eq!(
+        store.open_account_cargo(cargo_request(&row, header)),
+        Err(StoreError::Unavailable.into())
+    );
+    drop(store);
+    drop(other);
+    let reopened = MysqlCharacterRepository::open(config_v2(1, marker), &rules, &quests).unwrap();
+    assert_eq!(reread(&reopened, &row), row);
+    assert_eq!(reopened.load_account_cargo(owner(107)).unwrap(), header);
     println!("MYSQL84_V2_ACCOUNT_CARGO_CONTRACT_PASS");
 }
 
 #[test]
 #[ignore = "requires actual restart of the same authorized synthetic v2 datadir after account cargo contract"]
 fn mysql84_v2_account_cargo_restart_persistence() {
-    let rules=rules(); let quests=quests();
-    let store=MysqlCharacterRepository::open(config_v2(1,marker_from_env()),&rules,&quests).unwrap();
-    let header=store.load_account_cargo(owner(100)).unwrap();
-    let row=store.load(owner(100),id(2000)).unwrap();
-    assert_eq!((header.state.capacity(),header.revision,row.state.gold(),row.revision),(1,1,i32::MAX as u64-100000,1));
-    let header=store.load_account_cargo(owner(104)).unwrap();
-    let a=store.load(owner(104),id(2400)).unwrap();
-    let b=store.load(owner(104),id(2401)).unwrap();
-    assert_eq!((header.state.capacity(),header.revision,a.state.gold()+b.state.gold(),a.revision+b.revision),(1,1,140000,1));
-    let header=store.load_account_cargo(owner(105)).unwrap();
-    let row=store.load(owner(105),id(2500)).unwrap();
-    assert_eq!(row.revision,1);
-    assert!(matches!((header.state.capacity(),header.revision,row.state.gold()),(1,1,20000)|(0,0,120005)));
-    let row=store.load(owner(106),id(2600)).unwrap();
-    assert_eq!((row.state.gold(),row.revision),(0,1));
-    assert_eq!(row.state.native_bag().unwrap().next_instance(),nz(20));
-    assert_eq!(row.state.native_wear(),Some(&NativeWearState::empty()));
-    let header=store.load_account_cargo(owner(107)).unwrap();
-    let row=store.load(owner(107),id(2900)).unwrap();
-    assert_eq!((header.state.capacity(),header.revision,row.state.gold(),row.revision),(0,0,130000,0));
+    let rules = rules();
+    let quests = quests();
+    let store =
+        MysqlCharacterRepository::open(config_v2(1, marker_from_env()), &rules, &quests).unwrap();
+    let header = store.load_account_cargo(owner(100)).unwrap();
+    let row = store.load(owner(100), id(2000)).unwrap();
+    assert_eq!(
+        (
+            header.state.capacity(),
+            header.revision,
+            row.state.gold(),
+            row.revision
+        ),
+        (1, 1, i32::MAX as u64 - 100000, 1)
+    );
+    let header = store.load_account_cargo(owner(104)).unwrap();
+    let a = store.load(owner(104), id(2400)).unwrap();
+    let b = store.load(owner(104), id(2401)).unwrap();
+    assert_eq!(
+        (
+            header.state.capacity(),
+            header.revision,
+            a.state.gold() + b.state.gold(),
+            a.revision + b.revision
+        ),
+        (1, 1, 140000, 1)
+    );
+    let header = store.load_account_cargo(owner(105)).unwrap();
+    let row = store.load(owner(105), id(2500)).unwrap();
+    assert_eq!(row.revision, 1);
+    assert!(matches!(
+        (header.state.capacity(), header.revision, row.state.gold()),
+        (1, 1, 20000) | (0, 0, 120005)
+    ));
+    let row = store.load(owner(106), id(2600)).unwrap();
+    assert_eq!((row.state.gold(), row.revision), (0, 1));
+    assert_eq!(row.state.native_bag().unwrap().next_instance(), nz(20));
+    assert_eq!(row.state.native_wear(), Some(&NativeWearState::empty()));
+    let header = store.load_account_cargo(owner(107)).unwrap();
+    let row = store.load(owner(107), id(2900)).unwrap();
+    assert_eq!(
+        (
+            header.state.capacity(),
+            header.revision,
+            row.state.gold(),
+            row.revision
+        ),
+        (0, 0, 130000, 0)
+    );
     println!("MYSQL84_V2_ACCOUNT_CARGO_RESTART_PASS");
 }

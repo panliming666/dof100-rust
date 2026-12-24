@@ -98,3 +98,5 @@ cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline 
    必须实际重启并观察 `MYSQL84_V2_ACCOUNT_CARGO_RESTART_PASS` 才能认为本切片完成真实停启验收。不能执行全部ignored冒充真实重启。普通测试只验证严格版本与解码、未知提交一次性类型映射，不连接任何数据库，不构成真实 COMMIT 故障测试。
 
 已获证的原 v1 单/双角色事务及实际重启来自 6fd33c2 前一批隔离 MySQL 8.4.13 真实验证；当前 v2 新实现仍需明确独立真实验收。未实现 C305 wire、原版完整金库、账号点券、迁移或真实玩家资料。
+
+本次 v2 源码经真实 Rust 1.100.1、原锁文件、官方 crates.io fetch 后离线测试：核心241/241、adapter8/8，无失败，7项实际MySQL测试明确 ignored，双workspace fmt/Clippy -D warnings通过。云端未有Docker/mysqld，未连接真实数据库；现有 v1 真库历史证据不能替代新v2验收。

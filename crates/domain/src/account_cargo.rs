@@ -28,7 +28,10 @@ impl AccountCargoHeader {
     pub fn restore_known(owner: AccountId, capacity: u16) -> Option<Self> {
         match capacity {
             0 => Some(Self::known_uncreated(owner)),
-            ACCOUNT_CARGO_INITIAL_SLOTS => Some(Self { owner, opened: true }),
+            ACCOUNT_CARGO_INITIAL_SLOTS => Some(Self {
+                owner,
+                opened: true,
+            }),
             _ => None,
         }
     }
@@ -159,7 +162,10 @@ mod tests {
     fn persisted_header_restore_is_exact_for_known_capacities_only() {
         for capacity in [0, 1] {
             let restored = AccountCargoHeader::restore_known(owner(1), capacity).unwrap();
-            assert_eq!((restored.owner(), restored.capacity()), (owner(1), capacity));
+            assert_eq!(
+                (restored.owner(), restored.capacity()),
+                (owner(1), capacity)
+            );
         }
         for invalid in [2, 8, u16::MAX] {
             assert_eq!(AccountCargoHeader::restore_known(owner(1), invalid), None);
