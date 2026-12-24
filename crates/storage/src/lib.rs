@@ -178,3 +178,6 @@ pub use battle_pass::{
     AccountBattlePassRepository, BattlePassOperation, BattlePassReceipt, BattlePassRequest,
     BattlePassTransactionError, BattlePassVersion, VersionedBattlePass,
 };
+
+mod battle_pass_snapshot;
+pub use battle_pass_snapshot::{BattlePassSnapshotCodec, MAX_BATTLE_PASS_SNAPSHOT_BYTES};
