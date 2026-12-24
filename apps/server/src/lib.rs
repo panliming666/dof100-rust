@@ -284,7 +284,7 @@ mod battle_pass;
 pub use battle_pass::{BattlePassService, CommittedBattlePass, TrustedBattlePassContext};
 
 mod active_quest561;
-pub use active_quest561::{ActiveQuest561Service, TrustedActiveQuest561};
+pub use active_quest561::{ActiveQuest561Service, TrustedActiveQuest561, TrustedActiveQuest561Materials};
 
 mod collection33;
 pub use collection33::{
