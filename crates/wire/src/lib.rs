@@ -2,6 +2,9 @@
 //! 只做独立字节解析和编码；不认证输入、不建立连接、不计算校验、无登录或加密处理。
 use std::{error::Error, fmt};
 
+mod inventory_sync;
+pub use inventory_sync::{InventoryNotification, InventoryRow153, MainBag13, ROW_LENGTH};
+
 mod move_itemspace;
 pub use move_itemspace::{MoveItemspaceReply, MoveItemspaceRequest, MovePosition};
 
@@ -89,6 +92,13 @@ impl<'a> UnverifiedFrame<'a> {
             return Err(WireError::UnsupportedMessage);
         }
         MoveItemspaceRequest::decode(self.body)
+    }
+
+    /// 仅观察普通未压缩 N13 主背包和限定 N14 单行通知。
+    pub fn inspect_inventory_notification(self) -> Result<InventoryNotification, WireError> {
+        if self.direction != Direction::ServerToClient { return Err(WireError::UnsupportedDirection); }
+        if self.extension != [0, 0, 0] { return Err(WireError::UnsupportedExtension); }
+        InventoryNotification::decode(self.key, self.body)
     }
 
     /// 只按观察到的 C# 普通未压缩消息体布局检查，不执行任何游戏行为。

@@ -7,7 +7,7 @@ use dof100_domain::{
     TitleExchangeRequest, VerifiedTitleEligibility,
 };
 use dof100_storage::{
-    CharacterNativeBagRepository, CharacterNativeWearRepository, CharacterVersion,
+    CharacterNativeBagRepository, CharacterNativeWearRepository, CharacterVersion, VersionedCharacter,
 };
 use dof100_wire::{MoveItemspaceReply, MoveItemspaceRequest, ServerBody};
 
@@ -36,6 +36,29 @@ pub enum C19Result {
     /// 暂未支持路线，或不应由本适配器处理的输入。
     Unsupported,
 }
+/// 只有 C19Service 对已提交事务的 receipt 才能构造此凭据。
+#[derive(Clone,Debug,Eq,PartialEq)]
+pub struct CommittedC19 {
+    pub(crate) character: VersionedCharacter,
+    /// 称号交换后的真实背包槽；普通同背包移动为 None。
+    pub(crate) title_bag_slot: Option<u16>,
+}
+#[derive(Clone,Debug,Eq,PartialEq)]
+pub struct C19Execution {
+    result: C19Result,
+    committed: Option<CommittedC19>,
+}
+impl C19Execution {
+    pub fn result(&self)->C19Result { self.result }
+    pub fn committed(&self)->Option<&CommittedC19>{self.committed.as_ref()}
+    fn failed(result:C19Result)->Self{ Self{result,committed:None} }
+}
+impl CommittedC19 {
+    pub fn version(&self)->CharacterVersion {
+        CharacterVersion{owner:self.character.state.owner(),id:self.character.state.id(),revision:self.character.revision}
+    }
+}
+
 pub struct C19Service<'a, R> {
     store: &'a R,
     rules: &'a InventoryRules,
@@ -53,7 +76,14 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> C19Ser
         wire: MoveItemspaceRequest,
         intent: C19Intent,
     ) -> C19Result {
-        let reject = |error| C19Result::Rejected {
+        self.execute_with_receipt_trusted(caller,expected,context,wire,intent).result()
+    }
+    /// 返回同次真实提交的快照供离线同步规划，绝不重新查询或重试。
+    pub fn execute_with_receipt_trusted(
+        &self, caller: AccountId, expected: CharacterVersion, context: NativeMoveContext,
+        wire: MoveItemspaceRequest, intent:C19Intent,
+    )->C19Execution {
+        let reject = |error| C19Execution::failed(C19Result::Rejected {
             body: ServerBody::MoveItemspace(MoveItemspaceReply::Rejected {
                 error: 2,
                 source_list: wire.source.list,
@@ -61,9 +91,9 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> C19Ser
                 raw_source_code: wire.source.code,
             }),
             error,
-        };
-        let accepted = |revision, move_value, destination_slot| C19Result::Accepted {
-            revision,
+        });
+        let accepted = |character:VersionedCharacter, move_value, destination_slot, title_bag_slot| C19Execution {
+            result:C19Result::Accepted { revision:character.revision,
             body: ServerBody::MoveItemspace(MoveItemspaceReply::Accepted {
                 source_list: wire.source.list,
                 source_slot: wire.source.slot,
@@ -71,10 +101,12 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> C19Ser
                 destination_list: wire.destination.list,
                 destination_slot,
             }),
+            },
+            committed:Some(CommittedC19{character,title_bag_slot}),
         };
         let failure = |error| {
             if error == ErrorCode::CommitOutcomeUnknown {
-                C19Result::CommitUnknown
+                C19Execution::failed(C19Result::CommitUnknown)
             } else {
                 reject(error)
             }
@@ -88,7 +120,7 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> C19Ser
         let supported =
             (from == 0 && to == 0) || (from == 0 && worn(to)) || (worn(from) && to == 0);
         if !supported {
-            return C19Result::Unsupported;
+            return C19Execution::failed(C19Result::Unsupported);
         }
         if caller != expected.owner || caller != context.owner || expected.id != context.character {
             return reject(ErrorCode::CharacterUnavailable);
@@ -115,9 +147,10 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> C19Ser
                 .move_trusted(caller, expected, context, request)
             {
                 Ok(receipt) => accepted(
-                    receipt.character.revision,
+                    receipt.character,
                     receipt.outcome.move_value,
                     receipt.outcome.destination.slot,
+                    None,
                 ),
                 Err(error) => failure(error),
             };
@@ -174,13 +207,14 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> C19Ser
             approval,
         ) {
             Ok(receipt) => accepted(
-                receipt.character.revision,
+                receipt.character,
                 1,
                 if worn_first {
                     receipt.outcome.bag.slot
                 } else {
                     receipt.outcome.actor_slot
                 },
+                Some(receipt.outcome.bag.slot),
             ),
             Err(error) => failure(error),
         }
