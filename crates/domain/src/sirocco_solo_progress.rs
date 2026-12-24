@@ -87,7 +87,10 @@ impl SiroccoSoloProgress {
         evidence: TrustedSiroccoSoloAdmission,
     ) -> Result<Self, SiroccoSoloError> {
         use SiroccoSoloError as E;
-        if !matches!(evidence.scope.mode, RaidMode::SiroccoGuide | RaidMode::SiroccoSquad) {
+        if !matches!(
+            evidence.scope.mode,
+            RaidMode::SiroccoGuide | RaidMode::SiroccoSquad
+        ) {
             return Err(E::UnsupportedMode);
         }
         if !evidence.paid_verified || evidence.paid_ticket != evidence.scope.mode.ticket() {
@@ -169,15 +172,16 @@ impl SiroccoSoloProgress {
         };
         let left = self.cleared.contains(&(base + 8)) || self.cleared.contains(&(base + 10));
         let right = self.cleared.contains(&(base + 9)) || self.cleared.contains(&(base + 11));
-        self.first_exit.is_none() && match offset {
-            0 => true,
-            4..=7 => self.cleared.contains(&base),
-            8 | 10 => !right && self.cleared.contains(&(base + 7)),
-            9 | 11 => !left && self.cleared.contains(&(base + 7)),
-            12 | 14 => self.cleared.contains(&(base + 10)),
-            13 | 15 => self.cleared.contains(&(base + 11)),
-            _ => false,
-        }
+        self.first_exit.is_none()
+            && match offset {
+                0 => true,
+                4..=7 => self.cleared.contains(&base),
+                8 | 10 => !right && self.cleared.contains(&(base + 7)),
+                9 | 11 => !left && self.cleared.contains(&(base + 7)),
+                12 | 14 => self.cleared.contains(&(base + 10)),
+                13 | 15 => self.cleared.contains(&(base + 11)),
+                _ => false,
+            }
     }
 
     fn second_open(&self, map: u32) -> bool {
@@ -185,14 +189,15 @@ impl SiroccoSoloProgress {
         let Some(offset) = map.checked_sub(base) else {
             return false;
         };
-        self.first_exit.is_some() && match offset {
-            0 => true,
-            4 | 6 => self.cleared.contains(&base),
-            11 | 12 => self.cleared.contains(&(base + 6)),
-            13 => self.cleared.contains(&(base + 11)),
-            8 => self.cleared.contains(&(base + 13)),
-            _ => false,
-        }
+        self.first_exit.is_some()
+            && match offset {
+                0 => true,
+                4 | 6 => self.cleared.contains(&base),
+                11 | 12 => self.cleared.contains(&(base + 6)),
+                13 => self.cleared.contains(&(base + 11)),
+                8 => self.cleared.contains(&(base + 13)),
+                _ => false,
+            }
     }
 
     fn map_open(&self, map: u32) -> bool {
@@ -215,10 +220,16 @@ impl SiroccoSoloProgress {
             RaidPhase::First => self.first_base(),
             RaidPhase::Rest | RaidPhase::Second => self.second_base(),
         };
-        (base..=base + 15).filter(|&map| self.map_open(map)).collect()
+        (base..=base + 15)
+            .filter(|&map| self.map_open(map))
+            .collect()
     }
 
-    fn check(&self, scope: SiroccoSoloScope, expected_revision: u64) -> Result<(), SiroccoSoloError> {
+    fn check(
+        &self,
+        scope: SiroccoSoloScope,
+        expected_revision: u64,
+    ) -> Result<(), SiroccoSoloError> {
         if scope != self.scope {
             return Err(SiroccoSoloError::ScopeMismatch);
         }
@@ -230,7 +241,10 @@ impl SiroccoSoloProgress {
 
     fn publish(&mut self, mut next: Self) -> Result<(), SiroccoSoloError> {
         if next != *self {
-            next.revision = self.revision.checked_add(1).ok_or(SiroccoSoloError::RevisionOverflow)?;
+            next.revision = self
+                .revision
+                .checked_add(1)
+                .ok_or(SiroccoSoloError::RevisionOverflow)?;
             *self = next;
         }
         Ok(())
@@ -348,7 +362,9 @@ impl SiroccoSoloProgress {
                 _ => None,
             };
             if prerequisite.is_some_and(|branch| {
-                [base, base + 7, branch].into_iter().all(|id| next.cleared.contains(&id))
+                [base, base + 7, branch]
+                    .into_iter()
+                    .all(|id| next.cleared.contains(&id))
             }) {
                 next.first_exit = Some(map);
                 next.set_phase(RaidPhase::Rest, next.last_observed)?;
