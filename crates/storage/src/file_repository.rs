@@ -121,6 +121,7 @@ impl<'a> SnapshotFileRepository<'a> {
         let rows = current.as_ref().ok_or(StoreError::CommitOutcomeUnknown)?;
         let candidate = MemoryCharacterRepository {
             rows: RwLock::new(rows.clone()),
+            ..MemoryCharacterRepository::default()
         };
         let result = op(&candidate)?;
         let next = candidate
