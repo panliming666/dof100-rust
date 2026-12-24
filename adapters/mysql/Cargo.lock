@@ -182,8 +182,18 @@ name = "dof100-mysql-adapter"
 version = "0.1.0"
 dependencies = [
  "dof100-domain",
+ "dof100-server",
  "dof100-storage",
  "mysql",
+]
+
+[[package]]
+name = "dof100-server"
+version = "0.1.0"
+dependencies = [
+ "dof100-domain",
+ "dof100-storage",
+ "dof100-wire",
 ]
 
 [[package]]
@@ -192,6 +202,10 @@ version = "0.1.0"
 dependencies = [
  "dof100-domain",
 ]
+
+[[package]]
+name = "dof100-wire"
+version = "0.1.0"
 
 [[package]]
 name = "flate2"

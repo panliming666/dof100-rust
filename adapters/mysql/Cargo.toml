@@ -13,5 +13,8 @@ dof100-domain = { path = "../../crates/domain" }
 dof100-storage = { path = "../../crates/storage" }
 mysql = { version = "=28.0.4", default-features = false, features = ["minimal-rust"] }
 
+[dev-dependencies]
+dof100-server = { path = "../../apps/server" }
+
 [lints.rust]
 unsafe_code = "forbid"
