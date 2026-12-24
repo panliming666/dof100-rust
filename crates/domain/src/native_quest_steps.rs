@@ -192,23 +192,142 @@ pub struct MapStep {
 }
 
 static MAP_STEPS: &[MapStep] = &[
-    MapStep { parent: 3146, child: 3054, map: 76136, chain: 3146, dungeon: 3, maze: 2 },
-    MapStep { parent: 3273, child: 5150, map: 70154, chain: 5150, dungeon: 239, maze: 0 },
-    MapStep { parent: 3466, child: 3475, map: 70320, chain: 3475, dungeon: 7158, maze: 0 },
-    MapStep { parent: 3469, child: 3476, map: 70347, chain: 3476, dungeon: 160, maze: 3 },
-    MapStep { parent: 3492, child: 3511, map: 91577, chain: 3511, dungeon: 163, maze: 1 },
-    MapStep { parent: 3494, child: 3818, map: 91599, chain: 3494, dungeon: 163, maze: 3 },
-    MapStep { parent: 3521, child: 3557, map: 92217, chain: 3557, dungeon: 81, maze: 1 },
-    MapStep { parent: 3525, child: 3560, map: 92247, chain: 3560, dungeon: 82, maze: 2 },
-    MapStep { parent: 3540, child: 3565, map: 92360, chain: 3565, dungeon: 83, maze: 2 },
-    MapStep { parent: 3547, child: 3567, map: 92415, chain: 3567, dungeon: 84, maze: 4 },
-    MapStep { parent: 3578, child: 3607, map: 57858, chain: 3578, dungeon: 87, maze: 3 },
-    MapStep { parent: 3578, child: 3608, map: 57866, chain: 3578, dungeon: 87, maze: 3 },
-    MapStep { parent: 3627, child: 3683, map: 91736, chain: 3627, dungeon: 516, maze: 2 },
-    MapStep { parent: 3640, child: 3686, map: 91845, chain: 3686, dungeon: 517, maze: 2 },
-    MapStep { parent: 3656, child: 3692, map: 91986, chain: 3692, dungeon: 240, maze: 5 },
-    MapStep { parent: 3851, child: 3852, map: 70486, chain: 3851, dungeon: 193, maze: 1 },
-    MapStep { parent: 3971, child: 3973, map: 76781, chain: 3973, dungeon: 310, maze: 5 },
+    MapStep {
+        parent: 3146,
+        child: 3054,
+        map: 76136,
+        chain: 3146,
+        dungeon: 3,
+        maze: 2,
+    },
+    MapStep {
+        parent: 3273,
+        child: 5150,
+        map: 70154,
+        chain: 5150,
+        dungeon: 239,
+        maze: 0,
+    },
+    MapStep {
+        parent: 3466,
+        child: 3475,
+        map: 70320,
+        chain: 3475,
+        dungeon: 7158,
+        maze: 0,
+    },
+    MapStep {
+        parent: 3469,
+        child: 3476,
+        map: 70347,
+        chain: 3476,
+        dungeon: 160,
+        maze: 3,
+    },
+    MapStep {
+        parent: 3492,
+        child: 3511,
+        map: 91577,
+        chain: 3511,
+        dungeon: 163,
+        maze: 1,
+    },
+    MapStep {
+        parent: 3494,
+        child: 3818,
+        map: 91599,
+        chain: 3494,
+        dungeon: 163,
+        maze: 3,
+    },
+    MapStep {
+        parent: 3521,
+        child: 3557,
+        map: 92217,
+        chain: 3557,
+        dungeon: 81,
+        maze: 1,
+    },
+    MapStep {
+        parent: 3525,
+        child: 3560,
+        map: 92247,
+        chain: 3560,
+        dungeon: 82,
+        maze: 2,
+    },
+    MapStep {
+        parent: 3540,
+        child: 3565,
+        map: 92360,
+        chain: 3565,
+        dungeon: 83,
+        maze: 2,
+    },
+    MapStep {
+        parent: 3547,
+        child: 3567,
+        map: 92415,
+        chain: 3567,
+        dungeon: 84,
+        maze: 4,
+    },
+    MapStep {
+        parent: 3578,
+        child: 3607,
+        map: 57858,
+        chain: 3578,
+        dungeon: 87,
+        maze: 3,
+    },
+    MapStep {
+        parent: 3578,
+        child: 3608,
+        map: 57866,
+        chain: 3578,
+        dungeon: 87,
+        maze: 3,
+    },
+    MapStep {
+        parent: 3627,
+        child: 3683,
+        map: 91736,
+        chain: 3627,
+        dungeon: 516,
+        maze: 2,
+    },
+    MapStep {
+        parent: 3640,
+        child: 3686,
+        map: 91845,
+        chain: 3686,
+        dungeon: 517,
+        maze: 2,
+    },
+    MapStep {
+        parent: 3656,
+        child: 3692,
+        map: 91986,
+        chain: 3692,
+        dungeon: 240,
+        maze: 5,
+    },
+    MapStep {
+        parent: 3851,
+        child: 3852,
+        map: 70486,
+        chain: 3851,
+        dungeon: 193,
+        maze: 1,
+    },
+    MapStep {
+        parent: 3971,
+        child: 3973,
+        map: 76781,
+        chain: 3973,
+        dungeon: 310,
+        maze: 5,
+    },
 ];
 
 pub fn groups() -> &'static [QuestGroup] {
@@ -220,7 +339,10 @@ pub fn group(parent: u16) -> Option<&'static QuestGroup> {
 }
 
 pub fn parent_of(child: u16) -> Option<u16> {
-    groups().iter().find(|g| g.children.contains(&child)).map(|g| g.parent)
+    groups()
+        .iter()
+        .find(|g| g.children.contains(&child))
+        .map(|g| g.parent)
 }
 
 pub fn map_steps() -> &'static [MapStep] {
@@ -234,7 +356,11 @@ pub fn next_step(parent: u16, completed: &[u16]) -> Option<u16> {
     if group.order != StepOrder::Sequential {
         return None;
     }
-    group.children.iter().copied().find(|child| !completed.contains(child))
+    group
+        .children
+        .iter()
+        .copied()
+        .find(|child| !completed.contains(child))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -251,11 +377,7 @@ pub enum ChildEligibility {
 /// additionally require all earlier children complete. Unmanaged is not
 /// permission to complete other quests. The actual service owns all other
 /// class, level, resource, trigger, ownership and progression checks.
-pub fn child_eligibility(
-    child: u16,
-    active: &[u16],
-    completed: &[u16],
-) -> ChildEligibility {
+pub fn child_eligibility(child: u16, active: &[u16], completed: &[u16]) -> ChildEligibility {
     let Some(g) = groups().iter().find(|g| g.children.contains(&child)) else {
         return ChildEligibility::Unmanaged;
     };
@@ -315,7 +437,11 @@ pub fn parent_ready(
         return Some(raw_completed.contains(&2674));
     }
     let g = group(parent)?;
-    Some(g.children.iter().all(|child| effective_completed.contains(child)))
+    Some(
+        g.children
+            .iter()
+            .all(|child| effective_completed.contains(child)),
+    )
 }
 
 /// Opaque identity from the actual server entry and selected account/role,

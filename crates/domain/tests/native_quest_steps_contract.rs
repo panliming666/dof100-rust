@@ -95,11 +95,18 @@ ordered_case!(quest_3971, 3971, &[3972, 3973]);
 fn all_known_groups_children_and_map_steps_are_unique() {
     assert_eq!(groups().len(), 32);
     assert_eq!(
-        groups().iter().filter(|g| g.order == StepOrder::Sequential).count(),
+        groups()
+            .iter()
+            .filter(|g| g.order == StepOrder::Sequential)
+            .count(),
         31
     );
     assert_eq!(
-        groups().iter().filter(|g| g.order == StepOrder::Sequential).map(|g| g.children.len()).sum::<usize>(),
+        groups()
+            .iter()
+            .filter(|g| g.order == StepOrder::Sequential)
+            .map(|g| g.children.len())
+            .sum::<usize>(),
         67
     );
     let mut seen = BTreeSet::new();
@@ -125,7 +132,10 @@ fn original_parallel_8736_restores_all_unfinished_trials() {
     assert_eq!(missing_child_entries(&[parent], &[]), expected);
     for child in expected {
         assert_eq!(parent_of(child), Some(parent));
-        assert_eq!(child_eligibility(child, &[parent], &[]), ChildEligibility::Eligible);
+        assert_eq!(
+            child_eligibility(child, &[parent], &[]),
+            ChildEligibility::Eligible
+        );
     }
     assert_eq!(
         missing_child_entries(&[parent, 8739, 8741], &[8737, 8743]),
@@ -160,7 +170,10 @@ fn child_and_parent_are_not_complete_or_eligible_by_numeric_id() {
         child_eligibility(3054, &[3146, 3054], &[]),
         ChildEligibility::OutOfOrder
     );
-    assert_eq!(child_eligibility(3054, &[3054], &[3157]), ChildEligibility::ParentInactive);
+    assert_eq!(
+        child_eligibility(3054, &[3054], &[3157]),
+        ChildEligibility::ParentInactive
+    );
     assert_eq!(parent_of(2674), None);
     assert_eq!(group(355), None);
     assert_eq!(next_step(355, &[]), None);
@@ -169,7 +182,10 @@ fn child_and_parent_are_not_complete_or_eligible_by_numeric_id() {
     assert_eq!(parent_ready(3146, &[3157, 3054], &[]), Some(false));
     assert_eq!(parent_ready(3146, &[], &[3157, 3054]), Some(true));
     assert_eq!(parent_ready(65500, &[], &[]), None);
-    assert_eq!(child_eligibility(65500, &[], &[]), ChildEligibility::Unmanaged);
+    assert_eq!(
+        child_eligibility(65500, &[], &[]),
+        ChildEligibility::Unmanaged
+    );
 }
 
 fn entry() -> MapStepEntry {
@@ -206,25 +222,43 @@ fn proof(state: MapStepSnapshot) -> VerifiedMapStepClear {
 
 fn map_contract(parent: u16, child: u16, chain: u16, dungeon: u32, maze: u8, map: u32) {
     assert!(map_steps().iter().any(|entry| {
-        (entry.parent, entry.child, entry.chain, entry.dungeon, entry.maze, entry.map)
-            == (parent, child, chain, dungeon, maze, map)
+        (
+            entry.parent,
+            entry.child,
+            entry.chain,
+            entry.dungeon,
+            entry.maze,
+            entry.map,
+        ) == (parent, child, chain, dungeon, maze, map)
     }));
     let g = group(parent).unwrap();
     let position = g.children.iter().position(|id| *id == child).unwrap();
     let previous = &g.children[..position];
     let s = state(chain, dungeon, maze, map);
     let evidence = proof(s);
-    assert_eq!(plan_map_step(s, evidence, &[parent, child], previous), Some(child));
+    assert_eq!(
+        plan_map_step(s, evidence, &[parent, child], previous),
+        Some(child)
+    );
     assert_eq!(plan_map_step(s, evidence, &[parent], previous), Some(child));
     assert_eq!(plan_map_step(s, evidence, &[child], previous), None);
-    assert_eq!(plan_map_step(s, evidence, &[parent], &g.children[..position + 1]), None);
+    assert_eq!(
+        plan_map_step(s, evidence, &[parent], &g.children[..position + 1]),
+        None
+    );
     if position > 0 {
-        assert_eq!(plan_map_step(s, evidence, &[parent], &previous[..position - 1]), None);
+        assert_eq!(
+            plan_map_step(s, evidence, &[parent], &previous[..position - 1]),
+            None
+        );
     }
     assert_eq!(
         plan_map_step(
             MapStepSnapshot { map: 999_999, ..s },
-            VerifiedMapStepClear { map: 999_999, ..evidence },
+            VerifiedMapStepClear {
+                map: 999_999,
+                ..evidence
+            },
             &[parent],
             previous,
         ),
@@ -232,11 +266,20 @@ fn map_contract(parent: u16, child: u16, chain: u16, dungeon: u32, maze: u8, map
     );
     let other_chain = if chain == parent { child } else { parent };
     let unrelated = state(other_chain, dungeon, maze, map);
-    assert_eq!(plan_map_step(unrelated, proof(unrelated), &[parent], previous), None);
+    assert_eq!(
+        plan_map_step(unrelated, proof(unrelated), &[parent], previous),
+        None
+    );
     let wrong_dungeon = state(chain, dungeon + 1, maze, map);
-    assert_eq!(plan_map_step(wrong_dungeon, proof(wrong_dungeon), &[parent], previous), None);
+    assert_eq!(
+        plan_map_step(wrong_dungeon, proof(wrong_dungeon), &[parent], previous),
+        None
+    );
     let wrong_maze = state(chain, dungeon, maze + 1, map);
-    assert_eq!(plan_map_step(wrong_maze, proof(wrong_maze), &[parent], previous), None);
+    assert_eq!(
+        plan_map_step(wrong_maze, proof(wrong_maze), &[parent], previous),
+        None
+    );
 }
 
 macro_rules! map_case {
@@ -272,26 +315,65 @@ fn same_entry_current_route_and_original_clear_proof_are_required() {
     let valid = proof(s);
     assert_eq!(plan_map_step(s, valid, &[3494], &[3817]), Some(3818));
     for invalid in [
-        VerifiedMapStepClear { entry: MapStepEntry { stamp: NonZeroU64::new(6).unwrap(), ..s.entry }, ..valid },
-        VerifiedMapStepClear { entry: MapStepEntry { account: AccountId::new(8).unwrap(), ..s.entry }, ..valid },
-        VerifiedMapStepClear { entry: MapStepEntry { character: CharacterId::new(9).unwrap(), ..s.entry }, ..valid },
-        VerifiedMapStepClear { map: 91597, ..valid },
-        VerifiedMapStepClear { chain: 3818, ..valid },
-        VerifiedMapStepClear { dungeon: 164, ..valid },
+        VerifiedMapStepClear {
+            entry: MapStepEntry {
+                stamp: NonZeroU64::new(6).unwrap(),
+                ..s.entry
+            },
+            ..valid
+        },
+        VerifiedMapStepClear {
+            entry: MapStepEntry {
+                account: AccountId::new(8).unwrap(),
+                ..s.entry
+            },
+            ..valid
+        },
+        VerifiedMapStepClear {
+            entry: MapStepEntry {
+                character: CharacterId::new(9).unwrap(),
+                ..s.entry
+            },
+            ..valid
+        },
+        VerifiedMapStepClear {
+            map: 91597,
+            ..valid
+        },
+        VerifiedMapStepClear {
+            chain: 3818,
+            ..valid
+        },
+        VerifiedMapStepClear {
+            dungeon: 164,
+            ..valid
+        },
         VerifiedMapStepClear { maze: 4, ..valid },
-        VerifiedMapStepClear { original_clear_validated: false, ..valid },
+        VerifiedMapStepClear {
+            original_clear_validated: false,
+            ..valid
+        },
     ] {
         assert_eq!(plan_map_step(s, invalid, &[3494], &[3817]), None);
     }
     for invalid in [
-        MapStepSnapshot { current_player: false, ..s },
+        MapStepSnapshot {
+            current_player: false,
+            ..s
+        },
         MapStepSnapshot { loaded: false, ..s },
-        MapStepSnapshot { admitted_route_matches: false, ..s },
+        MapStepSnapshot {
+            admitted_route_matches: false,
+            ..s
+        },
     ] {
         assert_eq!(plan_map_step(invalid, valid, &[3494], &[3817]), None);
     }
     let unrelated = state(3492, 163, 1, 91599);
-    assert_eq!(plan_map_step(unrelated, proof(unrelated), &[3494], &[3817]), None);
+    assert_eq!(
+        plan_map_step(unrelated, proof(unrelated), &[3494], &[3817]),
+        None
+    );
 }
 
 #[test]
@@ -301,7 +383,10 @@ fn escort_map_requires_the_real_additional_clear_condition() {
     assert_eq!(
         plan_map_step(
             s,
-            VerifiedMapStepClear { original_clear_validated: false, ..valid },
+            VerifiedMapStepClear {
+                original_clear_validated: false,
+                ..valid
+            },
             &[3851],
             &[],
         ),
