@@ -1,0 +1,5 @@
+# 7115 原版固定教程金币掉落（受限纯计划）
+
+固定 C# 9ee1f9ef42182320cbc976aaa4455092ab7367d5：GameServer.Tutorials.cs 97eeb3514cee03fd79aa9f33c5a5d394b80882dc HandleFixedTutorialGoldAsync 仅7115/当前角色/Dungeon/实际room，key415 room2 actor412死亡→18，key421 room3 actor416死亡→17；GameServer.cs fff019e613877f2e8685aba2bfe3f4895bd3b800 L5299/5303/5368 生成对应noti key、counter1/2并调用实际Op38_Clear170；S100LogBytes.cs 6ca7414e8de5ba1aaa574b719c44a0277d1876b6 L438 原counter对应18/17。已验教程房间地图53129/53130及特殊敌人actor见 NATIVE_TUTORIAL.md。真实C#使用角色 GrantDungeonLoot 与 run开始时间/掉落key receipt；本切片不复制真实网络、byte模板或泛化怪物掉落。
+
+NativeFixedTutorialGold 只能从已证job0/7115普通教程的实际 pure NativeTutorialRun 起始时构建独立运行计划，可信 host 必须维护每真实run唯一实例。两个独立外部可信事实：当前房间已确认真实actor死亡、对应原版Op38_Clear170实际发布，必须同实际loaded map、owner/id/run/observation revision和原固定actor/key/counter/gold；不是从客户端自报C43/C39或desired amount构造权限。domain只检查已提供事实与状态一致，并不自己证明真实战斗或发布。匹配后形成私有 sealed PendingFixedGold，纯领取计划每run/key一次；可信当前金币观察加18或17，超过原非负i32MAX或其它未知拒绝，失败不消耗候选。故意收窄到同一loaded observation版本，切房/结算导致版本变化的旧发布不得被新原始请求刷新；已返城拒，未宣称完整原版跨房拾取/所有战斗时序。没有 actual gold mutation、receipt、Memory/SQL持久或真实网络，下一实际事务需角色唯一live_gold及角色/run revision绑定、真实提交去重等权威。本模块没有通用奖励或经验接口。
