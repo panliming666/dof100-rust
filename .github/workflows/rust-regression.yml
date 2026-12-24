@@ -130,6 +130,7 @@ jobs:
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_double_transfer_restart_persistence -- --ignored --nocapture --test-threads=1
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test fatigue_native mysql84_v1_fatigue_service_restart_persistence -- --ignored --nocapture --test-threads=1
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_v1_rejects_cargo_v2_without_migration -- --ignored --nocapture --test-threads=1
+          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test account_cargo_v3 mysql84_v1_rejects_first_expansion_v3 -- --ignored --nocapture --test-threads=1
       - name: Real disposable MySQL schema v2 account cargo and restart contract
         shell: bash
         run: |
@@ -196,6 +197,7 @@ jobs:
           docker start "$cid" >/dev/null
           await_db
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_v2_account_cargo_restart_persistence -- --ignored --nocapture --test-threads=1
+          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test account_cargo_v3 mysql84_v2_rejects_first_expansion_v3 -- --ignored --nocapture --test-threads=1
       - name: Real disposable MySQL v2 typed C305 C25 application contract and restart
         shell: bash
         run: |
@@ -528,3 +530,70 @@ jobs:
           await_db
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test charm_service mysql84_v1_charm_service_restart_persistence -- --ignored --nocapture --test-threads=1
 
+
+      - name: Real disposable MySQL schema v3 first cargo expansion and restart contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker="$(openssl rand -hex 16)"
+          password="$(openssl rand -hex 24)"
+          root="$(openssl rand -hex 24)"
+          [[ "$marker" =~ ^[0-9a-f]{32}$ && "$password" =~ ^[0-9a-f]{48}$ ]]
+          echo "::add-mask::$marker"
+          echo "::add-mask::$password"
+          echo "::add-mask::$root"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image"
+          name=dof100-rust-mysql-v3-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT
+          volume=dof100-rust-volume-v3-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT
+          label="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -z "$(docker ps -aq --filter name="^/${name}$")"
+          test -z "$(docker volume ls -q --filter name="^$volume$")"
+          dir="$(realpath "$(mktemp -d "$RUNNER_TEMP/dof100-rust-mysql-v3-XXXXXXXX")")"
+          chmod 0755 "$dir"
+          test ! -e "$dir/mysql.sock"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid" 2>/dev/null || true)" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null || true
+            fi
+            if [[ "$(docker volume inspect --format '{{index .Labels "dof100-audit"}}' "$volume" 2>/dev/null || true)" == "$label" ]]; then
+              docker volume rm "$volume" >/dev/null || true
+            fi
+            if [[ "$dir" == "$RUNNER_TEMP"/dof100-rust-mysql-* && ! -L "$dir" ]]; then
+              sudo rm -f -- "$dir/mysql.sock" "$dir/mysql.sock.lock"
+              sudo rmdir -- "$dir" || true
+            fi
+          }
+          trap cleanup EXIT
+          docker volume create --label "dof100-audit=$label" "$volume" >/dev/null
+          cid="$(docker run -d --name "$name" --label "dof100-audit=$label" --network none --mount "type=bind,source=$dir,target=/run/dof100-rust" --mount "type=volume,source=$volume,target=/var/lib/mysql" -e MYSQL_ROOT_PASSWORD="$root" -e MYSQL_ROOT_HOST=localhost "$image" --skip-networking --mysqlx=OFF --local-infile=OFF --max-allowed-packet=64M --socket=/run/dof100-rust/mysql.sock)"
+          sql() {
+            docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --protocol=SOCKET --socket=/run/dof100-rust/mysql.sock --batch --skip-column-names'
+          }
+          await_db() {
+            local ready=0
+            for n in $(seq 1 90); do
+              if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && test -S "$dir/mysql.sock" && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+              sleep 1
+            done
+            test "$ready" = 1
+            test "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" = "$label"
+            test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$cid")" = none
+            test -z "$(docker port "$cid")"
+            test "$(stat -c '%a' "$dir")" = 755
+            test "$(echo 'SELECT CONCAT(@@GLOBAL.skip_networking,":",@@GLOBAL.local_infile);' | sql)" = 1:0
+            echo "Synthetic socket-only MySQL $(echo 'SELECT VERSION();' | sql)"
+          }
+          await_db
+          test "$(echo "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='dof100_rust_test';" | sql)" = 0
+          sed -e "s/__MARKER_HEX__/$marker/g" -e "s/__PASSWORD_HEX__/$password/g" adapters/mysql/tests/fixture_v3.sql | sql
+          export DOF100_MYSQL_TEST_SOCKET_DIR="$dir"
+          export DOF100_MYSQL_TEST_MARKER="$marker"
+          export DOF100_MYSQL_TEST_PASSWORD="$password"
+          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test account_cargo_v3 mysql84_v3_first_cargo_expansion_contract -- --ignored --nocapture --test-threads=1
+          docker stop -t 30 "$cid" >/dev/null
+          test "$(docker inspect --format '{{.State.Running}}' "$cid")" = false
+          docker start "$cid" >/dev/null
+          await_db
+          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test account_cargo_v3 mysql84_v3_first_cargo_expansion_restart_persistence -- --ignored --nocapture --test-threads=1
