@@ -10,7 +10,8 @@ use mysql::prelude::Queryable;
 
 const SELECT_PASS: &str = "SELECT account_id,revision,CASE WHEN OCTET_LENGTH(snapshot) IN (39,392) THEN snapshot ELSE NULL END FROM dof100_rust_battle_pass WHERE account_id=?";
 const SELECT_PASS_LOCKED: &str = "SELECT account_id,revision,CASE WHEN OCTET_LENGTH(snapshot) IN (39,392) THEN snapshot ELSE NULL END FROM dof100_rust_battle_pass WHERE account_id=? FOR UPDATE";
-const UPDATE_PASS: &str = "UPDATE dof100_rust_battle_pass SET revision=?,snapshot=? WHERE account_id=? AND revision=?";
+const UPDATE_PASS: &str =
+    "UPDATE dof100_rust_battle_pass SET revision=?,snapshot=? WHERE account_id=? AND revision=?";
 type PassSqlRow = (u64, u64, Option<Vec<u8>>);
 
 fn decode_pass(
@@ -23,7 +24,9 @@ fn decode_pass(
     if sql_owner != owner.get() || bytes.len() > MAX_BATTLE_PASS_SNAPSHOT_BYTES {
         return Err(StoreError::Unavailable);
     }
-    let pass = codec.decode(owner, &bytes).map_err(|_| StoreError::Unavailable)?;
+    let pass = codec
+        .decode(owner, &bytes)
+        .map_err(|_| StoreError::Unavailable)?;
     if pass.state.owner() != owner || pass.revision != sql_revision {
         return Err(StoreError::Unavailable);
     }
@@ -46,11 +49,22 @@ impl MysqlCharacterRepository<'_> {
     ) -> Result<VersionedBattlePass, StoreError> {
         self.require_battle_pass_schema()?;
         let row: PassSqlRow = query
-            .exec_first_opt(if locked { SELECT_PASS_LOCKED } else { SELECT_PASS }, (owner.get(),))
+            .exec_first_opt(
+                if locked {
+                    SELECT_PASS_LOCKED
+                } else {
+                    SELECT_PASS
+                },
+                (owner.get(),),
+            )
             .map_err(|_| StoreError::Unavailable)?
             .ok_or(StoreError::NotFound)?
             .map_err(|_| StoreError::Unavailable)?;
-        decode_pass(&BattlePassSnapshotCodec::new(self.config.generation), owner, row)
+        decode_pass(
+            &BattlePassSnapshotCodec::new(self.config.generation),
+            owner,
+            row,
+        )
     }
 
     fn update_pass(
@@ -59,8 +73,16 @@ impl MysqlCharacterRepository<'_> {
         expected_revision: u64,
         bytes: Vec<u8>,
     ) -> Result<(), StoreError> {
-        tx.exec_drop(UPDATE_PASS, (row.revision, bytes, row.state.owner().get(), expected_revision))
-            .map_err(|_| StoreError::Unavailable)?;
+        tx.exec_drop(
+            UPDATE_PASS,
+            (
+                row.revision,
+                bytes,
+                row.state.owner().get(),
+                expected_revision,
+            ),
+        )
+        .map_err(|_| StoreError::Unavailable)?;
         if tx.affected_rows() != 1 {
             return Err(StoreError::Unavailable);
         }
@@ -94,8 +116,14 @@ impl AccountBattlePassRepository for MysqlCharacterRepository<'_> {
             let receipt = request.prepare_locked(character.as_ref(), pass.as_ref())?;
             if receipt.changed {
                 let codec = BattlePassSnapshotCodec::new(self.config.generation);
-                let bytes = codec.encode(&receipt.pass).map_err(|_| StoreError::Unavailable)?;
-                if codec.decode(request.pass.owner, &bytes).map_err(|_| StoreError::Unavailable)? != receipt.pass {
+                let bytes = codec
+                    .encode(&receipt.pass)
+                    .map_err(|_| StoreError::Unavailable)?;
+                if codec
+                    .decode(request.pass.owner, &bytes)
+                    .map_err(|_| StoreError::Unavailable)?
+                    != receipt.pass
+                {
                     return Err(StoreError::Unavailable.into());
                 }
                 let payload = self.encode_checked(&receipt.character)?;
@@ -120,17 +148,26 @@ mod tests {
     fn strict_v4_pass_decoder_crosschecks_sql_identity_revision_and_payload() {
         let owner = AccountId::new(300).unwrap();
         let codec = BattlePassSnapshotCodec::new(NonZeroU64::new(1).unwrap());
-        let row = VersionedBattlePass { state: BattlePass::new(owner), revision: 0 };
+        let row = VersionedBattlePass {
+            state: BattlePass::new(owner),
+            revision: 0,
+        };
         let bytes = codec.encode(&row).unwrap();
         assert_eq!(SyntheticSchema::OrdinaryBattlePassV4.version(), 4);
-        assert_eq!(decode_pass(&codec, owner, (300, 0, Some(bytes.clone()))), Ok(row));
+        assert_eq!(
+            decode_pass(&codec, owner, (300, 0, Some(bytes.clone()))),
+            Ok(row)
+        );
         for invalid in [
             (301, 0, Some(bytes.clone())),
             (300, 1, Some(bytes.clone())),
             (300, 0, None),
             (300, 0, Some(vec![0; MAX_BATTLE_PASS_SNAPSHOT_BYTES + 1])),
         ] {
-            assert_eq!(decode_pass(&codec, owner, invalid), Err(StoreError::Unavailable));
+            assert_eq!(
+                decode_pass(&codec, owner, invalid),
+                Err(StoreError::Unavailable)
+            );
         }
     }
 }
