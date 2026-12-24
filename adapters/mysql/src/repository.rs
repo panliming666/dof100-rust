@@ -352,7 +352,10 @@ impl<'a> MysqlCharacterRepository<'a> {
     }
 
     fn require_account_cargo_schema(&self) -> Result<(), StoreError> {
-        if !matches!(self.config.schema, SyntheticSchema::AccountCargoV2 | SyntheticSchema::AccountCargoFirstExpansionV3) {
+        if !matches!(
+            self.config.schema,
+            SyntheticSchema::AccountCargoV2 | SyntheticSchema::AccountCargoFirstExpansionV3
+        ) {
             return Err(StoreError::Unavailable);
         }
         Ok(())
@@ -382,7 +385,9 @@ impl<'a> MysqlCharacterRepository<'a> {
             SyntheticSchema::AccountCargoFirstExpansionV3 => {
                 cargo_expansion::decode_cargo_row_v3(owner, row)
             }
-            SyntheticSchema::CharactersV1 | SyntheticSchema::OrdinaryBattlePassV4 => Err(StoreError::Unavailable),
+            SyntheticSchema::CharactersV1 | SyntheticSchema::OrdinaryBattlePassV4 => {
+                Err(StoreError::Unavailable)
+            }
         }
     }
 
