@@ -19,8 +19,14 @@ fn owner(n: u64) -> AccountId {
 fn role(store: &MemoryCharacterRepository, n: u64) -> CharacterVersion {
     let id = CharacterId::new(n).unwrap();
     let owner = owner(1);
-    store.create(Character::new(id, owner, format!("合成{n}")).unwrap()).unwrap();
-    CharacterVersion { owner, id, revision: 0 }
+    store
+        .create(Character::new(id, owner, format!("合成{n}")).unwrap())
+        .unwrap();
+    CharacterVersion {
+        owner,
+        id,
+        revision: 0,
+    }
 }
 fn context(role: CharacterVersion, revision: u64) -> TrustedBattlePassContext {
     TrustedBattlePassContext {
@@ -63,19 +69,28 @@ fn actual_visit_replay_and_claim_echo_only_same_committed_payload() {
     let service = BattlePass1767Service::new(&store);
     let visit = body(0, i32::MAX, 0);
     let ctx = context(a, 0);
-    let first = service.apply_trusted(a.owner, ctx, proof(ctx), &visit).unwrap();
+    let first = service
+        .apply_trusted(a.owner, ctx, proof(ctx), &visit)
+        .unwrap();
     assert_eq!(first.reply(), expected_reply(&visit));
     let saved = first.committed().receipt();
     assert!(saved.changed);
     assert_eq!(saved.pass.revision, 1);
     assert_eq!(saved.character.revision, 1);
-    let mission = saved.pass.state.missions(MissionCategory::Daily).iter()
-        .find(|row| row.id == 2).unwrap();
+    let mission = saved
+        .pass
+        .state
+        .missions(MissionCategory::Daily)
+        .iter()
+        .find(|row| row.id == 2)
+        .unwrap();
     assert_eq!(mission.count, 1);
     assert!(mission.ready);
     let replay = body(0, 1, 0);
     let ctx_b = context(b, 1);
-    let again = service.apply_trusted(b.owner, ctx_b, proof(ctx_b), &replay).unwrap();
+    let again = service
+        .apply_trusted(b.owner, ctx_b, proof(ctx_b), &replay)
+        .unwrap();
     assert_eq!(again.reply(), expected_reply(&replay));
     assert!(!again.committed().receipt().changed);
     assert_eq!(again.committed().receipt().pass, saved.pass);
@@ -155,14 +170,19 @@ impl AccountBattlePassRepository for Unknown {
     fn load_battle_pass(&self, _: AccountId) -> Result<VersionedBattlePass, StoreError> {
         panic!("not called")
     }
-    fn apply_battle_pass(&self, _: BattlePassRequest) -> Result<BattlePassReceipt, BattlePassTransactionError> {
+    fn apply_battle_pass(
+        &self,
+        _: BattlePassRequest,
+    ) -> Result<BattlePassReceipt, BattlePassTransactionError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Err(StoreError::CommitOutcomeUnknown.into())
     }
 }
 #[test]
 fn unknown_commit_not_retried_and_no_ack() {
-    let store = Unknown { calls: AtomicUsize::new(0) };
+    let store = Unknown {
+        calls: AtomicUsize::new(0),
+    };
     let role = CharacterVersion {
         owner: owner(1),
         id: CharacterId::new(1).unwrap(),

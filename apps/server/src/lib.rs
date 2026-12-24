@@ -287,7 +287,9 @@ mod battle_pass_projection;
 pub use battle_pass_projection::{BattlePassProjectionError, OrdinaryBattlePassProjection};
 
 mod active_quest561;
-pub use active_quest561::{ActiveQuest561Service, TrustedActiveQuest561, TrustedActiveQuest561Materials};
+pub use active_quest561::{
+    ActiveQuest561Service, TrustedActiveQuest561, TrustedActiveQuest561Materials,
+};
 
 mod collection33;
 pub use collection33::{

@@ -1,9 +1,9 @@
 //! C25 实际提交后的限定 N561 只读规划，不提供网络路由。
 use crate::{
-    CommittedRogerProduction, ErrorCode, NativeCollectionQuestState,
-    SUPPORTED_NATIVE_COLLECTION_QUESTS, native_collection::inspect_collection_snapshot,
-    AWAKENING_MATERIAL_GATES, TrustedAwakeningMaterialState,
+    AWAKENING_MATERIAL_GATES, CommittedRogerProduction, ErrorCode, NativeCollectionQuestState,
+    SUPPORTED_NATIVE_COLLECTION_QUESTS, TrustedAwakeningMaterialState,
     native_awakening_materials::inspect_awakening_snapshot,
+    native_collection::inspect_collection_snapshot,
 };
 use dof100_domain::AccountId;
 use dof100_storage::{CharacterRepository, CharacterVersion};
@@ -160,7 +160,10 @@ impl<'a, R: CharacterRepository> ActiveQuest561Service<'a, R> {
             if SUPPORTED_NATIVE_COLLECTION_QUESTS.contains(&quest) {
                 continue;
             }
-            if !AWAKENING_MATERIAL_GATES.iter().any(|gate| gate.quest == quest) {
+            if !AWAKENING_MATERIAL_GATES
+                .iter()
+                .any(|gate| gate.quest == quest)
+            {
                 return Err(ErrorCode::Unavailable);
             }
             material_count += 1;

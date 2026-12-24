@@ -2,8 +2,8 @@
 use crate::{BattlePassService, CommittedBattlePass, TrustedBattlePassContext};
 use dof100_domain::{AccountId, battle_pass::MissionCategory};
 use dof100_storage::{
-    AccountBattlePassRepository, BattlePassOperation, BattlePassTransactionError, BattlePassVersion,
-    CharacterVersion, StoreError,
+    AccountBattlePassRepository, BattlePassOperation, BattlePassTransactionError,
+    BattlePassVersion, CharacterVersion, StoreError,
 };
 use dof100_wire::{BattlePass1767Intent, BattlePass1767Reply, BattlePass1767Request, WireError};
 
@@ -102,7 +102,10 @@ impl<'a, R: AccountBattlePassRepository> BattlePass1767Service<'a, R> {
                 }
             }
         };
-        let committed = self.service.apply_trusted(caller, context, operation).map_err(E::Transaction)?;
+        let committed = self
+            .service
+            .apply_trusted(caller, context, operation)
+            .map_err(E::Transaction)?;
         let receipt = committed.receipt();
         // The scope/version checks are in BattlePassService; also ensure the
         // actual returned mission corresponds to this operation before echoing.
@@ -111,7 +114,9 @@ impl<'a, R: AccountBattlePassRepository> BattlePass1767Service<'a, R> {
                 let state = &receipt.pass.state;
                 let mut found = false;
                 let mut valid = true;
-                for row in state.missions(MissionCategory::Daily).iter()
+                for row in state
+                    .missions(MissionCategory::Daily)
+                    .iter()
                     .chain(state.missions(MissionCategory::Weekly))
                     .filter(|row| row.id == mission_id)
                 {
@@ -120,7 +125,11 @@ impl<'a, R: AccountBattlePassRepository> BattlePass1767Service<'a, R> {
                 }
                 found && valid
             }
-            BattlePassOperation::ClaimXp { category, mission_id, .. } => receipt
+            BattlePassOperation::ClaimXp {
+                category,
+                mission_id,
+                ..
+            } => receipt
                 .pass
                 .state
                 .missions(category)

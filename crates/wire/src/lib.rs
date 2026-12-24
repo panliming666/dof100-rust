@@ -310,8 +310,8 @@ pub use gold_wallet::{GOLD_WALLET14_KEY, GoldWallet14};
 
 mod battle_pass_projection;
 pub use battle_pass_projection::{
-    BattlePass1851Row, OrdinaryBattlePass1850, OrdinaryBattlePass1851, BATTLE_PASS1850_BYTES,
-    BATTLE_PASS1850_KEY, BATTLE_PASS1851_BYTES, BATTLE_PASS1851_KEY,
+    BATTLE_PASS1850_BYTES, BATTLE_PASS1850_KEY, BATTLE_PASS1851_BYTES, BATTLE_PASS1851_KEY,
+    BattlePass1851Row, OrdinaryBattlePass1850, OrdinaryBattlePass1851,
 };
 
 mod account_cargo_expansion;

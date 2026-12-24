@@ -1,8 +1,14 @@
 //! Original ordinary battle-pass N1850 / N1851 body layouts; no network dispatch or N1852.
 use crate::{MessageKey, WireError};
 
-pub const BATTLE_PASS1850_KEY: MessageKey = MessageKey { class: 0, opcode: 1850 };
-pub const BATTLE_PASS1851_KEY: MessageKey = MessageKey { class: 0, opcode: 1851 };
+pub const BATTLE_PASS1850_KEY: MessageKey = MessageKey {
+    class: 0,
+    opcode: 1850,
+};
+pub const BATTLE_PASS1851_KEY: MessageKey = MessageKey {
+    class: 0,
+    opcode: 1851,
+};
 pub const BATTLE_PASS1850_BYTES: usize = 21;
 pub const BATTLE_PASS1851_BYTES: usize = 529;
 const ROW_BYTES: usize = 12;
@@ -63,9 +69,12 @@ impl OrdinaryBattlePass1851 {
     /// This boundary validates layout only; the trusted application validates the actual catalog.
     pub fn new(rows: [BattlePass1851Row; ROW_COUNT]) -> Result<Self, WireError> {
         if rows.iter().enumerate().any(|(i, row)| {
-            row.id == 0 || row.count > i32::MAX as u32 || (row.claimed && !row.ready)
+            row.id == 0
+                || row.count > i32::MAX as u32
+                || (row.claimed && !row.ready)
                 || rows[..i].iter().any(|other| other.id == row.id)
-        }) || rows[6..12].iter().filter(|row| row.claimed).count() > WEEKLY_LIMIT {
+        }) || rows[6..12].iter().filter(|row| row.claimed).count() > WEEKLY_LIMIT
+        {
             return Err(WireError::InvalidBodyValue);
         }
         Ok(Self { rows })
@@ -77,13 +86,18 @@ impl OrdinaryBattlePass1851 {
 
     pub fn encode(&self) -> [u8; BATTLE_PASS1851_BYTES] {
         let mut body = [0; BATTLE_PASS1851_BYTES];
-        for (row, bytes) in self.rows.iter().zip(body[..528].chunks_exact_mut(ROW_BYTES)) {
+        for (row, bytes) in self
+            .rows
+            .iter()
+            .zip(body[..528].chunks_exact_mut(ROW_BYTES))
+        {
             bytes[..2].copy_from_slice(&row.id.to_le_bytes());
             bytes[4..8].copy_from_slice(&row.count.to_le_bytes());
             bytes[8] = u8::from(row.ready);
             bytes[9] = u8::from(row.claimed);
         }
-        body[528] = u8::from(self.rows[6..12].iter().filter(|row| row.claimed).count() >= WEEKLY_LIMIT);
+        body[528] =
+            u8::from(self.rows[6..12].iter().filter(|row| row.claimed).count() >= WEEKLY_LIMIT);
         body
     }
 
@@ -91,7 +105,12 @@ impl OrdinaryBattlePass1851 {
         if body.len() != BATTLE_PASS1851_BYTES {
             return Err(WireError::InvalidBodyLength);
         }
-        let mut rows = [BattlePass1851Row { id: 0, count: 0, ready: false, claimed: false }; ROW_COUNT];
+        let mut rows = [BattlePass1851Row {
+            id: 0,
+            count: 0,
+            ready: false,
+            claimed: false,
+        }; ROW_COUNT];
         for (row, bytes) in rows.iter_mut().zip(body[..528].chunks_exact(ROW_BYTES)) {
             if bytes[2..4] != [0; 2] || bytes[10..12] != [0; 2] || bytes[8] > 1 || bytes[9] > 1 {
                 return Err(WireError::InvalidBodyValue);
@@ -118,7 +137,9 @@ mod tests {
     #[test]
     fn ordinary_status_golden_vector_and_bad_fields() {
         let status = OrdinaryBattlePass1850::new(5, 500).unwrap();
-        let golden = [0, 0, 0, 0, 5, 0, 0, 0, 244, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let golden = [
+            0, 0, 0, 0, 5, 0, 0, 0, 244, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
         assert_eq!(status.encode(), golden);
         assert_eq!(OrdinaryBattlePass1850::decode(&golden), Ok(status));
         for offset in [0, 1, 3, 7, 11, 20] {
@@ -135,9 +156,17 @@ mod tests {
     #[test]
     fn rows_keep_fixed_order_and_weekly_limit_at_last_byte() {
         let mut rows = std::array::from_fn(|i| BattlePass1851Row {
-            id: (90 - i) as u16, count: 0, ready: false, claimed: false,
+            id: (90 - i) as u16,
+            count: 0,
+            ready: false,
+            claimed: false,
         });
-        rows[0] = BattlePass1851Row { id: 90, count: 0x0102, ready: true, claimed: true };
+        rows[0] = BattlePass1851Row {
+            id: 90,
+            count: 0x0102,
+            ready: true,
+            claimed: true,
+        };
         for row in &mut rows[6..9] {
             row.count = 1;
             row.ready = true;
