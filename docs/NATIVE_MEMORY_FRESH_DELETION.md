@@ -1,0 +1,5 @@
+# ASCII 闭合合成内存 realm：未修改新角色删除
+
+C#固定 CharStore.cs a18d884c9a224753b3c6bc0590763603508033bf L216–231 SaveRosterRemoval、L2826–2884 DeleteCharacterByName（原名 Ordinal 精确大小写 + owner；唯一ID；同锁移除，不重新分配ID），GameServer.cs fb9a1000aa120d3a96779eb9129c1edc900e3076 C6 还涉及活动检查。CharStore.Adventure.cs 0401b34151fa296c4ea684fe28107cf349c3e588 L147–159 原版删除需保留已有冒险团经验、任务位和清展示/精通引用；Guild.cs 5181c74af292ba50de19e21b971af2d927f5be46 L28–36 阻止有公会角色并清理已有申请等。因此本切片仅允许明确闭合 ASCII synthetic realm 内仓储实际提交的新鲜角色（revision0、初始XP0、原生raw quests空、tutorial未完成、真实live starter与初生计划完整一致），该 realm 从零角色创建且没有公会、成长活动、冒险、选项、外部引用的导入/写入通路；不借此推断旧或真实角色有无引用，也不制造退休经验/奖励或清空外部状态。
+
+可信合成 host 的原名/owner/realm/id/world+roster+role revision选择，经真实repo-issued sealed observation；同一现有Memory RwLock 的ASCII模式下重新核对完整角色及账号观测、精确原名（不是创建用的忽略大小写比较键），checked world与账号roster revision各+1，stage仅移除唯一角色，钱包/其版本/其它角色/ID next保留。真实提交回执在一次实际发布后生成。删除释放原名及首空slot（再次创建仍走原已证的名称/槽位/ID分配），原ID永不复用。其它realm或账号、改过的角色、PINNED模式、陈旧、重复、并发丢失及溢出均无写。无真实角色删除、C6包或网络、一般角色删除、真实活动/公会/冒险退休/SQL/File、旧角色导入。选角/真实活动会话依赖外部可信host，本合成realm不实现真实会话控制，删除后任何原角色后续仓储写入都会找不到原ID。

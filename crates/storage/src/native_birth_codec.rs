@@ -216,92 +216,101 @@ impl NativeBirthCodec {
         profile: &NativeFreshRoleProfile,
         items: &NativeBirthItemLedger,
     ) -> Result<Vec<u8>, NativeBirthCodecError> {
-        use NativeBirthCodecError as E;
-        let mut bytes = self.header(identity)?;
-        bytes.extend_from_slice(&profile.created_utc_seconds().to_le_bytes());
-        let xp = profile.progression();
-        bytes.extend_from_slice(&[xp.level(), profile.career().awakening_stage()]);
-        put64(&mut bytes, xp.total_exp());
-        put16(&mut bytes, xp.natural_points().sp);
-        bytes.push(xp.natural_points().tp);
-        put64(&mut bytes, profile.sp_spent());
-        put64(&mut bytes, profile.gold());
-        let loc = profile.location();
-        put16(&mut bytes, loc.town());
-        bytes.push(loc.area());
-        put16(&mut bytes, loc.x());
-        put16(&mut bytes, loc.y());
-        put16(&mut bytes, profile.fatigue_limit());
-        put16(&mut bytes, profile.fatigue_remaining());
-        bytes.extend_from_slice(&profile.fatigue_day().ordinal().to_le_bytes());
-        bytes.extend_from_slice(&[
-            u8::from(profile.tutorial_finished()),
-            profile.inventory_expansion_stage(),
-            profile.personal_cargo_expansion_stage(),
-        ]);
-        put16(&mut bytes, profile.personal_cargo_capacity());
-
-        put_count(&mut bytes, profile.career().skills().len())?;
-        for skill in profile.career().skills() {
-            put16(&mut bytes, skill.id);
-            bytes.extend_from_slice(&[skill.rank, skill.slot]);
-        }
-
-        put_count(&mut bytes, items.instances().len())?;
-        put64(&mut bytes, items.next_instance().get());
-        for (item, worn) in items
-            .instances()
-            .iter()
-            .zip(profile.starter_equipment().rows())
-        {
-            let BirthEquipmentPosition::Worn(slot) = item.position else {
-                return Err(E::NonCanonicalPayload);
-            };
-            let metadata = worn.metadata;
-            put64(&mut bytes, item.local_id.get());
-            put64(&mut bytes, item.item.get());
-            // Explicit worn-position tag and both native slot namespaces.
-            bytes.extend_from_slice(&[1, slot.internal_slot(), slot.actor_slot(), item.quantity]);
-            put16(&mut bytes, item.current_durability);
-            bytes.extend_from_slice(&[
-                metadata.rarity,
-                metadata.minimum_level,
-                metadata.repair_grade,
-            ]);
-            put16(&mut bytes, metadata.sell_price);
-            put16(&mut bytes, metadata.repair_price);
-            put16(&mut bytes, metadata.max_durability);
-            match metadata.weapon_rule {
-                None => bytes.push(0),
-                Some(rule) => {
-                    bytes.push(1);
-                    put16(&mut bytes, rule.job_mask);
-                    bytes.push(u8::from(rule.light_skill_required));
-                }
-            }
-            bytes.push(match item.attributes {
-                FreshStarterAttributes::NoExplicitRecords => 0,
-            });
-            bytes.push(u8::from(item.locked));
-        }
-        // Every original fresh empty field is encoded explicitly, not inferred
-        // from missing tail bytes. This format does not accept populated ones.
-        put_count(&mut bytes, items.carried_equipment().count())?;
-        put_count(&mut bytes, items.material_counts().len())?;
-        bytes.push(u8::from(items.title().is_some()));
-        put_count(&mut bytes, items.empty_position_locks().len())?;
-        put_count(&mut bytes, profile.raw_inventory().len())?;
-        put_count(&mut bytes, profile.raw_avatar_inventory().len())?;
-        // Live task arrays were verified empty on the actual committed record.
-        put_count(&mut bytes, 0)?;
-        put_count(&mut bytes, 0)?;
-        let checksum = crc32(&bytes);
-        bytes.extend_from_slice(&checksum.to_le_bytes());
-        if bytes.len() > MAX_NATIVE_BIRTH_BYTES {
-            return Err(E::TooLarge);
-        }
-        Ok(bytes)
+        finish_birth_bytes(self.header(identity)?, profile, items)
     }
+}
+
+/// Exact shared birth-state field layout. Separate identity headers delimit
+/// NRB1 and NPB1 namespaces; this does not merge role/name authority.
+pub(crate) fn finish_birth_bytes(
+    mut bytes: Vec<u8>,
+    profile: &NativeFreshRoleProfile,
+    items: &NativeBirthItemLedger,
+) -> Result<Vec<u8>, NativeBirthCodecError> {
+    use NativeBirthCodecError as E;
+    bytes.extend_from_slice(&profile.created_utc_seconds().to_le_bytes());
+    let xp = profile.progression();
+    bytes.extend_from_slice(&[xp.level(), profile.career().awakening_stage()]);
+    put64(&mut bytes, xp.total_exp());
+    put16(&mut bytes, xp.natural_points().sp);
+    bytes.push(xp.natural_points().tp);
+    put64(&mut bytes, profile.sp_spent());
+    put64(&mut bytes, profile.gold());
+    let loc = profile.location();
+    put16(&mut bytes, loc.town());
+    bytes.push(loc.area());
+    put16(&mut bytes, loc.x());
+    put16(&mut bytes, loc.y());
+    put16(&mut bytes, profile.fatigue_limit());
+    put16(&mut bytes, profile.fatigue_remaining());
+    bytes.extend_from_slice(&profile.fatigue_day().ordinal().to_le_bytes());
+    bytes.extend_from_slice(&[
+        u8::from(profile.tutorial_finished()),
+        profile.inventory_expansion_stage(),
+        profile.personal_cargo_expansion_stage(),
+    ]);
+    put16(&mut bytes, profile.personal_cargo_capacity());
+
+    put_count(&mut bytes, profile.career().skills().len())?;
+    for skill in profile.career().skills() {
+        put16(&mut bytes, skill.id);
+        bytes.extend_from_slice(&[skill.rank, skill.slot]);
+    }
+
+    put_count(&mut bytes, items.instances().len())?;
+    put64(&mut bytes, items.next_instance().get());
+    for (item, worn) in items
+        .instances()
+        .iter()
+        .zip(profile.starter_equipment().rows())
+    {
+        let BirthEquipmentPosition::Worn(slot) = item.position else {
+            return Err(E::NonCanonicalPayload);
+        };
+        let metadata = worn.metadata;
+        put64(&mut bytes, item.local_id.get());
+        put64(&mut bytes, item.item.get());
+        // Explicit worn-position tag and both native slot namespaces.
+        bytes.extend_from_slice(&[1, slot.internal_slot(), slot.actor_slot(), item.quantity]);
+        put16(&mut bytes, item.current_durability);
+        bytes.extend_from_slice(&[
+            metadata.rarity,
+            metadata.minimum_level,
+            metadata.repair_grade,
+        ]);
+        put16(&mut bytes, metadata.sell_price);
+        put16(&mut bytes, metadata.repair_price);
+        put16(&mut bytes, metadata.max_durability);
+        match metadata.weapon_rule {
+            None => bytes.push(0),
+            Some(rule) => {
+                bytes.push(1);
+                put16(&mut bytes, rule.job_mask);
+                bytes.push(u8::from(rule.light_skill_required));
+            }
+        }
+        bytes.push(match item.attributes {
+            FreshStarterAttributes::NoExplicitRecords => 0,
+        });
+        bytes.push(u8::from(item.locked));
+    }
+    // Every original fresh empty field is encoded explicitly, not inferred
+    // from missing tail bytes. This format does not accept populated ones.
+    put_count(&mut bytes, items.carried_equipment().count())?;
+    put_count(&mut bytes, items.material_counts().len())?;
+    bytes.push(u8::from(items.title().is_some()));
+    put_count(&mut bytes, items.empty_position_locks().len())?;
+    put_count(&mut bytes, profile.raw_inventory().len())?;
+    put_count(&mut bytes, profile.raw_avatar_inventory().len())?;
+    // Live task arrays were verified empty on the actual committed record.
+    put_count(&mut bytes, 0)?;
+    put_count(&mut bytes, 0)?;
+    let checksum = crc32(&bytes);
+    bytes.extend_from_slice(&checksum.to_le_bytes());
+    if bytes.len() > MAX_NATIVE_BIRTH_BYTES {
+        return Err(E::TooLarge);
+    }
+    Ok(bytes)
 }
 
 fn canonical_birth(
@@ -334,7 +343,7 @@ fn put_count(out: &mut Vec<u8>, count: usize) -> Result<(), NativeBirthCodecErro
     Ok(())
 }
 
-fn crc32(bytes: &[u8]) -> u32 {
+pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0_u32;
     for &byte in bytes {
         crc ^= u32::from(byte);
