@@ -61,3 +61,6 @@ mod tests {
 
 #[cfg(unix)]
 pub mod native_birth;
+
+#[cfg(unix)]
+pub mod pinned_native_birth;
