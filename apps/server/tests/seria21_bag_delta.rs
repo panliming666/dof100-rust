@@ -22,7 +22,11 @@ fn item(n: u32) -> ItemId {
     ItemId::new(u64::from(n)).unwrap()
 }
 fn stack(slot: u16, template: u32, quantity: u64) -> NativeStack {
-    NativeStack { slot, item: item(template), quantity }
+    NativeStack {
+        slot,
+        item: item(template),
+        quantity,
+    }
 }
 fn rules() -> InventoryRules {
     InventoryRules::new(
@@ -47,7 +51,11 @@ fn role(gold: u64, rows: Vec<NativeStack>, locks: Vec<u16>) -> Character {
         *counts.entry(row.item).or_default() += row.quantity;
     }
     let mut role = Character::restore_with_inventory(
-        id(1), owner(1), "合成变更".into(), 1, gold,
+        id(1),
+        owner(1),
+        "合成变更".into(),
+        1,
+        gold,
         Inventory::from_counts(&rules(), counts).unwrap(),
     )
     .unwrap();
@@ -63,18 +71,33 @@ fn context(row: &VersionedCharacter) -> Seria21Context {
         current_player: true,
         phase: Seria21Phase::Town,
         room: SeriaRoom {
-            npc: 2, shop: 15, town: 38, area: 1,
-            special_run: 0, special_party: 0, raid_channel: false,
+            npc: 2,
+            shop: 15,
+            town: 38,
+            area: 1,
+            special_run: 0,
+            special_party: 0,
+            raid_channel: false,
         },
     }
 }
 fn buy(
-    gold: u64, rows: Vec<NativeStack>, sku: u32, quantity: u32,
+    gold: u64,
+    rows: Vec<NativeStack>,
+    sku: u32,
+    quantity: u32,
 ) -> (VersionedCharacter, CommittedSeria21) {
     let store = MemoryCharacterRepository::default();
     let initial = store.create(role(gold, rows, vec![])).unwrap();
     let committed = Seria21Service::new(&store, &rules())
-        .buy_trusted(owner(1), context(&initial), Seria21Request { item: sku, quantity })
+        .buy_trusted(
+            owner(1),
+            context(&initial),
+            Seria21Request {
+                item: sku,
+                quantity,
+            },
+        )
         .unwrap();
     assert_eq!(store.load(owner(1), id(1)).unwrap(), *committed.character());
     assert_eq!(committed.before_version(), version(&initial));
@@ -87,10 +110,19 @@ fn projection(r: &CommittedSeria21) -> TrustedSeria21BagDeltaProjection {
         complete_changes_verified: true,
         cera: 321,
         // Explicit synthetic trusted evidence; no default actual item attributes.
-        rows: r.bag_changes().iter().rev().map(|change| Seria21DeltaAttributes {
-            position: change.after,
-            opaque: if change.after.identity.is_some() { [0xa5; 143] } else { [0; 143] },
-        }).collect(),
+        rows: r
+            .bag_changes()
+            .iter()
+            .rev()
+            .map(|change| Seria21DeltaAttributes {
+                position: change.after,
+                opaque: if change.after.identity.is_some() {
+                    [0xa5; 143]
+                } else {
+                    [0; 143]
+                },
+            })
+            .collect(),
     }
 }
 fn as_row(update: &InventoryNotification) -> &InventoryRow153 {
@@ -102,12 +134,13 @@ fn as_row(update: &InventoryNotification) -> &InventoryRow153 {
 
 #[test]
 fn gold_purchase_changed_rows_and_reward_same_actual_total_title_has_instance() {
-    let (before, receipt) = buy(
-        300, vec![stack(65, 1106, 7), stack(66, 1107, 1)], 1106, 2
-    );
+    let (before, receipt) = buy(300, vec![stack(65, 1106, 7), stack(66, 1107, 1)], 1106, 2);
     let changes = receipt.bag_changes();
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].before.identity, before.state.native_bag().unwrap().slot_identity(65));
+    assert_eq!(
+        changes[0].before.identity,
+        before.state.native_bag().unwrap().slot_identity(65)
+    );
     assert_eq!(changes[0].after.identity.unwrap().quantity, 9);
     let p = projection(&receipt);
     let parts = receipt.plan_reply_bag_deltas_and_gold(Some(&p)).unwrap();
@@ -127,14 +160,20 @@ fn gold_purchase_changed_rows_and_reward_same_actual_total_title_has_instance() 
     assert_eq!(as_row(&parts.bag_deltas()[0]).template, TITLE_ITEM);
     let mut wrong = p.clone();
     wrong.rows[0].position.identity.as_mut().unwrap().instance = None;
-    assert_eq!(title.plan_reply_bag_deltas_and_gold(Some(&wrong)), Err(E::IdentityMismatch));
+    assert_eq!(
+        title.plan_reply_bag_deltas_and_gold(Some(&wrong)),
+        Err(E::IdentityMismatch)
+    );
 }
 
 #[test]
 fn crystal_exchange_ascends_slots_uses_absolute_remaining_and_exact_clear() {
     for colorless in [10, 11] {
         let (_, receipt) = buy(
-            500, vec![stack(COLORLESS_SLOT, 3037, colorless), stack(363, 3033, 4)], 3033, 2,
+            500,
+            vec![stack(COLORLESS_SLOT, 3037, colorless), stack(363, 3033, 4)],
+            3033,
+            2,
         );
         let p = projection(&receipt); // deliberately reverse-order supplied evidence.
         let parts = receipt.plan_reply_bag_deltas_and_gold(Some(&p)).unwrap();
@@ -152,7 +191,10 @@ fn crystal_exchange_ascends_slots_uses_absolute_remaining_and_exact_clear() {
         for delta in parts.bag_deltas() {
             let raw = delta.encode().unwrap();
             assert_eq!(raw.len(), 156);
-            assert_eq!(InventoryNotification::decode(delta.key(), &raw).unwrap(), *delta);
+            assert_eq!(
+                InventoryNotification::decode(delta.key(), &raw).unwrap(),
+                *delta
+            );
         }
         assert_eq!(parts.purchase_and_gold().gold().total_gold(), 500);
     }
@@ -162,15 +204,31 @@ fn crystal_exchange_ascends_slots_uses_absolute_remaining_and_exact_clear() {
 fn incomplete_wrong_duplicate_extra_or_uncertain_attribute_projection_rejected() {
     let (_, receipt) = buy(500, vec![stack(COLORLESS_SLOT, 3037, 10)], 3033, 2);
     let p = projection(&receipt);
-    assert_eq!(receipt.plan_reply_bag_deltas_and_gold(None), Err(E::MissingProjection));
+    assert_eq!(
+        receipt.plan_reply_bag_deltas_and_gold(None),
+        Err(E::MissingProjection)
+    );
     for stale in [
-        TrustedSeria21BagDeltaProjection { before: p.after, ..p.clone() },
-        TrustedSeria21BagDeltaProjection { after: p.before, ..p.clone() },
         TrustedSeria21BagDeltaProjection {
-            after: CharacterVersion { owner: owner(2), ..p.after }, ..p.clone()
+            before: p.after,
+            ..p.clone()
+        },
+        TrustedSeria21BagDeltaProjection {
+            after: p.before,
+            ..p.clone()
+        },
+        TrustedSeria21BagDeltaProjection {
+            after: CharacterVersion {
+                owner: owner(2),
+                ..p.after
+            },
+            ..p.clone()
         },
     ] {
-        assert_eq!(receipt.plan_reply_bag_deltas_and_gold(Some(&stale)), Err(E::VersionMismatch));
+        assert_eq!(
+            receipt.plan_reply_bag_deltas_and_gold(Some(&stale)),
+            Err(E::VersionMismatch)
+        );
     }
     let mut missing = p.clone();
     missing.rows.pop();
@@ -179,34 +237,68 @@ fn incomplete_wrong_duplicate_extra_or_uncertain_attribute_projection_rejected()
     let mut duplicate = p.clone();
     duplicate.rows[1] = duplicate.rows[0].clone();
     let mut wrong_slot = p.clone();
-    wrong_slot.rows[0].position = ExpectedNativeSlot { slot: 70, identity: None };
+    wrong_slot.rows[0].position = ExpectedNativeSlot {
+        slot: 70,
+        identity: None,
+    };
     for bad in [
-        TrustedSeria21BagDeltaProjection { complete_changes_verified: false, ..p.clone() },
-        missing, extra, duplicate, wrong_slot,
+        TrustedSeria21BagDeltaProjection {
+            complete_changes_verified: false,
+            ..p.clone()
+        },
+        missing,
+        extra,
+        duplicate,
+        wrong_slot,
     ] {
-        assert_eq!(receipt.plan_reply_bag_deltas_and_gold(Some(&bad)), Err(E::IncompleteChanges));
+        assert_eq!(
+            receipt.plan_reply_bag_deltas_and_gold(Some(&bad)),
+            Err(E::IncompleteChanges)
+        );
     }
     let mut wrong_identity = p.clone();
     wrong_identity.rows[1].position.identity = None;
-    assert_eq!(receipt.plan_reply_bag_deltas_and_gold(Some(&wrong_identity)), Err(E::IdentityMismatch));
+    assert_eq!(
+        receipt.plan_reply_bag_deltas_and_gold(Some(&wrong_identity)),
+        Err(E::IdentityMismatch)
+    );
     let mut nonzero_clear = p.clone();
     nonzero_clear.rows[0].opaque[0] = 1;
-    assert_eq!(receipt.plan_reply_bag_deltas_and_gold(Some(&nonzero_clear)), Err(E::AttributeMismatch));
+    assert_eq!(
+        receipt.plan_reply_bag_deltas_and_gold(Some(&nonzero_clear)),
+        Err(E::AttributeMismatch)
+    );
     let mut bad_cera = p;
     bad_cera.cera = i32::MAX as u32 + 1;
-    assert!(matches!(receipt.plan_reply_bag_deltas_and_gold(Some(&bad_cera)), Err(E::Purchase(_))));
+    assert!(matches!(
+        receipt.plan_reply_bag_deltas_and_gold(Some(&bad_cera)),
+        Err(E::Purchase(_))
+    ));
 }
 
 #[test]
 fn locked_and_unauthorized_purchase_yields_no_sealed_delta_and_no_mutation() {
     let store = MemoryCharacterRepository::default();
     let before = store
-        .create(role(500, vec![stack(COLORLESS_SLOT, 3037, 10)], vec![COLORLESS_SLOT]))
+        .create(role(
+            500,
+            vec![stack(COLORLESS_SLOT, 3037, 10)],
+            vec![COLORLESS_SLOT],
+        ))
         .unwrap();
     let rules = rules();
     let service = Seria21Service::new(&store, &rules);
-    let request = Seria21Request { item: 3033, quantity: 2 };
-    assert_eq!(service.buy_trusted(owner(1), context(&before), request), Err(ErrorCode::ItemLocked));
-    assert_eq!(service.buy_trusted(owner(2), context(&before), request), Err(ErrorCode::CharacterUnavailable));
+    let request = Seria21Request {
+        item: 3033,
+        quantity: 2,
+    };
+    assert_eq!(
+        service.buy_trusted(owner(1), context(&before), request),
+        Err(ErrorCode::ItemLocked)
+    );
+    assert_eq!(
+        service.buy_trusted(owner(2), context(&before), request),
+        Err(ErrorCode::CharacterUnavailable)
+    );
     assert_eq!(store.load(owner(1), id(1)).unwrap(), before);
 }

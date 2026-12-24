@@ -72,9 +72,17 @@ impl NativeFactionState {
         if snapshot.job > 15
             || !valid_quest_ids(&snapshot.accepted)
             || !valid_quest_ids(&snapshot.completed)
-            || snapshot.prior_choice.is_some_and(|q| !BRANCH_IDS.contains(&q))
-            || snapshot.question_3868.answer.is_some_and(|a| branch(3868, a).is_none())
-            || snapshot.question_3869.answer.is_some_and(|a| branch(3869, a).is_none())
+            || snapshot
+                .prior_choice
+                .is_some_and(|q| !BRANCH_IDS.contains(&q))
+            || snapshot
+                .question_3868
+                .answer
+                .is_some_and(|a| branch(3868, a).is_none())
+            || snapshot
+                .question_3869
+                .answer
+                .is_some_and(|a| branch(3869, a).is_none())
         {
             return Err(NativeFactionError::InvalidState);
         }

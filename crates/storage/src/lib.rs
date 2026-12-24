@@ -69,9 +69,7 @@ impl fmt::Display for StoreError {
             Self::RevisionOverflow => "character revision overflow",
             Self::Unavailable => "character store unavailable",
             Self::CommitOutcomeUnknown => "commit outcome unknown; reopen and reconcile",
-            Self::NativeStateWouldBeLost => {
-                "refusing to lose initialized native character state"
-            }
+            Self::NativeStateWouldBeLost => "refusing to lose initialized native character state",
         })
     }
 }
