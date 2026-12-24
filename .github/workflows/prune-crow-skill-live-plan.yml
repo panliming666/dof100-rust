@@ -1,0 +1,28 @@
+name: 清理已合入Rust 黑鸦技能与装备规划分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-crow-skill-live-plan.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "0f5dd8c4b9fb05114d530b04ad36185f384c7757"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "0f5dd8c4b9fb05114d530b04ad36185f384c7757"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent a67c3249e3b704611ce99e397b42790fb6d451d4'
+          test "$(git ls-remote origin refs/heads/feature/black-crow-reset-route | cut -f1)" = "a67c3249e3b704611ce99e397b42790fb6d451d4"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent fcc8b6b7775f50ea3576573dc07582b431d8c252'
+          test "$(git ls-remote origin refs/heads/feature/native-pinned-live-transition | cut -f1)" = "fcc8b6b7775f50ea3576573dc07582b431d8c252"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent ffdb765219671d279ca5895bb63fdbf0e80f282c'
+          test "$(git ls-remote origin refs/heads/feature/native-skill179 | cut -f1)" = "ffdb765219671d279ca5895bb63fdbf0e80f282c"
+          git push --atomic --force-with-lease=refs/heads/feature/black-crow-reset-route:a67c3249e3b704611ce99e397b42790fb6d451d4 --force-with-lease=refs/heads/feature/native-pinned-live-transition:fcc8b6b7775f50ea3576573dc07582b431d8c252 --force-with-lease=refs/heads/feature/native-skill179:ffdb765219671d279ca5895bb63fdbf0e80f282c origin :refs/heads/feature/black-crow-reset-route :refs/heads/feature/native-pinned-live-transition :refs/heads/feature/native-skill179
+          test -z "$(git ls-remote origin refs/heads/feature/black-crow-reset-route refs/heads/feature/native-pinned-live-transition refs/heads/feature/native-skill179)"
