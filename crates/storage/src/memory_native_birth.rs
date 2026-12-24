@@ -9,7 +9,9 @@ use dof100_domain::{
     },
     native_birth_item_ledger::NativeBirthItemLedger,
     native_fresh_role::NativeFreshRoleProfile,
+    native_initial_career::InitialSkill,
     native_level_progression::OriginalLevelXp,
+    native_skill179::NativeSkill179State,
     native_starter_move::{NativeStarterMoveState, StarterMoveScope},
 };
 use dof100_domain::{
@@ -29,11 +31,12 @@ pub use fresh_deletion::{
 #[path = "memory_native_pinned_birth.rs"]
 mod pinned;
 pub use pinned::{
-    MemoryPinnedFreshDeletionReceipt, MemoryPinnedStarterMoveReceipt, MemoryPinnedTutorialReceipt,
-    MemoryPinnedTutorialStart, NativePinnedBirthAccountObservation, NativePinnedBirthReceipt,
-    NativePinnedCeraObservation, NativePinnedCommittedRoleRecord,
-    NativePinnedFreshDeletionSelection, NativePinnedMemoryStarterSelection,
-    NativePinnedMemoryTutorialSession, PinnedFreshRoleDeletionRequest,
+    MemoryPinnedFreshDeletionReceipt, MemoryPinnedStarterMoveReceipt,
+    MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart,
+    NativePinnedBirthAccountObservation, NativePinnedBirthReceipt, NativePinnedCeraObservation,
+    NativePinnedCommittedRoleRecord, NativePinnedFreshDeletionSelection,
+    NativePinnedMemoryStarterSelection, NativePinnedMemoryTutorialSession,
+    PinnedFreshRoleDeletionRequest,
 };
 
 #[path = "memory_native_starter_move.rs"]
@@ -45,8 +48,10 @@ pub use starter_move::{
 #[path = "memory_native_tutorial.rs"]
 mod tutorial;
 pub use tutorial::{
-    MemoryTutorialError, MemoryTutorialLevelError, MemoryTutorialLevelReceipt,
-    MemoryTutorialReceipt, MemoryTutorialStart, NativeMemoryTutorialSession,
+    MemorySkill179Error, MemorySkill179Receipt, MemoryTutorialError, MemoryTutorialLevelError,
+    MemoryTutorialLevelReceipt, MemoryTutorialReceipt, MemoryTutorialStart,
+    NativeMemorySkill179Selection, NativeMemoryTutorialSession,
+    SyntheticPostTutorialTownObservation,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +180,9 @@ pub struct NativeCommittedRoleRecord {
     items: NativeBirthItemLedger,
     live_starter: NativeStarterMoveState,
     live_progression: OriginalLevelXp,
+    // None explicitly means the unchanged original Lv1 skill profile.
+    // Some is the sole complete live skill ledger from actual Lv2 onward.
+    live_skill179: Option<NativeSkill179State>,
     native_quests: NativeLiveQuestLedger,
     tutorial_finished: bool,
 }
@@ -200,6 +208,22 @@ impl NativeCommittedRoleRecord {
     /// Sole current level/EXP; the birth profile remains immutable history.
     pub fn live_progression(&self) -> OriginalLevelXp {
         self.live_progression
+    }
+    /// Current complete skill rows: immutable initial history at Lv1 only,
+    /// the sole initialized live ledger after the actual Lv2 transaction.
+    pub fn current_skills(&self) -> &[InitialSkill] {
+        self.live_skill179.as_ref().map_or(
+            self.birth_profile.career().skills(),
+            NativeSkill179State::skills,
+        )
+    }
+    pub fn current_skill_paid_sp(&self) -> u16 {
+        self.live_skill179
+            .as_ref()
+            .map_or(0, NativeSkill179State::paid_sp)
+    }
+    pub fn live_skill179(&self) -> Option<&NativeSkill179State> {
+        self.live_skill179.as_ref()
     }
     /// Actual live role flag; the birth profile remains immutable historical initialization.
     pub fn tutorial_finished(&self) -> bool {
@@ -471,6 +495,7 @@ impl MemoryNativeBirthRepository {
             items: candidate.items().clone(),
             live_starter,
             live_progression: candidate.profile().progression(),
+            live_skill179: None,
             native_quests: NativeLiveQuestLedger::fresh(),
             tutorial_finished: false,
         };
