@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.88"
 publish = false
 
-[dev-dependencies]
+[dependencies]
 dof100-domain = { path = "../../crates/domain" }
 dof100-storage = { path = "../../crates/storage" }
 mysql = { version = "=28.0.4", default-features = false, features = ["minimal-rust"] }
