@@ -277,28 +277,66 @@ fn actual_tutorial_completion_rejects_any_birth_encoding() {
     use dof100_domain::native_tutorial::ordinary_tutorial;
     use dof100_storage::memory_native_birth::MemoryTutorialStart;
     let store = MemoryNativeBirthRepository::new_synthetic(SyntheticBirthRealm {
-        realm: realm(1), world_revision: 8, next_id: 100, configured_max: 50,
-        accounts: vec![SyntheticBirthAccount { owner: owner(1), roster_revision: 10, wallet: Some(SyntheticCeraSeed { amount: 10, revision: 1 }) }],
-    }).unwrap();
+        realm: realm(1),
+        world_revision: 8,
+        next_id: 100,
+        configured_max: 50,
+        accounts: vec![SyntheticBirthAccount {
+            owner: owner(1),
+            roster_revision: 10,
+            wallet: Some(SyntheticCeraSeed {
+                amount: 10,
+                revision: 1,
+            }),
+        }],
+    })
+    .unwrap();
     let req = NativeRosterRequest {
-        realm: realm(1), owner: owner(1), expected_world_revision: 8, expected_account_revision: 10,
-        name: NativeAsciiRoleName::new(b"Ready").unwrap(), job: 0, raw_branch: 0,
+        realm: realm(1),
+        owner: owner(1),
+        expected_world_revision: 8,
+        expected_account_revision: 10,
+        name: NativeAsciiRoleName::new(b"Ready").unwrap(),
+        job: 0,
+        raw_branch: 0,
     };
     let before = store.observe_account(realm(1), owner(1)).unwrap();
     let candidate = store.plan_birth(owner(1), &req, NOW).unwrap();
     let codec = NativeBirthCodec::new(nz(1));
     let prepared = codec.prepare_uncommitted(&candidate).unwrap();
-    let receipt = store.commit_birth(owner(1), &candidate, before.wallet()).unwrap();
+    let receipt = store
+        .commit_birth(owner(1), &candidate, before.wallet())
+        .unwrap();
     assert_eq!(codec.encode(receipt.role()).unwrap(), prepared);
     let id = receipt.role().identity().id;
-    let mut session = store.start_tutorial(owner(1), MemoryTutorialStart {
-        realm: realm(1), character: id, expected_role_revision: 0, run: nz(1), dungeon: ordinary_tutorial(0).unwrap().dungeon,
-    }).unwrap();
+    let mut session = store
+        .start_tutorial(
+            owner(1),
+            MemoryTutorialStart {
+                realm: realm(1),
+                character: id,
+                expected_role_revision: 0,
+                run: nz(1),
+                dungeon: ordinary_tutorial(0).unwrap().dungeon,
+            },
+        )
+        .unwrap();
     let first = session.route().rooms[0];
-    session.observe_loaded(session.scope(), first.map, first.x, first.y).unwrap();
-    let boss = session.route().rooms.iter().find(|row| row.map == session.route().boss_map).unwrap();
-    session.observe_loaded(session.scope(), boss.map, boss.x, boss.y).unwrap();
-    session.observe_settlement(session.scope(), boss.map, boss.enemies).unwrap();
+    session
+        .observe_loaded(session.scope(), first.map, first.x, first.y)
+        .unwrap();
+    let boss = session
+        .route()
+        .rooms
+        .iter()
+        .find(|row| row.map == session.route().boss_map)
+        .unwrap();
+    session
+        .observe_loaded(session.scope(), boss.map, boss.x, boss.y)
+        .unwrap();
+    session
+        .observe_settlement(session.scope(), boss.map, boss.enemies)
+        .unwrap();
     store.commit_tutorial(realm(1), owner(1), &session).unwrap();
     let changed = store.load_role(realm(1), owner(1), id).unwrap();
     assert!(changed.tutorial_finished());
