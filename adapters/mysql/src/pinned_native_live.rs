@@ -13,6 +13,7 @@ use dof100_domain::{
         NativePinnedRosterObservation, NativePinnedRosterRequest, NativePinnedRosterView,
     },
     native_starter_move::{StarterMoveReceipt, StarterMoveRequest},
+    native_tutorial::{NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialRoute, TutorialScope},
 };
 use dof100_storage::{
     native_pinned_birth_codec::{NativePinnedBirthCodec, NativePinnedBirthCodecError},
@@ -32,6 +33,7 @@ use std::{
     num::NonZeroU64,
     os::unix::fs::{FileTypeExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -73,6 +75,9 @@ pub enum MysqlPinnedLiveError {
     BirthCodec(NativePinnedBirthCodecError),
     LiveCodec(NativePinnedLiveCodecError),
     Transition(NativePinnedLiveTransitionError),
+    Tutorial(TutorialError),
+    WrongRepository,
+    NotSettled,
     StaleRole,
     InvalidRecord,
     AlreadyExists,
@@ -255,6 +260,76 @@ impl MysqlPinnedLiveMoveProposal {
     }
 }
 
+/// Selected ordinary tutorial role and trusted host-allocated run ID.
+/// Role revision and the local run observation revision are independent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MysqlPinnedLiveTutorialStart {
+    pub realm: NativeRealmKey,
+    pub profile_id: String,
+    pub character: CharacterId,
+    pub expected_role_revision: u64,
+    pub run: NonZeroU64,
+    pub dungeon: u32,
+}
+
+/// Bound to an actual SQL observation and this repository instance.
+/// Only the trusted host can feed verified original room/combat observations;
+/// neither native client packets nor an arbitrary flag constitute this proof.
+pub struct MysqlPinnedLiveTutorialSession<'a> {
+    repository: &'a MysqlPinnedLiveRepository,
+    selection: NativePinnedLiveSelection,
+    account: MysqlPinnedLiveAccountObservation,
+    before: ValidatedNativePinnedLivePayload,
+    before_bytes: Vec<u8>,
+    token: Arc<()>,
+    origin: TutorialScope,
+    run: NativeTutorialRun,
+    settled: Option<PendingTutorialCompletion>,
+}
+impl MysqlPinnedLiveTutorialSession<'_> {
+    pub fn scope(&self) -> TutorialScope { self.run.scope() }
+    pub fn route(&self) -> &'static TutorialRoute { self.run.route() }
+
+    pub fn observe_loaded(&mut self, scope: TutorialScope, map: u32, x: u8, y: u8) -> Result<(), MysqlPinnedLiveError> {
+        self.run.observe_loaded(scope, map, x, y).map_err(MysqlPinnedLiveError::Tutorial)
+    }
+
+    /// Independent trusted combat observation, not a raw death/leave packet.
+    /// This prepares a sealed run candidate, not a persistent write.
+    pub fn observe_settlement(&mut self, scope: TutorialScope, map: u32, defeated: &[u16]) -> Result<(), MysqlPinnedLiveError> {
+        let candidate = self.run.observe_settlement(scope, map, defeated).map_err(MysqlPinnedLiveError::Tutorial)?;
+        self.settled = Some(candidate);
+        Ok(())
+    }
+}
+
+/// Actual successful SQL commit; session binding is not transferable to
+/// another run/repository. No original return packet or XP/reward is issued.
+pub struct MysqlPinnedLiveTutorialReceipt<'a> {
+    repository: &'a MysqlPinnedLiveRepository,
+    token: Arc<()>,
+    candidate: PendingTutorialCompletion,
+    settled_scope: TutorialScope,
+    role: ValidatedNativePinnedLivePayload,
+    account: MysqlPinnedLiveAccountObservation,
+    previous_role_revision: u64,
+}
+impl MysqlPinnedLiveTutorialReceipt<'_> {
+    pub fn role(&self) -> &ValidatedNativePinnedLivePayload { &self.role }
+    pub fn account(&self) -> &MysqlPinnedLiveAccountObservation { &self.account }
+    pub fn previous_role_revision(&self) -> u64 { self.previous_role_revision }
+
+    pub fn belongs_to(&self, session: &MysqlPinnedLiveTutorialSession<'_>) -> bool {
+        std::ptr::eq(self.repository, session.repository)
+            && Arc::ptr_eq(&self.token, &session.token)
+            && session.settled == Some(self.candidate)
+            && session.scope() == self.settled_scope
+            && session.before.revision() == self.previous_role_revision
+            && session.before.identity() == self.role.identity()
+            && self.role.tutorial_finished()
+    }
+}
+
 struct LockedRealm {
     view: NativePinnedRosterView,
     revision: u64,
@@ -430,7 +505,7 @@ impl MysqlPinnedLiveRepository {
             .live_codec
             .decode(&live_payload.ok_or(E::InvalidRecord)?, &identity, revision)
             .map_err(E::LiveCodec)?;
-        if live.birth() != &birth || live.tutorial_finished() {
+        if live.birth() != &birth {
             return Err(E::InvalidRecord);
         }
         Ok(live)
@@ -693,6 +768,108 @@ impl MysqlPinnedLiveRepository {
             Ok(MysqlPinnedLiveMoveReceipt {
                 role, account, previous_role_revision: selection.expected_role_revision,
                 movement: pending.movement(),
+            })
+        })
+    }
+
+    /// Select the actual current SQL role under the realm/owner/role locks,
+    /// then create a strictly scoped ordinary tutorial session.
+    pub fn start_pinned_tutorial(
+        &self,
+        caller: AccountId,
+        request: MysqlPinnedLiveTutorialStart,
+    ) -> Result<MysqlPinnedLiveTutorialSession<'_>, MysqlPinnedLiveError> {
+        use MysqlPinnedLiveError as E;
+        self.check_profile(&request.profile_id)?;
+        self.transaction(|tx| {
+            let current = self.lock_realm(tx, request.realm, caller)?;
+            let account = current.observe(request.realm, caller)?;
+            if account.wallet.is_none() { return Err(E::UnknownWallet); }
+            let (before, before_bytes) = self.read_locked_on(tx, request.realm, caller, request.character)?;
+            if before.revision() != request.expected_role_revision { return Err(E::StaleRole); }
+            if before.tutorial_finished() { return Err(E::Transition(NativePinnedLiveTransitionError::AlreadyFinished)); }
+            let selection = NativePinnedLiveSelection {
+                realm: request.realm, owner: caller, character: request.character,
+                expected_role_revision: request.expected_role_revision,
+            };
+            let origin = TutorialScope { owner: caller, character: request.character, run: request.run, revision: 0 };
+            let run = NativeTutorialRun::start(origin, before.birth().profile(), request.dungeon).map_err(E::Tutorial)?;
+            Ok(MysqlPinnedLiveTutorialSession {
+                repository: self, selection, account, before, before_bytes, token: Arc::new(()),
+                origin, run, settled: None,
+            })
+        })
+    }
+
+    /// Only a repository-issued real settled session can commit the flag.
+    /// Role/world revisions advance once; all assets, birth facts, roster and
+    /// cash wallet remain unchanged. Actual commit errors are not retried.
+    pub fn commit_pinned_tutorial<'a>(
+        &'a self,
+        realm: NativeRealmKey,
+        profile_id: &str,
+        caller: AccountId,
+        session: &MysqlPinnedLiveTutorialSession<'a>,
+    ) -> Result<MysqlPinnedLiveTutorialReceipt<'a>, MysqlPinnedLiveError> {
+        use MysqlPinnedLiveError as E;
+        self.check_profile(profile_id)?;
+        if !std::ptr::eq(self, session.repository) { return Err(E::WrongRepository); }
+        let selection = session.selection;
+        if selection.realm != realm || selection.owner != caller {
+            return Err(E::Transition(NativePinnedLiveTransitionError::WrongScope));
+        }
+        let candidate = session.settled.ok_or(E::NotSettled)?;
+        session.run.verify_settled_candidate(session.origin, candidate).map_err(E::Tutorial)?;
+        self.transaction(|tx| {
+            let current = self.lock_realm(tx, realm, caller)?;
+            let before_account = current.observe(realm, caller)?;
+            if before_account.wallet.is_none() { return Err(E::UnknownWallet); }
+            if before_account != session.account { return Err(E::StaleRole); }
+            let (role, before_bytes) = self.read_locked_on(tx, realm, caller, selection.character)?;
+            if role != session.before || before_bytes != session.before_bytes {
+                return Err(E::StaleRole);
+            }
+            let pending = self.live_codec.plan_tutorial_completion(
+                &session.before, selection, session.origin, &session.run, candidate,
+            ).map_err(E::Transition)?;
+            self.live_codec.revalidate_tutorial_completion(
+                &role, selection, session.origin, &session.run, candidate, &pending,
+            ).map_err(E::Transition)?;
+            if before_bytes.as_slice() != pending.before_bytes() {
+                return Err(E::InvalidRecord);
+            }
+            let world_revision = current.revision.checked_add(1).ok_or(E::InvalidRecord)?;
+            tx.exec_drop(
+                "UPDATE pinned_live_roles SET role_revision=?,live_payload=? WHERE realm_id=? AND owner_id=? AND role_id=? AND role_revision=? AND live_payload=?",
+                (pending.after().revision(), pending.after_bytes(), realm.get(), caller.get(), selection.character.get(),
+                 selection.expected_role_revision, pending.before_bytes())
+            ).map_err(|_| E::Unavailable)?;
+            if tx.affected_rows() != 1 { return Err(E::InvalidRecord); }
+            tx.exec_drop(
+                "UPDATE pinned_live_realms SET world_revision=? WHERE realm_id=? AND world_revision=? AND next_id=?",
+                (world_revision, realm.get(), current.revision, current.next_id)
+            ).map_err(|_| E::Unavailable)?;
+            if tx.affected_rows() != 1 { return Err(E::InvalidRecord); }
+            let locked = self.lock_realm(tx, realm, caller)?;
+            let account = locked.observe(realm, caller)?;
+            let (role, bytes) = self.read_locked_on(tx, realm, caller, selection.character)?;
+            if &role != pending.after()
+                || bytes.as_slice() != pending.after_bytes()
+                || !role.tutorial_finished()
+                || role.birth() != pending.before().birth()
+                || role.live_starter() != pending.before().live_starter()
+                || account.wallet != before_account.wallet
+                || account.roster != before_account.roster
+                || account.roster_revision != before_account.roster_revision
+                || account.world_revision != world_revision
+                || locked.next_id != current.next_id
+            {
+                return Err(E::InvalidRecord);
+            }
+            Ok(MysqlPinnedLiveTutorialReceipt {
+                repository: self, token: Arc::clone(&session.token), candidate,
+                settled_scope: pending.settled_scope(),
+                role, account, previous_role_revision: selection.expected_role_revision,
             })
         })
     }

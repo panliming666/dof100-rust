@@ -64,6 +64,7 @@ CREATE TABLE pinned_live_roles (
 ) ENGINE=InnoDB;
 INSERT INTO pinned_live_realms VALUES
     (7001,8,100,32,3,'nnc1-dotnet10.0.16-linux-x64-icu78.2:9a96cd9bbc1ebe3b1b31db13c009b6f27a76f9cbd02fc533e0e7107bc2e7de38',UNHEX('9a96cd9bbc1ebe3b1b31db13c009b6f27a76f9cbd02fc533e0e7107bc2e7de38')),
+    (7003,100,100,32,3,'nnc1-dotnet10.0.16-linux-x64-icu78.2:9a96cd9bbc1ebe3b1b31db13c009b6f27a76f9cbd02fc533e0e7107bc2e7de38',UNHEX('9a96cd9bbc1ebe3b1b31db13c009b6f27a76f9cbd02fc533e0e7107bc2e7de38')),
     -- Independent malformed admin-only test row: unsupported profile, no accounts.
     (7002,0,1,32,3,'unverified',UNHEX(REPEAT('00',32)));
 INSERT INTO pinned_live_accounts VALUES
@@ -71,7 +72,10 @@ INSERT INTO pinned_live_accounts VALUES
     (7001,2,20,2147483647,8),
     (7001,3,30,1500,9),
     (7001,4,40,NULL,NULL),
-    (7001,5,50,123,10);
+    (7001,5,50,123,10),
+    (7003,1,10,0,7),
+    (7003,2,20,2147483647,8),
+    (7003,5,50,123,10);
 -- Actual movement trigger: the role update occurs first; rejecting the
 -- subsequent realm revision update must roll back that role update.
 -- Owner 5 starts at revision 0 and may legitimately be born.
