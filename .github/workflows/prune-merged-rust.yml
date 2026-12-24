@@ -1,0 +1,36 @@
+name: Rust 清理已合并功能分支
+on:
+  push:
+    branches: ['ci/rust-branch-cleanup']
+    paths: ['.github/workflows/prune-merged-rust.yml']
+permissions:
+  contents: read
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: true
+          sparse-checkout: .github/workflows
+          sparse-checkout-cone-mode: true
+      - name: Verify all exact refs are ancestors of dev and delete
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = '1199ea09fa7c57b3ecd6c32433b4254835fe8da2'
+          git fetch --depth=20 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = '1199ea09fa7c57b3ecd6c32433b4254835fe8da2'
+          test "$(git ls-remote origin refs/heads/feature/native-bag-move-contract | cut -f1)" = '2f103420867c9bb5212bcf4892836cb286e1c07b'
+          git merge-base --is-ancestor '2f103420867c9bb5212bcf4892836cb286e1c07b' '1199ea09fa7c57b3ecd6c32433b4254835fe8da2'
+          test "$(git ls-remote origin refs/heads/feature/native-bag-slot-state | cut -f1)" = 'b0892bffd243aa7500567bb5a89047f5f3af8622'
+          git merge-base --is-ancestor 'b0892bffd243aa7500567bb5a89047f5f3af8622' '1199ea09fa7c57b3ecd6c32433b4254835fe8da2'
+          test "$(git ls-remote origin refs/heads/feature/native-title-wear-contract | cut -f1)" = '1199ea09fa7c57b3ecd6c32433b4254835fe8da2'
+          git merge-base --is-ancestor '1199ea09fa7c57b3ecd6c32433b4254835fe8da2' '1199ea09fa7c57b3ecd6c32433b4254835fe8da2'
+          test "$(git ls-remote origin refs/heads/feature/seria-shop-contract | cut -f1)" = 'fbba021e81d2e2f9ad3345773252d8ea07e85659'
+          git merge-base --is-ancestor 'fbba021e81d2e2f9ad3345773252d8ea07e85659' '1199ea09fa7c57b3ecd6c32433b4254835fe8da2'
+          git push --atomic '--force-with-lease=refs/heads/feature/native-bag-move-contract:2f103420867c9bb5212bcf4892836cb286e1c07b' '--force-with-lease=refs/heads/feature/native-bag-slot-state:b0892bffd243aa7500567bb5a89047f5f3af8622' '--force-with-lease=refs/heads/feature/native-title-wear-contract:1199ea09fa7c57b3ecd6c32433b4254835fe8da2' '--force-with-lease=refs/heads/feature/seria-shop-contract:fbba021e81d2e2f9ad3345773252d8ea07e85659' origin ':refs/heads/feature/native-bag-move-contract' ':refs/heads/feature/native-bag-slot-state' ':refs/heads/feature/native-title-wear-contract' ':refs/heads/feature/seria-shop-contract'
+          test -z "$(git ls-remote origin refs/heads/feature/native-bag-move-contract refs/heads/feature/native-bag-slot-state refs/heads/feature/native-title-wear-contract refs/heads/feature/seria-shop-contract)"
