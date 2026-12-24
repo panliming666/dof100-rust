@@ -279,3 +279,6 @@ impl ServerBody {
         }
     }
 }
+
+mod seria_shop;
+pub use seria_shop::{SERIA21_REPLY_KEY, Seria21Accepted, Seria21Reply, Seria21Request};
