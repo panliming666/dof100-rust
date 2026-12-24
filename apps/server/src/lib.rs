@@ -248,3 +248,9 @@ pub use seria21::{
     CommittedSeria21, Seria21Context, Seria21Phase, Seria21ProjectionError, Seria21Service,
     TrustedSeria21Projection,
 };
+
+mod native_collection;
+pub use native_collection::{
+    NativeCollectionQuestState, NativeCollectionReport, NativeCollectionService,
+    SUPPORTED_NATIVE_COLLECTION_QUESTS,
+};
