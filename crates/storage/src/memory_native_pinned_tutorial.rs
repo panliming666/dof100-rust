@@ -4,8 +4,7 @@ use super::{NativePinnedCommittedRoleRecord, check_profile};
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
     native_tutorial::{
-        NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialReturn, TutorialRoute,
-        TutorialScope,
+        NativeTutorialRun, PendingTutorialCompletion, TutorialReturn, TutorialRoute, TutorialScope,
     },
 };
 use std::{num::NonZeroU64, sync::Arc};
