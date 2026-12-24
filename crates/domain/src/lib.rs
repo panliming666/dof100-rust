@@ -341,3 +341,6 @@ pub mod native_fresh_role;
 
 /// Independent fresh native item ledger; no actual Character or storage mutation.
 pub mod native_birth_item_ledger;
+
+/// Canonical names for the pinned .NET Linux ICU profile, independent from the ASCII roster.
+pub mod native_encoded_name;
