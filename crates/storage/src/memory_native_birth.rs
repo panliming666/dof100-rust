@@ -31,12 +31,13 @@ pub use fresh_deletion::{
 #[path = "memory_native_pinned_birth.rs"]
 mod pinned;
 pub use pinned::{
-    MemoryPinnedFreshDeletionReceipt, MemoryPinnedStarterMoveReceipt,
+    MemoryPinnedFreshDeletionReceipt, MemoryPinnedSkill179Receipt, MemoryPinnedStarterMoveReceipt,
     MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart,
     NativePinnedBirthAccountObservation, NativePinnedBirthReceipt, NativePinnedCeraObservation,
     NativePinnedCommittedRoleRecord, NativePinnedFreshDeletionSelection,
-    NativePinnedMemoryStarterSelection, NativePinnedMemoryTutorialSession,
-    PinnedFreshRoleDeletionRequest,
+    NativePinnedMemorySkill179Selection, NativePinnedMemoryStarterSelection,
+    NativePinnedMemoryTutorialSession, PinnedFreshRoleDeletionRequest,
+    SyntheticPinnedPostTutorialTownObservation,
 };
 
 #[path = "memory_native_starter_move.rs"]

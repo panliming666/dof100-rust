@@ -701,3 +701,35 @@ fn maximum_role_revision_rejects_pure_move_without_overflow_or_publication() {
     assert_eq!(before.revision(), u64::MAX);
     assert_eq!(loaded(&store, actual.identity().id), actual);
 }
+
+#[test]
+fn pure_tutorial_candidate_validates_exact_settled_run_and_matches_actual_memory() {
+    use dof100_domain::native_tutorial::{NativeTutorialRun, TutorialError, TutorialScope};
+    use dof100_storage::native_pinned_live_codec::NativePinnedLiveTransitionError as T;
+    let store = repo();
+    let born = birth(&store,CJK,0,0);
+    let npl = codec();
+    let before = npl.decode(&npl.encode(&born).unwrap(),born.identity(),0).unwrap();
+    let select = pure_selection(&born);
+    let origin=TutorialScope{owner:owner(1),character:born.identity().id,run:nz(42),revision:0};
+    let dungeon=ordinary_tutorial(0).unwrap().dungeon;
+    let mut run=NativeTutorialRun::start(origin,born.birth_profile(),dungeon).unwrap();
+    let first=run.route().rooms[0];
+    run.observe_loaded(run.scope(),first.map,first.x,first.y).unwrap();
+    let boss=run.route().rooms.iter().find(|row|row.map==run.route().boss_map).unwrap();
+    run.observe_loaded(run.scope(),boss.map,boss.x,boss.y).unwrap();
+    let candidate=run.observe_settlement(run.scope(),boss.map,boss.enemies).unwrap();
+    let other=NativeTutorialRun::start(TutorialScope{run:nz(43),..origin},born.birth_profile(),dungeon).unwrap();
+    assert_eq!(npl.plan_tutorial_completion(&before,select,origin,&other,candidate),Err(T::Tutorial(TutorialError::WrongCompletion)));
+    let pending=npl.plan_tutorial_completion(&before,select,origin,&run,candidate).unwrap();
+    assert!(pending.after().tutorial_finished());
+    assert_eq!(pending.after().revision(),1);
+    assert_eq!(pending.after().live_starter(),before.live_starter());
+    assert_eq!(pending.after().birth(),before.birth());
+    assert_eq!(npl.revalidate_tutorial_completion(&before,select,origin,&run,candidate,&pending),Ok(()));
+    assert_eq!(loaded(&store,born.identity().id),born);
+    let after=finish_tutorial(&store,&born);
+    assert_eq!(npl.encode(&after).unwrap(),pending.after_bytes());
+    let after=npl.decode(pending.after_bytes(),born.identity(),1).unwrap();
+    assert_eq!(npl.revalidate_tutorial_completion(&after,select,origin,&run,candidate,&pending),Err(T::StaleRole));
+}

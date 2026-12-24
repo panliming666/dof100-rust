@@ -16,6 +16,7 @@ use dof100_domain::{
     native_pinned_birth_candidate::NativePinnedBirthCandidate,
     native_pinned_roster::NativePinnedRosterMember,
     native_starter_equipment::FreshStarterAttributes,
+    native_tutorial::{NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialScope, ordinary_tutorial},
     native_starter_move::{
         NativeStarterMoveState, StarterMoveError, StarterMoveReceipt, StarterMoveRequest,
         StarterMoveScope, StarterMoveTarget,
@@ -98,6 +99,8 @@ pub enum NativePinnedLiveTransitionError {
     RequestMismatch,
     CurrentChanged,
     Move(StarterMoveError),
+    Tutorial(TutorialError),
+    AlreadyFinished,
     RevisionOverflow,
 }
 impl From<NativePinnedLiveCodecError> for NativePinnedLiveTransitionError {
@@ -160,6 +163,27 @@ impl PendingNativePinnedStarterMove {
     pub fn movement(&self) -> StarterMoveReceipt {
         self.movement
     }
+}
+
+/// A pure uncommitted tutorial state transition from the exact settled run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingNativePinnedTutorial {
+    selection: NativePinnedLiveSelection,
+    origin: TutorialScope,
+    settled: TutorialScope,
+    candidate: PendingTutorialCompletion,
+    before: ValidatedNativePinnedLivePayload,
+    before_bytes: Vec<u8>,
+    after: ValidatedNativePinnedLivePayload,
+    after_bytes: Vec<u8>,
+}
+impl PendingNativePinnedTutorial {
+    pub fn selection(&self) -> NativePinnedLiveSelection { self.selection }
+    pub fn before(&self) -> &ValidatedNativePinnedLivePayload { &self.before }
+    pub fn before_bytes(&self) -> &[u8] { &self.before_bytes }
+    pub fn after(&self) -> &ValidatedNativePinnedLivePayload { &self.after }
+    pub fn after_bytes(&self) -> &[u8] { &self.after_bytes }
+    pub fn settled_scope(&self) -> TutorialScope { self.settled }
 }
 
 pub struct NativePinnedLiveCodec {
@@ -339,6 +363,77 @@ impl NativePinnedLiveCodec {
             return Err(E::CurrentChanged);
         }
         if &self.plan_starter_move(current, selection, request)? != pending {
+            return Err(E::CurrentChanged);
+        }
+        Ok(())
+    }
+
+    /// Purely prepare the original one-time tutorial flag transition from
+    /// a real run's sealed settled candidate. The host must independently
+    /// bind that run to a current repository-issued session.
+    pub fn plan_tutorial_completion(
+        &self,
+        before: &ValidatedNativePinnedLivePayload,
+        selection: NativePinnedLiveSelection,
+        origin: TutorialScope,
+        run: &NativeTutorialRun,
+        candidate: PendingTutorialCompletion,
+    ) -> Result<PendingNativePinnedTutorial, NativePinnedLiveTransitionError> {
+        use NativePinnedLiveTransitionError as E;
+        let identity = before.identity();
+        if identity.realm != selection.realm || identity.owner != selection.owner
+            || identity.id != selection.character || origin.owner != selection.owner
+            || origin.character != selection.character || origin.revision != 0
+        {
+            return Err(E::WrongScope);
+        }
+        if before.revision() != selection.expected_role_revision { return Err(E::StaleRole); }
+        if before.tutorial_finished() { return Err(E::AlreadyFinished); }
+        if before.generation != self.generation { return Err(NativePinnedLiveCodecError::RulesMismatch.into()); }
+        if ordinary_tutorial(before.birth().profile().career().job()) != Some(run.route()) {
+            return Err(E::Tutorial(TutorialError::RouteMismatch));
+        }
+        run.verify_settled_candidate(origin, candidate).map_err(E::Tutorial)?;
+        let history = self.birth_codec.encode_historical_birth(identity, before.birth().profile(), before.birth().items())
+            .map_err(NativePinnedLiveCodecError::Birth)?;
+        let before_bytes = self.canonical(&history, before.revision(), false, before.live_starter())?;
+        if self.decode(&before_bytes, identity, before.revision())? != *before {
+            return Err(E::CurrentChanged);
+        }
+        let revision = before.revision().checked_add(1).ok_or(E::RevisionOverflow)?;
+        let after_bytes = self.canonical(&history, revision, true, before.live_starter())?;
+        let after = self.decode(&after_bytes, identity, revision)?;
+        if after.birth() != before.birth() || after.live_starter() != before.live_starter()
+            || !after.tutorial_finished()
+        {
+            return Err(E::CurrentChanged);
+        }
+        Ok(PendingNativePinnedTutorial {
+            selection, origin, settled: run.scope(), candidate, before: before.clone(),
+            before_bytes, after, after_bytes,
+        })
+    }
+
+    /// Recompute the exact same settled proof against the actual locked
+    /// current state; this is not a save or a committed tutorial receipt.
+    pub fn revalidate_tutorial_completion(
+        &self,
+        current: &ValidatedNativePinnedLivePayload,
+        selection: NativePinnedLiveSelection,
+        origin: TutorialScope,
+        run: &NativeTutorialRun,
+        candidate: PendingTutorialCompletion,
+        pending: &PendingNativePinnedTutorial,
+    ) -> Result<(), NativePinnedLiveTransitionError> {
+        use NativePinnedLiveTransitionError as E;
+        if selection != pending.selection || origin != pending.origin || candidate != pending.candidate
+            || run.scope() != pending.settled
+        {
+            return Err(E::RequestMismatch);
+        }
+        if current.revision() != pending.before.revision() { return Err(E::StaleRole); }
+        if current != &pending.before { return Err(E::CurrentChanged); }
+        if &self.plan_tutorial_completion(current, selection, origin, run, candidate)? != pending {
             return Err(E::CurrentChanged);
         }
         Ok(())
