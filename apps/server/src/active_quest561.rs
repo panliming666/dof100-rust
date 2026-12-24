@@ -1,12 +1,12 @@
-//! C25 实际提交后的限定 N561 只读规划，不提供网络路由。
+//! C21/C25 实际提交后的限定 N561 只读规划，不提供网络路由。
 use crate::{
-    AWAKENING_MATERIAL_GATES, CommittedRogerProduction, ErrorCode, NativeCollectionQuestState,
-    SUPPORTED_NATIVE_COLLECTION_QUESTS, TrustedAwakeningMaterialState,
+    AWAKENING_MATERIAL_GATES, CommittedRogerProduction, CommittedSeria21, ErrorCode,
+    NativeCollectionQuestState, SUPPORTED_NATIVE_COLLECTION_QUESTS, TrustedAwakeningMaterialState,
     native_awakening_materials::inspect_awakening_snapshot,
     native_collection::inspect_collection_snapshot,
 };
 use dof100_domain::AccountId;
-use dof100_storage::{CharacterRepository, CharacterVersion};
+use dof100_storage::{CharacterRepository, CharacterVersion, VersionedCharacter};
 use dof100_wire::{ActiveQuest561, ActiveQuest561Row};
 
 /// 仅由可信原版任务子系统提供完整的原始和有效接受集合及完成记录。
@@ -38,7 +38,28 @@ impl<'a, R: CharacterRepository> ActiveQuest561Service<'a, R> {
         committed: &CommittedRogerProduction,
         evidence: Option<TrustedActiveQuest561<'_>>,
     ) -> Result<Option<ActiveQuest561>, ErrorCode> {
-        let saved = committed.character();
+        self.plan_collection_after_saved(caller, committed.character(), evidence)
+    }
+
+    /// Original C21 publishes N561 only for relevant accepted quests. This
+    /// narrow contract accepts a complete set of supported collection tasks,
+    /// or no accepted tasks (no notification), never a guessed partial list.
+    pub fn plan_after_seria_trusted(
+        &self,
+        caller: AccountId,
+        committed: &CommittedSeria21,
+        evidence: Option<TrustedActiveQuest561<'_>>,
+    ) -> Result<Option<ActiveQuest561>, ErrorCode> {
+        self.plan_collection_after_saved(caller, committed.character(), evidence)
+    }
+
+    // Only sealed C21/C25 public entry points may supply this saved row.
+    fn plan_collection_after_saved(
+        &self,
+        caller: AccountId,
+        saved: &VersionedCharacter,
+        evidence: Option<TrustedActiveQuest561<'_>>,
+    ) -> Result<Option<ActiveQuest561>, ErrorCode> {
         let version = CharacterVersion {
             owner: saved.state.owner(),
             id: saved.state.id(),
@@ -82,7 +103,7 @@ impl<'a, R: CharacterRepository> ActiveQuest561Service<'a, R> {
             return Err(ErrorCode::Conflict);
         }
         if accepted.is_empty() {
-            // Original C25 emits no N561 when raw accepted is empty.
+            // Neither original C21 nor C25 emits N561 when raw accepted is empty.
             return Ok(None);
         }
         let state = NativeCollectionQuestState {
@@ -104,9 +125,9 @@ impl<'a, R: CharacterRepository> ActiveQuest561Service<'a, R> {
     }
 }
 
-/// The extended post-C25 snapshot still requires complete original active
+/// The extended post-C21/C25 snapshot still requires complete original active
 /// task facts. Job/grow come from the same trusted original role version,
-/// not from C25 or an inferred character default.
+/// not from C21/C25 or an inferred character default.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TrustedActiveQuest561Materials<'a> {
     pub base: TrustedActiveQuest561<'a>,
@@ -125,7 +146,26 @@ impl<'a, R: CharacterRepository> ActiveQuest561Service<'a, R> {
         committed: &CommittedRogerProduction,
         evidence: Option<TrustedActiveQuest561Materials<'_>>,
     ) -> Result<Option<ActiveQuest561>, ErrorCode> {
-        let saved = committed.character();
+        self.plan_materials_after_saved(caller, committed.character(), evidence)
+    }
+
+    /// Same fully supported ordinary collection set plus at most one exact
+    /// first-awakening material objective, from a real C21 saved row.
+    pub fn plan_materials_after_seria_trusted(
+        &self,
+        caller: AccountId,
+        committed: &CommittedSeria21,
+        evidence: Option<TrustedActiveQuest561Materials<'_>>,
+    ) -> Result<Option<ActiveQuest561>, ErrorCode> {
+        self.plan_materials_after_saved(caller, committed.character(), evidence)
+    }
+
+    fn plan_materials_after_saved(
+        &self,
+        caller: AccountId,
+        saved: &VersionedCharacter,
+        evidence: Option<TrustedActiveQuest561Materials<'_>>,
+    ) -> Result<Option<ActiveQuest561>, ErrorCode> {
         let version = CharacterVersion {
             owner: saved.state.owner(),
             id: saved.state.id(),
