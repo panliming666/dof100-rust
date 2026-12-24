@@ -12,6 +12,12 @@ use dof100_domain::{
 };
 use std::{collections::BTreeMap, sync::RwLock};
 
+#[path = "memory_native_tutorial.rs"]
+mod tutorial;
+pub use tutorial::{
+    MemoryTutorialError, MemoryTutorialReceipt, MemoryTutorialStart, NativeMemoryTutorialSession,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyntheticCeraSeed {
     pub amount: i32,
@@ -133,6 +139,7 @@ pub struct NativeCommittedRoleRecord {
     birth_profile: NativeFreshRoleProfile,
     items: NativeBirthItemLedger,
     native_quests: NativeLiveQuestLedger,
+    tutorial_finished: bool,
 }
 impl NativeCommittedRoleRecord {
     pub fn identity(&self) -> &NativeRosterMember {
@@ -146,6 +153,10 @@ impl NativeCommittedRoleRecord {
     }
     pub fn items(&self) -> &NativeBirthItemLedger {
         &self.items
+    }
+    /// Actual live role flag; the birth profile remains immutable historical initialization.
+    pub fn tutorial_finished(&self) -> bool {
+        self.tutorial_finished
     }
     pub fn native_quests(&self) -> &NativeLiveQuestLedger {
         &self.native_quests
@@ -338,6 +349,7 @@ impl MemoryNativeBirthRepository {
             birth_profile: candidate.profile().clone(),
             items: candidate.items().clone(),
             native_quests: NativeLiveQuestLedger::fresh(),
+            tutorial_finished: false,
         };
         let mut staged = current.clone();
         staged.world_revision = allocation.proposed_world_revision();

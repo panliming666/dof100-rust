@@ -350,3 +350,6 @@ pub mod native_encoded_name;
 
 /// Ordinary original tutorial route and trusted completion planning.
 pub mod native_tutorial;
+
+/// Pure fixed-profile identity observation and allocation, separate from legacy ASCII.
+pub mod native_pinned_roster;
