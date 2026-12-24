@@ -110,3 +110,6 @@ FATIGUE_SELF_TEST_PASS revision=1 remaining=155 used=1 limit=156 backend=memory 
 
 
 原版原生背包 V3 第一切片：赛丽亚15商品及3037的原生槽、锁、扩展和独立称号实例同角色CAS持久化；V1/V2缺失保持None，不自动迁移。仅显式可信初始化的测试角色启用，通用未适配物品路径拒绝而不是造成双状态漂移。详见 [原生背包限定范围及验收](docs/NATIVE_BAG_STATE.md)。真实客户端/MySQL及其他装备类别未验，MOD暂缓。
+
+
+原版同背包移动第一切片：固定 C# 82ec3bf 的 C19 行为证据，已初始化 V3 限定物品支持具体槽/独立实例校验、整栈移位互换、拆分叠放、锁/扩展及快栏，与同版本角色CAS原子提交，聚合资产不变。真实原版C19网络/其他装备属性与MySQL未验。详见 [同背包移动合同](docs/NATIVE_BAG_MOVE.md)。
