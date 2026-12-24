@@ -13,7 +13,9 @@ use dof100_domain::{
         NativePinnedRosterObservation, NativePinnedRosterRequest, NativePinnedRosterView,
     },
     native_starter_move::{StarterMoveReceipt, StarterMoveRequest},
-    native_tutorial::{NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialRoute, TutorialScope},
+    native_tutorial::{
+        NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialRoute, TutorialScope,
+    },
 };
 use dof100_storage::{
     native_pinned_birth_codec::{NativePinnedBirthCodec, NativePinnedBirthCodecError},
@@ -287,17 +289,37 @@ pub struct MysqlPinnedLiveTutorialSession<'a> {
     settled: Option<PendingTutorialCompletion>,
 }
 impl MysqlPinnedLiveTutorialSession<'_> {
-    pub fn scope(&self) -> TutorialScope { self.run.scope() }
-    pub fn route(&self) -> &'static TutorialRoute { self.run.route() }
+    pub fn scope(&self) -> TutorialScope {
+        self.run.scope()
+    }
+    pub fn route(&self) -> &'static TutorialRoute {
+        self.run.route()
+    }
 
-    pub fn observe_loaded(&mut self, scope: TutorialScope, map: u32, x: u8, y: u8) -> Result<(), MysqlPinnedLiveError> {
-        self.run.observe_loaded(scope, map, x, y).map_err(MysqlPinnedLiveError::Tutorial)
+    pub fn observe_loaded(
+        &mut self,
+        scope: TutorialScope,
+        map: u32,
+        x: u8,
+        y: u8,
+    ) -> Result<(), MysqlPinnedLiveError> {
+        self.run
+            .observe_loaded(scope, map, x, y)
+            .map_err(MysqlPinnedLiveError::Tutorial)
     }
 
     /// Independent trusted combat observation, not a raw death/leave packet.
     /// This prepares a sealed run candidate, not a persistent write.
-    pub fn observe_settlement(&mut self, scope: TutorialScope, map: u32, defeated: &[u16]) -> Result<(), MysqlPinnedLiveError> {
-        let candidate = self.run.observe_settlement(scope, map, defeated).map_err(MysqlPinnedLiveError::Tutorial)?;
+    pub fn observe_settlement(
+        &mut self,
+        scope: TutorialScope,
+        map: u32,
+        defeated: &[u16],
+    ) -> Result<(), MysqlPinnedLiveError> {
+        let candidate = self
+            .run
+            .observe_settlement(scope, map, defeated)
+            .map_err(MysqlPinnedLiveError::Tutorial)?;
         self.settled = Some(candidate);
         Ok(())
     }
@@ -315,9 +337,15 @@ pub struct MysqlPinnedLiveTutorialReceipt<'a> {
     previous_role_revision: u64,
 }
 impl MysqlPinnedLiveTutorialReceipt<'_> {
-    pub fn role(&self) -> &ValidatedNativePinnedLivePayload { &self.role }
-    pub fn account(&self) -> &MysqlPinnedLiveAccountObservation { &self.account }
-    pub fn previous_role_revision(&self) -> u64 { self.previous_role_revision }
+    pub fn role(&self) -> &ValidatedNativePinnedLivePayload {
+        &self.role
+    }
+    pub fn account(&self) -> &MysqlPinnedLiveAccountObservation {
+        &self.account
+    }
+    pub fn previous_role_revision(&self) -> u64 {
+        self.previous_role_revision
+    }
 
     pub fn belongs_to(&self, session: &MysqlPinnedLiveTutorialSession<'_>) -> bool {
         std::ptr::eq(self.repository, session.repository)
@@ -784,19 +812,43 @@ impl MysqlPinnedLiveRepository {
         self.transaction(|tx| {
             let current = self.lock_realm(tx, request.realm, caller)?;
             let account = current.observe(request.realm, caller)?;
-            if account.wallet.is_none() { return Err(E::UnknownWallet); }
-            let (before, before_bytes) = self.read_locked_on(tx, request.realm, caller, request.character)?;
-            if before.revision() != request.expected_role_revision { return Err(E::StaleRole); }
-            if before.tutorial_finished() { return Err(E::Transition(NativePinnedLiveTransitionError::AlreadyFinished)); }
+            if account.wallet.is_none() {
+                return Err(E::UnknownWallet);
+            }
+            let (before, before_bytes) =
+                self.read_locked_on(tx, request.realm, caller, request.character)?;
+            if before.revision() != request.expected_role_revision {
+                return Err(E::StaleRole);
+            }
+            if before.tutorial_finished() {
+                return Err(E::Transition(
+                    NativePinnedLiveTransitionError::AlreadyFinished,
+                ));
+            }
             let selection = NativePinnedLiveSelection {
-                realm: request.realm, owner: caller, character: request.character,
+                realm: request.realm,
+                owner: caller,
+                character: request.character,
                 expected_role_revision: request.expected_role_revision,
             };
-            let origin = TutorialScope { owner: caller, character: request.character, run: request.run, revision: 0 };
-            let run = NativeTutorialRun::start(origin, before.birth().profile(), request.dungeon).map_err(E::Tutorial)?;
+            let origin = TutorialScope {
+                owner: caller,
+                character: request.character,
+                run: request.run,
+                revision: 0,
+            };
+            let run = NativeTutorialRun::start(origin, before.birth().profile(), request.dungeon)
+                .map_err(E::Tutorial)?;
             Ok(MysqlPinnedLiveTutorialSession {
-                repository: self, selection, account, before, before_bytes, token: Arc::new(()),
-                origin, run, settled: None,
+                repository: self,
+                selection,
+                account,
+                before,
+                before_bytes,
+                token: Arc::new(()),
+                origin,
+                run,
+                settled: None,
             })
         })
     }
@@ -813,13 +865,18 @@ impl MysqlPinnedLiveRepository {
     ) -> Result<MysqlPinnedLiveTutorialReceipt<'a>, MysqlPinnedLiveError> {
         use MysqlPinnedLiveError as E;
         self.check_profile(profile_id)?;
-        if !std::ptr::eq(self, session.repository) { return Err(E::WrongRepository); }
+        if !std::ptr::eq(self, session.repository) {
+            return Err(E::WrongRepository);
+        }
         let selection = session.selection;
         if selection.realm != realm || selection.owner != caller {
             return Err(E::Transition(NativePinnedLiveTransitionError::WrongScope));
         }
         let candidate = session.settled.ok_or(E::NotSettled)?;
-        session.run.verify_settled_candidate(session.origin, candidate).map_err(E::Tutorial)?;
+        session
+            .run
+            .verify_settled_candidate(session.origin, candidate)
+            .map_err(E::Tutorial)?;
         self.transaction(|tx| {
             let current = self.lock_realm(tx, realm, caller)?;
             let before_account = current.observe(realm, caller)?;
