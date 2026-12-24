@@ -17,7 +17,8 @@ use dof100_domain::{
     native_pinned_roster::NativePinnedRosterMember,
     native_starter_equipment::FreshStarterAttributes,
     native_starter_move::{
-        NativeStarterMoveState, StarterMoveError, StarterMoveReceipt, StarterMoveRequest, StarterMoveScope, StarterMoveTarget,
+        NativeStarterMoveState, StarterMoveError, StarterMoveReceipt, StarterMoveRequest,
+        StarterMoveScope, StarterMoveTarget,
     },
 };
 use std::num::NonZeroU64;
@@ -100,7 +101,9 @@ pub enum NativePinnedLiveTransitionError {
     RevisionOverflow,
 }
 impl From<NativePinnedLiveCodecError> for NativePinnedLiveTransitionError {
-    fn from(value: NativePinnedLiveCodecError) -> Self { Self::Codec(value) }
+    fn from(value: NativePinnedLiveCodecError) -> Self {
+        Self::Codec(value)
+    }
 }
 
 /// Complete sealed *uncommitted* birth payloads for a future real transaction.
@@ -112,9 +115,15 @@ pub struct PreparedNativePinnedLiveBirth {
     payload: ValidatedNativePinnedLivePayload,
 }
 impl PreparedNativePinnedLiveBirth {
-    pub fn birth_bytes(&self) -> &[u8] { &self.birth_bytes }
-    pub fn live_bytes(&self) -> &[u8] { &self.live_bytes }
-    pub fn payload(&self) -> &ValidatedNativePinnedLivePayload { &self.payload }
+    pub fn birth_bytes(&self) -> &[u8] {
+        &self.birth_bytes
+    }
+    pub fn live_bytes(&self) -> &[u8] {
+        &self.live_bytes
+    }
+    pub fn payload(&self) -> &ValidatedNativePinnedLivePayload {
+        &self.payload
+    }
 }
 
 /// A pure proposed move, not an actual role mutation, SQL receipt or ACK.
@@ -129,14 +138,28 @@ pub struct PendingNativePinnedStarterMove {
     movement: StarterMoveReceipt,
 }
 impl PendingNativePinnedStarterMove {
-    pub fn selection(&self) -> NativePinnedLiveSelection { self.selection }
-    pub fn request(&self) -> StarterMoveRequest { self.request }
-    pub fn before(&self) -> &ValidatedNativePinnedLivePayload { &self.before }
-    pub fn before_bytes(&self) -> &[u8] { &self.before_bytes }
-    pub fn after(&self) -> &ValidatedNativePinnedLivePayload { &self.after }
-    pub fn after_bytes(&self) -> &[u8] { &self.after_bytes }
+    pub fn selection(&self) -> NativePinnedLiveSelection {
+        self.selection
+    }
+    pub fn request(&self) -> StarterMoveRequest {
+        self.request
+    }
+    pub fn before(&self) -> &ValidatedNativePinnedLivePayload {
+        &self.before
+    }
+    pub fn before_bytes(&self) -> &[u8] {
+        &self.before_bytes
+    }
+    pub fn after(&self) -> &ValidatedNativePinnedLivePayload {
+        &self.after
+    }
+    pub fn after_bytes(&self) -> &[u8] {
+        &self.after_bytes
+    }
     /// Pure domain move result; not a committed transaction receipt.
-    pub fn movement(&self) -> StarterMoveReceipt { self.movement }
+    pub fn movement(&self) -> StarterMoveReceipt {
+        self.movement
+    }
 }
 
 pub struct NativePinnedLiveCodec {
@@ -202,24 +225,35 @@ impl NativePinnedLiveCodec {
     /// A future repository still must lock/revalidate allocation and existing
     /// wallet, then publish both atomically; nothing here commits a role.
     pub fn prepare_uncommitted_birth(
-        &self, candidate: &NativePinnedBirthCandidate,
+        &self,
+        candidate: &NativePinnedBirthCandidate,
     ) -> Result<PreparedNativePinnedLiveBirth, NativePinnedLiveCodecError> {
         use NativePinnedLiveCodecError as E;
         let identity = candidate.allocation().member();
         let birth_bytes = self.birth_codec.prepare_uncommitted(candidate)?;
         let live = NativeStarterMoveState::from_birth(
-            StarterMoveScope { owner: identity.owner, character: identity.id, revision: 0 },
+            StarterMoveScope {
+                owner: identity.owner,
+                character: identity.id,
+                revision: 0,
+            },
             candidate.profile(),
             candidate.items(),
-        ).map_err(|_| E::UnsupportedState)?;
+        )
+        .map_err(|_| E::UnsupportedState)?;
         let live_bytes = self.canonical(&birth_bytes, 0, false, &live)?;
         let payload = self.decode(&live_bytes, identity, 0)?;
-        if payload.birth().profile() != candidate.profile() || payload.birth().items() != candidate.items()
+        if payload.birth().profile() != candidate.profile()
+            || payload.birth().items() != candidate.items()
             || payload.live_starter() != &live
         {
             return Err(E::NonCanonicalPayload);
         }
-        Ok(PreparedNativePinnedLiveBirth { birth_bytes, live_bytes, payload })
+        Ok(PreparedNativePinnedLiveBirth {
+            birth_bytes,
+            live_bytes,
+            payload,
+        })
     }
 
     /// Compute a single valid move over a fully validated, untrusted current
@@ -233,35 +267,55 @@ impl NativePinnedLiveCodec {
     ) -> Result<PendingNativePinnedStarterMove, NativePinnedLiveTransitionError> {
         use NativePinnedLiveTransitionError as E;
         let identity = before.identity();
-        if identity.realm != selection.realm || identity.owner != selection.owner
+        if identity.realm != selection.realm
+            || identity.owner != selection.owner
             || identity.id != selection.character
-            || request.scope.owner != selection.owner || request.scope.character != selection.character
+            || request.scope.owner != selection.owner
+            || request.scope.character != selection.character
         {
             return Err(E::WrongScope);
         }
-        if before.revision() != selection.expected_role_revision { return Err(E::StaleRole); }
+        if before.revision() != selection.expected_role_revision {
+            return Err(E::StaleRole);
+        }
         if before.generation != self.generation {
             return Err(NativePinnedLiveCodecError::RulesMismatch.into());
         }
-        let history = self.birth_codec.encode_historical_birth(
-            identity, before.birth().profile(), before.birth().items(),
-        ).map_err(NativePinnedLiveCodecError::Birth)?;
-        let before_bytes = self.canonical(&history, before.revision(), before.tutorial_finished(), before.live_starter())?;
+        let history = self
+            .birth_codec
+            .encode_historical_birth(identity, before.birth().profile(), before.birth().items())
+            .map_err(NativePinnedLiveCodecError::Birth)?;
+        let before_bytes = self.canonical(
+            &history,
+            before.revision(),
+            before.tutorial_finished(),
+            before.live_starter(),
+        )?;
         if self.decode(&before_bytes, identity, before.revision())? != *before {
             return Err(E::CurrentChanged);
         }
-        let revision = before.revision().checked_add(1).ok_or(E::RevisionOverflow)?;
+        let revision = before
+            .revision()
+            .checked_add(1)
+            .ok_or(E::RevisionOverflow)?;
         let mut live = before.live_starter().clone();
         let movement = live.apply(request).map_err(E::Move)?;
         let after_bytes = self.canonical(&history, revision, before.tutorial_finished(), &live)?;
         let after = self.decode(&after_bytes, identity, revision)?;
-        if after.birth() != before.birth() || after.tutorial_finished() != before.tutorial_finished()
+        if after.birth() != before.birth()
+            || after.tutorial_finished() != before.tutorial_finished()
             || after.live_starter() != &live
         {
             return Err(E::CurrentChanged);
         }
         Ok(PendingNativePinnedStarterMove {
-            selection, request, before: before.clone(), before_bytes, after, after_bytes, movement,
+            selection,
+            request,
+            before: before.clone(),
+            before_bytes,
+            after,
+            after_bytes,
+            movement,
         })
     }
 
@@ -278,8 +332,12 @@ impl NativePinnedLiveCodec {
         if selection != pending.selection || request != pending.request {
             return Err(E::RequestMismatch);
         }
-        if current.revision() != pending.before.revision() { return Err(E::StaleRole); }
-        if current != &pending.before { return Err(E::CurrentChanged); }
+        if current.revision() != pending.before.revision() {
+            return Err(E::StaleRole);
+        }
+        if current != &pending.before {
+            return Err(E::CurrentChanged);
+        }
         if &self.plan_starter_move(current, selection, request)? != pending {
             return Err(E::CurrentChanged);
         }

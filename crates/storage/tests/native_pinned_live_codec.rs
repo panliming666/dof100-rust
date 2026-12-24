@@ -434,7 +434,9 @@ fn crc_truncation_profile_scope_outer_version_and_legacy_format_reject() {
     );
 }
 
-fn pure_selection(role: &NativePinnedCommittedRoleRecord) -> dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection {
+fn pure_selection(
+    role: &NativePinnedCommittedRoleRecord,
+) -> dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection {
     dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection {
         realm: role.identity().realm,
         owner: role.identity().owner,
@@ -443,7 +445,11 @@ fn pure_selection(role: &NativePinnedCommittedRoleRecord) -> dof100_storage::nat
     }
 }
 
-fn pure_move(role: &NativePinnedCommittedRoleRecord, index: usize, target: StarterMoveTarget) -> StarterMoveRequest {
+fn pure_move(
+    role: &NativePinnedCommittedRoleRecord,
+    index: usize,
+    target: StarterMoveTarget,
+) -> StarterMoveRequest {
     let live = role.live_starter();
     let row = live.instances()[index];
     StarterMoveRequest {
@@ -458,26 +464,47 @@ fn pure_move(role: &NativePinnedCommittedRoleRecord, index: usize, target: Start
 #[test]
 fn sealed_birth_preparation_matches_actual_memory_commit_without_claiming_it() {
     let store = repo();
-    let before = store.observe_pinned_account(realm(1), PROFILE, owner(1)).unwrap();
+    let before = store
+        .observe_pinned_account(realm(1), PROFILE, owner(1))
+        .unwrap();
     let req = NativePinnedRosterRequest {
-        realm: realm(1), profile_id: PROFILE.into(), owner: owner(1),
-        expected_world_revision: before.world_revision(), expected_account_revision: before.roster_revision(),
-        name: NativeEncodedRoleName::new(VerifiedNativeNameProfile::require(PROFILE).unwrap(), NON_BMP).unwrap(),
-        job: 11, raw_branch: 4,
+        realm: realm(1),
+        profile_id: PROFILE.into(),
+        owner: owner(1),
+        expected_world_revision: before.world_revision(),
+        expected_account_revision: before.roster_revision(),
+        name: NativeEncodedRoleName::new(
+            VerifiedNativeNameProfile::require(PROFILE).unwrap(),
+            NON_BMP,
+        )
+        .unwrap(),
+        job: 11,
+        raw_branch: 4,
     };
     let candidate = store.plan_pinned_birth(owner(1), &req, NOW).unwrap();
     let npl = codec();
     let prepared = npl.prepare_uncommitted_birth(&candidate).unwrap();
-    assert_eq!(store.observe_pinned_account(realm(1), PROFILE, owner(1)).unwrap(), before);
+    assert_eq!(
+        store
+            .observe_pinned_account(realm(1), PROFILE, owner(1))
+            .unwrap(),
+        before
+    );
     assert!(prepared.payload().raw_accepted_quests().is_empty());
     assert_eq!(prepared.payload().revision(), 0);
     assert!(!prepared.payload().tutorial_finished());
     assert_eq!(prepared.payload().birth().profile(), candidate.profile());
-    let actual = store.commit_pinned_birth(owner(1), &candidate, before.wallet()).unwrap();
+    let actual = store
+        .commit_pinned_birth(owner(1), &candidate, before.wallet())
+        .unwrap();
     let npb = NativePinnedBirthCodec::new(nz(1), PROFILE).unwrap();
     assert_eq!(npb.encode(actual.role()).unwrap(), prepared.birth_bytes());
     assert_eq!(npl.encode(actual.role()).unwrap(), prepared.live_bytes());
-    assert_eq!(npl.decode(prepared.live_bytes(), actual.role().identity(), 0).unwrap(), *prepared.payload());
+    assert_eq!(
+        npl.decode(prepared.live_bytes(), actual.role().identity(), 0)
+            .unwrap(),
+        *prepared.payload()
+    );
 }
 
 #[test]
@@ -486,8 +513,18 @@ fn pure_moves_match_actual_memory_worn_bag_wear_and_tutorial_split_exactly() {
     for tutorial in [false, true] {
         let store = repo();
         let born = birth(&store, CJK, 0, 1);
-        let before = if tutorial { finish_tutorial(&store, &born) } else { born.clone() };
-        let input = npl.decode(&npl.encode(&before).unwrap(), before.identity(), before.revision()).unwrap();
+        let before = if tutorial {
+            finish_tutorial(&store, &born)
+        } else {
+            born.clone()
+        };
+        let input = npl
+            .decode(
+                &npl.encode(&before).unwrap(),
+                before.identity(),
+                before.revision(),
+            )
+            .unwrap();
         let selection = pure_selection(&before);
         let request = pure_move(&before, 0, StarterMoveTarget::EmptyBag(3));
         let pending = npl.plan_starter_move(&input, selection, request).unwrap();
@@ -498,19 +535,40 @@ fn pure_moves_match_actual_memory_worn_bag_wear_and_tutorial_split_exactly() {
         assert_eq!(pending.after().tutorial_finished(), tutorial);
         assert_eq!(pending.after().birth(), pending.before().birth());
         assert_eq!(pending.movement().to, Position::Bag(3));
-        assert_eq!(npl.revalidate_starter_move(&input, selection, request, &pending), Ok(()));
+        assert_eq!(
+            npl.revalidate_starter_move(&input, selection, request, &pending),
+            Ok(())
+        );
         assert_eq!(loaded(&store, before.identity().id), before);
 
         let moved = move_one(&store, &before, 0, StarterMoveTarget::EmptyBag(3));
         assert_eq!(npl.encode(&moved).unwrap(), pending.after_bytes());
-        let current = npl.decode(&npl.encode(&moved).unwrap(), moved.identity(), moved.revision()).unwrap();
+        let current = npl
+            .decode(
+                &npl.encode(&moved).unwrap(),
+                moved.identity(),
+                moved.revision(),
+            )
+            .unwrap();
         assert_eq!(&current, pending.after());
-        let pending_return = npl.plan_starter_move(&current, pure_selection(&moved), pure_move(&moved,0,StarterMoveTarget::AutoWear)).unwrap();
-        assert_eq!(pending_return.after().live_starter().instances(), born.items().instances());
+        let pending_return = npl
+            .plan_starter_move(
+                &current,
+                pure_selection(&moved),
+                pure_move(&moved, 0, StarterMoveTarget::AutoWear),
+            )
+            .unwrap();
+        assert_eq!(
+            pending_return.after().live_starter().instances(),
+            born.items().instances()
+        );
         assert_eq!(pending_return.after().live_starter().scope().revision, 2);
-        assert_eq!(pending_return.after().revision(), if tutorial {3} else {2});
+        assert_eq!(
+            pending_return.after().revision(),
+            if tutorial { 3 } else { 2 }
+        );
         assert_eq!(loaded(&store, moved.identity().id), moved);
-        let returned = move_one(&store, &moved,0,StarterMoveTarget::AutoWear);
+        let returned = move_one(&store, &moved, 0, StarterMoveTarget::AutoWear);
         assert_eq!(npl.encode(&returned).unwrap(), pending_return.after_bytes());
         assert_ne!(pending_return.after_bytes(), pending.before_bytes());
     }
@@ -523,69 +581,123 @@ fn pure_transition_revalidation_rejects_changed_current_wrong_scope_request_and_
     let npl = codec();
     let store = repo();
     let born = birth(&store, NON_BMP, 11, 4);
-    let before = npl.decode(&npl.encode(&born).unwrap(), born.identity(), 0).unwrap();
+    let before = npl
+        .decode(&npl.encode(&born).unwrap(), born.identity(), 0)
+        .unwrap();
     let selection = pure_selection(&born);
-    let request = pure_move(&born,0,StarterMoveTarget::EmptyBag(3));
-    let pending = npl.plan_starter_move(&before,selection,request).unwrap();
+    let request = pure_move(&born, 0, StarterMoveTarget::EmptyBag(3));
+    let pending = npl.plan_starter_move(&before, selection, request).unwrap();
     for selected in [
-        dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection {realm:realm(2),..selection},
-        dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection {owner:owner(2),..selection},
-        dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection {character:CharacterId::new(101).unwrap(),..selection},
+        dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection {
+            realm: realm(2),
+            ..selection
+        },
+        dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection {
+            owner: owner(2),
+            ..selection
+        },
+        dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection {
+            character: CharacterId::new(101).unwrap(),
+            ..selection
+        },
     ] {
-        assert_eq!(npl.plan_starter_move(&before,selected,request),Err(T::WrongScope));
+        assert_eq!(
+            npl.plan_starter_move(&before, selected, request),
+            Err(T::WrongScope)
+        );
     }
     let mut wrong_selection = selection;
     wrong_selection.expected_role_revision = 1;
-    assert_eq!(npl.plan_starter_move(&before,wrong_selection,request),Err(T::StaleRole));
+    assert_eq!(
+        npl.plan_starter_move(&before, wrong_selection, request),
+        Err(T::StaleRole)
+    );
     let mut wrong = request;
     wrong.scope.revision = 1;
-    assert_eq!(npl.plan_starter_move(&before,selection,wrong),Err(T::Move(StarterMoveError::Stale)));
+    assert_eq!(
+        npl.plan_starter_move(&before, selection, wrong),
+        Err(T::Move(StarterMoveError::Stale))
+    );
     wrong = request;
     wrong.source = Position::Bag(4);
-    assert_eq!(npl.plan_starter_move(&before,selection,wrong),Err(T::Move(StarterMoveError::IdentityChanged)));
+    assert_eq!(
+        npl.plan_starter_move(&before, selection, wrong),
+        Err(T::Move(StarterMoveError::IdentityChanged))
+    );
     wrong = request;
     wrong.target = StarterMoveTarget::EmptyBag(4);
-    assert_eq!(npl.revalidate_starter_move(&before,selection,wrong,&pending),Err(T::RequestMismatch));
-    assert_eq!(NativePinnedLiveCodec::new(nz(2),PROFILE).unwrap().plan_starter_move(&before,selection,request),Err(T::Codec(E::RulesMismatch)));
-    assert_eq!(loaded(&store,born.identity().id),born);
+    assert_eq!(
+        npl.revalidate_starter_move(&before, selection, wrong, &pending),
+        Err(T::RequestMismatch)
+    );
+    assert_eq!(
+        NativePinnedLiveCodec::new(nz(2), PROFILE)
+            .unwrap()
+            .plan_starter_move(&before, selection, request),
+        Err(T::Codec(E::RulesMismatch))
+    );
+    assert_eq!(loaded(&store, born.identity().id), born);
 
-    let moved_a = move_one(&store,&born,0,StarterMoveTarget::EmptyBag(3));
-    let a = npl.decode(&npl.encode(&moved_a).unwrap(), moved_a.identity(),moved_a.revision()).unwrap();
-    assert_eq!(npl.revalidate_starter_move(&a,selection,request,&pending),Err(T::StaleRole));
+    let moved_a = move_one(&store, &born, 0, StarterMoveTarget::EmptyBag(3));
+    let a = npl
+        .decode(
+            &npl.encode(&moved_a).unwrap(),
+            moved_a.identity(),
+            moved_a.revision(),
+        )
+        .unwrap();
+    assert_eq!(
+        npl.revalidate_starter_move(&a, selection, request, &pending),
+        Err(T::StaleRole)
+    );
 
     // Independent synthetic complete current states with equal identity/rev
     // but a different live position are not interchangeable before proof.
     let other = repo();
-    let other_born = birth(&other,NON_BMP,11,4);
-    let moved_b = move_one(&other,&other_born,0,StarterMoveTarget::EmptyBag(4));
-    let b = npl.decode(&npl.encode(&moved_b).unwrap(), moved_b.identity(), moved_b.revision()).unwrap();
+    let other_born = birth(&other, NON_BMP, 11, 4);
+    let moved_b = move_one(&other, &other_born, 0, StarterMoveTarget::EmptyBag(4));
+    let b = npl
+        .decode(
+            &npl.encode(&moved_b).unwrap(),
+            moved_b.identity(),
+            moved_b.revision(),
+        )
+        .unwrap();
     let ret_selection = pure_selection(&moved_a);
-    let ret_request = pure_move(&moved_a,0,StarterMoveTarget::AutoWear);
-    let ret = npl.plan_starter_move(&a,ret_selection,ret_request).unwrap();
-    assert_eq!(npl.revalidate_starter_move(&b,ret_selection,ret_request,&ret),Err(T::CurrentChanged));
-    assert_eq!(loaded(&other,moved_b.identity().id),moved_b);
+    let ret_request = pure_move(&moved_a, 0, StarterMoveTarget::AutoWear);
+    let ret = npl
+        .plan_starter_move(&a, ret_selection, ret_request)
+        .unwrap();
+    assert_eq!(
+        npl.revalidate_starter_move(&b, ret_selection, ret_request, &ret),
+        Err(T::CurrentChanged)
+    );
+    assert_eq!(loaded(&other, moved_b.identity().id), moved_b);
 }
 
 #[test]
 fn maximum_role_revision_rejects_pure_move_without_overflow_or_publication() {
     use dof100_storage::native_pinned_live_codec::NativePinnedLiveTransitionError as T;
     let store = repo();
-    let born = birth(&store,CJK,0,0);
-    let actual = finish_tutorial(&store,&born);
+    let born = birth(&store, CJK, 0, 0);
+    let actual = finish_tutorial(&store, &born);
     let npl = codec();
     let mut bytes = npl.encode(&actual).unwrap();
     let live = 26 + u32::from_le_bytes(bytes[22..26].try_into().unwrap()) as usize;
     // A structurally reachable synthetic *untrusted bytes* saturation
     // fixture, not an imported role or fabricated actual committed state.
     bytes[14..22].copy_from_slice(&u64::MAX.to_le_bytes());
-    bytes[live+16..live+24].copy_from_slice(&(u64::MAX-1).to_le_bytes());
+    bytes[live + 16..live + 24].copy_from_slice(&(u64::MAX - 1).to_le_bytes());
     repair_crc(&mut bytes);
-    let before = npl.decode(&bytes,actual.identity(),u64::MAX).unwrap();
+    let before = npl.decode(&bytes, actual.identity(), u64::MAX).unwrap();
     let mut selection = pure_selection(&actual);
     selection.expected_role_revision = u64::MAX;
-    let mut request = pure_move(&actual,0,StarterMoveTarget::AutoBag);
+    let mut request = pure_move(&actual, 0, StarterMoveTarget::AutoBag);
     request.scope = before.live_starter().scope();
-    assert_eq!(npl.plan_starter_move(&before,selection,request),Err(T::RevisionOverflow));
-    assert_eq!(before.revision(),u64::MAX);
-    assert_eq!(loaded(&store,actual.identity().id),actual);
+    assert_eq!(
+        npl.plan_starter_move(&before, selection, request),
+        Err(T::RevisionOverflow)
+    );
+    assert_eq!(before.revision(), u64::MAX);
+    assert_eq!(loaded(&store, actual.identity().id), actual);
 }
