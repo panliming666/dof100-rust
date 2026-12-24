@@ -357,7 +357,9 @@ impl<'a> MysqlCharacterRepository<'a> {
             .map_err(|_| StoreError::Unavailable)?;
         match self.config.schema {
             SyntheticSchema::AccountCargoV2 => decode_cargo_row(owner, row),
-            SyntheticSchema::AccountCargoFirstExpansionV3 => cargo_expansion::decode_cargo_row_v3(owner, row),
+            SyntheticSchema::AccountCargoFirstExpansionV3 => {
+                cargo_expansion::decode_cargo_row_v3(owner, row)
+            }
             SyntheticSchema::CharactersV1 => Err(StoreError::Unavailable),
         }
     }
