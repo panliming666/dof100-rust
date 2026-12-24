@@ -62,6 +62,7 @@ impl From<StoreError> for ErrorCode {
             StoreError::RevisionOverflow => Self::Overflow,
             StoreError::Unavailable => Self::Unavailable,
             StoreError::CommitOutcomeUnknown => Self::CommitOutcomeUnknown,
+            StoreError::NativeStateWouldBeLost => Self::InvalidCommand,
         }
     }
 }
@@ -79,6 +80,7 @@ impl From<InventoryError> for ErrorCode {
         match error {
             InventoryError::QuantityOverflow(_) => Self::Overflow,
             InventoryError::InsufficientQuantity(_) => Self::InsufficientItems,
+            InventoryError::NativeSlotStateRequired => Self::Unavailable,
             InventoryError::CapacityExceeded { .. } => Self::CapacityExceeded,
             _ => Self::InvalidCommand,
         }

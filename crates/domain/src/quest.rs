@@ -278,7 +278,7 @@ impl Character {
             .collect();
         // 既有背包事务成功之前不改变金币、进度或事件记录。
         if !changes.is_empty() {
-            self.inventory.apply_batch(rules, &changes)?;
+            self.apply_inventory_batch(rules, &changes)?;
         }
         self.gold = gold;
         let next_step = next_step + 1; // 当前索引已通过 Vec::get，必小于 len。

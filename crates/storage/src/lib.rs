@@ -17,6 +17,7 @@ pub enum StoreError {
     RevisionOverflow,
     Unavailable,
     CommitOutcomeUnknown,
+    NativeStateWouldBeLost,
 }
 
 impl fmt::Display for StoreError {
@@ -28,6 +29,7 @@ impl fmt::Display for StoreError {
             Self::RevisionOverflow => "character revision overflow",
             Self::Unavailable => "character store unavailable",
             Self::CommitOutcomeUnknown => "commit outcome unknown; reopen and reconcile",
+            Self::NativeStateWouldBeLost => "refusing to erase initialized native slot state",
         })
     }
 }
@@ -83,6 +85,9 @@ impl CharacterRepository for MemoryCharacterRepository {
         if current.revision != expected_revision {
             return Err(StoreError::RevisionConflict);
         }
+        if let Some(previous)=current.state.native_bag(){
+            if state.native_bag().is_none_or(|next|next.next_instance()<previous.next_instance()) {return Err(StoreError::NativeStateWouldBeLost);}
+        }
         let revision = current
             .revision
             .checked_add(1)
@@ -120,3 +125,6 @@ pub use fatigue::{CharacterFatigueRepository, FatigueTransactionError};
 
 mod seria_shop;
 pub use seria_shop::{CharacterSeriaRepository, SeriaPurchaseReceipt, SeriaTransactionError};
+
+mod native_bag;
+pub use native_bag::{CharacterNativeBagRepository,NativeBagTransactionError};

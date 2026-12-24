@@ -23,6 +23,8 @@ impl From<SeriaTransactionError> for ErrorCode {
                 SeriaShopError::InsufficientMaterial => Self::InsufficientItems,
                 SeriaShopError::NativeCapacity => Self::CapacityExceeded,
                 SeriaShopError::LockedSlot => Self::ItemLocked,
+                SeriaShopError::Native(dof100_domain::NativeBagError::MissingState)=>Self::Unavailable,
+                SeriaShopError::Native(dof100_domain::NativeBagError::InstanceOverflow)=>Self::Overflow,
                 _ => Self::InvalidCommand,
             },
         }
@@ -35,6 +37,11 @@ pub struct SeriaShopService<'a, R> {
 impl<'a, R: CharacterSeriaRepository> SeriaShopService<'a, R> {
     pub fn new(store: &'a R, rules: &'a InventoryRules) -> Self {
         Self { store, rules }
+    }
+    /// 新原生入口不接受客户端或调用方的锁/槽投影；只读取同版本持久状态。
+    pub fn buy_native_trusted(&self,caller:AccountId,expected:CharacterVersion,context:SeriaShopContext,item:u32,quantity:u32)->Result<SeriaPurchaseReceipt,ErrorCode>{
+        if caller!=expected.owner||caller!=context.owner||expected.id!=context.character{return Err(ErrorCode::CharacterUnavailable);}
+        Ok(self.store.buy_seria_native(expected,self.rules,context.room,item,quantity)?)
     }
     /// caller/context/view 必须来自可信会话与同版本原生背包；当前没有实际接入方。
     pub fn buy_trusted(

@@ -60,6 +60,7 @@ pub struct Character {
     inventory: Inventory,
     quests: QuestJournal,
     fatigue: Option<FatigueState>,
+    native_bag: Option<NativeBagState>,
 }
 
 impl Character {
@@ -90,6 +91,7 @@ impl Character {
             inventory: Inventory::default(),
             quests: QuestJournal::default(),
             fatigue: None,
+            native_bag: None,
         })
     }
 
@@ -140,6 +142,7 @@ impl Character {
         rules: &InventoryRules,
         changes: &[ItemChange],
     ) -> Result<(), InventoryError> {
+        if self.native_bag.is_some() { return Err(InventoryError::NativeSlotStateRequired); }
         self.inventory.apply_batch(rules, changes)
     }
 
@@ -227,3 +230,6 @@ pub use seria_shop::{
     COLORLESS_ITEM, COLORLESS_SLOT, NativeBagView, NativeStack, SERIA_AREA, SERIA_NPC, SERIA_SHOP,
     SERIA_TOWN, SeriaOffer, SeriaPrice, SeriaRoom, SeriaShopError, SeriaSlotPlan, SeriaTab,
 };
+
+mod native_bag;
+pub use native_bag::{EquipmentInstance,NativeBagError,NativeBagState};

@@ -26,6 +26,7 @@ pub enum InventoryError {
     DuplicateItem(ItemId),
     MissingRule(ItemId),
     EmptyBatch,
+    NativeSlotStateRequired,
     ZeroQuantity(ItemId),
     QuantityOverflow(ItemId),
     InsufficientQuantity(ItemId),
@@ -41,6 +42,7 @@ impl fmt::Display for InventoryError {
             Self::DuplicateItem(id) => write!(f, "duplicate restored item {}", id.get()),
             Self::MissingRule(id) => write!(f, "missing rule for item {}", id.get()),
             Self::EmptyBatch => f.write_str("item batch must not be empty"),
+            Self::NativeSlotStateRequired => f.write_str("native slot mutation adapter required"),
             Self::ZeroQuantity(id) => write!(f, "zero quantity for item {}", id.get()),
             Self::QuantityOverflow(id) => write!(f, "quantity overflow for item {}", id.get()),
             Self::InsufficientQuantity(id) => {

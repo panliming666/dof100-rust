@@ -38,6 +38,16 @@ impl From<StoreError> for SeriaTransactionError {
 
 /// 仅供可信应用层，房间/原生槽视图和锁必须已由实际运行时验证。
 pub trait CharacterSeriaRepository: CharacterRepository {
+    /// 原生槽入口直接由同一版本角色状态产生视图，拒绝缺失状态。
+    fn buy_seria_native(&self,expected:CharacterVersion,rules:&InventoryRules,room:SeriaRoom,item:u32,quantity:u32)->Result<SeriaPurchaseReceipt,SeriaTransactionError>{
+        let mut snapshot=self.load(expected.owner,expected.id)?;
+        if snapshot.revision!=expected.revision{return Err(StoreError::RevisionConflict.into());}
+        let native=snapshot.state.native_bag().ok_or(SeriaShopError::Native(dof100_domain::NativeBagError::MissingState))?;
+        let view=native.view(&snapshot.state,snapshot.revision).map_err(SeriaShopError::Native)?;
+        let slot_plan=snapshot.state.buy_seria_quantity(rules,room,&view,item,quantity)?;
+        let character=self.save(expected.revision,snapshot.state)?;
+        Ok(SeriaPurchaseReceipt{character,slot_plan})
+    }
     fn buy_seria_quantity(
         &self,
         expected: CharacterVersion,

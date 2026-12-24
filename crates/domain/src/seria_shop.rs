@@ -2,7 +2,7 @@
 //! 仅可信同版本原生槽视图可规划；槽位本身尚不在 Rust 仓储持久化。
 use crate::{
     AccountId, Character, CharacterId, InventoryError, InventoryRules, ItemChange, ItemId, Product,
-    ProductCatalog, ProductId, PurchaseError, PurchaseLine,
+    ProductCatalog, ProductId, PurchaseError, PurchaseLine, NativeBagError,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -191,7 +191,7 @@ pub struct SeriaSlotPlan {
     pub purchased: u32,
     pub gold_spent: u64,
     pub colorless_spent: u64,
-    /// 返回的槽规划并非仓储持久化的槽位，仅供后续槽适配设计和合成验证。
+    /// 已初始化原生槽角色同事务持久化；未初始化角色仅保留旧数量规划参考。
     pub projected_stacks: Vec<NativeStack>,
 }
 
@@ -208,6 +208,7 @@ pub enum SeriaShopError {
     NativeCapacity,
     Inventory(InventoryError),
     Purchase(PurchaseError),
+    Native(NativeBagError),
 }
 impl fmt::Display for SeriaShopError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -246,6 +247,7 @@ impl Character {
             return Err(SeriaShopError::InvalidQuantity);
         }
         view.verify(self)?;
+        if let Some(native)=self.native_bag(){native.verify_view(self,view)?;}
         let target = ItemId::new(u64::from(item))?;
         if rules.stack_limit(target)? != offer.stack_limit {
             return Err(SeriaShopError::RulesMismatch);
@@ -277,10 +279,13 @@ impl Character {
             }
         }
         let gained = place_item(view, &mut projected, offer, target, count)?;
+        // 仅在本地副本暂解耦聚合资产，成功后重新附上严格校验的完整槽。
+        let mut staged=self.clone();
+        let native=staged.native_bag.take();
         match offer.price {
             SeriaPrice::Colorless(_) => {
                 let colorless = ItemId::new(u64::from(COLORLESS_ITEM))?;
-                self.apply_inventory_batch(
+                staged.apply_inventory_batch(
                     rules,
                     &[
                         ItemChange::Deduct {
@@ -302,7 +307,7 @@ impl Character {
                     gold_per_unit: unit,
                     items_per_unit: 1,
                 }])?;
-                gold_spent = self.purchase(
+                gold_spent = staged.purchase(
                     &catalog,
                     rules,
                     &[PurchaseLine {
@@ -312,14 +317,17 @@ impl Character {
                 )?;
             }
         }
-        Ok(SeriaSlotPlan {
+        let plan=SeriaSlotPlan {
             offer,
             gained,
             purchased: quantity,
             gold_spent,
             colorless_spent,
             projected_stacks: projected,
-        })
+        };
+        if let Some(native)=native{staged.native_bag=Some(native.apply_seria_plan(&plan,staged.inventory())?);}
+        *self=staged;
+        Ok(plan)
     }
 }
 
@@ -370,3 +378,5 @@ fn place_item(
     projected.push(stack);
     Ok(stack)
 }
+
+impl From<NativeBagError> for SeriaShopError{fn from(error:NativeBagError)->Self{Self::Native(error)}}
