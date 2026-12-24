@@ -1,0 +1,26 @@
+name: 清理已合入任务事务和赛丽亚回执功能分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-quest-seria-service.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "dfe70c09beb5685cf29ef0402c6fa037992e1c1a"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "dfe70c09beb5685cf29ef0402c6fa037992e1c1a"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 6dd1d46e8fc011d87cf6e343029067b05aee21f5'
+          test "$(git ls-remote origin refs/heads/feature/mysql-quest-service | cut -f1)" = "6dd1d46e8fc011d87cf6e343029067b05aee21f5"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 87ae8d7534251aaf2fde6ff6abcd09a5fcf22de0'
+          test "$(git ls-remote origin refs/heads/feature/seria21-trusted-service | cut -f1)" = "87ae8d7534251aaf2fde6ff6abcd09a5fcf22de0"
+          git push --atomic --force-with-lease=refs/heads/feature/mysql-quest-service:6dd1d46e8fc011d87cf6e343029067b05aee21f5 --force-with-lease=refs/heads/feature/seria21-trusted-service:87ae8d7534251aaf2fde6ff6abcd09a5fcf22de0 origin :refs/heads/feature/mysql-quest-service :refs/heads/feature/seria21-trusted-service
+          test -z "$(git ls-remote origin refs/heads/feature/mysql-quest-service refs/heads/feature/seria21-trusted-service)"
