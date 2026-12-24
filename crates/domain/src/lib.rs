@@ -196,3 +196,6 @@ mod tests {
         assert_eq!(hero.gold(), u64::MAX);
     }
 }
+
+mod purchase;
+pub use purchase::{Product, ProductCatalog, ProductId, PurchaseError, PurchaseLine};

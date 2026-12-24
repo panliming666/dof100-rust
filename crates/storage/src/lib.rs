@@ -98,3 +98,6 @@ pub use transfer::{
 
 mod inventory;
 pub use inventory::{CharacterInventoryRepository, InventoryBatchError};
+
+mod purchase;
+pub use purchase::{CharacterPurchaseRepository, PurchaseReceipt, PurchaseTransactionError};

@@ -1,11 +1,13 @@
 //! 合成测试入口。本阶段没有网络监听，也不处理真实客户端连接。
 
 use dof100_domain::{
-    AccountId, Character, CharacterId, InventoryError, InventoryRules, ItemChange, ItemId,
+    AccountId, Character, CharacterId, InventoryError, InventoryRules, ItemChange, ItemId, Product,
+    ProductCatalog, ProductId, PurchaseLine,
 };
 use dof100_storage::{
-    CharacterInventoryRepository, CharacterRepository, CharacterVersion, InventoryBatchError,
-    MemoryCharacterRepository, StoreError,
+    CharacterInventoryRepository, CharacterPurchaseRepository, CharacterRepository,
+    CharacterVersion, InventoryBatchError, MemoryCharacterRepository, PurchaseTransactionError,
+    StoreError,
 };
 use std::{error::Error, io, process::ExitCode};
 
@@ -88,6 +90,65 @@ fn inventory_self_test() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn purchase_self_test() -> Result<(), Box<dyn Error>> {
+    let store = MemoryCharacterRepository::default();
+    let owner = AccountId::new(1)?;
+    let id = CharacterId::new(1)?;
+    let first = ItemId::new(1)?;
+    let second = ItemId::new(2)?;
+    let alpha = ProductId::new(1)?;
+    let beta = ProductId::new(2)?;
+    let rules = InventoryRules::new(2, [(first, 5), (second, 3)])?;
+    let catalog = ProductCatalog::new([
+        Product {
+            id: alpha,
+            item: first,
+            gold_per_unit: 10,
+            items_per_unit: 2,
+        },
+        Product {
+            id: beta,
+            item: second,
+            gold_per_unit: 15,
+            items_per_unit: 3,
+        },
+    ])?;
+    let initial = store.create(Character::restore(id, owner, "合成购买".into(), 1, 100)?)?;
+    let version = CharacterVersion {
+        owner,
+        id,
+        revision: initial.revision,
+    };
+    let lines = [
+        PurchaseLine {
+            product: alpha,
+            units: 2,
+        },
+        PurchaseLine {
+            product: beta,
+            units: 1,
+        },
+    ];
+    let receipt = store.purchase(version, &catalog, &rules, &lines)?;
+    let correct = receipt.gold_spent == 35
+        && receipt.character.revision == 1
+        && receipt.character.state.gold() == 65
+        && receipt.character.state.inventory().quantity(first) == 4
+        && receipt.character.state.inventory().quantity(second) == 3
+        && store.purchase(version, &catalog, &rules, &lines)
+            == Err(PurchaseTransactionError::Store(
+                StoreError::RevisionConflict,
+            ))
+        && store.load(owner, id)? == receipt.character;
+    if !correct {
+        return Err(io::Error::other("synthetic purchase self-test failed").into());
+    }
+    println!(
+        "PURCHASE_SELF_TEST_PASS revision=1 spent=35 gold=65 items=7 backend=memory network=disabled"
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -105,19 +166,26 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        [flag] if flag == "--purchase-self-test" => match purchase_self_test() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
         [flag] if flag == "--version" => {
             println!("dof100-server {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         [] => {
             println!(
-                "dof100-server: foundation only. Use --self-test, --inventory-self-test or --version."
+                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test or --version."
             );
             ExitCode::SUCCESS
         }
         [flag] if flag == "--help" || flag == "-h" => {
             println!(
-                "dof100-server: foundation only. Use --self-test, --inventory-self-test or --version."
+                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test or --version."
             );
             ExitCode::SUCCESS
         }

@@ -47,3 +47,17 @@ cargo run -p dof100-server --release --locked --offline -- --inventory-self-test
 ```text
 INVENTORY_SELF_TEST_PASS revision=1 slots=2 items=7 gold=0 backend=memory network=disabled
 ```
+
+合成金币购物篮：可信目录配置商品、金币单价和每件产出；购买者只提交商品 ID 和件数。金币与物品共用一次角色版本提交；价格、数量、余额或容量不合法时整批回滚，同一旧版本重放不能重复扣款或发放。
+
+```sh
+cargo run -p dof100-server --release --locked --offline -- --purchase-self-test
+```
+
+预期输出：
+
+```text
+PURCHASE_SELF_TEST_PASS revision=1 spent=35 gold=65 items=7 backend=memory network=disabled
+```
+
+这是合成规则自检，未接入真实商城 SKU、点券、支付、原版购物协议或 MySQL；版本冲突保护不等于持久化请求 ID 去重。
