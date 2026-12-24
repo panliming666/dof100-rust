@@ -8,17 +8,18 @@ use dof100_domain::{
         NativePinnedBirthCandidate, NativePinnedBirthCandidateError,
         plan_native_pinned_birth_candidate,
     },
-    native_starter_move::{StarterMoveReceipt, StarterMoveRequest},
     native_pinned_roster::{
         NativePinnedRosterCompleteness, NativePinnedRosterError, NativePinnedRosterMember,
         NativePinnedRosterObservation, NativePinnedRosterRequest, NativePinnedRosterView,
     },
+    native_starter_move::{StarterMoveReceipt, StarterMoveRequest},
 };
 use dof100_storage::{
     native_pinned_birth_codec::{NativePinnedBirthCodec, NativePinnedBirthCodecError},
     native_pinned_live_codec::{
         NativePinnedLiveCodec, NativePinnedLiveCodecError, NativePinnedLiveSelection,
-        NativePinnedLiveTransitionError, PendingNativePinnedStarterMove, ValidatedNativePinnedLivePayload,
+        NativePinnedLiveTransitionError, PendingNativePinnedStarterMove,
+        ValidatedNativePinnedLivePayload,
     },
 };
 use mysql::{
@@ -202,10 +203,18 @@ pub struct MysqlPinnedLiveBirthReceipt {
     next_id: u32,
 }
 impl MysqlPinnedLiveBirthReceipt {
-    pub fn role(&self) -> &ValidatedNativePinnedLivePayload { &self.role }
-    pub fn account(&self) -> &MysqlPinnedLiveAccountObservation { &self.account }
-    pub fn roster_index(&self) -> u16 { self.roster_index }
-    pub fn next_id(&self) -> u32 { self.next_id }
+    pub fn role(&self) -> &ValidatedNativePinnedLivePayload {
+        &self.role
+    }
+    pub fn account(&self) -> &MysqlPinnedLiveAccountObservation {
+        &self.account
+    }
+    pub fn roster_index(&self) -> u16 {
+        self.roster_index
+    }
+    pub fn next_id(&self) -> u32 {
+        self.next_id
+    }
 }
 
 /// Only returned after the actual role and realm revision updates commit.
@@ -217,10 +226,18 @@ pub struct MysqlPinnedLiveMoveReceipt {
     movement: StarterMoveReceipt,
 }
 impl MysqlPinnedLiveMoveReceipt {
-    pub fn role(&self) -> &ValidatedNativePinnedLivePayload { &self.role }
-    pub fn account(&self) -> &MysqlPinnedLiveAccountObservation { &self.account }
-    pub fn previous_role_revision(&self) -> u64 { self.previous_role_revision }
-    pub fn movement(&self) -> StarterMoveReceipt { self.movement }
+    pub fn role(&self) -> &ValidatedNativePinnedLivePayload {
+        &self.role
+    }
+    pub fn account(&self) -> &MysqlPinnedLiveAccountObservation {
+        &self.account
+    }
+    pub fn previous_role_revision(&self) -> u64 {
+        self.previous_role_revision
+    }
+    pub fn movement(&self) -> StarterMoveReceipt {
+        self.movement
+    }
 }
 
 /// A pure proposal from an actual observed SQL row, not a database mutation.
@@ -230,8 +247,12 @@ pub struct MysqlPinnedLiveMoveProposal {
     account: MysqlPinnedLiveAccountObservation,
 }
 impl MysqlPinnedLiveMoveProposal {
-    pub fn pending(&self) -> &PendingNativePinnedStarterMove { &self.pending }
-    pub fn account(&self) -> &MysqlPinnedLiveAccountObservation { &self.account }
+    pub fn pending(&self) -> &PendingNativePinnedStarterMove {
+        &self.pending
+    }
+    pub fn account(&self) -> &MysqlPinnedLiveAccountObservation {
+        &self.account
+    }
 }
 
 struct LockedRealm {
@@ -274,9 +295,7 @@ pub struct MysqlPinnedLiveRepository {
     live_codec: NativePinnedLiveCodec,
 }
 impl MysqlPinnedLiveRepository {
-    pub fn open(
-        config: SyntheticMysqlPinnedLiveConfig,
-    ) -> Result<Self, MysqlPinnedLiveError> {
+    pub fn open(config: SyntheticMysqlPinnedLiveConfig) -> Result<Self, MysqlPinnedLiveError> {
         let store = Self {
             birth_codec: NativePinnedBirthCodec::new(config.generation, config.profile.id())
                 .map_err(MysqlPinnedLiveError::BirthCodec)?,
@@ -323,9 +342,14 @@ impl MysqlPinnedLiveRepository {
         {
             return Err(E::Unavailable);
         }
-        let mode: (u8, Vec<u8>, Vec<u8>) = conn.exec_first_opt(
-            "SELECT name_mode,profile_id,profile_hash FROM pinned_live_realms WHERE realm_id=?", (self.config.realm.get(),)
-        ).map_err(|_| E::Unavailable)?.ok_or(E::InvalidRecord)?.map_err(|_| E::InvalidRecord)?;
+        let mode: (u8, Vec<u8>, Vec<u8>) = conn
+            .exec_first_opt(
+                "SELECT name_mode,profile_id,profile_hash FROM pinned_live_realms WHERE realm_id=?",
+                (self.config.realm.get(),),
+            )
+            .map_err(|_| E::Unavailable)?
+            .ok_or(E::InvalidRecord)?
+            .map_err(|_| E::InvalidRecord)?;
         self.verify_mode(mode)?;
         Ok(conn)
     }
@@ -376,7 +400,8 @@ impl MysqlPinnedLiveRepository {
         row: SqlRole,
     ) -> Result<ValidatedNativePinnedLivePayload, MysqlPinnedLiveError> {
         use MysqlPinnedLiveError as E;
-        let (realm, id, owner, slot, raw, key, job, branch, revision, birth_payload, live_payload) = row;
+        let (realm, id, owner, slot, raw, key, job, branch, revision, birth_payload, live_payload) =
+            row;
         if realm != self.config.realm.get() {
             return Err(E::InvalidRecord);
         }
@@ -397,9 +422,17 @@ impl MysqlPinnedLiveRepository {
             name,
             birth_career: career,
         };
-        let birth = self.birth_codec.decode(&birth_payload.ok_or(E::InvalidRecord)?, &identity, 0).map_err(E::BirthCodec)?;
-        let live = self.live_codec.decode(&live_payload.ok_or(E::InvalidRecord)?, &identity, revision).map_err(E::LiveCodec)?;
-        if live.birth() != &birth || live.tutorial_finished() { return Err(E::InvalidRecord); }
+        let birth = self
+            .birth_codec
+            .decode(&birth_payload.ok_or(E::InvalidRecord)?, &identity, 0)
+            .map_err(E::BirthCodec)?;
+        let live = self
+            .live_codec
+            .decode(&live_payload.ok_or(E::InvalidRecord)?, &identity, revision)
+            .map_err(E::LiveCodec)?;
+        if live.birth() != &birth || live.tutorial_finished() {
+            return Err(E::InvalidRecord);
+        }
         Ok(live)
     }
 
@@ -575,19 +608,32 @@ impl MysqlPinnedLiveRepository {
     /// Read the actual current SQL role and construct only an uncommitted
     /// legal starter movement. Both the role and asset versions are explicit.
     pub fn plan_starter_move(
-        &self, caller: AccountId, profile_id: &str, selection: NativePinnedLiveSelection,
+        &self,
+        caller: AccountId,
+        profile_id: &str,
+        selection: NativePinnedLiveSelection,
         request: StarterMoveRequest,
     ) -> Result<MysqlPinnedLiveMoveProposal, MysqlPinnedLiveError> {
         use MysqlPinnedLiveError as E;
         self.check_profile(profile_id)?;
-        if caller != selection.owner { return Err(E::Transition(NativePinnedLiveTransitionError::WrongScope)); }
+        if caller != selection.owner {
+            return Err(E::Transition(NativePinnedLiveTransitionError::WrongScope));
+        }
         self.transaction(|tx| {
             let current = self.lock_realm(tx, selection.realm, caller)?;
             let account = current.observe(selection.realm, caller)?;
-            if account.wallet.is_none() { return Err(E::UnknownWallet); }
-            let (role, bytes) = self.read_locked_on(tx, selection.realm, caller, selection.character)?;
-            let pending = self.live_codec.plan_starter_move(&role, selection, request).map_err(E::Transition)?;
-            if pending.before_bytes() != bytes.as_slice() { return Err(E::InvalidRecord); }
+            if account.wallet.is_none() {
+                return Err(E::UnknownWallet);
+            }
+            let (role, bytes) =
+                self.read_locked_on(tx, selection.realm, caller, selection.character)?;
+            let pending = self
+                .live_codec
+                .plan_starter_move(&role, selection, request)
+                .map_err(E::Transition)?;
+            if pending.before_bytes() != bytes.as_slice() {
+                return Err(E::InvalidRecord);
+            }
             Ok(MysqlPinnedLiveMoveProposal { pending, account })
         })
     }
@@ -595,13 +641,18 @@ impl MysqlPinnedLiveRepository {
     /// Reacquire actual DB locks, compare before bytes and account/realm
     /// observation, rederive the legal transition and update role+world only.
     pub fn commit_starter_move(
-        &self, caller: AccountId, profile_id: &str, proposal: &MysqlPinnedLiveMoveProposal,
+        &self,
+        caller: AccountId,
+        profile_id: &str,
+        proposal: &MysqlPinnedLiveMoveProposal,
     ) -> Result<MysqlPinnedLiveMoveReceipt, MysqlPinnedLiveError> {
         use MysqlPinnedLiveError as E;
         self.check_profile(profile_id)?;
         let pending = &proposal.pending;
         let selection = pending.selection();
-        if caller != selection.owner { return Err(E::Transition(NativePinnedLiveTransitionError::WrongScope)); }
+        if caller != selection.owner {
+            return Err(E::Transition(NativePinnedLiveTransitionError::WrongScope));
+        }
         self.transaction(|tx| {
             let current = self.lock_realm(tx, selection.realm, caller)?;
             let before_account = current.observe(selection.realm, caller)?;
@@ -647,15 +698,26 @@ impl MysqlPinnedLiveRepository {
     }
 
     fn read_locked_on(
-        &self, tx: &mut Transaction<'_>, realm: NativeRealmKey, caller: AccountId, id: CharacterId,
+        &self,
+        tx: &mut Transaction<'_>,
+        realm: NativeRealmKey,
+        caller: AccountId,
+        id: CharacterId,
     ) -> Result<(ValidatedNativePinnedLivePayload, Vec<u8>), MysqlPinnedLiveError> {
         use MysqlPinnedLiveError as E;
-        if realm != self.config.realm { return Err(E::WrongRealm); }
-        let row: SqlRole = tx.exec_first_opt(ONE_ROLE_LOCKED, (realm.get(), id.get(), caller.get()))
-            .map_err(|_| E::Unavailable)?.ok_or(E::RoleNotFound)?.map_err(|_| E::InvalidRecord)?;
+        if realm != self.config.realm {
+            return Err(E::WrongRealm);
+        }
+        let row: SqlRole = tx
+            .exec_first_opt(ONE_ROLE_LOCKED, (realm.get(), id.get(), caller.get()))
+            .map_err(|_| E::Unavailable)?
+            .ok_or(E::RoleNotFound)?
+            .map_err(|_| E::InvalidRecord)?;
         let bytes = row.10.clone().ok_or(E::InvalidRecord)?;
         let role = self.decode_role(row)?;
-        if role.identity().owner != caller || role.identity().id != id { return Err(E::InvalidRecord); }
+        if role.identity().owner != caller || role.identity().id != id {
+            return Err(E::InvalidRecord);
+        }
         Ok((role, bytes))
     }
 
@@ -714,9 +776,7 @@ fn ordinal_key(name: &NativeEncodedRoleName) -> Vec<u8> {
         .collect()
 }
 
-fn profile_hash(
-    profile: VerifiedNativeNameProfile,
-) -> Result<[u8; 32], MysqlPinnedLiveError> {
+fn profile_hash(profile: VerifiedNativeNameProfile) -> Result<[u8; 32], MysqlPinnedLiveError> {
     use MysqlPinnedLiveError as E;
     let (_, hash) = profile.id().rsplit_once(':').ok_or(E::ProfileMismatch)?;
     if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
