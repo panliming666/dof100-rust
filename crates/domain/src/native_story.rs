@@ -12,7 +12,12 @@ pub struct StoryRoom {
 }
 
 const fn room(map: u32, x: u8, y: u8, is_layer: bool) -> StoryRoom {
-    StoryRoom { map, x, y, is_layer }
+    StoryRoom {
+        map,
+        x,
+        y,
+        is_layer,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,8 +56,14 @@ static NOIRE_FERRA: StoryRoute = StoryRoute {
         room(70168, 5, 0, false),
         room(70171, 5, 0, true),
     ],
-    opening_enemy: StoryActor { placement: 436, monster: 70150 },
-    terminal_enemy: StoryActor { placement: 437, monster: 70150 },
+    opening_enemy: StoryActor {
+        placement: 436,
+        monster: 70150,
+    },
+    terminal_enemy: StoryActor {
+        placement: 437,
+        monster: 70150,
+    },
 };
 
 static GHOST_TRAIN: StoryRoute = StoryRoute {
@@ -71,8 +82,14 @@ static GHOST_TRAIN: StoryRoute = StoryRoute {
         room(70073, 0, 0, true),
         room(70078, 4, 0, true),
     ],
-    opening_enemy: StoryActor { placement: 414, monster: 70136 },
-    terminal_enemy: StoryActor { placement: 415, monster: 70136 },
+    opening_enemy: StoryActor {
+        placement: 414,
+        monster: 70136,
+    },
+    terminal_enemy: StoryActor {
+        placement: 415,
+        monster: 70136,
+    },
 };
 
 /// These two exact original routes have one enemy in their terminal layer;
@@ -219,14 +236,18 @@ pub fn plan_layer_visit(
     } else {
         LayerTransition::ReturnToBase
     };
-    let payload = if !target.is_layer && loaded_base.is_some_and(|loaded| {
-        loaded.entry == snapshot.entry && loaded.room == target
-    }) {
+    let payload = if !target.is_layer
+        && loaded_base.is_some_and(|loaded| loaded.entry == snapshot.entry && loaded.room == target)
+    {
         VisitPayload::Revisit
     } else {
         VisitPayload::Full
     };
-    Ok(LayerVisit { target, transition, payload })
+    Ok(LayerVisit {
+        target,
+        transition,
+        payload,
+    })
 }
 
 fn exact_terminal(
