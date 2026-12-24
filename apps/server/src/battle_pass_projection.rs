@@ -1,10 +1,11 @@
 //! Offline original N1850/N1851 body projection from a genuine ordinary committed receipt.
 use crate::CommittedBattlePass;
-use dof100_domain::{AccountId, battle_pass::{MissionCategory, ORDINARY_BATTLE_PASS_BODY_BYTES}};
-use dof100_storage::{BattlePassVersion, CharacterVersion};
-use dof100_wire::{
-    BattlePass1851Row, OrdinaryBattlePass1850, OrdinaryBattlePass1851, WireError,
+use dof100_domain::{
+    AccountId,
+    battle_pass::{MissionCategory, ORDINARY_BATTLE_PASS_BODY_BYTES},
 };
+use dof100_storage::{BattlePassVersion, CharacterVersion};
+use dof100_wire::{BattlePass1851Row, OrdinaryBattlePass1850, OrdinaryBattlePass1851, WireError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BattlePassProjectionError {
@@ -41,20 +42,32 @@ impl CommittedBattlePass {
     ) -> Result<OrdinaryBattlePassProjection, BattlePassProjectionError> {
         use BattlePassProjectionError as E;
         let receipt = self.receipt();
-        if caller != selected.owner || caller != account.owner
-            || receipt.character.state.owner() != caller || receipt.character.state.id() != selected.id
-            || receipt.pass.state.owner() != caller {
+        if caller != selected.owner
+            || caller != account.owner
+            || receipt.character.state.owner() != caller
+            || receipt.character.state.id() != selected.id
+            || receipt.pass.state.owner() != caller
+        {
             return Err(E::WrongOwnerOrCharacter);
         }
-        if receipt.character.revision != selected.revision || receipt.pass.revision != account.revision {
+        if receipt.character.revision != selected.revision
+            || receipt.pass.revision != account.revision
+        {
             return Err(E::StaleVersion);
         }
         let state = &receipt.pass.state;
         // Reuse the verified strict ordinary state contract; no premium, empty or partial data.
-        if receipt.pass.revision == 0 || state.encode_ordinary_body().map_err(|_| E::UnavailableState)?.len() != ORDINARY_BATTLE_PASS_BODY_BYTES {
+        if receipt.pass.revision == 0
+            || state
+                .encode_ordinary_body()
+                .map_err(|_| E::UnavailableState)?
+                .len()
+                != ORDINARY_BATTLE_PASS_BODY_BYTES
+        {
             return Err(E::UnavailableState);
         }
-        let status = OrdinaryBattlePass1850::new(state.level(), state.experience()).map_err(E::Wire)?;
+        let status =
+            OrdinaryBattlePass1850::new(state.level(), state.experience()).map_err(E::Wire)?;
         let mut rows = Vec::with_capacity(44);
         for (category, count) in [
             (MissionCategory::Daily, 6),
@@ -66,7 +79,10 @@ impl CommittedBattlePass {
                 return Err(E::UnavailableState);
             }
             rows.extend(actual.iter().map(|r| BattlePass1851Row {
-                id: r.id, count: r.count, ready: r.ready, claimed: r.claimed,
+                id: r.id,
+                count: r.count,
+                ready: r.ready,
+                claimed: r.claimed,
             }));
         }
         let rows = rows.try_into().map_err(|_| E::UnavailableState)?;
