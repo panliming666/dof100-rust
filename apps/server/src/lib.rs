@@ -221,4 +221,6 @@ pub use inventory_sync::{
 };
 
 mod local_session;
-pub use local_session::{LocalSessionHost, LocalSessionHandle, LocalSessionError, LocalFeed, LocalMoveReply};
+pub use local_session::{
+    LocalFeed, LocalMoveReply, LocalSessionError, LocalSessionHandle, LocalSessionHost,
+};
