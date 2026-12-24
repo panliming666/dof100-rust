@@ -6,4 +6,4 @@ C# dev928d7ed39da118ba3fa1a93d343f280a571c5a94: CharStore.MaterialMoveMerge.cs 2
 
 纯计划用当前真实槽计算amount；有空间复用已验证原positive-count planner，满栈复用已有count0 planner，保留完整原角色状态。合法fallback仍按原C#一次保存（即使两满栈数量相同）。候选走一次真实角色CAS、完整回执匹配，否则未知不重试。不生成ACK/N13/N561或真实客户端UI结论、无物品新增、奖励、个人/账号仓库、V5/snapshot/schema或迁移。
 
-专项 server native_material_drag 七项，含四模板完整/部分/满栈、旧API、锁/过期/缺失证明/不支持、竞争、未知提交及真实Unix File failure/reopen。现有MySQL v1 fixture共享测试随后独立协调，不抢当前C20修改；本阶段尚待实际CI。
+专项 server native_material_drag 七项，含四模板完整/部分/满栈、旧API、锁/过期/缺失证明/不支持、竞争、未知提交及真实Unix File failure/reopen。现有真实MySQL native_services v1 contract/restart扩展独立角色8800–8804，四个模板完整/部分及满目标fallback、双连接竞争，失败复用已有C20测试创建且已拒绝的1900行（再次实际UPDATE拒绝，原行不变）；不重复创建该ID、不改原trigger或fixture/权限。实际重启保留完整Vec、来源消失、余量/交换及旧版本。原两MYSQL84_V1_NATIVE_SERVICES markers不变，尚待统一CI。
