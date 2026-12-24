@@ -28,8 +28,9 @@ pub use fresh_deletion::{
 #[path = "memory_native_pinned_birth.rs"]
 mod pinned;
 pub use pinned::{
-    MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart, NativePinnedBirthAccountObservation,
-    NativePinnedBirthReceipt, NativePinnedCeraObservation, NativePinnedCommittedRoleRecord,
+    MemoryPinnedStarterMoveReceipt, MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart,
+    NativePinnedBirthAccountObservation, NativePinnedBirthReceipt, NativePinnedCeraObservation,
+    NativePinnedCommittedRoleRecord, NativePinnedMemoryStarterSelection,
     NativePinnedMemoryTutorialSession,
 };
 

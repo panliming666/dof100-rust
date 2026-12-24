@@ -19,6 +19,10 @@ use dof100_domain::{
 };
 use std::sync::RwLock;
 
+#[path = "memory_native_pinned_starter_move.rs"]
+mod starter_move;
+pub use starter_move::{MemoryPinnedStarterMoveReceipt, NativePinnedMemoryStarterSelection};
+
 #[path = "memory_native_pinned_tutorial.rs"]
 mod tutorial;
 pub use tutorial::{
