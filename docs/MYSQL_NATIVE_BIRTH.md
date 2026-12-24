@@ -12,3 +12,9 @@
 - 实际关闭和重启同一 mysqld 数据目录/独立 socket（不要重新运行 fixture），再 `cargo test --locked --test native_birth mysql_native_birth_restart -- --ignored --exact --nocapture`，实际查询完整原role/余额/编号/owner隔离，marker MYSQL84_V5_NATIVE_BIRTH_RESTART_PASS。
 
 当前源码与专项待实际CI，未宣称数据库或客户端已成功。本阶段只 birth revision0，非出生角色的教程/剧情/资产写入需后续独立版本。
+
+## 独立高水位边界专项
+
+同一全新测试 fixture 新增隔离 realm2，预置 next_id=65534，已知 owner1 钱包2048/版本18，不改变 realm1 已有测试角色/事务。实际两个合法不同名字的初始同版本候选：第一个提交65534；第二个旧候选明确stale，无角色/编号/钱包变化；重新读取真实名册版本并明确提出新的同名合法请求，成功65535，next_id=65536 始终拒绝第三个出生、不回绕或烧号。仅测试已知失败及后续新计划，非失败/未知COMMIT的自动重试。
+
+在实际重启之前运行 `cargo test --locked --test native_birth mysql_native_birth_id_boundary_contract -- --ignored --exact --nocapture`；恢复同一mysqld实例后运行 `cargo test --locked --test native_birth mysql_native_birth_id_boundary_restart -- --ignored --exact --nocapture`，验证65534/65535的完整NRB1与名册、钱包、编号边界、owner隔离。两个新 marker 分别 MYSQL84_V5_NATIVE_BIRTH_ID_BOUNDARY_CONTRACT_PASS 与 MYSQL84_V5_NATIVE_BIRTH_ID_BOUNDARY_RESTART_PASS。既有真实 schema5 contract/restart 不变；新边界专项待实际CI执行。
