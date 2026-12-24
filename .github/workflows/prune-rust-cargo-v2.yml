@@ -1,0 +1,24 @@
+name: 清理已合入的Rust账号金库v2分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-rust-cargo-v2.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "77658b366b2d26662cc8927d99332084986089d5"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "77658b366b2d26662cc8927d99332084986089d5"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent adc52dbe4fcd79d7dd4c81480bf2322b316719bb'
+          test "$(git ls-remote origin refs/heads/feature/mysql-account-cargo-v2 | cut -f1)" = "adc52dbe4fcd79d7dd4c81480bf2322b316719bb"
+          git push --atomic --force-with-lease=refs/heads/feature/mysql-account-cargo-v2:adc52dbe4fcd79d7dd4c81480bf2322b316719bb origin :refs/heads/feature/mysql-account-cargo-v2
+          test -z "$(git ls-remote origin refs/heads/feature/mysql-account-cargo-v2)"
