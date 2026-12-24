@@ -1,7 +1,5 @@
 //! Actual deletion only in the closed, fresh fixed-profile Memory realm.
-use super::super::{
-    MemoryFreshDeletionError, MemoryNativeBirthError, MemoryNativeBirthRepository,
-};
+use super::super::{MemoryFreshDeletionError, MemoryNativeBirthError, MemoryNativeBirthRepository};
 use super::{NativePinnedBirthAccountObservation, NativePinnedCommittedRoleRecord, check_profile};
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
@@ -100,7 +98,9 @@ impl MemoryNativeBirthRepository {
         if request.exact_name.profile() != profile {
             return Err(E::WrongName);
         }
-        let account = current.observe_pinned(request.realm, profile, caller).map_err(E::Store)?;
+        let account = current
+            .observe_pinned(request.realm, profile, caller)
+            .map_err(E::Store)?;
         let row = current
             .roles
             .get(&request.character)
@@ -160,7 +160,9 @@ impl MemoryNativeBirthRepository {
         {
             return Err(E::WrongRole);
         }
-        let account = current.observe_pinned(realm, profile, caller).map_err(E::Store)?;
+        let account = current
+            .observe_pinned(realm, profile, caller)
+            .map_err(E::Store)?;
         let row = current
             .roles
             .get(&identity.id)
@@ -190,7 +192,9 @@ impl MemoryNativeBirthRepository {
         if staged.roles.remove(&identity.id).as_ref() != Some(row) {
             return Err(E::InvalidStage);
         }
-        let observed = staged.observe_pinned(realm, profile, caller).map_err(E::Store)?;
+        let observed = staged
+            .observe_pinned(realm, profile, caller)
+            .map_err(E::Store)?;
         let remaining: Vec<_> = account
             .roster()
             .iter()
