@@ -1,0 +1,28 @@
+name: 清理已合入战令与任务材料分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-battle-materials.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "d3a358200639b1f6b643ef3e7041ebaa904511d0"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "d3a358200639b1f6b643ef3e7041ebaa904511d0"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 46957a81ce24f023a8220f718bd45e29b55820e5'
+          test "$(git ls-remote origin refs/heads/feature/battle-pass1767 | cut -f1)" = "46957a81ce24f023a8220f718bd45e29b55820e5"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 1e008c45e26c3128b1e67080b4609950e4f820db'
+          test "$(git ls-remote origin refs/heads/feature/ordinary-battle-pass-projection | cut -f1)" = "1e008c45e26c3128b1e67080b4609950e4f820db"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 07a72159d5b95775855e2f4b3493f4c3e38dfa3d'
+          test "$(git ls-remote origin refs/heads/feature/active-quest561-materials | cut -f1)" = "07a72159d5b95775855e2f4b3493f4c3e38dfa3d"
+          git push --atomic --force-with-lease=refs/heads/feature/battle-pass1767:46957a81ce24f023a8220f718bd45e29b55820e5 --force-with-lease=refs/heads/feature/ordinary-battle-pass-projection:1e008c45e26c3128b1e67080b4609950e4f820db --force-with-lease=refs/heads/feature/active-quest561-materials:07a72159d5b95775855e2f4b3493f4c3e38dfa3d origin :refs/heads/feature/battle-pass1767 :refs/heads/feature/ordinary-battle-pass-projection :refs/heads/feature/active-quest561-materials
+          test -z "$(git ls-remote origin refs/heads/feature/battle-pass1767 refs/heads/feature/ordinary-battle-pass-projection refs/heads/feature/active-quest561-materials)"
