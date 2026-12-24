@@ -117,3 +117,6 @@ pub use file_repository::{FileRepositoryError, SnapshotFileRepository};
 
 mod fatigue;
 pub use fatigue::{CharacterFatigueRepository, FatigueTransactionError};
+
+mod seria_shop;
+pub use seria_shop::{CharacterSeriaRepository,SeriaPurchaseReceipt,SeriaTransactionError};

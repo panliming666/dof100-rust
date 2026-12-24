@@ -221,3 +221,6 @@ pub use fatigue::{
     DEFAULT_FATIGUE_LIMIT, DungeonId, FatigueDay, FatigueError, FatigueState, ORDINARY_ENTRY_COST,
     OrdinaryDungeonCatalog,
 };
+
+mod seria_shop;
+pub use seria_shop::{COLORLESS_ITEM,COLORLESS_SLOT,SERIA_AREA,SERIA_NPC,SERIA_SHOP,SERIA_TOWN,NativeBagView,NativeStack,SeriaOffer,SeriaPrice,SeriaRoom,SeriaShopError,SeriaSlotPlan,SeriaTab};

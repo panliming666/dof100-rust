@@ -47,6 +47,7 @@ pub enum ErrorCode {
     InsufficientGold,
     InsufficientFatigue,
     InsufficientItems,
+    ItemLocked,
     CapacityExceeded,
     Overflow,
     Unavailable,
@@ -197,3 +198,6 @@ mod fatigue;
 pub use fatigue::{
     FatigueReceipt, FatigueRefreshReceipt, OrdinaryEntryEvent, OrdinaryEntryService,
 };
+
+mod seria_shop;
+pub use seria_shop::{SeriaShopContext,SeriaShopService};
