@@ -300,3 +300,6 @@ pub use native_sort::{
     NativeSortCategory, NativeSortError, NativeSortEvidence, NativeSortMove, NativeSortPlan,
     NativeSortRequest, plan_native_sort,
 };
+
+/// Synthetic trusted Sirocco guide/squad progression; no real raid admission.
+pub mod sirocco_solo_progress;
