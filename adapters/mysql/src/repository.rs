@@ -200,6 +200,8 @@ fn build_opts(socket: &str, password: String) -> Opts {
 pub struct MysqlCharacterRepository<'a> {
     config: SyntheticMysqlConfig,
     codec: SnapshotCodec<'a>,
+    rules: &'a InventoryRules,
+    quests: &'a QuestCatalog,
     gate: Mutex<()>,
 }
 
@@ -214,6 +216,8 @@ impl<'a> MysqlCharacterRepository<'a> {
         let store = Self {
             config,
             codec,
+            rules,
+            quests,
             gate: Mutex::new(()),
         };
         drop(store.connect_verified()?);
@@ -558,6 +562,8 @@ impl AccountCargoRepository for MysqlCharacterRepository<'_> {
         })
     }
 }
+
+mod quest_service;
 
 #[cfg(test)]
 mod tests;

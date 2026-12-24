@@ -786,6 +786,8 @@ fn schema_selection_and_cargo_decoder_fail_closed_without_connection() {
             schema: SyntheticSchema::CharactersV1,
         },
         codec: SnapshotCodec::new(nz(1), &rules, &quests),
+        rules: &rules,
+        quests: &quests,
         gate: Mutex::new(()),
     };
     let row = VersionedCharacter {
