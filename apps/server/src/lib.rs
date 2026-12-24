@@ -319,3 +319,8 @@ mod battle_pass1767;
 pub use battle_pass1767::{
     BattlePass1767Error, BattlePass1767Service, CommittedBattlePass1767, TrustedShopVisit1767,
 };
+
+mod native_faction_abandon;
+pub use native_faction_abandon::{
+    CommittedFactionAbandon, FactionAbandonService, TrustedFactionAbandonContext,
+};
