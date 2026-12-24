@@ -189,3 +189,8 @@ pub use battle_pass_snapshot::{BattlePassSnapshotCodec, MAX_BATTLE_PASS_SNAPSHOT
 
 mod native_faction;
 pub use native_faction::{CharacterFactionRepository, FactionTransactionError, NativeFactionWrite};
+
+mod native_faction_abandon;
+pub use native_faction_abandon::{
+    CharacterFactionAbandonRepository, FactionAbandonTransactionError, NativeFactionAbandonWrite,
+};

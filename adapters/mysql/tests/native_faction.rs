@@ -9,7 +9,10 @@ use dof100_domain::{
     },
 };
 use dof100_mysql_adapter::{MysqlCharacterRepository, SyntheticMysqlConfig};
-use dof100_server::{ErrorCode, FactionAnswerService, TrustedFactionAnswerContext};
+use dof100_server::{
+    ErrorCode, FactionAbandonService, FactionAnswerService, TrustedFactionAbandonContext,
+    TrustedFactionAnswerContext,
+};
 use dof100_storage::{CharacterRepository, CharacterVersion, VersionedCharacter};
 use std::{num::NonZeroU64, path::Path, sync::Barrier};
 
@@ -208,6 +211,138 @@ fn mysql84_v1_native_faction_answer_contract() {
     assert_eq!(no_write.character(), &seeded);
     assert_eq!(read(&other, 1900), seeded);
     println!("MYSQL84_V1_NATIVE_FACTION_ANSWER_CONTRACT_PASS");
+    let abandon = FactionAbandonService::new(&store);
+    let selected = store
+        .create(role(
+            18002,
+            11,
+            3868,
+            AnswerState {
+                answer: Some(2),
+                ready: true,
+            },
+        ))
+        .unwrap();
+    let [lo, hi] = 3868_u16.to_le_bytes();
+    let ctx = TrustedFactionAbandonContext {
+        version: version(&selected),
+        current_player: true,
+    };
+    let receipt = abandon
+        .abandon_trusted(owner(), version(&selected), ctx, &[lo, hi, 17])
+        .unwrap();
+    let abandoned = read(&other, 18002);
+    assert_eq!(receipt.character(), &abandoned);
+    assert_eq!(receipt.quest(), 3868);
+    let mut preserved = selected.state.native_faction().unwrap().snapshot().clone();
+    preserved.accepted.clear();
+    preserved.question_3868 = AnswerState::default();
+    assert_eq!(
+        abandoned.state.native_faction().unwrap().snapshot(),
+        &preserved
+    );
+    assert_eq!(abandoned.state.gold(), selected.state.gold());
+    assert_eq!(abandoned.revision, 1);
+    assert_eq!(
+        abandon.abandon_trusted(
+            owner(),
+            version(&abandoned),
+            TrustedFactionAbandonContext {
+                version: version(&abandoned),
+                current_player: true
+            },
+            &[lo, hi]
+        ),
+        Err(ErrorCode::EligibilityRequired)
+    );
+    assert_eq!(read(&other, 18002), abandoned);
+
+    let race = store
+        .create(role(
+            18003,
+            0,
+            3869,
+            AnswerState {
+                answer: Some(1),
+                ready: true,
+            },
+        ))
+        .unwrap();
+    let ctx = TrustedFactionAbandonContext {
+        version: version(&race),
+        current_player: true,
+    };
+    let [lo, hi] = 3869_u16.to_le_bytes();
+    let request = [9, 8, lo, hi, 7];
+    let gate = Barrier::new(2);
+    let outcomes = std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            gate.wait();
+            abandon.abandon_trusted(owner(), version(&race), ctx, &request)
+        });
+        let b = scope.spawn(|| {
+            gate.wait();
+            FactionAbandonService::new(&other).abandon_trusted(
+                owner(),
+                version(&race),
+                ctx,
+                &request,
+            )
+        });
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    assert_eq!(outcomes.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|r| **r == Err(ErrorCode::Conflict))
+            .count(),
+        1
+    );
+    let after = read(&other, 18003);
+    assert_eq!(after.revision, 1);
+    assert_eq!(
+        after
+            .state
+            .native_faction()
+            .unwrap()
+            .snapshot()
+            .question_3869,
+        AnswerState::default()
+    );
+    assert!(
+        after
+            .state
+            .native_faction()
+            .unwrap()
+            .snapshot()
+            .accepted
+            .is_empty()
+    );
+
+    // Existing V1 fixture trigger also blocks role6900. Real attempted
+    // abandon must roll back both acceptance and prior answer/readiness.
+    let blocked = store
+        .create(role(
+            6900,
+            0,
+            3868,
+            AnswerState {
+                answer: Some(1),
+                ready: true,
+            },
+        ))
+        .unwrap();
+    let ctx = TrustedFactionAbandonContext {
+        version: version(&blocked),
+        current_player: true,
+    };
+    assert_eq!(
+        abandon.abandon_trusted(owner(), version(&blocked), ctx, &3868_u16.to_le_bytes()),
+        Err(ErrorCode::Unavailable)
+    );
+    assert_eq!(read(&other, 6900), blocked);
+    println!("MYSQL84_V1_NATIVE_FACTION_ABANDON_CONTRACT_PASS");
 }
 
 #[test]
@@ -256,4 +391,39 @@ fn mysql84_v1_native_faction_answer_restart() {
     );
     assert_eq!(read(&store, 1900).revision, 0);
     println!("MYSQL84_V1_NATIVE_FACTION_ANSWER_RESTART_PASS");
+    for (n, q) in [(18002, 3868_u16), (18003, 3869_u16)] {
+        let row = read(&store, n);
+        let state = row.state.native_faction().unwrap().snapshot();
+        assert_eq!(row.revision, 1);
+        assert!(state.accepted.is_empty());
+        assert_eq!(state.completed, vec![3867]);
+        assert_eq!(state.question_3868, AnswerState::default());
+        assert_eq!(state.question_3869, AnswerState::default());
+        let ctx = TrustedFactionAbandonContext {
+            version: version(&row),
+            current_player: true,
+        };
+        assert_eq!(
+            FactionAbandonService::new(&store).abandon_trusted(
+                owner(),
+                version(&row),
+                ctx,
+                &q.to_le_bytes()
+            ),
+            Err(ErrorCode::EligibilityRequired)
+        );
+        assert_eq!(read(&store, n), row);
+    }
+    let blocked = read(&store, 6900);
+    assert_eq!(blocked.revision, 0);
+    let state = blocked.state.native_faction().unwrap().snapshot();
+    assert_eq!(state.accepted, vec![3868]);
+    assert_eq!(
+        state.question_3868,
+        AnswerState {
+            answer: Some(1),
+            ready: true
+        }
+    );
+    println!("MYSQL84_V1_NATIVE_FACTION_ABANDON_RESTART_PASS");
 }

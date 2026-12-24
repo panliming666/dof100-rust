@@ -204,3 +204,54 @@ impl Character {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeFactionAbandonError {
+    MissingState,
+    WrongCharacter,
+    UnsupportedQuest,
+    Ineligible,
+}
+
+impl NativeFactionState {
+    /// C# AbandonRegularQuest checks raw accepted and not completed for
+    /// these two question quests. Do not add answer/level/location/job gates.
+    /// Preserve unrelated tasks, both completed histories and prior choice.
+    pub fn plan_abandon(&self, quest: u16) -> Result<Self, NativeFactionAbandonError> {
+        if !matches!(quest, 3868 | 3869) {
+            return Err(NativeFactionAbandonError::UnsupportedQuest);
+        }
+        if !self.0.accepted.contains(&quest) || self.0.completed.contains(&quest) {
+            return Err(NativeFactionAbandonError::Ineligible);
+        }
+        let mut next = self.clone();
+        next.0.accepted.retain(|&id| id != quest);
+        let target = if quest == 3868 {
+            &mut next.0.question_3868
+        } else {
+            &mut next.0.question_3869
+        };
+        *target = AnswerState::default();
+        Ok(next)
+    }
+}
+
+impl Character {
+    /// Detached role mutation; only a specialized verified C32 transaction
+    /// may persist it. The generic save guard remains unchanged.
+    pub fn apply_native_faction_abandon(
+        &mut self,
+        quest: u16,
+    ) -> Result<(), NativeFactionAbandonError> {
+        let state = self
+            .native_faction
+            .as_ref()
+            .ok_or(NativeFactionAbandonError::MissingState)?;
+        if state.snapshot().owner != self.owner() || state.snapshot().character != self.id() {
+            return Err(NativeFactionAbandonError::WrongCharacter);
+        }
+        let next = state.plan_abandon(quest)?;
+        self.native_faction = Some(next);
+        Ok(())
+    }
+}
