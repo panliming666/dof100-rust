@@ -3,15 +3,21 @@
 use crate::{
     memory_native_birth::NativePinnedCommittedRoleRecord,
     native_birth_codec::crc32,
-    native_pinned_birth_codec::{NativePinnedBirthCodec, NativePinnedBirthCodecError, ValidatedNativePinnedBirthPayload},
+    native_pinned_birth_codec::{
+        NativePinnedBirthCodec, NativePinnedBirthCodecError, ValidatedNativePinnedBirthPayload,
+    },
 };
 use dof100_domain::{
     AccountId, CharacterId,
-    native_birth_item_ledger::{BirthEquipmentInstance, BirthEquipmentPosition as Position, NativeBirthItemLedger},
+    native_birth_item_ledger::{
+        BirthEquipmentInstance, BirthEquipmentPosition as Position, NativeBirthItemLedger,
+    },
     native_fresh_role::NativeFreshRoleProfile,
     native_pinned_roster::NativePinnedRosterMember,
     native_starter_equipment::FreshStarterAttributes,
-    native_starter_move::{NativeStarterMoveState, StarterMoveRequest, StarterMoveScope, StarterMoveTarget},
+    native_starter_move::{
+        NativeStarterMoveState, StarterMoveRequest, StarterMoveScope, StarterMoveTarget,
+    },
 };
 use std::num::NonZeroU64;
 
@@ -35,7 +41,9 @@ pub enum NativePinnedLiveCodecError {
     NonCanonicalPayload,
 }
 impl From<NativePinnedBirthCodecError> for NativePinnedLiveCodecError {
-    fn from(value: NativePinnedBirthCodecError) -> Self { Self::Birth(value) }
+    fn from(value: NativePinnedBirthCodecError) -> Self {
+        Self::Birth(value)
+    }
 }
 
 /// Validated internal representation, not an imported or committed live role.
@@ -47,13 +55,27 @@ pub struct ValidatedNativePinnedLivePayload {
     live_starter: NativeStarterMoveState,
 }
 impl ValidatedNativePinnedLivePayload {
-    pub fn birth(&self) -> &ValidatedNativePinnedBirthPayload { &self.birth }
-    pub fn identity(&self) -> &NativePinnedRosterMember { self.birth.identity() }
-    pub fn revision(&self) -> u64 { self.revision }
-    pub fn tutorial_finished(&self) -> bool { self.tutorial_finished }
-    pub fn live_starter(&self) -> &NativeStarterMoveState { &self.live_starter }
-    pub fn raw_accepted_quests(&self) -> &[u32] { &[] }
-    pub fn raw_completed_quests(&self) -> &[u32] { &[] }
+    pub fn birth(&self) -> &ValidatedNativePinnedBirthPayload {
+        &self.birth
+    }
+    pub fn identity(&self) -> &NativePinnedRosterMember {
+        self.birth.identity()
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn tutorial_finished(&self) -> bool {
+        self.tutorial_finished
+    }
+    pub fn live_starter(&self) -> &NativeStarterMoveState {
+        &self.live_starter
+    }
+    pub fn raw_accepted_quests(&self) -> &[u32] {
+        &[]
+    }
+    pub fn raw_completed_quests(&self) -> &[u32] {
+        &[]
+    }
 }
 
 pub struct NativePinnedLiveCodec {
@@ -61,13 +83,22 @@ pub struct NativePinnedLiveCodec {
     birth_codec: NativePinnedBirthCodec,
 }
 impl NativePinnedLiveCodec {
-    pub fn new(generation: NonZeroU64, profile_id: &str) -> Result<Self, NativePinnedLiveCodecError> {
-        Ok(Self { generation, birth_codec: NativePinnedBirthCodec::new(generation, profile_id)? })
+    pub fn new(
+        generation: NonZeroU64,
+        profile_id: &str,
+    ) -> Result<Self, NativePinnedLiveCodecError> {
+        Ok(Self {
+            generation,
+            birth_codec: NativePinnedBirthCodec::new(generation, profile_id)?,
+        })
     }
 
     /// Only the actual committed pinned Memory role's complete known state.
     /// Immutable historic birth facts are not the live asset authority.
-    pub fn encode(&self, role: &NativePinnedCommittedRoleRecord) -> Result<Vec<u8>, NativePinnedLiveCodecError> {
+    pub fn encode(
+        &self,
+        role: &NativePinnedCommittedRoleRecord,
+    ) -> Result<Vec<u8>, NativePinnedLiveCodecError> {
         use NativePinnedLiveCodecError as E;
         if !role.native_quests().raw_accepted().is_empty()
             || !role.native_quests().raw_completed().is_empty()
@@ -75,10 +106,16 @@ impl NativePinnedLiveCodec {
             return Err(E::UnsupportedState);
         }
         let identity = role.identity();
-        let history = self.birth_codec.encode_historical_birth(identity, role.birth_profile(), role.items())?;
+        let history = self.birth_codec.encode_historical_birth(
+            identity,
+            role.birth_profile(),
+            role.items(),
+        )?;
         let scope = role.live_starter().scope();
         let witness = verify_live(
-            identity, role.birth_profile(), role.items(),
+            identity,
+            role.birth_profile(),
+            role.items(),
             LiveFacts {
                 role_revision: role.revision(),
                 tutorial_finished: role.tutorial_finished(),
@@ -89,8 +126,15 @@ impl NativePinnedLiveCodec {
         )?;
         // This equality also checks hidden pure-state fields such as the
         // bound profile and any empty-position locks. No unknown attributes.
-        if &witness != role.live_starter() { return Err(E::UnsupportedState); }
-        self.canonical(&history, role.revision(), role.tutorial_finished(), &witness)
+        if &witness != role.live_starter() {
+            return Err(E::UnsupportedState);
+        }
+        self.canonical(
+            &history,
+            role.revision(),
+            role.tutorial_finished(),
+            &witness,
+        )
     }
 
     /// Expected identity/profile and revision are supplied by the caller;
@@ -102,20 +146,32 @@ impl NativePinnedLiveCodec {
         expected_revision: u64,
     ) -> Result<ValidatedNativePinnedLivePayload, NativePinnedLiveCodecError> {
         use NativePinnedLiveCodecError as E;
-        if bytes.len() > MAX_NATIVE_PINNED_LIVE_BYTES { return Err(E::TooLarge); }
+        if bytes.len() > MAX_NATIVE_PINNED_LIVE_BYTES {
+            return Err(E::TooLarge);
+        }
         let end = bytes.len().checked_sub(4).ok_or(E::Truncated)?;
         let (body, check) = bytes.split_at(end);
         if crc32(body) != u32::from_le_bytes(check.try_into().map_err(|_| E::Truncated)?) {
             return Err(E::ChecksumMismatch);
         }
         let mut r = Reader(body);
-        if r.take(4)? != MAGIC { return Err(E::InvalidMagic); }
-        if r.u16()? != NATIVE_PINNED_LIVE_CODEC_VERSION { return Err(E::UnsupportedVersion); }
-        if r.u64()? != self.generation.get() { return Err(E::RulesMismatch); }
+        if r.take(4)? != MAGIC {
+            return Err(E::InvalidMagic);
+        }
+        if r.u16()? != NATIVE_PINNED_LIVE_CODEC_VERSION {
+            return Err(E::UnsupportedVersion);
+        }
+        if r.u64()? != self.generation.get() {
+            return Err(E::RulesMismatch);
+        }
         let revision = r.u64()?;
-        if revision != expected_revision { return Err(E::RevisionMismatch); }
+        if revision != expected_revision {
+            return Err(E::RevisionMismatch);
+        }
         let history_len = usize::try_from(r.u32()?).map_err(|_| E::TooLarge)?;
-        if history_len > crate::native_birth_codec::MAX_NATIVE_BIRTH_BYTES { return Err(E::TooLarge); }
+        if history_len > crate::native_birth_codec::MAX_NATIVE_BIRTH_BYTES {
+            return Err(E::TooLarge);
+        }
         let history = r.take(history_len)?;
         let birth = self.birth_codec.decode(history, expected_identity, 0)?;
         let scope = StarterMoveScope {
@@ -124,8 +180,14 @@ impl NativePinnedLiveCodec {
             revision: r.u64()?,
         };
         let next = NonZeroU64::new(r.u64()?).ok_or(E::UnsupportedState)?;
-        let tutorial_finished = match r.byte()? { 0 => false, 1 => true, _ => return Err(E::UnsupportedState) };
-        if r.byte()? != 6 { return Err(E::UnsupportedState); }
+        let tutorial_finished = match r.byte()? {
+            0 => false,
+            1 => true,
+            _ => return Err(E::UnsupportedState),
+        };
+        if r.byte()? != 6 {
+            return Err(E::UnsupportedState);
+        }
         let mut rows = *birth.items().instances();
         // Each record is bound to its independently verified historical
         // local ID/item/metadata and original iteration order.
@@ -136,28 +198,53 @@ impl NativePinnedLiveCodec {
             let kind = r.byte()?;
             let position = r.u16()?;
             row.position = match (kind, row.position) {
-                (1, Position::Worn(slot)) if position == u16::from(slot.internal_slot()) => Position::Worn(slot),
+                (1, Position::Worn(slot)) if position == u16::from(slot.internal_slot()) => {
+                    Position::Worn(slot)
+                }
                 (2, Position::Worn(_)) if (3..=40).contains(&position) => Position::Bag(position),
                 _ => return Err(E::UnsupportedState),
             };
-            if r.byte()? != row.quantity || r.u16()? != row.current_durability
-                || r.byte()? != attributes_tag(row.attributes) || r.byte()? != u8::from(row.locked)
+            if r.byte()? != row.quantity
+                || r.u16()? != row.current_durability
+                || r.byte()? != attributes_tag(row.attributes)
+                || r.byte()? != u8::from(row.locked)
             {
                 return Err(E::UnsupportedState);
             }
         }
         // These three explicit counts are the only supported live empty
         // position-lock / raw accepted / raw completed fields.
-        if r.u16()? != 0 || r.u16()? != 0 || r.u16()? != 0 { return Err(E::UnsupportedState); }
-        if !r.0.is_empty() { return Err(E::TrailingData); }
+        if r.u16()? != 0 || r.u16()? != 0 || r.u16()? != 0 {
+            return Err(E::UnsupportedState);
+        }
+        if !r.0.is_empty() {
+            return Err(E::TrailingData);
+        }
         let live_starter = verify_live(
-            expected_identity, birth.profile(), birth.items(),
-            LiveFacts { role_revision: revision, tutorial_finished, scope, next, rows: &rows },
+            expected_identity,
+            birth.profile(),
+            birth.items(),
+            LiveFacts {
+                role_revision: revision,
+                tutorial_finished,
+                scope,
+                next,
+                rows: &rows,
+            },
         )?;
-        if self.canonical(history, revision, tutorial_finished, &live_starter)?.as_slice() != bytes {
+        if self
+            .canonical(history, revision, tutorial_finished, &live_starter)?
+            .as_slice()
+            != bytes
+        {
             return Err(E::NonCanonicalPayload);
         }
-        Ok(ValidatedNativePinnedLivePayload { birth, revision, tutorial_finished, live_starter })
+        Ok(ValidatedNativePinnedLivePayload {
+            birth,
+            revision,
+            tutorial_finished,
+            live_starter,
+        })
     }
 
     fn canonical(
@@ -173,10 +260,19 @@ impl NativePinnedLiveCodec {
         bytes.extend_from_slice(&NATIVE_PINNED_LIVE_CODEC_VERSION.to_le_bytes());
         bytes.extend_from_slice(&self.generation.get().to_le_bytes());
         bytes.extend_from_slice(&revision.to_le_bytes());
-        bytes.extend_from_slice(&u32::try_from(history.len()).map_err(|_| E::TooLarge)?.to_le_bytes());
+        bytes.extend_from_slice(
+            &u32::try_from(history.len())
+                .map_err(|_| E::TooLarge)?
+                .to_le_bytes(),
+        );
         bytes.extend_from_slice(history);
         let scope = live.scope();
-        for value in [scope.owner.get(), scope.character.get(), scope.revision, live.next_instance().get()] {
+        for value in [
+            scope.owner.get(),
+            scope.character.get(),
+            scope.revision,
+            live.next_instance().get(),
+        ] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         bytes.push(u8::from(tutorial_finished));
@@ -200,13 +296,17 @@ impl NativePinnedLiveCodec {
         bytes.extend_from_slice(&[0; 6]);
         let checksum = crc32(&bytes);
         bytes.extend_from_slice(&checksum.to_le_bytes());
-        if bytes.len() > MAX_NATIVE_PINNED_LIVE_BYTES { return Err(E::TooLarge); }
+        if bytes.len() > MAX_NATIVE_PINNED_LIVE_BYTES {
+            return Err(E::TooLarge);
+        }
         Ok(bytes)
     }
 }
 
 fn attributes_tag(attributes: FreshStarterAttributes) -> u8 {
-    match attributes { FreshStarterAttributes::NoExplicitRecords => 0 }
+    match attributes {
+        FreshStarterAttributes::NoExplicitRecords => 0,
+    }
 }
 
 /// In this exact closed domain, each asset move toggles Worn↔Bag, and one
@@ -228,17 +328,35 @@ fn verify_live(
     facts: LiveFacts<'_>,
 ) -> Result<NativeStarterMoveState, NativePinnedLiveCodecError> {
     use NativePinnedLiveCodecError as E;
-    let LiveFacts { role_revision, tutorial_finished, scope, next, rows } = facts;
-    if scope.owner != identity.owner || scope.character != identity.id { return Err(E::ScopeMismatch); }
-    if scope.revision.checked_add(u64::from(u8::from(tutorial_finished))) != Some(role_revision) {
+    let LiveFacts {
+        role_revision,
+        tutorial_finished,
+        scope,
+        next,
+        rows,
+    } = facts;
+    if scope.owner != identity.owner || scope.character != identity.id {
+        return Err(E::ScopeMismatch);
+    }
+    if scope
+        .revision
+        .checked_add(u64::from(u8::from(tutorial_finished)))
+        != Some(role_revision)
+    {
         return Err(E::RevisionMismatch);
     }
-    if next != items.next_instance() { return Err(E::UnsupportedState); }
+    if next != items.next_instance() {
+        return Err(E::UnsupportedState);
+    }
     let mut bagged = 0_u64;
     for (row, birth) in rows.iter().zip(items.instances()) {
         // Every immutable item field must match the complete historical
         // starter instance, currently only positions may change.
-        if (BirthEquipmentInstance { position: birth.position, ..*row }) != *birth {
+        if (BirthEquipmentInstance {
+            position: birth.position,
+            ..*row
+        }) != *birth
+        {
             return Err(E::UnsupportedState);
         }
         match row.position {
@@ -247,21 +365,42 @@ fn verify_live(
             _ => return Err(E::UnsupportedState),
         }
     }
-    let remaining = scope.revision.checked_sub(bagged).ok_or(E::RevisionMismatch)?;
-    if remaining % 2 != 0 { return Err(E::RevisionMismatch); }
+    let remaining = scope
+        .revision
+        .checked_sub(bagged)
+        .ok_or(E::RevisionMismatch)?;
+    if remaining % 2 != 0 {
+        return Err(E::RevisionMismatch);
+    }
     // The remaining even revision is accounted for by possible wear/bag
     // cycles. Do not replay them or fabricate an event log. Use this
     // revision label only for the ≤6 actual pure transitions of the witness.
     let mut witness = NativeStarterMoveState::from_birth(
-        StarterMoveScope { revision: remaining, ..scope }, profile, items,
-    ).map_err(|_| E::UnsupportedState)?;
+        StarterMoveScope {
+            revision: remaining,
+            ..scope
+        },
+        profile,
+        items,
+    )
+    .map_err(|_| E::UnsupportedState)?;
     for row in rows {
         if let Position::Bag(bag) = row.position {
-            let birth = witness.instances().iter().find(|item| item.local_id == row.local_id).copied().ok_or(E::UnsupportedState)?;
-            witness.apply(StarterMoveRequest {
-                scope: witness.scope(), local_id: birth.local_id, item: birth.item, source: birth.position,
-                target: StarterMoveTarget::EmptyBag(bag),
-            }).map_err(|_| E::UnsupportedState)?;
+            let birth = witness
+                .instances()
+                .iter()
+                .find(|item| item.local_id == row.local_id)
+                .copied()
+                .ok_or(E::UnsupportedState)?;
+            witness
+                .apply(StarterMoveRequest {
+                    scope: witness.scope(),
+                    local_id: birth.local_id,
+                    item: birth.item,
+                    source: birth.position,
+                    target: StarterMoveTarget::EmptyBag(bag),
+                })
+                .map_err(|_| E::UnsupportedState)?;
         }
     }
     if witness.scope() != scope || witness.instances() != rows || witness.next_instance() != next {
@@ -273,19 +412,35 @@ fn verify_live(
 struct Reader<'a>(&'a [u8]);
 impl<'a> Reader<'a> {
     fn take(&mut self, count: usize) -> Result<&'a [u8], NativePinnedLiveCodecError> {
-        if count > self.0.len() { return Err(NativePinnedLiveCodecError::Truncated); }
+        if count > self.0.len() {
+            return Err(NativePinnedLiveCodecError::Truncated);
+        }
         let (front, rest) = self.0.split_at(count);
         self.0 = rest;
         Ok(front)
     }
-    fn byte(&mut self) -> Result<u8, NativePinnedLiveCodecError> { Ok(self.take(1)?[0]) }
+    fn byte(&mut self) -> Result<u8, NativePinnedLiveCodecError> {
+        Ok(self.take(1)?[0])
+    }
     fn u16(&mut self) -> Result<u16, NativePinnedLiveCodecError> {
-        Ok(u16::from_le_bytes(self.take(2)?.try_into().map_err(|_| NativePinnedLiveCodecError::Truncated)?))
+        Ok(u16::from_le_bytes(
+            self.take(2)?
+                .try_into()
+                .map_err(|_| NativePinnedLiveCodecError::Truncated)?,
+        ))
     }
     fn u32(&mut self) -> Result<u32, NativePinnedLiveCodecError> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().map_err(|_| NativePinnedLiveCodecError::Truncated)?))
+        Ok(u32::from_le_bytes(
+            self.take(4)?
+                .try_into()
+                .map_err(|_| NativePinnedLiveCodecError::Truncated)?,
+        ))
     }
     fn u64(&mut self) -> Result<u64, NativePinnedLiveCodecError> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().map_err(|_| NativePinnedLiveCodecError::Truncated)?))
+        Ok(u64::from_le_bytes(
+            self.take(8)?
+                .try_into()
+                .map_err(|_| NativePinnedLiveCodecError::Truncated)?,
+        ))
     }
 }
