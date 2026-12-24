@@ -1,0 +1,27 @@
+name: Rust 清理已合并N13与N14分支
+on:
+  push:
+    branches: ['ci/rust-branch-cleanup']
+    paths: ['.github/workflows/prune-merged-n13-n14.yml']
+permissions:
+  contents: read
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: true
+          sparse-checkout: .github/workflows
+          sparse-checkout-cone-mode: true
+      - name: Verify identical dev and feature refs and delete
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = 'b90adaff637db8b249b0fe44a0092e7889f8e907'
+          test "$(git ls-remote origin refs/heads/feature/n13-n14-inventory-sync | cut -f1)" = 'b90adaff637db8b249b0fe44a0092e7889f8e907'
+          git push --atomic '--force-with-lease=refs/heads/feature/n13-n14-inventory-sync:b90adaff637db8b249b0fe44a0092e7889f8e907' origin ':refs/heads/feature/n13-n14-inventory-sync'
+          test -z "$(git ls-remote origin refs/heads/feature/n13-n14-inventory-sync)"
