@@ -1,0 +1,26 @@
+name: 清理已合入的Rust C25与C305分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-c25-c305.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "21138b43bec7bd95d7af50c91388a32313325fd0"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "21138b43bec7bd95d7af50c91388a32313325fd0"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 46d73a5fecdfc76f6e6cac6f3f0924323ee45cd6'
+          test "$(git ls-remote origin refs/heads/feature/roger-material-production-plan | cut -f1)" = "46d73a5fecdfc76f6e6cac6f3f0924323ee45cd6"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent d26df4771bf54e16b02d8d6ebee71f058ab2e975'
+          test "$(git ls-remote origin refs/heads/feature/c305-account-cargo-service | cut -f1)" = "d26df4771bf54e16b02d8d6ebee71f058ab2e975"
+          git push --atomic --force-with-lease=refs/heads/feature/roger-material-production-plan:46d73a5fecdfc76f6e6cac6f3f0924323ee45cd6 --force-with-lease=refs/heads/feature/c305-account-cargo-service:d26df4771bf54e16b02d8d6ebee71f058ab2e975 origin :refs/heads/feature/roger-material-production-plan :refs/heads/feature/c305-account-cargo-service
+          test -z "$(git ls-remote origin refs/heads/feature/roger-material-production-plan refs/heads/feature/c305-account-cargo-service)"
