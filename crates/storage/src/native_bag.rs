@@ -3,7 +3,7 @@ use crate::{
     CharacterRepository, CharacterVersion, MemoryCharacterRepository, StoreError,
     VersionedCharacter,
 };
-use dof100_domain::{NativeBagError, NativeBagState,NativeMoveRequest,NativeMoveOutcome};
+use dof100_domain::{NativeBagError, NativeBagState, NativeMoveOutcome, NativeMoveRequest};
 use std::{error::Error, fmt};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeBagTransactionError {
@@ -29,18 +29,24 @@ impl From<StoreError> for NativeBagTransactionError {
         Self::Store(e)
     }
 }
-#[derive(Clone,Debug,Eq,PartialEq)]
-pub struct NativeMoveReceipt{
-    pub character:VersionedCharacter,
-    pub outcome:NativeMoveOutcome,
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeMoveReceipt {
+    pub character: VersionedCharacter,
+    pub outcome: NativeMoveOutcome,
 }
 pub trait CharacterNativeBagRepository: CharacterRepository {
-    fn move_native_bag(&self,expected:CharacterVersion,request:NativeMoveRequest)->Result<NativeMoveReceipt,NativeBagTransactionError>{
-        let mut row=self.load(expected.owner,expected.id)?;
-        if row.revision!=expected.revision{return Err(StoreError::RevisionConflict.into());}
-        let outcome=row.state.move_native_bag(request)?;
-        let character=self.save(expected.revision,row.state)?;
-        Ok(NativeMoveReceipt{character,outcome})
+    fn move_native_bag(
+        &self,
+        expected: CharacterVersion,
+        request: NativeMoveRequest,
+    ) -> Result<NativeMoveReceipt, NativeBagTransactionError> {
+        let mut row = self.load(expected.owner, expected.id)?;
+        if row.revision != expected.revision {
+            return Err(StoreError::RevisionConflict.into());
+        }
+        let outcome = row.state.move_native_bag(request)?;
+        let character = self.save(expected.revision, row.state)?;
+        Ok(NativeMoveReceipt { character, outcome })
     }
     fn initialize_native_bag(
         &self,

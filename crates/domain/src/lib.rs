@@ -234,4 +234,7 @@ pub use seria_shop::{
 };
 
 mod native_bag;
-pub use native_bag::{EquipmentInstance, NativeBagError, NativeBagState, ExpectedNativeSlot, NativeSlotIdentity, NativeMoveRequest, NativeMoveOutcome};
+pub use native_bag::{
+    EquipmentInstance, ExpectedNativeSlot, NativeBagError, NativeBagState, NativeMoveOutcome,
+    NativeMoveRequest, NativeSlotIdentity,
+};

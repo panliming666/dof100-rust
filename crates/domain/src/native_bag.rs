@@ -271,101 +271,199 @@ impl Character {
 }
 
 /// 预期槽完整身份，装备必须携带独立的角色本地实例标识。
-#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NativeSlotIdentity {
-    pub item:ItemId,
-    pub quantity:u64,
-    pub instance:Option<NonZeroU64>,
+    pub item: ItemId,
+    pub quantity: u64,
+    pub instance: Option<NonZeroU64>,
 }
-#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExpectedNativeSlot {
-    pub slot:u16,
-    pub identity:Option<NativeSlotIdentity>,
+    pub slot: u16,
+    pub identity: Option<NativeSlotIdentity>,
 }
 /// 普通同背包移动合同，数量0表示整栈互换/移位。
 /// 不包含原版C19消息、跨仓库或装备穿戴操作。
-#[derive(Clone,Copy,Debug,Eq,PartialEq)]
-pub struct NativeMoveRequest{
-    pub source:ExpectedNativeSlot,
-    pub destination:ExpectedNativeSlot,
-    pub quantity:u32,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeMoveRequest {
+    pub source: ExpectedNativeSlot,
+    pub destination: ExpectedNativeSlot,
+    pub quantity: u32,
 }
-#[derive(Clone,Copy,Debug,Eq,PartialEq)]
-pub struct NativeMoveOutcome{
-    pub source:ExpectedNativeSlot,
-    pub destination:ExpectedNativeSlot,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeMoveOutcome {
+    pub source: ExpectedNativeSlot,
+    pub destination: ExpectedNativeSlot,
     /// 源或反向移位的模板ID，仅业务结果不编码网络。
-    pub item:ItemId,
-    pub move_value:u32,
+    pub item: ItemId,
+    pub move_value: u32,
 }
 
 impl NativeBagState {
-    pub fn slot_identity(&self,slot:u16)->Option<NativeSlotIdentity>{
-        self.stacks.iter().find(|row|row.slot==slot).map(|row|NativeSlotIdentity{item:row.item,quantity:row.quantity,instance:self.equipment.get(&slot).copied()})
+    pub fn slot_identity(&self, slot: u16) -> Option<NativeSlotIdentity> {
+        self.stacks
+            .iter()
+            .find(|row| row.slot == slot)
+            .map(|row| NativeSlotIdentity {
+                item: row.item,
+                quantity: row.quantity,
+                instance: self.equipment.get(&slot).copied(),
+            })
     }
-    fn plan_move(&self,request:NativeMoveRequest,inventory:&Inventory)->Result<(Self,NativeMoveOutcome),NativeBagError>{
-        let first=request.source.slot;
-        let second=request.destination.slot;
-        if first==second{return Err(NativeBagError::SameSlot);}
-        if !valid_slot(self.extra_slots,first)||!valid_slot(self.extra_slots,second){return Err(NativeBagError::InvalidSlot);}
-        if self.locked.contains(&first)||self.locked.contains(&second){return Err(NativeBagError::LockedSlot);}
-        let source=self.slot_identity(first);
-        let destination=self.slot_identity(second);
-        if source!=request.source.identity||destination!=request.destination.identity{return Err(NativeBagError::IdentityMismatch);}
-        let item=source.or(destination).ok_or(NativeBagError::EmptySlots)?.item;
+    fn plan_move(
+        &self,
+        request: NativeMoveRequest,
+        inventory: &Inventory,
+    ) -> Result<(Self, NativeMoveOutcome), NativeBagError> {
+        let first = request.source.slot;
+        let second = request.destination.slot;
+        if first == second {
+            return Err(NativeBagError::SameSlot);
+        }
+        if !valid_slot(self.extra_slots, first) || !valid_slot(self.extra_slots, second) {
+            return Err(NativeBagError::InvalidSlot);
+        }
+        if self.locked.contains(&first) || self.locked.contains(&second) {
+            return Err(NativeBagError::LockedSlot);
+        }
+        let source = self.slot_identity(first);
+        let destination = self.slot_identity(second);
+        if source != request.source.identity || destination != request.destination.identity {
+            return Err(NativeBagError::IdentityMismatch);
+        }
+        let item = source
+            .or(destination)
+            .ok_or(NativeBagError::EmptySlots)?
+            .item;
         // 原版入口先校验双向类别可放置，哪怕随后是普通叠放。
-        let tab_of=|item:ItemId|->Result<SeriaTab,NativeBagError>{
-            let id=u32::try_from(item.get()).map_err(|_|NativeBagError::UnsupportedItem)?;
-            if id==COLORLESS_ITEM{Ok(SeriaTab::FixedCube(COLORLESS_SLOT))}else{
-                Ok(SeriaOffer::lookup(id).map_err(|_|NativeBagError::UnsupportedItem)?.tab)
+        let tab_of = |item: ItemId| -> Result<SeriaTab, NativeBagError> {
+            let id = u32::try_from(item.get()).map_err(|_| NativeBagError::UnsupportedItem)?;
+            if id == COLORLESS_ITEM {
+                Ok(SeriaTab::FixedCube(COLORLESS_SLOT))
+            } else {
+                Ok(SeriaOffer::lookup(id)
+                    .map_err(|_| NativeBagError::UnsupportedItem)?
+                    .tab)
             }
         };
-        for (occupant,to) in [(source,second),(destination,first)]{
-            if let Some(entry)=occupant{
-                if !legal_for_tab(tab_of(entry.item)?,self.extra_slots,to){return Err(NativeBagError::InvalidSlot);}
+        for (occupant, to) in [(source, second), (destination, first)] {
+            if let Some(entry) = occupant {
+                if !legal_for_tab(tab_of(entry.item)?, self.extra_slots, to) {
+                    return Err(NativeBagError::InvalidSlot);
+                }
             }
         }
-        let individual=source.is_some_and(|s|s.instance.is_some())||destination.is_some_and(|s|s.instance.is_some());
-        if individual&&request.quantity>1{return Err(NativeBagError::InvalidQuantity);}
-        let (after_source,after_destination,move_value)=if request.quantity==0||individual{
+        let individual = source.is_some_and(|s| s.instance.is_some())
+            || destination.is_some_and(|s| s.instance.is_some());
+        if individual && request.quantity > 1 {
+            return Err(NativeBagError::InvalidQuantity);
+        }
+        let (after_source, after_destination, move_value) = if request.quantity == 0 || individual {
             // 包括相同模板的两件独立装备、反向空槽交换。
-            (destination,source,if destination.is_some(){0}else{request.quantity})
-        }else{
-            let source=source.ok_or(NativeBagError::InvalidQuantity)?;
-            let quantity=u64::from(request.quantity);
-            let remain=source.quantity.checked_sub(quantity).ok_or(NativeBagError::InvalidQuantity)?;
-            if destination.is_some_and(|d|d.item!=source.item){return Err(NativeBagError::DifferentItems);}
-            let total=destination.map_or(0,|d|d.quantity).checked_add(quantity).ok_or(NativeBagError::StackLimit)?;
-            let id=u32::try_from(source.item.get()).map_err(|_|NativeBagError::UnsupportedItem)?;
-            let cap=if id==COLORLESS_ITEM{i32::MAX as u64}else{SeriaOffer::lookup(id).map_err(|_|NativeBagError::UnsupportedItem)?.stack_limit};
-            if total>cap{return Err(NativeBagError::StackLimit);}
-            let left=(remain>0).then_some(NativeSlotIdentity{quantity:remain,..source});
-            let right=Some(NativeSlotIdentity{quantity:total,..source});
-            (left,right,request.quantity)
+            (
+                destination,
+                source,
+                if destination.is_some() {
+                    0
+                } else {
+                    request.quantity
+                },
+            )
+        } else {
+            let source = source.ok_or(NativeBagError::InvalidQuantity)?;
+            let quantity = u64::from(request.quantity);
+            let remain = source
+                .quantity
+                .checked_sub(quantity)
+                .ok_or(NativeBagError::InvalidQuantity)?;
+            if destination.is_some_and(|d| d.item != source.item) {
+                return Err(NativeBagError::DifferentItems);
+            }
+            let total = destination
+                .map_or(0, |d| d.quantity)
+                .checked_add(quantity)
+                .ok_or(NativeBagError::StackLimit)?;
+            let id =
+                u32::try_from(source.item.get()).map_err(|_| NativeBagError::UnsupportedItem)?;
+            let cap = if id == COLORLESS_ITEM {
+                i32::MAX as u64
+            } else {
+                SeriaOffer::lookup(id)
+                    .map_err(|_| NativeBagError::UnsupportedItem)?
+                    .stack_limit
+            };
+            if total > cap {
+                return Err(NativeBagError::StackLimit);
+            }
+            let left = (remain > 0).then_some(NativeSlotIdentity {
+                quantity: remain,
+                ..source
+            });
+            let right = Some(NativeSlotIdentity {
+                quantity: total,
+                ..source
+            });
+            (left, right, request.quantity)
         };
-        let mut stacks:Vec<_>=self.stacks.iter().copied().filter(|s|s.slot!=first&&s.slot!=second).collect();
-        let mut instances:Vec<_>=self.equipment_instances().filter(|i|i.slot!=first&&i.slot!=second).collect();
-        for (slot,after) in [(first,after_source),(second,after_destination)]{
-            if let Some(entry)=after{
-                stacks.push(NativeStack{slot,item:entry.item,quantity:entry.quantity});
-                if let Some(id)=entry.instance{instances.push(EquipmentInstance{slot,id});}
+        let mut stacks: Vec<_> = self
+            .stacks
+            .iter()
+            .copied()
+            .filter(|s| s.slot != first && s.slot != second)
+            .collect();
+        let mut instances: Vec<_> = self
+            .equipment_instances()
+            .filter(|i| i.slot != first && i.slot != second)
+            .collect();
+        for (slot, after) in [(first, after_source), (second, after_destination)] {
+            if let Some(entry) = after {
+                stacks.push(NativeStack {
+                    slot,
+                    item: entry.item,
+                    quantity: entry.quantity,
+                });
+                if let Some(id) = entry.instance {
+                    instances.push(EquipmentInstance { slot, id });
+                }
             }
         }
-        let next=Self::restore(self.extra_slots,stacks,self.locked_slots(),instances,self.next_instance)?;
+        let next = Self::restore(
+            self.extra_slots,
+            stacks,
+            self.locked_slots(),
+            instances,
+            self.next_instance,
+        )?;
         next.verify_inventory(inventory)?;
-        Ok((next,NativeMoveOutcome{
-            source:ExpectedNativeSlot{slot:first,identity:after_source},
-            destination:ExpectedNativeSlot{slot:second,identity:after_destination},
-            item,move_value,
-        }))
+        Ok((
+            next,
+            NativeMoveOutcome {
+                source: ExpectedNativeSlot {
+                    slot: first,
+                    identity: after_source,
+                },
+                destination: ExpectedNativeSlot {
+                    slot: second,
+                    identity: after_destination,
+                },
+                item,
+                move_value,
+            },
+        ))
     }
 }
-impl Character{
+impl Character {
     /// 仅已可信初始化的原生角色；聚合数量/钱包/任务/疲劳无需修改。
-    pub fn move_native_bag(&mut self,request:NativeMoveRequest)->Result<NativeMoveOutcome,NativeBagError>{
-        let native=self.native_bag.as_ref().ok_or(NativeBagError::MissingState)?;
-        let (next,result)=native.plan_move(request,self.inventory())?;
-        self.native_bag=Some(next);
+    pub fn move_native_bag(
+        &mut self,
+        request: NativeMoveRequest,
+    ) -> Result<NativeMoveOutcome, NativeBagError> {
+        let native = self
+            .native_bag
+            .as_ref()
+            .ok_or(NativeBagError::MissingState)?;
+        let (next, result) = native.plan_move(request, self.inventory())?;
+        self.native_bag = Some(next);
         Ok(result)
     }
 }
