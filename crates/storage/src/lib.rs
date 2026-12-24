@@ -194,3 +194,5 @@ mod native_faction_abandon;
 pub use native_faction_abandon::{
     CharacterFactionAbandonRepository, FactionAbandonTransactionError, NativeFactionAbandonWrite,
 };
+
+pub mod memory_native_birth;
