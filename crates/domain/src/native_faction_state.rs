@@ -239,8 +239,14 @@ impl NativeFactionState {
 impl Character {
     /// Detached role mutation; only a specialized verified C32 transaction
     /// may persist it. The generic save guard remains unchanged.
-    pub fn apply_native_faction_abandon(&mut self, quest: u16) -> Result<(), NativeFactionAbandonError> {
-        let state = self.native_faction.as_ref().ok_or(NativeFactionAbandonError::MissingState)?;
+    pub fn apply_native_faction_abandon(
+        &mut self,
+        quest: u16,
+    ) -> Result<(), NativeFactionAbandonError> {
+        let state = self
+            .native_faction
+            .as_ref()
+            .ok_or(NativeFactionAbandonError::MissingState)?;
         if state.snapshot().owner != self.owner() || state.snapshot().character != self.id() {
             return Err(NativeFactionAbandonError::WrongCharacter);
         }

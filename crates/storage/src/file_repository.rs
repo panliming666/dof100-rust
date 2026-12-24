@@ -212,7 +212,10 @@ impl crate::CharacterFactionAbandonRepository for SnapshotFileRepository<'_> {
     ) -> Result<crate::NativeFactionAbandonWrite, crate::FactionAbandonTransactionError> {
         self.transaction(|store| {
             crate::CharacterFactionAbandonRepository::abandon_native_faction(
-                store, expected, current_player, quest,
+                store,
+                expected,
+                current_player,
+                quest,
             )
         })
     }
