@@ -247,6 +247,22 @@ fn mysql84_v4_battle_pass_contract() {
     assert_eq!(claim.receipt().character.state, b.state);
     assert_eq!(claim.receipt().character.revision, 1);
     assert_eq!(claim.receipt().pass.revision, 2);
+    let projected = claim
+        .plan_ordinary_projection(
+            owner(300),
+            key(&claim.receipt().character),
+            BattlePassVersion {
+                owner: owner(300),
+                revision: 2,
+            },
+        )
+        .unwrap();
+    assert_eq!(&projected.status().encode()[8..12], &200_u32.to_le_bytes());
+    assert_eq!(
+        &projected.missions().encode()[12..24],
+        &[2, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0]
+    );
+    assert_eq!(projected.missions().encode()[528], 0);
     assert_eq!(
         apply(&store, &visit.receipt().character, 2, 7000, CLAIM),
         Err(BattlePassError::AlreadyClaimed.into())
@@ -416,6 +432,25 @@ fn mysql84_v4_battle_pass_restart_persistence() {
         Err(BattlePassError::FuturePeriod.into())
     );
     assert_eq!(pass(&store, 300), first);
+    let reread = apply(&store, &a, 3, 7001, Op::Refresh).unwrap();
+    assert!(!reread.receipt().changed);
+    let projected = reread
+        .plan_ordinary_projection(
+            owner(300),
+            key(&a),
+            BattlePassVersion {
+                owner: owner(300),
+                revision: 3,
+            },
+        )
+        .unwrap();
+    assert_eq!(&projected.status().encode()[8..12], &200_u32.to_le_bytes());
+    assert_eq!(
+        &projected.missions().encode()[12..24],
+        &[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(pass(&store, 300), first);
+    assert_eq!(store.load(owner(300), id(15000)).unwrap(), a);
 
     let raced = pass(&store, 301);
     assert_eq!(raced.revision, 1);

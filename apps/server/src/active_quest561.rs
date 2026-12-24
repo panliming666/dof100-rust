@@ -1,7 +1,9 @@
 //! C25 实际提交后的限定 N561 只读规划，不提供网络路由。
 use crate::{
-    CommittedRogerProduction, ErrorCode, NativeCollectionQuestState,
-    SUPPORTED_NATIVE_COLLECTION_QUESTS, native_collection::inspect_collection_snapshot,
+    AWAKENING_MATERIAL_GATES, CommittedRogerProduction, ErrorCode, NativeCollectionQuestState,
+    SUPPORTED_NATIVE_COLLECTION_QUESTS, TrustedAwakeningMaterialState,
+    native_awakening_materials::inspect_awakening_snapshot,
+    native_collection::inspect_collection_snapshot,
 };
 use dof100_domain::AccountId;
 use dof100_storage::{CharacterRepository, CharacterVersion};
@@ -91,6 +93,114 @@ impl<'a, R: CharacterRepository> ActiveQuest561Service<'a, R> {
         let mut rows = Vec::with_capacity(accepted.len());
         for &quest in &accepted {
             let report = inspect_collection_snapshot(caller, version, state, quest, &row)?;
+            rows.push(ActiveQuest561Row {
+                quest,
+                progress: report.missing_mask,
+            });
+        }
+        ActiveQuest561::new(rows)
+            .map(Some)
+            .map_err(|_| ErrorCode::Unavailable)
+    }
+}
+
+/// The extended post-C25 snapshot still requires complete original active
+/// task facts. Job/grow come from the same trusted original role version,
+/// not from C25 or an inferred character default.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TrustedActiveQuest561Materials<'a> {
+    pub base: TrustedActiveQuest561<'a>,
+    pub job: u8,
+    pub grow_type: u8,
+}
+
+impl<'a, R: CharacterRepository> ActiveQuest561Service<'a, R> {
+    /// Compatible new projection: existing seven collection tasks plus at
+    /// most one exact first-awakening material objective for the actual job.
+    /// No send, quest mutation, fee or reward. Refuse the entire projection
+    /// whenever any accepted task cannot be accounted for.
+    pub fn plan_materials_after_production_trusted(
+        &self,
+        caller: AccountId,
+        committed: &CommittedRogerProduction,
+        evidence: Option<TrustedActiveQuest561Materials<'_>>,
+    ) -> Result<Option<ActiveQuest561>, ErrorCode> {
+        let saved = committed.character();
+        let version = CharacterVersion {
+            owner: saved.state.owner(),
+            id: saved.state.id(),
+            revision: saved.revision,
+        };
+        if caller != version.owner {
+            return Err(ErrorCode::CharacterUnavailable);
+        }
+        let trusted = evidence.ok_or(ErrorCode::Unavailable)?;
+        let e = trusted.base;
+        if e.version.owner != caller || e.version.id != version.id {
+            return Err(ErrorCode::CharacterUnavailable);
+        }
+        if e.version.revision != version.revision {
+            return Err(ErrorCode::Conflict);
+        }
+        if !e.complete
+            || e.accepted.len() > SUPPORTED_NATIVE_COLLECTION_QUESTS.len() + 1
+            || e.effective_accepted.len() != e.accepted.len()
+        {
+            return Err(ErrorCode::Unavailable);
+        }
+        let mut accepted = e.accepted.to_vec();
+        let mut effective = e.effective_accepted.to_vec();
+        accepted.sort_unstable();
+        effective.sort_unstable();
+        if accepted != effective || accepted.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(ErrorCode::Unavailable);
+        }
+        let mut material_count = 0;
+        for &quest in &accepted {
+            if SUPPORTED_NATIVE_COLLECTION_QUESTS.contains(&quest) {
+                continue;
+            }
+            if !AWAKENING_MATERIAL_GATES
+                .iter()
+                .any(|gate| gate.quest == quest)
+            {
+                return Err(ErrorCode::Unavailable);
+            }
+            material_count += 1;
+        }
+        if material_count > 1 {
+            return Err(ErrorCode::EligibilityRequired);
+        }
+        let row = self.store.load(caller, version.id)?;
+        if row.state.owner() != caller || row.state.id() != version.id {
+            return Err(ErrorCode::CharacterUnavailable);
+        }
+        if &row != saved {
+            return Err(ErrorCode::Conflict);
+        }
+        if accepted.is_empty() {
+            return Ok(None);
+        }
+
+        let collection = NativeCollectionQuestState {
+            version,
+            accepted: &accepted,
+            effective_completed: e.effective_completed,
+        };
+        let materials = TrustedAwakeningMaterialState {
+            version,
+            job: trusted.job,
+            grow_type: trusted.grow_type,
+            accepted: &accepted,
+            effective_completed: e.effective_completed,
+        };
+        let mut rows = Vec::with_capacity(accepted.len());
+        for &quest in &accepted {
+            let report = if SUPPORTED_NATIVE_COLLECTION_QUESTS.contains(&quest) {
+                inspect_collection_snapshot(caller, version, collection, quest, &row)?
+            } else {
+                inspect_awakening_snapshot(caller, version, materials, quest, &row)?
+            };
             rows.push(ActiveQuest561Row {
                 quest,
                 progress: report.missing_mask,
