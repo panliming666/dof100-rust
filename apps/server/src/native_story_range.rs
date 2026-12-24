@@ -55,7 +55,10 @@ impl<'a, R: CharacterRepository> StoryRangeService<'a, R> {
         }
         // No save, move, successful ACK, hand-in or reward.
         let proposal = plan_range(trusted.original, request).map_err(map_error)?;
-        Ok(StoryRangePlan { version: expected, proposal })
+        Ok(StoryRangePlan {
+            version: expected,
+            proposal,
+        })
     }
 }
 
