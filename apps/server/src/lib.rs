@@ -274,3 +274,6 @@ mod native_faction_question;
 pub use native_faction_question::{
     FactionAnswerPlan, FactionQuestionService, TrustedFactionQuestionState,
 };
+
+mod native_story_range;
+pub use native_story_range::{StoryRangePlan, StoryRangeService, TrustedStoryRangeState};
