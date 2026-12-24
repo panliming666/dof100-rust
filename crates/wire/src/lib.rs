@@ -3,7 +3,10 @@
 use std::{error::Error, fmt};
 
 mod transport;
-pub use transport::{checksum, check_exact, check_prefix, CheckedFrame, CheckedOwnedFrame, FrameAssembler, encode_server_body_frame, encode_inventory_frame, encode_c19_fixture};
+pub use transport::{
+    CheckedFrame, CheckedOwnedFrame, FrameAssembler, check_exact, check_prefix, checksum,
+    encode_c19_fixture, encode_inventory_frame, encode_server_body_frame,
+};
 
 mod inventory_sync;
 pub use inventory_sync::{InventoryNotification, InventoryRow153, MainBag13, ROW_LENGTH};
@@ -125,11 +128,17 @@ impl<'a> UnverifiedFrame<'a> {
 
 // 共享前缀校验：流式装配器与原借用解析器严格相同的方向/长度界限。
 fn declared_length(direction: Direction, bytes: &[u8]) -> Result<usize, WireError> {
-    if bytes.len() < 7 { return Err(WireError::NeedMore { total: 7 }); }
-    let signed=i32::from_le_bytes(bytes[3..7].try_into().expect("fixed prefix"));
-    let total=usize::try_from(signed).map_err(|_|WireError::InvalidLength)?;
-    if total<direction.header_len(){return Err(WireError::InvalidLength);}
-    if total>MAX_FRAME_LENGTH{return Err(WireError::FrameTooLarge);}
+    if bytes.len() < 7 {
+        return Err(WireError::NeedMore { total: 7 });
+    }
+    let signed = i32::from_le_bytes(bytes[3..7].try_into().expect("fixed prefix"));
+    let total = usize::try_from(signed).map_err(|_| WireError::InvalidLength)?;
+    if total < direction.header_len() {
+        return Err(WireError::InvalidLength);
+    }
+    if total > MAX_FRAME_LENGTH {
+        return Err(WireError::FrameTooLarge);
+    }
     Ok(total)
 }
 
