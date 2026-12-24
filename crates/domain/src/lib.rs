@@ -357,3 +357,4 @@ pub mod native_pinned_roster;
 /// Sealed pure birth proposal for the fixed-profile realm; no commit or wallet observation.
 pub mod native_pinned_birth_candidate;
 pub mod native_starter_repair;
+pub mod native_skill179;
