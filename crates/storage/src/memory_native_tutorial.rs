@@ -139,10 +139,11 @@ impl MemoryNativeBirthRepository {
         request: MemoryTutorialStart,
     ) -> Result<NativeMemoryTutorialSession<'_>, MemoryTutorialError> {
         use MemoryTutorialError as E;
-        let current = self
+        let guard = self
             .realm
             .read()
             .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let current = guard.ascii().map_err(E::Store)?;
         current.account(request.realm, caller).map_err(E::Store)?;
         let before = current
             .roles
@@ -203,10 +204,11 @@ impl MemoryNativeBirthRepository {
         {
             return Err(E::WrongRole);
         }
-        let mut current = self
+        let mut guard = self
             .realm
             .write()
             .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let current = guard.ascii_mut().map_err(E::Store)?;
         current.account(realm, caller).map_err(E::Store)?;
         let row = current
             .roles
