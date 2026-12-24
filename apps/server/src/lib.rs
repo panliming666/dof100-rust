@@ -242,3 +242,9 @@ mod roger_production_wire;
 pub use roger_production_wire::{Production25ProjectionError, TrustedProduction25Projection};
 
 mod account_cargo_wire;
+
+mod seria21;
+pub use seria21::{
+    CommittedSeria21, Seria21Context, Seria21Phase, Seria21ProjectionError, Seria21Service,
+    TrustedSeria21Projection,
+};
