@@ -219,3 +219,6 @@ pub use inventory_sync::{
     InventorySyncError, InventorySyncPlan, ProjectedBagAttributes, ProjectedWornAttributes,
     TrustedInventoryProjection,
 };
+
+mod local_session;
+pub use local_session::{LocalSessionHost, LocalSessionHandle, LocalSessionError, LocalFeed, LocalMoveReply};
