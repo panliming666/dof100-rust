@@ -22,18 +22,28 @@ pub struct NativeMaterialSortResult {
     changes: Vec<NativeMaterialSortChange>,
 }
 impl NativeMaterialSortResult {
-    pub fn character(&self) -> &VersionedCharacter { &self.character }
-    pub fn merged(&self) -> bool { self.merged }
-    pub fn changes(&self) -> &[NativeMaterialSortChange] { &self.changes }
+    pub fn character(&self) -> &VersionedCharacter {
+        &self.character
+    }
+    pub fn merged(&self) -> bool {
+        self.merged
+    }
+    pub fn changes(&self) -> &[NativeMaterialSortChange] {
+        &self.changes
+    }
     /// Changed can include a fully consumed source row and a quantity-only target change.
-    pub fn changed(&self) -> bool { !self.changes.is_empty() }
+    pub fn changed(&self) -> bool {
+        !self.changes.is_empty()
+    }
 }
 
 pub struct NativeMaterialSortService<'a, R> {
     store: &'a R,
 }
 impl<'a, R: CharacterRepository> NativeMaterialSortService<'a, R> {
-    pub fn new(store: &'a R) -> Self { Self { store } }
+    pub fn new(store: &'a R) -> Self {
+        Self { store }
+    }
 
     /// Explicit separate API; the existing NativeSortService still refuses duplicate materials.
     /// One complete authoritative candidate per actual CAS; no retry of unknown outcomes.
@@ -44,7 +54,9 @@ impl<'a, R: CharacterRepository> NativeMaterialSortService<'a, R> {
         request: NativeSortRequest,
         evidence: Option<TrustedNativeMaterialMergeEvidence>,
     ) -> Result<NativeMaterialSortResult, ErrorCode> {
-        let expected = context.selected.filter(|v| v.owner == caller && context.current_player)
+        let expected = context
+            .selected
+            .filter(|v| v.owner == caller && context.current_player)
             .ok_or(ErrorCode::CharacterUnavailable)?;
         if request.supported_category()? != NativeSortCategory::Materials {
             return Err(ErrorCode::InvalidCommand);
@@ -52,12 +64,15 @@ impl<'a, R: CharacterRepository> NativeMaterialSortService<'a, R> {
         if !context.town {
             return Err(ErrorCode::EligibilityRequired);
         }
-        let evidence = evidence.filter(|e| {
-            e.scope.character == expected && e.scope.category == NativeSortCategory::Materials
-            && e.scope.metadata == NativeSortEvidence::ConfirmedAbsent
-            && e.scope.references == NativeSortEvidence::ConfirmedAbsent
-            && e.triples == NativeMaterialTripleEvidence::ConfirmedExact
-        }).ok_or(ErrorCode::EligibilityRequired)?;
+        let evidence = evidence
+            .filter(|e| {
+                e.scope.character == expected
+                    && e.scope.category == NativeSortCategory::Materials
+                    && e.scope.metadata == NativeSortEvidence::ConfirmedAbsent
+                    && e.scope.references == NativeSortEvidence::ConfirmedAbsent
+                    && e.triples == NativeMaterialTripleEvidence::ConfirmedExact
+            })
+            .ok_or(ErrorCode::EligibilityRequired)?;
         let current = self.store.load(caller, expected.id)?;
         if current.state.owner() != caller || current.state.id() != expected.id {
             return Err(ErrorCode::CharacterUnavailable);
@@ -66,16 +81,28 @@ impl<'a, R: CharacterRepository> NativeMaterialSortService<'a, R> {
             return Err(ErrorCode::Conflict);
         }
         let plan = plan_native_material_sort(
-            &current.state, request, evidence.scope.metadata, evidence.scope.references, evidence.triples,
+            &current.state,
+            request,
+            evidence.scope.metadata,
+            evidence.scope.references,
+            evidence.triples,
         )?;
         if plan.changes.is_empty() {
-            return Ok(NativeMaterialSortResult { character: current, merged: false, changes: plan.changes });
+            return Ok(NativeMaterialSortResult {
+                character: current,
+                merged: false,
+                changes: plan.changes,
+            });
         }
         let next = current.checked_replacement(expected.revision, plan.replacement().clone())?;
         let saved = self.store.save(expected.revision, next.state.clone())?;
         if saved != next {
             return Err(ErrorCode::CommitOutcomeUnknown);
         }
-        Ok(NativeMaterialSortResult { character: saved, merged: plan.merged, changes: plan.changes })
+        Ok(NativeMaterialSortResult {
+            character: saved,
+            merged: plan.merged,
+            changes: plan.changes,
+        })
     }
 }
