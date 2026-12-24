@@ -1,14 +1,16 @@
 //! Trusted native charm exchange against actual V4 snapshots and an isolated v1 fixture.
 #![cfg(unix)]
 
-use dof100_domain::native_charm::{CharmRecordEvidence, TrustedCharmMoveEvidence, NATIVE_CHARM_IDS};
+use dof100_domain::native_charm::{
+    CharmRecordEvidence, NATIVE_CHARM_IDS, TrustedCharmMoveEvidence,
+};
 use dof100_domain::{
     AccountId, Character, CharacterId, EquipmentInstance, ExpectedNativeSlot, FatigueDay,
     FatigueState, Inventory, InventoryError, InventoryRules, ItemChange, ItemId, NativeBagError,
     NativeBagState, NativeMoveRequest, NativeSlotIdentity, NativeStack, NativeTitleInstance,
     NativeWearError, NativeWearState, Product, ProductCatalog, ProductId, PurchaseError,
-    PurchaseLine, QuestCatalog, SeriaOffer, TitleBagPosition, TitleExchangeRequest, TITLE_ACTOR_SLOT,
-    TITLE_ITEM,
+    PurchaseLine, QuestCatalog, SeriaOffer, TITLE_ACTOR_SLOT, TITLE_ITEM, TitleBagPosition,
+    TitleExchangeRequest,
 };
 use dof100_mysql_adapter::{MysqlCharacterRepository, SyntheticMysqlConfig};
 use dof100_server::{CommittedCharmMove, ErrorCode as E, NativeCharmService};
@@ -38,7 +40,11 @@ fn rules() -> InventoryRules {
         NATIVE_CHARM_IDS
             .into_iter()
             .map(|n| (item(n), 1))
-            .chain(SeriaOffer::ITEMS.into_iter().map(|n| (item(n), SeriaOffer::lookup(n).unwrap().stack_limit)))
+            .chain(
+                SeriaOffer::ITEMS
+                    .into_iter()
+                    .map(|n| (item(n), SeriaOffer::lookup(n).unwrap().stack_limit)),
+            )
             .chain([(item(3037), i32::MAX as u64)]),
     )
     .unwrap()
@@ -63,7 +69,11 @@ fn config() -> SyntheticMysqlConfig {
     .unwrap()
 }
 fn stack(slot: u16, n: u32, quantity: u64) -> NativeStack {
-    NativeStack { slot, item: item(n), quantity }
+    NativeStack {
+        slot,
+        item: item(n),
+        quantity,
+    }
 }
 fn instance(slot: u16, n: u64) -> EquipmentInstance {
     EquipmentInstance { slot, id: nz(n) }
@@ -77,7 +87,12 @@ fn role(n: u64, first: u16, second: u16) -> Character {
         42,
         Inventory::from_counts(
             &rules(),
-            [(item(CHARM), 2), (item(TITLE_ITEM), 1), (item(1106), 7), (item(3037), 5)],
+            [
+                (item(CHARM), 2),
+                (item(TITLE_ITEM), 1),
+                (item(1106), 7),
+                (item(3037), 5),
+            ],
         )
         .unwrap(),
     )
@@ -102,7 +117,10 @@ fn role(n: u64, first: u16, second: u16) -> Character {
     .unwrap();
     row.initialize_native_wear(
         NativeWearState::restore(
-            Some(NativeTitleInstance { item: item(TITLE_ITEM), instance: nz(4) }),
+            Some(NativeTitleInstance {
+                item: item(TITLE_ITEM),
+                instance: nz(4),
+            }),
             false,
         )
         .unwrap(),
@@ -128,7 +146,10 @@ fn slot(row: &VersionedCharacter, s: u16) -> Option<NativeSlotIdentity> {
     row.state.native_bag().unwrap().slot_identity(s)
 }
 fn position(row: &VersionedCharacter, s: u16) -> ExpectedNativeSlot {
-    ExpectedNativeSlot { slot: s, identity: slot(row, s) }
+    ExpectedNativeSlot {
+        slot: s,
+        identity: slot(row, s),
+    }
 }
 fn request(row: &VersionedCharacter, first: u16, second: u16, quantity: u32) -> NativeMoveRequest {
     NativeMoveRequest {
@@ -169,17 +190,29 @@ fn assert_state(row: &VersionedCharacter, revision: u64, first: u16, second: u16
     // unrelated title, locks, aggregate/material balances, fatigue and quest state.
     assert_eq!(
         row,
-        &VersionedCharacter { state: role(row.state.id().get(), first, second), revision },
+        &VersionedCharacter {
+            state: role(row.state.id().get(), first, second),
+            revision
+        },
     );
 }
 fn sequence(store: &impl CharacterRepository, initial: &VersionedCharacter) -> VersionedCharacter {
     let swapped = move_charm(store, initial, 9, 10, 1).unwrap();
-    assert_eq!(swapped.outcome().source.identity.unwrap().instance, Some(nz(2)));
-    assert_eq!(swapped.outcome().destination.identity.unwrap().instance, Some(nz(1)));
+    assert_eq!(
+        swapped.outcome().source.identity.unwrap().instance,
+        Some(nz(2))
+    );
+    assert_eq!(
+        swapped.outcome().destination.identity.unwrap().instance,
+        Some(nz(1))
+    );
     assert_state(swapped.character(), 1, 10, 9);
     let shifted = move_charm(store, swapped.character(), 9, 13, 0).unwrap();
     assert_eq!(shifted.outcome().source.identity, None);
-    assert_eq!(shifted.outcome().destination.identity.unwrap().instance, Some(nz(2)));
+    assert_eq!(
+        shifted.outcome().destination.identity.unwrap().instance,
+        Some(nz(2))
+    );
     assert_state(shifted.character(), 2, 10, 13);
     shifted.character().clone()
 }
@@ -200,7 +233,13 @@ fn exact_synthetic_charm_fixture_conserves_state_and_v4_roundtrip() {
         Err(NativeBagError::UnsupportedItem)
     );
     assert_eq!(
-        candidate.apply_inventory_batch(&rules(), &[ItemChange::Grant { item: item(CHARM), quantity: 1 }]),
+        candidate.apply_inventory_batch(
+            &rules(),
+            &[ItemChange::Grant {
+                item: item(CHARM),
+                quantity: 1
+            }]
+        ),
         Err(InventoryError::NativeSlotStateRequired)
     );
     let product = ProductId::new(1).unwrap();
@@ -213,7 +252,9 @@ fn exact_synthetic_charm_fixture_conserves_state_and_v4_roundtrip() {
     .unwrap();
     assert_eq!(
         candidate.purchase(&catalog, &rules(), &[PurchaseLine { product, units: 1 }]),
-        Err(PurchaseError::Inventory(InventoryError::NativeSlotStateRequired))
+        Err(PurchaseError::Inventory(
+            InventoryError::NativeSlotStateRequired
+        ))
     );
     assert_eq!(
         candidate.exchange_native_title(
@@ -235,7 +276,10 @@ fn exact_synthetic_charm_fixture_conserves_state_and_v4_roundtrip() {
     let rules = rules();
     let quests = QuestCatalog::new([]).unwrap();
     let codec = SnapshotCodec::new(nz(1), &rules, &quests);
-    assert_eq!(codec.decode(&codec.encode(&final_row).unwrap()).unwrap(), final_row);
+    assert_eq!(
+        codec.decode(&codec.encode(&final_row).unwrap()).unwrap(),
+        final_row
+    );
 }
 
 #[test]
@@ -258,8 +302,14 @@ fn mysql84_v1_charm_service_contract() {
         Err(E::EligibilityRequired)
     );
     for bad in [
-        TrustedCharmMoveEvidence { equipment_records: CharmRecordEvidence::Unknown, ..proof },
-        TrustedCharmMoveEvidence { skill_switch_records: CharmRecordEvidence::PresentUnsupported, ..proof },
+        TrustedCharmMoveEvidence {
+            equipment_records: CharmRecordEvidence::Unknown,
+            ..proof
+        },
+        TrustedCharmMoveEvidence {
+            skill_switch_records: CharmRecordEvidence::PresentUnsupported,
+            ..proof
+        },
     ] {
         assert_eq!(
             svc.exchange_trusted(owner(601), version(&row), req, Some(bad)),
@@ -267,7 +317,15 @@ fn mysql84_v1_charm_service_contract() {
         );
     }
     assert_eq!(
-        svc.exchange_trusted(owner(601), version(&row), req, Some(TrustedCharmMoveEvidence { destination: proof.source, ..proof })),
+        svc.exchange_trusted(
+            owner(601),
+            version(&row),
+            req,
+            Some(TrustedCharmMoveEvidence {
+                destination: proof.source,
+                ..proof
+            })
+        ),
         Err(E::Conflict)
     );
     assert_eq!(move_charm(&store, &row, 9, 12, 1), Err(E::ItemLocked));
@@ -292,9 +350,19 @@ fn mysql84_v1_charm_service_contract() {
         [a.join().unwrap(), b.join().unwrap()]
     });
     assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
-    assert_eq!(results.iter().filter(|r| **r == Err(E::Conflict)).count(), 1);
+    assert_eq!(
+        results.iter().filter(|r| **r == Err(E::Conflict)).count(),
+        1
+    );
     let actual = read(&other, &row);
-    assert_eq!(results.into_iter().find_map(Result::ok).unwrap().character(), &actual);
+    assert_eq!(
+        results
+            .into_iter()
+            .find_map(Result::ok)
+            .unwrap()
+            .character(),
+        &actual
+    );
     let first = if slot(&actual, 11).is_some() { 11 } else { 13 };
     assert_state(&actual, 1, first, 10);
 
@@ -313,7 +381,10 @@ fn mysql84_v1_charm_service_restart_persistence() {
     let store = MysqlCharacterRepository::open(config(), &rules, &quests).unwrap();
     let row = store.load(owner(601), id(12000)).unwrap();
     assert_state(&row, 2, 10, 13);
-    let old = VersionedCharacter { state: role(12000, 9, 10), revision: 0 };
+    let old = VersionedCharacter {
+        state: role(12000, 9, 10),
+        revision: 0,
+    };
     assert_eq!(move_charm(&store, &old, 9, 10, 1), Err(E::Conflict));
     assert_eq!(read(&store, &row), row);
     let row = store.load(owner(601), id(12100)).unwrap();
