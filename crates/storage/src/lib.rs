@@ -132,4 +132,4 @@ mod seria_shop;
 pub use seria_shop::{CharacterSeriaRepository, SeriaPurchaseReceipt, SeriaTransactionError};
 
 mod native_bag;
-pub use native_bag::{CharacterNativeBagRepository, NativeBagTransactionError};
+pub use native_bag::{CharacterNativeBagRepository, NativeBagTransactionError, NativeMoveReceipt};
