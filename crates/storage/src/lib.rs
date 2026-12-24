@@ -86,6 +86,7 @@ pub trait CharacterRepository: Send + Sync {
 pub struct MemoryCharacterRepository {
     rows: RwLock<BTreeMap<CharacterId, VersionedCharacter>>,
     account_cargo: RwLock<BTreeMap<AccountId, VersionedAccountCargo>>,
+    battle_pass: RwLock<BTreeMap<AccountId, VersionedBattlePass>>,
 }
 
 impl CharacterRepository for MemoryCharacterRepository {
@@ -170,4 +171,10 @@ mod account_cargo_expansion;
 pub use account_cargo_expansion::{
     AccountCargoExpansionReceipt, AccountCargoExpansionRequest,
     AccountCargoExpansionTransactionError, AccountCargoFirstExpansionRepository,
+};
+
+mod battle_pass;
+pub use battle_pass::{
+    AccountBattlePassRepository, BattlePassOperation, BattlePassReceipt, BattlePassRequest,
+    BattlePassTransactionError, BattlePassVersion, VersionedBattlePass,
 };

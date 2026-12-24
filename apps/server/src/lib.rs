@@ -277,3 +277,8 @@ pub use native_faction_question::{
 
 mod native_story_range;
 pub use native_story_range::{StoryRangePlan, StoryRangeService, TrustedStoryRangeState};
+
+mod account_cargo_expansion_wire;
+
+mod battle_pass;
+pub use battle_pass::{BattlePassService, CommittedBattlePass, TrustedBattlePassContext};
