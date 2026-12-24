@@ -242,3 +242,9 @@ mod roger_production_wire;
 pub use roger_production_wire::{Production25ProjectionError, TrustedProduction25Projection};
 
 mod account_cargo_wire;
+
+mod native_collection;
+pub use native_collection::{
+    NativeCollectionQuestState, NativeCollectionReport, NativeCollectionService,
+    SUPPORTED_NATIVE_COLLECTION_QUESTS,
+};
