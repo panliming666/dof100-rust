@@ -48,9 +48,7 @@ impl Seria21Request {
         if body.len() != REQUEST_LEN {
             return Err(WireError::InvalidBodyLength);
         }
-        if body[8..12] != 15u32.to_le_bytes()
-            || body[12..16] != 2u32.to_le_bytes()
-            || body[16] != 0
+        if body[8..12] != 15u32.to_le_bytes() || body[12..16] != 2u32.to_le_bytes() || body[16] != 0
         {
             return Err(WireError::InvalidBodyValue);
         }
