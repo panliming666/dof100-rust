@@ -9,3 +9,7 @@
 原版事实来源及真实已通过前置见 NATIVE_FRESH_ROLE_PROFILE、NATIVE_BIRTH_CANDIDATE、MEMORY_NATIVE_BIRTH。同一账号0与最大真实合成 Cera 产出相同角色 payload，钱包不属于角色字段。
 
 专项：实际77规范职业和2个别名 Memory提交→NRB1→校验数据、完整scope/rules/revision、截断/CRC/超长/尾随、重算CRC后逐字节篡改全部确定性 body、非法created、ASCII原名及大小写key、真实钱包与旧V1–5隔离；实际联合CI待执行。未来MySQL schema/adapter另行实现，目前无数据库操作。
+
+## 独立 SQL 出生事务准备入口
+
+`prepare_uncommitted` 仅把 sealed candidate 编成待写 NRB1 字节，不能构造已提交角色；只有实际仓储锁内重新验证账户/名册/候选并真实提交后才可返回事务回执。既有 `encode` 仍只接受真实 Memory 已提交 revision0 且 live tutorial_finished=false，实际教程完成后的角色明确拒绝。账户点券仍不在 payload 内。
