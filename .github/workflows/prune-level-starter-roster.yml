@@ -1,0 +1,28 @@
+name: 清理已合入Rust 经验初装名单分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-level-starter-roster.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "280e3ac0449773b6b2702b15b45bb66121544b5a"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "280e3ac0449773b6b2702b15b45bb66121544b5a"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 2ddf866179c9e37f369672c2d76370f2e6061435'
+          test "$(git ls-remote origin refs/heads/feature/native-level-progression | cut -f1)" = "2ddf866179c9e37f369672c2d76370f2e6061435"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 82385b407adc2ab4962def37aa086a7fd2576a11'
+          test "$(git ls-remote origin refs/heads/feature/native-starter-equipment | cut -f1)" = "82385b407adc2ab4962def37aa086a7fd2576a11"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 0308e0ddcfdee14e756bec5f1e4f82cd79b50140'
+          test "$(git ls-remote origin refs/heads/feature/native-roster-allocator | cut -f1)" = "0308e0ddcfdee14e756bec5f1e4f82cd79b50140"
+          git push --atomic --force-with-lease=refs/heads/feature/native-level-progression:2ddf866179c9e37f369672c2d76370f2e6061435 --force-with-lease=refs/heads/feature/native-starter-equipment:82385b407adc2ab4962def37aa086a7fd2576a11 --force-with-lease=refs/heads/feature/native-roster-allocator:0308e0ddcfdee14e756bec5f1e4f82cd79b50140 origin :refs/heads/feature/native-level-progression :refs/heads/feature/native-starter-equipment :refs/heads/feature/native-roster-allocator
+          test -z "$(git ls-remote origin refs/heads/feature/native-level-progression refs/heads/feature/native-starter-equipment refs/heads/feature/native-roster-allocator)"
