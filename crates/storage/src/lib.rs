@@ -29,7 +29,7 @@ impl fmt::Display for StoreError {
             Self::RevisionOverflow => "character revision overflow",
             Self::Unavailable => "character store unavailable",
             Self::CommitOutcomeUnknown => "commit outcome unknown; reopen and reconcile",
-            Self::NativeStateWouldBeLost => "refusing to erase initialized native slot state",
+            Self::NativeStateWouldBeLost => "refusing to erase initialized native slot or worn state",
         })
     }
 }
@@ -93,6 +93,7 @@ impl CharacterRepository for MemoryCharacterRepository {
                 return Err(StoreError::NativeStateWouldBeLost);
             }
         }
+        if current.state.native_wear().is_some() && state.native_wear().is_none(){return Err(StoreError::NativeStateWouldBeLost);}
         let revision = current
             .revision
             .checked_add(1)
@@ -133,3 +134,6 @@ pub use seria_shop::{CharacterSeriaRepository, SeriaPurchaseReceipt, SeriaTransa
 
 mod native_bag;
 pub use native_bag::{CharacterNativeBagRepository, NativeBagTransactionError, NativeMoveReceipt};
+
+mod native_wear;
+pub use native_wear::{CharacterNativeWearRepository,NativeWearTransactionError,TitleExchangeReceipt};

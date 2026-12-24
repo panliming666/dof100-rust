@@ -61,6 +61,7 @@ pub struct Character {
     quests: QuestJournal,
     fatigue: Option<FatigueState>,
     native_bag: Option<NativeBagState>,
+    native_wear: Option<NativeWearState>,
 }
 
 impl Character {
@@ -92,6 +93,7 @@ impl Character {
             quests: QuestJournal::default(),
             fatigue: None,
             native_bag: None,
+            native_wear: None,
         })
     }
 
@@ -238,3 +240,6 @@ pub use native_bag::{
     EquipmentInstance, ExpectedNativeSlot, NativeBagError, NativeBagState, NativeMoveOutcome,
     NativeMoveRequest, NativeSlotIdentity,
 };
+
+mod native_wear;
+pub use native_wear::{NativeTitleInstance,NativeWearError,NativeWearState,TitleBagPosition,TitleExchangeRequest,TitleExchangeOutcome,VerifiedTitleEligibility,TITLE_ITEM,TITLE_INTERNAL_SLOT,TITLE_ACTOR_SLOT};

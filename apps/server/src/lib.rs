@@ -48,6 +48,7 @@ pub enum ErrorCode {
     InsufficientFatigue,
     InsufficientItems,
     ItemLocked,
+    EligibilityRequired,
     CapacityExceeded,
     Overflow,
     Unavailable,
@@ -206,3 +207,6 @@ pub use seria_shop::{SeriaShopContext, SeriaShopService};
 
 mod native_move;
 pub use native_move::{NativeMoveContext, NativeMoveService};
+
+mod native_wear;
+pub use native_wear::{NativeWearContext,NativeWearService};
