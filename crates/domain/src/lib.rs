@@ -243,6 +243,12 @@ pub use native_bag::{
     NativeMoveRequest, NativeSlotIdentity,
 };
 
+mod native_material_drag;
+pub use native_material_drag::{
+    NativeDragTripleEvidence, NativeMaterialDragError, NativeMaterialDragPlan, NativeMaterialDragProof,
+    NativeMaterialDragRequest, plan_native_material_drag,
+};
+
 mod native_wear;
 pub use native_wear::{
     NativeTitleInstance, NativeWearError, NativeWearState, OriginalTitleMetadata, TITLE_ACTOR_SLOT,
@@ -312,3 +318,8 @@ pub use native_title_sale::{
     NATIVE_TITLE_SELL_PRICE, NativeTitleSaleError, NativeTitleSaleLine, NativeTitleSalePlan,
     TrustedTitleSaleEvidence, TrustedTitleSaleRecord, plan_native_title_sale,
 };
+
+/// Synthetic trusted Sirocco guide/squad progression; no real raid admission.
+pub mod sirocco_solo_progress;
+
+pub mod native_initial_career;
