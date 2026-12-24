@@ -5,7 +5,9 @@ use dof100_domain::{
     native_faction_question::QuestionRequest,
     native_faction_state::{NativeFactionAnswerEffect, NativeFactionLocation},
 };
-use dof100_storage::{CharacterFactionRepository, CharacterVersion, FactionTransactionError, NativeFactionWrite};
+use dof100_storage::{
+    CharacterFactionRepository, CharacterVersion, FactionTransactionError, NativeFactionWrite,
+};
 
 impl CharacterFactionRepository for MysqlCharacterRepository<'_> {
     fn answer_native_faction(
