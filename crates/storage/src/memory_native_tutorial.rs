@@ -11,7 +11,10 @@ use std::{num::NonZeroU64, sync::Arc};
 
 #[path = "memory_native_skill179.rs"]
 mod skill179;
-pub use skill179::{MemorySkill179Error, MemorySkill179Receipt, NativeMemorySkill179Selection, SyntheticPostTutorialTownObservation};
+pub use skill179::{
+    MemorySkill179Error, MemorySkill179Receipt, NativeMemorySkill179Selection,
+    SyntheticPostTutorialTownObservation,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MemoryTutorialError {
@@ -350,10 +353,15 @@ impl MemoryNativeBirthRepository {
         let role_revision = row.revision.checked_add(1).ok_or(E::Overflow)?;
         let world_revision = current.world_revision.checked_add(1).ok_or(E::Overflow)?;
         let live_skill = dof100_domain::native_skill179::NativeSkill179State::from_fresh(
-            dof100_domain::native_skill179::Skill179Scope { owner:caller, character:identity.id, revision:0 },
+            dof100_domain::native_skill179::Skill179Scope {
+                owner: caller,
+                character: identity.id,
+                revision: 0,
+            },
             profile,
             plan.after,
-        ).map_err(|_|E::NotInitialProgression)?;
+        )
+        .map_err(|_| E::NotInitialProgression)?;
         let mut role = row.clone();
         role.live_progression = plan.after;
         role.live_skill179 = Some(live_skill);

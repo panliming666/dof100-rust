@@ -1,15 +1,19 @@
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
-    native_encoded_name::{NativeEncodedNameError, NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile},
-    native_pinned_roster::NativePinnedRosterRequest,
+    native_encoded_name::{
+        NativeEncodedNameError, NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID,
+        VerifiedNativeNameProfile,
+    },
     native_level_progression::OriginalLevelXp,
+    native_pinned_roster::NativePinnedRosterRequest,
     native_starter_move::{StarterMoveRequest, StarterMoveTarget},
     native_tutorial::ordinary_tutorial,
 };
 use dof100_storage::{
     memory_native_birth::{
-        MemoryNativeBirthError, MemoryNativeBirthRepository, MemoryTutorialLevelError as E, MemoryPinnedTutorialStart,
-        NativePinnedMemoryTutorialSession, SyntheticBirthAccount, SyntheticBirthRealm, SyntheticCeraSeed,
+        MemoryNativeBirthError, MemoryNativeBirthRepository, MemoryPinnedTutorialStart,
+        MemoryTutorialLevelError as E, NativePinnedMemoryTutorialSession, SyntheticBirthAccount,
+        SyntheticBirthRealm, SyntheticCeraSeed,
     },
     native_birth_codec::NativeBirthCodecError,
     native_pinned_birth_codec::{NativePinnedBirthCodec, NativePinnedBirthCodecError},
@@ -18,8 +22,8 @@ use dof100_storage::{
 use std::{num::NonZeroU64, sync::Barrier, thread};
 
 const PROFILE: &str = VERIFIED_NATIVE_NAME_PROFILE_ID;
-const CJK:&[u8]=&[0xbd,0xc7,0xc9,0xab,0xbc,0xd7];
-const NON_BMP:&[u8]=&[0x95,0x32,0x82,0x36];
+const CJK: &[u8] = &[0xbd, 0xc7, 0xc9, 0xab, 0xbc, 0xd7];
+const NON_BMP: &[u8] = &[0x95, 0x32, 0x82, 0x36];
 
 fn realm(n: u64) -> NativeRealmKey {
     NativeRealmKey::new(NonZeroU64::new(n).unwrap())
@@ -28,30 +32,33 @@ fn owner(n: u64) -> AccountId {
     AccountId::new(n).unwrap()
 }
 fn repo(world: u64) -> MemoryNativeBirthRepository {
-    MemoryNativeBirthRepository::new_pinned_synthetic(SyntheticBirthRealm {
-        realm: realm(1),
-        world_revision: world,
-        next_id: 100,
-        configured_max: 50,
-        accounts: vec![
-            SyntheticBirthAccount {
-                owner: owner(1),
-                roster_revision: 7,
-                wallet: Some(SyntheticCeraSeed {
-                    amount: 123,
-                    revision: 4,
-                }),
-            },
-            SyntheticBirthAccount {
-                owner: owner(2),
-                roster_revision: 9,
-                wallet: Some(SyntheticCeraSeed {
-                    amount: 456,
-                    revision: 8,
-                }),
-            },
-        ],
-    }, PROFILE)
+    MemoryNativeBirthRepository::new_pinned_synthetic(
+        SyntheticBirthRealm {
+            realm: realm(1),
+            world_revision: world,
+            next_id: 100,
+            configured_max: 50,
+            accounts: vec![
+                SyntheticBirthAccount {
+                    owner: owner(1),
+                    roster_revision: 7,
+                    wallet: Some(SyntheticCeraSeed {
+                        amount: 123,
+                        revision: 4,
+                    }),
+                },
+                SyntheticBirthAccount {
+                    owner: owner(2),
+                    roster_revision: 9,
+                    wallet: Some(SyntheticCeraSeed {
+                        amount: 456,
+                        revision: 8,
+                    }),
+                },
+            ],
+        },
+        PROFILE,
+    )
     .unwrap()
 }
 fn birth(
@@ -61,14 +68,20 @@ fn birth(
     job: u8,
     branch: u8,
 ) -> CharacterId {
-    let current = store.observe_pinned_account(realm(1), PROFILE, who).unwrap();
+    let current = store
+        .observe_pinned_account(realm(1), PROFILE, who)
+        .unwrap();
     let request = NativePinnedRosterRequest {
         realm: realm(1),
         profile_id: PROFILE.to_owned(),
         owner: who,
         expected_world_revision: current.world_revision(),
         expected_account_revision: current.roster_revision(),
-        name: NativeEncodedRoleName::new(VerifiedNativeNameProfile::require(PROFILE).unwrap(),name).unwrap(),
+        name: NativeEncodedRoleName::new(
+            VerifiedNativeNameProfile::require(PROFILE).unwrap(),
+            name,
+        )
+        .unwrap(),
         job,
         raw_branch: branch,
     };
@@ -129,19 +142,29 @@ fn all_77_actual_birth_careers_commit_only_fixed_tutorial_level2_and_keep_initia
             let store = repo(8);
             let id = birth(&store, owner(1), CJK, job as u8, branch);
             let other_id = birth(&store, owner(2), NON_BMP, 0, 0);
-            let original = store.load_pinned_role(realm(1), PROFILE, owner(1), id).unwrap();
-            let other = store.load_pinned_role(realm(1), PROFILE, owner(2), other_id).unwrap();
-            let account = store.observe_pinned_account(realm(1), PROFILE, owner(1)).unwrap();
-            let other_account = store.observe_pinned_account(realm(1), PROFILE, owner(2)).unwrap();
+            let original = store
+                .load_pinned_role(realm(1), PROFILE, owner(1), id)
+                .unwrap();
+            let other = store
+                .load_pinned_role(realm(1), PROFILE, owner(2), other_id)
+                .unwrap();
+            let account = store
+                .observe_pinned_account(realm(1), PROFILE, owner(1))
+                .unwrap();
+            let other_account = store
+                .observe_pinned_account(realm(1), PROFILE, owner(2))
+                .unwrap();
             assert_eq!(original.live_progression(), OriginalLevelXp::level_one());
             let codec = NativePinnedBirthCodec::new(NonZeroU64::MIN, PROFILE).unwrap();
-            let live_codec = NativePinnedLiveCodec::new(NonZeroU64::MIN,PROFILE).unwrap();
+            let live_codec = NativePinnedLiveCodec::new(NonZeroU64::MIN, PROFILE).unwrap();
             assert!(codec.encode(&original).is_ok());
             assert!(live_codec.encode(&original).is_ok());
-            assert_eq!(original.identity().name.raw(),CJK);
+            assert_eq!(original.identity().name.raw(), CJK);
             let mut session = start(&store, id, job as u8, 1);
             settle(&mut session);
-            let proof = store.commit_pinned_tutorial(realm(1), PROFILE, owner(1), &session).unwrap();
+            let proof = store
+                .commit_pinned_tutorial(realm(1), PROFILE, owner(1), &session)
+                .unwrap();
             assert_eq!(
                 proof.role().live_progression(),
                 OriginalLevelXp::level_one()
@@ -150,7 +173,9 @@ fn all_77_actual_birth_careers_commit_only_fixed_tutorial_level2_and_keep_initia
             let result = store
                 .commit_pinned_tutorial_level2(realm(1), PROFILE, owner(1), &session, &proof)
                 .unwrap();
-            let row = store.load_pinned_role(realm(1), PROFILE, owner(1), id).unwrap();
+            let row = store
+                .load_pinned_role(realm(1), PROFILE, owner(1), id)
+                .unwrap();
             assert_eq!(&row, result.role());
             assert_eq!(
                 (
@@ -179,15 +204,26 @@ fn all_77_actual_birth_careers_commit_only_fixed_tutorial_level2_and_keep_initia
             assert!(row.tutorial_finished());
             assert_eq!(
                 codec.encode(&row),
-                Err(NativePinnedBirthCodecError::Codec(NativeBirthCodecError::NotFreshBirth))
+                Err(NativePinnedBirthCodecError::Codec(
+                    NativeBirthCodecError::NotFreshBirth
+                ))
             );
-            assert_eq!(live_codec.encode(&row), Err(NativePinnedLiveCodecError::RevisionMismatch));
             assert_eq!(
-                store.load_pinned_role(realm(1), PROFILE, owner(2), other_id).unwrap(),
+                live_codec.encode(&row),
+                Err(NativePinnedLiveCodecError::RevisionMismatch)
+            );
+            assert_eq!(
+                store
+                    .load_pinned_role(realm(1), PROFILE, owner(2), other_id)
+                    .unwrap(),
                 other
             );
-            let after = store.observe_pinned_account(realm(1), PROFILE, owner(1)).unwrap();
-            let after_other = store.observe_pinned_account(realm(1), PROFILE, owner(2)).unwrap();
+            let after = store
+                .observe_pinned_account(realm(1), PROFILE, owner(1))
+                .unwrap();
+            let after_other = store
+                .observe_pinned_account(realm(1), PROFILE, owner(2))
+                .unwrap();
             assert_eq!(after.world_revision(), account.world_revision() + 2);
             assert_eq!(after.world_revision(), result.world_revision());
             assert_eq!(after.wallet(), account.wallet());
@@ -235,10 +271,18 @@ fn wrong_repository_same_run_duplicate_wrong_owner_and_early_return_are_denied()
     settle(&mut a);
     settle(&mut duplicate);
     settle(&mut foreign);
-    let proof = store.commit_pinned_tutorial(realm(1), PROFILE, owner(1), &a).unwrap();
-    let wrong = other.commit_pinned_tutorial(realm(1), PROFILE, owner(1), &foreign).unwrap();
-    let before = store.load_pinned_role(realm(1), PROFILE, owner(1), id).unwrap();
-    let account = store.observe_pinned_account(realm(1), PROFILE, owner(1)).unwrap();
+    let proof = store
+        .commit_pinned_tutorial(realm(1), PROFILE, owner(1), &a)
+        .unwrap();
+    let wrong = other
+        .commit_pinned_tutorial(realm(1), PROFILE, owner(1), &foreign)
+        .unwrap();
+    let before = store
+        .load_pinned_role(realm(1), PROFILE, owner(1), id)
+        .unwrap();
+    let account = store
+        .observe_pinned_account(realm(1), PROFILE, owner(1))
+        .unwrap();
     assert_eq!(
         store.commit_pinned_tutorial_level2(realm(1), PROFILE, owner(1), &a, &wrong),
         Err(E::WrongReceipt)
@@ -255,19 +299,41 @@ fn wrong_repository_same_run_duplicate_wrong_owner_and_early_return_are_denied()
         store.commit_pinned_tutorial_level2(realm(2), PROFILE, owner(1), &a, &proof),
         Err(E::WrongRole)
     );
-    assert_eq!(store.commit_pinned_tutorial_level2(realm(1),"windows-nls",owner(1),&a,&proof),
-        Err(E::Store(MemoryNativeBirthError::PinnedProfile(NativeEncodedNameError::UnsupportedProfile))));
-    let ascii=MemoryNativeBirthRepository::new_synthetic(SyntheticBirthRealm{
-        realm:realm(1),world_revision:8,next_id:100,configured_max:50,accounts:vec![],
-    }).unwrap();
-    assert_eq!(ascii.commit_pinned_tutorial_level2(realm(1),PROFILE,owner(1),&a,&proof),Err(E::WrongReceipt));
+    assert_eq!(
+        store.commit_pinned_tutorial_level2(realm(1), "windows-nls", owner(1), &a, &proof),
+        Err(E::Store(MemoryNativeBirthError::PinnedProfile(
+            NativeEncodedNameError::UnsupportedProfile
+        )))
+    );
+    let ascii = MemoryNativeBirthRepository::new_synthetic(SyntheticBirthRealm {
+        realm: realm(1),
+        world_revision: 8,
+        next_id: 100,
+        configured_max: 50,
+        accounts: vec![],
+    })
+    .unwrap();
+    assert_eq!(
+        ascii.commit_pinned_tutorial_level2(realm(1), PROFILE, owner(1), &a, &proof),
+        Err(E::WrongReceipt)
+    );
     a.plan_memory_return(&proof).unwrap();
     assert_eq!(
         store.commit_pinned_tutorial_level2(realm(1), PROFILE, owner(1), &a, &proof),
         Err(E::WrongReceipt)
     );
-    assert_eq!(store.load_pinned_role(realm(1), PROFILE, owner(1), id).unwrap(), before);
-    assert_eq!(store.observe_pinned_account(realm(1), PROFILE, owner(1)).unwrap(), account);
+    assert_eq!(
+        store
+            .load_pinned_role(realm(1), PROFILE, owner(1), id)
+            .unwrap(),
+        before
+    );
+    assert_eq!(
+        store
+            .observe_pinned_account(realm(1), PROFILE, owner(1))
+            .unwrap(),
+        account
+    );
 }
 
 #[test]
@@ -277,7 +343,9 @@ fn intervening_role_or_world_change_and_world_revision_overflow_do_not_write() {
         let id = birth(&store, owner(1), CJK, 0, 0);
         let mut session = start(&store, id, 0, 1);
         settle(&mut session);
-        let proof = store.commit_pinned_tutorial(realm(1), PROFILE, owner(1), &session).unwrap();
+        let proof = store
+            .commit_pinned_tutorial(realm(1), PROFILE, owner(1), &session)
+            .unwrap();
         if same_role {
             let selection = store
                 .select_pinned_starter_role(realm(1), PROFILE, owner(1), id, 1)
@@ -302,26 +370,49 @@ fn intervening_role_or_world_change_and_world_revision_overflow_do_not_write() {
         } else {
             birth(&store, owner(2), NON_BMP, 0, 0);
         }
-        let row = store.load_pinned_role(realm(1), PROFILE, owner(1), id).unwrap();
-        let account = store.observe_pinned_account(realm(1), PROFILE, owner(1)).unwrap();
+        let row = store
+            .load_pinned_role(realm(1), PROFILE, owner(1), id)
+            .unwrap();
+        let account = store
+            .observe_pinned_account(realm(1), PROFILE, owner(1))
+            .unwrap();
         assert_eq!(
             store.commit_pinned_tutorial_level2(realm(1), PROFILE, owner(1), &session, &proof),
             Err(E::StaleRole)
         );
-        assert_eq!(store.load_pinned_role(realm(1), PROFILE, owner(1), id).unwrap(), row);
-        assert_eq!(store.observe_pinned_account(realm(1), PROFILE, owner(1)).unwrap(), account);
+        assert_eq!(
+            store
+                .load_pinned_role(realm(1), PROFILE, owner(1), id)
+                .unwrap(),
+            row
+        );
+        assert_eq!(
+            store
+                .observe_pinned_account(realm(1), PROFILE, owner(1))
+                .unwrap(),
+            account
+        );
     }
     let store = repo(u64::MAX - 2);
     let id = birth(&store, owner(1), CJK, 0, 0);
     let mut session = start(&store, id, 0, 1);
     settle(&mut session);
-    let proof = store.commit_pinned_tutorial(realm(1), PROFILE, owner(1), &session).unwrap();
-    let row = store.load_pinned_role(realm(1), PROFILE, owner(1), id).unwrap();
+    let proof = store
+        .commit_pinned_tutorial(realm(1), PROFILE, owner(1), &session)
+        .unwrap();
+    let row = store
+        .load_pinned_role(realm(1), PROFILE, owner(1), id)
+        .unwrap();
     assert_eq!(
         store.commit_pinned_tutorial_level2(realm(1), PROFILE, owner(1), &session, &proof),
         Err(E::Overflow)
     );
-    assert_eq!(store.load_pinned_role(realm(1), PROFILE, owner(1), id).unwrap(), row);
+    assert_eq!(
+        store
+            .load_pinned_role(realm(1), PROFILE, owner(1), id)
+            .unwrap(),
+        row
+    );
     assert_eq!(
         store
             .observe_pinned_account(realm(1), PROFILE, owner(1))
@@ -337,7 +428,9 @@ fn actual_same_receipt_parallel_commit_only_once() {
     let id = birth(&store, owner(1), CJK, 0, 0);
     let mut session = start(&store, id, 0, 1);
     settle(&mut session);
-    let proof = store.commit_pinned_tutorial(realm(1), PROFILE, owner(1), &session).unwrap();
+    let proof = store
+        .commit_pinned_tutorial(realm(1), PROFILE, owner(1), &session)
+        .unwrap();
     let barrier = Barrier::new(2);
     thread::scope(|s| {
         let a = s.spawn(|| {
@@ -370,25 +463,49 @@ fn actual_same_receipt_parallel_commit_only_once() {
 
 #[test]
 fn non_bmp_role_level_floor_then_actual_starter_move_stays_outside_old_codec() {
-    let store=repo(8);
-    let id=birth(&store,owner(1),NON_BMP,0,0);
-    let mut session=start(&store,id,0,1);
+    let store = repo(8);
+    let id = birth(&store, owner(1), NON_BMP, 0, 0);
+    let mut session = start(&store, id, 0, 1);
     settle(&mut session);
-    let proof=store.commit_pinned_tutorial(realm(1),PROFILE,owner(1),&session).unwrap();
-    let level=store.commit_pinned_tutorial_level2(realm(1),PROFILE,owner(1),&session,&proof).unwrap();
-    let selected=store.select_pinned_starter_role(realm(1),PROFILE,owner(1),id,2).unwrap();
-    let live=selected.role().live_starter();
-    assert_eq!(live.scope().revision,0);
-    let item=live.instances()[0];
-    let receipt=store.commit_pinned_starter_move(realm(1),PROFILE,owner(1),&selected,StarterMoveRequest{
-        scope:live.scope(),local_id:item.local_id,item:item.item,source:item.position,target:StarterMoveTarget::AutoBag,
-    }).unwrap();
-    assert_eq!(receipt.role().revision(),3);
-    assert_eq!(receipt.role().live_starter().scope().revision,1);
-    assert_eq!(receipt.role().live_progression(),level.role().live_progression());
-    assert_eq!(receipt.role().identity().name.raw(),NON_BMP);
-    assert_eq!(receipt.role().birth_profile(),level.role().birth_profile());
-    assert_eq!(receipt.role().native_quests(),level.role().native_quests());
-    let codec=NativePinnedLiveCodec::new(NonZeroU64::MIN,PROFILE).unwrap();
-    assert_eq!(codec.encode(receipt.role()),Err(NativePinnedLiveCodecError::RevisionMismatch));
+    let proof = store
+        .commit_pinned_tutorial(realm(1), PROFILE, owner(1), &session)
+        .unwrap();
+    let level = store
+        .commit_pinned_tutorial_level2(realm(1), PROFILE, owner(1), &session, &proof)
+        .unwrap();
+    let selected = store
+        .select_pinned_starter_role(realm(1), PROFILE, owner(1), id, 2)
+        .unwrap();
+    let live = selected.role().live_starter();
+    assert_eq!(live.scope().revision, 0);
+    let item = live.instances()[0];
+    let receipt = store
+        .commit_pinned_starter_move(
+            realm(1),
+            PROFILE,
+            owner(1),
+            &selected,
+            StarterMoveRequest {
+                scope: live.scope(),
+                local_id: item.local_id,
+                item: item.item,
+                source: item.position,
+                target: StarterMoveTarget::AutoBag,
+            },
+        )
+        .unwrap();
+    assert_eq!(receipt.role().revision(), 3);
+    assert_eq!(receipt.role().live_starter().scope().revision, 1);
+    assert_eq!(
+        receipt.role().live_progression(),
+        level.role().live_progression()
+    );
+    assert_eq!(receipt.role().identity().name.raw(), NON_BMP);
+    assert_eq!(receipt.role().birth_profile(), level.role().birth_profile());
+    assert_eq!(receipt.role().native_quests(), level.role().native_quests());
+    let codec = NativePinnedLiveCodec::new(NonZeroU64::MIN, PROFILE).unwrap();
+    assert_eq!(
+        codec.encode(receipt.role()),
+        Err(NativePinnedLiveCodecError::RevisionMismatch)
+    );
 }

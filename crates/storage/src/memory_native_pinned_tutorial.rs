@@ -1,5 +1,8 @@
 //! Actual synthetic pinned-mode tutorial transition under the same sole realm lock.
-use super::super::{MemoryNativeBirthError, MemoryNativeBirthRepository, MemoryTutorialError, MemoryTutorialLevelError};
+use super::super::{
+    MemoryNativeBirthError, MemoryNativeBirthRepository, MemoryTutorialError,
+    MemoryTutorialLevelError,
+};
 use super::{NativePinnedCommittedRoleRecord, check_profile};
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,

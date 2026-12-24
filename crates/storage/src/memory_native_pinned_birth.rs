@@ -34,7 +34,8 @@ pub use starter_move::{MemoryPinnedStarterMoveReceipt, NativePinnedMemoryStarter
 #[path = "memory_native_pinned_tutorial.rs"]
 mod tutorial;
 pub use tutorial::{
-    MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart, NativePinnedMemoryTutorialSession,
+    MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart,
+    NativePinnedMemoryTutorialSession,
 };
 
 /// Observed pinned-mode wallet identity/value/version. Cannot be constructed from an ASCII receipt.

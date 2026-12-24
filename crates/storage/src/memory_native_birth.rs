@@ -48,9 +48,10 @@ pub use starter_move::{
 #[path = "memory_native_tutorial.rs"]
 mod tutorial;
 pub use tutorial::{
-    MemoryTutorialError, MemoryTutorialLevelError, MemoryTutorialLevelReceipt,
-    MemoryTutorialReceipt, MemoryTutorialStart, NativeMemoryTutorialSession,
-    MemorySkill179Error, MemorySkill179Receipt, NativeMemorySkill179Selection, SyntheticPostTutorialTownObservation,
+    MemorySkill179Error, MemorySkill179Receipt, MemoryTutorialError, MemoryTutorialLevelError,
+    MemoryTutorialLevelReceipt, MemoryTutorialReceipt, MemoryTutorialStart,
+    NativeMemorySkill179Selection, NativeMemoryTutorialSession,
+    SyntheticPostTutorialTownObservation,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,10 +212,15 @@ impl NativeCommittedRoleRecord {
     /// Current complete skill rows: immutable initial history at Lv1 only,
     /// the sole initialized live ledger after the actual Lv2 transaction.
     pub fn current_skills(&self) -> &[InitialSkill] {
-        self.live_skill179.as_ref().map_or(self.birth_profile.career().skills(), NativeSkill179State::skills)
+        self.live_skill179.as_ref().map_or(
+            self.birth_profile.career().skills(),
+            NativeSkill179State::skills,
+        )
     }
     pub fn current_skill_paid_sp(&self) -> u16 {
-        self.live_skill179.as_ref().map_or(0, NativeSkill179State::paid_sp)
+        self.live_skill179
+            .as_ref()
+            .map_or(0, NativeSkill179State::paid_sp)
     }
     pub fn live_skill179(&self) -> Option<&NativeSkill179State> {
         self.live_skill179.as_ref()
