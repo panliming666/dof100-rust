@@ -297,3 +297,8 @@ pub use native_awakening_materials::{
     AWAKENING_MATERIAL_GATES, AWAKENING_MATERIAL_REQUIREMENTS, AwakeningMaterialGate,
     AwakeningMaterialService, TrustedAwakeningMaterialState,
 };
+
+mod battle_pass1767;
+pub use battle_pass1767::{
+    BattlePass1767Error, BattlePass1767Service, CommittedBattlePass1767, TrustedShopVisit1767,
+};

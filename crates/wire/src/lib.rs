@@ -318,3 +318,9 @@ pub use active_quest561::{ACTIVE_QUEST561_KEY, ActiveQuest561, ActiveQuest561Row
 
 mod quest_trigger33;
 pub use quest_trigger33::{QUEST_TRIGGER33_REPLY_KEY, QuestTrigger33Reply, QuestTrigger33Request};
+
+mod battle_pass1767;
+pub use battle_pass1767::{
+    BATTLE_PASS1767_REPLY_KEY, BattlePass1767Intent, BattlePass1767Payload, BattlePass1767Reply,
+    BattlePass1767Request,
+};
