@@ -231,3 +231,9 @@ pub use account_cargo::{
     AccountCargoContext, AccountCargoHeaderProjection, AccountCargoHeaderRead, AccountCargoPhase,
     AccountCargoService, CommittedAccountCargo,
 };
+
+mod roger_production;
+pub use roger_production::{
+    CommittedRogerProduction, RogerProductionContext, RogerProductionPhase, RogerProductionRequest,
+    RogerProductionService,
+};
