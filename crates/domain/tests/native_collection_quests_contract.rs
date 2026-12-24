@@ -10,7 +10,12 @@ const SCOPE: CollectionProjectionScope = CollectionProjectionScope {
 };
 
 fn stack(slot: u16, template: u64, quantity: u64) -> CollectionStack {
-    CollectionStack { slot, item: ItemId::new(template).unwrap(), quantity, locked: false }
+    CollectionStack {
+        slot,
+        item: ItemId::new(template).unwrap(),
+        quantity,
+        locked: false,
+    }
 }
 
 fn bag(gold: u32, stacks: &[CollectionStack]) -> CollectionBag<'_> {
@@ -60,7 +65,10 @@ fn actual_catalog_numeric_fingerprint_and_shape() {
     }
     assert_eq!(largest, 6);
     assert_eq!(hash, 0xbc88_c46d_4c6f_c538);
-    assert_eq!(definition(5654).unwrap().requirements, &[(4365, 1), (4366, 4)]);
+    assert_eq!(
+        definition(5654).unwrap().requirements,
+        &[(4365, 1), (4366, 4)]
+    );
     assert_eq!(definition(20738).unwrap().requirements, &[(10002610, 1)]);
     assert_eq!(definition(4745).unwrap().requirements, &[(2, 30)]);
 }
@@ -83,7 +91,10 @@ fn every_ordinary_collection_definition_has_ordered_missing_bits() {
                 rows.push(stack(177 + index as u16, u64::from(id), u64::from(count)));
             }
         }
-        assert_eq!(collection_remaining(def.quest, bag(gold, &rows), SCOPE), Ok(0));
+        assert_eq!(
+            collection_remaining(def.quest, bag(gold, &rows), SCOPE),
+            Ok(0)
+        );
         for (index, &(id, _)) in def.requirements.iter().enumerate() {
             let mut missing = rows.clone();
             let mut missing_gold = gold;
@@ -107,8 +118,14 @@ fn slot_expansion_objective_uses_wallet_and_row_bits_not_amount_sum() {
         &[(0, 150000), (3033, 1000), (3036, 1000)]
     );
     let rows = [stack(121, 3033, 1000), stack(122, 3036, 999)];
-    assert_eq!(collection_remaining(649, bag(149999, &rows), SCOPE), Ok(0b101));
-    assert_eq!(collection_remaining(649, bag(150000, &rows), SCOPE), Ok(0b100));
+    assert_eq!(
+        collection_remaining(649, bag(149999, &rows), SCOPE),
+        Ok(0b101)
+    );
+    assert_eq!(
+        collection_remaining(649, bag(150000, &rows), SCOPE),
+        Ok(0b100)
+    );
 }
 
 #[test]
@@ -116,7 +133,10 @@ fn locked_items_are_not_counted_and_unrelated_items_do_not_help() {
     let rows = [
         stack(177, 4365, 1),
         stack(178, 4366, 2),
-        CollectionStack { locked: true, ..stack(179, 4366, 2) },
+        CollectionStack {
+            locked: true,
+            ..stack(179, 4366, 2)
+        },
         stack(180, 4364, 100),
     ];
     assert_eq!(collection_remaining(5654, bag(0, &rows), SCOPE), Ok(0b10));
@@ -130,7 +150,10 @@ fn reverse_saved_row_order_and_wallet_debit_are_preserved() {
     let rows = [
         stack(130, 3033, 300),
         stack(125, 3033, 800),
-        CollectionStack { locked: true, ..stack(151, 3033, 500) },
+        CollectionStack {
+            locked: true,
+            ..stack(151, 3033, 500)
+        },
         stack(140, 3036, 1200),
     ];
     let unchanged = rows;
@@ -142,18 +165,32 @@ fn reverse_saved_row_order_and_wallet_debit_are_preserved() {
     assert_eq!(plan.character, authorized(649).character);
     assert_eq!(plan.revision, 3);
     assert_eq!(
-        plan.debits.iter().map(|d| (d.slot, d.item.get(), d.quantity_before, d.quantity_after)).collect::<Vec<_>>(),
-        [(125, 3033, 800, 0), (130, 3033, 300, 100), (140, 3036, 1200, 200)]
+        plan.debits
+            .iter()
+            .map(|d| (d.slot, d.item.get(), d.quantity_before, d.quantity_after))
+            .collect::<Vec<_>>(),
+        [
+            (125, 3033, 800, 0),
+            (130, 3033, 300, 100),
+            (140, 3036, 1200, 200)
+        ]
     );
     assert_eq!(rows, unchanged);
 }
 
 #[test]
 fn original_chalice_collection_costs_do_not_grant_acceptance_items() {
-    let rows = [stack(177, 4365, 1), stack(179, 4366, 2), stack(178, 4366, 3)];
+    let rows = [
+        stack(177, 4365, 1),
+        stack(179, 4366, 2),
+        stack(178, 4366, 3),
+    ];
     let plan = plan_collection_costs(bag(0, &rows), authorized(5654)).unwrap();
     assert_eq!(
-        plan.debits.iter().map(|d| (d.slot, d.item.get(), d.quantity_after)).collect::<Vec<_>>(),
+        plan.debits
+            .iter()
+            .map(|d| (d.slot, d.item.get(), d.quantity_after))
+            .collect::<Vec<_>>(),
         [(177, 4365, 0), (178, 4366, 0), (179, 4366, 1)]
     );
     assert_eq!(collection_remaining(5654, bag(0, &rows), SCOPE), Ok(0));
@@ -163,19 +200,28 @@ fn original_chalice_collection_costs_do_not_grant_acceptance_items() {
 fn insufficiency_returns_mask_and_no_partial_debit() {
     let rows = [
         stack(121, 3033, 1000),
-        CollectionStack { locked: true, ..stack(122, 3036, 1000) },
+        CollectionStack {
+            locked: true,
+            ..stack(122, 3036, 1000)
+        },
     ];
     let unchanged = rows;
     assert_eq!(
         plan_collection_costs(bag(149999, &rows), authorized(649)),
-        Err(CollectionQuestError::Insufficient { missing_mask: 0b101 })
+        Err(CollectionQuestError::Insufficient {
+            missing_mask: 0b101
+        })
     );
     assert_eq!(rows, unchanged);
 }
 
 #[test]
 fn exact_gold_requirement_has_no_gold_stack() {
-    let rows = [stack(121, 3033, 1000), stack(122, 3036, 1000), stack(1, 1, 1000000)];
+    let rows = [
+        stack(121, 3033, 1000),
+        stack(122, 3036, 1000),
+        stack(1, 1, 1000000),
+    ];
     assert_eq!(collection_remaining(649, bag(0, &rows), SCOPE), Ok(1));
     let plan = plan_collection_costs(bag(150000, &rows), authorized(649)).unwrap();
     assert_eq!(plan.gold_after, 0);
@@ -198,14 +244,20 @@ fn deferred_quest_and_unverified_owner_fail_closed() {
         collection_remaining(
             5654,
             bag(0, &[]),
-            CollectionProjectionScope { collection_owner_verified: false, ..SCOPE },
+            CollectionProjectionScope {
+                collection_owner_verified: false,
+                ..SCOPE
+            },
         ),
         Err(CollectionQuestError::DeferredOwner)
     );
     assert_eq!(
         plan_collection_costs(
             bag(0, &[]),
-            VerifiedCollectionHandIn { collection_cost_owner_verified: false, ..authorized(5654) },
+            VerifiedCollectionHandIn {
+                collection_cost_owner_verified: false,
+                ..authorized(5654)
+            },
         ),
         Err(CollectionQuestError::DeferredOwner)
     );
@@ -218,7 +270,10 @@ fn wedding_projection_requires_original_prerequisite_and_debit_is_deferred() {
         collection_remaining(
             20738,
             bag(0, &doll),
-            CollectionProjectionScope { prerequisites_met: false, ..SCOPE },
+            CollectionProjectionScope {
+                prerequisites_met: false,
+                ..SCOPE
+            },
         ),
         Ok(1)
     );
@@ -233,9 +288,18 @@ fn wedding_projection_requires_original_prerequisite_and_debit_is_deferred() {
 fn exact_character_account_revision_and_eligibility_required_before_cost_plan() {
     let rows = [stack(177, 4365, 1), stack(178, 4366, 4)];
     for auth in [
-        VerifiedCollectionHandIn { account: AccountId::new(4).unwrap(), ..authorized(5654) },
-        VerifiedCollectionHandIn { character: CharacterId::new(5).unwrap(), ..authorized(5654) },
-        VerifiedCollectionHandIn { revision: 6, ..authorized(5654) },
+        VerifiedCollectionHandIn {
+            account: AccountId::new(4).unwrap(),
+            ..authorized(5654)
+        },
+        VerifiedCollectionHandIn {
+            character: CharacterId::new(5).unwrap(),
+            ..authorized(5654)
+        },
+        VerifiedCollectionHandIn {
+            revision: 6,
+            ..authorized(5654)
+        },
     ] {
         assert_eq!(
             plan_collection_costs(bag(0, &rows), auth),
@@ -243,11 +307,26 @@ fn exact_character_account_revision_and_eligibility_required_before_cost_plan() 
         );
     }
     for auth in [
-        VerifiedCollectionHandIn { accepted: false, ..authorized(5654) },
-        VerifiedCollectionHandIn { completed: true, ..authorized(5654) },
-        VerifiedCollectionHandIn { character_eligible: false, ..authorized(5654) },
-        VerifiedCollectionHandIn { step_eligible: false, ..authorized(5654) },
-        VerifiedCollectionHandIn { prerequisites_met: false, ..authorized(5654) },
+        VerifiedCollectionHandIn {
+            accepted: false,
+            ..authorized(5654)
+        },
+        VerifiedCollectionHandIn {
+            completed: true,
+            ..authorized(5654)
+        },
+        VerifiedCollectionHandIn {
+            character_eligible: false,
+            ..authorized(5654)
+        },
+        VerifiedCollectionHandIn {
+            step_eligible: false,
+            ..authorized(5654)
+        },
+        VerifiedCollectionHandIn {
+            prerequisites_met: false,
+            ..authorized(5654)
+        },
     ] {
         assert_eq!(
             plan_collection_costs(bag(0, &rows), auth),
@@ -284,7 +363,10 @@ fn invalid_wallet_and_bag_rows_are_rejected() {
 #[test]
 fn unknown_quest_is_not_an_automatic_success() {
     assert_eq!(definition(65500), None);
-    assert_eq!(collection_remaining(65500, bag(0, &[]), SCOPE), Err(CollectionQuestError::UnknownQuest));
+    assert_eq!(
+        collection_remaining(65500, bag(0, &[]), SCOPE),
+        Err(CollectionQuestError::UnknownQuest)
+    );
     assert_eq!(
         plan_collection_costs(bag(0, &[]), authorized(65500)),
         Err(CollectionQuestError::UnknownQuest)

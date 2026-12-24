@@ -124,8 +124,14 @@ fn held(bag: CollectionBag<'_>, template: u32) -> Result<u64, CollectionQuestErr
         return Ok(u64::from(bag.gold));
     }
     let mut count = 0_u64;
-    for stack in bag.stacks.iter().filter(|s| s.item.get() == u64::from(template) && !s.locked) {
-        count = count.checked_add(stack.quantity).ok_or(CollectionQuestError::QuantityOverflow)?;
+    for stack in bag
+        .stacks
+        .iter()
+        .filter(|s| s.item.get() == u64::from(template) && !s.locked)
+    {
+        count = count
+            .checked_add(stack.quantity)
+            .ok_or(CollectionQuestError::QuantityOverflow)?;
         if count > i64::MAX as u64 {
             return Err(CollectionQuestError::QuantityOverflow);
         }
@@ -147,10 +153,13 @@ fn missing_mask(
         }
         // Match native Required(): repeated template rows would share the
         // aggregate requirement while retaining each objective's bit index.
-        let total = definition.requirements.iter()
+        let total = definition
+            .requirements
+            .iter()
             .filter(|(template, _)| *template == item)
             .try_fold(0_u64, |sum, (_, count)| {
-                sum.checked_add(u64::from(*count)).ok_or(CollectionQuestError::QuantityOverflow)
+                sum.checked_add(u64::from(*count))
+                    .ok_or(CollectionQuestError::QuantityOverflow)
             })?;
         if held(bag, item)? < total {
             mask |= 1u32 << index;
@@ -190,11 +199,16 @@ pub fn plan_collection_costs(
     let definition = definition(authorization.quest).ok_or(CollectionQuestError::UnknownQuest)?;
     valid_bag(bag)?;
     if (bag.account, bag.character, bag.revision)
-        != (authorization.account, authorization.character, authorization.revision)
+        != (
+            authorization.account,
+            authorization.character,
+            authorization.revision,
+        )
     {
         return Err(CollectionQuestError::SnapshotMismatch);
     }
-    if !authorization.collection_cost_owner_verified || matches!(authorization.quest, 4745 | 20738) {
+    if !authorization.collection_cost_owner_verified || matches!(authorization.quest, 4745 | 20738)
+    {
         return Err(CollectionQuestError::DeferredOwner);
     }
     if !authorization.accepted
@@ -215,7 +229,9 @@ pub fn plan_collection_costs(
     let mut changed = Vec::new();
     for &(template, required) in definition.requirements {
         if template == 0 {
-            gold = gold.checked_sub(required).ok_or(CollectionQuestError::InvalidRequirements)?;
+            gold = gold
+                .checked_sub(required)
+                .ok_or(CollectionQuestError::InvalidRequirements)?;
             continue;
         }
         let mut remaining = u64::from(required);
@@ -240,15 +256,18 @@ pub fn plan_collection_costs(
             return Err(CollectionQuestError::InvalidRequirements);
         }
     }
-    let debits = changed.into_iter().map(|index| {
-        let stack = bag.stacks[index];
-        CollectionDebit {
-            slot: stack.slot,
-            item: stack.item,
-            quantity_before: stack.quantity,
-            quantity_after: quantities[index],
-        }
-    }).collect();
+    let debits = changed
+        .into_iter()
+        .map(|index| {
+            let stack = bag.stacks[index];
+            CollectionDebit {
+                slot: stack.slot,
+                item: stack.item,
+                quantity_before: stack.quantity,
+                quantity_after: quantities[index],
+            }
+        })
+        .collect();
     Ok(CollectionCostPlan {
         account: bag.account,
         character: bag.character,

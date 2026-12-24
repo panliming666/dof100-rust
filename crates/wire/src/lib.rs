@@ -301,4 +301,6 @@ pub use emblem::{
 };
 
 mod quest_command;
-pub use quest_command::{QUEST_ACCEPT31, QUEST_GIVEUP32, QuestCommandReply, QuestCommandRequest, QuestRejectCode};
+pub use quest_command::{
+    QUEST_ACCEPT31, QUEST_GIVEUP32, QuestCommandReply, QuestCommandRequest, QuestRejectCode,
+};

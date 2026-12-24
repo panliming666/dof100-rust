@@ -63,7 +63,11 @@ impl<'a> QuestCommandRequest<'a> {
             let opaque_tail = &body[4..];
             if opcode == QUEST_ACCEPT31 {
                 // C31在业务目录中判断合法性，此处不假定原版统一有效ID范围。
-                return Ok(Self::Accept31 { prefix, quest_id, opaque_tail });
+                return Ok(Self::Accept31 {
+                    prefix,
+                    quest_id,
+                    opaque_tail,
+                });
             }
             return Ok(Self::Giveup32Long {
                 prefix,
@@ -83,8 +87,16 @@ impl<'a> QuestCommandRequest<'a> {
     /// 原样往返仅供离线检查，不生成客户端帧。
     pub fn encode(self) -> Result<Vec<u8>, WireError> {
         match self {
-            Self::Accept31 { prefix, quest_id, opaque_tail }
-            | Self::Giveup32Long { prefix, quest_id, opaque_tail } => {
+            Self::Accept31 {
+                prefix,
+                quest_id,
+                opaque_tail,
+            }
+            | Self::Giveup32Long {
+                prefix,
+                quest_id,
+                opaque_tail,
+            } => {
                 if opaque_tail.len() > MAX_REQUEST_BODY - 4 {
                     return Err(WireError::FrameTooLarge);
                 }
@@ -97,7 +109,10 @@ impl<'a> QuestCommandRequest<'a> {
                 body.extend_from_slice(opaque_tail);
                 Ok(body)
             }
-            Self::Giveup32Short { quest_id, opaque_tail } => {
+            Self::Giveup32Short {
+                quest_id,
+                opaque_tail,
+            } => {
                 let mut body = giveup_id(quest_id)?.to_le_bytes().to_vec();
                 if let Some(tail) = opaque_tail {
                     body.push(tail);
