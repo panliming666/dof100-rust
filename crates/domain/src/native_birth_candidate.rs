@@ -1,7 +1,8 @@
 //! Sealed uncommitted fresh birth proposal for the closed synthetic ASCII realm.
 //! No wallet, authentication, reservation, persistence or live role is created.
 use crate::{
-    AccountId, NativeRealmRosterView, NativeRosterAllocation, NativeRosterError, NativeRosterRequest,
+    AccountId, NativeRealmRosterView, NativeRosterAllocation, NativeRosterError,
+    NativeRosterRequest,
     native_birth_item_ledger::{BirthItemLedgerError, NativeBirthItemLedger},
     native_fresh_role::{FreshRoleProfileError, NativeFreshRoleProfile, plan_native_fresh_role},
 };
@@ -45,8 +46,14 @@ pub fn plan_native_birth_candidate(
     let allocation = roster.plan_allocation(caller, request).map_err(E::Roster)?;
     let profile = plan_native_fresh_role(request.job, request.raw_branch, created_utc_seconds)
         .map_err(E::Profile)?;
-    let items = NativeBirthItemLedger::from_starter(profile.starter_equipment()).map_err(E::Items)?;
-    let candidate = NativeBirthCandidate { request: request.clone(), allocation, profile, items };
+    let items =
+        NativeBirthItemLedger::from_starter(profile.starter_equipment()).map_err(E::Items)?;
+    let candidate = NativeBirthCandidate {
+        request: request.clone(),
+        allocation,
+        profile,
+        items,
+    };
     candidate.validate_components()?;
     Ok(candidate)
 }
@@ -69,13 +76,18 @@ impl NativeBirthCandidate {
                 != Some(self.allocation.proposed_world_revision())
             || self.request.expected_account_revision.checked_add(1)
                 != Some(self.allocation.proposed_account_revision())
-            || self.allocation.ordered_account_roster().get(usize::from(self.allocation.roster_index()))
+            || self
+                .allocation
+                .ordered_account_roster()
+                .get(usize::from(self.allocation.roster_index()))
                 != Some(member)
             || u64::from(self.allocation.proposed_next_id()) != member.id.get() + 1
         {
             return Err(E::IdentityMismatch);
         }
-        self.items.validate_fresh_against(self.profile.starter_equipment()).map_err(E::Items)
+        self.items
+            .validate_fresh_against(self.profile.starter_equipment())
+            .map_err(E::Items)
     }
 
     pub fn request(&self) -> &NativeRosterRequest {
@@ -113,7 +125,9 @@ impl NativeBirthCandidate {
         if request != &self.request {
             return Err(E::RequestMismatch);
         }
-        let recomputed = current.plan_allocation(caller, request).map_err(E::Roster)?;
+        let recomputed = current
+            .plan_allocation(caller, request)
+            .map_err(E::Roster)?;
         if recomputed != self.allocation {
             return Err(E::AllocationChanged);
         }
@@ -124,7 +138,10 @@ impl NativeBirthCandidate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NativeAsciiRoleName, NativeRealmKey, NativeRosterAccount, NativeRosterCompleteness, NativeRosterObservation};
+    use crate::{
+        NativeAsciiRoleName, NativeRealmKey, NativeRosterAccount, NativeRosterCompleteness,
+        NativeRosterObservation,
+    };
     use std::num::NonZeroU64;
 
     #[test]
@@ -139,7 +156,8 @@ mod tests {
             configured_max: 50,
             accounts: vec![NativeRosterAccount { owner, revision: 1 }],
             members: vec![],
-        }).unwrap();
+        })
+        .unwrap();
         let request = NativeRosterRequest {
             realm,
             owner,
@@ -153,10 +171,18 @@ mod tests {
         let other = plan_native_fresh_role(11, 4, 1766613600).unwrap();
         let mut invalid = original.clone();
         invalid.profile = other.clone();
-        assert_eq!(invalid.validate_components(), Err(NativeBirthCandidateError::IdentityMismatch));
+        assert_eq!(
+            invalid.validate_components(),
+            Err(NativeBirthCandidateError::IdentityMismatch)
+        );
         let mut invalid = original.clone();
         invalid.items = NativeBirthItemLedger::from_starter(other.starter_equipment()).unwrap();
-        assert_eq!(invalid.validate_components(), Err(NativeBirthCandidateError::Items(BirthItemLedgerError::CareerMismatch)));
+        assert_eq!(
+            invalid.validate_components(),
+            Err(NativeBirthCandidateError::Items(
+                BirthItemLedgerError::CareerMismatch
+            ))
+        );
         assert_eq!(original.validate_components(), Ok(()));
     }
 }

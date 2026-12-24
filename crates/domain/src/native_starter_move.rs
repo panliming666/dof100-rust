@@ -83,7 +83,9 @@ impl NativeStarterMoveState {
         profile: &NativeFreshRoleProfile,
         ledger: &NativeBirthItemLedger,
     ) -> Result<Self, StarterMoveError> {
-        ledger.validate_fresh_against(profile.starter_equipment()).map_err(StarterMoveError::Birth)?;
+        ledger
+            .validate_fresh_against(profile.starter_equipment())
+            .map_err(StarterMoveError::Birth)?;
         Ok(Self {
             scope,
             profile: profile.clone(),
@@ -110,22 +112,33 @@ impl NativeStarterMoveState {
     }
 
     fn locked(&self, position: Position) -> bool {
-        self.empty_locks.contains(&position) ||
-            self.instances.iter().any(|row| row.position == position && row.locked)
+        self.empty_locks.contains(&position)
+            || self
+                .instances
+                .iter()
+                .any(|row| row.position == position && row.locked)
     }
 
     /// Only one starter instance moving into an empty destination. Explicitly
     /// excludes replacement by arbitrary items, legacy attributes and expansion.
     /// Successful transition changes only position and synthetic revision.
-    pub fn apply(&mut self, request: StarterMoveRequest) -> Result<StarterMoveReceipt, StarterMoveError> {
+    pub fn apply(
+        &mut self,
+        request: StarterMoveRequest,
+    ) -> Result<StarterMoveReceipt, StarterMoveError> {
         use StarterMoveError as E;
-        if request.scope.owner != self.scope.owner || request.scope.character != self.scope.character {
+        if request.scope.owner != self.scope.owner
+            || request.scope.character != self.scope.character
+        {
             return Err(E::WrongRole);
         }
         if request.scope.revision != self.scope.revision {
             return Err(E::Stale);
         }
-        let idx = self.instances.iter().position(|row| row.local_id == request.local_id)
+        let idx = self
+            .instances
+            .iter()
+            .position(|row| row.local_id == request.local_id)
             .ok_or(E::MissingInstance)?;
         let row = self.instances[idx];
         if row.item != request.item || row.position != request.source {
@@ -140,17 +153,20 @@ impl NativeStarterMoveState {
             return Err(E::InvalidMetadata);
         }
         let destination = match (row.position, request.target) {
-            (Position::Worn(slot), StarterMoveTarget::AutoBag) if slot == metadata.slot => {
-                (9..=40).map(Position::Bag).find(|p| !self.occupied(*p) && !self.locked(*p))
-                    .ok_or(E::NoFreeSlot)?
-            }
+            (Position::Worn(slot), StarterMoveTarget::AutoBag) if slot == metadata.slot => (9..=40)
+                .map(Position::Bag)
+                .find(|p| !self.occupied(*p) && !self.locked(*p))
+                .ok_or(E::NoFreeSlot)?,
             (Position::Worn(slot), StarterMoveTarget::EmptyBag(bag)) if slot == metadata.slot => {
                 if !(3..=40).contains(&bag) {
                     return Err(E::IllegalBagSlot);
                 }
                 Position::Bag(bag)
             }
-            (Position::Bag(bag), target @ (StarterMoveTarget::AutoWear | StarterMoveTarget::EmptyActor(_))) => {
+            (
+                Position::Bag(bag),
+                target @ (StarterMoveTarget::AutoWear | StarterMoveTarget::EmptyActor(_)),
+            ) => {
                 if !(3..=40).contains(&bag) {
                     return Err(E::IllegalBagSlot);
                 }
@@ -174,7 +190,11 @@ impl NativeStarterMoveState {
                             11 => 95,
                             _ => return Err(E::Ineligible),
                         };
-                        if !career.skills().iter().any(|skill| skill.id == required && skill.rank > 0) {
+                        if !career
+                            .skills()
+                            .iter()
+                            .any(|skill| skill.id == required && skill.rank > 0)
+                        {
                             return Err(E::Ineligible);
                         }
                     }
@@ -189,7 +209,11 @@ impl NativeStarterMoveState {
         if self.occupied(destination) {
             return Err(E::OccupiedDestination);
         }
-        let next = self.scope.revision.checked_add(1).ok_or(E::RevisionOverflow)?;
+        let next = self
+            .scope
+            .revision
+            .checked_add(1)
+            .ok_or(E::RevisionOverflow)?;
         let before = self.scope;
         self.instances[idx].position = destination;
         self.scope.revision = next;
@@ -211,11 +235,16 @@ mod tests {
     fn state(revision: u64) -> NativeStarterMoveState {
         let profile = plan_native_fresh_role(0, 1, 0).unwrap();
         let ledger = NativeBirthItemLedger::from_starter(profile.starter_equipment()).unwrap();
-        NativeStarterMoveState::from_birth(StarterMoveScope {
-            owner: AccountId::new(1).unwrap(),
-            character: CharacterId::new(2).unwrap(),
-            revision,
-        }, &profile, &ledger).unwrap()
+        NativeStarterMoveState::from_birth(
+            StarterMoveScope {
+                owner: AccountId::new(1).unwrap(),
+                character: CharacterId::new(2).unwrap(),
+                revision,
+            },
+            &profile,
+            &ledger,
+        )
+        .unwrap()
     }
 
     fn request(state: &NativeStarterMoveState, target: StarterMoveTarget) -> StarterMoveRequest {
@@ -241,7 +270,10 @@ mod tests {
         assert_eq!(s, before);
         s.instances[0].locked = false;
         s.empty_locks.push(Position::Bag(9));
-        assert_eq!(s.apply(request(&s, StarterMoveTarget::AutoBag)).unwrap().to, Position::Bag(10));
+        assert_eq!(
+            s.apply(request(&s, StarterMoveTarget::AutoBag)).unwrap().to,
+            Position::Bag(10)
+        );
         assert_eq!(s.instances[0].current_durability, 0);
         s.empty_locks.push(Position::Worn(StarterWearSlot::Weapon));
         let r = request(&s, StarterMoveTarget::AutoWear);
@@ -259,11 +291,17 @@ mod tests {
         let mut s = state(3);
         s.empty_locks.extend((9..=40).map(Position::Bag));
         let before = s.clone();
-        assert_eq!(s.apply(request(&s, StarterMoveTarget::AutoBag)), Err(StarterMoveError::NoFreeSlot));
+        assert_eq!(
+            s.apply(request(&s, StarterMoveTarget::AutoBag)),
+            Err(StarterMoveError::NoFreeSlot)
+        );
         assert_eq!(s, before);
         let mut s = state(u64::MAX);
         let before = s.clone();
-        assert_eq!(s.apply(request(&s, StarterMoveTarget::AutoBag)), Err(StarterMoveError::RevisionOverflow));
+        assert_eq!(
+            s.apply(request(&s, StarterMoveTarget::AutoBag)),
+            Err(StarterMoveError::RevisionOverflow)
+        );
         assert_eq!(s, before);
     }
 }
