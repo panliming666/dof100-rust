@@ -8,6 +8,7 @@ use dof100_domain::{
     native_birth_item_ledger::NativeBirthItemLedger,
     native_encoded_name::{NativeEncodedNameError, VerifiedNativeNameProfile},
     native_fresh_role::NativeFreshRoleProfile,
+    native_initial_career::InitialSkill,
     native_level_progression::OriginalLevelXp,
     native_pinned_birth_candidate::{
         NativePinnedBirthCandidate, plan_native_pinned_birth_candidate,
@@ -16,6 +17,7 @@ use dof100_domain::{
         NativePinnedRosterCompleteness, NativePinnedRosterMember, NativePinnedRosterObservation,
         NativePinnedRosterRequest, NativePinnedRosterView,
     },
+    native_skill179::NativeSkill179State,
     native_starter_move::{NativeStarterMoveState, StarterMoveScope},
 };
 use std::sync::RwLock;
@@ -34,8 +36,9 @@ pub use starter_move::{MemoryPinnedStarterMoveReceipt, NativePinnedMemoryStarter
 #[path = "memory_native_pinned_tutorial.rs"]
 mod tutorial;
 pub use tutorial::{
-    MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart,
-    NativePinnedMemoryTutorialSession,
+    MemoryPinnedSkill179Receipt, MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt,
+    MemoryPinnedTutorialStart, NativePinnedMemorySkill179Selection,
+    NativePinnedMemoryTutorialSession, SyntheticPinnedPostTutorialTownObservation,
 };
 
 /// Observed pinned-mode wallet identity/value/version. Cannot be constructed from an ASCII receipt.
@@ -106,6 +109,8 @@ pub struct NativePinnedCommittedRoleRecord {
     items: NativeBirthItemLedger,
     live_starter: NativeStarterMoveState,
     live_progression: OriginalLevelXp,
+    // None is exactly the immutable initial Lv1 profile; Some is the sole live complete Lv2 ledger.
+    live_skill179: Option<NativeSkill179State>,
     native_quests: NativeLiveQuestLedger,
     tutorial_finished: bool,
 }
@@ -128,6 +133,20 @@ impl NativePinnedCommittedRoleRecord {
     /// Actual live progression, separate from immutable level-one birth history.
     pub fn live_progression(&self) -> OriginalLevelXp {
         self.live_progression
+    }
+    pub fn current_skills(&self) -> &[InitialSkill] {
+        self.live_skill179.as_ref().map_or(
+            self.birth_profile.career().skills(),
+            NativeSkill179State::skills,
+        )
+    }
+    pub fn current_skill_paid_sp(&self) -> u16 {
+        self.live_skill179
+            .as_ref()
+            .map_or(0, NativeSkill179State::paid_sp)
+    }
+    pub fn live_skill179(&self) -> Option<&NativeSkill179State> {
+        self.live_skill179.as_ref()
     }
     pub fn native_quests(&self) -> &NativeLiveQuestLedger {
         &self.native_quests
@@ -336,6 +355,7 @@ impl MemoryNativeBirthRepository {
             items: candidate.items().clone(),
             live_starter,
             live_progression: candidate.profile().progression(),
+            live_skill179: None,
             native_quests: NativeLiveQuestLedger::fresh(),
             tutorial_finished: false,
         };
