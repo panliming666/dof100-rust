@@ -1,0 +1,28 @@
+name: 清理已合入查询和战令v4分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-collection-awakening-battle-v4.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "71dedae6179b063b5aaf66b353b6c3321514b2f4"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "71dedae6179b063b5aaf66b353b6c3321514b2f4"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent aaf74dec0c864e81e4640c8f86a2bc5718449263'
+          test "$(git ls-remote origin refs/heads/feature/collection33-query | cut -f1)" = "aaf74dec0c864e81e4640c8f86a2bc5718449263"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 924fd798e1e8190844e23e9ae1fc68e6e8ca6b72'
+          test "$(git ls-remote origin refs/heads/feature/battle-pass-mysql-v4 | cut -f1)" = "924fd798e1e8190844e23e9ae1fc68e6e8ca6b72"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 28c06729aee103c6e6d7d7a1958e168f79ca17c2'
+          test "$(git ls-remote origin refs/heads/feature/native-awakening-materials | cut -f1)" = "28c06729aee103c6e6d7d7a1958e168f79ca17c2"
+          git push --atomic --force-with-lease=refs/heads/feature/collection33-query:aaf74dec0c864e81e4640c8f86a2bc5718449263 --force-with-lease=refs/heads/feature/battle-pass-mysql-v4:924fd798e1e8190844e23e9ae1fc68e6e8ca6b72 --force-with-lease=refs/heads/feature/native-awakening-materials:28c06729aee103c6e6d7d7a1958e168f79ca17c2 origin :refs/heads/feature/collection33-query :refs/heads/feature/battle-pass-mysql-v4 :refs/heads/feature/native-awakening-materials
+          test -z "$(git ls-remote origin refs/heads/feature/collection33-query refs/heads/feature/battle-pass-mysql-v4 refs/heads/feature/native-awakening-materials)"
