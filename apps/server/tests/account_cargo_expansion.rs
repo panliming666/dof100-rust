@@ -1,20 +1,24 @@
 use dof100_domain::{
-    AccountCargoHeader, AccountId, Character, CharacterId, FatigueDay, FatigueState, NativeBagState,
-    NativeWearState,
+    AccountCargoHeader, AccountId, Character, CharacterId, FatigueDay, FatigueState,
+    NativeBagState, NativeWearState,
 };
 use dof100_server::{
     AccountCargoContext, AccountCargoExpansionService, AccountCargoPhase, AccountCargoService,
     ErrorCode as E, ExpansionCeraEvidence, TrustedExpansionCeraEvidence,
 };
 use dof100_storage::{
-    AccountCargoExpansionReceipt, AccountCargoExpansionRequest, AccountCargoExpansionTransactionError,
-    AccountCargoFirstExpansionRepository, AccountCargoOpenRequest, AccountCargoReceipt,
-    AccountCargoRepository, AccountCargoTransactionError, AccountCargoVersion, CharacterRepository,
-    CharacterVersion, MemoryCharacterRepository, StoreError, VersionedAccountCargo, VersionedCharacter,
+    AccountCargoExpansionReceipt, AccountCargoExpansionRequest,
+    AccountCargoExpansionTransactionError, AccountCargoFirstExpansionRepository,
+    AccountCargoOpenRequest, AccountCargoReceipt, AccountCargoRepository,
+    AccountCargoTransactionError, AccountCargoVersion, CharacterRepository, CharacterVersion,
+    MemoryCharacterRepository, StoreError, VersionedAccountCargo, VersionedCharacter,
 };
 use std::{
     num::NonZeroU64,
-    sync::{Barrier, atomic::{AtomicUsize, Ordering}},
+    sync::{
+        Barrier,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 fn nz(n: u64) -> NonZeroU64 {
@@ -27,7 +31,8 @@ fn id(n: u64) -> CharacterId {
     CharacterId::new(n).unwrap()
 }
 fn state(n: u64, who: u64, level: u8, gold: u64) -> Character {
-    let mut c = Character::restore(id(n), owner(who), format!("synthetic {n}"), level, gold).unwrap();
+    let mut c =
+        Character::restore(id(n), owner(who), format!("synthetic {n}"), level, gold).unwrap();
     c.initialize_native_bag(NativeBagState::restore(0, vec![], [], [], nz(10)).unwrap())
         .unwrap();
     c.initialize_native_wear(NativeWearState::empty()).unwrap();
@@ -77,8 +82,12 @@ fn open(
     who: u64,
     gold_after: u64,
 ) -> (VersionedCharacter, VersionedAccountCargo) {
-    let cargo = store.initialize_uncreated_account_cargo(owner(who)).unwrap();
-    let character = store.create(state(n, who, 60, gold_after + 100_000)).unwrap();
+    let cargo = store
+        .initialize_uncreated_account_cargo(owner(who))
+        .unwrap();
+    let character = store
+        .create(state(n, who, 60, gold_after + 100_000))
+        .unwrap();
     let committed = AccountCargoService::new(store)
         .open_trusted(
             owner(who),
@@ -89,7 +98,10 @@ fn open(
             },
         )
         .unwrap();
-    (committed.receipt().character.clone(), committed.receipt().cargo)
+    (
+        committed.receipt().character.clone(),
+        committed.receipt().cargo,
+    )
 }
 fn read(store: &impl CharacterRepository, row: &VersionedCharacter) -> VersionedCharacter {
     store.load(row.state.owner(), row.state.id()).unwrap()
@@ -110,7 +122,13 @@ fn c305_then_first_expansion_preserves_all_other_character_assets_and_blocks_rep
     let mut candidate = row.state.clone();
     candidate.spend_gold(2_000_000).unwrap();
     let actual = read(&store, &row);
-    assert_eq!(actual, VersionedCharacter { state: candidate, revision: 2 });
+    assert_eq!(
+        actual,
+        VersionedCharacter {
+            state: candidate,
+            revision: 2
+        }
+    );
     assert_eq!(committed.receipt().character, actual);
     let expanded = store.load_account_cargo(owner(1)).unwrap();
     assert_eq!((expanded.state.capacity(), expanded.revision), (8, 2));
@@ -182,7 +200,10 @@ fn invalid_capacity_missing_account_insufficient_gold_and_stale_versions_never_w
     let row = store.create(state(5, 3, 60, 2_000_000)).unwrap();
     let req = AccountCargoExpansionRequest {
         character: version(&row),
-        cargo: AccountCargoVersion { owner: owner(3), revision: 0 },
+        cargo: AccountCargoVersion {
+            owner: owner(3),
+            revision: 0,
+        },
     };
     assert_eq!(
         svc.expand_first_trusted(owner(3), context(&row), req, Some(proof(req))),
@@ -201,7 +222,10 @@ fn invalid_capacity_missing_account_insufficient_gold_and_stale_versions_never_w
     );
     let mut forged = request(&row, uncreated);
     forged.cargo.owner = owner(2);
-    assert_eq!(store.expand_account_cargo_first(forged), Err(StoreError::NotFound.into()));
+    assert_eq!(
+        store.expand_account_cargo_first(forged),
+        Err(StoreError::NotFound.into())
+    );
     let mut next = row.state.clone();
     next.credit_gold(1).unwrap();
     let saved = store.save(row.revision, next).unwrap();
@@ -224,23 +248,37 @@ fn same_account_competing_roles_only_pay_once() {
         let a = scope.spawn(|| {
             let req = request(&first, cargo);
             gate.wait();
-            AccountCargoExpansionService::new(&store)
-                .expand_first_trusted(owner(1), context(&first), req, Some(proof(req)))
+            AccountCargoExpansionService::new(&store).expand_first_trusted(
+                owner(1),
+                context(&first),
+                req,
+                Some(proof(req)),
+            )
         });
         let b = scope.spawn(|| {
             let req = request(&second, cargo);
             gate.wait();
-            AccountCargoExpansionService::new(&store)
-                .expand_first_trusted(owner(1), context(&second), req, Some(proof(req)))
+            AccountCargoExpansionService::new(&store).expand_first_trusted(
+                owner(1),
+                context(&second),
+                req,
+                Some(proof(req)),
+            )
         });
         [a.join().unwrap(), b.join().unwrap()]
     });
     assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
-    assert_eq!(results.iter().filter(|r| **r == Err(E::Conflict)).count(), 1);
+    assert_eq!(
+        results.iter().filter(|r| **r == Err(E::Conflict)).count(),
+        1
+    );
     let a = read(&store, &first);
     let b = read(&store, &second);
     assert_eq!(a.state.gold() + b.state.gold(), 2_200_000);
-    assert_eq!(a.revision + b.revision, first.revision + second.revision + 1);
+    assert_eq!(
+        a.revision + b.revision,
+        first.revision + second.revision + 1
+    );
     let header = store.load_account_cargo(owner(1)).unwrap();
     assert_eq!((header.state.capacity(), header.revision), (8, 2));
     let winner = results.into_iter().find_map(Result::ok).unwrap();
@@ -323,7 +361,10 @@ fn context_and_independent_cera_evidence_rejected_before_repository_and_unknown_
         assert_eq!(
             svc.expand_first_trusted(
                 owner(1),
-                AccountCargoContext { selected: None, ..context(&row) },
+                AccountCargoContext {
+                    selected: None,
+                    ..context(&row)
+                },
                 req,
                 Some(valid)
             ),
@@ -333,7 +374,10 @@ fn context_and_independent_cera_evidence_rejected_before_repository_and_unknown_
             assert_eq!(
                 svc.expand_first_trusted(
                     owner(1),
-                    AccountCargoContext { phase, ..context(&row) },
+                    AccountCargoContext {
+                        phase,
+                        ..context(&row)
+                    },
                     req,
                     Some(valid)
                 ),
@@ -349,7 +393,10 @@ fn context_and_independent_cera_evidence_rejected_before_repository_and_unknown_
                 owner(1),
                 context(&row),
                 req,
-                Some(TrustedExpansionCeraEvidence { evidence: ExpansionCeraEvidence::Unknown, ..valid })
+                Some(TrustedExpansionCeraEvidence {
+                    evidence: ExpansionCeraEvidence::Unknown,
+                    ..valid
+                })
             ),
             Err(E::EligibilityRequired)
         );
@@ -380,7 +427,10 @@ fn context_and_independent_cera_evidence_rejected_before_repository_and_unknown_
             assert_eq!(store.load_account_cargo(owner(1)).unwrap(), cargo);
         } else {
             assert_eq!(read(&store, &row).state.gold(), 0);
-            assert_eq!(store.load_account_cargo(owner(1)).unwrap().state.capacity(), 8);
+            assert_eq!(
+                store.load_account_cargo(owner(1)).unwrap().state.capacity(),
+                8
+            );
         }
     }
 }

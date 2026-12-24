@@ -130,7 +130,6 @@ pub fn plan_account_cargo_open(
     })
 }
 
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccountCargoExpansionError {
     WrongAccount,
