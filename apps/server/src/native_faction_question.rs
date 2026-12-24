@@ -5,9 +5,14 @@ use dof100_domain::{
     native_faction_question::{
         AnswerProposal, FactionQuestionError, FactionQuestionState, QuestionRequest, plan_answer,
     },
-    native_faction_state::{NativeFactionAnswerEffect, NativeFactionAnswerError, NativeFactionLocation},
+    native_faction_state::{
+        NativeFactionAnswerEffect, NativeFactionAnswerError, NativeFactionLocation,
+    },
 };
-use dof100_storage::{CharacterFactionRepository, CharacterRepository, CharacterVersion, FactionTransactionError, NativeFactionWrite, VersionedCharacter};
+use dof100_storage::{
+    CharacterFactionRepository, CharacterRepository, CharacterVersion, FactionTransactionError,
+    NativeFactionWrite, VersionedCharacter,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TrustedFactionQuestionState<'a> {
@@ -141,9 +146,12 @@ impl<'a, R: CharacterFactionRepository> FactionAnswerService<'a, R> {
         }
         let request = QuestionRequest::decode(body).map_err(map_error)?;
         let current = self.store.load(expected.owner, expected.id)?;
-        let predicted = current.checked_faction_answer(expected, trusted.location, request)
+        let predicted = current
+            .checked_faction_answer(expected, trusted.location, request)
             .map_err(map_transaction_error)?;
-        let receipt = self.store.answer_native_faction(expected, trusted.location, request)
+        let receipt = self
+            .store
+            .answer_native_faction(expected, trusted.location, request)
             .map_err(map_transaction_error)?;
         if receipt != predicted {
             return Err(ErrorCode::CommitOutcomeUnknown);
@@ -155,7 +163,10 @@ impl<'a, R: CharacterFactionRepository> FactionAnswerService<'a, R> {
             NativeFactionAnswerEffect::Recorded => ErrorCode::CommitOutcomeUnknown,
             NativeFactionAnswerEffect::Replay => ErrorCode::Conflict,
         };
-        let observed = self.store.load(expected.owner, expected.id).map_err(|_| uncertain)?;
+        let observed = self
+            .store
+            .load(expected.owner, expected.id)
+            .map_err(|_| uncertain)?;
         if &observed != receipt.row() {
             return Err(uncertain);
         }
@@ -166,8 +177,14 @@ impl<'a, R: CharacterFactionRepository> FactionAnswerService<'a, R> {
 fn map_transaction_error(error: FactionTransactionError) -> ErrorCode {
     match error {
         FactionTransactionError::Store(error) => error.into(),
-        FactionTransactionError::Domain(NativeFactionAnswerError::MissingState) => ErrorCode::Unavailable,
-        FactionTransactionError::Domain(NativeFactionAnswerError::WrongCharacter) => ErrorCode::CharacterUnavailable,
-        FactionTransactionError::Domain(NativeFactionAnswerError::Question(error)) => map_error(error),
+        FactionTransactionError::Domain(NativeFactionAnswerError::MissingState) => {
+            ErrorCode::Unavailable
+        }
+        FactionTransactionError::Domain(NativeFactionAnswerError::WrongCharacter) => {
+            ErrorCode::CharacterUnavailable
+        }
+        FactionTransactionError::Domain(NativeFactionAnswerError::Question(error)) => {
+            map_error(error)
+        }
     }
 }

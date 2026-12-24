@@ -185,11 +185,17 @@ impl Character {
         location: NativeFactionLocation,
         request: QuestionRequest,
     ) -> Result<NativeFactionAnswerEffect, NativeFactionAnswerError> {
-        let state = self.native_faction.as_ref().ok_or(NativeFactionAnswerError::MissingState)?;
+        let state = self
+            .native_faction
+            .as_ref()
+            .ok_or(NativeFactionAnswerError::MissingState)?;
         if state.snapshot().owner != self.owner() || state.snapshot().character != self.id() {
             return Err(NativeFactionAnswerError::WrongCharacter);
         }
-        match state.plan(self.level(), location, request).map_err(NativeFactionAnswerError::Question)? {
+        match state
+            .plan(self.level(), location, request)
+            .map_err(NativeFactionAnswerError::Question)?
+        {
             NativeFactionTransition::Replay => Ok(NativeFactionAnswerEffect::Replay),
             NativeFactionTransition::Record(next) => {
                 self.native_faction = Some(next);

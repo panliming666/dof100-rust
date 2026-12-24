@@ -191,7 +191,9 @@ impl crate::CharacterFactionRepository for SnapshotFileRepository<'_> {
         // Same directory lock and atomic replacement. A genuine same-answer
         // replay leaves the file inode/content and role revision untouched.
         self.transaction_with_replay(true, |store| {
-            crate::CharacterFactionRepository::answer_native_faction(store, expected, location, request)
+            crate::CharacterFactionRepository::answer_native_faction(
+                store, expected, location, request,
+            )
         })
     }
 }

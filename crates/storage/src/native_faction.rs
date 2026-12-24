@@ -1,11 +1,16 @@
 //! Special native faction answer transaction. Generic character replacement
 //! remains unable to modify or erase existing native faction evidence.
-use crate::{CharacterRepository, CharacterVersion, MemoryCharacterRepository, StoreError, VersionedCharacter};
-use std::{error::Error, fmt};
+use crate::{
+    CharacterRepository, CharacterVersion, MemoryCharacterRepository, StoreError,
+    VersionedCharacter,
+};
 use dof100_domain::{
     native_faction_question::QuestionRequest,
-    native_faction_state::{NativeFactionAnswerEffect, NativeFactionAnswerError, NativeFactionLocation},
+    native_faction_state::{
+        NativeFactionAnswerEffect, NativeFactionAnswerError, NativeFactionLocation,
+    },
 };
+use std::{error::Error, fmt};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FactionTransactionError {
@@ -68,9 +73,15 @@ impl VersionedCharacter {
         let effect = state.apply_native_faction_answer(location, request)?;
         let revision = match effect {
             NativeFactionAnswerEffect::Replay => self.revision,
-            NativeFactionAnswerEffect::Recorded => self.revision.checked_add(1).ok_or(StoreError::RevisionOverflow)?,
+            NativeFactionAnswerEffect::Recorded => self
+                .revision
+                .checked_add(1)
+                .ok_or(StoreError::RevisionOverflow)?,
         };
-        Ok(NativeFactionWrite { row: VersionedCharacter { state, revision }, effect })
+        Ok(NativeFactionWrite {
+            row: VersionedCharacter { state, revision },
+            effect,
+        })
     }
 }
 
@@ -93,7 +104,9 @@ impl CharacterFactionRepository for MemoryCharacterRepository {
         request: QuestionRequest,
     ) -> Result<NativeFactionWrite, FactionTransactionError> {
         let mut rows = self.rows.write().map_err(|_| StoreError::Unavailable)?;
-        let current = rows.get_mut(&expected.id).filter(|row| row.state.owner() == expected.owner)
+        let current = rows
+            .get_mut(&expected.id)
+            .filter(|row| row.state.owner() == expected.owner)
             .ok_or(StoreError::NotFound)?;
         let candidate = current.checked_faction_answer(expected, location, request)?;
         if candidate.effect() == NativeFactionAnswerEffect::Recorded {
