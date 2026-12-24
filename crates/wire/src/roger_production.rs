@@ -1,7 +1,10 @@
 //! 原版 C25 mode1 材料制作限定 body codec；不执行交易、不发送网络数据。
 use crate::{CheckedFrame, Direction, InventoryRow153, MessageKey, ROW_LENGTH, WireError};
 
-pub const ROGER_PRODUCTION_REPLY_KEY: MessageKey = MessageKey { class: 1, opcode: 25 };
+pub const ROGER_PRODUCTION_REPLY_KEY: MessageKey = MessageKey {
+    class: 1,
+    opcode: 25,
+};
 const MAX_DEBITS: usize = 57; // 最多56个材料格 + 最后金币。
 const ROW_PREFIX: [u8; 3] = [0, 1, 0];
 
@@ -18,8 +21,12 @@ impl Production25Request {
         Ok(())
     }
     pub fn decode(body: &[u8]) -> Result<Self, WireError> {
-        if body.len() != 9 { return Err(WireError::InvalidBodyLength); }
-        if body[4] != 1 || body[7..] != [0, 1] { return Err(WireError::InvalidBodyValue); }
+        if body.len() != 9 {
+            return Err(WireError::InvalidBodyLength);
+        }
+        if body[4] != 1 || body[7..] != [0, 1] {
+            return Err(WireError::InvalidBodyValue);
+        }
         let result = Self {
             recipe: u32::from_le_bytes(body[..4].try_into().expect("exact length")),
             quantity: u16::from_le_bytes([body[5], body[6]]),
@@ -39,8 +46,12 @@ impl Production25Request {
     /// 已校验帧仍不是身份凭据，客户端 class 未固定。
     pub fn inspect(frame: CheckedFrame<'_>) -> Result<Self, WireError> {
         let view = frame.view();
-        if view.direction() != Direction::ClientToServer { return Err(WireError::UnsupportedDirection); }
-        if view.key().opcode != 25 { return Err(WireError::UnsupportedMessage); }
+        if view.direction() != Direction::ClientToServer {
+            return Err(WireError::UnsupportedDirection);
+        }
+        if view.key().opcode != 25 {
+            return Err(WireError::UnsupportedMessage);
+        }
         Self::decode(view.body())
     }
 }
@@ -66,17 +77,24 @@ impl Production25Accepted {
         if gold.slot != 0
             || sources.iter().any(|d| !(121..=176).contains(&d.slot))
             || sources.windows(2).any(|w| w[0].slot >= w[1].slot)
-            || debits.iter().any(|d| d.quantity == 0 || d.quantity > i32::MAX as u32)
+            || debits
+                .iter()
+                .any(|d| d.quantity == 0 || d.quantity > i32::MAX as u32)
             || !(121..=176).contains(&reward.slot)
             || !matches!(reward.template, 3134..=3141 | 3143..=3150 | 3152..=3155 | 3157..=3160 | 3168 | 3169 | 3172..=3174 | 3240 | 3241)
-            || reward.quantity == 0 || reward.quantity > u32::from(u16::MAX)
+            || reward.quantity == 0
+            || reward.quantity > u32::from(u16::MAX)
         {
             return Err(WireError::InvalidBodyValue);
         }
         Ok(Self { debits, reward })
     }
-    pub fn debits(&self) -> &[Production25Debit] { &self.debits }
-    pub fn reward(&self) -> &InventoryRow153 { &self.reward }
+    pub fn debits(&self) -> &[Production25Debit] {
+        &self.debits
+    }
+    pub fn reward(&self) -> &InventoryRow153 {
+        &self.reward
+    }
     fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(2 + 7 * self.debits.len() + 3 + ROW_LENGTH);
         out.extend([1, self.debits.len() as u8]);
@@ -91,19 +109,27 @@ impl Production25Accepted {
     }
     fn decode(body: &[u8]) -> Result<Self, WireError> {
         let n = usize::from(*body.get(1).ok_or(WireError::InvalidBodyLength)?);
-        if !(2..=MAX_DEBITS).contains(&n) { return Err(WireError::InvalidBodyValue); }
+        if !(2..=MAX_DEBITS).contains(&n) {
+            return Err(WireError::InvalidBodyValue);
+        }
         let at = 2 + 7 * n;
-        if body.len() != at + 3 + ROW_LENGTH { return Err(WireError::InvalidBodyLength); }
-        if body[at..at+3] != ROW_PREFIX { return Err(WireError::InvalidBodyValue); }
+        if body.len() != at + 3 + ROW_LENGTH {
+            return Err(WireError::InvalidBodyLength);
+        }
+        if body[at..at + 3] != ROW_PREFIX {
+            return Err(WireError::InvalidBodyValue);
+        }
         let mut debits = Vec::with_capacity(n);
         for row in body[2..at].chunks_exact(7) {
-            if row[0] != 0 { return Err(WireError::InvalidBodyValue); }
+            if row[0] != 0 {
+                return Err(WireError::InvalidBodyValue);
+            }
             debits.push(Production25Debit {
                 slot: u16::from_le_bytes([row[1], row[2]]),
                 quantity: u32::from_le_bytes(row[3..].try_into().expect("exact row")),
             });
         }
-        Self::new(debits, InventoryRow153::decode(&body[at+3..])?)
+        Self::new(debits, InventoryRow153::decode(&body[at + 3..])?)
     }
 }
 
@@ -115,7 +141,10 @@ pub enum Production25Reply {
 }
 impl Production25Reply {
     pub fn encode(&self) -> Vec<u8> {
-        match self { Self::Rejected => vec![0,1,0], Self::Accepted(body) => body.encode() }
+        match self {
+            Self::Rejected => vec![0, 1, 0],
+            Self::Accepted(body) => body.encode(),
+        }
     }
     pub fn decode(body: &[u8]) -> Result<Self, WireError> {
         match body.first() {
@@ -128,9 +157,15 @@ impl Production25Reply {
     }
     pub fn inspect(frame: CheckedFrame<'_>) -> Result<Self, WireError> {
         let view = frame.view();
-        if view.direction() != Direction::ServerToClient { return Err(WireError::UnsupportedDirection); }
-        if view.key() != ROGER_PRODUCTION_REPLY_KEY { return Err(WireError::UnsupportedMessage); }
-        if view.extension() != [0,0,0] { return Err(WireError::UnsupportedExtension); }
+        if view.direction() != Direction::ServerToClient {
+            return Err(WireError::UnsupportedDirection);
+        }
+        if view.key() != ROGER_PRODUCTION_REPLY_KEY {
+            return Err(WireError::UnsupportedMessage);
+        }
+        if view.extension() != [0, 0, 0] {
+            return Err(WireError::UnsupportedExtension);
+        }
         Self::decode(view.body())
     }
 }
