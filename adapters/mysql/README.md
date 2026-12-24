@@ -1,6 +1,6 @@
 # 独立 MySQL 适配器：依赖资格验证
 
-**新增仅用于显式授权的独立合成 MySQL 8.4 Unix socket 单角色仓储；未接真实玩家、客户端、跨角色交易或 C# 存档。真实数据库验收待运行。**
+**新增仅用于显式授权的独立合成 MySQL 8.4 Unix socket 单角色仓储；未接真实玩家、客户端、原版交易协议或 C# 存档。单角色 MySQL 8.4.13 已完成独立事务与实际停启验收；双角色切片待独立复验。**
 本目录是独立 Cargo workspace，主动进入才会构建；主 workspace 不依赖它，原 Cargo.lock 和 Rust 1.85 无缓存离线构建不变。此处绑定已有 `dof100-storage::CharacterRepository`、`dof100-domain` 路径依赖，不复制领域模型。
 
 ## 为什么隔离
@@ -28,13 +28,13 @@ cargo +1.100.1 clippy --locked --offline --manifest-path adapters/mysql/Cargo.to
 
 原有两个资格测试仅验证 `Pool` 的线程安全类型约束、核心仓储 trait 与无连接的合成 options（明确 Unix socket、池容量、local infile 拒绝 handler），没有 `Pool::new`、MySQL 连接或 SQL 执行。未生成网络服务、未接入真实账号。本切片另有纯边界测试与明确 ignored 的真实 MySQL 8.4 合成集成测试，不能用普通测试成功替代数据库验收。
 
-## 单角色存储合同（实现切片，真实数据库待验）
+## 单角色存储合同（独立合成 MySQL 已验）
 
 - 独立全新 Rust 测试 schema / 专用最小权限账号 / 独立运行目录，禁止连接 C# 的 `cn100_*` 表或真实玩家资料。显式初始化仅接受空专用 schema；适配器 open 不自动创建、迁移或修复表。检查 schema marker 版本及规则代数；运行账号只需显式 SELECT/INSERT/UPDATE。初版不支持远程连接或任意 DSN/URL。
 - 使用 InnoDB，`character_id BIGINT UNSIGNED PRIMARY KEY`、`owner_id BIGINT UNSIGNED`、`revision BIGINT UNSIGNED` 及完整 V4 `LONGBLOB`。复用 `SnapshotCodec`（最大 16 MiB、CRC32 检查意外损坏，非认证）；SQL 索引及 revision 必须与解码的角色/账号/revision 一致；V1–V3 缺失数据保持未知，不隐式生成疲劳、背包或穿戴。不得清除已初始化原生状态或降低实例计数。禁止以 Rust 二进制快照代替 C# JSON 世界、账号共享余额、独立业务状态。
 - 单角色读取按 owner+ID；重复建角拒绝。保存使用精确主键行 `FOR UPDATE`、确认版本与原生状态、checked_add、参数化单一 UPDATE、校验恰一行后提交，成功 COMMIT 后返回 receipt。错误归属与不存在统一 NotFound；锁等待/死锁/执行失败必须回滚，提交结果不明返回 CommitOutcomeUnknown，断开并核对后续状态，不自动重放、不退回内存。独立读快照不修改写入的 CAS revision。
 - 在可信的专用 Unix socket 固定 options 上限制连接池、超时、权限及包长。驱动源码 `get_client_flags` 固定包含 CLIENT_LOCAL_FILES、CLIENT_MULTI_STATEMENTS，不能声称已禁用协议 flag；要求明确拒绝 LocalInfileHandler、服务器 local_infile=OFF、仅固定参数化单语句、无用户 SQL 入口或远程连接。任一要求无法验证则不启用持久化。
-- 待使用独立 MySQL 8.4 合成库验证 V1–V4 往返、损坏/归属/版本/规则不匹配拒绝、正常重启、重复建角、同版本两连接竞争仅一成功、实例防回拨、版本溢出、SQL 约束或故障回滚、未知提交与禁止误重试、拒绝 C# schema。模拟未知提交须标明模拟，不能冒充实际网络故障。跨角色交易后续按稳定 ID 顺序锁定两行于同一事务，暂不实现；不提供真实存档导入器或性能结论。
+- 单角色已使用独立 MySQL 8.4.13 合成库验证 V1–V4 往返、损坏/归属/版本/规则不匹配拒绝、正常重启、重复建角、同版本两连接竞争仅一成功、实例防回拨、版本溢出、SQL 约束或故障回滚、错误库标记拒绝。未知提交与禁止误重试通过纯合成错误传播测试，不能冒充实际网络故障。双角色内部金币事务见下文；不提供真实存档导入器或性能结论。
 
 ## 显式合成 MySQL 8.4 集成验收（只允许隔离实验）
 
@@ -49,8 +49,26 @@ cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline
 cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_single_character_real_storage_contract -- --ignored --nocapture --test-threads=1
 ```
 
-第二条必须真正运行并打印 `MYSQL84_SINGLE_CHARACTER_CONTRACT_PASS` 才可称这个数据库合同通过；没有正确隔离 fixture 时应失败，而不是静默跳过。测试用固定 ID，必须每次全新库。测试包含显式合成 raw insert（只在测试内部复用通过 marker 等校验的连接；生产仓储不提供 SQL 执行接口）。固定 trigger 拒绝 ID900 更新以验证真实 SQL 失败回滚。服务器正常停止、以同一独立 datadir/socket 重启后，单独运行 `cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_reopen_after_server_restart -- --ignored --nocapture --test-threads=1`，预期打印 `MYSQL84_RESTART_PERSISTENCE_PASS`。不能直接一次运行所有 ignored 测试冒充真实重启。双角色事务及真实通信故障后续独立安排。当前未知 COMMIT 测试只是纯合成错误传播和一次调用验证，不是假称真实网络断开。
+第二条必须真正运行并打印 `MYSQL84_SINGLE_CHARACTER_CONTRACT_PASS` 才可称这个数据库合同通过；没有正确隔离 fixture 时应失败，而不是静默跳过。测试用固定 ID，必须每次全新库。测试包含显式合成 raw insert（只在测试内部复用通过 marker 等校验的连接；生产仓储不提供 SQL 执行接口）。固定 trigger 拒绝 ID900（单角色）和 ID1900（双角色第二条 UPDATE）以验证真实 SQL 失败回滚。服务器正常停止、以同一独立 datadir/socket 重启后，单独运行 `cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_reopen_after_server_restart -- --ignored --nocapture --test-threads=1`，预期打印 `MYSQL84_RESTART_PERSISTENCE_PASS`。不能直接一次运行所有 ignored 测试冒充真实重启。双角色切片验收见下文；真实通信故障单独待验。当前未知 COMMIT 测试只是纯合成错误传播和一次调用验证，不是假称真实网络断开。
 
-本次切片在实际 Rust 1.100.1 下 5/5 无数据库测试与 clippy（-D warnings）通过，2 项真实 MySQL 测试明确 ignored；核心 04be863 原 138/138 回归通过。两个 Cargo.lock Git blob SHA 与基线一致（核心 527c16c，adapter a1848c8）。此切片的 Rust 1.88 与 MySQL 8.4 真实集成仍待独立复验。
+本次切片在实际 Rust 1.100.1 下 5/5 无数据库测试与 clippy（-D warnings）通过，2 项真实 MySQL 测试明确 ignored；核心 04be863 原 138/138 回归通过。两个 Cargo.lock Git blob SHA 与基线一致（核心 527c16c，adapter a1848c8）。综合 dev ab1eff8 的单角色切片经 Rust 1.88/1.100.1 与隔离 MySQL 8.4.13 真实事务、实际停启复验通过。
 
 仓储每次操作创建、使用并丢弃独立 `Conn`，单仓储 Mutex 限制 1 个并行操作；两个仓储实例的竞争由 MySQL 行锁保证。无需连接池或未知连接回池语义，不是性能方案。明确配置后 `open` 只读检查 socket、库名、当前授权用户、MySQL 8.4、服务端 local_infile=OFF、skip_networking=ON、包长、InnoDB 表和 marker/version/generation/token；每次操作都重复验证。不能可靠携带未经认证或不同版本的持久状态时拒绝。实际存储依赖专用 fixture 管理者保持 marker 与 schema 不变，账号作用域依然由调用方提供，不能视作身份认证。
+
+## 双角色合成金币事务（待真实 MySQL 独立复验）
+
+实现核心已有 `CharacterGoldTransferRepository::transfer_gold`，仅为可信仓储调用者提供原子金钱转移。既有 core/storage 的合成不同 owner 记录契约保持；应用层仍单独验证调用者同时拥有请求中两角色的 owner，绝不新增跨账号交易或网络入口。不能把此内部存储能力视为身份验证或原版交易协议。
+
+- 形状校验同角色/零金额先于访问。MySQL 两条 `SELECT … FOR UPDATE` 始终按全局 `character_id` 升序，角色归属、索引与已解码快照必须一致。共享核心纯 `GoldTransfer::prepare_locked` 按原始源→目标逻辑顺序检查角色/账号/版本与版本上限，两个版本各提升一，余额先扣后加（不足或溢出全部失败）；不改变 Memory/File 原有业务语义。两份完整快照先成功编解码，才按 ID 升序发两个同事务 CAS UPDATE；各必须影响一行。一次成功 COMMIT 才返回双方 receipt。读/写错误时 rollback，COMMIT 应答异常时返回 CommitOutcomeUnknown 并丢弃连接，不自动重试、不默认内存回退。无需改变 schema、账号权限、依赖或 lock。
+- 单、双角色真实测试用不同固定 ID，在同一次初始化的全新合成 fixture 上先分别运行；不要在普通测试中自动连接。双角色测试名称与输出：
+  ```sh
+  cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_double_character_transfer_contract -- --ignored --nocapture --test-threads=1
+  ```
+  必须观察 `MYSQL84_DOUBLE_CHARACTER_TRANSFER_PASS`。其中包含错误归属、同角色、零金额、余额/版本溢出、旧版本重放、源优先错误、共享源与相反方向的真实双连接竞争、完整原生状态保持、第二行损坏无部分更新、ID1800 第一条 UPDATE 后 ID1900 触发拒写，确认双方持久记录均不变。
+- 实际停止并重启同一合成服务器（单、双角色测试均完成后只重启一次），分别调用单角色重启项与：
+  ```sh
+  cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_double_transfer_restart_persistence -- --ignored --nocapture --test-threads=1
+  ```
+  观察 `MYSQL84_DOUBLE_TRANSFER_RESTART_PASS` 后才可称双角色实际重启持久化通过。未知提交额外是纯合成回执测试，尚非真实网络断开。禁止自动重放。
+
+本次双角色独立切片在真实 Rust 1.100.1、原锁文件、离线环境下核心 214/214、适配器 6/6 普通测试通过；4 项真实 MySQL 单/双角色实际事务与停启测试明确 ignored，等待同一隔离 CI 实际执行。两 workspace fmt、clippy -D warnings 均通过；两个 Cargo.lock 与 ab1eff8 字节一致。
