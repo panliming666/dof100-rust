@@ -5,3 +5,29 @@
 初始阶段只做合成领域模型、角色存储与最小测试入口；不是可玩版本，不包含实际客户端、游戏资源、真实玩家数据或登录绕过。
 
 开发分支使用中文 Conventional Commits，功能、修复、测试和文档按实际变更划分。主线保持稳定。
+
+## 当前可运行内容
+
+- `dof100-domain`：非零账号/角色 ID、合成角色状态输入边界、余额溢出与余额不足检查。
+- `dof100-storage`：账号作用域、内存仓储参考实现、版本比较写入、并发覆盖冲突保护。
+- `dof100-server`：只提供命令行自检，无网络监听或客户端接口。
+
+## 构建与测试
+
+需要 Rust 1.85 或更新版本（实际验证工具链：Rust 1.100.1）；当前没有第三方 crate 依赖。
+
+```sh
+cargo fmt --all --check
+cargo test --workspace --locked --offline
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+cargo build --workspace --release --locked --offline
+cargo run -p dof100-server --release --locked --offline -- --self-test
+```
+
+预期自检输出：
+
+```text
+SELF_TEST_PASS revision=1 gold=75 backend=memory network=disabled
+```
+
+合成测试不读取真实客户端或现有玩家数据库。MySQL 持久化、游戏协议和客户端端到端验收仍待实现。详细路线见 [架构与里程碑](docs/ARCHITECTURE.md)。

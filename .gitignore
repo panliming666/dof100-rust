@@ -1,0 +1,11 @@
+/target/
+/artifacts/
+.env
+.env.*
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.log
+*.pvf
+*.pem
+*.key

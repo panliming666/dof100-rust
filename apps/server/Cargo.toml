@@ -1,0 +1,13 @@
+[package]
+name = "dof100-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dof100-domain = { path = "../../crates/domain" }
+dof100-storage = { path = "../../crates/storage" }
+
+[lints]
+workspace = true

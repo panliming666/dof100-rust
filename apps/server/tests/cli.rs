@@ -1,0 +1,24 @@
+use std::process::Command;
+
+#[test]
+fn self_test_entry_point_succeeds() {
+    let output = Command::new(env!("CARGO_BIN_EXE_dof100-server"))
+        .arg("--self-test")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "SELF_TEST_PASS revision=1 gold=75 backend=memory network=disabled"
+    );
+}
+
+#[test]
+fn unsupported_arguments_do_not_start_a_server() {
+    let output = Command::new(env!("CARGO_BIN_EXE_dof100-server"))
+        .arg("--listen")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+}

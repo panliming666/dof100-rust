@@ -1,0 +1,167 @@
+//! 与网络、数据库和客户端无关的领域基础。约束仅供合成验收，不代表原版数值。
+
+use std::{error::Error, fmt, num::NonZeroU64};
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct AccountId(NonZeroU64);
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct CharacterId(NonZeroU64);
+
+macro_rules! impl_id {
+    ($id:ident) => {
+        impl $id {
+            pub fn new(value: u64) -> Result<Self, DomainError> {
+                NonZeroU64::new(value).map(Self).ok_or(DomainError::ZeroId)
+            }
+
+            pub fn get(self) -> u64 {
+                self.0.get()
+            }
+        }
+    };
+}
+impl_id!(AccountId);
+impl_id!(CharacterId);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DomainError {
+    ZeroId,
+    InvalidName,
+    InvalidLevel,
+    GoldOverflow,
+    InsufficientGold,
+}
+
+impl fmt::Display for DomainError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::ZeroId => "identifier must be nonzero",
+            Self::InvalidName => "invalid synthetic character name",
+            Self::InvalidLevel => "level outside supported range",
+            Self::GoldOverflow => "gold balance overflow",
+            Self::InsufficientGold => "insufficient gold",
+        })
+    }
+}
+impl Error for DomainError {}
+
+/// 目前仅包含可独立验证的最小资产状态；保留后续扩展空间。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Character {
+    id: CharacterId,
+    owner: AccountId,
+    name: String,
+    level: u8,
+    gold: u64,
+}
+
+impl Character {
+    pub fn restore(
+        id: CharacterId,
+        owner: AccountId,
+        name: String,
+        level: u8,
+        gold: u64,
+    ) -> Result<Self, DomainError> {
+        // 这是合成本地服务的输入边界，不宣称还原原版角色名限制。
+        if name.is_empty()
+            || name.trim() != name
+            || name.chars().count() > 64
+            || name.chars().any(char::is_control)
+        {
+            return Err(DomainError::InvalidName);
+        }
+        if !(1..=100).contains(&level) {
+            return Err(DomainError::InvalidLevel);
+        }
+        Ok(Self {
+            id,
+            owner,
+            name,
+            level,
+            gold,
+        })
+    }
+
+    pub fn new(id: CharacterId, owner: AccountId, name: String) -> Result<Self, DomainError> {
+        Self::restore(id, owner, name, 1, 0)
+    }
+    pub fn id(&self) -> CharacterId {
+        self.id
+    }
+    pub fn owner(&self) -> AccountId {
+        self.owner
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn level(&self) -> u8 {
+        self.level
+    }
+    pub fn gold(&self) -> u64 {
+        self.gold
+    }
+    pub fn credit_gold(&mut self, amount: u64) -> Result<(), DomainError> {
+        self.gold = self
+            .gold
+            .checked_add(amount)
+            .ok_or(DomainError::GoldOverflow)?;
+        Ok(())
+    }
+    pub fn spend_gold(&mut self, amount: u64) -> Result<(), DomainError> {
+        self.gold = self
+            .gold
+            .checked_sub(amount)
+            .ok_or(DomainError::InsufficientGold)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_identity_and_state() {
+        assert_eq!(AccountId::new(0), Err(DomainError::ZeroId));
+        assert_eq!(CharacterId::new(0), Err(DomainError::ZeroId));
+        let id = CharacterId::new(1).unwrap();
+        let owner = AccountId::new(1).unwrap();
+        for invalid in ["", " hero", "hero ", "a\nb", "a\0b"] {
+            assert_eq!(
+                Character::new(id, owner, invalid.into()),
+                Err(DomainError::InvalidName)
+            );
+        }
+        assert_eq!(
+            Character::new(id, owner, "x".repeat(65)),
+            Err(DomainError::InvalidName)
+        );
+        for invalid in [0, 101] {
+            assert_eq!(
+                Character::restore(id, owner, "测试".into(), invalid, 0),
+                Err(DomainError::InvalidLevel)
+            );
+        }
+        let hero = Character::new(id, owner, "测试".into()).unwrap();
+        assert_eq!((hero.level(), hero.gold()), (1, 0));
+    }
+
+    #[test]
+    fn wallet_overflow_and_insufficient_balance_are_atomic() {
+        let mut hero = Character::new(
+            CharacterId::new(1).unwrap(),
+            AccountId::new(1).unwrap(),
+            "测试".into(),
+        )
+        .unwrap();
+        hero.credit_gold(15).unwrap();
+        assert_eq!(hero.spend_gold(16), Err(DomainError::InsufficientGold));
+        assert_eq!(hero.gold(), 15);
+        hero.spend_gold(5).unwrap();
+        hero.credit_gold(u64::MAX - 10).unwrap();
+        assert_eq!(hero.credit_gold(1), Err(DomainError::GoldOverflow));
+        assert_eq!(hero.gold(), u64::MAX);
+    }
+}
