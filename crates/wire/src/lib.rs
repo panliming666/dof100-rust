@@ -307,3 +307,6 @@ pub use quest_command::{
 
 mod gold_wallet;
 pub use gold_wallet::{GOLD_WALLET14_KEY, GoldWallet14};
+
+mod account_cargo_expansion;
+pub use account_cargo_expansion::{ACCOUNT_CARGO306_REPLY_KEY, AccountCargo306Reply, AccountCargo306Request};
