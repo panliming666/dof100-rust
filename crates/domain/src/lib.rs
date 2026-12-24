@@ -142,7 +142,9 @@ impl Character {
         rules: &InventoryRules,
         changes: &[ItemChange],
     ) -> Result<(), InventoryError> {
-        if self.native_bag.is_some() { return Err(InventoryError::NativeSlotStateRequired); }
+        if self.native_bag.is_some() {
+            return Err(InventoryError::NativeSlotStateRequired);
+        }
         self.inventory.apply_batch(rules, changes)
     }
 
@@ -232,4 +234,4 @@ pub use seria_shop::{
 };
 
 mod native_bag;
-pub use native_bag::{EquipmentInstance,NativeBagError,NativeBagState};
+pub use native_bag::{EquipmentInstance, NativeBagError, NativeBagState};

@@ -1,8 +1,8 @@
 //! C# 9ad89da 普通赛丽亚商店限定价格及原版槽规划。
 //! 仅可信同版本原生槽视图可规划；槽位本身尚不在 Rust 仓储持久化。
 use crate::{
-    AccountId, Character, CharacterId, InventoryError, InventoryRules, ItemChange, ItemId, Product,
-    ProductCatalog, ProductId, PurchaseError, PurchaseLine, NativeBagError,
+    AccountId, Character, CharacterId, InventoryError, InventoryRules, ItemChange, ItemId,
+    NativeBagError, Product, ProductCatalog, ProductId, PurchaseError, PurchaseLine,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -247,7 +247,9 @@ impl Character {
             return Err(SeriaShopError::InvalidQuantity);
         }
         view.verify(self)?;
-        if let Some(native)=self.native_bag(){native.verify_view(self,view)?;}
+        if let Some(native) = self.native_bag() {
+            native.verify_view(self, view)?;
+        }
         let target = ItemId::new(u64::from(item))?;
         if rules.stack_limit(target)? != offer.stack_limit {
             return Err(SeriaShopError::RulesMismatch);
@@ -280,8 +282,8 @@ impl Character {
         }
         let gained = place_item(view, &mut projected, offer, target, count)?;
         // 仅在本地副本暂解耦聚合资产，成功后重新附上严格校验的完整槽。
-        let mut staged=self.clone();
-        let native=staged.native_bag.take();
+        let mut staged = self.clone();
+        let native = staged.native_bag.take();
         match offer.price {
             SeriaPrice::Colorless(_) => {
                 let colorless = ItemId::new(u64::from(COLORLESS_ITEM))?;
@@ -317,7 +319,7 @@ impl Character {
                 )?;
             }
         }
-        let plan=SeriaSlotPlan {
+        let plan = SeriaSlotPlan {
             offer,
             gained,
             purchased: quantity,
@@ -325,8 +327,10 @@ impl Character {
             colorless_spent,
             projected_stacks: projected,
         };
-        if let Some(native)=native{staged.native_bag=Some(native.apply_seria_plan(&plan,staged.inventory())?);}
-        *self=staged;
+        if let Some(native) = native {
+            staged.native_bag = Some(native.apply_seria_plan(&plan, staged.inventory())?);
+        }
+        *self = staged;
         Ok(plan)
     }
 }
@@ -379,4 +383,8 @@ fn place_item(
     Ok(stack)
 }
 
-impl From<NativeBagError> for SeriaShopError{fn from(error:NativeBagError)->Self{Self::Native(error)}}
+impl From<NativeBagError> for SeriaShopError {
+    fn from(error: NativeBagError) -> Self {
+        Self::Native(error)
+    }
+}

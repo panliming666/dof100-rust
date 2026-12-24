@@ -83,7 +83,9 @@ impl Character {
         rules: &InventoryRules,
         lines: &[PurchaseLine],
     ) -> Result<u64, PurchaseError> {
-        if self.native_bag.is_some() {return Err(InventoryError::NativeSlotStateRequired.into());}
+        if self.native_bag.is_some() {
+            return Err(InventoryError::NativeSlotStateRequired.into());
+        }
         if lines.is_empty() {
             return Err(PurchaseError::EmptyBasket);
         }

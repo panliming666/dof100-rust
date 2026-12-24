@@ -1,8 +1,9 @@
 //! 独立 Rust 角色快照格式 V3，兼容读取 V1/V2。不是 C# JSON 格式或 MySQL 协议。
 use crate::VersionedCharacter;
 use dof100_domain::{
-    AccountId, Character, CharacterId, FatigueDay, FatigueState, Inventory, InventoryRules, ItemId,
-    QuestCatalog, QuestId, QuestJournal, QuestProgress, NativeBagState, NativeStack, EquipmentInstance,
+    AccountId, Character, CharacterId, EquipmentInstance, FatigueDay, FatigueState, Inventory,
+    InventoryRules, ItemId, NativeBagState, NativeStack, QuestCatalog, QuestId, QuestJournal,
+    QuestProgress,
 };
 use std::{error::Error, fmt, num::NonZeroU64};
 
@@ -133,28 +134,36 @@ impl<'a> SnapshotCodec<'a> {
             }
         }
         // V3 可选原生槽，旧数据缺失保持 None。
-        match state.native_bag(){
-            None=>{ensure_space(&out,1)?;out.push(0);}
-            Some(native)=>{
-                native.verify_inventory(state.inventory()).map_err(|_|SnapshotError::InvalidState)?;
-                ensure_space(&out,11)?;
+        match state.native_bag() {
+            None => {
+                ensure_space(&out, 1)?;
+                out.push(0);
+            }
+            Some(native) => {
+                native
+                    .verify_inventory(state.inventory())
+                    .map_err(|_| SnapshotError::InvalidState)?;
+                ensure_space(&out, 11)?;
                 out.push(1);
                 out.extend_from_slice(&native.extra_slots().to_le_bytes());
-                push_u64(&mut out,native.next_instance().get());
-                push_count(&mut out,native.stacks().len())?;
-                for stack in native.stacks(){
-                    ensure_space(&out,18)?;
+                push_u64(&mut out, native.next_instance().get());
+                push_count(&mut out, native.stacks().len())?;
+                for stack in native.stacks() {
+                    ensure_space(&out, 18)?;
                     out.extend_from_slice(&stack.slot.to_le_bytes());
-                    push_u64(&mut out,stack.item.get());
-                    push_u64(&mut out,stack.quantity);
+                    push_u64(&mut out, stack.item.get());
+                    push_u64(&mut out, stack.quantity);
                 }
-                push_count(&mut out,native.locked_slots().count())?;
-                for slot in native.locked_slots(){ensure_space(&out,2)?;out.extend_from_slice(&slot.to_le_bytes());}
-                push_count(&mut out,native.equipment_instances().count())?;
-                for instance in native.equipment_instances(){
-                    ensure_space(&out,10)?;
+                push_count(&mut out, native.locked_slots().count())?;
+                for slot in native.locked_slots() {
+                    ensure_space(&out, 2)?;
+                    out.extend_from_slice(&slot.to_le_bytes());
+                }
+                push_count(&mut out, native.equipment_instances().count())?;
+                for instance in native.equipment_instances() {
+                    ensure_space(&out, 10)?;
                     out.extend_from_slice(&instance.slot.to_le_bytes());
-                    push_u64(&mut out,instance.id.get());
+                    push_u64(&mut out, instance.id.get());
                 }
             }
         }
@@ -180,7 +189,7 @@ impl<'a> SnapshotCodec<'a> {
             return Err(SnapshotError::InvalidMagic);
         }
         let version = u16::from_le_bytes(input.array()?);
-        if !matches!(version,1|2|SNAPSHOT_VERSION) {
+        if !matches!(version, 1 | 2 | SNAPSHOT_VERSION) {
             return Err(SnapshotError::UnsupportedVersion);
         }
         if input.u64()? != self.generation.get() {
@@ -244,23 +253,40 @@ impl<'a> SnapshotCodec<'a> {
                 _ => return Err(SnapshotError::InvalidState),
             }
         };
-        let native=if version<3{None}else{
-            match input.byte()?{
-                0=>None,
-                1=>{
-                    let extra=u16::from_le_bytes(input.array()?);
-                    let next=NonZeroU64::new(input.u64()?).ok_or(SnapshotError::InvalidState)?;
-                    let mut stacks=Vec::new();
-                    for _ in 0..input.count(18)?{
-                        stacks.push(NativeStack{slot:u16::from_le_bytes(input.array()?),item:ItemId::new(input.u64()?).map_err(|_|SnapshotError::InvalidState)?,quantity:input.u64()?});
+        let native = if version < 3 {
+            None
+        } else {
+            match input.byte()? {
+                0 => None,
+                1 => {
+                    let extra = u16::from_le_bytes(input.array()?);
+                    let next = NonZeroU64::new(input.u64()?).ok_or(SnapshotError::InvalidState)?;
+                    let mut stacks = Vec::new();
+                    for _ in 0..input.count(18)? {
+                        stacks.push(NativeStack {
+                            slot: u16::from_le_bytes(input.array()?),
+                            item: ItemId::new(input.u64()?)
+                                .map_err(|_| SnapshotError::InvalidState)?,
+                            quantity: input.u64()?,
+                        });
                     }
-                    let mut locks=Vec::new();
-                    for _ in 0..input.count(2)?{locks.push(u16::from_le_bytes(input.array()?));}
-                    let mut instances=Vec::new();
-                    for _ in 0..input.count(10)?{instances.push(EquipmentInstance{slot:u16::from_le_bytes(input.array()?),id:NonZeroU64::new(input.u64()?).ok_or(SnapshotError::InvalidState)?});}
-                    Some(NativeBagState::restore(extra,stacks,locks,instances,next).map_err(|_|SnapshotError::InvalidState)?)
+                    let mut locks = Vec::new();
+                    for _ in 0..input.count(2)? {
+                        locks.push(u16::from_le_bytes(input.array()?));
+                    }
+                    let mut instances = Vec::new();
+                    for _ in 0..input.count(10)? {
+                        instances.push(EquipmentInstance {
+                            slot: u16::from_le_bytes(input.array()?),
+                            id: NonZeroU64::new(input.u64()?).ok_or(SnapshotError::InvalidState)?,
+                        });
+                    }
+                    Some(
+                        NativeBagState::restore(extra, stacks, locks, instances, next)
+                            .map_err(|_| SnapshotError::InvalidState)?,
+                    )
                 }
-                _=>return Err(SnapshotError::InvalidState),
+                _ => return Err(SnapshotError::InvalidState),
             }
         };
         if !input.0.is_empty() {
@@ -279,7 +305,11 @@ impl<'a> SnapshotCodec<'a> {
                 .initialize_fatigue(fatigue)
                 .map_err(|_| SnapshotError::InvalidState)?;
         }
-        if let Some(native)=native{state.initialize_native_bag(native).map_err(|_|SnapshotError::InvalidState)?;}
+        if let Some(native) = native {
+            state
+                .initialize_native_bag(native)
+                .map_err(|_| SnapshotError::InvalidState)?;
+        }
         Ok(VersionedCharacter { state, revision })
     }
 }
@@ -598,8 +628,8 @@ mod codec_tests {
         let row = row(&rules, &catalog);
         let mut v1 = codec.encode(&row).unwrap();
         let tail = v1.len() - 6;
-        assert_eq!(&v1[tail..tail+2], &[0,0]);
-        v1.drain(tail..tail+2); // V1 无疲劳和原生槽可选标签。
+        assert_eq!(&v1[tail..tail + 2], &[0, 0]);
+        v1.drain(tail..tail + 2); // V1 无疲劳和原生槽可选标签。
         v1[4..6].copy_from_slice(&1_u16.to_le_bytes());
         recheck(&mut v1);
         assert_eq!(codec.decode(&v1).unwrap(), row);
@@ -624,8 +654,15 @@ mod codec_tests {
             .unwrap();
         let bytes = codec.encode(&original).unwrap();
         assert_eq!(codec.decode(&bytes).unwrap(), original);
-        let mut v2=bytes.clone();let tag=v2.len()-5;assert_eq!(v2[tag],0);v2.remove(tag);v2[4..6].copy_from_slice(&2_u16.to_le_bytes());recheck(&mut v2);
-        let recovered=codec.decode(&v2).unwrap();assert_eq!(recovered,original);assert_eq!(recovered.state.native_bag(),None);
+        let mut v2 = bytes.clone();
+        let tag = v2.len() - 5;
+        assert_eq!(v2[tag], 0);
+        v2.remove(tag);
+        v2[4..6].copy_from_slice(&2_u16.to_le_bytes());
+        recheck(&mut v2);
+        let recovered = codec.decode(&v2).unwrap();
+        assert_eq!(recovered, original);
+        assert_eq!(recovered.state.native_bag(), None);
         // 1 tag + 2 limit + 2 remaining + 1 day tag + 8 day + 4 count + 16 ids.
         let start = bytes.len() - 4 - 34 - 1; // V3 缺省原生槽标签。
         let mut invalid = bytes.clone();
@@ -652,24 +689,53 @@ mod codec_tests {
     }
 
     #[test]
-    fn v3_native_slots_locks_instances_roundtrip_and_mutated_data_rejected(){
-        let item=ItemId::new(400330062).unwrap();
-        let rules=InventoryRules::new(4,[(item,1)]).unwrap();
-        let quests=QuestCatalog::new([]).unwrap();
-        let codec=SnapshotCodec::new(nz(1),&rules,&quests);
-        let inventory=Inventory::from_counts(&rules,[(item,1)]).unwrap();
-        let mut state=Character::restore_with_inventory(CharacterId::new(1).unwrap(),AccountId::new(2).unwrap(),"原生".into(),1,42,inventory).unwrap();
-        state.initialize_native_bag(NativeBagState::restore(0,vec![NativeStack{slot:9,item,quantity:1}],[9,10],[EquipmentInstance{slot:9,id:nz(10)}],nz(11)).unwrap()).unwrap();
-        let row=VersionedCharacter{state,revision:3};
-        let bytes=codec.encode(&row).unwrap();
-        assert_eq!(codec.decode(&bytes).unwrap(),row);
+    fn v3_native_slots_locks_instances_roundtrip_and_mutated_data_rejected() {
+        let item = ItemId::new(400330062).unwrap();
+        let rules = InventoryRules::new(4, [(item, 1)]).unwrap();
+        let quests = QuestCatalog::new([]).unwrap();
+        let codec = SnapshotCodec::new(nz(1), &rules, &quests);
+        let inventory = Inventory::from_counts(&rules, [(item, 1)]).unwrap();
+        let mut state = Character::restore_with_inventory(
+            CharacterId::new(1).unwrap(),
+            AccountId::new(2).unwrap(),
+            "原生".into(),
+            1,
+            42,
+            inventory,
+        )
+        .unwrap();
+        state
+            .initialize_native_bag(
+                NativeBagState::restore(
+                    0,
+                    vec![NativeStack {
+                        slot: 9,
+                        item,
+                        quantity: 1,
+                    }],
+                    [9, 10],
+                    [EquipmentInstance {
+                        slot: 9,
+                        id: nz(10),
+                    }],
+                    nz(11),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let row = VersionedCharacter { state, revision: 3 };
+        let bytes = codec.encode(&row).unwrap();
+        assert_eq!(codec.decode(&bytes).unwrap(), row);
         // V3 tail: 11 header + 4 count +18 stack +4 count +4 locks +4 count +10 instance.
-        let start=bytes.len()-4-55;
-        let mut invalid=bytes.clone();
-        invalid[start+11..start+15].copy_from_slice(&u32::MAX.to_le_bytes()); // corrupt stack count
+        let start = bytes.len() - 4 - 55;
+        let mut invalid = bytes.clone();
+        invalid[start + 11..start + 15].copy_from_slice(&u32::MAX.to_le_bytes()); // corrupt stack count
         recheck(&mut invalid);
         assert!(codec.decode(&invalid).is_err());
-        let mut invalid=bytes.clone();let index=bytes.len()-12;invalid[index..index+8].copy_from_slice(&11_u64.to_le_bytes());recheck(&mut invalid);
-        assert_eq!(codec.decode(&invalid),Err(SnapshotError::InvalidState));
+        let mut invalid = bytes.clone();
+        let index = bytes.len() - 12;
+        invalid[index..index + 8].copy_from_slice(&11_u64.to_le_bytes());
+        recheck(&mut invalid);
+        assert_eq!(codec.decode(&invalid), Err(SnapshotError::InvalidState));
     }
 }

@@ -85,8 +85,13 @@ impl CharacterRepository for MemoryCharacterRepository {
         if current.revision != expected_revision {
             return Err(StoreError::RevisionConflict);
         }
-        if let Some(previous)=current.state.native_bag(){
-            if state.native_bag().is_none_or(|next|next.next_instance()<previous.next_instance()) {return Err(StoreError::NativeStateWouldBeLost);}
+        if let Some(previous) = current.state.native_bag() {
+            if state
+                .native_bag()
+                .is_none_or(|next| next.next_instance() < previous.next_instance())
+            {
+                return Err(StoreError::NativeStateWouldBeLost);
+            }
         }
         let revision = current
             .revision
@@ -127,4 +132,4 @@ mod seria_shop;
 pub use seria_shop::{CharacterSeriaRepository, SeriaPurchaseReceipt, SeriaTransactionError};
 
 mod native_bag;
-pub use native_bag::{CharacterNativeBagRepository,NativeBagTransactionError};
+pub use native_bag::{CharacterNativeBagRepository, NativeBagTransactionError};
