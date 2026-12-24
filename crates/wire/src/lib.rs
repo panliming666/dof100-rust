@@ -3,7 +3,7 @@
 use std::{error::Error, fmt};
 
 mod move_itemspace;
-pub use move_itemspace::{MoveItemspaceRequest, MoveItemspaceReply, MovePosition};
+pub use move_itemspace::{MoveItemspaceReply, MoveItemspaceRequest, MovePosition};
 
 pub const MAX_FRAME_LENGTH: usize = 1_048_576;
 pub const CLIENT_HEADER_LENGTH: usize = 13;
@@ -82,8 +82,12 @@ impl<'a> UnverifiedFrame<'a> {
 
     /// C19 客户端请求仅按方向、opcode 和精确长度识别；基线未约束客户端 class。
     pub fn inspect_move_itemspace(self) -> Result<MoveItemspaceRequest, WireError> {
-        if self.direction != Direction::ClientToServer { return Err(WireError::UnsupportedDirection); }
-        if self.key.opcode != 19 { return Err(WireError::UnsupportedMessage); }
+        if self.direction != Direction::ClientToServer {
+            return Err(WireError::UnsupportedDirection);
+        }
+        if self.key.opcode != 19 {
+            return Err(WireError::UnsupportedMessage);
+        }
         MoveItemspaceRequest::decode(self.body)
     }
 
@@ -171,7 +175,10 @@ impl ServerBody {
                 class: 1,
                 opcode: 31,
             },
-            Self::MoveItemspace(_) => MessageKey { class: 1, opcode: 19 },
+            Self::MoveItemspace(_) => MessageKey {
+                class: 1,
+                opcode: 19,
+            },
             Self::QuestGivenUp { .. } => MessageKey {
                 class: 1,
                 opcode: 32,
