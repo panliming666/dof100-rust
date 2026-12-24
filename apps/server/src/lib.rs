@@ -318,3 +318,9 @@ mod battle_pass1767;
 pub use battle_pass1767::{
     BattlePass1767Error, BattlePass1767Service, CommittedBattlePass1767, TrustedShopVisit1767,
 };
+
+mod native_title_sale;
+pub use native_title_sale::{
+    CommittedNativeTitleSale, NativeTitleSaleContext, NativeTitleSaleService,
+    NativeTitleSaleServiceError,
+};

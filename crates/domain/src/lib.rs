@@ -300,3 +300,9 @@ pub use native_sort::{
     NativeSortCategory, NativeSortError, NativeSortEvidence, NativeSortMove, NativeSortPlan,
     NativeSortRequest, plan_native_sort,
 };
+
+mod native_title_sale;
+pub use native_title_sale::{
+    NATIVE_TITLE_SELL_PRICE, NativeTitleSaleError, NativeTitleSaleLine, NativeTitleSalePlan,
+    TrustedTitleSaleEvidence, TrustedTitleSaleRecord, plan_native_title_sale,
+};
