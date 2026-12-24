@@ -115,6 +115,16 @@ impl NativeTutorialRun {
         self.route
     }
 
+    // Fixed original tutorial drop planning reads only this actual loaded
+    // room observation; no new mapping, traversal or mutation is exposed.
+    pub(crate) fn fixed_gold_can_start(&self) -> bool {
+        self.loaded.is_none() && self.phase == Phase::Pending
+    }
+
+    pub(crate) fn fixed_gold_loaded_room(&self) -> Option<TutorialRoom> {
+        if self.phase == Phase::Returned { None } else { self.loaded }
+    }
+
     fn verify(&self, scope: TutorialScope) -> Result<(), TutorialError> {
         if scope.owner != self.scope.owner
             || scope.character != self.scope.character
