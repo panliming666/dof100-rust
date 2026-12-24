@@ -345,4 +345,5 @@ pub mod native_birth_item_ledger;
 pub mod native_birth_candidate;
 pub mod native_starter_move;
 
+/// Canonical names for the pinned .NET Linux ICU profile, independent from the ASCII roster.
 pub mod native_encoded_name;

@@ -1,0 +1,291 @@
+//! Actual atomic in-memory birth for an explicitly provisioned closed synthetic realm.
+//! This is not a CharacterRepository, File/MySQL adapter, C5 wire or real account service.
+use dof100_domain::{
+    AccountId, CharacterId, NativeRealmKey, NativeRealmRosterView, NativeRosterAccount,
+    NativeRosterCompleteness, NativeRosterError, NativeRosterMember, NativeRosterObservation,
+    NativeRosterRequest,
+    native_birth_candidate::{NativeBirthCandidate, NativeBirthCandidateError, plan_native_birth_candidate},
+    native_birth_item_ledger::NativeBirthItemLedger,
+    native_fresh_role::NativeFreshRoleProfile,
+};
+use std::{collections::BTreeMap, sync::RwLock};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyntheticCeraSeed {
+    pub amount: i32,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyntheticBirthAccount {
+    pub owner: AccountId,
+    pub roster_revision: u64,
+    /// None is unknown, never another spelling of a known zero balance.
+    pub wallet: Option<SyntheticCeraSeed>,
+}
+
+/// Explicit new synthetic realm only; no import or restore of existing roles.
+pub struct SyntheticBirthRealm {
+    pub realm: NativeRealmKey,
+    pub world_revision: u64,
+    pub next_id: i32,
+    pub configured_max: i32,
+    pub accounts: Vec<SyntheticBirthAccount>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryNativeBirthError {
+    InvalidGenesis,
+    Unavailable,
+    WrongRealm,
+    UnknownAccount,
+    UnknownWallet,
+    WalletMismatch,
+    Candidate(NativeBirthCandidateError),
+    Roster(NativeRosterError),
+    AllocationMismatch,
+    RoleNotFound,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NativeCeraObservation {
+    realm: NativeRealmKey,
+    owner: AccountId,
+    amount: i32,
+    revision: u64,
+}
+impl NativeCeraObservation {
+    pub fn realm(self) -> NativeRealmKey { self.realm }
+    pub fn owner(self) -> AccountId { self.owner }
+    pub fn amount(self) -> i32 { self.amount }
+    pub fn revision(self) -> u64 { self.revision }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeBirthAccountObservation {
+    realm: NativeRealmKey,
+    owner: AccountId,
+    world_revision: u64,
+    roster_revision: u64,
+    wallet: Option<NativeCeraObservation>,
+    roster: Vec<NativeRosterMember>,
+}
+impl NativeBirthAccountObservation {
+    pub fn realm(&self) -> NativeRealmKey { self.realm }
+    pub fn owner(&self) -> AccountId { self.owner }
+    pub fn world_revision(&self) -> u64 { self.world_revision }
+    pub fn roster_revision(&self) -> u64 { self.roster_revision }
+    pub fn wallet(&self) -> Option<NativeCeraObservation> { self.wallet }
+    pub fn roster(&self) -> &[NativeRosterMember] { &self.roster }
+}
+
+/// Sole live raw native quest authority for a newly committed native role.
+/// Not initialized by a bare birth candidate or existing legacy role.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeLiveQuestLedger {
+    raw_accepted: Vec<u32>,
+    raw_completed: Vec<u32>,
+}
+impl NativeLiveQuestLedger {
+    fn fresh() -> Self {
+        Self { raw_accepted: Vec::new(), raw_completed: Vec::new() }
+    }
+    pub fn raw_accepted(&self) -> &[u32] { &self.raw_accepted }
+    pub fn raw_completed(&self) -> &[u32] { &self.raw_completed }
+}
+
+/// Only the successful Memory birth repository creates this record.
+/// Birth profile describes immutable original initialization facts; its
+/// empty planned raw arrays are not the live quest ledger. No Cera copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeCommittedRoleRecord {
+    identity: NativeRosterMember,
+    revision: u64,
+    birth_profile: NativeFreshRoleProfile,
+    items: NativeBirthItemLedger,
+    native_quests: NativeLiveQuestLedger,
+}
+impl NativeCommittedRoleRecord {
+    pub fn identity(&self) -> &NativeRosterMember { &self.identity }
+    pub fn revision(&self) -> u64 { self.revision }
+    pub fn birth_profile(&self) -> &NativeFreshRoleProfile { &self.birth_profile }
+    pub fn items(&self) -> &NativeBirthItemLedger { &self.items }
+    pub fn native_quests(&self) -> &NativeLiveQuestLedger { &self.native_quests }
+}
+
+/// Result from an actual successful Memory publication, not a wire ACK.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeBirthReceipt {
+    role: NativeCommittedRoleRecord,
+    account: NativeBirthAccountObservation,
+    roster_index: u16,
+    next_id: u32,
+}
+impl NativeBirthReceipt {
+    pub fn role(&self) -> &NativeCommittedRoleRecord { &self.role }
+    pub fn account(&self) -> &NativeBirthAccountObservation { &self.account }
+    pub fn roster_index(&self) -> u16 { self.roster_index }
+    pub fn next_id(&self) -> u32 { self.next_id }
+}
+
+#[derive(Clone)]
+struct RealmState {
+    realm: NativeRealmKey,
+    world_revision: u64,
+    next_id: i32,
+    configured_max: i32,
+    accounts: BTreeMap<AccountId, SyntheticBirthAccount>,
+    roles: BTreeMap<CharacterId, NativeCommittedRoleRecord>,
+}
+impl RealmState {
+    fn view(&self) -> Result<NativeRealmRosterView, MemoryNativeBirthError> {
+        NativeRealmRosterView::new_trusted(NativeRosterObservation {
+            completeness: NativeRosterCompleteness::CompleteClosedAsciiSyntheticRealm,
+            realm: self.realm,
+            world_revision: self.world_revision,
+            next_id: self.next_id,
+            configured_max: self.configured_max,
+            accounts: self.accounts.values().map(|account| NativeRosterAccount {
+                owner: account.owner,
+                revision: account.roster_revision,
+            }).collect(),
+            members: self.roles.values().map(|role| role.identity.clone()).collect(),
+        }).map_err(MemoryNativeBirthError::Roster)
+    }
+
+    fn account(&self, realm: NativeRealmKey, caller: AccountId) -> Result<&SyntheticBirthAccount, MemoryNativeBirthError> {
+        if realm != self.realm {
+            return Err(MemoryNativeBirthError::WrongRealm);
+        }
+        self.accounts.get(&caller).ok_or(MemoryNativeBirthError::UnknownAccount)
+    }
+
+    fn observe(&self, realm: NativeRealmKey, caller: AccountId) -> Result<NativeBirthAccountObservation, MemoryNativeBirthError> {
+        let account = self.account(realm, caller)?;
+        let roster = self.view()?.observe_account_roster(realm, caller).map_err(MemoryNativeBirthError::Roster)?;
+        Ok(NativeBirthAccountObservation {
+            realm,
+            owner: caller,
+            world_revision: self.world_revision,
+            roster_revision: account.roster_revision,
+            wallet: account.wallet.map(|wallet| NativeCeraObservation {
+                realm, owner: caller, amount: wallet.amount, revision: wallet.revision,
+            }),
+            roster,
+        })
+    }
+}
+
+/// Independent Memory-only native role state. Every identity, role and account
+/// wallet observation is under one realm lock. There is no generic replacement.
+pub struct MemoryNativeBirthRepository {
+    realm: RwLock<RealmState>,
+}
+impl MemoryNativeBirthRepository {
+    pub fn new_synthetic(genesis: SyntheticBirthRealm) -> Result<Self, MemoryNativeBirthError> {
+        use MemoryNativeBirthError as E;
+        let mut accounts = BTreeMap::new();
+        for account in genesis.accounts {
+            if account.wallet.is_some_and(|wallet| wallet.amount < 0)
+                || accounts.insert(account.owner, account).is_some()
+            {
+                return Err(E::InvalidGenesis);
+            }
+        }
+        let state = RealmState {
+            realm: genesis.realm,
+            world_revision: genesis.world_revision,
+            next_id: genesis.next_id,
+            configured_max: genesis.configured_max,
+            accounts,
+            roles: BTreeMap::new(),
+        };
+        state.view()?;
+        Ok(Self { realm: RwLock::new(state) })
+    }
+
+    /// caller is a trusted synthetic account identity, not authenticated here.
+    pub fn observe_account(&self, realm: NativeRealmKey, caller: AccountId) -> Result<NativeBirthAccountObservation, MemoryNativeBirthError> {
+        self.realm.read().map_err(|_| MemoryNativeBirthError::Unavailable)?.observe(realm, caller)
+    }
+
+    pub fn plan_birth(
+        &self,
+        caller: AccountId,
+        request: &NativeRosterRequest,
+        trusted_utc_seconds: i64,
+    ) -> Result<NativeBirthCandidate, MemoryNativeBirthError> {
+        let current = self.realm.read().map_err(|_| MemoryNativeBirthError::Unavailable)?;
+        plan_native_birth_candidate(&current.view()?, caller, request, trusted_utc_seconds)
+            .map_err(MemoryNativeBirthError::Candidate)
+    }
+
+    /// Revalidate current full realm, candidate and previously observed Cera
+    /// under the same writer lock. Build the complete replacement state before
+    /// one publication. A missing wallet is not zero and creation never changes
+    /// balance or wallet revision.
+    pub fn commit_birth(
+        &self,
+        caller: AccountId,
+        candidate: &NativeBirthCandidate,
+        expected_wallet: Option<NativeCeraObservation>,
+    ) -> Result<NativeBirthReceipt, MemoryNativeBirthError> {
+        use MemoryNativeBirthError as E;
+        let mut current = self.realm.write().map_err(|_| E::Unavailable)?;
+        let request = candidate.request();
+        candidate.revalidate(&current.view()?, caller, request).map_err(E::Candidate)?;
+        let observation = current.observe(request.realm, caller)?;
+        let wallet = observation.wallet.ok_or(E::UnknownWallet)?;
+        if expected_wallet != Some(wallet) {
+            return Err(E::WalletMismatch);
+        }
+        let allocation = candidate.allocation();
+        let identity = allocation.member();
+        // Exact checked proposal; the allocator already rejects overflow and
+        // exhaustion. Existing IDs and positions are never overwritten.
+        if current.roles.contains_key(&identity.id) {
+            return Err(E::AllocationMismatch);
+        }
+        let role = NativeCommittedRoleRecord {
+            identity: identity.clone(),
+            revision: 0,
+            birth_profile: candidate.profile().clone(),
+            items: candidate.items().clone(),
+            native_quests: NativeLiveQuestLedger::fresh(),
+        };
+        let mut staged = current.clone();
+        staged.world_revision = allocation.proposed_world_revision();
+        staged.next_id = i32::try_from(allocation.proposed_next_id()).map_err(|_| E::AllocationMismatch)?;
+        staged.accounts.get_mut(&caller).ok_or(E::UnknownAccount)?.roster_revision = allocation.proposed_account_revision();
+        if staged.roles.insert(identity.id, role.clone()).is_some() {
+            return Err(E::AllocationMismatch);
+        }
+        let account = staged.observe(request.realm, caller)?;
+        if account.roster() != allocation.ordered_account_roster()
+            || account.roster().get(usize::from(allocation.roster_index())) != Some(identity)
+            || account.wallet() != Some(wallet)
+        {
+            return Err(E::AllocationMismatch);
+        }
+        let receipt = NativeBirthReceipt {
+            role,
+            account,
+            roster_index: allocation.roster_index(),
+            next_id: allocation.proposed_next_id(),
+        };
+        *current = staged;
+        Ok(receipt)
+    }
+
+    pub fn load_role(
+        &self,
+        realm: NativeRealmKey,
+        caller: AccountId,
+        id: CharacterId,
+    ) -> Result<NativeCommittedRoleRecord, MemoryNativeBirthError> {
+        use MemoryNativeBirthError as E;
+        let current = self.realm.read().map_err(|_| E::Unavailable)?;
+        current.account(realm, caller)?;
+        current.roles.get(&id).filter(|role| role.identity.owner == caller).cloned().ok_or(E::RoleNotFound)
+    }
+}
