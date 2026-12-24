@@ -336,3 +336,8 @@ pub use native_roster::{
     NativeRosterAllocation, NativeRosterCompleteness, NativeRosterError, NativeRosterMember,
     NativeRosterObservation, NativeRosterRequest,
 };
+
+pub mod native_fresh_role;
+
+/// Independent fresh native item ledger; no actual Character or storage mutation.
+pub mod native_birth_item_ledger;
