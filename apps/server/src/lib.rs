@@ -283,6 +283,9 @@ mod account_cargo_expansion_wire;
 mod battle_pass;
 pub use battle_pass::{BattlePassService, CommittedBattlePass, TrustedBattlePassContext};
 
+mod battle_pass_projection;
+pub use battle_pass_projection::{BattlePassProjectionError, OrdinaryBattlePassProjection};
+
 mod active_quest561;
 pub use active_quest561::{ActiveQuest561Service, TrustedActiveQuest561};
 
