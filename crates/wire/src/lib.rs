@@ -304,3 +304,6 @@ mod quest_command;
 pub use quest_command::{
     QUEST_ACCEPT31, QUEST_GIVEUP32, QuestCommandReply, QuestCommandRequest, QuestRejectCode,
 };
+
+mod gold_wallet;
+pub use gold_wallet::{GOLD_WALLET14_KEY, GoldWallet14};
