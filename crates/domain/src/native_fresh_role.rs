@@ -30,10 +30,18 @@ pub struct FreshRoleLocation {
 }
 
 impl FreshRoleLocation {
-    pub fn town(self) -> u16 { self.town }
-    pub fn area(self) -> u8 { self.area }
-    pub fn x(self) -> u16 { self.x }
-    pub fn y(self) -> u16 { self.y }
+    pub fn town(self) -> u16 {
+        self.town
+    }
+    pub fn area(self) -> u8 {
+        self.area
+    }
+    pub fn x(self) -> u16 {
+        self.x
+    }
+    pub fn y(self) -> u16 {
+        self.y
+    }
 }
 
 /// The original NewState values from one coherent career and clock sample.
@@ -83,9 +91,9 @@ pub fn plan_native_fresh_role(
     } else {
         None
     };
-    let starter_equipment = plan_native_starter_equipment(
-        career.job(), career.branch(), career.level(), evidence,
-    ).map_err(E::Equipment)?;
+    let starter_equipment =
+        plan_native_starter_equipment(career.job(), career.branch(), career.level(), evidence)
+            .map_err(E::Equipment)?;
     Ok(NativeFreshRoleProfile {
         career,
         starter_equipment,
@@ -96,27 +104,66 @@ pub fn plan_native_fresh_role(
 }
 
 impl NativeFreshRoleProfile {
-    pub fn career(&self) -> &InitialCareer { &self.career }
-    pub fn starter_equipment(&self) -> &NativeStarterEquipmentPlan { &self.starter_equipment }
-    pub fn progression(&self) -> OriginalLevelXp { self.progression }
-    pub fn created_utc_seconds(&self) -> i64 { self.created_utc_seconds }
-    pub fn fatigue_day(&self) -> FatigueDay { self.fatigue_day }
-    pub fn location(&self) -> FreshRoleLocation {
-        FreshRoleLocation { town: 38, area: 0, x: 1677, y: 222 }
+    pub fn career(&self) -> &InitialCareer {
+        &self.career
     }
-    pub fn gold(&self) -> u64 { 0 }
-    pub fn fatigue_limit(&self) -> u16 { DEFAULT_FATIGUE_LIMIT }
-    pub fn fatigue_remaining(&self) -> u16 { DEFAULT_FATIGUE_LIMIT }
-    pub fn tutorial_finished(&self) -> bool { false }
-    pub fn sp_spent(&self) -> u64 { 0 }
+    pub fn starter_equipment(&self) -> &NativeStarterEquipmentPlan {
+        &self.starter_equipment
+    }
+    pub fn progression(&self) -> OriginalLevelXp {
+        self.progression
+    }
+    pub fn created_utc_seconds(&self) -> i64 {
+        self.created_utc_seconds
+    }
+    pub fn fatigue_day(&self) -> FatigueDay {
+        self.fatigue_day
+    }
+    pub fn location(&self) -> FreshRoleLocation {
+        FreshRoleLocation {
+            town: 38,
+            area: 0,
+            x: 1677,
+            y: 222,
+        }
+    }
+    pub fn gold(&self) -> u64 {
+        0
+    }
+    pub fn fatigue_limit(&self) -> u16 {
+        DEFAULT_FATIGUE_LIMIT
+    }
+    pub fn fatigue_remaining(&self) -> u16 {
+        DEFAULT_FATIGUE_LIMIT
+    }
+    pub fn tutorial_finished(&self) -> bool {
+        false
+    }
+    pub fn sp_spent(&self) -> u64 {
+        0
+    }
     /// Explicit raw original NewState arrays, not synthetic QuestJournal state.
-    pub fn raw_accepted_quests(&self) -> &[u32] { &[] }
-    pub fn raw_completed_quests(&self) -> &[u32] { &[] }
+    pub fn raw_accepted_quests(&self) -> &[u32] {
+        &[]
+    }
+    pub fn raw_completed_quests(&self) -> &[u32] {
+        &[]
+    }
     /// Original empty int[][] fields; no guessed avatar, bag or item instance
     /// records. The eventual birth asset ledger owns their real typed state.
-    pub fn raw_inventory(&self) -> &[Vec<i32>] { &[] }
-    pub fn raw_avatar_inventory(&self) -> &[Vec<i32>] { &[] }
-    pub fn inventory_expansion_stage(&self) -> u8 { 0 }
-    pub fn personal_cargo_expansion_stage(&self) -> u8 { 0 }
-    pub fn personal_cargo_capacity(&self) -> u16 { 8 }
+    pub fn raw_inventory(&self) -> &[Vec<i32>] {
+        &[]
+    }
+    pub fn raw_avatar_inventory(&self) -> &[Vec<i32>] {
+        &[]
+    }
+    pub fn inventory_expansion_stage(&self) -> u8 {
+        0
+    }
+    pub fn personal_cargo_expansion_stage(&self) -> u8 {
+        0
+    }
+    pub fn personal_cargo_capacity(&self) -> u16 {
+        8
+    }
 }
