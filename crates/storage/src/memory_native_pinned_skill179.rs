@@ -1,10 +1,10 @@
 //! Actual fixed-profile Memory skill179 transition after independent verified synthetic Town observation.
+use super::super::super::MemorySkill179Error;
+use super::super::check_profile;
 use super::{
     MemoryNativeBirthError, MemoryNativeBirthRepository, MemoryPinnedTutorialReceipt,
     NativePinnedCommittedRoleRecord, NativePinnedMemoryTutorialSession,
 };
-use super::super::check_profile;
-use super::super::super::MemorySkill179Error;
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
     native_level_progression::OriginalLevelXp,

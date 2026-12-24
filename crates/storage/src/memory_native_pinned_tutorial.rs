@@ -14,7 +14,10 @@ use std::{num::NonZeroU64, sync::Arc};
 
 #[path = "memory_native_pinned_skill179.rs"]
 mod skill179;
-pub use skill179::{MemoryPinnedSkill179Receipt, NativePinnedMemorySkill179Selection, SyntheticPinnedPostTutorialTownObservation};
+pub use skill179::{
+    MemoryPinnedSkill179Receipt, NativePinnedMemorySkill179Selection,
+    SyntheticPinnedPostTutorialTownObservation,
+};
 
 /// Issued by the actual Memory native role repository; binds the selected role
 /// snapshot and this repository's lifetime. Only trusted host observations can

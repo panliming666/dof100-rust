@@ -10,7 +10,6 @@ use dof100_domain::{
     native_fresh_role::NativeFreshRoleProfile,
     native_initial_career::InitialSkill,
     native_level_progression::OriginalLevelXp,
-    native_skill179::NativeSkill179State,
     native_pinned_birth_candidate::{
         NativePinnedBirthCandidate, plan_native_pinned_birth_candidate,
     },
@@ -18,6 +17,7 @@ use dof100_domain::{
         NativePinnedRosterCompleteness, NativePinnedRosterMember, NativePinnedRosterObservation,
         NativePinnedRosterRequest, NativePinnedRosterView,
     },
+    native_skill179::NativeSkill179State,
     native_starter_move::{NativeStarterMoveState, StarterMoveScope},
 };
 use std::sync::RwLock;
@@ -36,10 +36,9 @@ pub use starter_move::{MemoryPinnedStarterMoveReceipt, NativePinnedMemoryStarter
 #[path = "memory_native_pinned_tutorial.rs"]
 mod tutorial;
 pub use tutorial::{
-    MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart,
-    NativePinnedMemoryTutorialSession,
-    MemoryPinnedSkill179Receipt, NativePinnedMemorySkill179Selection,
-    SyntheticPinnedPostTutorialTownObservation,
+    MemoryPinnedSkill179Receipt, MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt,
+    MemoryPinnedTutorialStart, NativePinnedMemorySkill179Selection,
+    NativePinnedMemoryTutorialSession, SyntheticPinnedPostTutorialTownObservation,
 };
 
 /// Observed pinned-mode wallet identity/value/version. Cannot be constructed from an ASCII receipt.
@@ -142,7 +141,9 @@ impl NativePinnedCommittedRoleRecord {
         )
     }
     pub fn current_skill_paid_sp(&self) -> u16 {
-        self.live_skill179.as_ref().map_or(0, NativeSkill179State::paid_sp)
+        self.live_skill179
+            .as_ref()
+            .map_or(0, NativeSkill179State::paid_sp)
     }
     pub fn live_skill179(&self) -> Option<&NativeSkill179State> {
         self.live_skill179.as_ref()
