@@ -18,11 +18,16 @@ use dof100_domain::{
 };
 use std::{collections::BTreeMap, sync::RwLock};
 
+#[path = "memory_native_fresh_deletion.rs"]
+mod fresh_deletion;
+pub use fresh_deletion::{FreshRoleDeletionRequest, MemoryFreshDeletionError, MemoryFreshDeletionReceipt, NativeFreshDeletionSelection};
+
 #[path = "memory_native_pinned_birth.rs"]
 mod pinned;
 pub use pinned::{
-    NativePinnedBirthAccountObservation, NativePinnedBirthReceipt, NativePinnedCeraObservation,
-    NativePinnedCommittedRoleRecord,
+    MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart, NativePinnedBirthAccountObservation,
+    NativePinnedBirthReceipt, NativePinnedCeraObservation, NativePinnedCommittedRoleRecord,
+    NativePinnedMemoryTutorialSession,
 };
 
 #[path = "memory_native_starter_move.rs"]
