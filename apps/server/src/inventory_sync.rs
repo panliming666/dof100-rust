@@ -2,7 +2,7 @@
 //! 用户/客户端不能提供投影，不能构造假的提交凭据；不实现 N2 或完整穿戴N13。
 use crate::CommittedC19;
 use dof100_domain::{ExpectedNativeSlot, NativeTitleInstance, TITLE_ACTOR_SLOT};
-use dof100_storage::CharacterVersion;
+use dof100_storage::{CharacterVersion, VersionedCharacter};
 use dof100_wire::{InventoryNotification, InventoryRow153, MainBag13, WireError};
 use std::collections::BTreeMap;
 
@@ -47,60 +47,78 @@ pub struct InventorySyncPlan {
     /// 原版称号变化的 N14 worn 之前须先作人物刷新，此切片明确缺少N2。
     pub requires_actor_refresh: bool,
 }
+/// 内部共享主背包规划。只供已获可信提交回执的应用入口，不公开任意快照出口。
+/// 调用方独立处理 worn_title 投影和后续消息，避免把主背包当完整穿戴快照。
+pub(crate) fn plan_main_bag(
+    character: &VersionedCharacter,
+    projection: &TrustedInventoryProjection,
+) -> Result<InventoryNotification, InventorySyncError> {
+    use InventorySyncError as E;
+    if projection.version
+        != (CharacterVersion {
+            owner: character.state.owner(),
+            id: character.state.id(),
+            revision: character.revision,
+        })
+    {
+        return Err(E::VersionMismatch);
+    }
+    let state = &character.state;
+    let bag = state.native_bag().ok_or(E::MissingState)?;
+    let gold = u32::try_from(state.gold()).map_err(|_| E::QuantityOverflow)?;
+    let mut rows = vec![
+        InventoryRow153 {
+            slot: 0,
+            template: 0,
+            quantity: gold,
+            attributes: projection.wallet0_attributes,
+        },
+        InventoryRow153 {
+            slot: 1,
+            template: 1,
+            quantity: projection.wallet1,
+            attributes: projection.wallet1_attributes,
+        },
+    ];
+    let mut projected = BTreeMap::new();
+    for row in &projection.bag {
+        if projected.insert(row.position.slot, row).is_some() {
+            return Err(E::DuplicatePosition);
+        }
+    }
+    if projected.len() != bag.stacks().len() {
+        return Err(E::IncompleteProjection);
+    }
+    for stack in bag.stacks() {
+        let p = projected
+            .remove(&stack.slot)
+            .ok_or(E::IncompleteProjection)?;
+        let actual = bag.slot_identity(stack.slot).ok_or(E::IdentityMismatch)?;
+        if p.position.identity != Some(actual) {
+            return Err(E::IdentityMismatch);
+        }
+        rows.push(InventoryRow153 {
+            slot: stack.slot,
+            template: u32::try_from(stack.item.get()).map_err(|_| E::QuantityOverflow)?,
+            quantity: u32::try_from(stack.quantity).map_err(|_| E::QuantityOverflow)?,
+            attributes: p.opaque,
+        });
+    }
+    rows.sort_by_key(|r| r.slot);
+    Ok(InventoryNotification::MainBag(
+        MainBag13::new(bag.extra_slots(), rows).map_err(E::Wire)?,
+    ))
+}
+
 impl CommittedC19 {
     pub fn plan_inventory_sync(
         &self,
         projection: &TrustedInventoryProjection,
     ) -> Result<InventorySyncPlan, InventorySyncError> {
         use InventorySyncError as E;
-        if projection.version != self.version() {
-            return Err(E::VersionMismatch);
-        }
+        let main = plan_main_bag(&self.character, projection)?;
         let state = &self.character.state;
         let bag = state.native_bag().ok_or(E::MissingState)?;
-        let gold = u32::try_from(state.gold()).map_err(|_| E::QuantityOverflow)?;
-        let mut rows = vec![
-            InventoryRow153 {
-                slot: 0,
-                template: 0,
-                quantity: gold,
-                attributes: projection.wallet0_attributes,
-            },
-            InventoryRow153 {
-                slot: 1,
-                template: 1,
-                quantity: projection.wallet1,
-                attributes: projection.wallet1_attributes,
-            },
-        ];
-        let mut projected = BTreeMap::new();
-        for row in &projection.bag {
-            if projected.insert(row.position.slot, row).is_some() {
-                return Err(E::DuplicatePosition);
-            }
-        }
-        if projected.len() != bag.stacks().len() {
-            return Err(E::IncompleteProjection);
-        }
-        for stack in bag.stacks() {
-            let p = projected
-                .remove(&stack.slot)
-                .ok_or(E::IncompleteProjection)?;
-            let actual = bag.slot_identity(stack.slot).ok_or(E::IdentityMismatch)?;
-            if p.position.identity != Some(actual) {
-                return Err(E::IdentityMismatch);
-            }
-            rows.push(InventoryRow153 {
-                slot: stack.slot,
-                template: u32::try_from(stack.item.get()).map_err(|_| E::QuantityOverflow)?,
-                quantity: u32::try_from(stack.quantity).map_err(|_| E::QuantityOverflow)?,
-                attributes: p.opaque,
-            });
-        }
-        rows.sort_by_key(|r| r.slot);
-        let main = InventoryNotification::MainBag(
-            MainBag13::new(bag.extra_slots(), rows).map_err(E::Wire)?,
-        );
         let (emptied_bag, worn_title) = if let Some(slot) = self.title_bag_slot {
             let wear = state.native_wear().ok_or(E::MissingState)?;
             let emptied = if bag.slot_identity(slot).is_none() {

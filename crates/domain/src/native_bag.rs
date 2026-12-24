@@ -1,4 +1,4 @@
-//! 持久原生槽状态，仅支持已核对的赛丽亚商品、晶块及原版 C25 材料子集。
+//! 持久原生槽状态，仅支持已核对的赛丽亚、晶块、C25材料及受控纹章实例。
 use crate::{
     COLORLESS_ITEM, COLORLESS_SLOT, Character, Inventory, ItemId, NativeBagView, NativeStack,
     SeriaOffer, SeriaSlotPlan, SeriaTab,
@@ -229,6 +229,10 @@ fn known_native_item_rule(item: ItemId) -> Result<(SeriaTab, u64), NativeBagErro
     if let Some(cap) = crate::roger_material_stack_limit(id) {
         return Ok((SeriaTab::Material, cap));
     }
+    // 仅用于已知持久实例的恢复；普通移动仍明确拒绝这类物品。
+    if crate::native_charm::is_native_charm(item) {
+        return Ok((SeriaTab::Equipment, 1));
+    }
     let offer = SeriaOffer::lookup(id).map_err(|_| NativeBagError::UnsupportedItem)?;
     Ok((offer.tab, offer.stack_limit))
 }
@@ -335,6 +339,14 @@ impl NativeBagState {
         let destination = self.slot_identity(second);
         if source != request.source.identity || destination != request.destination.identity {
             return Err(NativeBagError::IdentityMismatch);
+        }
+        // Registration for durable restoration must not implicitly authorize ordinary C19.
+        if source
+            .into_iter()
+            .chain(destination)
+            .any(|entry| crate::native_charm::is_native_charm(entry.item))
+        {
+            return Err(NativeBagError::UnsupportedItem);
         }
         let item = source
             .or(destination)
