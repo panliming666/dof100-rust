@@ -284,3 +284,5 @@ pub mod native_quest_steps;
 pub mod native_collection_quests;
 
 pub mod native_faction_question;
+
+pub mod native_story_range;

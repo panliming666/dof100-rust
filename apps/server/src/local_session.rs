@@ -1,9 +1,11 @@
 //! 合成本地、纯离线、已独立授权选角后的普通 C19 路由。
 //! 仅可信宿主可打开/确认选角；不是实际身份认证、网络入口或原版序号算法。
 use crate::{
-    C19Intent, C19Result, C19Service, CommittedC19, ErrorCode, InventorySyncError,
-    NativeMoveContext, TrustedInventoryProjection,
+    C19Intent, C19Result, C19Service, CharmC19Context, CharmC19Service, CommittedC19,
+    CommittedCharmC19, ErrorCode, InventorySyncError, NativeMoveContext,
+    TrustedInventoryProjection,
 };
+use dof100_domain::native_charm::{CharmRecordEvidence, TrustedCharmMoveEvidence, is_native_charm};
 use dof100_domain::{
     AccountId, CharacterId, ExpectedNativeSlot, InventoryRules, NativeMoveRequest,
     TITLE_ACTOR_SLOT, TITLE_ITEM, TitleBagPosition, TitleExchangeRequest, TitleRecordEvidence,
@@ -44,6 +46,8 @@ pub enum LocalSessionError {
     NeedsActorRefresh,
     TitleScopeMismatch,
     TitleScopeAlreadyArmed,
+    CharmScopeMismatch,
+    CharmScopeAlreadyArmed,
     PartialFrame,
     PipelinedCommand,
     SequenceMismatch,
@@ -79,6 +83,12 @@ struct ArmedTitleScope {
     request: TitleExchangeRequest,
     projection: TrustedTitleRecordProjection,
 }
+struct ArmedCharmScope {
+    sequence: u16,
+    wire: MoveItemspaceRequest,
+    request: NativeMoveRequest,
+    evidence: TrustedCharmMoveEvidence,
+}
 struct DeferredTitleSync {
     version: CharacterVersion,
     worn: InventoryNotification,
@@ -93,6 +103,8 @@ struct ActiveSession {
     offered: Option<CharacterVersion>,
     presented: Option<VersionedCharacter>,
     pending_sync: Option<CommittedC19>,
+    pending_charm: Option<CommittedCharmC19>,
+    charm_scope: Option<ArmedCharmScope>,
     title_scope: Option<ArmedTitleScope>,
     deferred_title_sync: Option<DeferredTitleSync>,
     awaiting_sync_confirmation: bool,
@@ -104,6 +116,8 @@ impl ActiveSession {
         self.offered = None;
         self.presented = None;
         self.pending_sync = None;
+        self.pending_charm = None;
+        self.charm_scope = None;
         self.title_scope = None;
         self.deferred_title_sync = None;
         self.awaiting_sync_confirmation = false;
@@ -174,6 +188,8 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
                 offered: None,
                 presented: None,
                 pending_sync: None,
+                pending_charm: None,
+                charm_scope: None,
                 title_scope: None,
                 deferred_title_sync: None,
                 awaiting_sync_confirmation: false,
@@ -222,10 +238,12 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         {
             return Err(s.fail(LocalSessionError::Conflict));
         }
-        if s.pending_sync.is_none() && s.deferred_title_sync.is_none() {
+        if s.pending_sync.is_none() && s.pending_charm.is_none() && s.deferred_title_sync.is_none()
+        {
             s.offered = Some(version);
             s.presented = None;
             s.title_scope = None;
+            s.charm_scope = None;
         }
         Ok(row)
     }
@@ -241,7 +259,7 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         if s.assembler.buffered_len() != 0 {
             return Err(LocalSessionError::PartialFrame);
         }
-        if s.pending_sync.is_some() {
+        if s.pending_sync.is_some() || s.pending_charm.is_some() {
             return Err(LocalSessionError::NeedsSync);
         }
         if s.deferred_title_sync.is_some() {
@@ -269,6 +287,7 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         }
         s.presented = Some(row);
         s.title_scope = None;
+        s.charm_scope = None;
         s.offered = None;
         s.awaiting_sync_confirmation = false;
         Ok(())
@@ -286,13 +305,13 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         if s.assembler.buffered_len() != 0 {
             return Err(LocalSessionError::PartialFrame);
         }
-        if s.pending_sync.is_some() {
+        if s.pending_sync.is_some() || s.pending_charm.is_some() {
             return Err(LocalSessionError::NeedsSync);
         }
         if s.deferred_title_sync.is_some() {
             return Err(LocalSessionError::NeedsActorRefresh);
         }
-        if s.title_scope.is_some() {
+        if s.title_scope.is_some() || s.charm_scope.is_some() {
             return Err(LocalSessionError::TitleScopeAlreadyArmed);
         }
         if u32::from(sequence) != s.next_input {
@@ -323,6 +342,81 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         Ok(())
     }
 
+    /// 独立可信宿主为唯一下一合成序号/精确原始 C19 body 绑定同版本纹章实例与外部记录证明。
+    /// 仅已确认展示的0->0位置；不能从客户端字节推断记录不存在或角色授权。
+    pub fn arm_charm_trusted(
+        &mut self,
+        handle: LocalSessionHandle,
+        sequence: u16,
+        wire: MoveItemspaceRequest,
+        evidence: TrustedCharmMoveEvidence,
+    ) -> Result<(), LocalSessionError> {
+        let s = self.current_mut(handle)?;
+        if s.assembler.buffered_len() != 0 {
+            return Err(LocalSessionError::PartialFrame);
+        }
+        if s.pending_sync.is_some() || s.pending_charm.is_some() {
+            return Err(LocalSessionError::NeedsSync);
+        }
+        if s.deferred_title_sync.is_some() {
+            return Err(LocalSessionError::NeedsActorRefresh);
+        }
+        if s.title_scope.is_some() || s.charm_scope.is_some() {
+            return Err(LocalSessionError::CharmScopeAlreadyArmed);
+        }
+        if u32::from(sequence) != s.next_input {
+            return Err(LocalSessionError::SequenceMismatch);
+        }
+        let row = s
+            .presented
+            .as_ref()
+            .ok_or(LocalSessionError::NeedsPresentation)?;
+        let bag = row
+            .state
+            .native_bag()
+            .ok_or(LocalSessionError::NativeBagUnavailable)?;
+        let pos = |slot| ExpectedNativeSlot {
+            slot,
+            identity: bag.slot_identity(slot),
+        };
+        let request = NativeMoveRequest {
+            source: pos(wire.source.slot),
+            destination: pos(wire.destination.slot),
+            quantity: wire.count,
+        };
+        let code = |p: ExpectedNativeSlot| p.identity.map(|i| i.item.get());
+        let version = s.version(row);
+        if wire.source.list != 0
+            || wire.destination.list != 0
+            || wire.source.slot == wire.destination.slot
+            || wire.count > 1
+            || wire.source.template().map(u64::from) != code(request.source)
+            || wire.destination.template().map(u64::from) != code(request.destination)
+            || ![request.source, request.destination]
+                .iter()
+                .any(|p| p.identity.is_some_and(|i| is_native_charm(i.item)))
+            || [request.source, request.destination]
+                .iter()
+                .any(|p| p.identity.is_some_and(|i| !is_native_charm(i.item)))
+            || evidence.owner != version.owner
+            || evidence.character != version.id
+            || evidence.revision != version.revision
+            || evidence.source != request.source
+            || evidence.destination != request.destination
+            || evidence.equipment_records != CharmRecordEvidence::ConfirmedAbsent
+            || evidence.skill_switch_records != CharmRecordEvidence::ConfirmedAbsent
+        {
+            return Err(LocalSessionError::CharmScopeMismatch);
+        }
+        s.charm_scope = Some(ArmedCharmScope {
+            sequence,
+            wire,
+            request,
+            evidence,
+        });
+        Ok(())
+    }
+
     /// 仅一帧/一次提交；字节所属句柄/方向来自可信宿主，不由CRC或消息体授予。
     /// 本地合成序号从0严格递增（不代表真实原版C19规则），耗尽不回绕；
     /// 普通保留ACK+N13两条，称号另预留两个N14；提交前检查可用序号。
@@ -334,7 +428,7 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         let store = self.store;
         let rules = self.rules;
         let s = self.current_mut(handle)?;
-        if s.pending_sync.is_some() {
+        if s.pending_sync.is_some() || s.pending_charm.is_some() {
             return Err(LocalSessionError::NeedsSync);
         }
         if s.deferred_title_sync.is_some() {
@@ -368,6 +462,53 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         let wire = frame
             .inspect_move_itemspace()
             .map_err(|e| s.fail(LocalSessionError::Wire(e)))?;
+        if let Some(armed) = s.charm_scope.take() {
+            if armed.sequence != frame.sequence() || armed.wire != wire {
+                return Err(s.fail(LocalSessionError::CharmScopeMismatch));
+            }
+            let expected = s.version(
+                s.presented
+                    .as_ref()
+                    .ok_or(LocalSessionError::NeedsPresentation)?,
+            );
+            s.next_input += 1;
+            let receipt = match CharmC19Service::new(store).execute_trusted(
+                handle.owner,
+                CharmC19Context {
+                    selected: Some(expected),
+                    current_player: true,
+                },
+                wire,
+                armed.request,
+                Some(armed.evidence),
+            ) {
+                Ok(receipt) => receipt,
+                Err(ErrorCode::CommitOutcomeUnknown) => {
+                    return Err(s.fail(LocalSessionError::CommitOutcomeUnknown));
+                }
+                Err(error) => return Err(s.fail(LocalSessionError::Store(error))),
+            };
+            let version = s.version(receipt.receipt().character());
+            if version.owner != handle.owner
+                || version.id != handle.character
+                || Some(version.revision) != expected.revision.checked_add(1)
+            {
+                return Err(s.fail(LocalSessionError::Invariant));
+            }
+            let ack = encode_server_body_frame(s.next_output as u16, receipt.ack())
+                .map_err(|e| s.fail(LocalSessionError::Wire(e)))?;
+            s.next_output += 1;
+            s.presented = None;
+            s.offered = None;
+            s.pending_charm = Some(receipt);
+            return Ok(LocalFeed {
+                consumed,
+                reply: Some(LocalMoveReply::Committed {
+                    revision: version.revision,
+                    ack,
+                }),
+            });
+        }
         let armed = s.title_scope.take();
         // 已登记的可信授权只可使用一次，且不能被另一条普通/称号命令替换。
         if armed
@@ -475,6 +616,30 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         let s = self.current_mut(handle)?;
         if s.deferred_title_sync.is_some() {
             return Err(LocalSessionError::NeedsActorRefresh);
+        }
+        if let Some(receipt) = s.pending_charm.as_ref() {
+            let saved = receipt.receipt().character();
+            let version = s.version(saved);
+            let latest = store
+                .load(handle.owner, handle.character)
+                .map_err(map_store)?;
+            if &latest != saved {
+                return Err(s.fail(LocalSessionError::Conflict));
+            }
+            let main = receipt
+                .plan_main_sync(Some(projection))
+                .map_err(LocalSessionError::Sync)?;
+            if s.next_output > u32::from(u16::MAX) {
+                return Err(s.fail(LocalSessionError::SequenceExhausted));
+            }
+            let bytes = encode_inventory_frame(s.next_output as u16, &main)
+                .map_err(|e| s.fail(LocalSessionError::Wire(e)))?;
+            s.next_output += 1;
+            s.pending_charm = None;
+            s.presented = None;
+            s.offered = Some(version);
+            s.awaiting_sync_confirmation = true;
+            return Ok(bytes);
         }
         let receipt = s
             .pending_sync

@@ -28,12 +28,14 @@ const AUTHENTICATED_USER: &str = "dof100_rust_test@localhost";
 enum SyntheticSchema {
     CharactersV1,
     AccountCargoV2,
+    AccountCargoFirstExpansionV3,
 }
 impl SyntheticSchema {
     fn version(self) -> u32 {
         match self {
             Self::CharactersV1 => 1,
             Self::AccountCargoV2 => 2,
+            Self::AccountCargoFirstExpansionV3 => 3,
         }
     }
 }
@@ -126,6 +128,22 @@ impl SyntheticMysqlConfig {
             generation,
             marker,
             SyntheticSchema::AccountCargoV2,
+        )
+    }
+
+    /// Only an explicitly initialized independent schema v3; no migration or auto-upgrade.
+    pub fn new_with_account_cargo_first_expansion(
+        socket_dir: &Path,
+        password: String,
+        generation: NonZeroU64,
+        marker: [u8; 16],
+    ) -> Result<Self, StoreError> {
+        Self::new_for_schema(
+            socket_dir,
+            password,
+            generation,
+            marker,
+            SyntheticSchema::AccountCargoFirstExpansionV3,
         )
     }
 
@@ -244,7 +262,7 @@ impl<'a> MysqlCharacterRepository<'a> {
                 "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME IN ('dof100_rust_schema','dof100_rust_characters') AND ENGINE='InnoDB'",
                 2,
             ),
-            SyntheticSchema::AccountCargoV2 => (
+            SyntheticSchema::AccountCargoV2 | SyntheticSchema::AccountCargoFirstExpansionV3 => (
                 "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME IN ('dof100_rust_schema','dof100_rust_characters','dof100_rust_account_cargo') AND ENGINE='InnoDB'",
                 3,
             ),
@@ -312,7 +330,7 @@ impl<'a> MysqlCharacterRepository<'a> {
     }
 
     fn require_account_cargo_schema(&self) -> Result<(), StoreError> {
-        if self.config.schema != SyntheticSchema::AccountCargoV2 {
+        if self.config.schema == SyntheticSchema::CharactersV1 {
             return Err(StoreError::Unavailable);
         }
         Ok(())
@@ -337,7 +355,13 @@ impl<'a> MysqlCharacterRepository<'a> {
             .map_err(|_| StoreError::Unavailable)?
             .ok_or(StoreError::NotFound)?
             .map_err(|_| StoreError::Unavailable)?;
-        decode_cargo_row(owner, row)
+        match self.config.schema {
+            SyntheticSchema::AccountCargoV2 => decode_cargo_row(owner, row),
+            SyntheticSchema::AccountCargoFirstExpansionV3 => {
+                cargo_expansion::decode_cargo_row_v3(owner, row)
+            }
+            SyntheticSchema::CharactersV1 => Err(StoreError::Unavailable),
+        }
     }
 
     fn update_cargo(
@@ -563,6 +587,7 @@ impl AccountCargoRepository for MysqlCharacterRepository<'_> {
     }
 }
 
+mod cargo_expansion;
 mod quest_service;
 
 #[cfg(test)]
