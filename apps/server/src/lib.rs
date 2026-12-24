@@ -248,3 +248,6 @@ pub use seria21::{
     CommittedSeria21, Seria21Context, Seria21Phase, Seria21ProjectionError, Seria21Service,
     TrustedSeria21Projection,
 };
+
+mod native_charm;
+pub use native_charm::{CommittedCharmMove, NativeCharmService};

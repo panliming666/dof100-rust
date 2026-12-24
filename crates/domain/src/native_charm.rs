@@ -1,5 +1,5 @@
-//! 原版纹章的独立袋位领域合同，仅用于可信完整的合成投影。
-//! 不接入 NativeBagState、已有 C19、穿戴、分解、存档或网络；未知属性不能默认零。
+//! 原版纹章限定同背包交换。可信完整投影和持久槽候选共用原规则。
+//! 不接入普通 C19、穿戴、分解或网络；未知属性不能默认零。
 use crate::{ItemId, NativeMoveRequest, NativeSlotIdentity};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -53,8 +53,8 @@ pub enum CharmPlanError {
     RecordScopeRequired,
 }
 
-/// 非生产态：调用方需明确投影所有纹章、其他占用格、锁及独立编号。
-/// 其他类型只作为阻挡，不提供内容或属性的猜测。不会进入 Character 持久状态。
+/// 调用方需明确投影所有纹章、其他占用格、锁及独立编号。
+/// 其他类型只作为阻挡；本投影自身不修改 Character。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CharmBagProjection {
     extra: u16,
@@ -178,5 +178,158 @@ impl CharmBagProjection {
             next.charms.insert(from, charm);
         }
         Ok(next)
+    }
+}
+
+/// The host must independently verify the two affected original instances and
+/// that neither has unmodeled equipment/skill-switch records. This is not a
+/// permission token, cannot be derived from a client request or V4 omissions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TrustedCharmMoveEvidence {
+    pub owner: crate::AccountId,
+    pub character: crate::CharacterId,
+    pub revision: u64,
+    pub source: crate::ExpectedNativeSlot,
+    pub destination: crate::ExpectedNativeSlot,
+    pub equipment_records: CharmRecordEvidence,
+    pub skill_switch_records: CharmRecordEvidence,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CharmMoveError {
+    MissingState,
+    ScopeMismatch,
+    Plan(CharmPlanError),
+    Bag(crate::NativeBagError),
+    Wear(crate::NativeWearError),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CharmMoveOutcome {
+    pub source: crate::ExpectedNativeSlot,
+    pub destination: crate::ExpectedNativeSlot,
+}
+
+impl crate::Character {
+    /// Only a scoped, independently verified native same-bag charm exchange.
+    /// Never creates, consumes, equips, or alters an equipment instance.
+    pub fn exchange_native_charm(
+        &mut self,
+        revision: u64,
+        request: NativeMoveRequest,
+        evidence: Option<TrustedCharmMoveEvidence>,
+    ) -> Result<CharmMoveOutcome, CharmMoveError> {
+        use CharmMoveError as E;
+        let evidence = evidence.ok_or(E::Plan(CharmPlanError::RecordScopeRequired))?;
+        if evidence.owner != self.owner()
+            || evidence.character != self.id()
+            || evidence.revision != revision
+            || evidence.source != request.source
+            || evidence.destination != request.destination
+        {
+            return Err(E::ScopeMismatch);
+        }
+        if evidence.equipment_records != CharmRecordEvidence::ConfirmedAbsent
+            || evidence.skill_switch_records != CharmRecordEvidence::ConfirmedAbsent
+        {
+            return Err(E::Plan(CharmPlanError::RecordScopeRequired));
+        }
+        let bag = self.native_bag().ok_or(E::MissingState)?;
+        let wear = self.native_wear().ok_or(E::MissingState)?;
+        bag.verify_inventory(self.inventory()).map_err(E::Bag)?;
+        wear.verify_bag(bag).map_err(E::Wear)?;
+        let from = request.source.slot;
+        let to = request.destination.slot;
+        for position in [request.source, request.destination] {
+            if bag.slot_identity(position.slot) != position.identity {
+                return Err(E::Plan(CharmPlanError::IdentityMismatch));
+            }
+        }
+
+        // Project the actual persisted bag, never caller-provided item counts or locks.
+        // Unaffected charm record state stays unknown, not falsely confirmed absent.
+        let mut charms = Vec::new();
+        let mut other = Vec::new();
+        for stack in bag.stacks() {
+            if charm_slot_allowed(bag.extra_slots(), stack.slot) {
+                if is_native_charm(stack.item) {
+                    let identity = bag.slot_identity(stack.slot).ok_or(E::MissingState)?;
+                    charms.push((
+                        stack.slot,
+                        CharmSlot {
+                            identity,
+                            records: if [from, to].contains(&stack.slot) {
+                                CharmRecordEvidence::ConfirmedAbsent
+                            } else {
+                                CharmRecordEvidence::Unknown
+                            },
+                        },
+                    ));
+                } else {
+                    other.push(stack.slot);
+                }
+            }
+        }
+        let projection = CharmBagProjection::new(
+            bag.extra_slots(),
+            charms,
+            other,
+            bag.locked_slots()
+                .filter(|slot| charm_slot_allowed(bag.extra_slots(), *slot)),
+            bag.next_instance(),
+        )
+        .map_err(E::Plan)?;
+        let planned = projection.plan_exchange(request).map_err(E::Plan)?;
+
+        let swap = |slot| {
+            if slot == from {
+                to
+            } else if slot == to {
+                from
+            } else {
+                slot
+            }
+        };
+        // Keep saved row order. Change only occupied positions of the two verified
+        // instances, retaining all unrelated rows, locks and allocation cursor.
+        let stacks = bag
+            .stacks()
+            .iter()
+            .map(|stack| crate::NativeStack {
+                slot: swap(stack.slot),
+                ..*stack
+            })
+            .collect();
+        let instances = bag.equipment_instances().map(|instance| crate::EquipmentInstance {
+            slot: swap(instance.slot),
+            ..instance
+        });
+        let next = crate::NativeBagState::restore(
+            bag.extra_slots(),
+            stacks,
+            bag.locked_slots(),
+            instances,
+            bag.next_instance(),
+        )
+        .map_err(E::Bag)?;
+        next.verify_inventory(self.inventory()).map_err(E::Bag)?;
+        wear.verify_bag(&next).map_err(E::Wear)?;
+        for slot in [from, to] {
+            if next.slot_identity(slot) != planned.charm_at(slot).map(|charm| charm.identity) {
+                return Err(E::Plan(CharmPlanError::IdentityMismatch));
+            }
+        }
+        let outcome = CharmMoveOutcome {
+            source: crate::ExpectedNativeSlot {
+                slot: from,
+                identity: next.slot_identity(from),
+            },
+            destination: crate::ExpectedNativeSlot {
+                slot: to,
+                identity: next.slot_identity(to),
+            },
+        };
+        self.native_bag = Some(next);
+        Ok(outcome)
     }
 }
