@@ -272,3 +272,5 @@ pub mod native_hunts;
 
 // Native charm bag projection only; no live C19 or persistence path.
 pub mod native_charm;
+
+pub mod native_quest_steps;
