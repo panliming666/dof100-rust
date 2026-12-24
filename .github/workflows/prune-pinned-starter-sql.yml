@@ -1,0 +1,26 @@
+name: 清理已合入Rust 固定名称装备和MySQL建角分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-pinned-starter-sql.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "a98d1cc92638c6478da92926e0d4e9d8b29cfca7"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "a98d1cc92638c6478da92926e0d4e9d8b29cfca7"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent a0266b4e15907065ea45731ee912831ae055e8bb'
+          test "$(git ls-remote origin refs/heads/feature/native-pinned-memory-starter-move | cut -f1)" = "a0266b4e15907065ea45731ee912831ae055e8bb"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 07a3a276db616acd466d2499154bd97c49d75212'
+          test "$(git ls-remote origin refs/heads/feature/mysql-pinned-native-birth | cut -f1)" = "07a3a276db616acd466d2499154bd97c49d75212"
+          git push --atomic --force-with-lease=refs/heads/feature/native-pinned-memory-starter-move:a0266b4e15907065ea45731ee912831ae055e8bb --force-with-lease=refs/heads/feature/mysql-pinned-native-birth:07a3a276db616acd466d2499154bd97c49d75212 origin :refs/heads/feature/native-pinned-memory-starter-move :refs/heads/feature/mysql-pinned-native-birth
+          test -z "$(git ls-remote origin refs/heads/feature/native-pinned-memory-starter-move refs/heads/feature/mysql-pinned-native-birth)"
