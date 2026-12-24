@@ -1,0 +1,337 @@
+//! 仅用于独立、显式授权的 Unix socket 合成 MySQL 8.4 角色仓储。
+//! 不开放 SQL、网络监听、库初始化或 C# 存档导入。
+use dof100_domain::{AccountId, Character, CharacterId, InventoryRules, QuestCatalog};
+use dof100_storage::{
+    CharacterRepository, MAX_SNAPSHOT_BYTES, SnapshotCodec, StoreError, VersionedCharacter,
+};
+use mysql::prelude::Queryable;
+use mysql::{Conn, IsolationLevel, LocalInfileHandler, Opts, OptsBuilder, Transaction, TxOpts};
+use std::{
+    fs, io,
+    num::NonZeroU64,
+    os::unix::fs::{FileTypeExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::Duration,
+};
+
+const DATABASE: &str = "dof100_rust_test";
+const USER: &str = "dof100_rust_test";
+const AUTHENTICATED_USER: &str = "dof100_rust_test@localhost";
+const SCHEMA_VERSION: u32 = 1;
+const SOCKET_NAME: &str = "mysql.sock";
+const DIRECTORY_PREFIX: &str = "dof100-rust-mysql-";
+const MIN_PACKET_BYTES: u64 = MAX_SNAPSHOT_BYTES as u64 + 65536;
+
+const SELECT_ROW: &str = "SELECT character_id,owner_id,revision,\
+    CASE WHEN OCTET_LENGTH(snapshot) BETWEEN 1 AND 16777216 THEN snapshot ELSE NULL END \
+    FROM dof100_rust_characters WHERE character_id=? AND owner_id=?";
+const SELECT_ROW_LOCKED: &str = "SELECT character_id,owner_id,revision,\
+    CASE WHEN OCTET_LENGTH(snapshot) BETWEEN 1 AND 16777216 THEN snapshot ELSE NULL END \
+    FROM dof100_rust_characters WHERE character_id=? AND owner_id=? FOR UPDATE";
+const INSERT_ROW: &str =
+    "INSERT INTO dof100_rust_characters (character_id,owner_id,revision,snapshot) VALUES (?,?,?,?)";
+const UPDATE_ROW: &str = "UPDATE dof100_rust_characters SET revision=?,snapshot=? WHERE character_id=? AND owner_id=? AND revision=?";
+type SqlRow = (u64, u64, u64, Option<Vec<u8>>);
+type SessionScope = (String, String, String, u64, u64, u64, u64);
+
+fn verify_session_scope(scope: SessionScope) -> Result<(), StoreError> {
+    let (db, user, version, local_infile, skip_networking, packet, autocommit) = scope;
+    if db != DATABASE
+        || user != AUTHENTICATED_USER
+        || !version.starts_with("8.4.")
+        || local_infile != 0
+        || skip_networking != 1
+        || packet < MIN_PACKET_BYTES
+        || autocommit != 1
+    {
+        return Err(StoreError::Unavailable);
+    }
+    Ok(())
+}
+
+/// 不接受连接字符串、库名、用户名、服务器地址或客户端提供的 SQL。
+/// socket_dir 必须是本次合成测试独立、已授权、不可由其他用户写入的绝对目录。
+pub struct SyntheticMysqlConfig {
+    socket_dir: PathBuf,
+    opts: Opts,
+    generation: NonZeroU64,
+    marker: [u8; 16],
+}
+
+impl SyntheticMysqlConfig {
+    pub fn new(
+        socket_dir: &Path,
+        password: String,
+        generation: NonZeroU64,
+        marker: [u8; 16],
+    ) -> Result<Self, StoreError> {
+        if password.is_empty() || password.len() > 256 || marker == [0; 16] {
+            return Err(StoreError::Unavailable);
+        }
+        let socket = verified_socket(socket_dir)?;
+        let opts = build_opts(socket.to_str().ok_or(StoreError::Unavailable)?, password);
+        Ok(Self {
+            socket_dir: socket_dir.to_owned(),
+            opts,
+            generation,
+            marker,
+        })
+    }
+}
+
+fn verified_socket(dir: &Path) -> Result<PathBuf, StoreError> {
+    let invalid = || StoreError::Unavailable;
+    if !dir.is_absolute()
+        || !dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(DIRECTORY_PREFIX) && n.len() > DIRECTORY_PREFIX.len())
+        || dir.canonicalize().map_err(|_| invalid())? != dir
+    {
+        return Err(invalid());
+    }
+    let md = fs::symlink_metadata(dir).map_err(|_| invalid())?;
+    if !md.is_dir() || md.permissions().mode() & 0o022 != 0 {
+        return Err(invalid());
+    }
+    let socket = dir.join(SOCKET_NAME);
+    if !fs::symlink_metadata(&socket)
+        .map_err(|_| invalid())?
+        .file_type()
+        .is_socket()
+    {
+        return Err(invalid());
+    }
+    Ok(socket)
+}
+
+fn build_opts(socket: &str, password: String) -> Opts {
+    OptsBuilder::new()
+        .socket(Some(socket))
+        .prefer_socket(false)
+        .db_name(Some(DATABASE))
+        .user(Some(USER))
+        .pass(Some(password))
+        .read_timeout(Some(Duration::from_secs(5)))
+        .write_timeout(Some(Duration::from_secs(5)))
+        .local_infile_handler(Some(LocalInfileHandler::new(|_, _| {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "LOCAL INFILE is not supported",
+            ))
+        })))
+        .into()
+}
+
+/// 单仓储一次操作最多持有一个连接；每次操作独立打开/丢弃连接。
+/// 并发真实性由独立仓储实例和 InnoDB 行锁提供，非连接池性能方案。
+pub struct MysqlCharacterRepository<'a> {
+    config: SyntheticMysqlConfig,
+    codec: SnapshotCodec<'a>,
+    gate: Mutex<()>,
+}
+
+impl<'a> MysqlCharacterRepository<'a> {
+    /// 显式只读校验专用库。没有默认连接、创建、迁移或修复动作。
+    pub fn open(
+        config: SyntheticMysqlConfig,
+        rules: &'a InventoryRules,
+        quests: &'a QuestCatalog,
+    ) -> Result<Self, StoreError> {
+        let codec = SnapshotCodec::new(config.generation, rules, quests);
+        let store = Self {
+            config,
+            codec,
+            gate: Mutex::new(()),
+        };
+        drop(store.connect_verified()?);
+        Ok(store)
+    }
+
+    fn connect_verified(&self) -> Result<Conn, StoreError> {
+        let socket = verified_socket(&self.config.socket_dir)?;
+        if socket.to_str() != self.config.opts.get_socket() {
+            return Err(StoreError::Unavailable);
+        }
+        let mut conn = Conn::new(self.config.opts.clone()).map_err(|_| StoreError::Unavailable)?;
+        // 查询转换使用 fallible API；遇到非预期表形状不能 panic 或写入。
+        let scope: SessionScope = conn.query_first_opt(
+            "SELECT DATABASE(),CURRENT_USER(),VERSION(),CAST(@@GLOBAL.local_infile AS UNSIGNED),\
+             CAST(@@GLOBAL.skip_networking AS UNSIGNED),CAST(@@SESSION.max_allowed_packet AS UNSIGNED),\
+             CAST(@@SESSION.autocommit AS UNSIGNED)"
+        ).map_err(|_| StoreError::Unavailable)?
+            .ok_or(StoreError::Unavailable)?
+            .map_err(|_| StoreError::Unavailable)?;
+        verify_session_scope(scope)?;
+        let tables: u64 = conn.exec_first_opt(
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME IN ('dof100_rust_schema','dof100_rust_characters') AND ENGINE='InnoDB'",
+            (DATABASE,),
+        ).map_err(|_| StoreError::Unavailable)?
+            .ok_or(StoreError::Unavailable)?
+            .map_err(|_| StoreError::Unavailable)?;
+        if tables != 2 {
+            return Err(StoreError::Unavailable);
+        }
+        let marker: (u32, u64, Option<Vec<u8>>) = conn.exec_first_opt(
+            "SELECT schema_version,rules_generation,CASE WHEN OCTET_LENGTH(marker)=16 THEN marker ELSE NULL END FROM dof100_rust_schema WHERE singleton=?",
+            (1_u8,),
+        ).map_err(|_| StoreError::Unavailable)?
+            .ok_or(StoreError::Unavailable)?
+            .map_err(|_| StoreError::Unavailable)?;
+        if marker.0 != SCHEMA_VERSION
+            || marker.1 != self.config.generation.get()
+            || marker.2.as_deref() != Some(self.config.marker.as_slice())
+        {
+            return Err(StoreError::Unavailable);
+        }
+        Ok(conn)
+    }
+
+    fn read_row<Q: Queryable>(
+        &self,
+        query: &mut Q,
+        locked: bool,
+        owner: AccountId,
+        id: CharacterId,
+    ) -> Result<VersionedCharacter, StoreError> {
+        let row: SqlRow = query
+            .exec_first_opt(
+                if locked {
+                    SELECT_ROW_LOCKED
+                } else {
+                    SELECT_ROW
+                },
+                (id.get(), owner.get()),
+            )
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or(StoreError::NotFound)?
+            .map_err(|_| StoreError::Unavailable)?;
+        let (sql_id, sql_owner, sql_revision, payload) = row;
+        let payload = payload.ok_or(StoreError::Unavailable)?;
+        if payload.len() > MAX_SNAPSHOT_BYTES {
+            return Err(StoreError::Unavailable);
+        }
+        let snapshot = self
+            .codec
+            .decode(&payload)
+            .map_err(|_| StoreError::Unavailable)?;
+        if sql_id != id.get()
+            || sql_owner != owner.get()
+            || snapshot.state.id().get() != sql_id
+            || snapshot.state.owner().get() != sql_owner
+            || snapshot.revision != sql_revision
+        {
+            return Err(StoreError::Unavailable);
+        }
+        Ok(snapshot)
+    }
+
+    fn encode_checked(&self, row: &VersionedCharacter) -> Result<Vec<u8>, StoreError> {
+        let payload = self
+            .codec
+            .encode(row)
+            .map_err(|_| StoreError::Unavailable)?;
+        if &self
+            .codec
+            .decode(&payload)
+            .map_err(|_| StoreError::Unavailable)?
+            != row
+        {
+            return Err(StoreError::Unavailable);
+        }
+        Ok(payload)
+    }
+
+    fn write<T>(
+        &self,
+        op: impl FnOnce(&mut Transaction<'_>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let _guard = self.gate.lock().map_err(|_| StoreError::Unavailable)?;
+        let mut conn = self.connect_verified()?;
+        let mut tx = conn
+            .start_transaction(
+                TxOpts::default().set_isolation_level(Some(IsolationLevel::ReadCommitted)),
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        match op(&mut tx) {
+            Ok(receipt) => committed_receipt(receipt, || tx.commit()),
+            Err(error) => {
+                // 未发送 COMMIT；确认回滚后才保留具体业务错误。
+                tx.rollback().map_err(|_| StoreError::Unavailable)?;
+                Err(error)
+            }
+        }
+        // Conn 在任何分支离开时直接 drop，不可能归还 pool 或自动重放。
+    }
+}
+
+fn committed_receipt<T, E>(
+    candidate: T,
+    commit: impl FnOnce() -> Result<(), E>,
+) -> Result<T, StoreError> {
+    commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
+    Ok(candidate)
+}
+
+impl CharacterRepository for MysqlCharacterRepository<'_> {
+    fn create(&self, state: Character) -> Result<VersionedCharacter, StoreError> {
+        let row = VersionedCharacter { state, revision: 0 };
+        let payload = self.encode_checked(&row)?;
+        self.write(|tx| {
+            tx.exec_drop(
+                INSERT_ROW,
+                (
+                    row.state.id().get(),
+                    row.state.owner().get(),
+                    row.revision,
+                    payload,
+                ),
+            )
+            .map_err(|err| match err {
+                mysql::Error::MySqlError(e) if e.code == 1062 => StoreError::AlreadyExists,
+                _ => StoreError::Unavailable,
+            })?;
+            if tx.affected_rows() != 1 {
+                return Err(StoreError::Unavailable);
+            }
+            Ok(row)
+        })
+    }
+
+    fn load(&self, owner: AccountId, id: CharacterId) -> Result<VersionedCharacter, StoreError> {
+        let _guard = self.gate.lock().map_err(|_| StoreError::Unavailable)?;
+        let mut conn = self.connect_verified()?;
+        self.read_row(&mut conn, false, owner, id)
+    }
+
+    fn save(
+        &self,
+        expected_revision: u64,
+        state: Character,
+    ) -> Result<VersionedCharacter, StoreError> {
+        self.write(|tx| {
+            let current = self.read_row(tx, true, state.owner(), state.id())?;
+            let next = current.checked_replacement(expected_revision, state)?;
+            let payload = self.encode_checked(&next)?;
+            tx.exec_drop(
+                UPDATE_ROW,
+                (
+                    next.revision,
+                    payload,
+                    next.state.id().get(),
+                    next.state.owner().get(),
+                    expected_revision,
+                ),
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+            if tx.affected_rows() != 1 {
+                return Err(StoreError::Unavailable);
+            }
+            Ok(next)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

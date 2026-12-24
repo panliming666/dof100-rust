@@ -248,3 +248,9 @@ pub use native_wear::{
     TitleRecordEvidence, TrustedTitleRecordProjection, VerifiedTitleEligibility,
     original_title_metadata,
 };
+
+mod battle_pass_catalog;
+pub mod battle_pass;
+
+// Independently verified native raid domain policy (no storage or wire).
+pub mod raid_admission;
