@@ -1,5 +1,8 @@
 //! 从真实 C305 已提交回执派生限定的离线成功 body。
-use crate::{CommittedAccountCargo, InventorySyncError, TrustedInventoryProjection, inventory_sync::plan_main_bag};
+use crate::{
+    CommittedAccountCargo, InventorySyncError, TrustedInventoryProjection,
+    inventory_sync::plan_main_bag,
+};
 use dof100_wire::{AccountCargo305Reply, InventoryNotification};
 
 impl CommittedAccountCargo {

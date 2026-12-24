@@ -54,11 +54,13 @@ pub(crate) fn plan_main_bag(
     projection: &TrustedInventoryProjection,
 ) -> Result<InventoryNotification, InventorySyncError> {
     use InventorySyncError as E;
-    if projection.version != (CharacterVersion {
-        owner: character.state.owner(),
-        id: character.state.id(),
-        revision: character.revision,
-    }) {
+    if projection.version
+        != (CharacterVersion {
+            owner: character.state.owner(),
+            id: character.state.id(),
+            revision: character.revision,
+        })
+    {
         return Err(E::VersionMismatch);
     }
     let state = &character.state;
