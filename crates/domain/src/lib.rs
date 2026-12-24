@@ -62,6 +62,7 @@ pub struct Character {
     fatigue: Option<FatigueState>,
     native_bag: Option<NativeBagState>,
     native_wear: Option<NativeWearState>,
+    native_faction: Option<native_faction_state::NativeFactionState>,
 }
 
 impl Character {
@@ -94,6 +95,7 @@ impl Character {
             fatigue: None,
             native_bag: None,
             native_wear: None,
+            native_faction: None,
         })
     }
 
@@ -290,3 +292,11 @@ pub mod native_story_range;
 pub mod native_clear_quests;
 
 pub mod native_auto_quests;
+
+pub mod native_faction_state;
+
+mod native_sort;
+pub use native_sort::{
+    NativeSortCategory, NativeSortError, NativeSortEvidence, NativeSortMove, NativeSortPlan,
+    NativeSortRequest, plan_native_sort,
+};

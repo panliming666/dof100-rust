@@ -1,14 +1,17 @@
-//! 独立 Rust 角色快照格式 V4，兼容读取 V1/V2/V3。不是 C# JSON 格式或 MySQL 协议。
+//! 独立 Rust 角色快照格式 V5，兼容读取 V1–V4；缺少原版阵营状态时逐字保留 V4。不是 C# JSON 格式或 MySQL 协议。
 use crate::VersionedCharacter;
 use dof100_domain::{
     AccountId, Character, CharacterId, EquipmentInstance, FatigueDay, FatigueState, Inventory,
     InventoryRules, ItemId, NativeBagState, NativeStack, NativeTitleInstance, NativeWearState,
     QuestCatalog, QuestId, QuestJournal, QuestProgress,
+    native_faction_question::AnswerState,
+    native_faction_state::{NativeFactionSnapshot, NativeFactionState, NATIVE_FACTION_MAX_QUEST_ID},
 };
 use std::{error::Error, fmt, num::NonZeroU64};
 
 const MAGIC: &[u8; 4] = b"DRST";
-pub const SNAPSHOT_VERSION: u16 = 4;
+pub const SNAPSHOT_VERSION: u16 = 5;
+const LEGACY_WRITE_VERSION: u16 = 4;
 pub const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,7 +72,13 @@ impl<'a> SnapshotCodec<'a> {
         .map_err(|_| SnapshotError::InvalidState)?;
         let mut out = Vec::new();
         out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
+        // Keep the existing byte format for every role without this optional state.
+        let version = if state.native_faction().is_some() {
+            SNAPSHOT_VERSION
+        } else {
+            LEGACY_WRITE_VERSION
+        };
+        out.extend_from_slice(&version.to_le_bytes());
         push_u64(&mut out, self.generation.get());
         push_u64(&mut out, row.revision);
         push_u64(&mut out, state.id().get());
@@ -191,6 +200,14 @@ impl<'a> SnapshotCodec<'a> {
                 }
             }
         }
+        // V5 appends only a known native faction state; None remains V4.
+        if let Some(faction) = state.native_faction() {
+            let faction = faction.snapshot();
+            if faction.owner != state.owner() || faction.character != state.id() {
+                return Err(SnapshotError::InvalidState);
+            }
+            encode_faction(&mut out, faction)?;
+        }
         // CRC32 只用于检测意外损坏，不是认证或加密。
         let checksum = crc32(&out);
         out.extend_from_slice(&checksum.to_le_bytes());
@@ -213,7 +230,7 @@ impl<'a> SnapshotCodec<'a> {
             return Err(SnapshotError::InvalidMagic);
         }
         let version = u16::from_le_bytes(input.array()?);
-        if !matches!(version, 1 | 2 | 3 | SNAPSHOT_VERSION) {
+        if !matches!(version, 1 | 2 | 3 | 4 | SNAPSHOT_VERSION) {
             return Err(SnapshotError::UnsupportedVersion);
         }
         if input.u64()? != self.generation.get() {
@@ -342,6 +359,11 @@ impl<'a> SnapshotCodec<'a> {
                 _ => return Err(SnapshotError::InvalidState),
             }
         };
+        let faction = if version < 5 {
+            None
+        } else {
+            Some(decode_faction(&mut input, owner, id)?)
+        };
         if !input.0.is_empty() {
             return Err(SnapshotError::TrailingData);
         }
@@ -368,8 +390,101 @@ impl<'a> SnapshotCodec<'a> {
                 .initialize_native_wear(wear)
                 .map_err(|_| SnapshotError::InvalidState)?;
         }
+        if let Some(faction) = faction {
+            state.initialize_native_faction(faction).map_err(|_| SnapshotError::InvalidState)?;
+        }
         Ok(VersionedCharacter { state, revision })
     }
+}
+
+fn encode_faction(out: &mut Vec<u8>, faction: &NativeFactionSnapshot) -> Result<(), SnapshotError> {
+    ensure_space(out, 3)?;
+    // V5's presence tag must be 1; a missing state uses canonical V4.
+    out.extend_from_slice(&[1, faction.job, faction.grow_type]);
+    for ids in [&faction.accepted, &faction.completed] {
+        push_count(out, ids.len())?;
+        for id in ids {
+            ensure_space(out, 2)?;
+            out.extend_from_slice(&id.to_le_bytes());
+        }
+    }
+    match faction.prior_choice {
+        None => {
+            ensure_space(out, 1)?;
+            out.push(0);
+        }
+        Some(id) => {
+            ensure_space(out, 3)?;
+            out.push(1);
+            out.extend_from_slice(&id.to_le_bytes());
+        }
+    }
+    for answer in [faction.question_3868, faction.question_3869] {
+        ensure_space(out, 3)?;
+        match answer.answer {
+            None => out.push(0),
+            Some(value) => out.extend_from_slice(&[1, value]),
+        }
+        out.push(u8::from(answer.ready));
+    }
+    Ok(())
+}
+
+fn decode_faction(
+    input: &mut Reader<'_>,
+    owner: AccountId,
+    character: CharacterId,
+) -> Result<NativeFactionState, SnapshotError> {
+    if input.byte()? != 1 {
+        return Err(SnapshotError::InvalidState);
+    }
+    let job = input.byte()?;
+    let grow_type = input.byte()?;
+    fn quest_ids(input: &mut Reader<'_>) -> Result<Vec<u16>, SnapshotError> {
+        let count = input.count(2)?;
+        if count > usize::from(NATIVE_FACTION_MAX_QUEST_ID) {
+            return Err(SnapshotError::InvalidState);
+        }
+        let mut ids = Vec::with_capacity(count);
+        for _ in 0..count {
+            ids.push(u16::from_le_bytes(input.array()?));
+        }
+        Ok(ids)
+    }
+    let accepted = quest_ids(input)?;
+    let completed = quest_ids(input)?;
+    let prior_choice = match input.byte()? {
+        0 => None,
+        1 => Some(u16::from_le_bytes(input.array()?)),
+        _ => return Err(SnapshotError::InvalidState),
+    };
+    fn answer(input: &mut Reader<'_>) -> Result<AnswerState, SnapshotError> {
+        let answer = match input.byte()? {
+            0 => None,
+            1 => Some(input.byte()?),
+            _ => return Err(SnapshotError::InvalidState),
+        };
+        let ready = match input.byte()? {
+            0 => false,
+            1 => true,
+            _ => return Err(SnapshotError::InvalidState),
+        };
+        Ok(AnswerState { answer, ready })
+    }
+    let question_3868 = answer(input)?;
+    let question_3869 = answer(input)?;
+    NativeFactionState::restore(NativeFactionSnapshot {
+        owner,
+        character,
+        job,
+        grow_type,
+        accepted,
+        completed,
+        prior_choice,
+        question_3868,
+        question_3869,
+    })
+    .map_err(|_| SnapshotError::InvalidState)
 }
 
 fn ensure_space(out: &[u8], extra: usize) -> Result<(), SnapshotError> {
@@ -610,7 +725,7 @@ mod codec_tests {
         let codec = SnapshotCodec::new(nz(1), &rules, &catalog);
         let bytes = codec.encode(&row(&rules, &catalog)).unwrap();
         let mut invalid = bytes.clone();
-        invalid[4..6].copy_from_slice(&5_u16.to_le_bytes());
+        invalid[4..6].copy_from_slice(&6_u16.to_le_bytes());
         recheck(&mut invalid);
         assert_eq!(
             codec.decode(&invalid),

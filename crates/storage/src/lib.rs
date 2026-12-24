@@ -34,6 +34,13 @@ impl VersionedCharacter {
         if self.state.native_wear().is_some() && state.native_wear().is_none() {
             return Err(StoreError::NativeStateWouldBeLost);
         }
+        // Stage A only restores/initializes trusted faction state. Do not
+        // let a generic asset write erase or change established native evidence.
+        if self.state.native_faction().is_some()
+            && self.state.native_faction() != state.native_faction()
+        {
+            return Err(StoreError::NativeStateWouldBeLost);
+        }
         let revision = self
             .revision
             .checked_add(1)
@@ -63,7 +70,7 @@ impl fmt::Display for StoreError {
             Self::Unavailable => "character store unavailable",
             Self::CommitOutcomeUnknown => "commit outcome unknown; reopen and reconcile",
             Self::NativeStateWouldBeLost => {
-                "refusing to erase initialized native slot or worn state"
+                "refusing to lose initialized native character state"
             }
         })
     }
