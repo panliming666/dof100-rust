@@ -58,3 +58,6 @@ mod tests {
         assert!(opts.get_compress().is_none());
     }
 }
+
+#[cfg(unix)]
+pub mod native_birth;

@@ -9,8 +9,15 @@ use dof100_domain::{
     },
     native_birth_item_ledger::NativeBirthItemLedger,
     native_fresh_role::NativeFreshRoleProfile,
+    native_starter_move::{NativeStarterMoveState, StarterMoveScope},
 };
 use std::{collections::BTreeMap, sync::RwLock};
+
+#[path = "memory_native_starter_move.rs"]
+mod starter_move;
+pub use starter_move::{
+    MemoryStarterMoveError, MemoryStarterMoveReceipt, NativeMemoryStarterSelection,
+};
 
 #[path = "memory_native_tutorial.rs"]
 mod tutorial;
@@ -138,6 +145,7 @@ pub struct NativeCommittedRoleRecord {
     revision: u64,
     birth_profile: NativeFreshRoleProfile,
     items: NativeBirthItemLedger,
+    live_starter: NativeStarterMoveState,
     native_quests: NativeLiveQuestLedger,
     tutorial_finished: bool,
 }
@@ -151,8 +159,14 @@ impl NativeCommittedRoleRecord {
     pub fn birth_profile(&self) -> &NativeFreshRoleProfile {
         &self.birth_profile
     }
+    /// Immutable historical birth ledger, NOT the current equipment inventory.
+    /// NRB1 encodes only a role at its original revision zero.
     pub fn items(&self) -> &NativeBirthItemLedger {
         &self.items
+    }
+    /// Sole current starter asset authority, read-only outside this repository.
+    pub fn live_starter(&self) -> &NativeStarterMoveState {
+        &self.live_starter
     }
     /// Actual live role flag; the birth profile remains immutable historical initialization.
     pub fn tutorial_finished(&self) -> bool {
@@ -343,11 +357,22 @@ impl MemoryNativeBirthRepository {
         if current.roles.contains_key(&identity.id) {
             return Err(E::AllocationMismatch);
         }
+        let live_starter = NativeStarterMoveState::from_birth(
+            StarterMoveScope {
+                owner: caller,
+                character: identity.id,
+                revision: 0,
+            },
+            candidate.profile(),
+            candidate.items(),
+        )
+        .map_err(|_| E::AllocationMismatch)?;
         let role = NativeCommittedRoleRecord {
             identity: identity.clone(),
             revision: 0,
             birth_profile: candidate.profile().clone(),
             items: candidate.items().clone(),
+            live_starter,
             native_quests: NativeLiveQuestLedger::fresh(),
             tutorial_finished: false,
         };
