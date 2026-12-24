@@ -4,7 +4,9 @@
 use dof100_domain::{
     AccountId, Character, CharacterId, InventoryRules, QuestCatalog,
     native_faction_question::AnswerState,
-    native_faction_state::{NativeFactionAnswerEffect, NativeFactionLocation, NativeFactionSnapshot, NativeFactionState},
+    native_faction_state::{
+        NativeFactionAnswerEffect, NativeFactionLocation, NativeFactionSnapshot, NativeFactionState,
+    },
 };
 use dof100_mysql_adapter::{MysqlCharacterRepository, SyntheticMysqlConfig};
 use dof100_server::{ErrorCode, FactionAnswerService, TrustedFactionAnswerContext};
@@ -20,31 +22,65 @@ fn config() -> SyntheticMysqlConfig {
         *b = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap();
     }
     SyntheticMysqlConfig::new(
-        Path::new(&std::env::var("DOF100_MYSQL_TEST_SOCKET_DIR").expect("explicit isolated Unix socket directory")),
+        Path::new(
+            &std::env::var("DOF100_MYSQL_TEST_SOCKET_DIR")
+                .expect("explicit isolated Unix socket directory"),
+        ),
         std::env::var("DOF100_MYSQL_TEST_PASSWORD").expect("dedicated synthetic runtime password"),
         NonZeroU64::MIN,
         marker,
-    ).unwrap()
+    )
+    .unwrap()
 }
-fn owner() -> AccountId { AccountId::new(501).unwrap() }
-fn id(n: u64) -> CharacterId { CharacterId::new(n).unwrap() }
+fn owner() -> AccountId {
+    AccountId::new(501).unwrap()
+}
+fn id(n: u64) -> CharacterId {
+    CharacterId::new(n).unwrap()
+}
 fn role(n: u64, job: u8, question: u16, answer: AnswerState) -> Character {
     let mut role = Character::restore(id(n), owner(), format!("合成阵营{n}"), 85, 100).unwrap();
-    role.initialize_native_faction(NativeFactionState::restore(NativeFactionSnapshot {
-        owner: owner(), character: id(n), job, grow_type: 2,
-        accepted: vec![question], completed: vec![3867], prior_choice: None,
-        question_3868: if question == 3868 { answer } else { AnswerState::default() },
-        question_3869: if question == 3869 { answer } else { AnswerState::default() },
-    }).unwrap()).unwrap();
+    role.initialize_native_faction(
+        NativeFactionState::restore(NativeFactionSnapshot {
+            owner: owner(),
+            character: id(n),
+            job,
+            grow_type: 2,
+            accepted: vec![question],
+            completed: vec![3867],
+            prior_choice: None,
+            question_3868: if question == 3868 {
+                answer
+            } else {
+                AnswerState::default()
+            },
+            question_3869: if question == 3869 {
+                answer
+            } else {
+                AnswerState::default()
+            },
+        })
+        .unwrap(),
+    )
+    .unwrap();
     role
 }
 fn version(row: &VersionedCharacter) -> CharacterVersion {
-    CharacterVersion { owner: row.state.owner(), id: row.state.id(), revision: row.revision }
+    CharacterVersion {
+        owner: row.state.owner(),
+        id: row.state.id(),
+        revision: row.revision,
+    }
 }
 fn context(row: &VersionedCharacter) -> TrustedFactionAnswerContext {
     TrustedFactionAnswerContext {
         version: version(row),
-        location: NativeFactionLocation { current_player: true, in_town: true, town: 22, area: 3 },
+        location: NativeFactionLocation {
+            current_player: true,
+            in_town: true,
+            town: 22,
+            area: 3,
+        },
     }
 }
 fn body(question: u16, answer: u8) -> [u8; 6] {
@@ -63,24 +99,41 @@ fn mysql84_v1_native_faction_answer_contract() {
     let store = MysqlCharacterRepository::open(config(), &rules, &quests).unwrap();
     let other = MysqlCharacterRepository::open(config(), &rules, &quests).unwrap();
     let svc = FactionAnswerService::new(&store);
-    let first = store.create(role(18000, 0, 3868, AnswerState::default())).unwrap();
-    let receipt = svc.answer_trusted(owner(), version(&first), context(&first), &body(3868, 2)).unwrap();
+    let first = store
+        .create(role(18000, 0, 3868, AnswerState::default()))
+        .unwrap();
+    let receipt = svc
+        .answer_trusted(owner(), version(&first), context(&first), &body(3868, 2))
+        .unwrap();
     assert_eq!(receipt.effect(), NativeFactionAnswerEffect::Recorded);
     let saved = read(&other, 18000);
     assert_eq!(receipt.character(), &saved);
     assert_eq!(saved.revision, 1);
     assert_eq!(saved.state.gold(), 100);
     let mut expected = first.state.native_faction().unwrap().snapshot().clone();
-    expected.question_3868 = AnswerState { answer: Some(2), ready: true };
+    expected.question_3868 = AnswerState {
+        answer: Some(2),
+        ready: true,
+    };
     assert_eq!(saved.state.native_faction().unwrap().snapshot(), &expected);
-    let replay = svc.answer_trusted(owner(), version(&saved), context(&saved), &body(3868, 2)).unwrap();
+    let replay = svc
+        .answer_trusted(owner(), version(&saved), context(&saved), &body(3868, 2))
+        .unwrap();
     assert_eq!(replay.effect(), NativeFactionAnswerEffect::Replay);
     assert_eq!(replay.character(), &saved);
-    assert_eq!(svc.answer_trusted(owner(), version(&saved), context(&saved), &body(3868, 1)), Err(ErrorCode::Conflict));
-    assert_eq!(svc.answer_trusted(owner(), version(&first), context(&first), &body(3868, 2)), Err(ErrorCode::Conflict));
+    assert_eq!(
+        svc.answer_trusted(owner(), version(&saved), context(&saved), &body(3868, 1)),
+        Err(ErrorCode::Conflict)
+    );
+    assert_eq!(
+        svc.answer_trusted(owner(), version(&first), context(&first), &body(3868, 2)),
+        Err(ErrorCode::Conflict)
+    );
     assert_eq!(read(&other, 18000), saved);
 
-    let race = store.create(role(18001, 11, 3869, AnswerState::default())).unwrap();
+    let race = store
+        .create(role(18001, 11, 3869, AnswerState::default()))
+        .unwrap();
     let barrier = Barrier::new(2);
     let outcomes = std::thread::scope(|scope| {
         let a = scope.spawn(|| {
@@ -89,24 +142,68 @@ fn mysql84_v1_native_faction_answer_contract() {
         });
         let b = scope.spawn(|| {
             barrier.wait();
-            FactionAnswerService::new(&other).answer_trusted(owner(), version(&race), context(&race), &body(3869, 1))
+            FactionAnswerService::new(&other).answer_trusted(
+                owner(),
+                version(&race),
+                context(&race),
+                &body(3869, 1),
+            )
         });
         [a.join().unwrap(), b.join().unwrap()]
     });
     assert_eq!(outcomes.iter().filter(|r| r.is_ok()).count(), 1);
-    assert_eq!(outcomes.iter().filter(|r| **r == Err(ErrorCode::Conflict)).count(), 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|r| **r == Err(ErrorCode::Conflict))
+            .count(),
+        1
+    );
     let race_saved = read(&other, 18001);
     assert_eq!(race_saved.revision, 1);
-    assert_eq!(race_saved.state.native_faction().unwrap().snapshot().question_3869, AnswerState { answer: Some(1), ready: true });
+    assert_eq!(
+        race_saved
+            .state
+            .native_faction()
+            .unwrap()
+            .snapshot()
+            .question_3869,
+        AnswerState {
+            answer: Some(1),
+            ready: true
+        }
+    );
 
     // Existing fixture's real BEFORE UPDATE trigger blocks both IDs.
     // A first answer must fail and roll back; a same-answer replay on the
     // other blocked row must succeed because it never issues UPDATE.
-    let blocked = store.create(role(900, 0, 3868, AnswerState::default())).unwrap();
-    assert_eq!(svc.answer_trusted(owner(), version(&blocked), context(&blocked), &body(3868, 1)), Err(ErrorCode::Unavailable));
+    let blocked = store
+        .create(role(900, 0, 3868, AnswerState::default()))
+        .unwrap();
+    assert_eq!(
+        svc.answer_trusted(
+            owner(),
+            version(&blocked),
+            context(&blocked),
+            &body(3868, 1)
+        ),
+        Err(ErrorCode::Unavailable)
+    );
     assert_eq!(read(&other, 900), blocked);
-    let seeded = store.create(role(1900, 0, 3868, AnswerState { answer: Some(1), ready: true })).unwrap();
-    let no_write = svc.answer_trusted(owner(), version(&seeded), context(&seeded), &body(3868, 1)).unwrap();
+    let seeded = store
+        .create(role(
+            1900,
+            0,
+            3868,
+            AnswerState {
+                answer: Some(1),
+                ready: true,
+            },
+        ))
+        .unwrap();
+    let no_write = svc
+        .answer_trusted(owner(), version(&seeded), context(&seeded), &body(3868, 1))
+        .unwrap();
     assert_eq!(no_write.effect(), NativeFactionAnswerEffect::Replay);
     assert_eq!(no_write.character(), &seeded);
     assert_eq!(read(&other, 1900), seeded);
@@ -122,16 +219,41 @@ fn mysql84_v1_native_faction_answer_restart() {
     for (n, question, answer) in [(18000, 3868, 2), (18001, 3869, 1)] {
         let row = read(&store, n);
         assert_eq!(row.revision, 1);
-        let expected = if question == 3868 { row.state.native_faction().unwrap().snapshot().question_3868 } else { row.state.native_faction().unwrap().snapshot().question_3869 };
-        assert_eq!(expected, AnswerState { answer: Some(answer), ready: true });
+        let expected = if question == 3868 {
+            row.state.native_faction().unwrap().snapshot().question_3868
+        } else {
+            row.state.native_faction().unwrap().snapshot().question_3869
+        };
+        assert_eq!(
+            expected,
+            AnswerState {
+                answer: Some(answer),
+                ready: true
+            }
+        );
         assert_eq!(row.state.gold(), 100);
-        let replay = FactionAnswerService::new(&store).answer_trusted(owner(), version(&row), context(&row), &body(question, answer)).unwrap();
+        let replay = FactionAnswerService::new(&store)
+            .answer_trusted(
+                owner(),
+                version(&row),
+                context(&row),
+                &body(question, answer),
+            )
+            .unwrap();
         assert_eq!(replay.effect(), NativeFactionAnswerEffect::Replay);
         assert_eq!(replay.character(), &row);
     }
     let blocked = read(&store, 900);
     assert_eq!(blocked.revision, 0);
-    assert_eq!(blocked.state.native_faction().unwrap().snapshot().question_3868, AnswerState::default());
+    assert_eq!(
+        blocked
+            .state
+            .native_faction()
+            .unwrap()
+            .snapshot()
+            .question_3868,
+        AnswerState::default()
+    );
     assert_eq!(read(&store, 1900).revision, 0);
     println!("MYSQL84_V1_NATIVE_FACTION_ANSWER_RESTART_PASS");
 }
