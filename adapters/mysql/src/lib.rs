@@ -2,6 +2,8 @@
 //! 不接入 C# 存档、真实账号、游戏协议或网络。主 workspace 不依赖本 crate。
 
 #[cfg(unix)]
+mod fatigue_native;
+#[cfg(unix)]
 mod repository;
 #[cfg(unix)]
 mod seria_native;
