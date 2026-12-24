@@ -257,8 +257,10 @@ pub mod raid_admission;
 
 mod account_cargo;
 pub use account_cargo::{
+    ACCOUNT_CARGO_FIRST_EXPANSION_GOLD, ACCOUNT_CARGO_FIRST_EXPANSION_SLOTS,
     ACCOUNT_CARGO_INITIAL_SLOTS, ACCOUNT_CARGO_OPEN_GOLD, ACCOUNT_CARGO_OPEN_LEVEL,
-    AccountCargoError, AccountCargoHeader, AccountCargoOpenPlan, plan_account_cargo_open,
+    AccountCargoError, AccountCargoExpansionError, AccountCargoExpansionPlan, AccountCargoHeader,
+    AccountCargoOpenPlan, plan_account_cargo_first_expansion, plan_account_cargo_open,
 };
 
 mod roger_production;

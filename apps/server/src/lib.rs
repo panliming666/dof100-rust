@@ -260,3 +260,9 @@ pub use native_charm::{CommittedCharmMove, NativeCharmService};
 
 mod seria21_wallet;
 pub use seria21_wallet::Seria21KnownReplyParts;
+
+mod account_cargo_expansion;
+pub use account_cargo_expansion::{
+    AccountCargoExpansionService, CommittedAccountCargoExpansion, ExpansionCeraEvidence,
+    TrustedExpansionCeraEvidence,
+};
