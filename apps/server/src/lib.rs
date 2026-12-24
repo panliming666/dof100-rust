@@ -45,6 +45,7 @@ pub enum ErrorCode {
     InvalidCommand,
     Conflict,
     InsufficientGold,
+    InsufficientFatigue,
     InsufficientItems,
     CapacityExceeded,
     Overflow,
@@ -191,3 +192,8 @@ where
 
 mod quest;
 pub use quest::{CharacterQuestEvent, QuestService};
+
+mod fatigue;
+pub use fatigue::{
+    FatigueReceipt, FatigueRefreshReceipt, OrdinaryEntryEvent, OrdinaryEntryService,
+};

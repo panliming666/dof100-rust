@@ -1,12 +1,14 @@
 //! 合成测试入口。本阶段没有网络监听，也不处理真实客户端连接。
 
 use dof100_domain::{
-    AccountId, Character, CharacterId, InventoryError, InventoryRules, ItemChange, ItemId, Product,
-    ProductCatalog, ProductId, PurchaseLine, QuestCatalog, QuestDefinition, QuestId, QuestProgress,
-    QuestSignal, QuestStep, VerifiedQuestEvent,
+    AccountId, Character, CharacterId, DungeonId, FatigueDay, FatigueState, InventoryError,
+    InventoryRules, ItemChange, ItemId, OrdinaryDungeonCatalog, Product, ProductCatalog, ProductId,
+    PurchaseLine, QuestCatalog, QuestDefinition, QuestId, QuestProgress, QuestSignal, QuestStep,
+    VerifiedQuestEvent,
 };
 use dof100_server::{
-    CharacterQuestEvent, CharacterRef, CharacterService, Command, ErrorCode, QuestService, Response,
+    CharacterQuestEvent, CharacterRef, CharacterService, Command, ErrorCode, OrdinaryEntryEvent,
+    OrdinaryEntryService, QuestService, Response,
 };
 use dof100_storage::{
     CharacterInventoryRepository, CharacterPurchaseRepository, CharacterRepository,
@@ -262,6 +264,47 @@ fn quest_self_test() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn fatigue_self_test() -> Result<(), Box<dyn Error>> {
+    let store = MemoryCharacterRepository::default();
+    let owner = AccountId::new(1)?;
+    let id = CharacterId::new(1)?;
+    let dungeon = DungeonId::new(1)?;
+    let catalog = OrdinaryDungeonCatalog::new([dungeon])?;
+    let mut state = Character::new(id, owner, "合成疲劳".into())?;
+    state.initialize_fatigue(FatigueState::fresh(FatigueDay::from_unix_seconds(0)))?;
+    let initial = store.create(state)?;
+    let key = CharacterVersion {
+        owner,
+        id,
+        revision: initial.revision,
+    };
+    let service = OrdinaryEntryService::new(&store, &catalog, || 0);
+    let event = OrdinaryEntryEvent {
+        owner,
+        character: id,
+        dungeon,
+        entry_id: NonZeroU64::new(1).unwrap(),
+    };
+    let Ok(receipt) = service.admit_trusted(owner, key, event) else {
+        return Err(io::Error::other("ordinary fatigue transaction failed").into());
+    };
+    let correct = receipt.character.revision == 1
+        && receipt.character.state.fatigue().map(|s| s.remaining()) == Some(155)
+        && receipt.notification
+            == dof100_wire::ServerBody::Fatigue {
+                used: 1,
+                limit: 156,
+            }
+        && service.admit_trusted(owner, key, event) == Err(ErrorCode::Conflict);
+    if !correct {
+        return Err(io::Error::other("ordinary fatigue self-test failed").into());
+    }
+    println!(
+        "FATIGUE_SELF_TEST_PASS revision=1 remaining=155 used=1 limit=156 backend=memory network=disabled"
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -300,19 +343,26 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        [flag] if flag == "--fatigue-self-test" => match fatigue_self_test() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
         [flag] if flag == "--version" => {
             println!("dof100-server {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         [] => {
             println!(
-                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test, --quest-self-test or --version."
+                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test, --quest-self-test, --fatigue-self-test or --version."
             );
             ExitCode::SUCCESS
         }
         [flag] if flag == "--help" || flag == "-h" => {
             println!(
-                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test, --quest-self-test or --version."
+                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test, --quest-self-test, --fatigue-self-test or --version."
             );
             ExitCode::SUCCESS
         }

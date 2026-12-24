@@ -12,6 +12,7 @@ version = "0.1.0"
 dependencies = [
  "dof100-domain",
  "dof100-storage",
+ "dof100-wire",
 ]
 
 [[package]]

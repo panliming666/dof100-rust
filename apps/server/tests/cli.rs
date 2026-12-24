@@ -74,3 +74,16 @@ fn quest_self_test_entry_point_succeeds() {
         "QUEST_SELF_TEST_PASS revision=2 gold=5 items=2 backend=memory network=disabled"
     );
 }
+
+#[test]
+fn fatigue_self_test_entry_point_succeeds() {
+    let output = Command::new(env!("CARGO_BIN_EXE_dof100-server"))
+        .arg("--fatigue-self-test")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "FATIGUE_SELF_TEST_PASS revision=1 remaining=155 used=1 limit=156 backend=memory network=disabled"
+    );
+}

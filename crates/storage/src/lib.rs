@@ -114,3 +114,6 @@ pub use snapshot::{MAX_SNAPSHOT_BYTES, SNAPSHOT_VERSION, SnapshotCodec, Snapshot
 mod file_repository;
 #[cfg(unix)]
 pub use file_repository::{FileRepositoryError, SnapshotFileRepository};
+
+mod fatigue;
+pub use fatigue::{CharacterFatigueRepository, FatigueTransactionError};

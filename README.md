@@ -95,3 +95,15 @@ Rust 角色快照 V1 已提供独立字节编码/恢复接口 `SnapshotCodec`：
 Unix 合成文件仓储 `SnapshotFileRepository` 可在独立测试目录真实创建、提交和重新打开 V1 完整快照；采用同目录临时文件写入/同步/原子重命名/目录同步，单目录独占标记及已有角色版本校验。失败路径与并发测试使用可丢弃合成目录。仅适合小规模持久化正确性验收，不是生产 MySQL、跨进程并发或数据库性能替代。
 
 `dof100-wire` 已按固定 C# 源码基线建立独立通用帧范围解析，以及普通疲劳通知、接受/放弃任务成功消息体的限定布局测试。只读未验证帧、无校验计算、完整帧生成、登录、网络或游戏操作；真实客户端兼容未验收。详见 [协议证据和界限](docs/WIRE_BASELINE.md)。
+
+首个基于真实 C# 生产规则的玩法子集：普通单人副本一点评估及每日疲劳（默认156，中国06:00日界），独立可信入口、角色版本 CAS、事件重复保护和已提交后 N36 消息体。规则仅适用于可信目录显式允许的普通一点评估，不内置真实副本ID，不代表实际客户端入场或特殊规则。角色快照升级至 V2，兼容读取 V1 且疲劳缺失不隐式补满。
+
+```sh
+cargo run -p dof100-server --release --locked --offline -- --fatigue-self-test
+```
+
+```text
+FATIGUE_SELF_TEST_PASS revision=1 remaining=155 used=1 limit=156 backend=memory network=disabled
+```
+
+详见 [固定 C# 疲劳规则及边界](docs/FATIGUE_BASELINE.md)。

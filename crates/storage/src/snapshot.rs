@@ -1,13 +1,13 @@
-//! 独立 Rust 角色快照格式 V1。不是 C# JSON 格式或 MySQL 协议。
+//! 独立 Rust 角色快照格式 V2，兼容读取 V1。不是 C# JSON 格式或 MySQL 协议。
 use crate::VersionedCharacter;
 use dof100_domain::{
-    AccountId, Character, CharacterId, Inventory, InventoryRules, ItemId, QuestCatalog, QuestId,
-    QuestJournal, QuestProgress,
+    AccountId, Character, CharacterId, FatigueDay, FatigueState, Inventory, InventoryRules, ItemId,
+    QuestCatalog, QuestId, QuestJournal, QuestProgress,
 };
 use std::{error::Error, fmt, num::NonZeroU64};
 
 const MAGIC: &[u8; 4] = b"DRST";
-pub const SNAPSHOT_VERSION: u16 = 1;
+pub const SNAPSHOT_VERSION: u16 = 2;
 pub const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,6 +107,31 @@ impl<'a> SnapshotCodec<'a> {
             ensure_space(&out, 8)?;
             push_u64(&mut out, id.get());
         }
+        // V2 尾部：可选疲劳状态。旧 V1 不含此字段，读取时保留缺失。
+        match state.fatigue() {
+            None => {
+                ensure_space(&out, 1)?;
+                out.push(0);
+            }
+            Some(fatigue) => {
+                ensure_space(&out, 14)?;
+                out.push(1);
+                out.extend_from_slice(&fatigue.limit().to_le_bytes());
+                out.extend_from_slice(&fatigue.remaining().to_le_bytes());
+                match fatigue.day() {
+                    None => out.push(0),
+                    Some(day) => {
+                        out.push(1);
+                        out.extend_from_slice(&day.ordinal().to_le_bytes());
+                    }
+                }
+                push_count(&mut out, fatigue.consumed_entries().count())?;
+                for id in fatigue.consumed_entries() {
+                    ensure_space(&out, 8)?;
+                    push_u64(&mut out, id.get());
+                }
+            }
+        }
         // CRC32 只用于检测意外损坏，不是认证或加密。
         let checksum = crc32(&out);
         out.extend_from_slice(&checksum.to_le_bytes());
@@ -128,7 +153,8 @@ impl<'a> SnapshotCodec<'a> {
         if input.take(4)? != MAGIC {
             return Err(SnapshotError::InvalidMagic);
         }
-        if u16::from_le_bytes(input.array()?) != SNAPSHOT_VERSION {
+        let version = u16::from_le_bytes(input.array()?);
+        if version != 1 && version != SNAPSHOT_VERSION {
             return Err(SnapshotError::UnsupportedVersion);
         }
         if input.u64()? != self.generation.get() {
@@ -165,6 +191,33 @@ impl<'a> SnapshotCodec<'a> {
         for _ in 0..input.count(8)? {
             events.push(NonZeroU64::new(input.u64()?).ok_or(SnapshotError::InvalidState)?);
         }
+        let fatigue = if version == 1 {
+            None
+        } else {
+            match input.byte()? {
+                0 => None,
+                1 => {
+                    let limit = u16::from_le_bytes(input.array()?);
+                    let remaining = u16::from_le_bytes(input.array()?);
+                    let day = match input.byte()? {
+                        0 => None,
+                        1 => Some(FatigueDay::from_ordinal(i64::from_le_bytes(input.array()?))),
+                        _ => return Err(SnapshotError::InvalidState),
+                    };
+                    let mut entries = Vec::new();
+                    for _ in 0..input.count(8)? {
+                        entries.push(
+                            NonZeroU64::new(input.u64()?).ok_or(SnapshotError::InvalidState)?,
+                        );
+                    }
+                    Some(
+                        FatigueState::restore(limit, remaining, day, entries)
+                            .map_err(|_| SnapshotError::InvalidState)?,
+                    )
+                }
+                _ => return Err(SnapshotError::InvalidState),
+            }
+        };
         if !input.0.is_empty() {
             return Err(SnapshotError::TrailingData);
         }
@@ -172,10 +225,15 @@ impl<'a> SnapshotCodec<'a> {
             Inventory::from_counts(self.rules, counts).map_err(|_| SnapshotError::InvalidState)?;
         let quests = QuestJournal::restore(self.quests, records, events)
             .map_err(|_| SnapshotError::InvalidState)?;
-        let state =
+        let mut state =
             Character::restore_with_inventory(id, owner, name.to_owned(), level, gold, inventory)
                 .map_err(|_| SnapshotError::InvalidState)?
                 .with_restored_quests(quests);
+        if let Some(fatigue) = fatigue {
+            state
+                .initialize_fatigue(fatigue)
+                .map_err(|_| SnapshotError::InvalidState)?;
+        }
         Ok(VersionedCharacter { state, revision })
     }
 }
@@ -418,7 +476,7 @@ mod codec_tests {
         let codec = SnapshotCodec::new(nz(1), &rules, &catalog);
         let bytes = codec.encode(&row(&rules, &catalog)).unwrap();
         let mut invalid = bytes.clone();
-        invalid[4..6].copy_from_slice(&2_u16.to_le_bytes());
+        invalid[4..6].copy_from_slice(&3_u16.to_le_bytes());
         recheck(&mut invalid);
         assert_eq!(
             codec.decode(&invalid),
@@ -483,6 +541,65 @@ mod codec_tests {
         assert_eq!(
             QuestJournal::restore(&c, [(quest(1), QuestProgress::Completed)], [nz(1), nz(1)]),
             Err(dof100_domain::QuestError::InvalidJournal)
+        );
+    }
+
+    #[test]
+    fn v1_read_migrates_without_implicit_fatigue_refill_and_preserves_all_assets() {
+        let rules = rules();
+        let catalog = catalog();
+        let codec = SnapshotCodec::new(nz(1), &rules, &catalog);
+        let row = row(&rules, &catalog);
+        let mut v1 = codec.encode(&row).unwrap();
+        let tail = v1.len() - 5;
+        assert_eq!(v1[tail], 0);
+        v1.remove(tail); // V1 has no optional-fatigue tag.
+        v1[4..6].copy_from_slice(&1_u16.to_le_bytes());
+        recheck(&mut v1);
+        assert_eq!(codec.decode(&v1).unwrap(), row);
+        assert_eq!(codec.decode(&v1).unwrap().state.fatigue(), None);
+        let migrated = codec.encode(&codec.decode(&v1).unwrap()).unwrap();
+        assert_eq!(&migrated[4..6], &2_u16.to_le_bytes());
+        assert_eq!(codec.decode(&migrated).unwrap(), row);
+    }
+
+    #[test]
+    fn v2_fatigue_roundtrip_and_invalid_fields_are_rejected() {
+        let rules = rules();
+        let catalog = catalog();
+        let codec = SnapshotCodec::new(nz(1), &rules, &catalog);
+        let mut original = row(&rules, &catalog);
+        original
+            .state
+            .initialize_fatigue(
+                FatigueState::restore(156, 25, Some(FatigueDay::from_ordinal(-1)), [nz(1), nz(2)])
+                    .unwrap(),
+            )
+            .unwrap();
+        let bytes = codec.encode(&original).unwrap();
+        assert_eq!(codec.decode(&bytes).unwrap(), original);
+        // 1 tag + 2 limit + 2 remaining + 1 day tag + 8 day + 4 count + 16 ids.
+        let start = bytes.len() - 4 - 34;
+        let mut invalid = bytes.clone();
+        invalid[start + 3..start + 5].copy_from_slice(&157_u16.to_le_bytes());
+        recheck(&mut invalid);
+        assert_eq!(codec.decode(&invalid), Err(SnapshotError::InvalidState));
+        let mut invalid = bytes.clone();
+        invalid[start + 5] = 2;
+        recheck(&mut invalid);
+        assert_eq!(codec.decode(&invalid), Err(SnapshotError::InvalidState));
+        let mut invalid = bytes.clone();
+        invalid[start + 26..start + 34].copy_from_slice(&1_u64.to_le_bytes());
+        recheck(&mut invalid);
+        assert_eq!(codec.decode(&invalid), Err(SnapshotError::InvalidState));
+        let mut undated = row(&rules, &catalog);
+        undated
+            .state
+            .initialize_fatigue(FatigueState::restore(156, 12, None, []).unwrap())
+            .unwrap();
+        assert_eq!(
+            codec.decode(&codec.encode(&undated).unwrap()).unwrap(),
+            undated
         );
     }
 }

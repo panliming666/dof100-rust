@@ -59,6 +59,7 @@ pub struct Character {
     gold: u64,
     inventory: Inventory,
     quests: QuestJournal,
+    fatigue: Option<FatigueState>,
 }
 
 impl Character {
@@ -88,6 +89,7 @@ impl Character {
             gold,
             inventory: Inventory::default(),
             quests: QuestJournal::default(),
+            fatigue: None,
         })
     }
 
@@ -212,4 +214,10 @@ mod quest;
 pub use quest::{
     QuestCatalog, QuestDefinition, QuestError, QuestId, QuestJournal, QuestProgress, QuestSignal,
     QuestStep, VerifiedQuestEvent,
+};
+
+mod fatigue;
+pub use fatigue::{
+    DEFAULT_FATIGUE_LIMIT, DungeonId, FatigueDay, FatigueError, FatigueState, ORDINARY_ENTRY_COST,
+    OrdinaryDungeonCatalog,
 };
