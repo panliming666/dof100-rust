@@ -93,11 +93,18 @@ impl NativeTutorialRun {
         profile: &NativeFreshRoleProfile,
         requested_dungeon: u32,
     ) -> Result<Self, TutorialError> {
-        let route = ordinary_tutorial(profile.career().job()).ok_or(TutorialError::RouteMismatch)?;
+        let route =
+            ordinary_tutorial(profile.career().job()).ok_or(TutorialError::RouteMismatch)?;
         if profile.tutorial_finished() || route.dungeon != requested_dungeon {
             return Err(TutorialError::RouteMismatch);
         }
-        Ok(Self { origin: scope, scope, route, loaded: None, phase: Phase::Pending })
+        Ok(Self {
+            origin: scope,
+            scope,
+            route,
+            loaded: None,
+            phase: Phase::Pending,
+        })
     }
 
     pub fn scope(&self) -> TutorialScope {
@@ -109,7 +116,10 @@ impl NativeTutorialRun {
     }
 
     fn verify(&self, scope: TutorialScope) -> Result<(), TutorialError> {
-        if scope.owner != self.scope.owner || scope.character != self.scope.character || scope.run != self.scope.run {
+        if scope.owner != self.scope.owner
+            || scope.character != self.scope.character
+            || scope.run != self.scope.run
+        {
             return Err(TutorialError::WrongRun);
         }
         if scope.revision != self.scope.revision {
@@ -120,7 +130,11 @@ impl NativeTutorialRun {
 
     fn next_scope(&self) -> Result<TutorialScope, TutorialError> {
         Ok(TutorialScope {
-            revision: self.scope.revision.checked_add(1).ok_or(TutorialError::RevisionOverflow)?,
+            revision: self
+                .scope
+                .revision
+                .checked_add(1)
+                .ok_or(TutorialError::RevisionOverflow)?,
             ..self.scope
         })
     }
@@ -138,7 +152,11 @@ impl NativeTutorialRun {
         if self.phase != Phase::Pending {
             return Err(TutorialError::NotPending);
         }
-        let room = *self.route.rooms.iter().find(|r| (r.map, r.x, r.y) == (map, x, y))
+        let room = *self
+            .route
+            .rooms
+            .iter()
+            .find(|r| (r.map, r.x, r.y) == (map, x, y))
             .ok_or(TutorialError::WrongRoom)?;
         if self.loaded.is_none() && self.route.rooms.first() != Some(&room) {
             return Err(TutorialError::WrongRoom);
@@ -165,7 +183,9 @@ impl NativeTutorialRun {
         if self.phase != Phase::Pending {
             return Err(TutorialError::NotPending);
         }
-        let room = self.loaded.filter(|r| r.map == map && map == self.route.boss_map)
+        let room = self
+            .loaded
+            .filter(|r| r.map == map && map == self.route.boss_map)
             .ok_or(TutorialError::WrongRoom)?;
         let mut killed = BTreeSet::new();
         for actor in defeated {
@@ -176,7 +196,8 @@ impl NativeTutorialRun {
                 return Err(TutorialError::DuplicateActor);
             }
         }
-        let all_enemies = !room.enemies.is_empty() && room.enemies.iter().all(|a| killed.contains(a));
+        let all_enemies =
+            !room.enemies.is_empty() && room.enemies.iter().all(|a| killed.contains(a));
         let all_bosses = !self.route.boss_actors.is_empty()
             && self.route.boss_actors.iter().all(|a| killed.contains(a));
         // Fixed 7115 actor table has no alternative boss-only clearance.
@@ -184,7 +205,12 @@ impl NativeTutorialRun {
             return Err(TutorialError::NotCleared);
         }
         let next = self.next_scope()?;
-        let candidate = PendingTutorialCompletion { origin: self.origin, settled: next, dungeon: self.route.dungeon, boss_map: room.map };
+        let candidate = PendingTutorialCompletion {
+            origin: self.origin,
+            settled: next,
+            dungeon: self.route.dungeon,
+            boss_map: room.map,
+        };
         self.phase = Phase::Settled(candidate);
         self.scope = next;
         Ok(candidate)
@@ -201,7 +227,13 @@ impl NativeTutorialRun {
         }
         self.scope = self.next_scope()?;
         self.phase = Phase::Returned;
-        Ok(TutorialReturn { town: 38, area: 0, x: 1677, y: 222, direction: 5 })
+        Ok(TutorialReturn {
+            town: 38,
+            area: 0,
+            x: 1677,
+            y: 222,
+            direction: 5,
+        })
     }
 }
 
@@ -225,7 +257,11 @@ impl SyntheticTutorialCompletionStore {
         if run.phase != Phase::Pending || run.scope != run.origin || run.loaded.is_some() {
             return Err(TutorialError::NotPending);
         }
-        Ok(Self { origin: run.origin, dungeon: run.route.dungeon, saved: None })
+        Ok(Self {
+            origin: run.origin,
+            dungeon: run.route.dungeon,
+            saved: None,
+        })
     }
 
     pub fn commit(
