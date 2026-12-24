@@ -260,3 +260,6 @@ pub use native_charm::{CommittedCharmMove, NativeCharmService};
 
 mod seria21_wallet;
 pub use seria21_wallet::Seria21KnownReplyParts;
+
+mod charm_c19;
+pub use charm_c19::{CharmC19Context, CharmC19Service, CommittedCharmC19};
