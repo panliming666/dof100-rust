@@ -172,8 +172,12 @@ pub fn plan_native_starter_equipment(
         .binary_search_by_key(&(job, branch), |row| (row.0, row.1))
         .map_err(|_| E::UnsupportedCareer)?;
     let (_, _, weapon, group) = catalog::KITS[index];
-    let armour = catalog::ARMOUR.get(usize::from(group)).ok_or(E::InvalidMetadata)?;
-    let ids = [weapon, armour[0], armour[1], armour[2], armour[3], armour[4]];
+    let armour = catalog::ARMOUR
+        .get(usize::from(group))
+        .ok_or(E::InvalidMetadata)?;
+    let ids = [
+        weapon, armour[0], armour[1], armour[2], armour[3], armour[4],
+    ];
     let mut rows = Vec::with_capacity(6);
     for (index, template) in ids.into_iter().enumerate() {
         let metadata = starter_equipment_metadata(template).ok_or(E::InvalidMetadata)?;
@@ -196,8 +200,10 @@ pub fn plan_native_starter_equipment(
                     _ => return Err(E::InvalidMetadata),
                 };
                 let skill = evidence.ok_or(E::SkillEvidenceRequired)?;
-                if skill.job != job || skill.branch != branch
-                    || skill.skill_id != required || skill.skill_level != 1
+                if skill.job != job
+                    || skill.branch != branch
+                    || skill.skill_id != required
+                    || skill.skill_level != 1
                 {
                     return Err(E::SkillEvidenceMismatch);
                 }
@@ -216,7 +222,8 @@ pub fn plan_native_starter_equipment(
         });
     }
     Ok(NativeStarterEquipmentPlan {
-        job, branch,
+        job,
+        branch,
         rows: rows.try_into().map_err(|_| E::InvalidMetadata)?,
     })
 }
