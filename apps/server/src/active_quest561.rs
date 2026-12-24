@@ -90,8 +90,7 @@ impl<'a, R: CharacterRepository> ActiveQuest561Service<'a, R> {
         };
         let mut rows = Vec::with_capacity(accepted.len());
         for &quest in &accepted {
-            let report =
-                inspect_collection_snapshot(caller, version, state, quest, &row)?;
+            let report = inspect_collection_snapshot(caller, version, state, quest, &row)?;
             rows.push(ActiveQuest561Row {
                 quest,
                 progress: report.missing_mask,

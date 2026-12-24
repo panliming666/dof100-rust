@@ -1,6 +1,6 @@
 use dof100_domain::{
-    AccountId, Character, CharacterId, Inventory, InventoryRules, ItemId, NativeBagState, NativeStack,
-    ROGER_MATERIAL_IDS, ROGER_MATERIAL_STACK_LIMIT,
+    AccountId, Character, CharacterId, Inventory, InventoryRules, ItemId, NativeBagState,
+    NativeStack, ROGER_MATERIAL_IDS, ROGER_MATERIAL_STACK_LIMIT,
 };
 use dof100_server::{
     ActiveQuest561Service, CommittedRogerProduction, ErrorCode, RogerProductionContext,
@@ -21,7 +21,11 @@ fn id(n: u64) -> CharacterId {
 fn item(n: u32) -> ItemId {
     ItemId::new(u64::from(n)).unwrap()
 }
-fn produce() -> (MemoryCharacterRepository, CommittedRogerProduction, CharacterVersion) {
+fn produce() -> (
+    MemoryCharacterRepository,
+    CommittedRogerProduction,
+    CharacterVersion,
+) {
     let rules = InventoryRules::new(
         128,
         ROGER_MATERIAL_IDS
@@ -31,16 +35,38 @@ fn produce() -> (MemoryCharacterRepository, CommittedRogerProduction, CharacterV
     )
     .unwrap();
     let stacks = vec![
-        NativeStack { slot: 121, item: item(3030), quantity: 6 },
-        NativeStack { slot: 363, item: item(3033), quantity: 1000 },
-        NativeStack { slot: 366, item: item(3036), quantity: 1000 },
-        NativeStack { slot: 367, item: item(3037), quantity: 99 },
+        NativeStack {
+            slot: 121,
+            item: item(3030),
+            quantity: 6,
+        },
+        NativeStack {
+            slot: 363,
+            item: item(3033),
+            quantity: 1000,
+        },
+        NativeStack {
+            slot: 366,
+            item: item(3036),
+            quantity: 1000,
+        },
+        NativeStack {
+            slot: 367,
+            item: item(3037),
+            quantity: 99,
+        },
     ];
     let inventory =
         Inventory::from_counts(&rules, stacks.iter().map(|r| (r.item, r.quantity))).unwrap();
-    let mut role =
-        Character::restore_with_inventory(id(1), owner(1), "合成任务".into(), 60, 150049, inventory)
-            .unwrap();
+    let mut role = Character::restore_with_inventory(
+        id(1),
+        owner(1),
+        "合成任务".into(),
+        60,
+        150049,
+        inventory,
+    )
+    .unwrap();
     role.initialize_native_bag(
         NativeBagState::restore(0, stacks, [366], [], NonZeroU64::MIN).unwrap(),
     )
@@ -66,7 +92,10 @@ fn produce() -> (MemoryCharacterRepository, CommittedRogerProduction, CharacterV
                 area: 3,
                 job: Some(15),
             },
-            RogerProductionRequest { recipe: 5057, quantity: 1 },
+            RogerProductionRequest {
+                recipe: 5057,
+                quantity: 1,
+            },
         )
         .unwrap();
     let version = CharacterVersion {
@@ -95,11 +124,23 @@ fn actual_post_production_gold_locked_stacks_and_order_drive_mask() {
         .plan_after_production_trusted(owner(1), &committed, Some(evidence(version)))
         .unwrap()
         .unwrap();
-    assert_eq!(list.rows(), &[
-        ActiveQuest561Row { quest: 649, progress: 5 },
-        ActiveQuest561Row { quest: 3209, progress: 1 },
-    ]);
-    assert_eq!(ActiveQuest561::decode(ACTIVE_QUEST561_KEY, &list.encode()), Ok(list));
+    assert_eq!(
+        list.rows(),
+        &[
+            ActiveQuest561Row {
+                quest: 649,
+                progress: 5
+            },
+            ActiveQuest561Row {
+                quest: 3209,
+                progress: 1
+            },
+        ]
+    );
+    assert_eq!(
+        ActiveQuest561::decode(ACTIVE_QUEST561_KEY, &list.encode()),
+        Ok(list)
+    );
     assert_eq!(&store.load(owner(1), id(1)).unwrap(), committed.character());
 }
 
@@ -113,11 +154,28 @@ fn missing_complete_mixed_filtered_duplicate_or_ineligible_never_partial() {
         Err(ErrorCode::Unavailable)
     );
     for invalid in [
-        TrustedActiveQuest561 { complete: false, ..e },
-        TrustedActiveQuest561 { accepted: &[649, 649], effective_accepted: &[649, 649], ..e },
-        TrustedActiveQuest561 { accepted: &[649, 9999], effective_accepted: &[649, 9999], ..e },
-        TrustedActiveQuest561 { effective_accepted: &[649], ..e },
-        TrustedActiveQuest561 { effective_accepted: &[650, 3209], ..e },
+        TrustedActiveQuest561 {
+            complete: false,
+            ..e
+        },
+        TrustedActiveQuest561 {
+            accepted: &[649, 649],
+            effective_accepted: &[649, 649],
+            ..e
+        },
+        TrustedActiveQuest561 {
+            accepted: &[649, 9999],
+            effective_accepted: &[649, 9999],
+            ..e
+        },
+        TrustedActiveQuest561 {
+            effective_accepted: &[649],
+            ..e
+        },
+        TrustedActiveQuest561 {
+            effective_accepted: &[650, 3209],
+            ..e
+        },
     ] {
         assert_eq!(
             service.plan_after_production_trusted(owner(1), &committed, Some(invalid)),
@@ -126,15 +184,24 @@ fn missing_complete_mixed_filtered_duplicate_or_ineligible_never_partial() {
     }
     assert_eq!(
         service.plan_after_production_trusted(
-            owner(1), &committed,
-            Some(TrustedActiveQuest561 { effective_completed: &[674], ..e })
+            owner(1),
+            &committed,
+            Some(TrustedActiveQuest561 {
+                effective_completed: &[674],
+                ..e
+            })
         ),
         Err(ErrorCode::EligibilityRequired)
     );
     assert_eq!(
         service.plan_after_production_trusted(
-            owner(1), &committed,
-            Some(TrustedActiveQuest561 { accepted: &[], effective_accepted: &[], ..e })
+            owner(1),
+            &committed,
+            Some(TrustedActiveQuest561 {
+                accepted: &[],
+                effective_accepted: &[],
+                ..e
+            })
         ),
         Ok(None)
     );
@@ -151,19 +218,28 @@ fn foreign_identity_or_stale_commit_cannot_project() {
         Err(ErrorCode::CharacterUnavailable)
     );
     for invalid in [
-        CharacterVersion { owner: owner(2), ..version },
-        CharacterVersion { id: id(2), ..version },
+        CharacterVersion {
+            owner: owner(2),
+            ..version
+        },
+        CharacterVersion {
+            id: id(2),
+            ..version
+        },
     ] {
         assert_eq!(
-            service.plan_after_production_trusted(
-                owner(1), &committed, Some(evidence(invalid))
-            ),
+            service.plan_after_production_trusted(owner(1), &committed, Some(evidence(invalid))),
             Err(ErrorCode::CharacterUnavailable)
         );
     }
     assert_eq!(
         service.plan_after_production_trusted(
-            owner(1), &committed, Some(evidence(CharacterVersion { revision: 0, ..version }))
+            owner(1),
+            &committed,
+            Some(evidence(CharacterVersion {
+                revision: 0,
+                ..version
+            }))
         ),
         Err(ErrorCode::Conflict)
     );

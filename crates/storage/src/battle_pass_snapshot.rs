@@ -25,7 +25,10 @@ impl BattlePassSnapshotCodec {
     }
 
     pub fn encode(&self, row: &VersionedBattlePass) -> Result<Vec<u8>, SnapshotError> {
-        let body = row.state.encode_ordinary_body().map_err(|_| SnapshotError::InvalidState)?;
+        let body = row
+            .state
+            .encode_ordinary_body()
+            .map_err(|_| SnapshotError::InvalidState)?;
         if (body.as_slice() == [0]) != (row.revision == 0) {
             return Err(SnapshotError::InvalidState);
         }
@@ -58,12 +61,24 @@ impl BattlePassSnapshotCodec {
         }
         let payload_end = bytes.len() - CRC_BYTES;
         let get_u16 = |offset: usize| -> Result<u16, SnapshotError> {
-            Ok(u16::from_le_bytes(bytes[offset..offset + 2].try_into().map_err(|_| SnapshotError::Truncated)?))
+            Ok(u16::from_le_bytes(
+                bytes[offset..offset + 2]
+                    .try_into()
+                    .map_err(|_| SnapshotError::Truncated)?,
+            ))
         };
         let get_u64 = |offset: usize| -> Result<u64, SnapshotError> {
-            Ok(u64::from_le_bytes(bytes[offset..offset + 8].try_into().map_err(|_| SnapshotError::Truncated)?))
+            Ok(u64::from_le_bytes(
+                bytes[offset..offset + 8]
+                    .try_into()
+                    .map_err(|_| SnapshotError::Truncated)?,
+            ))
         };
-        let saved_crc = u32::from_le_bytes(bytes[payload_end..].try_into().map_err(|_| SnapshotError::Truncated)?);
+        let saved_crc = u32::from_le_bytes(
+            bytes[payload_end..]
+                .try_into()
+                .map_err(|_| SnapshotError::Truncated)?,
+        );
         if crc32(&bytes[..payload_end]) != saved_crc {
             return Err(SnapshotError::ChecksumMismatch);
         }
@@ -73,7 +88,9 @@ impl BattlePassSnapshotCodec {
         if get_u16(4)? != VERSION {
             return Err(SnapshotError::UnsupportedVersion);
         }
-        if get_u16(6)? != ORDINARY_BATTLE_PASS_CATALOG_GENERATION || get_u64(8)? != self.generation.get() {
+        if get_u16(6)? != ORDINARY_BATTLE_PASS_CATALOG_GENERATION
+            || get_u64(8)? != self.generation.get()
+        {
             return Err(SnapshotError::RulesMismatch);
         }
         if get_u64(16)? != owner.get() {
@@ -81,14 +98,17 @@ impl BattlePassSnapshotCodec {
         }
         let revision = get_u64(24)?;
         let size = usize::from(get_u16(32)?);
-        if size != payload_end - HEADER_BYTES || !matches!(size, 1 | ORDINARY_BATTLE_PASS_BODY_BYTES) {
+        if size != payload_end - HEADER_BYTES
+            || !matches!(size, 1 | ORDINARY_BATTLE_PASS_BODY_BYTES)
+        {
             return Err(SnapshotError::InvalidState);
         }
         let body = &bytes[HEADER_BYTES..payload_end];
         if (body == [0]) != (revision == 0) {
             return Err(SnapshotError::InvalidState);
         }
-        let state = BattlePass::decode_ordinary_body(owner, body).map_err(|_| SnapshotError::InvalidState)?;
+        let state = BattlePass::decode_ordinary_body(owner, body)
+            .map_err(|_| SnapshotError::InvalidState)?;
         Ok(VersionedBattlePass { state, revision })
     }
 }
@@ -106,9 +126,15 @@ mod tests {
     }
     fn sample() -> VersionedBattlePass {
         let mut state = BattlePass::new(owner());
-        let context = BattlePassContext { owner: owner(), unix_seconds: 7000 * 86400 - 7200, activity_open: true };
+        let context = BattlePassContext {
+            owner: owner(),
+            unix_seconds: 7000 * 86400 - 7200,
+            activity_open: true,
+        };
         state.record_shop_visit(context, 2, 1, 0).unwrap();
-        state.claim_mission(context, MissionCategory::Daily, 2, 1).unwrap();
+        state
+            .claim_mission(context, MissionCategory::Daily, 2, 1)
+            .unwrap();
         VersionedBattlePass { state, revision: 2 }
     }
 
@@ -121,7 +147,10 @@ mod tests {
     #[test]
     fn separate_account_envelope_roundtrips_deterministically() {
         let codec = codec(1);
-        let empty = VersionedBattlePass { state: BattlePass::new(owner()), revision: 0 };
+        let empty = VersionedBattlePass {
+            state: BattlePass::new(owner()),
+            revision: 0,
+        };
         let bytes = codec.encode(&empty).unwrap();
         assert_eq!(bytes.len(), 39);
         assert_eq!(codec.decode(owner(), &bytes).unwrap(), empty);
@@ -137,8 +166,14 @@ mod tests {
         let row = sample();
         let c = codec(1);
         let bytes = c.encode(&row).unwrap();
-        assert_eq!(codec(2).decode(owner(), &bytes), Err(SnapshotError::RulesMismatch));
-        assert_eq!(c.decode(AccountId::new(118).unwrap(), &bytes), Err(SnapshotError::InvalidState));
+        assert_eq!(
+            codec(2).decode(owner(), &bytes),
+            Err(SnapshotError::RulesMismatch)
+        );
+        assert_eq!(
+            c.decode(AccountId::new(118).unwrap(), &bytes),
+            Err(SnapshotError::InvalidState)
+        );
         for (offset, expected) in [
             (0, SnapshotError::InvalidMagic),
             (4, SnapshotError::UnsupportedVersion),
@@ -149,13 +184,23 @@ mod tests {
             (HEADER_BYTES + 1, SnapshotError::InvalidState),
         ] {
             let mut corrupt = bytes.clone();
-            let mask = if offset == HEADER_BYTES + 1 { corrupt[offset] } else { 1 };
+            let mask = if offset == HEADER_BYTES + 1 {
+                corrupt[offset]
+            } else {
+                1
+            };
             corrupt[offset] ^= mask;
-            assert_eq!(c.decode(owner(), &corrupt), Err(SnapshotError::ChecksumMismatch));
+            assert_eq!(
+                c.decode(owner(), &corrupt),
+                Err(SnapshotError::ChecksumMismatch)
+            );
             fix_crc(&mut corrupt);
             assert_eq!(c.decode(owner(), &corrupt), Err(expected));
         }
-        assert_eq!(c.decode(owner(), &bytes[..20]), Err(SnapshotError::Truncated));
+        assert_eq!(
+            c.decode(owner(), &bytes[..20]),
+            Err(SnapshotError::Truncated)
+        );
         let mut extra = bytes;
         extra.push(0);
         assert_eq!(c.decode(owner(), &extra), Err(SnapshotError::TooLarge));
@@ -164,7 +209,10 @@ mod tests {
     #[test]
     fn empty_and_initialized_revision_cannot_be_forged_or_swapped() {
         let c = codec(1);
-        let empty = VersionedBattlePass { state: BattlePass::new(owner()), revision: 1 };
+        let empty = VersionedBattlePass {
+            state: BattlePass::new(owner()),
+            revision: 1,
+        };
         assert_eq!(c.encode(&empty), Err(SnapshotError::InvalidState));
         let mut row = sample();
         row.revision = 0;
