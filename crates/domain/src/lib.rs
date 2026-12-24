@@ -353,3 +353,6 @@ pub mod native_tutorial;
 
 /// Pure fixed-profile identity observation and allocation, separate from legacy ASCII.
 pub mod native_pinned_roster;
+
+/// Sealed pure birth proposal for the fixed-profile realm; no commit or wallet observation.
+pub mod native_pinned_birth_candidate;

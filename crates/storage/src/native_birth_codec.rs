@@ -3,6 +3,7 @@
 use crate::memory_native_birth::NativeCommittedRoleRecord;
 use dof100_domain::{
     NATIVE_ROLE_MAX_ID, NATIVE_ROSTER_CAPACITY, NativeRosterMember,
+    native_birth_candidate::NativeBirthCandidate,
     native_birth_item_ledger::{BirthEquipmentPosition, NativeBirthItemLedger},
     native_fresh_role::{NativeFreshRoleProfile, plan_native_fresh_role},
     native_starter_equipment::FreshStarterAttributes,
@@ -66,13 +67,14 @@ impl NativeBirthCodec {
     }
 
     /// Encode only a real committed in-memory birth record at revision zero.
-    /// No path for encoding an uncommitted candidate or changed role.
+    /// No changed role can be encoded by this record entry point.
     pub fn encode(
         &self,
         role: &NativeCommittedRoleRecord,
     ) -> Result<Vec<u8>, NativeBirthCodecError> {
         use NativeBirthCodecError as E;
         if role.revision() != 0
+            || role.tutorial_finished()
             || role.birth_profile().tutorial_finished()
             || !role.native_quests().raw_accepted().is_empty()
             || !role.native_quests().raw_completed().is_empty()
@@ -86,6 +88,23 @@ impl NativeBirthCodec {
             return Err(E::NonCanonicalPayload);
         }
         self.canonical_bytes(role.identity(), profile, role.items())
+    }
+
+    /// Prepare the canonical bytes of a still-uncommitted sealed candidate.
+    /// Only a repository holding and revalidating its real transaction may
+    /// persist these bytes. This is not a committed role or receipt.
+    pub fn prepare_uncommitted(
+        &self,
+        candidate: &NativeBirthCandidate,
+    ) -> Result<Vec<u8>, NativeBirthCodecError> {
+        let identity = candidate.allocation().member();
+        let profile = candidate.profile();
+        let (expected_profile, expected_items) =
+            canonical_birth(identity, profile.created_utc_seconds())?;
+        if profile != &expected_profile || candidate.items() != &expected_items {
+            return Err(NativeBirthCodecError::NonCanonicalPayload);
+        }
+        self.canonical_bytes(identity, profile, candidate.items())
     }
 
     /// Decode only against the expected complete external identity and
