@@ -336,3 +336,5 @@ pub use native_roster::{
     NativeRosterAllocation, NativeRosterCompleteness, NativeRosterError, NativeRosterMember,
     NativeRosterObservation, NativeRosterRequest,
 };
+
+pub mod native_fresh_role;
