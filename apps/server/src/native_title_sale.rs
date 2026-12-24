@@ -81,11 +81,16 @@ impl<'a, R: CharacterRepository> NativeTitleSaleService<'a, R> {
         evidence: Option<TrustedTitleSaleEvidence<'_>>,
     ) -> Result<CommittedNativeTitleSale, NativeTitleSaleServiceError> {
         use NativeTitleSaleServiceError as E;
-        let expected = context.selected
+        let expected = context
+            .selected
             .filter(|v| v.owner == caller && context.current_player)
             .ok_or(StoreError::NotFound)?;
-        if !context.town || context.dead || context.special_run != 0
-            || context.special_party != 0 || context.raid || !context.ordinary_shop_verified
+        if !context.town
+            || context.dead
+            || context.special_run != 0
+            || context.special_party != 0
+            || context.raid
+            || !context.ordinary_shop_verified
         {
             return Err(E::EligibilityRequired);
         }
@@ -96,8 +101,13 @@ impl<'a, R: CharacterRepository> NativeTitleSaleService<'a, R> {
         if current.revision != expected.revision {
             return Err(StoreError::RevisionConflict.into());
         }
-        let plan =
-            plan_native_title_sale(&current.state, current.revision, self.rules, lines, evidence)?;
+        let plan = plan_native_title_sale(
+            &current.state,
+            current.revision,
+            self.rules,
+            lines,
+            evidence,
+        )?;
         let next = current.checked_replacement(expected.revision, plan.replacement().clone())?;
         let saved = self.store.save(expected.revision, next.state.clone())?;
         if saved != next {

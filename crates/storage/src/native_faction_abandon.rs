@@ -1,5 +1,8 @@
 //! Dedicated native C32 abandonment CAS for only questions 3868/3869.
-use crate::{CharacterRepository, CharacterVersion, MemoryCharacterRepository, StoreError, VersionedCharacter};
+use crate::{
+    CharacterRepository, CharacterVersion, MemoryCharacterRepository, StoreError,
+    VersionedCharacter,
+};
 use dof100_domain::native_faction_state::NativeFactionAbandonError;
 use std::{error::Error, fmt};
 
@@ -53,7 +56,8 @@ impl VersionedCharacter {
         current_player: bool,
         quest: u16,
     ) -> Result<NativeFactionAbandonWrite, FactionAbandonTransactionError> {
-        if !current_player || self.state.owner() != expected.owner || self.state.id() != expected.id {
+        if !current_player || self.state.owner() != expected.owner || self.state.id() != expected.id
+        {
             return Err(StoreError::NotFound.into());
         }
         if self.revision != expected.revision {
@@ -61,8 +65,14 @@ impl VersionedCharacter {
         }
         let mut state = self.state.clone();
         state.apply_native_faction_abandon(quest)?;
-        let revision = self.revision.checked_add(1).ok_or(StoreError::RevisionOverflow)?;
-        Ok(NativeFactionAbandonWrite { row: VersionedCharacter { state, revision }, quest })
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(StoreError::RevisionOverflow)?;
+        Ok(NativeFactionAbandonWrite {
+            row: VersionedCharacter { state, revision },
+            quest,
+        })
     }
 }
 
@@ -85,7 +95,9 @@ impl CharacterFactionAbandonRepository for MemoryCharacterRepository {
         quest: u16,
     ) -> Result<NativeFactionAbandonWrite, FactionAbandonTransactionError> {
         let mut rows = self.rows.write().map_err(|_| StoreError::Unavailable)?;
-        let current = rows.get_mut(&expected.id).filter(|row| row.state.owner() == expected.owner)
+        let current = rows
+            .get_mut(&expected.id)
+            .filter(|row| row.state.owner() == expected.owner)
             .ok_or(StoreError::NotFound)?;
         let candidate = current.checked_faction_abandon(expected, current_player, quest)?;
         *current = candidate.row().clone();

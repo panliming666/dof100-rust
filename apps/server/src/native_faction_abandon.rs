@@ -47,8 +47,10 @@ impl<'a, R: CharacterFactionAbandonRepository> FactionAbandonService<'a, R> {
         trusted: TrustedFactionAbandonContext,
         body: &[u8],
     ) -> Result<CommittedFactionAbandon, ErrorCode> {
-        if !trusted.current_player || caller != expected.owner
-            || trusted.version.owner != expected.owner || trusted.version.id != expected.id
+        if !trusted.current_player
+            || caller != expected.owner
+            || trusted.version.owner != expected.owner
+            || trusted.version.id != expected.id
         {
             return Err(ErrorCode::CharacterUnavailable);
         }
@@ -62,14 +64,19 @@ impl<'a, R: CharacterFactionAbandonRepository> FactionAbandonService<'a, R> {
             return Err(ErrorCode::InvalidCommand);
         }
         let current = self.store.load(expected.owner, expected.id)?;
-        let predicted = current.checked_faction_abandon(expected, trusted.current_player, quest)
+        let predicted = current
+            .checked_faction_abandon(expected, trusted.current_player, quest)
             .map_err(map_transaction_error)?;
-        let receipt = self.store.abandon_native_faction(expected, trusted.current_player, quest)
+        let receipt = self
+            .store
+            .abandon_native_faction(expected, trusted.current_player, quest)
             .map_err(map_transaction_error)?;
         if receipt != predicted {
             return Err(ErrorCode::CommitOutcomeUnknown);
         }
-        let observed = self.store.load(expected.owner, expected.id)
+        let observed = self
+            .store
+            .load(expected.owner, expected.id)
             .map_err(|_| ErrorCode::CommitOutcomeUnknown)?;
         if &observed != receipt.row() {
             return Err(ErrorCode::CommitOutcomeUnknown);
@@ -81,9 +88,17 @@ impl<'a, R: CharacterFactionAbandonRepository> FactionAbandonService<'a, R> {
 fn map_transaction_error(error: FactionAbandonTransactionError) -> ErrorCode {
     match error {
         FactionAbandonTransactionError::Store(error) => error.into(),
-        FactionAbandonTransactionError::Domain(NativeFactionAbandonError::MissingState) => ErrorCode::Unavailable,
-        FactionAbandonTransactionError::Domain(NativeFactionAbandonError::WrongCharacter) => ErrorCode::CharacterUnavailable,
-        FactionAbandonTransactionError::Domain(NativeFactionAbandonError::UnsupportedQuest) => ErrorCode::InvalidCommand,
-        FactionAbandonTransactionError::Domain(NativeFactionAbandonError::Ineligible) => ErrorCode::EligibilityRequired,
+        FactionAbandonTransactionError::Domain(NativeFactionAbandonError::MissingState) => {
+            ErrorCode::Unavailable
+        }
+        FactionAbandonTransactionError::Domain(NativeFactionAbandonError::WrongCharacter) => {
+            ErrorCode::CharacterUnavailable
+        }
+        FactionAbandonTransactionError::Domain(NativeFactionAbandonError::UnsupportedQuest) => {
+            ErrorCode::InvalidCommand
+        }
+        FactionAbandonTransactionError::Domain(NativeFactionAbandonError::Ineligible) => {
+            ErrorCode::EligibilityRequired
+        }
     }
 }

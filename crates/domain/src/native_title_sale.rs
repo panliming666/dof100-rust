@@ -162,21 +162,46 @@ pub fn plan_native_title_sale(
         return Err(E::EvidenceMismatch);
     }
     let quantity = u64::try_from(sold.len()).map_err(|_| E::GoldOverflow)?;
-    let credit = quantity.checked_mul(NATIVE_TITLE_SELL_PRICE).ok_or(E::GoldOverflow)?;
+    let credit = quantity
+        .checked_mul(NATIVE_TITLE_SELL_PRICE)
+        .ok_or(E::GoldOverflow)?;
     let gold_before = character.gold();
-    let gold_after = gold_before.checked_add(credit)
+    let gold_after = gold_before
+        .checked_add(credit)
         .filter(|&gold| gold <= i32::MAX as u64)
         .ok_or(E::GoldOverflow)?;
     let mut replacement = character.clone();
-    replacement.inventory.apply_batch(rules, &[ItemChange::Deduct { item: title, quantity }])?;
-    let remaining = bag.stacks().iter().filter(|row| !sold_slots.contains(&row.slot)).copied().collect();
-    let instances = bag.equipment_instances().filter(|instance| !sold_slots.contains(&instance.slot));
+    replacement.inventory.apply_batch(
+        rules,
+        &[ItemChange::Deduct {
+            item: title,
+            quantity,
+        }],
+    )?;
+    let remaining = bag
+        .stacks()
+        .iter()
+        .filter(|row| !sold_slots.contains(&row.slot))
+        .copied()
+        .collect();
+    let instances = bag
+        .equipment_instances()
+        .filter(|instance| !sold_slots.contains(&instance.slot));
     let new_bag = NativeBagState::restore(
-        bag.extra_slots(), remaining, bag.locked_slots(), instances, bag.next_instance()
+        bag.extra_slots(),
+        remaining,
+        bag.locked_slots(),
+        instances,
+        bag.next_instance(),
     )?;
     new_bag.verify_inventory(replacement.inventory())?;
     wear.verify_bag(&new_bag).map_err(|_| E::InvalidWear)?;
     replacement.native_bag = Some(new_bag);
     replacement.gold = gold_after;
-    Ok(NativeTitleSalePlan { replacement, sold, gold_before, gold_after })
+    Ok(NativeTitleSalePlan {
+        replacement,
+        sold,
+        gold_before,
+        gold_after,
+    })
 }

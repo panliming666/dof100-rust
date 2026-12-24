@@ -38,7 +38,9 @@ impl NativeMaterialSortPlan {
 
 fn merge_cap(item: ItemId) -> Option<u64> {
     let id = u32::try_from(item.get()).ok()?;
-    NATIVE_SORT_MERGE_MATERIALS.contains(&id).then_some(NATIVE_SORT_MERGE_STACK_LIMIT)
+    NATIVE_SORT_MERGE_MATERIALS
+        .contains(&id)
+        .then_some(NATIVE_SORT_MERGE_STACK_LIMIT)
 }
 
 /// Pure candidate from authoritative complete native bag state. Requires the complete category's
@@ -65,8 +67,12 @@ pub fn plan_native_material_sort(
     let slots = 121..=152 + bag.extra_slots();
     let locks: BTreeSet<_> = bag.locked_slots().collect();
     let positions: Vec<_> = slots.clone().filter(|s| !locks.contains(s)).collect();
-    let mut ordered: Vec<_> = bag.stacks().iter().copied()
-        .filter(|r| slots.contains(&r.slot) && !locks.contains(&r.slot)).collect();
+    let mut ordered: Vec<_> = bag
+        .stacks()
+        .iter()
+        .copied()
+        .filter(|r| slots.contains(&r.slot) && !locks.contains(&r.slot))
+        .collect();
     if ordered.len() > positions.len() {
         return Err(NativeBagError::InvalidSlot.into());
     }
@@ -75,7 +81,11 @@ pub fn plan_native_material_sort(
         let id = u32::try_from(row.item.get()).map_err(|_| NativeBagError::UnsupportedItem)?;
         let known = crate::roger_material_stack_limit(id).is_some()
             || SeriaOffer::lookup(id).is_ok_and(|offer| offer.tab == SeriaTab::Material);
-        if !known || bag.slot_identity(row.slot).is_none_or(|slot| slot.instance.is_some()) {
+        if !known
+            || bag
+                .slot_identity(row.slot)
+                .is_none_or(|slot| slot.instance.is_some())
+        {
             return Err(NativeBagError::UnsupportedItem.into());
         }
         if !seen.insert(row.item) && merge_cap(row.item).is_none() {
@@ -90,11 +100,19 @@ pub fn plan_native_material_sort(
     for mut row in ordered.iter().copied() {
         if let Some(previous) = compact.last_mut().filter(|p| p.item == row.item) {
             let cap = merge_cap(row.item).ok_or(NativeSortError::PotentialMaterialMerge)?;
-            let room = cap.checked_sub(previous.quantity).ok_or(NativeBagError::StackLimit)?;
+            let room = cap
+                .checked_sub(previous.quantity)
+                .ok_or(NativeBagError::StackLimit)?;
             let taken = room.min(row.quantity);
             if taken > 0 {
-                previous.quantity = previous.quantity.checked_add(taken).ok_or(NativeBagError::StackLimit)?;
-                row.quantity = row.quantity.checked_sub(taken).ok_or(NativeBagError::InvalidQuantity)?;
+                previous.quantity = previous
+                    .quantity
+                    .checked_add(taken)
+                    .ok_or(NativeBagError::StackLimit)?;
+                row.quantity = row
+                    .quantity
+                    .checked_sub(taken)
+                    .ok_or(NativeBagError::InvalidQuantity)?;
                 merged = true;
             }
         }
@@ -102,32 +120,65 @@ pub fn plan_native_material_sort(
             compact.push(row);
         }
     }
-    let mapped: Vec<_> = compact.iter().zip(positions).map(|(r, destination)| {
-        (r.slot, NativeStack { slot: destination, ..*r })
-    }).collect();
+    let mapped: Vec<_> = compact
+        .iter()
+        .zip(positions)
+        .map(|(r, destination)| {
+            (
+                r.slot,
+                NativeStack {
+                    slot: destination,
+                    ..*r
+                },
+            )
+        })
+        .collect();
     let after_by_source: BTreeMap<_, _> = mapped.iter().copied().collect();
-    let changes: Vec<_> = ordered.iter().copied().filter_map(|before| {
-        let after = after_by_source.get(&before.slot).copied();
-        (after != Some(before)).then_some(NativeMaterialSortChange { before, after })
-    }).collect();
+    let changes: Vec<_> = ordered
+        .iter()
+        .copied()
+        .filter_map(|before| {
+            let after = after_by_source.get(&before.slot).copied();
+            (after != Some(before)).then_some(NativeMaterialSortChange { before, after })
+        })
+        .collect();
     if changes.is_empty() {
-        return Ok(NativeMaterialSortPlan { merged, changes, replacement: character.clone() });
+        return Ok(NativeMaterialSortPlan {
+            merged,
+            changes,
+            replacement: character.clone(),
+        });
     }
     let stacks = if merged {
         // Exact C# coalesced path: keep the original non-selected rows in their original Vec order,
         // then append compact survivors in their sorted and newly mapped order.
         let selected: BTreeSet<_> = ordered.iter().map(|r| r.slot).collect();
-        bag.stacks().iter().copied().filter(|r| !selected.contains(&r.slot))
-            .chain(mapped.into_iter().map(|(_, r)| r)).collect()
+        bag.stacks()
+            .iter()
+            .copied()
+            .filter(|r| !selected.contains(&r.slot))
+            .chain(mapped.into_iter().map(|(_, r)| r))
+            .collect()
     } else {
         // No quantity transfer: use the existing non-coalesced source mapping semantics.
-        bag.stacks().iter().map(|r| after_by_source.get(&r.slot).copied().unwrap_or(*r)).collect()
+        bag.stacks()
+            .iter()
+            .map(|r| after_by_source.get(&r.slot).copied().unwrap_or(*r))
+            .collect()
     };
     let next = NativeBagState::restore(
-        bag.extra_slots(), stacks, bag.locked_slots(), bag.equipment_instances(), bag.next_instance(),
+        bag.extra_slots(),
+        stacks,
+        bag.locked_slots(),
+        bag.equipment_instances(),
+        bag.next_instance(),
     )?;
     next.verify_inventory(character.inventory())?;
     let mut replacement = character.clone();
     replacement.native_bag = Some(next);
-    Ok(NativeMaterialSortPlan { merged, changes, replacement })
+    Ok(NativeMaterialSortPlan {
+        merged,
+        changes,
+        replacement,
+    })
 }
