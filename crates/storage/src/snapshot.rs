@@ -2,8 +2,8 @@
 use crate::VersionedCharacter;
 use dof100_domain::{
     AccountId, Character, CharacterId, EquipmentInstance, FatigueDay, FatigueState, Inventory,
-    InventoryRules, ItemId, NativeBagState, NativeStack, QuestCatalog, QuestId, QuestJournal,
-    QuestProgress, NativeWearState, NativeTitleInstance,
+    InventoryRules, ItemId, NativeBagState, NativeStack, NativeTitleInstance, NativeWearState,
+    QuestCatalog, QuestId, QuestJournal, QuestProgress,
 };
 use std::{error::Error, fmt, num::NonZeroU64};
 
@@ -168,18 +168,25 @@ impl<'a> SnapshotCodec<'a> {
             }
         }
         // V4 尾部可选可信称号穿戴状态。V1/V2/V3 未知保留 None。
-        match state.native_wear(){
-            None=>{ensure_space(&out,1)?;out.push(0);}
-            Some(wear)=>{
-                let bag=state.native_bag().ok_or(SnapshotError::InvalidState)?;
-                wear.verify_bag(bag).map_err(|_|SnapshotError::InvalidState)?;
-                ensure_space(&out,3)?;
-                out.push(1);out.push(u8::from(wear.locked()));
-                match wear.title(){
-                    None=>out.push(0),
-                    Some(title)=>{
-                        ensure_space(&out,17)?;
-                        out.push(1);push_u64(&mut out,title.item.get());push_u64(&mut out,title.instance.get());
+        match state.native_wear() {
+            None => {
+                ensure_space(&out, 1)?;
+                out.push(0);
+            }
+            Some(wear) => {
+                let bag = state.native_bag().ok_or(SnapshotError::InvalidState)?;
+                wear.verify_bag(bag)
+                    .map_err(|_| SnapshotError::InvalidState)?;
+                ensure_space(&out, 3)?;
+                out.push(1);
+                out.push(u8::from(wear.locked()));
+                match wear.title() {
+                    None => out.push(0),
+                    Some(title) => {
+                        ensure_space(&out, 17)?;
+                        out.push(1);
+                        push_u64(&mut out, title.item.get());
+                        push_u64(&mut out, title.instance.get());
                     }
                 }
             }
@@ -306,19 +313,33 @@ impl<'a> SnapshotCodec<'a> {
                 _ => return Err(SnapshotError::InvalidState),
             }
         };
-        let wear=if version<4{None}else{
-            match input.byte()?{
-                0=>None,
-                1=>{
-                    let locked=match input.byte()?{0=>false,1=>true,_=>return Err(SnapshotError::InvalidState)};
-                    let title=match input.byte()?{
-                        0=>None,
-                        1=>Some(NativeTitleInstance{item:ItemId::new(input.u64()?).map_err(|_|SnapshotError::InvalidState)?,instance:NonZeroU64::new(input.u64()?).ok_or(SnapshotError::InvalidState)?}),
-                        _=>return Err(SnapshotError::InvalidState),
+        let wear = if version < 4 {
+            None
+        } else {
+            match input.byte()? {
+                0 => None,
+                1 => {
+                    let locked = match input.byte()? {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(SnapshotError::InvalidState),
                     };
-                    Some(NativeWearState::restore(title,locked).map_err(|_|SnapshotError::InvalidState)?)
+                    let title = match input.byte()? {
+                        0 => None,
+                        1 => Some(NativeTitleInstance {
+                            item: ItemId::new(input.u64()?)
+                                .map_err(|_| SnapshotError::InvalidState)?,
+                            instance: NonZeroU64::new(input.u64()?)
+                                .ok_or(SnapshotError::InvalidState)?,
+                        }),
+                        _ => return Err(SnapshotError::InvalidState),
+                    };
+                    Some(
+                        NativeWearState::restore(title, locked)
+                            .map_err(|_| SnapshotError::InvalidState)?,
+                    )
                 }
-                _=>return Err(SnapshotError::InvalidState),
+                _ => return Err(SnapshotError::InvalidState),
             }
         };
         if !input.0.is_empty() {
@@ -342,7 +363,11 @@ impl<'a> SnapshotCodec<'a> {
                 .initialize_native_bag(native)
                 .map_err(|_| SnapshotError::InvalidState)?;
         }
-        if let Some(wear)=wear{state.initialize_native_wear(wear).map_err(|_|SnapshotError::InvalidState)?;}
+        if let Some(wear) = wear {
+            state
+                .initialize_native_wear(wear)
+                .map_err(|_| SnapshotError::InvalidState)?;
+        }
         Ok(VersionedCharacter { state, revision })
     }
 }
@@ -689,8 +714,8 @@ mod codec_tests {
         assert_eq!(codec.decode(&bytes).unwrap(), original);
         let mut v2 = bytes.clone();
         let tag = v2.len() - 6;
-        assert_eq!(&v2[tag..tag+2], &[0,0]);
-        v2.drain(tag..tag+2);
+        assert_eq!(&v2[tag..tag + 2], &[0, 0]);
+        v2.drain(tag..tag + 2);
         v2[4..6].copy_from_slice(&2_u16.to_le_bytes());
         recheck(&mut v2);
         let recovered = codec.decode(&v2).unwrap();
@@ -759,8 +784,15 @@ mod codec_tests {
         let row = VersionedCharacter { state, revision: 3 };
         let bytes = codec.encode(&row).unwrap();
         assert_eq!(codec.decode(&bytes).unwrap(), row);
-        let mut v3=bytes.clone(); let tag=v3.len()-5; assert_eq!(v3[tag],0); v3.remove(tag); v3[4..6].copy_from_slice(&3_u16.to_le_bytes()); recheck(&mut v3);
-        let restored=codec.decode(&v3).unwrap();assert_eq!(restored,row);assert_eq!(restored.state.native_wear(),None);
+        let mut v3 = bytes.clone();
+        let tag = v3.len() - 5;
+        assert_eq!(v3[tag], 0);
+        v3.remove(tag);
+        v3[4..6].copy_from_slice(&3_u16.to_le_bytes());
+        recheck(&mut v3);
+        let restored = codec.decode(&v3).unwrap();
+        assert_eq!(restored, row);
+        assert_eq!(restored.state.native_wear(), None);
         // V3 native tail plus V4 missing-wear byte.
         let start = bytes.len() - 4 - 55 - 1;
         let mut invalid = bytes.clone();
@@ -775,21 +807,64 @@ mod codec_tests {
     }
 
     #[test]
-    fn v4_worn_roundtrip_and_cross_region_duplicate_instance_rejected(){
-        let item=ItemId::new(400330062).unwrap();
-        let rules=InventoryRules::new(4,[(item,1)]).unwrap();
-        let quests=QuestCatalog::new([]).unwrap();
-        let codec=SnapshotCodec::new(nz(1),&rules,&quests);
-        let inventory=Inventory::from_counts(&rules,[(item,1)]).unwrap();
-        let mut state=Character::restore_with_inventory(CharacterId::new(1).unwrap(),AccountId::new(2).unwrap(),"称号".into(),1,42,inventory).unwrap();
-        state.initialize_native_bag(NativeBagState::restore(0,vec![NativeStack{slot:9,item,quantity:1}],[9],[EquipmentInstance{slot:9,id:nz(10)}],nz(11)).unwrap()).unwrap();
-        state.initialize_native_wear(NativeWearState::restore(Some(NativeTitleInstance{item,instance:nz(9)}),true).unwrap()).unwrap();
-        let row=VersionedCharacter{state,revision:7};
-        let bytes=codec.encode(&row).unwrap();
-        assert_eq!(codec.decode(&bytes).unwrap(),row);
-        let mut invalid=bytes.clone();let pos=invalid.len()-12;invalid[pos..pos+8].copy_from_slice(&10_u64.to_le_bytes());recheck(&mut invalid);
-        assert_eq!(codec.decode(&invalid),Err(SnapshotError::InvalidState));
-        let mut invalid=bytes.clone();let pos=invalid.len()-4-19;invalid[pos+1]=2;recheck(&mut invalid);
-        assert_eq!(codec.decode(&invalid),Err(SnapshotError::InvalidState));
+    fn v4_worn_roundtrip_and_cross_region_duplicate_instance_rejected() {
+        let item = ItemId::new(400330062).unwrap();
+        let rules = InventoryRules::new(4, [(item, 1)]).unwrap();
+        let quests = QuestCatalog::new([]).unwrap();
+        let codec = SnapshotCodec::new(nz(1), &rules, &quests);
+        let inventory = Inventory::from_counts(&rules, [(item, 1)]).unwrap();
+        let mut state = Character::restore_with_inventory(
+            CharacterId::new(1).unwrap(),
+            AccountId::new(2).unwrap(),
+            "称号".into(),
+            1,
+            42,
+            inventory,
+        )
+        .unwrap();
+        state
+            .initialize_native_bag(
+                NativeBagState::restore(
+                    0,
+                    vec![NativeStack {
+                        slot: 9,
+                        item,
+                        quantity: 1,
+                    }],
+                    [9],
+                    [EquipmentInstance {
+                        slot: 9,
+                        id: nz(10),
+                    }],
+                    nz(11),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        state
+            .initialize_native_wear(
+                NativeWearState::restore(
+                    Some(NativeTitleInstance {
+                        item,
+                        instance: nz(9),
+                    }),
+                    true,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let row = VersionedCharacter { state, revision: 7 };
+        let bytes = codec.encode(&row).unwrap();
+        assert_eq!(codec.decode(&bytes).unwrap(), row);
+        let mut invalid = bytes.clone();
+        let pos = invalid.len() - 12;
+        invalid[pos..pos + 8].copy_from_slice(&10_u64.to_le_bytes());
+        recheck(&mut invalid);
+        assert_eq!(codec.decode(&invalid), Err(SnapshotError::InvalidState));
+        let mut invalid = bytes.clone();
+        let pos = invalid.len() - 4 - 19;
+        invalid[pos + 1] = 2;
+        recheck(&mut invalid);
+        assert_eq!(codec.decode(&invalid), Err(SnapshotError::InvalidState));
     }
 }

@@ -209,4 +209,4 @@ mod native_move;
 pub use native_move::{NativeMoveContext, NativeMoveService};
 
 mod native_wear;
-pub use native_wear::{NativeWearContext,NativeWearService};
+pub use native_wear::{NativeWearContext, NativeWearService};

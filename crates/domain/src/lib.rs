@@ -242,4 +242,8 @@ pub use native_bag::{
 };
 
 mod native_wear;
-pub use native_wear::{NativeTitleInstance,NativeWearError,NativeWearState,TitleBagPosition,TitleExchangeRequest,TitleExchangeOutcome,VerifiedTitleEligibility,TITLE_ITEM,TITLE_INTERNAL_SLOT,TITLE_ACTOR_SLOT};
+pub use native_wear::{
+    NativeTitleInstance, NativeWearError, NativeWearState, TITLE_ACTOR_SLOT, TITLE_INTERNAL_SLOT,
+    TITLE_ITEM, TitleBagPosition, TitleExchangeOutcome, TitleExchangeRequest,
+    VerifiedTitleEligibility,
+};
