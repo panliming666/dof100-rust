@@ -2,6 +2,9 @@
 //! 只做独立字节解析和编码；不认证输入、不建立连接、不计算校验、无登录或加密处理。
 use std::{error::Error, fmt};
 
+mod move_itemspace;
+pub use move_itemspace::{MoveItemspaceRequest, MoveItemspaceReply, MovePosition};
+
 pub const MAX_FRAME_LENGTH: usize = 1_048_576;
 pub const CLIENT_HEADER_LENGTH: usize = 13;
 pub const SERVER_HEADER_LENGTH: usize = 16;
@@ -77,6 +80,13 @@ impl<'a> UnverifiedFrame<'a> {
         self.body
     }
 
+    /// C19 客户端请求仅按方向、opcode 和精确长度识别；基线未约束客户端 class。
+    pub fn inspect_move_itemspace(self) -> Result<MoveItemspaceRequest, WireError> {
+        if self.direction != Direction::ClientToServer { return Err(WireError::UnsupportedDirection); }
+        if self.key.opcode != 19 { return Err(WireError::UnsupportedMessage); }
+        MoveItemspaceRequest::decode(self.body)
+    }
+
     /// 只按观察到的 C# 普通未压缩消息体布局检查，不执行任何游戏行为。
     pub fn inspect_supported_server_body(self) -> Result<ServerBody, WireError> {
         if self.direction != Direction::ServerToClient {
@@ -140,13 +150,14 @@ pub fn parse_exact(direction: Direction, bytes: &[u8]) -> Result<UnverifiedFrame
     Ok(frame)
 }
 
-/// 仅三种在 C# c60393f 的构造及发送点均有证据的普通服务端消息体。
+/// C# 固定基线的已核对普通服务端消息体。
 /// 任务 ACK 仅表示观察到的成功消息体形状；绝不代表任务已授权或提交。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ServerBody {
     Fatigue { used: u16, limit: u16 },
     QuestAccepted { quest_id: u16 },
     QuestGivenUp { quest_id: u16 },
+    MoveItemspace(MoveItemspaceReply),
 }
 
 impl ServerBody {
@@ -160,6 +171,7 @@ impl ServerBody {
                 class: 1,
                 opcode: 31,
             },
+            Self::MoveItemspace(_) => MessageKey { class: 1, opcode: 19 },
             Self::QuestGivenUp { .. } => MessageKey {
                 class: 1,
                 opcode: 32,
@@ -170,6 +182,7 @@ impl ServerBody {
     /// 仅编码消息体，不生成完整帧或校验字段。
     pub fn encode(self) -> Vec<u8> {
         match self {
+            Self::MoveItemspace(reply) => reply.encode(),
             Self::Fatigue { used, limit } => {
                 let mut body = vec![0; 10];
                 body[..2].copy_from_slice(&used.to_le_bytes());
@@ -192,6 +205,7 @@ impl ServerBody {
     /// 对照当前已观察到的消息体子集，其他类型及保留字节拒绝。
     pub fn decode(key: MessageKey, body: &[u8]) -> Result<Self, WireError> {
         match (key.class, key.opcode) {
+            (1, 19) => MoveItemspaceReply::decode(body).map(Self::MoveItemspace),
             (0, 36) => {
                 if body.len() != 10 {
                     return Err(WireError::InvalidBodyLength);
