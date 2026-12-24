@@ -245,8 +245,8 @@ mod account_cargo_wire;
 
 mod seria21;
 pub use seria21::{
-    CommittedSeria21, Seria21Context, Seria21Phase, Seria21ProjectionError, Seria21Service,
-    TrustedSeria21Projection,
+    CommittedSeria21, Seria21BagChange, Seria21Context, Seria21Phase, Seria21ProjectionError,
+    Seria21Service, TrustedSeria21Projection,
 };
 
 mod native_collection;
@@ -260,6 +260,12 @@ pub use native_charm::{CommittedCharmMove, NativeCharmService};
 
 mod seria21_wallet;
 pub use seria21_wallet::Seria21KnownReplyParts;
+
+mod seria21_bag_delta;
+pub use seria21_bag_delta::{
+    Seria21BagDeltaError, Seria21DeltaAttributes, Seria21KnownDeltaParts,
+    TrustedSeria21BagDeltaProjection,
+};
 
 mod account_cargo_expansion;
 pub use account_cargo_expansion::{

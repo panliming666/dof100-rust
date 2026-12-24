@@ -1,14 +1,15 @@
 //! 原版普通赛丽亚 C21 的可信提交与离线成功 body 规划。
-//! 不实施身份认证、真实宿主接线、网络或后续 N14/N561。
+//! 不实施身份认证、真实宿主接线或网络。
 use crate::ErrorCode;
 use dof100_domain::{
-    AccountId, ExpectedNativeSlot, InventoryRules, NativeBagError, SeriaRoom, SeriaShopError,
-    SeriaSlotPlan,
+    AccountId, ExpectedNativeSlot, InventoryRules, NativeBagError, NativeBagState, NativeSlotIdentity,
+    SeriaRoom, SeriaShopError, SeriaSlotPlan,
 };
 use dof100_storage::{
     CharacterRepository, CharacterVersion, SeriaTransactionError, VersionedCharacter,
 };
 use dof100_wire::{InventoryRow153, Seria21Accepted, Seria21Reply, Seria21Request, WireError};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Seria21Phase {
@@ -25,11 +26,20 @@ pub struct Seria21Context {
     pub room: SeriaRoom,
 }
 
+/// 同一真实购买候选中发生变化的一个原生槽，保留完整旧/新身份。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Seria21BagChange {
+    pub before: ExpectedNativeSlot,
+    pub after: ExpectedNativeSlot,
+}
+
 /// 只能由本服务的精确候选 CAS 成功返回。旧公开 SeriaPurchaseReceipt 不能构造此值。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommittedSeria21 {
     character: VersionedCharacter,
     plan: SeriaSlotPlan,
+    before_version: CharacterVersion,
+    bag_changes: Vec<Seria21BagChange>,
 }
 impl CommittedSeria21 {
     pub fn character(&self) -> &VersionedCharacter {
@@ -37,6 +47,12 @@ impl CommittedSeria21 {
     }
     pub fn plan(&self) -> &SeriaSlotPlan {
         &self.plan
+    }
+    pub fn before_version(&self) -> CharacterVersion {
+        self.before_version
+    }
+    pub fn bag_changes(&self) -> &[Seria21BagChange] {
+        &self.bag_changes
     }
 }
 
@@ -103,6 +119,26 @@ impl CommittedSeria21 {
     }
 }
 
+fn slot_identities(bag: &NativeBagState) -> BTreeMap<u16, NativeSlotIdentity> {
+    let instances: BTreeMap<_, _> = bag
+        .equipment_instances()
+        .map(|instance| (instance.slot, instance.id))
+        .collect();
+    bag.stacks()
+        .iter()
+        .map(|stack| {
+            (
+                stack.slot,
+                NativeSlotIdentity {
+                    item: stack.item,
+                    quantity: stack.quantity,
+                    instance: instances.get(&stack.slot).copied(),
+                },
+            )
+        })
+        .collect()
+}
+
 pub struct Seria21Service<'a, R> {
     store: &'a R,
     rules: &'a InventoryRules,
@@ -164,6 +200,29 @@ impl<'a, R: CharacterRepository> Seria21Service<'a, R> {
             wear.verify_bag(bag)
                 .map_err(|_| ErrorCode::InvalidCommand)?;
         }
+        // Compare actual pre-CAS role and complete validated candidate, not a
+        // reconstruction from the purchase quantity or client-supplied slots.
+        let old_bag = current.state.native_bag().ok_or(ErrorCode::Unavailable)?;
+        let before_slots = slot_identities(old_bag);
+        let after_slots = slot_identities(bag);
+        let slots: BTreeSet<_> = before_slots.keys().chain(after_slots.keys()).copied().collect();
+        let bag_changes: Vec<_> = slots
+            .into_iter()
+            .filter_map(|slot| {
+                let before = ExpectedNativeSlot {
+                    slot,
+                    identity: before_slots.get(&slot).copied(),
+                };
+                let after = ExpectedNativeSlot {
+                    slot,
+                    identity: after_slots.get(&slot).copied(),
+                };
+                (before != after).then_some(Seria21BagChange { before, after })
+            })
+            .collect();
+        if bag_changes.is_empty() {
+            return Err(ErrorCode::InvalidCommand);
+        }
         let next = current.checked_replacement(expected.revision, replacement)?;
         let saved = self.store.save(expected.revision, next.state.clone())?;
         if saved != next {
@@ -172,6 +231,8 @@ impl<'a, R: CharacterRepository> Seria21Service<'a, R> {
         Ok(CommittedSeria21 {
             character: saved,
             plan,
+            before_version: expected,
+            bag_changes,
         })
     }
 }
