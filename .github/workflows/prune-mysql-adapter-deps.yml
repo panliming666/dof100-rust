@@ -1,0 +1,30 @@
+name: Rust 清理已合并MySQL依赖分支
+on:
+  push:
+    branches: ['ci/rust-branch-cleanup']
+    paths: ['.github/workflows/prune-mysql-adapter-deps.yml']
+permissions:
+  contents: read
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: true
+          sparse-checkout: .github/workflows
+          sparse-checkout-cone-mode: true
+      - name: Verify dev and direct merged parent before deletion
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = '04be863b460b7cce4a6ae9e199a54fac29d5ff6e'
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = '04be863b460b7cce4a6ae9e199a54fac29d5ff6e'
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent aa0bc0cef533f256e40a95bb1a9827a7b0d44353'
+          test "$(git ls-remote origin refs/heads/feature/mysql-adapter-dependencies | cut -f1)" = 'aa0bc0cef533f256e40a95bb1a9827a7b0d44353'
+          git push --atomic '--force-with-lease=refs/heads/feature/mysql-adapter-dependencies:aa0bc0cef533f256e40a95bb1a9827a7b0d44353' origin ':refs/heads/feature/mysql-adapter-dependencies'
+          test -z "$(git ls-remote origin refs/heads/feature/mysql-adapter-dependencies)"
