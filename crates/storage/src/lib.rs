@@ -9,6 +9,39 @@ pub struct VersionedCharacter {
     pub revision: u64,
 }
 
+impl VersionedCharacter {
+    /// 纯版本替换合同；调用前持久化实现须锁定实际当前记录。
+    /// 与内存仓储相同，不执行 I/O，且失败不改变任何角色状态。
+    pub fn checked_replacement(
+        &self,
+        expected_revision: u64,
+        state: Character,
+    ) -> Result<Self, StoreError> {
+        if self.state.id() != state.id() || self.state.owner() != state.owner() {
+            return Err(StoreError::NotFound);
+        }
+        if self.revision != expected_revision {
+            return Err(StoreError::RevisionConflict);
+        }
+        if let Some(previous) = self.state.native_bag() {
+            if state
+                .native_bag()
+                .is_none_or(|next| next.next_instance() < previous.next_instance())
+            {
+                return Err(StoreError::NativeStateWouldBeLost);
+            }
+        }
+        if self.state.native_wear().is_some() && state.native_wear().is_none() {
+            return Err(StoreError::NativeStateWouldBeLost);
+        }
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(StoreError::RevisionOverflow)?;
+        Ok(Self { state, revision })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StoreError {
     NotFound,
@@ -84,25 +117,7 @@ impl CharacterRepository for MemoryCharacterRepository {
             .get_mut(&state.id())
             .filter(|row| row.state.owner() == state.owner())
             .ok_or(StoreError::NotFound)?;
-        if current.revision != expected_revision {
-            return Err(StoreError::RevisionConflict);
-        }
-        if let Some(previous) = current.state.native_bag() {
-            if state
-                .native_bag()
-                .is_none_or(|next| next.next_instance() < previous.next_instance())
-            {
-                return Err(StoreError::NativeStateWouldBeLost);
-            }
-        }
-        if current.state.native_wear().is_some() && state.native_wear().is_none() {
-            return Err(StoreError::NativeStateWouldBeLost);
-        }
-        let revision = current
-            .revision
-            .checked_add(1)
-            .ok_or(StoreError::RevisionOverflow)?;
-        let next = VersionedCharacter { state, revision };
+        let next = current.checked_replacement(expected_revision, state)?;
         *current = next.clone();
         Ok(next)
     }

@@ -1,9 +1,12 @@
-//! 独立 MySQL 适配器的依赖验证边界。
-//!
-//! 此阶段仅验证驱动及核心仓储契约的编译可行性，不提供数据库连接、
-//! schema 初始化、角色持久化或原版 C# 存档迁移。主 workspace 不依赖本 crate。
+//! 独立合成 MySQL 角色仓储；必须由调用方显式授权打开专用 Unix socket。
+//! 不接入 C# 存档、真实账号、游戏协议或网络。主 workspace 不依赖本 crate。
 
-#[cfg(test)]
+#[cfg(unix)]
+mod repository;
+#[cfg(unix)]
+pub use repository::{MysqlCharacterRepository, SyntheticMysqlConfig};
+
+#[cfg(all(test, unix))]
 mod tests {
     use dof100_domain::{AccountId, CharacterId};
     use dof100_storage::{CharacterRepository, MemoryCharacterRepository};
