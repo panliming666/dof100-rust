@@ -6,9 +6,9 @@ use dof100_domain::{
 use dof100_storage::{
     AccountCargoOpenRequest, AccountCargoReceipt, AccountCargoRepository,
     AccountCargoTransactionError, CharacterGoldTransferRepository, CharacterNativeBagRepository,
-    CharacterNativeWearRepository, CharacterRepository,
-    CharacterVersion, GoldTransfer, MAX_SNAPSHOT_BYTES, SnapshotCodec, StoreError, TransferError,
-    TransferReceipt, VersionedAccountCargo, VersionedCharacter,
+    CharacterNativeWearRepository, CharacterRepository, CharacterVersion, GoldTransfer,
+    MAX_SNAPSHOT_BYTES, SnapshotCodec, StoreError, TransferError, TransferReceipt,
+    VersionedAccountCargo, VersionedCharacter,
 };
 use mysql::prelude::Queryable;
 use mysql::{Conn, IsolationLevel, LocalInfileHandler, Opts, OptsBuilder, Transaction, TxOpts};

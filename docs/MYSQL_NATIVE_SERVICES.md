@@ -16,4 +16,6 @@ cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline 
 cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_v1_native_services_restart_persistence -- --ignored --nocapture --test-threads=1
 ```
 
-期望 MYSQL84_V1_NATIVE_SERVICES_RESTART_PASS，只有实际停启并观察标记才称持久化通过。当前草稿未运行 MySQL 或真实客户端，不代表实际 C19 联机可用；编译和格式测试待验。
+期望 MYSQL84_V1_NATIVE_SERVICES_RESTART_PASS，只有实际停启并观察标记才称持久化通过。当前尚未运行真正 MySQL 或真实客户端，不代表实际 C19 联机可用。
+
+Dot 云官方 Rust 1.100.1 实际按原锁编译 adapter，普通测试9/9（含新增合成 fixture 对领域规则和自动脱下位置的真实 Memory 自检），11 项真实 MySQL 测试明确 ignored；严格 Clippy -D warnings 及 fmt --check 通过。所有61个恢复编译源/锁逐个 Git SHA 核验，仅本次明确两个源码格式/测试更新，两个 Cargo.lock 保持字节不变。
