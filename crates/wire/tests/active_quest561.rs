@@ -15,10 +15,16 @@ fn original_sorted_count_and_raw_progress_fixture() {
     .unwrap();
     let fixture = [2, 0, 0, 0, 137, 2, 5, 0, 0, 0, 137, 12, 221, 204, 187, 170];
     assert_eq!(body.encode(), fixture);
-    assert_eq!(ActiveQuest561::decode(ACTIVE_QUEST561_KEY, &fixture), Ok(body));
+    assert_eq!(
+        ActiveQuest561::decode(ACTIVE_QUEST561_KEY, &fixture),
+        Ok(body)
+    );
     let empty = ActiveQuest561::new(vec![]).unwrap();
     assert_eq!(empty.encode(), [0; 4]);
-    assert_eq!(ActiveQuest561::decode(ACTIVE_QUEST561_KEY, &[0; 4]), Ok(empty));
+    assert_eq!(
+        ActiveQuest561::decode(ACTIVE_QUEST561_KEY, &[0; 4]),
+        Ok(empty)
+    );
 }
 
 #[test]
@@ -43,7 +49,13 @@ fn exact_lengths_count_key_unique_sorted_and_nonzero() {
         );
     }
     assert_eq!(
-        ActiveQuest561::decode(MessageKey { class: 1, opcode: 561 }, &body),
+        ActiveQuest561::decode(
+            MessageKey {
+                class: 1,
+                opcode: 561
+            },
+            &body
+        ),
         Err(WireError::UnsupportedMessage)
     );
     assert_eq!(
