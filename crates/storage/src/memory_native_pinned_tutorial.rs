@@ -1,5 +1,5 @@
 //! Actual synthetic pinned-mode tutorial transition under the same sole realm lock.
-use super::super::{MemoryNativeBirthError, MemoryNativeBirthRepository, MemoryTutorialError};
+use super::super::{MemoryNativeBirthError, MemoryNativeBirthRepository, MemoryTutorialError, MemoryTutorialLevelError};
 use super::{NativePinnedCommittedRoleRecord, check_profile};
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
@@ -238,5 +238,118 @@ impl MemoryNativeBirthRepository {
         };
         *current = staged;
         Ok(receipt)
+    }
+}
+
+/// Fixed level-two floor for an actual completed pinned ordinary tutorial. No arbitrary amount.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemoryPinnedTutorialLevelReceipt {
+    role: NativePinnedCommittedRoleRecord,
+    world_revision: u64,
+    progression: dof100_domain::native_level_progression::LevelProgressionPlan,
+}
+
+impl MemoryPinnedTutorialLevelReceipt {
+    pub fn role(&self) -> &NativePinnedCommittedRoleRecord {
+        &self.role
+    }
+    pub fn world_revision(&self) -> u64 {
+        self.world_revision
+    }
+    /// Natural SP allowance delta only, not a skill grant or spent points.
+    pub fn progression(&self) -> dof100_domain::native_level_progression::LevelProgressionPlan {
+        self.progression
+    }
+}
+
+impl MemoryNativeBirthRepository {
+    /// Narrow C475 fixed level-two floor for this closed synthetic pinned-profile realm.
+    /// Must be the same actual completed ordinary tutorial and still-returnable
+    /// session, and the current exact post-tutorial role. No caller amount,
+    /// combat award, raw C475, or general level-up authority is accepted.
+    pub fn commit_pinned_tutorial_level2(
+        &self,
+        realm: NativeRealmKey,
+        profile_id: &str,
+        caller: AccountId,
+        session: &NativePinnedMemoryTutorialSession<'_>,
+        receipt: &MemoryPinnedTutorialReceipt<'_>,
+    ) -> Result<MemoryPinnedTutorialLevelReceipt, MemoryTutorialLevelError> {
+        use MemoryTutorialLevelError as E;
+        use dof100_domain::native_level_progression::{OriginalLevelXp, experience_for_level};
+        if session.returned
+            || !std::ptr::eq(self, session.repository)
+            || !std::ptr::eq(self, receipt.repository)
+            || !Arc::ptr_eq(&session.token, &receipt.token)
+            || session.candidate != Some(receipt.candidate)
+            || session.before != receipt.before
+            || session.run.scope() != receipt.settled_scope
+            || !receipt.role.tutorial_finished()
+        {
+            return Err(E::WrongReceipt);
+        }
+        let identity = receipt.role.identity();
+        if identity.realm != realm
+            || identity.owner != caller
+            || receipt.settled_scope.owner != caller
+            || receipt.settled_scope.character != identity.id
+        {
+            return Err(E::WrongRole);
+        }
+        let mut guard = self
+            .realm
+            .write()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let (profile, current) = guard.pinned_mut().map_err(E::Store)?;
+        check_profile(profile, profile_id).map_err(E::Store)?;
+        if identity.name.profile() != profile {
+            return Err(E::WrongRole);
+        }
+        current.account(realm, caller).map_err(E::Store)?;
+        let row = current
+            .roles
+            .get(&identity.id)
+            .filter(|role| role.identity.owner == caller)
+            .ok_or(E::Store(MemoryNativeBirthError::RoleNotFound))?;
+        if row != &receipt.role || current.world_revision != receipt.world_revision {
+            return Err(E::StaleRole);
+        }
+        // This repository has no skill training or expert-profession writes.
+        // The complete original level-one initial skill profile is unchanged.
+        // All 77 known stage-zero careers have identical free skill floors
+        // at Lv1/Lv2, and no original expert_job is present at fresh creation.
+        let profile = row.birth_profile();
+        if row.live_progression != OriginalLevelXp::level_one()
+            || profile.progression() != OriginalLevelXp::level_one()
+            || profile.career().level() != 1
+            || profile.career().awakening_stage() != 0
+            || profile.sp_spent() != 0
+            || !row.native_quests().raw_accepted().is_empty()
+            || !row.native_quests().raw_completed().is_empty()
+        {
+            return Err(E::NotInitialProgression);
+        }
+        let target = experience_for_level(2).map_err(|_| E::NotInitialProgression)?;
+        let plan = row.live_progression.plan_verified_amount(target);
+        if plan.after.level() != 2 || plan.after.total_exp() != target {
+            return Err(E::NotInitialProgression);
+        }
+        let role_revision = row.revision.checked_add(1).ok_or(E::Overflow)?;
+        let world_revision = current.world_revision.checked_add(1).ok_or(E::Overflow)?;
+        let mut role = row.clone();
+        role.live_progression = plan.after;
+        role.revision = role_revision;
+        let mut staged = current.clone();
+        staged.world_revision = world_revision;
+        if staged.roles.insert(identity.id, role.clone()).as_ref() != Some(&receipt.role) {
+            return Err(E::StaleRole);
+        }
+        let result = MemoryPinnedTutorialLevelReceipt {
+            role,
+            world_revision,
+            progression: plan,
+        };
+        *current = staged;
+        Ok(result)
     }
 }

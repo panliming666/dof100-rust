@@ -8,6 +8,7 @@ use dof100_domain::{
     native_birth_item_ledger::NativeBirthItemLedger,
     native_encoded_name::{NativeEncodedNameError, VerifiedNativeNameProfile},
     native_fresh_role::NativeFreshRoleProfile,
+    native_level_progression::OriginalLevelXp,
     native_pinned_birth_candidate::{
         NativePinnedBirthCandidate, plan_native_pinned_birth_candidate,
     },
@@ -33,7 +34,7 @@ pub use starter_move::{MemoryPinnedStarterMoveReceipt, NativePinnedMemoryStarter
 #[path = "memory_native_pinned_tutorial.rs"]
 mod tutorial;
 pub use tutorial::{
-    MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart, NativePinnedMemoryTutorialSession,
+    MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart, NativePinnedMemoryTutorialSession,
 };
 
 /// Observed pinned-mode wallet identity/value/version. Cannot be constructed from an ASCII receipt.
@@ -103,6 +104,7 @@ pub struct NativePinnedCommittedRoleRecord {
     birth_profile: NativeFreshRoleProfile,
     items: NativeBirthItemLedger,
     live_starter: NativeStarterMoveState,
+    live_progression: OriginalLevelXp,
     native_quests: NativeLiveQuestLedger,
     tutorial_finished: bool,
 }
@@ -121,6 +123,10 @@ impl NativePinnedCommittedRoleRecord {
     }
     pub fn live_starter(&self) -> &NativeStarterMoveState {
         &self.live_starter
+    }
+    /// Actual live progression, separate from immutable level-one birth history.
+    pub fn live_progression(&self) -> OriginalLevelXp {
+        self.live_progression
     }
     pub fn native_quests(&self) -> &NativeLiveQuestLedger {
         &self.native_quests
@@ -328,6 +334,7 @@ impl MemoryNativeBirthRepository {
             birth_profile: candidate.profile().clone(),
             items: candidate.items().clone(),
             live_starter,
+            live_progression: candidate.profile().progression(),
             native_quests: NativeLiveQuestLedger::fresh(),
             tutorial_finished: false,
         };
