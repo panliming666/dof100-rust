@@ -2,8 +2,8 @@
 #![cfg(unix)]
 
 use dof100_domain::{
-    AccountId, Character, CharacterId, FatigueDay, FatigueState, Inventory, InventoryRules,
-    ItemId, NativeBagState, NativeWearState, QuestCatalog, QuestDefinition, QuestId, QuestJournal,
+    AccountId, Character, CharacterId, FatigueDay, FatigueState, Inventory, InventoryRules, ItemId,
+    NativeBagState, NativeWearState, QuestCatalog, QuestDefinition, QuestId, QuestJournal,
     QuestProgress, QuestSignal, QuestStep, VerifiedQuestEvent,
 };
 use dof100_mysql_adapter::{MysqlCharacterRepository, SyntheticMysqlConfig};
@@ -120,7 +120,13 @@ fn version(row: &VersionedCharacter) -> CharacterVersion {
         revision: row.revision,
     }
 }
-fn event(row: &VersionedCharacter, q: u64, step: usize, number: u64, signal: QuestSignal) -> CharacterQuestEvent {
+fn event(
+    row: &VersionedCharacter,
+    q: u64,
+    step: usize,
+    number: u64,
+    signal: QuestSignal,
+) -> CharacterQuestEvent {
     CharacterQuestEvent {
         owner: row.state.owner(),
         character: row.state.id(),
@@ -160,14 +166,21 @@ fn before_final<R: CharacterQuestRepository>(
     row: &VersionedCharacter,
 ) -> VersionedCharacter {
     let started = start(svc, row, PARENT);
-    response(advance(svc, &started, event(&started, PARENT, 0, 11, npc())))
+    response(advance(
+        svc,
+        &started,
+        event(&started, PARENT, 0, 11, npc()),
+    ))
 }
 fn assert_completed(row: &VersionedCharacter, child_started: bool) {
     assert_eq!(row.revision, if child_started { 4 } else { 3 });
     assert_eq!(row.state.gold(), 110);
     assert_eq!(row.state.inventory().quantity(item(INPUT)), 0);
     assert_eq!(row.state.inventory().quantity(item(OUTPUT)), 3);
-    assert_eq!(row.state.quests().progress(quest(PARENT)), Some(QuestProgress::Completed));
+    assert_eq!(
+        row.state.quests().progress(quest(PARENT)),
+        Some(QuestProgress::Completed)
+    );
     assert_eq!(
         row.state.quests().progress(quest(CHILD)),
         child_started.then_some(QuestProgress::Active { next_step: 0 })
@@ -176,7 +189,10 @@ fn assert_completed(row: &VersionedCharacter, child_started: bool) {
         row.state.quests().consumed_events().collect::<Vec<_>>(),
         vec![nz(11), nz(12)]
     );
-    assert_eq!(row.state.fatigue(), role(row.state.id().get(), 100, 2).fatigue());
+    assert_eq!(
+        row.state.fatigue(),
+        role(row.state.id().get(), 100, 2).fatigue()
+    );
 }
 
 #[test]
@@ -191,7 +207,11 @@ fn synthetic_quest_catalog_matches_existing_atomic_domain_rules() {
         Err(E::InvalidCommand)
     );
     let first = before_final(&svc, &initial);
-    let completed = response(advance(&svc, &first, event(&first, PARENT, 1, 12, object())));
+    let completed = response(advance(
+        &svc,
+        &first,
+        event(&first, PARENT, 1, 12, object()),
+    ));
     assert_completed(&completed, false);
     let child = start(&svc, &completed, CHILD);
     assert_completed(&child, true);
@@ -216,8 +236,11 @@ fn mysql84_v1_quest_service_contract() {
         Err(E::InvalidCommand)
     );
     assert_eq!(
-        QuestService::new(&store, &catalog(999), &inventory_rules)
-            .start_trusted(owner(501), version(&initial), quest(PARENT)),
+        QuestService::new(&store, &catalog(999), &inventory_rules).start_trusted(
+            owner(501),
+            version(&initial),
+            quest(PARENT)
+        ),
         Err(E::Unavailable)
     );
     assert_eq!(read(&other, &initial), initial);
@@ -230,10 +253,14 @@ fn mysql84_v1_quest_service_contract() {
     assert_eq!(read(&other, &initial), first);
     let finish = event(&first, PARENT, 1, 12, object());
     assert_eq!(
-        svc.advance_trusted(owner(501), version(&first), CharacterQuestEvent {
-            character: id(11001),
-            ..finish
-        }),
+        svc.advance_trusted(
+            owner(501),
+            version(&first),
+            CharacterQuestEvent {
+                character: id(11001),
+                ..finish
+            }
+        ),
         Err(E::CharacterUnavailable)
     );
     assert_eq!(
@@ -245,13 +272,19 @@ fn mysql84_v1_quest_service_contract() {
         Err(E::InvalidCommand)
     );
     assert_eq!(
-        QuestService::new(&store, &catalog(999), &inventory_rules)
-            .advance_trusted(owner(501), version(&first), finish),
+        QuestService::new(&store, &catalog(999), &inventory_rules).advance_trusted(
+            owner(501),
+            version(&first),
+            finish
+        ),
         Err(E::Unavailable)
     );
     assert_eq!(
-        QuestService::new(&store, &canonical, &rules(2))
-            .advance_trusted(owner(501), version(&first), finish),
+        QuestService::new(&store, &canonical, &rules(2)).advance_trusted(
+            owner(501),
+            version(&first),
+            finish
+        ),
         Err(E::Unavailable)
     );
     assert_eq!(read(&other, &initial), first);
@@ -264,8 +297,11 @@ fn mysql84_v1_quest_service_contract() {
         });
         let b = scope.spawn(|| {
             gate.wait();
-            QuestService::new(&other, &canonical, &inventory_rules)
-                .advance_trusted(owner(501), version(&first), finish)
+            QuestService::new(&other, &canonical, &inventory_rules).advance_trusted(
+                owner(501),
+                version(&first),
+                finish,
+            )
         });
         [a.join().unwrap(), b.join().unwrap()]
     });
@@ -305,9 +341,12 @@ fn mysql84_v1_quest_service_contract() {
 
     // Aggregate-only quest rewards cannot bypass a known native slot state.
     let mut native = role(11004, 100, 0);
-    native.initialize_native_bag(NativeBagState::restore(0, vec![], [], [], nz(10)).unwrap())
+    native
+        .initialize_native_bag(NativeBagState::restore(0, vec![], [], [], nz(10)).unwrap())
         .unwrap();
-    native.initialize_native_wear(NativeWearState::empty()).unwrap();
+    native
+        .initialize_native_wear(NativeWearState::empty())
+        .unwrap();
     let initial = store.create(native).unwrap();
     let first = before_final(&svc, &initial);
     assert_eq!(
@@ -365,14 +404,23 @@ fn mysql84_v1_quest_service_restart_persistence() {
         );
         assert_eq!(
             store.load(owner(501), id(n)).unwrap(),
-            VersionedCharacter { state: initial, revision }
+            VersionedCharacter {
+                state: initial,
+                revision
+            }
         );
     }
     let row = store.load(owner(501), id(11004)).unwrap();
     assert_eq!(row.revision, 2);
     assert_eq!(row.state.gold(), 100);
-    assert_eq!(row.state.quests().progress(quest(PARENT)), Some(QuestProgress::Active { next_step: 1 }));
-    assert_eq!(row.state.quests().consumed_events().collect::<Vec<_>>(), vec![nz(11)]);
+    assert_eq!(
+        row.state.quests().progress(quest(PARENT)),
+        Some(QuestProgress::Active { next_step: 1 })
+    );
+    assert_eq!(
+        row.state.quests().consumed_events().collect::<Vec<_>>(),
+        vec![nz(11)]
+    );
     assert!(row.state.native_bag().is_some());
     assert!(row.state.native_wear().is_some());
     println!("MYSQL84_V1_QUEST_SERVICE_RESTART_PASS");
