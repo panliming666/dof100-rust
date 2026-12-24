@@ -312,3 +312,11 @@ pub use native_title_sale::{
     NATIVE_TITLE_SELL_PRICE, NativeTitleSaleError, NativeTitleSaleLine, NativeTitleSalePlan,
     TrustedTitleSaleEvidence, TrustedTitleSaleRecord, plan_native_title_sale,
 };
+
+mod native_roster;
+pub use native_roster::{
+    NATIVE_ROLE_MAX_ID, NATIVE_ROLE_NAME_BYTES, NATIVE_ROSTER_CAPACITY, NativeAsciiRoleName,
+    NativeBirthCareer, NativeRealmKey, NativeRealmRosterView, NativeRosterAccount,
+    NativeRosterAllocation, NativeRosterCompleteness, NativeRosterError, NativeRosterMember,
+    NativeRosterObservation, NativeRosterRequest,
+};
