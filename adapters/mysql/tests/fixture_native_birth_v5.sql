@@ -56,13 +56,15 @@ CREATE TABLE native_birth_roles (
     CHECK (role_revision=0),
     CHECK (OCTET_LENGTH(payload) BETWEEN 1 AND 65535)
 ) ENGINE=InnoDB;
-INSERT INTO native_birth_realms VALUES (1,8,100,32);
+INSERT INTO native_birth_realms VALUES (1,8,100,32),(2,70,65534,32);
 INSERT INTO native_birth_accounts VALUES
     (1,1,10,0,7),
     (1,2,20,1500,8),
     (1,3,30,2147483647,9),
     (1,4,40,NULL,NULL),
-    (1,5,50,123,10);
+    (1,5,50,123,10),
+    (2,1,20,2048,18),
+    (2,2,21,0,19);
 -- Fail after the role INSERT, when advancing the account revision.
 DELIMITER //
 CREATE TRIGGER native_birth_test_reject_update BEFORE UPDATE ON native_birth_accounts
