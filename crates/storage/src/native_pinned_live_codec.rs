@@ -16,10 +16,13 @@ use dof100_domain::{
     native_pinned_birth_candidate::NativePinnedBirthCandidate,
     native_pinned_roster::NativePinnedRosterMember,
     native_starter_equipment::FreshStarterAttributes,
-    native_tutorial::{NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialScope, ordinary_tutorial},
     native_starter_move::{
         NativeStarterMoveState, StarterMoveError, StarterMoveReceipt, StarterMoveRequest,
         StarterMoveScope, StarterMoveTarget,
+    },
+    native_tutorial::{
+        NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialScope,
+        ordinary_tutorial,
     },
 };
 use std::num::NonZeroU64;
@@ -178,12 +181,24 @@ pub struct PendingNativePinnedTutorial {
     after_bytes: Vec<u8>,
 }
 impl PendingNativePinnedTutorial {
-    pub fn selection(&self) -> NativePinnedLiveSelection { self.selection }
-    pub fn before(&self) -> &ValidatedNativePinnedLivePayload { &self.before }
-    pub fn before_bytes(&self) -> &[u8] { &self.before_bytes }
-    pub fn after(&self) -> &ValidatedNativePinnedLivePayload { &self.after }
-    pub fn after_bytes(&self) -> &[u8] { &self.after_bytes }
-    pub fn settled_scope(&self) -> TutorialScope { self.settled }
+    pub fn selection(&self) -> NativePinnedLiveSelection {
+        self.selection
+    }
+    pub fn before(&self) -> &ValidatedNativePinnedLivePayload {
+        &self.before
+    }
+    pub fn before_bytes(&self) -> &[u8] {
+        &self.before_bytes
+    }
+    pub fn after(&self) -> &ValidatedNativePinnedLivePayload {
+        &self.after
+    }
+    pub fn after_bytes(&self) -> &[u8] {
+        &self.after_bytes
+    }
+    pub fn settled_scope(&self) -> TutorialScope {
+        self.settled
+    }
 }
 
 pub struct NativePinnedLiveCodec {
@@ -381,36 +396,59 @@ impl NativePinnedLiveCodec {
     ) -> Result<PendingNativePinnedTutorial, NativePinnedLiveTransitionError> {
         use NativePinnedLiveTransitionError as E;
         let identity = before.identity();
-        if identity.realm != selection.realm || identity.owner != selection.owner
-            || identity.id != selection.character || origin.owner != selection.owner
-            || origin.character != selection.character || origin.revision != 0
+        if identity.realm != selection.realm
+            || identity.owner != selection.owner
+            || identity.id != selection.character
+            || origin.owner != selection.owner
+            || origin.character != selection.character
+            || origin.revision != 0
         {
             return Err(E::WrongScope);
         }
-        if before.revision() != selection.expected_role_revision { return Err(E::StaleRole); }
-        if before.tutorial_finished() { return Err(E::AlreadyFinished); }
-        if before.generation != self.generation { return Err(NativePinnedLiveCodecError::RulesMismatch.into()); }
+        if before.revision() != selection.expected_role_revision {
+            return Err(E::StaleRole);
+        }
+        if before.tutorial_finished() {
+            return Err(E::AlreadyFinished);
+        }
+        if before.generation != self.generation {
+            return Err(NativePinnedLiveCodecError::RulesMismatch.into());
+        }
         if ordinary_tutorial(before.birth().profile().career().job()) != Some(run.route()) {
             return Err(E::Tutorial(TutorialError::RouteMismatch));
         }
-        run.verify_settled_candidate(origin, candidate).map_err(E::Tutorial)?;
-        let history = self.birth_codec.encode_historical_birth(identity, before.birth().profile(), before.birth().items())
+        run.verify_settled_candidate(origin, candidate)
+            .map_err(E::Tutorial)?;
+        let history = self
+            .birth_codec
+            .encode_historical_birth(identity, before.birth().profile(), before.birth().items())
             .map_err(NativePinnedLiveCodecError::Birth)?;
-        let before_bytes = self.canonical(&history, before.revision(), false, before.live_starter())?;
+        let before_bytes =
+            self.canonical(&history, before.revision(), false, before.live_starter())?;
         if self.decode(&before_bytes, identity, before.revision())? != *before {
             return Err(E::CurrentChanged);
         }
-        let revision = before.revision().checked_add(1).ok_or(E::RevisionOverflow)?;
+        let revision = before
+            .revision()
+            .checked_add(1)
+            .ok_or(E::RevisionOverflow)?;
         let after_bytes = self.canonical(&history, revision, true, before.live_starter())?;
         let after = self.decode(&after_bytes, identity, revision)?;
-        if after.birth() != before.birth() || after.live_starter() != before.live_starter()
+        if after.birth() != before.birth()
+            || after.live_starter() != before.live_starter()
             || !after.tutorial_finished()
         {
             return Err(E::CurrentChanged);
         }
         Ok(PendingNativePinnedTutorial {
-            selection, origin, settled: run.scope(), candidate, before: before.clone(),
-            before_bytes, after, after_bytes,
+            selection,
+            origin,
+            settled: run.scope(),
+            candidate,
+            before: before.clone(),
+            before_bytes,
+            after,
+            after_bytes,
         })
     }
 
@@ -426,13 +464,19 @@ impl NativePinnedLiveCodec {
         pending: &PendingNativePinnedTutorial,
     ) -> Result<(), NativePinnedLiveTransitionError> {
         use NativePinnedLiveTransitionError as E;
-        if selection != pending.selection || origin != pending.origin || candidate != pending.candidate
+        if selection != pending.selection
+            || origin != pending.origin
+            || candidate != pending.candidate
             || run.scope() != pending.settled
         {
             return Err(E::RequestMismatch);
         }
-        if current.revision() != pending.before.revision() { return Err(E::StaleRole); }
-        if current != &pending.before { return Err(E::CurrentChanged); }
+        if current.revision() != pending.before.revision() {
+            return Err(E::StaleRole);
+        }
+        if current != &pending.before {
+            return Err(E::CurrentChanged);
+        }
         if &self.plan_tutorial_completion(current, selection, origin, run, candidate)? != pending {
             return Err(E::CurrentChanged);
         }
