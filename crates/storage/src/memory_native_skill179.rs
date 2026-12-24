@@ -1,6 +1,8 @@
 //! Actual closed ASCII Memory skill179 transition after verified synthetic Town observation.
-use super::{MemoryNativeBirthError, MemoryNativeBirthRepository, NativeCommittedRoleRecord,
-    NativeMemoryTutorialSession, MemoryTutorialReceipt};
+use super::{
+    MemoryNativeBirthError, MemoryNativeBirthRepository, MemoryTutorialReceipt,
+    NativeCommittedRoleRecord, NativeMemoryTutorialSession,
+};
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
     native_level_progression::OriginalLevelXp,
@@ -26,7 +28,7 @@ pub struct SyntheticPostTutorialTownObservation {
 
 impl SyntheticPostTutorialTownObservation {
     fn is_supported_town(self) -> bool {
-        (self.town,self.area,self.x,self.y,self.direction)==(38,0,1677,222,5)
+        (self.town, self.area, self.x, self.y, self.direction) == (38, 0, 1677, 222, 5)
     }
 }
 
@@ -65,9 +67,15 @@ pub struct MemorySkill179Receipt {
     change: Skill179Plan,
 }
 impl MemorySkill179Receipt {
-    pub fn role(&self) -> &NativeCommittedRoleRecord {&self.role}
-    pub fn world_revision(&self) -> u64 {self.world_revision}
-    pub fn change(&self) -> Skill179Plan {self.change}
+    pub fn role(&self) -> &NativeCommittedRoleRecord {
+        &self.role
+    }
+    pub fn world_revision(&self) -> u64 {
+        self.world_revision
+    }
+    pub fn change(&self) -> Skill179Plan {
+        self.change
+    }
 }
 
 impl MemoryNativeBirthRepository {
@@ -83,38 +91,56 @@ impl MemoryNativeBirthRepository {
     ) -> Result<NativeMemorySkill179Selection<'_>, MemorySkill179Error> {
         use MemorySkill179Error as E;
         if !session.returned
-            || !std::ptr::eq(self,session.repository)
-            || !std::ptr::eq(self,receipt.repository)
-            || !Arc::ptr_eq(&session.token,&receipt.token)
+            || !std::ptr::eq(self, session.repository)
+            || !std::ptr::eq(self, receipt.repository)
+            || !Arc::ptr_eq(&session.token, &receipt.token)
             || session.candidate != Some(receipt.candidate)
             || session.before != receipt.before
-            || session.run.scope()!=receipt.settled_scope
-            || !receipt.role.tutorial_finished() {
+            || session.run.scope() != receipt.settled_scope
+            || !receipt.role.tutorial_finished()
+        {
             return Err(E::WrongReceipt);
         }
-        let identity=receipt.role.identity();
-        if town.owner!=caller || identity.owner!=caller || town.realm!=identity.realm
-            || town.character!=identity.id || receipt.settled_scope.owner!=caller
-            || receipt.settled_scope.character!=identity.id {
+        let identity = receipt.role.identity();
+        if town.owner != caller
+            || identity.owner != caller
+            || town.realm != identity.realm
+            || town.character != identity.id
+            || receipt.settled_scope.owner != caller
+            || receipt.settled_scope.character != identity.id
+        {
             return Err(E::WrongRole);
         }
         if !town.is_supported_town() {
             return Err(E::WrongTown);
         }
-        let guard=self.realm.read().map_err(|_|E::Store(MemoryNativeBirthError::Unavailable))?;
-        let current=guard.ascii().map_err(E::Store)?;
-        current.account(town.realm,caller).map_err(E::Store)?;
-        let row=current.roles.get(&town.character)
-            .filter(|row|row.identity()==identity)
+        let guard = self
+            .realm
+            .read()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let current = guard.ascii().map_err(E::Store)?;
+        current.account(town.realm, caller).map_err(E::Store)?;
+        let row = current
+            .roles
+            .get(&town.character)
+            .filter(|row| row.identity() == identity)
             .ok_or(E::Store(MemoryNativeBirthError::RoleNotFound))?;
-        if row.revision()!=town.role_revision {
+        if row.revision() != town.role_revision {
             return Err(E::Stale);
         }
-        if !row.tutorial_finished() || row.live_progression()!=OriginalLevelXp::restore(2,1000).map_err(|_|E::NotLevel2)?
-            || row.live_skill179().is_none() {
+        if !row.tutorial_finished()
+            || row.live_progression()
+                != OriginalLevelXp::restore(2, 1000).map_err(|_| E::NotLevel2)?
+            || row.live_skill179().is_none()
+        {
             return Err(E::NotLevel2);
         }
-        Ok(NativeMemorySkill179Selection {repository:self,before:row.clone(),town,world_revision:current.world_revision})
+        Ok(NativeMemorySkill179Selection {
+            repository: self,
+            before: row.clone(),
+            town,
+            world_revision: current.world_revision,
+        })
     }
 
     /// The host supplies a fresh corroborating synthetic Town observation
@@ -128,42 +154,56 @@ impl MemoryNativeBirthRepository {
         request: Skill179Request,
     ) -> Result<MemorySkill179Receipt, MemorySkill179Error> {
         use MemorySkill179Error as E;
-        if !std::ptr::eq(self,selected.repository) {
+        if !std::ptr::eq(self, selected.repository) {
             return Err(E::WrongRepository);
         }
-        let identity=selected.before.identity();
-        if caller!=identity.owner || current_town.owner!=caller
-            || current_town.realm!=identity.realm || current_town.character!=identity.id
-            || request.scope.owner!=caller || request.scope.character!=identity.id {
+        let identity = selected.before.identity();
+        if caller != identity.owner
+            || current_town.owner != caller
+            || current_town.realm != identity.realm
+            || current_town.character != identity.id
+            || request.scope.owner != caller
+            || request.scope.character != identity.id
+        {
             return Err(E::WrongRole);
         }
-        if !current_town.is_supported_town() || request.scene!=Skill179Scene::Town {
+        if !current_town.is_supported_town() || request.scene != Skill179Scene::Town {
             return Err(E::WrongTown);
         }
-        if current_town!=selected.town {
+        if current_town != selected.town {
             return Err(E::Stale);
         }
-        let mut guard=self.realm.write().map_err(|_|E::Store(MemoryNativeBirthError::Unavailable))?;
-        let current=guard.ascii_mut().map_err(E::Store)?;
-        current.account(identity.realm,caller).map_err(E::Store)?;
-        let row=current.roles.get(&identity.id).filter(|row|row.identity()==identity)
+        let mut guard = self
+            .realm
+            .write()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let current = guard.ascii_mut().map_err(E::Store)?;
+        current.account(identity.realm, caller).map_err(E::Store)?;
+        let row = current
+            .roles
+            .get(&identity.id)
+            .filter(|row| row.identity() == identity)
             .ok_or(E::Store(MemoryNativeBirthError::RoleNotFound))?;
-        if row!=&selected.before || current.world_revision!=selected.world_revision {
+        if row != &selected.before || current.world_revision != selected.world_revision {
             return Err(E::Stale);
         }
-        let revision=row.revision.checked_add(1).ok_or(E::Overflow)?;
-        let world_revision=current.world_revision.checked_add(1).ok_or(E::Overflow)?;
-        let mut role=row.clone();
+        let revision = row.revision.checked_add(1).ok_or(E::Overflow)?;
+        let world_revision = current.world_revision.checked_add(1).ok_or(E::Overflow)?;
+        let mut role = row.clone();
         // Never construct a replacement ledger from history here. Only the
         // sole live complete Lv2 ledger established during the actual level-up.
-        let state=role.live_skill179.as_mut().ok_or(E::NotLevel2)?;
-        let change=state.apply(request).map_err(E::Domain)?;
-        role.revision=revision;
-        let mut staged=current.clone();
-        staged.world_revision=world_revision;
-        let _=staged.roles.insert(identity.id,role.clone());
-        let receipt=MemorySkill179Receipt {role,world_revision,change};
-        *current=staged;
+        let state = role.live_skill179.as_mut().ok_or(E::NotLevel2)?;
+        let change = state.apply(request).map_err(E::Domain)?;
+        role.revision = revision;
+        let mut staged = current.clone();
+        staged.world_revision = world_revision;
+        let _ = staged.roles.insert(identity.id, role.clone());
+        let receipt = MemorySkill179Receipt {
+            role,
+            world_revision,
+            change,
+        };
+        *current = staged;
         Ok(receipt)
     }
 }
