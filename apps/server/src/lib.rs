@@ -254,3 +254,6 @@ pub use native_collection::{
     NativeCollectionQuestState, NativeCollectionReport, NativeCollectionService,
     SUPPORTED_NATIVE_COLLECTION_QUESTS,
 };
+
+mod native_charm;
+pub use native_charm::{CommittedCharmMove, NativeCharmService};

@@ -40,7 +40,7 @@ fn request(bag: &CharmBagProjection, from: u16, to: u16, quantity: u32) -> Nativ
 }
 
 #[test]
-fn exact_frozen_catalog_and_current_unopened_protocol_boundary() {
+fn exact_frozen_catalog_and_restricted_durable_representation() {
     let expected: [u32; 13] = [
         400360007, 400360011, 400360012, 400360018, 400360019, 400360020, 400360021, 400360022,
         400360023, 400360024, 400360025, 400360026, 400360027,
@@ -52,7 +52,53 @@ fn exact_frozen_catalog_and_current_unopened_protocol_boundary() {
         if is_native_charm(item) {
             let pair = charm(u64::from(template), 1);
             assert!(CharmBagProjection::new(0, [(9, pair)], [], [], instance(2)).is_ok());
-            // The previously supported inventory/C19 and title paths remain closed.
+            // V4 may restore this exact known instance; this is not a C19 or grant permit.
+            let native = NativeBagState::restore(
+                0,
+                vec![NativeStack {
+                    slot: 9,
+                    item,
+                    quantity: 1,
+                }],
+                [],
+                [EquipmentInstance {
+                    slot: 9,
+                    id: instance(1),
+                }],
+                instance(2),
+            )
+            .unwrap();
+            assert_eq!(native.slot_identity(9), Some(pair.identity));
+            let rules = dof100_domain::InventoryRules::new(8, [(item, 1)]).unwrap();
+            let mut role = dof100_domain::Character::restore_with_inventory(
+                dof100_domain::CharacterId::new(1).unwrap(),
+                dof100_domain::AccountId::new(1).unwrap(),
+                "synthetic charm".into(),
+                1,
+                0,
+                dof100_domain::Inventory::from_counts(&rules, [(item, 1)]).unwrap(),
+            )
+            .unwrap();
+            role.initialize_native_bag(native).unwrap();
+            let before = role.clone();
+            assert_eq!(
+                role.move_native_bag(NativeMoveRequest {
+                    source: ExpectedNativeSlot {
+                        slot: 9,
+                        identity: Some(pair.identity),
+                    },
+                    destination: ExpectedNativeSlot {
+                        slot: 10,
+                        identity: None,
+                    },
+                    quantity: 1,
+                }),
+                Err(NativeBagError::UnsupportedItem),
+            );
+            assert_eq!(before, role);
+            assert!(original_title_metadata(item).is_none());
+            assert!(dof100_domain::SeriaOffer::lookup(template).is_err());
+        } else {
             assert_eq!(
                 NativeBagState::restore(
                     0,
@@ -70,7 +116,6 @@ fn exact_frozen_catalog_and_current_unopened_protocol_boundary() {
                 ),
                 Err(NativeBagError::UnsupportedItem),
             );
-            assert!(original_title_metadata(item).is_none());
         }
     }
     assert!(!is_native_charm(id(100060745)));
