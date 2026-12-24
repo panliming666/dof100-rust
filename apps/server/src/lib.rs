@@ -260,3 +260,6 @@ pub use native_charm::{CommittedCharmMove, NativeCharmService};
 
 mod seria21_wallet;
 pub use seria21_wallet::Seria21KnownReplyParts;
+
+mod native_faction_question;
+pub use native_faction_question::{FactionAnswerPlan, FactionQuestionService, TrustedFactionQuestionState};
