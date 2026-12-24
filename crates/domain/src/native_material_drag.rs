@@ -61,7 +61,8 @@ impl NativeMaterialDragRequest {
 
 impl NativeMaterialDragProof {
     pub fn validates(self, request: NativeMaterialDragRequest) -> bool {
-        self.source == request.movement.source && self.destination == request.movement.destination
+        self.source == request.movement.source
+            && self.destination == request.movement.destination
             && self.metadata == NativeSortEvidence::ConfirmedAbsent
             && self.references == NativeSortEvidence::ConfirmedAbsent
             && self.unknown_container_fields == NativeSortEvidence::ConfirmedAbsent
@@ -125,11 +126,22 @@ pub fn plan_native_material_drag(
     if source.quantity == 0 || source.quantity > offer.stack_limit || target.quantity == 0 {
         return Err(NativeBagError::InvalidQuantity.into());
     }
-    let room = offer.stack_limit.checked_sub(target.quantity).ok_or(NativeBagError::StackLimit)?;
-    let amount = u32::try_from(source.quantity.min(room)).map_err(|_| NativeBagError::InvalidQuantity)?;
+    let room = offer
+        .stack_limit
+        .checked_sub(target.quantity)
+        .ok_or(NativeBagError::StackLimit)?;
+    let amount =
+        u32::try_from(source.quantity.min(room)).map_err(|_| NativeBagError::InvalidQuantity)?;
     // Existing planner preserves exact C# remove-both, append source remainder and destination
     // order for positive moves, and existing swap behavior for a full target.
     let mut replacement = character.clone();
-    let outcome = replacement.move_native_bag(NativeMoveRequest { quantity: amount, ..movement })?;
-    Ok(NativeMaterialDragPlan { merged: amount > 0, outcome, replacement })
+    let outcome = replacement.move_native_bag(NativeMoveRequest {
+        quantity: amount,
+        ..movement
+    })?;
+    Ok(NativeMaterialDragPlan {
+        merged: amount > 0,
+        outcome,
+        replacement,
+    })
 }

@@ -471,46 +471,42 @@ const GRANTS: [&[&[Grant]]; 16] = [
             (86, 1, true),
         ],
     ],
-    &[
-        &[
-            (118, 1, true),
-            (119, 1, true),
-            (120, 1, true),
-            (121, 1, true),
-            (122, 1, true),
-            (123, 1, true),
-            (169, 1, true),
-            (46, 1, true),
-            (5, 1, true),
-            (8, 1, true),
-            (108, 1, true),
-            (172, 1, false),
-            (173, 1, false),
-            (187, 1, false),
-            (196, 1, false),
-            (170, 1, false),
-            (33, 1, false),
-            (174, 1, false),
-            (197, 1, false),
-            (511, 1, false),
-            (501, 1, false),
-            (190, 1, true),
-        ],
-    ],
-    &[
-        &[
-            (169, 1, true),
-            (174, 1, false),
-            (501, 1, false),
-            (196, 1, false),
-            (511, 1, false),
-            (250, 1, true),
-            (131, 1, false),
-            (133, 1, false),
-            (91, 1, false),
-            (190, 1, true),
-        ],
-    ],
+    &[&[
+        (118, 1, true),
+        (119, 1, true),
+        (120, 1, true),
+        (121, 1, true),
+        (122, 1, true),
+        (123, 1, true),
+        (169, 1, true),
+        (46, 1, true),
+        (5, 1, true),
+        (8, 1, true),
+        (108, 1, true),
+        (172, 1, false),
+        (173, 1, false),
+        (187, 1, false),
+        (196, 1, false),
+        (170, 1, false),
+        (33, 1, false),
+        (174, 1, false),
+        (197, 1, false),
+        (511, 1, false),
+        (501, 1, false),
+        (190, 1, true),
+    ]],
+    &[&[
+        (169, 1, true),
+        (174, 1, false),
+        (501, 1, false),
+        (196, 1, false),
+        (511, 1, false),
+        (250, 1, true),
+        (131, 1, false),
+        (133, 1, false),
+        (91, 1, false),
+        (190, 1, true),
+    ]],
     &[
         &[
             (179, 7, false),
@@ -743,13 +739,41 @@ const GRANTS: [&[&[Grant]]; 16] = [
 ];
 
 const SWORDMAN_SEEDS: [InitialSkill; 7] = [
-    InitialSkill { id: 5, rank: 1, slot: 0 },
-    InitialSkill { id: 46, rank: 1, slot: 1 },
-    InitialSkill { id: 169, rank: 1, slot: 2 },
-    InitialSkill { id: 190, rank: 1, slot: 6 },
-    InitialSkill { id: 174, rank: 1, slot: 102 },
-    InitialSkill { id: 179, rank: 7, slot: 103 },
-    InitialSkill { id: 511, rank: 1, slot: 104 },
+    InitialSkill {
+        id: 5,
+        rank: 1,
+        slot: 0,
+    },
+    InitialSkill {
+        id: 46,
+        rank: 1,
+        slot: 1,
+    },
+    InitialSkill {
+        id: 169,
+        rank: 1,
+        slot: 2,
+    },
+    InitialSkill {
+        id: 190,
+        rank: 1,
+        slot: 6,
+    },
+    InitialSkill {
+        id: 174,
+        rank: 1,
+        slot: 102,
+    },
+    InitialSkill {
+        id: 179,
+        rank: 7,
+        slot: 103,
+    },
+    InitialSkill {
+        id: 511,
+        rank: 1,
+        slot: 104,
+    },
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -804,7 +828,10 @@ fn allocate_slot(skills: &[InitialSkill], active: bool) -> Result<u8, InitialCar
         .ok_or(InitialCareerError::NoSkillSlot)
 }
 
-fn grant(skills: &mut Vec<InitialSkill>, (id, rank, active): Grant) -> Result<(), InitialCareerError> {
+fn grant(
+    skills: &mut Vec<InitialSkill>,
+    (id, rank, active): Grant,
+) -> Result<(), InitialCareerError> {
     if rank == 0 {
         return Ok(());
     }
@@ -828,10 +855,18 @@ pub fn initial_career(job: u8, requested_branch: u8) -> Result<InitialCareer, In
     } else {
         requested_branch
     };
-    let grants = GRANTS.get(usize::from(job)).ok_or(InitialCareerError::UnsupportedCareer)?;
-    let selected = grants.get(usize::from(branch)).ok_or(InitialCareerError::UnsupportedCareer)?;
+    let grants = GRANTS
+        .get(usize::from(job))
+        .ok_or(InitialCareerError::UnsupportedCareer)?;
+    let selected = grants
+        .get(usize::from(branch))
+        .ok_or(InitialCareerError::UnsupportedCareer)?;
     let extra: &[Grant] = if branch == 0 { &[] } else { selected };
-    let mut skills = if job == 0 { SWORDMAN_SEEDS.to_vec() } else { Vec::new() };
+    let mut skills = if job == 0 {
+        SWORDMAN_SEEDS.to_vec()
+    } else {
+        Vec::new()
+    };
     for &row in grants[0] {
         if row.1 > 0 && !extra.iter().any(|extra| extra.0 == row.0 && extra.1 == 0) {
             grant(&mut skills, row)?;
@@ -840,7 +875,11 @@ pub fn initial_career(job: u8, requested_branch: u8) -> Result<InitialCareer, In
     for &row in extra {
         grant(&mut skills, row)?;
     }
-    Ok(InitialCareer { job, branch, skills })
+    Ok(InitialCareer {
+        job,
+        branch,
+        skills,
+    })
 }
 
 #[cfg(test)]
@@ -849,23 +888,64 @@ mod tests {
 
     #[test]
     fn existing_rank_and_slot_are_preserved_or_raised_in_place() {
-        let mut rows = vec![InitialSkill { id: 5, rank: 7, slot: 6 }];
+        let mut rows = vec![InitialSkill {
+            id: 5,
+            rank: 7,
+            slot: 6,
+        }];
         grant(&mut rows, (5, 1, false)).unwrap();
-        assert_eq!(rows[0], InitialSkill { id: 5, rank: 7, slot: 6 });
+        assert_eq!(
+            rows[0],
+            InitialSkill {
+                id: 5,
+                rank: 7,
+                slot: 6
+            }
+        );
         grant(&mut rows, (5, 8, false)).unwrap();
-        assert_eq!(rows, vec![InitialSkill { id: 5, rank: 8, slot: 6 }]);
+        assert_eq!(
+            rows,
+            vec![InitialSkill {
+                id: 5,
+                rank: 8,
+                slot: 6
+            }]
+        );
     }
 
     #[test]
     fn allocation_skips_reserved_slots_and_reports_exhaustion() {
-        let mut rows: Vec<_> = (0..14).map(|slot| InitialSkill { id: u16::from(slot), rank: 1, slot }).collect();
+        let mut rows: Vec<_> = (0..14)
+            .map(|slot| InitialSkill {
+                id: u16::from(slot),
+                rank: 1,
+                slot,
+            })
+            .collect();
         assert_eq!(allocate_slot(&rows, true), Ok(102));
-        rows.push(InitialSkill { id: 200, rank: 1, slot: 102 });
+        rows.push(InitialSkill {
+            id: 200,
+            rank: 1,
+            slot: 102,
+        });
         assert_eq!(allocate_slot(&rows, false), Ok(103));
-        rows.extend((103..=254).map(|slot| InitialSkill { id: u16::from(slot) + 256, rank: 1, slot }));
-        assert_eq!(allocate_slot(&rows, true), Err(InitialCareerError::NoSkillSlot));
-        assert_eq!(allocate_slot(&rows, false), Err(InitialCareerError::NoSkillSlot));
-        assert_eq!(grant(&mut rows, (1000, 1, true)), Err(InitialCareerError::NoSkillSlot));
+        rows.extend((103..=254).map(|slot| InitialSkill {
+            id: u16::from(slot) + 256,
+            rank: 1,
+            slot,
+        }));
+        assert_eq!(
+            allocate_slot(&rows, true),
+            Err(InitialCareerError::NoSkillSlot)
+        );
+        assert_eq!(
+            allocate_slot(&rows, false),
+            Err(InitialCareerError::NoSkillSlot)
+        );
+        assert_eq!(
+            grant(&mut rows, (1000, 1, true)),
+            Err(InitialCareerError::NoSkillSlot)
+        );
         assert_eq!(rows.len(), 14 + 153);
     }
 }

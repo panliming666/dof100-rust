@@ -87,13 +87,26 @@ const ORIGINAL: [(u8, u8, usize, u64); 77] = [
 fn every_original_career_matches_the_ordered_initial_skill_projection() {
     for (job, branch, count, digest) in ORIGINAL {
         let result = initial_career(job, branch).unwrap();
-        assert_eq!((result.job(), result.branch(), result.level(), result.awakening_stage()), (job, branch, 1, 0));
+        assert_eq!(
+            (
+                result.job(),
+                result.branch(),
+                result.level(),
+                result.awakening_stage()
+            ),
+            (job, branch, 1, 0)
+        );
         assert_eq!(result.skills().len(), count, "career {job}/{branch}");
         let mut hash = 0xcbf29ce484222325_u64;
         let mut ids = std::collections::BTreeSet::new();
         let mut slots = std::collections::BTreeSet::new();
         for skill in result.skills() {
-            for byte in skill.id.to_le_bytes().into_iter().chain([skill.rank, skill.slot]) {
+            for byte in skill
+                .id
+                .to_le_bytes()
+                .into_iter()
+                .chain([skill.rank, skill.slot])
+            {
                 hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
             }
             assert!(skill.rank > 0);
@@ -109,12 +122,21 @@ fn every_original_career_matches_the_ordered_initial_skill_projection() {
 fn exactly_the_original_careers_and_two_aliases_are_supported() {
     for job in 0..=u8::MAX {
         for branch in 0..=u8::MAX {
-            let normalized = if matches!(job, 9 | 10) && branch == 1 { 0 } else { branch };
-            let known = ORIGINAL.iter().any(|&(j, b, _, _)| j == job && b == normalized);
+            let normalized = if matches!(job, 9 | 10) && branch == 1 {
+                0
+            } else {
+                branch
+            };
+            let known = ORIGINAL
+                .iter()
+                .any(|&(j, b, _, _)| j == job && b == normalized);
             if known {
                 assert_eq!(initial_career(job, branch).unwrap().branch(), normalized);
             } else {
-                assert_eq!(initial_career(job, branch), Err(InitialCareerError::UnsupportedCareer));
+                assert_eq!(
+                    initial_career(job, branch),
+                    Err(InitialCareerError::UnsupportedCareer)
+                );
             }
         }
     }
@@ -122,9 +144,35 @@ fn exactly_the_original_careers_and_two_aliases_are_supported() {
 
 #[test]
 fn common_rank_cancel_and_special_seed_order_are_original() {
-    assert!(initial_career(11, 0).unwrap().skills().iter().any(|r| r.id == 1));
-    assert!(!initial_career(11, 5).unwrap().skills().iter().any(|r| r.id == 1));
+    assert!(
+        initial_career(11, 0)
+            .unwrap()
+            .skills()
+            .iter()
+            .any(|r| r.id == 1)
+    );
+    assert!(
+        !initial_career(11, 5)
+            .unwrap()
+            .skills()
+            .iter()
+            .any(|r| r.id == 1)
+    );
     let base = initial_career(0, 0).unwrap();
-    let seeds = [(5, 1, 0), (46, 1, 1), (169, 1, 2), (190, 1, 6), (174, 1, 102), (179, 7, 103), (511, 1, 104)];
-    assert_eq!(base.skills().iter().map(|r| (r.id, r.rank, r.slot)).collect::<Vec<_>>(), seeds);
+    let seeds = [
+        (5, 1, 0),
+        (46, 1, 1),
+        (169, 1, 2),
+        (190, 1, 6),
+        (174, 1, 102),
+        (179, 7, 103),
+        (511, 1, 104),
+    ];
+    assert_eq!(
+        base.skills()
+            .iter()
+            .map(|r| (r.id, r.rank, r.slot))
+            .collect::<Vec<_>>(),
+        seeds
+    );
 }
