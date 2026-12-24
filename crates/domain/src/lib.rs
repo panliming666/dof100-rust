@@ -249,8 +249,8 @@ pub use native_wear::{
     original_title_metadata,
 };
 
-mod battle_pass_catalog;
 pub mod battle_pass;
+mod battle_pass_catalog;
 
 // Independently verified native raid domain policy (no storage or wire).
 pub mod raid_admission;

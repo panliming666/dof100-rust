@@ -66,8 +66,8 @@ impl RaidTimer {
         phase: RaidPhase,
         started_unix_seconds: i64,
     ) -> Result<Self, RaidTimerError> {
-        let started = u32::try_from(started_unix_seconds)
-            .map_err(|_| RaidTimerError::InvalidUnixTime)?;
+        let started =
+            u32::try_from(started_unix_seconds).map_err(|_| RaidTimerError::InvalidUnixTime)?;
         let deadline = started
             .checked_add(phase.seconds(kind))
             .ok_or(RaidTimerError::DeadlineOverflow)?;

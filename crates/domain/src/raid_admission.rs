@@ -132,9 +132,10 @@ impl RaidQuota {
         if self.day != Some(calendar.day()) || self.week_start != Some(calendar.week_start()) {
             return Err(RaidAdmissionError::UnverifiedDates);
         }
-        if self.hard_clear_week.is_some_and(|week| {
-            week > calendar.week_start() || week.rem_euclid(7) != 2
-        }) {
+        if self
+            .hard_clear_week
+            .is_some_and(|week| week > calendar.week_start() || week.rem_euclid(7) != 2)
+        {
             return Err(RaidAdmissionError::UnverifiedDates);
         }
         Ok(())
@@ -306,7 +307,9 @@ impl RaidAdmission {
         let mut candidates = self
             .candidate_modes()
             .filter(|mode| mode.first_maps().contains(&map));
-        let mode = candidates.next().ok_or(RaidAdmissionError::UnsupportedMap)?;
+        let mode = candidates
+            .next()
+            .ok_or(RaidAdmissionError::UnsupportedMap)?;
         // C# can resolve a single price without resolving same-price modes.
         // This narrower pure planner refuses both types of ambiguity.
         if candidates.next().is_some() {
@@ -334,7 +337,11 @@ impl RaidAdmission {
             return Err(RaidAdmissionError::UnverifiedDates);
         }
         validate_roster(roster, calendar)?;
-        if !roster.iter().map(|player| player.member).eq(self.members.iter().copied()) {
+        if !roster
+            .iter()
+            .map(|player| player.member)
+            .eq(self.members.iter().copied())
+        {
             return Err(RaidAdmissionError::RosterChanged);
         }
         let mode = self.mode_for(map)?;

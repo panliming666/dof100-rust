@@ -234,7 +234,8 @@ impl BattlePass {
             if mission.param != -1 && param != mission.param {
                 continue;
             }
-            let capped = (u64::from(progress.count) + u64::from(count)).min(u64::from(mission.required));
+            let capped =
+                (u64::from(progress.count) + u64::from(count)).min(u64::from(mission.required));
             progress.count = capped as u32;
             progress.ready = progress.count >= mission.required;
         }
@@ -407,7 +408,11 @@ mod tests {
             assert!(group.iter().all(|id| catalog::mission(*id).is_some()));
         }
         assert!(catalog::DAILY.iter().all(|group| group.contains(&2)));
-        assert!(catalog::SEASONAL.iter().all(|id| catalog::mission(*id).is_some()));
+        assert!(
+            catalog::SEASONAL
+                .iter()
+                .all(|id| catalog::mission(*id).is_some())
+        );
         assert_eq!(catalog::SEASONAL.iter().collect::<BTreeSet<_>>().len(), 32);
         assert!(catalog::XP_FOR_LEVEL[1..100].iter().all(|v| *v > 0));
         assert_eq!(catalog::XP_FOR_LEVEL[100], 0);
@@ -438,7 +443,8 @@ mod tests {
         let mut pass = BattlePass::new(owner());
         pass.refresh(at(START)).unwrap();
         pass.record_shop_visit(at(START), 2, 1, 0).unwrap();
-        pass.claim_mission(at(START), MissionCategory::Daily, 2, 1).unwrap();
+        pass.claim_mission(at(START), MissionCategory::Daily, 2, 1)
+            .unwrap();
         // Known ready weekly input is private synthetic test data, not a public arbitrary fact.
         pass.weekly[0].count = catalog::mission(pass.weekly[0].id).unwrap().required;
         pass.weekly[0].ready = true;
@@ -471,8 +477,14 @@ mod tests {
             }
             let prior = pass.clone();
             assert_eq!(pass.refresh(at(START)), Err(BattlePassError::FuturePeriod));
-            assert_eq!(pass.record_shop_visit(at(START), 2, 1, 0), Err(BattlePassError::FuturePeriod));
-            assert_eq!(pass.claim_mission(at(START), MissionCategory::Daily, 2, 1), Err(BattlePassError::FuturePeriod));
+            assert_eq!(
+                pass.record_shop_visit(at(START), 2, 1, 0),
+                Err(BattlePassError::FuturePeriod)
+            );
+            assert_eq!(
+                pass.claim_mission(at(START), MissionCategory::Daily, 2, 1),
+                Err(BattlePassError::FuturePeriod)
+            );
             assert_eq!(pass, prior);
         }
     }
@@ -484,13 +496,25 @@ mod tests {
         let mut context = at(START);
         context.owner = AccountId::new(2).unwrap();
         assert_eq!(pass.refresh(context), Err(BattlePassError::WrongAccount));
-        assert_eq!(pass.record_shop_visit(context, 2, 1, 0), Err(BattlePassError::WrongAccount));
-        assert_eq!(pass.claim_mission(context, MissionCategory::Daily, 2, 1), Err(BattlePassError::WrongAccount));
+        assert_eq!(
+            pass.record_shop_visit(context, 2, 1, 0),
+            Err(BattlePassError::WrongAccount)
+        );
+        assert_eq!(
+            pass.claim_mission(context, MissionCategory::Daily, 2, 1),
+            Err(BattlePassError::WrongAccount)
+        );
         context.owner = owner();
         context.activity_open = false;
         assert_eq!(pass.refresh(context), Err(BattlePassError::Inactive));
-        assert_eq!(pass.record_shop_visit(context, 2, 1, 0), Err(BattlePassError::Inactive));
-        assert_eq!(pass.claim_mission(context, MissionCategory::Daily, 2, 1), Err(BattlePassError::Inactive));
+        assert_eq!(
+            pass.record_shop_visit(context, 2, 1, 0),
+            Err(BattlePassError::Inactive)
+        );
+        assert_eq!(
+            pass.claim_mission(context, MissionCategory::Daily, 2, 1),
+            Err(BattlePassError::Inactive)
+        );
         assert_eq!(pass, prior);
     }
 
@@ -499,7 +523,10 @@ mod tests {
         let mut pass = BattlePass::new(owner());
         let prior = pass.clone();
         for (id, count, reserved) in [(1, 1, 0), (2, 0, 0), (2, -1, 0), (2, 1, 1)] {
-            assert_eq!(pass.record_shop_visit(at(START), id, count, reserved), Err(BattlePassError::InvalidShopVisit));
+            assert_eq!(
+                pass.record_shop_visit(at(START), id, count, reserved),
+                Err(BattlePassError::InvalidShopVisit)
+            );
             assert_eq!(pass, prior);
         }
         assert_eq!(pass.record_shop_visit(at(START), 2, i32::MAX, 0), Ok(true));
@@ -509,8 +536,17 @@ mod tests {
         let first = pass.clone();
         assert_eq!(pass.record_shop_visit(at(START), 2, 1, 0), Ok(false));
         assert_eq!(pass, first);
-        let claim = pass.claim_mission(at(START), MissionCategory::Daily, 2, 1).unwrap();
-        assert_eq!(claim, MissionXpClaim { gained: 200, level: 1, experience: 200 });
+        let claim = pass
+            .claim_mission(at(START), MissionCategory::Daily, 2, 1)
+            .unwrap();
+        assert_eq!(
+            claim,
+            MissionXpClaim {
+                gained: 200,
+                level: 1,
+                experience: 200
+            }
+        );
         assert_eq!(pass.record_shop_visit(at(START), 2, 1, 0), Ok(false));
         assert!(row(&pass, MissionCategory::Daily, 2).claimed);
         for id in [71, 72, 88] {
@@ -525,18 +561,34 @@ mod tests {
     fn rejected_claim_has_no_refresh_or_experience_side_effect() {
         let mut pass = BattlePass::new(owner());
         let fresh = pass.clone();
-        assert_eq!(pass.claim_mission(at(START), MissionCategory::Daily, 2, 1), Err(BattlePassError::Incomplete));
+        assert_eq!(
+            pass.claim_mission(at(START), MissionCategory::Daily, 2, 1),
+            Err(BattlePassError::Incomplete)
+        );
         assert_eq!(pass, fresh);
         pass.refresh(at(START)).unwrap();
         let prior = pass.clone();
-        assert_eq!(pass.claim_mission(at(START), MissionCategory::Daily, 2, 6), Err(BattlePassError::InvalidMissionPosition));
-        assert_eq!(pass.claim_mission(at(START), MissionCategory::Weekly, 2, 0), Err(BattlePassError::NotInCurrentPeriod));
-        assert_eq!(pass.claim_mission(at(START), MissionCategory::Daily, 65535, 0), Err(BattlePassError::UnknownMission));
+        assert_eq!(
+            pass.claim_mission(at(START), MissionCategory::Daily, 2, 6),
+            Err(BattlePassError::InvalidMissionPosition)
+        );
+        assert_eq!(
+            pass.claim_mission(at(START), MissionCategory::Weekly, 2, 0),
+            Err(BattlePassError::NotInCurrentPeriod)
+        );
+        assert_eq!(
+            pass.claim_mission(at(START), MissionCategory::Daily, 65535, 0),
+            Err(BattlePassError::UnknownMission)
+        );
         assert_eq!(pass, prior);
         pass.record_shop_visit(at(START), 2, 1, 0).unwrap();
-        pass.claim_mission(at(START), MissionCategory::Daily, 2, 1).unwrap();
+        pass.claim_mission(at(START), MissionCategory::Daily, 2, 1)
+            .unwrap();
         let claimed = pass.clone();
-        assert_eq!(pass.claim_mission(at(START), MissionCategory::Daily, 2, 1), Err(BattlePassError::AlreadyClaimed));
+        assert_eq!(
+            pass.claim_mission(at(START), MissionCategory::Daily, 2, 1),
+            Err(BattlePassError::AlreadyClaimed)
+        );
         assert_eq!(pass, claimed);
     }
 
@@ -556,8 +608,17 @@ mod tests {
         assert!(row(&pass, MissionCategory::Weekly, 23).ready);
         pass.refresh(at(day + 4)).unwrap();
         assert_eq!(row(&pass, MissionCategory::Weekly, 23).count, 3);
-        let claim = pass.claim_mission(at(day + 4), MissionCategory::Weekly, 23, 1).unwrap();
-        assert_eq!(claim, MissionXpClaim { gained: 4500, level: 5, experience: 500 });
+        let claim = pass
+            .claim_mission(at(day + 4), MissionCategory::Weekly, 23, 1)
+            .unwrap();
+        assert_eq!(
+            claim,
+            MissionXpClaim {
+                gained: 4500,
+                level: 5,
+                experience: 500
+            }
+        );
         for id in [73, 74, 89] {
             assert_eq!(row(&pass, MissionCategory::Seasonal, id).count, 1);
         }
@@ -575,10 +636,16 @@ mod tests {
         }
         let chosen: Vec<_> = pass.weekly.iter().map(|r| r.id).collect();
         for (index, id) in chosen.iter().take(3).enumerate() {
-            assert!(pass.claim_mission(at(START), MissionCategory::Weekly, *id, index).is_ok());
+            assert!(
+                pass.claim_mission(at(START), MissionCategory::Weekly, *id, index)
+                    .is_ok()
+            );
         }
         let before = pass.clone();
-        assert_eq!(pass.claim_mission(at(START), MissionCategory::Weekly, chosen[3], 3), Err(BattlePassError::WeeklyLimit));
+        assert_eq!(
+            pass.claim_mission(at(START), MissionCategory::Weekly, chosen[3], 3),
+            Err(BattlePassError::WeeklyLimit)
+        );
         assert_eq!(pass, before);
         assert_eq!(row(&pass, MissionCategory::Seasonal, 73).count, 3);
         pass.refresh(at(START + 7)).unwrap();
@@ -595,13 +662,25 @@ mod tests {
         pass.level = 99;
         pass.experience = 9800;
         pass.record_shop_visit(at(START), 2, 1, 0).unwrap();
-        let claim = pass.claim_mission(at(START), MissionCategory::Daily, 2, 1).unwrap();
-        assert_eq!(claim, MissionXpClaim { gained: 400, level: 100, experience: 200 });
+        let claim = pass
+            .claim_mission(at(START), MissionCategory::Daily, 2, 1)
+            .unwrap();
+        assert_eq!(
+            claim,
+            MissionXpClaim {
+                gained: 400,
+                level: 100,
+                experience: 200
+            }
+        );
         pass.refresh(at(START + 1)).unwrap();
         pass.record_shop_visit(at(START + 1), 2, 1, 0).unwrap();
         pass.experience = i32::MAX as u32;
         let before = pass.clone();
-        assert_eq!(pass.claim_mission(at(START + 1), MissionCategory::Daily, 2, 1), Err(BattlePassError::ExperienceOverflow));
+        assert_eq!(
+            pass.claim_mission(at(START + 1), MissionCategory::Daily, 2, 1),
+            Err(BattlePassError::ExperienceOverflow)
+        );
         assert_eq!(pass, before);
     }
 
