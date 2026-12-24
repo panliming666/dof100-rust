@@ -35,27 +35,48 @@ impl CommittedRogerProduction {
         let projection = projection.ok_or(E::MissingProjection)?;
         let saved = self.character();
         let version = CharacterVersion {
-            owner: saved.state.owner(), id: saved.state.id(), revision: saved.revision,
+            owner: saved.state.owner(),
+            id: saved.state.id(),
+            revision: saved.revision,
         };
-        if projection.version != version { return Err(E::VersionMismatch); }
+        if projection.version != version {
+            return Err(E::VersionMismatch);
+        }
         let gained = self.gained();
         let result = self.resulting_stack();
         let bag = saved.state.native_bag().ok_or(E::IdentityMismatch)?;
         let actual = bag.slot_identity(result.slot).ok_or(E::IdentityMismatch)?;
-        if projection.position.slot != result.slot || projection.position.identity != Some(actual)
-            || !bag.stacks().contains(&result) || result.slot != gained.slot
-            || result.item != gained.item || result.quantity < gained.quantity
-        { return Err(E::IdentityMismatch); }
-        let mut debits = self.debits().iter().map(|d| {
-            Ok(Production25Debit { slot: d.slot, quantity: u32::try_from(d.quantity).map_err(|_| E::ValueOverflow)? })
-        }).collect::<Result<Vec<_>, E>>()?;
-        debits.push(Production25Debit { slot: 0, quantity: self.gold_cost() });
+        if projection.position.slot != result.slot
+            || projection.position.identity != Some(actual)
+            || !bag.stacks().contains(&result)
+            || result.slot != gained.slot
+            || result.item != gained.item
+            || result.quantity < gained.quantity
+        {
+            return Err(E::IdentityMismatch);
+        }
+        let mut debits = self
+            .debits()
+            .iter()
+            .map(|d| {
+                Ok(Production25Debit {
+                    slot: d.slot,
+                    quantity: u32::try_from(d.quantity).map_err(|_| E::ValueOverflow)?,
+                })
+            })
+            .collect::<Result<Vec<_>, E>>()?;
+        debits.push(Production25Debit {
+            slot: 0,
+            quantity: self.gold_cost(),
+        });
         let reward = InventoryRow153 {
             slot: gained.slot,
             template: u32::try_from(gained.item.get()).map_err(|_| E::ValueOverflow)?,
             quantity: u32::try_from(gained.quantity).map_err(|_| E::ValueOverflow)?,
             attributes: projection.opaque,
         };
-        Ok(Production25Reply::Accepted(Production25Accepted::new(debits, reward).map_err(E::Wire)?))
+        Ok(Production25Reply::Accepted(
+            Production25Accepted::new(debits, reward).map_err(E::Wire)?,
+        ))
     }
 }
