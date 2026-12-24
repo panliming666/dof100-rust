@@ -49,6 +49,10 @@ impl<'a> SnapshotCodec<'a> {
         }
     }
 
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.get()
+    }
+
     pub fn encode(&self, row: &VersionedCharacter) -> Result<Vec<u8>, SnapshotError> {
         let state = &row.state;
         // 同样验证写入与恢复规则；禁止生成当前配置自己无法读回的快照。
@@ -225,7 +229,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn crc32(bytes: &[u8]) -> u32 {
+pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0_u32;
     for &byte in bytes {
         crc ^= u32::from(byte);

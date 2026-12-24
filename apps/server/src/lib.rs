@@ -49,6 +49,7 @@ pub enum ErrorCode {
     CapacityExceeded,
     Overflow,
     Unavailable,
+    CommitOutcomeUnknown,
 }
 
 impl From<StoreError> for ErrorCode {
@@ -58,6 +59,7 @@ impl From<StoreError> for ErrorCode {
             StoreError::AlreadyExists | StoreError::RevisionConflict => Self::Conflict,
             StoreError::RevisionOverflow => Self::Overflow,
             StoreError::Unavailable => Self::Unavailable,
+            StoreError::CommitOutcomeUnknown => Self::CommitOutcomeUnknown,
         }
     }
 }

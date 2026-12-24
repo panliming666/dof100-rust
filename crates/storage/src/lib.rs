@@ -16,6 +16,7 @@ pub enum StoreError {
     RevisionConflict,
     RevisionOverflow,
     Unavailable,
+    CommitOutcomeUnknown,
 }
 
 impl fmt::Display for StoreError {
@@ -26,6 +27,7 @@ impl fmt::Display for StoreError {
             Self::RevisionConflict => "character revision conflict",
             Self::RevisionOverflow => "character revision overflow",
             Self::Unavailable => "character store unavailable",
+            Self::CommitOutcomeUnknown => "commit outcome unknown; reopen and reconcile",
         })
     }
 }
@@ -107,3 +109,8 @@ pub use quest::{CharacterQuestRepository, QuestTransactionError};
 
 mod snapshot;
 pub use snapshot::{MAX_SNAPSHOT_BYTES, SNAPSHOT_VERSION, SnapshotCodec, SnapshotError};
+
+#[cfg(unix)]
+mod file_repository;
+#[cfg(unix)]
+pub use file_repository::{FileRepositoryError, SnapshotFileRepository};
