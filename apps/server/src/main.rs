@@ -1,7 +1,12 @@
 //! 合成测试入口。本阶段没有网络监听，也不处理真实客户端连接。
 
-use dof100_domain::{AccountId, Character, CharacterId};
-use dof100_storage::{CharacterRepository, MemoryCharacterRepository, StoreError};
+use dof100_domain::{
+    AccountId, Character, CharacterId, InventoryError, InventoryRules, ItemChange, ItemId,
+};
+use dof100_storage::{
+    CharacterInventoryRepository, CharacterRepository, CharacterVersion, InventoryBatchError,
+    MemoryCharacterRepository, StoreError,
+};
 use std::{error::Error, io, process::ExitCode};
 
 fn self_test() -> Result<(), Box<dyn Error>> {
@@ -26,10 +31,74 @@ fn self_test() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn inventory_self_test() -> Result<(), Box<dyn Error>> {
+    let store = MemoryCharacterRepository::default();
+    let owner = AccountId::new(1)?;
+    let id = CharacterId::new(1)?;
+    let first = ItemId::new(1)?;
+    let second = ItemId::new(2)?;
+    let rules = InventoryRules::new(2, [(first, 5), (second, 3)])?;
+    let initial = store.create(Character::new(id, owner, "合成背包".into())?)?;
+    let version = CharacterVersion {
+        owner,
+        id,
+        revision: initial.revision,
+    };
+    let batch = [
+        ItemChange::Grant {
+            item: first,
+            quantity: 2,
+        },
+        ItemChange::Grant {
+            item: first,
+            quantity: 2,
+        },
+        ItemChange::Grant {
+            item: second,
+            quantity: 3,
+        },
+    ];
+    let committed = store.apply_inventory_batch(version, &rules, &batch)?;
+    let after_version = CharacterVersion {
+        revision: committed.revision,
+        ..version
+    };
+    let over_capacity = [ItemChange::Grant {
+        item: first,
+        quantity: 2,
+    }];
+    let correct = committed.revision == 1
+        && committed.state.gold() == 0
+        && committed.state.inventory().quantity(first) == 4
+        && committed.state.inventory().quantity(second) == 3
+        && committed.state.inventory().occupied_slots(&rules)? == 2
+        && store.apply_inventory_batch(version, &rules, &batch)
+            == Err(InventoryBatchError::Store(StoreError::RevisionConflict))
+        && store.apply_inventory_batch(after_version, &rules, &over_capacity)
+            == Err(InventoryBatchError::Domain(
+                InventoryError::CapacityExceeded { capacity: 2 },
+            ))
+        && store.load(owner, id)? == committed;
+    if !correct {
+        return Err(io::Error::other("synthetic inventory self-test failed").into());
+    }
+    println!(
+        "INVENTORY_SELF_TEST_PASS revision=1 slots=2 items=7 gold=0 backend=memory network=disabled"
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [flag] if flag == "--self-test" => match self_test() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
+        [flag] if flag == "--inventory-self-test" => match inventory_self_test() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("{error}");
@@ -41,11 +110,15 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         [] => {
-            println!("dof100-server: foundation only. Use --self-test or --version.");
+            println!(
+                "dof100-server: foundation only. Use --self-test, --inventory-self-test or --version."
+            );
             ExitCode::SUCCESS
         }
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("dof100-server: foundation only. Use --self-test or --version.");
+            println!(
+                "dof100-server: foundation only. Use --self-test, --inventory-self-test or --version."
+            );
             ExitCode::SUCCESS
         }
         _ => {

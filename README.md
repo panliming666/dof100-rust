@@ -33,3 +33,17 @@ SELF_TEST_PASS revision=1 gold=75 backend=memory network=disabled
 合成测试不读取真实客户端或现有玩家数据库。MySQL 持久化、游戏协议和客户端端到端验收仍待实现。详细路线见 [架构与里程碑](docs/ARCHITECTURE.md)。
 
 当前已增加合成跨角色金币事务契约（内存参考实现）：检查两侧账号与版本，资产扣减和增加必须一起提交，溢出、余额不足或并发冲突时均不改动存储。它不是原版交易功能验收。
+
+合成背包数量事务已独立提供可配置容量与单栈上限、重复行合并、整批扣除/发放及版本冲突保护；同一批次失败不会产生部分物品变更，也不会改变余额。未连接 PVF、实际槽位布局、装备实例或原版购物/领取协议。
+
+独立运行背包事务入口（合成规则）：
+
+```sh
+cargo run -p dof100-server --release --locked --offline -- --inventory-self-test
+```
+
+输出：
+
+```text
+INVENTORY_SELF_TEST_PASS revision=1 slots=2 items=7 gold=0 backend=memory network=disabled
+```

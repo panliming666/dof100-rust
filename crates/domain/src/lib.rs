@@ -2,6 +2,9 @@
 
 use std::{error::Error, fmt, num::NonZeroU64};
 
+mod inventory;
+pub use inventory::{Inventory, InventoryError, InventoryRules, ItemChange, ItemId};
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct AccountId(NonZeroU64);
 
@@ -54,6 +57,7 @@ pub struct Character {
     name: String,
     level: u8,
     gold: u64,
+    inventory: Inventory,
 }
 
 impl Character {
@@ -81,7 +85,22 @@ impl Character {
             name,
             level,
             gold,
+            inventory: Inventory::default(),
         })
+    }
+
+    /// 恢复已按明确规则校验的物品数量快照；旧 restore 保留空背包语义。
+    pub fn restore_with_inventory(
+        id: CharacterId,
+        owner: AccountId,
+        name: String,
+        level: u8,
+        gold: u64,
+        inventory: Inventory,
+    ) -> Result<Self, DomainError> {
+        let mut state = Self::restore(id, owner, name, level, gold)?;
+        state.inventory = inventory;
+        Ok(state)
     }
 
     pub fn new(id: CharacterId, owner: AccountId, name: String) -> Result<Self, DomainError> {
@@ -102,6 +121,18 @@ impl Character {
     pub fn gold(&self) -> u64 {
         self.gold
     }
+    pub fn inventory(&self) -> &Inventory {
+        &self.inventory
+    }
+
+    pub fn apply_inventory_batch(
+        &mut self,
+        rules: &InventoryRules,
+        changes: &[ItemChange],
+    ) -> Result<(), InventoryError> {
+        self.inventory.apply_batch(rules, changes)
+    }
+
     pub fn credit_gold(&mut self, amount: u64) -> Result<(), DomainError> {
         self.gold = self
             .gold

@@ -22,3 +22,16 @@ fn unsupported_arguments_do_not_start_a_server() {
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn inventory_self_test_entry_point_succeeds() {
+    let output = Command::new(env!("CARGO_BIN_EXE_dof100-server"))
+        .arg("--inventory-self-test")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "INVENTORY_SELF_TEST_PASS revision=1 slots=2 items=7 gold=0 backend=memory network=disabled"
+    );
+}

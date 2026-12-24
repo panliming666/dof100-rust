@@ -95,3 +95,6 @@ mod transfer;
 pub use transfer::{
     CharacterGoldTransferRepository, CharacterVersion, GoldTransfer, TransferError, TransferReceipt,
 };
+
+mod inventory;
+pub use inventory::{CharacterInventoryRepository, InventoryBatchError};
