@@ -288,3 +288,5 @@ pub mod native_faction_question;
 pub mod native_story_range;
 
 pub mod native_clear_quests;
+
+pub mod native_auto_quests;
