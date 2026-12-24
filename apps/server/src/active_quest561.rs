@@ -1,8 +1,7 @@
 //! C21/C25 实际提交后的限定 N561 只读规划，不提供网络路由。
 use crate::{
     AWAKENING_MATERIAL_GATES, CommittedRogerProduction, CommittedSeria21, ErrorCode,
-    NativeCollectionQuestState,
-    SUPPORTED_NATIVE_COLLECTION_QUESTS, TrustedAwakeningMaterialState,
+    NativeCollectionQuestState, SUPPORTED_NATIVE_COLLECTION_QUESTS, TrustedAwakeningMaterialState,
     native_awakening_materials::inspect_awakening_snapshot,
     native_collection::inspect_collection_snapshot,
 };
