@@ -1,0 +1,30 @@
+name: 清理已合入剧情任务及徽章分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-story-emblem.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "a05301575127bf623124f6e099c30bb4f2fb3588"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "a05301575127bf623124f6e099c30bb4f2fb3588"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 36a96a8e58e9881fbb40e0bfc03af141c6dd1706'
+          test "$(git ls-remote origin refs/heads/feature/native-story-domain | cut -f1)" = "36a96a8e58e9881fbb40e0bfc03af141c6dd1706"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent c419cab1d8863ea6bad027a591acf4449db33ed6'
+          test "$(git ls-remote origin refs/heads/feature/native-story-full-clear | cut -f1)" = "c419cab1d8863ea6bad027a591acf4449db33ed6"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 8b439fc8485ccf402acc4ab11f69f6698de2f052'
+          test "$(git ls-remote origin refs/heads/feature/native-quest-steps | cut -f1)" = "8b439fc8485ccf402acc4ab11f69f6698de2f052"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 592df2551ec359ef82b78f8b5ebe4f79b013cc24'
+          test "$(git ls-remote origin refs/heads/feature/emblem-wire | cut -f1)" = "592df2551ec359ef82b78f8b5ebe4f79b013cc24"
+          git push --atomic --force-with-lease=refs/heads/feature/native-story-domain:36a96a8e58e9881fbb40e0bfc03af141c6dd1706 --force-with-lease=refs/heads/feature/native-story-full-clear:c419cab1d8863ea6bad027a591acf4449db33ed6 --force-with-lease=refs/heads/feature/native-quest-steps:8b439fc8485ccf402acc4ab11f69f6698de2f052 --force-with-lease=refs/heads/feature/emblem-wire:592df2551ec359ef82b78f8b5ebe4f79b013cc24 origin :refs/heads/feature/native-story-domain :refs/heads/feature/native-story-full-clear :refs/heads/feature/native-quest-steps :refs/heads/feature/emblem-wire
+          test -z "$(git ls-remote origin refs/heads/feature/native-story-domain refs/heads/feature/native-story-full-clear refs/heads/feature/native-quest-steps refs/heads/feature/emblem-wire)"
