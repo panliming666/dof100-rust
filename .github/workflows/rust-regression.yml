@@ -1,0 +1,40 @@
+name: Rust 原版代码云端回归
+on:
+  push:
+    branches: ['ci/rust-regression']
+permissions:
+  contents: read
+concurrency:
+  group: rust-regression
+  cancel-in-progress: true
+jobs:
+  original-rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Use validated Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          rustup override set 1.100.1
+          rustc --version
+          cargo --version
+      - name: Check formatting without mutating source
+        run: cargo fmt --all --check
+      - name: All locked workspace tests
+        run: cargo test --workspace --locked --offline
+      - name: Strict lint
+        run: cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+      - name: Release
+        run: cargo build --workspace --release --locked --offline
+      - name: Existing CLI self-tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arg in --self-test --inventory-self-test --purchase-self-test --service-self-test --quest-self-test --fatigue-self-test; do
+            cargo run -p dof100-server --release --locked --offline -- "$arg"
+          done
