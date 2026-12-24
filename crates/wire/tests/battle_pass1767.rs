@@ -30,7 +30,10 @@ fn exact_original_payload_echo_and_opaque_prefix() {
     echo.extend_from_slice(&raw[13..]);
     assert_eq!(reply.encode(), echo);
     assert_eq!(echo.len(), 17);
-    assert_eq!(BattlePass1767Reply::decode(BATTLE_PASS1767_REPLY_KEY, &echo), Ok(reply));
+    assert_eq!(
+        BattlePass1767Reply::decode(BATTLE_PASS1767_REPLY_KEY, &echo),
+        Ok(reply)
+    );
     assert_eq!(BattlePass1767Reply::Rejected20.encode(), [0, 20, 0]);
     assert_eq!(
         BattlePass1767Reply::decode(BATTLE_PASS1767_REPLY_KEY, &[0, 20, 0]),
@@ -54,22 +57,45 @@ fn invalid_mode_fields_tail_lengths_key_and_other_failure_rejected() {
     let mut tail = body(0, 2, 1, 0);
     tail[28] = 1;
     for invalid in [
-        tail, body(0, 3, 1, 0), body(0, 2, 0, 0), body(0, 2, -1, 0),
-        body(0, 2, 1, 1), body(1, 2, -1, 0), body(1, 2, 3, 0),
-        body(1, 2, 0, -1), body(1, 2, 0, 6), body(1, 2, 1, 6),
-        body(1, 2, 2, 32), body(2, 2, 1, 0),
+        tail,
+        body(0, 3, 1, 0),
+        body(0, 2, 0, 0),
+        body(0, 2, -1, 0),
+        body(0, 2, 1, 1),
+        body(1, 2, -1, 0),
+        body(1, 2, 3, 0),
+        body(1, 2, 0, -1),
+        body(1, 2, 0, 6),
+        body(1, 2, 1, 6),
+        body(1, 2, 2, 32),
+        body(2, 2, 1, 0),
     ] {
-        assert_eq!(BattlePass1767Request::decode(&invalid), Err(WireError::InvalidBodyValue));
+        assert_eq!(
+            BattlePass1767Request::decode(&invalid),
+            Err(WireError::InvalidBodyValue)
+        );
     }
     let valid = body(1, 2, 0, 5);
     for n in 0..29 {
-        assert_eq!(BattlePass1767Request::decode(&valid[..n]), Err(WireError::InvalidBodyLength));
+        assert_eq!(
+            BattlePass1767Request::decode(&valid[..n]),
+            Err(WireError::InvalidBodyLength)
+        );
     }
     let mut longer = valid.to_vec();
     longer.push(0);
-    assert_eq!(BattlePass1767Request::decode(&longer), Err(WireError::InvalidBodyLength));
     assert_eq!(
-        BattlePass1767Reply::decode(MessageKey { class: 0, opcode: 1767 }, &[0, 20, 0]),
+        BattlePass1767Request::decode(&longer),
+        Err(WireError::InvalidBodyLength)
+    );
+    assert_eq!(
+        BattlePass1767Reply::decode(
+            MessageKey {
+                class: 0,
+                opcode: 1767
+            },
+            &[0, 20, 0]
+        ),
         Err(WireError::UnsupportedMessage)
     );
     assert_eq!(

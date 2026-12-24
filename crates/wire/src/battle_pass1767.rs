@@ -8,8 +8,15 @@ pub const BATTLE_PASS1767_REPLY_KEY: MessageKey = MessageKey {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BattlePass1767Intent {
-    ShopVisit { mission_id: u16, visit_count: i32 },
-    ClaimXp { mission_id: u16, category: u8, index: u8 },
+    ShopVisit {
+        mission_id: u16,
+        visit_count: i32,
+    },
+    ClaimXp {
+        mission_id: u16,
+        category: u8,
+        index: u8,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -117,7 +124,8 @@ impl BattlePass1767Reply {
         if body[0] != 1 {
             return Err(WireError::InvalidBodyValue);
         }
-        BattlePass1767Payload::decode(body[1..].try_into().expect("fixed payload")).map(Self::Accepted)
+        BattlePass1767Payload::decode(body[1..].try_into().expect("fixed payload"))
+            .map(Self::Accepted)
     }
 
     pub fn encode(self) -> Vec<u8> {
