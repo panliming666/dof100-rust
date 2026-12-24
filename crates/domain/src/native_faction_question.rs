@@ -63,11 +63,17 @@ impl QuestionRequest {
         };
         let question = u16::from_le_bytes([*low, *high]);
         branch(question, *answer).ok_or(FactionQuestionError::InvalidChoice)?;
-        Ok(Self { question, answer: *answer })
+        Ok(Self {
+            question,
+            answer: *answer,
+        })
     }
 }
 
-fn answer_state(state: FactionQuestionState<'_>, question: u16) -> Result<AnswerState, FactionQuestionError> {
+fn answer_state(
+    state: FactionQuestionState<'_>,
+    question: u16,
+) -> Result<AnswerState, FactionQuestionError> {
     let answer = match question {
         3868 => state.question_3868,
         3869 => state.question_3869,
@@ -80,11 +86,12 @@ fn answer_state(state: FactionQuestionState<'_>, question: u16) -> Result<Answer
 }
 
 fn valid_job(state: FactionQuestionState<'_>, question: u16) -> bool {
-    state.job <= 15 && match question {
-        3868 => state.job != 11,
-        3869 => state.job == 11,
-        _ => false,
-    }
+    state.job <= 15
+        && match question {
+            3868 => state.job != 11,
+            3869 => state.job == 11,
+            _ => false,
+        }
 }
 
 fn can_answer(state: FactionQuestionState<'_>, question: u16) -> bool {
@@ -94,9 +101,11 @@ fn can_answer(state: FactionQuestionState<'_>, question: u16) -> bool {
         && state.active.contains(&question)
         && !state.completed.contains(&question)
         && !state.prior_choice.is_some_and(|q| BRANCH_IDS.contains(&q))
-        && !state.active.iter().chain(state.completed).any(|q| {
-            BRANCH_IDS.contains(q) || (QUESTION_IDS.contains(q) && *q != question)
-        })
+        && !state
+            .active
+            .iter()
+            .chain(state.completed)
+            .any(|q| BRANCH_IDS.contains(q) || (QUESTION_IDS.contains(q) && *q != question))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -138,7 +147,10 @@ pub fn plan_answer(
             Err(FactionQuestionError::ConflictingChoice)
         };
     }
-    Ok(AnswerProposal::Record { question: request.question, answer: request.answer })
+    Ok(AnswerProposal::Record {
+        question: request.question,
+        answer: request.answer,
+    })
 }
 
 pub fn question_ready(state: FactionQuestionState<'_>, question: u16) -> bool {
@@ -168,7 +180,9 @@ pub enum BranchVisibility {
     Unrestricted,
 }
 
-pub fn branch_visibility(state: FactionQuestionState<'_>) -> Result<BranchVisibility, FactionQuestionError> {
+pub fn branch_visibility(
+    state: FactionQuestionState<'_>,
+) -> Result<BranchVisibility, FactionQuestionError> {
     if let Some(&prior) = state.completed.iter().find(|q| BRANCH_IDS.contains(q)) {
         return Ok(BranchVisibility::Chosen(prior));
     }
