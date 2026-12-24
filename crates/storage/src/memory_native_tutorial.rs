@@ -301,15 +301,22 @@ impl MemoryNativeBirthRepository {
             return Err(E::WrongReceipt);
         }
         let identity = receipt.role.identity();
-        if identity.realm != realm || identity.owner != caller
-            || receipt.settled_scope.owner != caller || receipt.settled_scope.character != identity.id
+        if identity.realm != realm
+            || identity.owner != caller
+            || receipt.settled_scope.owner != caller
+            || receipt.settled_scope.character != identity.id
         {
             return Err(E::WrongRole);
         }
-        let mut guard = self.realm.write().map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let mut guard = self
+            .realm
+            .write()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
         let current = guard.ascii_mut().map_err(E::Store)?;
-        current.account(realm,caller).map_err(E::Store)?;
-        let row = current.roles.get(&identity.id)
+        current.account(realm, caller).map_err(E::Store)?;
+        let row = current
+            .roles
+            .get(&identity.id)
             .filter(|role| role.identity.owner == caller)
             .ok_or(E::Store(MemoryNativeBirthError::RoleNotFound))?;
         if row != &receipt.role || current.world_revision != receipt.world_revision {
@@ -322,7 +329,8 @@ impl MemoryNativeBirthRepository {
         let profile = row.birth_profile();
         if row.live_progression != OriginalLevelXp::level_one()
             || profile.progression() != OriginalLevelXp::level_one()
-            || profile.career().level() != 1 || profile.career().awakening_stage() != 0
+            || profile.career().level() != 1
+            || profile.career().awakening_stage() != 0
             || profile.sp_spent() != 0
             || !row.native_quests().raw_accepted().is_empty()
             || !row.native_quests().raw_completed().is_empty()
@@ -342,7 +350,11 @@ impl MemoryNativeBirthRepository {
         let mut staged = current.clone();
         staged.world_revision = world_revision;
         let _ = staged.roles.insert(identity.id, role.clone());
-        let result = MemoryTutorialLevelReceipt {role,world_revision,progression:plan};
+        let result = MemoryTutorialLevelReceipt {
+            role,
+            world_revision,
+            progression: plan,
+        };
         *current = staged;
         Ok(result)
     }

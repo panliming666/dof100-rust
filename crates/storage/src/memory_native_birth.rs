@@ -43,7 +43,8 @@ pub use starter_move::{
 #[path = "memory_native_tutorial.rs"]
 mod tutorial;
 pub use tutorial::{
-    MemoryTutorialError, MemoryTutorialLevelError, MemoryTutorialLevelReceipt, MemoryTutorialReceipt, MemoryTutorialStart, NativeMemoryTutorialSession,
+    MemoryTutorialError, MemoryTutorialLevelError, MemoryTutorialLevelReceipt,
+    MemoryTutorialReceipt, MemoryTutorialStart, NativeMemoryTutorialSession,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
