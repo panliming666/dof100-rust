@@ -1,0 +1,28 @@
+name: 清理已合入Rust 名单出生编码教程事务分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-pinned-codec-tutorial.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "6a5a9b7b20e195b72d344a88aa9c9760c820890c"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "6a5a9b7b20e195b72d344a88aa9c9760c820890c"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent fe50b4d5a70dfab23456a2992e526c276af69ebd'
+          test "$(git ls-remote origin refs/heads/feature/native-pinned-roster | cut -f1)" = "fe50b4d5a70dfab23456a2992e526c276af69ebd"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 78d3b1ca430594ba426c801bfbb772d33352fa5c'
+          test "$(git ls-remote origin refs/heads/feature/native-birth-codec | cut -f1)" = "78d3b1ca430594ba426c801bfbb772d33352fa5c"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 7d23d00ee3511a849ccbefbfa72ac30eb558e141'
+          test "$(git ls-remote origin refs/heads/feature/native-memory-tutorial | cut -f1)" = "7d23d00ee3511a849ccbefbfa72ac30eb558e141"
+          git push --atomic --force-with-lease=refs/heads/feature/native-pinned-roster:fe50b4d5a70dfab23456a2992e526c276af69ebd --force-with-lease=refs/heads/feature/native-birth-codec:78d3b1ca430594ba426c801bfbb772d33352fa5c --force-with-lease=refs/heads/feature/native-memory-tutorial:7d23d00ee3511a849ccbefbfa72ac30eb558e141 origin :refs/heads/feature/native-pinned-roster :refs/heads/feature/native-birth-codec :refs/heads/feature/native-memory-tutorial
+          test -z "$(git ls-remote origin refs/heads/feature/native-pinned-roster refs/heads/feature/native-birth-codec refs/heads/feature/native-memory-tutorial)"
