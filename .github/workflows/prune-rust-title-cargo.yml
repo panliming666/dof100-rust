@@ -1,0 +1,26 @@
+name: 清理已合入的Rust称号和账号金库分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-rust-title-cargo.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "e1cb7893186996ce6b67ad65be94ae84f5140134"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "e1cb7893186996ce6b67ad65be94ae84f5140134"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 54ff10d5af940e88113b534ba2351d59392e7545'
+          test "$(git ls-remote origin refs/heads/feature/local-original-title-route | cut -f1)" = "54ff10d5af940e88113b534ba2351d59392e7545"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent fd34ec885a7463caa090099ce52f396c12458826'
+          test "$(git ls-remote origin refs/heads/feature/account-cargo-open | cut -f1)" = "fd34ec885a7463caa090099ce52f396c12458826"
+          git push --atomic --force-with-lease=refs/heads/feature/local-original-title-route:54ff10d5af940e88113b534ba2351d59392e7545 --force-with-lease=refs/heads/feature/account-cargo-open:fd34ec885a7463caa090099ce52f396c12458826 origin :refs/heads/feature/local-original-title-route :refs/heads/feature/account-cargo-open
+          test -z "$(git ls-remote origin refs/heads/feature/local-original-title-route refs/heads/feature/account-cargo-open)"
