@@ -267,3 +267,5 @@ pub use roger_production::{
     RogerProductionError, RogerProductionPlan, RogerRecipe, plan_roger_production,
     roger_material_stack_limit,
 };
+
+pub mod native_hunts;
