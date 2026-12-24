@@ -312,3 +312,6 @@ pub use native_title_sale::{
     NATIVE_TITLE_SELL_PRICE, NativeTitleSaleError, NativeTitleSaleLine, NativeTitleSalePlan,
     TrustedTitleSaleEvidence, TrustedTitleSaleRecord, plan_native_title_sale,
 };
+
+/// Original verified Lv1 worn-equipment plan; no character creation or persistence.
+pub mod native_starter_equipment;
