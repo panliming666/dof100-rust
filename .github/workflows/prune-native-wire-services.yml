@@ -1,0 +1,30 @@
+name: 清理已合入金库商店协议和事务分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-native-wire-services.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "4c82b2f77de0e2de71f76a9f2dc118301128278d"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "4c82b2f77de0e2de71f76a9f2dc118301128278d"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent eaa17013fb9460af5b8368bf734e542db32a87cc'
+          test "$(git ls-remote origin refs/heads/feature/account-cargo-wire | cut -f1)" = "eaa17013fb9460af5b8368bf734e542db32a87cc"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 1d4e742765f9994f9091fd3b3da0cd9c42af0afe'
+          test "$(git ls-remote origin refs/heads/feature/seria21-wire | cut -f1)" = "1d4e742765f9994f9091fd3b3da0cd9c42af0afe"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 7570d63382c6235397fa094346876b1ca48b04ac'
+          test "$(git ls-remote origin refs/heads/feature/mysql-native-c19-services | cut -f1)" = "7570d63382c6235397fa094346876b1ca48b04ac"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 4e5ed720c6adc8b24aeddbafe566b484a77105b1'
+          test "$(git ls-remote origin refs/heads/feature/mysql-seria-native | cut -f1)" = "4e5ed720c6adc8b24aeddbafe566b484a77105b1"
+          git push --atomic --force-with-lease=refs/heads/feature/account-cargo-wire:eaa17013fb9460af5b8368bf734e542db32a87cc --force-with-lease=refs/heads/feature/seria21-wire:1d4e742765f9994f9091fd3b3da0cd9c42af0afe --force-with-lease=refs/heads/feature/mysql-native-c19-services:7570d63382c6235397fa094346876b1ca48b04ac --force-with-lease=refs/heads/feature/mysql-seria-native:4e5ed720c6adc8b24aeddbafe566b484a77105b1 origin :refs/heads/feature/account-cargo-wire :refs/heads/feature/seria21-wire :refs/heads/feature/mysql-native-c19-services :refs/heads/feature/mysql-seria-native
+          test -z "$(git ls-remote origin refs/heads/feature/account-cargo-wire refs/heads/feature/seria21-wire refs/heads/feature/mysql-native-c19-services refs/heads/feature/mysql-seria-native)"
