@@ -312,3 +312,6 @@ mod account_cargo_expansion;
 pub use account_cargo_expansion::{
     ACCOUNT_CARGO306_REPLY_KEY, AccountCargo306Reply, AccountCargo306Request,
 };
+
+mod active_quest561;
+pub use active_quest561::{ACTIVE_QUEST561_KEY, ActiveQuest561, ActiveQuest561Row};

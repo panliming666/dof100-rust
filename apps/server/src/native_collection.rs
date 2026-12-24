@@ -9,7 +9,7 @@ use dof100_domain::{
         plan_collection_costs,
     },
 };
-use dof100_storage::{CharacterRepository, CharacterVersion};
+use dof100_storage::{CharacterRepository, CharacterVersion, VersionedCharacter};
 
 /// Only these non-class-restricted original quests use the native cube
 /// templates already supported by the persisted NativeBagState.
@@ -82,105 +82,134 @@ impl<'a, R: CharacterRepository> NativeCollectionService<'a, R> {
         state: NativeCollectionQuestState<'_>,
         quest: u16,
     ) -> Result<NativeCollectionReport, ErrorCode> {
-        if caller != expected.owner
-            || expected.owner != state.version.owner
-            || expected.id != state.version.id
-        {
-            return Err(ErrorCode::CharacterUnavailable);
-        }
-        if expected.revision != state.version.revision {
-            return Err(ErrorCode::Conflict);
-        }
-        let collection = definition(quest).ok_or(ErrorCode::InvalidCommand)?;
-        let (level, predecessor) = original_gate(quest).ok_or(ErrorCode::Unavailable)?;
-        // Do not silently expand the live supported material subset if a
-        // future catalogue entry is changed.
-        if !collection
-            .requirements
-            .iter()
-            .all(|&(item, _)| matches!(item, 0 | 3033..=3037))
-        {
-            return Err(ErrorCode::Unavailable);
-        }
-        if !state.accepted.contains(&quest)
-            || state.effective_completed.contains(&quest)
-            || !state.effective_completed.contains(&predecessor)
-        {
-            return Err(ErrorCode::EligibilityRequired);
-        }
-
+        let level = validate_collection(caller, expected, state, quest)?;
         let row = self.store.load(expected.owner, expected.id)?;
-        if row.state.owner() != expected.owner || row.state.id() != expected.id {
-            return Err(ErrorCode::CharacterUnavailable);
-        }
-        if row.revision != expected.revision {
-            return Err(ErrorCode::Conflict);
-        }
-        if row.state.level() < level {
-            return Err(ErrorCode::EligibilityRequired);
-        }
-        let native = row.state.native_bag().ok_or(ErrorCode::Unavailable)?;
-        native
-            .verify_inventory(row.state.inventory())
-            .map_err(|_| ErrorCode::Unavailable)?;
-        let gold = u32::try_from(row.state.gold()).map_err(|_| ErrorCode::Overflow)?;
-        if gold > i32::MAX as u32 {
-            return Err(ErrorCode::Overflow);
-        }
-
-        let stacks: Vec<_> = native
-            .stacks()
-            .iter()
-            .map(|stack| CollectionStack {
-                slot: stack.slot,
-                item: stack.item,
-                quantity: stack.quantity,
-                locked: native.locked_slots().any(|slot| slot == stack.slot),
-            })
-            .collect();
-        let bag = CollectionBag {
-            account: row.state.owner(),
-            character: row.state.id(),
-            revision: row.revision,
-            gold,
-            stacks: &stacks,
-        };
-        let missing_mask = collection_remaining(
-            quest,
-            bag,
-            CollectionProjectionScope {
-                collection_owner_verified: true,
-                prerequisites_met: true,
-            },
-        )
-        .map_err(map_collection_error)?;
-        let cost_preview = if missing_mask == 0 {
-            Some(
-                plan_collection_costs(
-                    bag,
-                    VerifiedCollectionHandIn {
-                        account: expected.owner,
-                        character: expected.id,
-                        revision: expected.revision,
-                        quest,
-                        accepted: true,
-                        completed: false,
-                        character_eligible: true,
-                        step_eligible: true,
-                        prerequisites_met: true,
-                        collection_cost_owner_verified: true,
-                    },
-                )
-                .map_err(map_collection_error)?,
-            )
-        } else {
-            None
-        };
-        Ok(NativeCollectionReport {
-            version: expected,
-            quest,
-            missing_mask,
-            cost_preview,
-        })
+        project_collection(&row, expected, quest, level)
     }
+}
+
+fn validate_collection(
+    caller: AccountId,
+    expected: CharacterVersion,
+    state: NativeCollectionQuestState<'_>,
+    quest: u16,
+) -> Result<u8, ErrorCode> {
+    if caller != expected.owner
+        || expected.owner != state.version.owner
+        || expected.id != state.version.id
+    {
+        return Err(ErrorCode::CharacterUnavailable);
+    }
+    if expected.revision != state.version.revision {
+        return Err(ErrorCode::Conflict);
+    }
+    let collection = definition(quest).ok_or(ErrorCode::InvalidCommand)?;
+    let (level, predecessor) = original_gate(quest).ok_or(ErrorCode::Unavailable)?;
+    // Do not silently expand the live supported material subset if a
+    // future catalogue entry is changed.
+    if !collection
+        .requirements
+        .iter()
+        .all(|&(item, _)| matches!(item, 0 | 3033..=3037))
+    {
+        return Err(ErrorCode::Unavailable);
+    }
+    if !state.accepted.contains(&quest)
+        || state.effective_completed.contains(&quest)
+        || !state.effective_completed.contains(&predecessor)
+    {
+        return Err(ErrorCode::EligibilityRequired);
+    }
+    Ok(level)
+}
+
+pub(crate) fn inspect_collection_snapshot(
+    caller: AccountId,
+    expected: CharacterVersion,
+    state: NativeCollectionQuestState<'_>,
+    quest: u16,
+    row: &VersionedCharacter,
+) -> Result<NativeCollectionReport, ErrorCode> {
+    let level = validate_collection(caller, expected, state, quest)?;
+    project_collection(row, expected, quest, level)
+}
+
+fn project_collection(
+    row: &VersionedCharacter,
+    expected: CharacterVersion,
+    quest: u16,
+    level: u8,
+) -> Result<NativeCollectionReport, ErrorCode> {
+    if row.state.owner() != expected.owner || row.state.id() != expected.id {
+        return Err(ErrorCode::CharacterUnavailable);
+    }
+    if row.revision != expected.revision {
+        return Err(ErrorCode::Conflict);
+    }
+    if row.state.level() < level {
+        return Err(ErrorCode::EligibilityRequired);
+    }
+    let native = row.state.native_bag().ok_or(ErrorCode::Unavailable)?;
+    native
+        .verify_inventory(row.state.inventory())
+        .map_err(|_| ErrorCode::Unavailable)?;
+    let gold = u32::try_from(row.state.gold()).map_err(|_| ErrorCode::Overflow)?;
+    if gold > i32::MAX as u32 {
+        return Err(ErrorCode::Overflow);
+    }
+
+    let stacks: Vec<_> = native
+        .stacks()
+        .iter()
+        .map(|stack| CollectionStack {
+            slot: stack.slot,
+            item: stack.item,
+            quantity: stack.quantity,
+            locked: native.locked_slots().any(|slot| slot == stack.slot),
+        })
+        .collect();
+    let bag = CollectionBag {
+        account: row.state.owner(),
+        character: row.state.id(),
+        revision: row.revision,
+        gold,
+        stacks: &stacks,
+    };
+    let missing_mask = collection_remaining(
+        quest,
+        bag,
+        CollectionProjectionScope {
+            collection_owner_verified: true,
+            prerequisites_met: true,
+        },
+    )
+    .map_err(map_collection_error)?;
+    let cost_preview = if missing_mask == 0 {
+        Some(
+            plan_collection_costs(
+                bag,
+                VerifiedCollectionHandIn {
+                    account: expected.owner,
+                    character: expected.id,
+                    revision: expected.revision,
+                    quest,
+                    accepted: true,
+                    completed: false,
+                    character_eligible: true,
+                    step_eligible: true,
+                    prerequisites_met: true,
+                    collection_cost_owner_verified: true,
+                },
+            )
+            .map_err(map_collection_error)?,
+        )
+    } else {
+        None
+    };
+    Ok(NativeCollectionReport {
+        version: expected,
+        quest,
+        missing_mask,
+        cost_preview,
+    })
 }
