@@ -12,16 +12,20 @@ use std::num::NonZeroU64;
 // Byte fixture of the exact pre-change V4 layout: empty role "A", owner 2,
 // character 1, revision 3 and rule generation 1; original CRC32.
 const ORIGINAL_V4: &[u8] = &[
-    0x44, 0x52, 0x53, 0x54, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
-    0x00, 0x00, 0x00, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xe3, 0xb2, 0xe7,
+    0x44, 0x52, 0x53, 0x54, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x40, 0xe3, 0xb2, 0xe7,
 ];
 
 fn role() -> Character {
-    Character::new(CharacterId::new(1).unwrap(), AccountId::new(2).unwrap(), "A".into()).unwrap()
+    Character::new(
+        CharacterId::new(1).unwrap(),
+        AccountId::new(2).unwrap(),
+        "A".into(),
+    )
+    .unwrap()
 }
 
 fn facts() -> NativeFactionSnapshot {
@@ -33,14 +37,22 @@ fn facts() -> NativeFactionSnapshot {
         accepted: vec![3868, 700],
         completed: vec![3867, 600],
         prior_choice: Some(3870),
-        question_3868: AnswerState { answer: Some(1), ready: true },
-        question_3869: AnswerState { answer: None, ready: false },
+        question_3868: AnswerState {
+            answer: Some(1),
+            ready: true,
+        },
+        question_3869: AnswerState {
+            answer: None,
+            ready: false,
+        },
     }
 }
 
 fn initialized() -> Character {
     let mut state = role();
-    state.initialize_native_faction(NativeFactionState::restore(facts()).unwrap()).unwrap();
+    state
+        .initialize_native_faction(NativeFactionState::restore(facts()).unwrap())
+        .unwrap();
     state
 }
 
@@ -65,7 +77,10 @@ fn none_exact_original_v4_bytes_and_v1_to_v4_decode_without_native_state() {
     let rules = rules();
     let quests = QuestCatalog::new([]).unwrap();
     let codec = SnapshotCodec::new(NonZeroU64::MIN, &rules, &quests);
-    let row = VersionedCharacter { state: role(), revision: 3 };
+    let row = VersionedCharacter {
+        state: role(),
+        revision: 3,
+    };
     assert_eq!(codec.encode(&row).unwrap().as_slice(), ORIGINAL_V4);
     assert_eq!(codec.decode(ORIGINAL_V4).unwrap(), row);
     for version in 1_u16..=4 {
@@ -87,14 +102,20 @@ fn v5_only_when_explicit_some_and_v4_prefix_unchanged() {
     let rules = rules();
     let quests = QuestCatalog::new([]).unwrap();
     let codec = SnapshotCodec::new(NonZeroU64::MIN, &rules, &quests);
-    let row = VersionedCharacter { state: initialized(), revision: 3 };
+    let row = VersionedCharacter {
+        state: initialized(),
+        revision: 3,
+    };
     let bytes = codec.encode(&row).unwrap();
     assert_eq!(&bytes[4..6], &5_u16.to_le_bytes());
     let start = ORIGINAL_V4.len() - 4;
     assert_eq!(&bytes[6..start], &ORIGINAL_V4[6..start]);
     let restored = codec.decode(&bytes).unwrap();
     assert_eq!(restored, row);
-    assert_eq!(restored.state.native_faction().unwrap().snapshot(), &facts());
+    assert_eq!(
+        restored.state.native_faction().unwrap().snapshot(),
+        &facts()
+    );
     assert_eq!(codec.encode(&restored).unwrap(), bytes);
 }
 
@@ -103,7 +124,10 @@ fn v5_crc_tags_counts_duplicate_ids_invalid_choices_and_trailing_rejected() {
     let rules = rules();
     let quests = QuestCatalog::new([]).unwrap();
     let codec = SnapshotCodec::new(NonZeroU64::MIN, &rules, &quests);
-    let row = VersionedCharacter { state: initialized(), revision: 3 };
+    let row = VersionedCharacter {
+        state: initialized(),
+        revision: 3,
+    };
     let bytes = codec.encode(&row).unwrap();
     let start = ORIGINAL_V4.len() - 4;
     // Tail fixed fixture: tag/job/grow, two counted vectors (2 IDs each),
@@ -112,7 +136,17 @@ fn v5_crc_tags_counts_duplicate_ids_invalid_choices_and_trailing_rejected() {
     let mut corrupt = bytes.clone();
     corrupt[start + 1] ^= 1;
     assert_eq!(codec.decode(&corrupt), Err(SnapshotError::ChecksumMismatch));
-    for (offset, invalid) in [(0, 0), (0, 2), (1, 16), (19, 2), (22, 2), (23, 3), (24, 2), (25, 2), (26, 2)] {
+    for (offset, invalid) in [
+        (0, 0),
+        (0, 2),
+        (1, 16),
+        (19, 2),
+        (22, 2),
+        (23, 3),
+        (24, 2),
+        (25, 2),
+        (26, 2),
+    ] {
         let mut bad = bytes.clone();
         bad[start + offset] = invalid;
         recheck(&mut bad);
@@ -150,31 +184,50 @@ fn memory_cas_initialization_then_ordinary_asset_write_cannot_erase_or_change() 
     assert_eq!(before.state.native_faction(), None);
     let seeded = store.save(before.revision, initialized()).unwrap();
     assert_eq!(seeded.state.native_faction().unwrap().snapshot(), &facts());
-    assert_eq!(store.save(seeded.revision, role()), Err(StoreError::NativeStateWouldBeLost));
+    assert_eq!(
+        store.save(seeded.revision, role()),
+        Err(StoreError::NativeStateWouldBeLost)
+    );
     let mut wrong = role();
-    wrong.initialize_native_faction(NativeFactionState::restore(NativeFactionSnapshot {
-        job: 1,
-        ..facts()
-    }).unwrap()).unwrap();
-    assert_eq!(store.save(seeded.revision, wrong), Err(StoreError::NativeStateWouldBeLost));
+    wrong
+        .initialize_native_faction(
+            NativeFactionState::restore(NativeFactionSnapshot { job: 1, ..facts() }).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        store.save(seeded.revision, wrong),
+        Err(StoreError::NativeStateWouldBeLost)
+    );
     assert_eq!(store.load(role().owner(), role().id()).unwrap(), seeded);
     let mut ordinary = seeded.state.clone();
     ordinary.credit_gold(7).unwrap();
     let updated = store.save(seeded.revision, ordinary).unwrap();
     assert_eq!(updated.state.gold(), 7);
-    assert_eq!(updated.state.native_faction(), seeded.state.native_faction());
-    assert_eq!(store.save(seeded.revision, seeded.state), Err(StoreError::RevisionConflict));
+    assert_eq!(
+        updated.state.native_faction(),
+        seeded.state.native_faction()
+    );
+    assert_eq!(
+        store.save(seeded.revision, seeded.state),
+        Err(StoreError::RevisionConflict)
+    );
 }
 
 #[cfg(unix)]
 #[test]
 fn snapshot_file_reopen_retains_exact_native_facts_and_refuses_erase() {
     use dof100_storage::SnapshotFileRepository;
-    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
     let path = std::env::temp_dir().join(format!(
         "dof100-faction-v5-{}-{}",
         std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     ));
     fs::create_dir(&path).unwrap();
     let rules = rules();
@@ -185,7 +238,10 @@ fn snapshot_file_reopen_retains_exact_native_facts_and_refuses_erase() {
     drop(store);
     let reopened = SnapshotFileRepository::open(&path, codec()).unwrap();
     assert_eq!(reopened.load(role().owner(), role().id()).unwrap(), row);
-    assert_eq!(reopened.save(row.revision, role()), Err(StoreError::NativeStateWouldBeLost));
+    assert_eq!(
+        reopened.save(row.revision, role()),
+        Err(StoreError::NativeStateWouldBeLost)
+    );
     assert_eq!(reopened.load(role().owner(), role().id()).unwrap(), row);
     drop(reopened);
     fs::remove_dir_all(path).unwrap();

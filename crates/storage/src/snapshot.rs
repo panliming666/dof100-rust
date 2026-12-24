@@ -5,7 +5,9 @@ use dof100_domain::{
     InventoryRules, ItemId, NativeBagState, NativeStack, NativeTitleInstance, NativeWearState,
     QuestCatalog, QuestId, QuestJournal, QuestProgress,
     native_faction_question::AnswerState,
-    native_faction_state::{NativeFactionSnapshot, NativeFactionState, NATIVE_FACTION_MAX_QUEST_ID},
+    native_faction_state::{
+        NATIVE_FACTION_MAX_QUEST_ID, NativeFactionSnapshot, NativeFactionState,
+    },
 };
 use std::{error::Error, fmt, num::NonZeroU64};
 
@@ -391,7 +393,9 @@ impl<'a> SnapshotCodec<'a> {
                 .map_err(|_| SnapshotError::InvalidState)?;
         }
         if let Some(faction) = faction {
-            state.initialize_native_faction(faction).map_err(|_| SnapshotError::InvalidState)?;
+            state
+                .initialize_native_faction(faction)
+                .map_err(|_| SnapshotError::InvalidState)?;
         }
         Ok(VersionedCharacter { state, revision })
     }
