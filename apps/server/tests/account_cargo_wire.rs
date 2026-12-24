@@ -32,10 +32,17 @@ fn only_committed_open_receipt_derives_c305_success_body() {
         },
     };
     let service = AccountCargoService::new(&store);
-    assert_eq!(AccountCargo305Request::decode(&[]), Ok(AccountCargo305Request));
+    assert_eq!(
+        AccountCargo305Request::decode(&[]),
+        Ok(AccountCargo305Request)
+    );
     // 只读 header 不是成功凭据，也不会扣费。
     assert_eq!(
-        service.read_header_trusted(owner, context).unwrap().header.capacity,
+        service
+            .read_header_trusted(owner, context)
+            .unwrap()
+            .header
+            .capacity,
         0
     );
     assert_eq!(store.load(owner, id).unwrap(), role);
@@ -44,10 +51,19 @@ fn only_committed_open_receipt_derives_c305_success_body() {
     assert_eq!(body, AccountCargo305Reply::Accepted);
     assert_eq!(body.encode(), [1]);
     assert_eq!(AccountCargo305Reply::decode(body.encode()), Ok(body));
-    assert_eq!(store.load(owner, id).unwrap(), committed.receipt().character);
-    assert_eq!(store.load_account_cargo(owner).unwrap(), committed.receipt().cargo);
+    assert_eq!(
+        store.load(owner, id).unwrap(),
+        committed.receipt().character
+    );
+    assert_eq!(
+        store.load_account_cargo(owner).unwrap(),
+        committed.receipt().cargo
+    );
     assert_eq!(committed.receipt().character.state.gold(), 20000);
     assert_eq!(committed.header_projection().capacity, 1);
     // 原版本重复不再获得成功回执；这里不把业务错误普遍映射成拒绝体。
-    assert_eq!(service.open_trusted(owner, context, req), Err(ErrorCode::Conflict));
+    assert_eq!(
+        service.open_trusted(owner, context, req),
+        Err(ErrorCode::Conflict)
+    );
 }
