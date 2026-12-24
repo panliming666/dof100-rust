@@ -40,8 +40,7 @@ fn context(version: CharacterVersion) -> TrustedCollection33Context<'static> {
     }
 }
 fn setup() -> (MemoryCharacterRepository, VersionedCharacter) {
-    let rules =
-        InventoryRules::new(16, (3033..=3037).map(|n| (item(n), i32::MAX as u64))).unwrap();
+    let rules = InventoryRules::new(16, (3033..=3037).map(|n| (item(n), i32::MAX as u64))).unwrap();
     let stacks = vec![
         NativeStack {
             slot: 363,
@@ -56,9 +55,15 @@ fn setup() -> (MemoryCharacterRepository, VersionedCharacter) {
     ];
     let inventory =
         Inventory::from_counts(&rules, stacks.iter().map(|s| (s.item, s.quantity))).unwrap();
-    let mut role =
-        Character::restore_with_inventory(id(1), owner(1), "合成查询".into(), 60, 150000, inventory)
-            .unwrap();
+    let mut role = Character::restore_with_inventory(
+        id(1),
+        owner(1),
+        "合成查询".into(),
+        60,
+        150000,
+        inventory,
+    )
+    .unwrap();
     role.initialize_native_bag(
         NativeBagState::restore(0, stacks, [], [], NonZeroU64::MIN).unwrap(),
     )
@@ -75,11 +80,16 @@ fn repeated_query_reads_current_mask_without_mutating_or_claiming_completion() {
     let service = Collection33Service::new(&store);
     let v = version(&row);
     for body in [&QUERY[..], &[33, 0, 137, 2, 0xab, 0xcd, 0xef][..]] {
-        let reply = service.inspect_trusted(owner(1), v, context(v), body).unwrap();
+        let reply = service
+            .inspect_trusted(owner(1), v, context(v), body)
+            .unwrap();
         assert_eq!(reply.version, v);
         assert_eq!(
             reply.reply,
-            QuestTrigger33Reply::Progress { quest_id: 649, progress: 0 }
+            QuestTrigger33Reply::Progress {
+                quest_id: 649,
+                progress: 0
+            }
         );
         assert_eq!(store.load(owner(1), id(1)).unwrap(), row);
     }
@@ -91,8 +101,14 @@ fn repeated_query_reads_current_mask_without_mutating_or_claiming_completion() {
     );
     let now = version(&changed);
     assert_eq!(
-        service.inspect_trusted(owner(1), now, context(now), &QUERY).unwrap().reply,
-        QuestTrigger33Reply::Progress { quest_id: 649, progress: 2 }
+        service
+            .inspect_trusted(owner(1), now, context(now), &QUERY)
+            .unwrap()
+            .reply,
+        QuestTrigger33Reply::Progress {
+            quest_id: 649,
+            progress: 2
+        }
     );
     assert_eq!(store.load(owner(1), id(1)).unwrap(), changed);
 }
@@ -108,31 +124,65 @@ fn independent_owner_version_route_and_acceptance_fail_closed() {
         Err(ErrorCode::CharacterUnavailable)
     );
     assert_eq!(
-        service.inspect_trusted(owner(1), v, TrustedCollection33Context { current_player: false, ..c }, &QUERY),
+        service.inspect_trusted(
+            owner(1),
+            v,
+            TrustedCollection33Context {
+                current_player: false,
+                ..c
+            },
+            &QUERY
+        ),
         Err(ErrorCode::CharacterUnavailable)
     );
     for actual in [None, Some(650)] {
         assert_eq!(
-            service.inspect_trusted(owner(1), v, TrustedCollection33Context { ordinary_collection_quest: actual, ..c }, &QUERY),
+            service.inspect_trusted(
+                owner(1),
+                v,
+                TrustedCollection33Context {
+                    ordinary_collection_quest: actual,
+                    ..c
+                },
+                &QUERY
+            ),
             Err(ErrorCode::Unavailable)
         );
     }
     // Even a trusted-looking declaration cannot extend the narrow C33 whitelist.
     assert_eq!(
         service.inspect_trusted(
-            owner(1), v,
-            TrustedCollection33Context { ordinary_collection_quest: Some(3209), ..c },
+            owner(1),
+            v,
+            TrustedCollection33Context {
+                ordinary_collection_quest: Some(3209),
+                ..c
+            },
             &[33, 0, 137, 12, 0, 0],
         ),
         Err(ErrorCode::Unavailable)
     );
     for state in [
-        NativeCollectionQuestState { accepted: &[], ..c.state },
-        NativeCollectionQuestState { effective_completed: &[], ..c.state },
-        NativeCollectionQuestState { effective_completed: &[674, 649], ..c.state },
+        NativeCollectionQuestState {
+            accepted: &[],
+            ..c.state
+        },
+        NativeCollectionQuestState {
+            effective_completed: &[],
+            ..c.state
+        },
+        NativeCollectionQuestState {
+            effective_completed: &[674, 649],
+            ..c.state
+        },
     ] {
         assert_eq!(
-            service.inspect_trusted(owner(1), v, TrustedCollection33Context { state, ..c }, &QUERY),
+            service.inspect_trusted(
+                owner(1),
+                v,
+                TrustedCollection33Context { state, ..c },
+                &QUERY
+            ),
             Err(ErrorCode::EligibilityRequired)
         );
     }

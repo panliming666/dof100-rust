@@ -52,8 +52,7 @@ impl<'a, R: CharacterRepository> Collection33Service<'a, R> {
         if context.state.version.revision != expected.revision {
             return Err(ErrorCode::Conflict);
         }
-        let request =
-            QuestTrigger33Request::decode(body).map_err(|_| ErrorCode::InvalidCommand)?;
+        let request = QuestTrigger33Request::decode(body).map_err(|_| ErrorCode::InvalidCommand)?;
         let quest = request.quest_id();
         if context.ordinary_collection_quest != Some(quest)
             || !SUPPORTED_COLLECTION33_QUESTS.contains(&quest)
