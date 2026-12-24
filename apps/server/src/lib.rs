@@ -285,3 +285,9 @@ pub use battle_pass::{BattlePassService, CommittedBattlePass, TrustedBattlePassC
 
 mod active_quest561;
 pub use active_quest561::{ActiveQuest561Service, TrustedActiveQuest561};
+
+mod native_awakening_materials;
+pub use native_awakening_materials::{
+    AWAKENING_MATERIAL_GATES, AWAKENING_MATERIAL_REQUIREMENTS, AwakeningMaterialGate,
+    AwakeningMaterialService, TrustedAwakeningMaterialState,
+};
