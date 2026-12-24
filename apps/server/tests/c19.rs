@@ -606,47 +606,118 @@ fn sync_rejection_and_uncertain_commit_never_return_receipt() {
     assert_eq!(read(&repo, &a).revision, 1);
 }
 
-fn original_title_scope(row:&VersionedCharacter,slot:u16)->dof100_domain::TrustedTitleRecordProjection{
-    use dof100_domain::{TitleRecordEvidence,TrustedTitleRecordProjection};
-    TrustedTitleRecordProjection{owner:row.state.owner(),character:row.state.id(),revision:row.revision,
-        bag:exp(row,slot),worn:row.state.native_wear().unwrap().title(),
-        equipment_records:TitleRecordEvidence::ConfirmedAbsent,skill_switch_records:TitleRecordEvidence::ConfirmedAbsent}
-}
-fn original_title(row:&VersionedCharacter,bag:TitleBagPosition,count:u32,projection:Option<dof100_domain::TrustedTitleRecordProjection>)->C19Intent{
-    C19Intent::OriginalTitle{request:TitleExchangeRequest{bag,actor_slot:13,expected_worn:row.state.native_wear().unwrap().title(),count},projection}
-}
-#[test]
-fn c19_original_title_service_uses_real_record_scope_not_manual_approval(){
-    let repo=MemoryCharacterRepository::default();let a=setup(&repo);
-    let w=wire(pos(0,9,TITLE_ITEM),pos(17,u16::MAX,0),1);
-    let b=TitleBagPosition::Explicit(exp(&a,9));
-    let good=original_title_scope(&a,9);
-    for intent in [
-        original_title(&a,b,1,None),
-        original_title(&a,b,1,Some(dof100_domain::TrustedTitleRecordProjection{equipment_records:dof100_domain::TitleRecordEvidence::Unknown,..good})),
-    ]{
-        let e=with_receipt(&repo,&a,w,intent);
-        assert_eq!(e.result(),no(w,ErrorCode::EligibilityRequired));assert!(e.committed().is_none());
-        assert_eq!(read(&repo,&a),a);
+fn original_title_scope(
+    row: &VersionedCharacter,
+    slot: u16,
+) -> dof100_domain::TrustedTitleRecordProjection {
+    use dof100_domain::{TitleRecordEvidence, TrustedTitleRecordProjection};
+    TrustedTitleRecordProjection {
+        owner: row.state.owner(),
+        character: row.state.id(),
+        revision: row.revision,
+        bag: exp(row, slot),
+        worn: row.state.native_wear().unwrap().title(),
+        equipment_records: TitleRecordEvidence::ConfirmedAbsent,
+        skill_switch_records: TitleRecordEvidence::ConfirmedAbsent,
     }
-    let bad=original_title_scope(&a,10);
-    let e=with_receipt(&repo,&a,w,original_title(&a,b,1,Some(bad)));
-    assert_eq!(e.result(),no(w,ErrorCode::Conflict));assert!(e.committed().is_none());
-    let e=with_receipt(&repo,&a,w,original_title(&a,b,1,Some(good)));
-    assert_eq!(e.result(),yes(w,1,1,13));assert!(e.committed().is_some());
-    let saved=read(&repo,&a);assert_eq!(saved.state.native_wear().unwrap().title().unwrap().instance,nz(1));
-    assert_eq!(with_receipt(&repo,&a,w,original_title(&a,b,1,Some(good))).result(),no(w,ErrorCode::Conflict));
-    let u=wire(pos(3,13,TITLE_ITEM),pos(0,u16::MAX,0),1);
-    let p=original_title_scope(&saved,9);
-    let e=with_receipt(&repo,&saved,u,original_title(&saved,TitleBagPosition::AutoUnequip,1,Some(p)));
-    assert_eq!(e.result(),yes(u,2,1,9));assert!(e.committed().is_some());
-    assert_eq!(exp(&read(&repo,&a),9).identity.unwrap().instance,Some(nz(1)));
+}
+fn original_title(
+    row: &VersionedCharacter,
+    bag: TitleBagPosition,
+    count: u32,
+    projection: Option<dof100_domain::TrustedTitleRecordProjection>,
+) -> C19Intent {
+    C19Intent::OriginalTitle {
+        request: TitleExchangeRequest {
+            bag,
+            actor_slot: 13,
+            expected_worn: row.state.native_wear().unwrap().title(),
+            count,
+        },
+        projection,
+    }
 }
 #[test]
-fn c19_original_title_commit_unknown_returns_no_receipt_or_ack(){
-    let repo=UnknownRepo(MemoryCharacterRepository::default());let a=setup(&repo);
-    let w=wire(pos(0,9,TITLE_ITEM),pos(3,13,0),1);
-    let e=with_receipt(&repo,&a,w,original_title(&a,TitleBagPosition::Explicit(exp(&a,9)),1,Some(original_title_scope(&a,9))));
-    assert_eq!(e.result(),C19Result::CommitUnknown);assert!(e.committed().is_none());
-    assert_eq!(read(&repo,&a).state.native_wear().unwrap().title().unwrap().instance,nz(1));
+fn c19_original_title_service_uses_real_record_scope_not_manual_approval() {
+    let repo = MemoryCharacterRepository::default();
+    let a = setup(&repo);
+    let w = wire(pos(0, 9, TITLE_ITEM), pos(17, u16::MAX, 0), 1);
+    let b = TitleBagPosition::Explicit(exp(&a, 9));
+    let good = original_title_scope(&a, 9);
+    for intent in [
+        original_title(&a, b, 1, None),
+        original_title(
+            &a,
+            b,
+            1,
+            Some(dof100_domain::TrustedTitleRecordProjection {
+                equipment_records: dof100_domain::TitleRecordEvidence::Unknown,
+                ..good
+            }),
+        ),
+    ] {
+        let e = with_receipt(&repo, &a, w, intent);
+        assert_eq!(e.result(), no(w, ErrorCode::EligibilityRequired));
+        assert!(e.committed().is_none());
+        assert_eq!(read(&repo, &a), a);
+    }
+    let bad = original_title_scope(&a, 10);
+    let e = with_receipt(&repo, &a, w, original_title(&a, b, 1, Some(bad)));
+    assert_eq!(e.result(), no(w, ErrorCode::Conflict));
+    assert!(e.committed().is_none());
+    let e = with_receipt(&repo, &a, w, original_title(&a, b, 1, Some(good)));
+    assert_eq!(e.result(), yes(w, 1, 1, 13));
+    assert!(e.committed().is_some());
+    let saved = read(&repo, &a);
+    assert_eq!(
+        saved.state.native_wear().unwrap().title().unwrap().instance,
+        nz(1)
+    );
+    assert_eq!(
+        with_receipt(&repo, &a, w, original_title(&a, b, 1, Some(good))).result(),
+        no(w, ErrorCode::Conflict)
+    );
+    let u = wire(pos(3, 13, TITLE_ITEM), pos(0, u16::MAX, 0), 1);
+    let p = original_title_scope(&saved, 9);
+    let e = with_receipt(
+        &repo,
+        &saved,
+        u,
+        original_title(&saved, TitleBagPosition::AutoUnequip, 1, Some(p)),
+    );
+    assert_eq!(e.result(), yes(u, 2, 1, 9));
+    assert!(e.committed().is_some());
+    assert_eq!(
+        exp(&read(&repo, &a), 9).identity.unwrap().instance,
+        Some(nz(1))
+    );
+}
+#[test]
+fn c19_original_title_commit_unknown_returns_no_receipt_or_ack() {
+    let repo = UnknownRepo(MemoryCharacterRepository::default());
+    let a = setup(&repo);
+    let w = wire(pos(0, 9, TITLE_ITEM), pos(3, 13, 0), 1);
+    let e = with_receipt(
+        &repo,
+        &a,
+        w,
+        original_title(
+            &a,
+            TitleBagPosition::Explicit(exp(&a, 9)),
+            1,
+            Some(original_title_scope(&a, 9)),
+        ),
+    );
+    assert_eq!(e.result(), C19Result::CommitUnknown);
+    assert!(e.committed().is_none());
+    assert_eq!(
+        read(&repo, &a)
+            .state
+            .native_wear()
+            .unwrap()
+            .title()
+            .unwrap()
+            .instance,
+        nz(1)
+    );
 }

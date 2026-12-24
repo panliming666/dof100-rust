@@ -4,7 +4,7 @@ use crate::{
 };
 use dof100_domain::{
     AccountId, InventoryRules, NativeMoveRequest, TITLE_ACTOR_SLOT, TITLE_ITEM, TitleBagPosition,
-    TitleExchangeRequest, VerifiedTitleEligibility, TrustedTitleRecordProjection,
+    TitleExchangeRequest, TrustedTitleRecordProjection, VerifiedTitleEligibility,
 };
 use dof100_storage::{
     CharacterNativeBagRepository, CharacterNativeWearRepository, CharacterVersion,
@@ -21,10 +21,16 @@ pub enum C19Intent {
         approval: Option<VerifiedTitleEligibility>,
     },
     /// 原版固定称号资格由实际存储状态决定；记录投影只能来自独立可信上游。
-    OriginalTitle { request: TitleExchangeRequest, projection: Option<TrustedTitleRecordProjection> },
+    OriginalTitle {
+        request: TitleExchangeRequest,
+        projection: Option<TrustedTitleRecordProjection>,
+    },
 }
 
-enum TitleProof { Legacy(Option<VerifiedTitleEligibility>), Original(Option<TrustedTitleRecordProjection>) }
+enum TitleProof {
+    Legacy(Option<VerifiedTitleEligibility>),
+    Original(Option<TrustedTitleRecordProjection>),
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum C19Result {
@@ -187,10 +193,13 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> C19Ser
                 Err(error) => failure(error),
             };
         }
-        let (request,proof) = match intent {
-            C19Intent::Title{request,approval} => (request,TitleProof::Legacy(approval)),
-            C19Intent::OriginalTitle{request,projection} => (request,TitleProof::Original(projection)),
-            _=>return reject(ErrorCode::InvalidCommand),
+        let (request, proof) = match intent {
+            C19Intent::Title { request, approval } => (request, TitleProof::Legacy(approval)),
+            C19Intent::OriginalTitle {
+                request,
+                projection,
+            } => (request, TitleProof::Original(projection)),
+            _ => return reject(ErrorCode::InvalidCommand),
         };
         if request.actor_slot != TITLE_ACTOR_SLOT
             || wire.count != request.count
@@ -230,11 +239,22 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> C19Ser
         if !valid {
             return reject(ErrorCode::Conflict);
         }
-        let service=NativeWearService::new(self.store,self.rules);
-        let wear_context=NativeWearContext{owner:context.owner,character:context.character};
-        let exchange=match proof {
-            TitleProof::Legacy(approval)=>service.exchange_trusted(caller,expected,wear_context,request,approval),
-            TitleProof::Original(projection)=>service.exchange_original_trusted(caller,expected,wear_context,request,projection),
+        let service = NativeWearService::new(self.store, self.rules);
+        let wear_context = NativeWearContext {
+            owner: context.owner,
+            character: context.character,
+        };
+        let exchange = match proof {
+            TitleProof::Legacy(approval) => {
+                service.exchange_trusted(caller, expected, wear_context, request, approval)
+            }
+            TitleProof::Original(projection) => service.exchange_original_trusted(
+                caller,
+                expected,
+                wear_context,
+                request,
+                projection,
+            ),
         };
         match exchange {
             Ok(receipt) => accepted(

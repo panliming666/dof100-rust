@@ -5,14 +5,17 @@ use crate::{
     NativeMoveContext, TrustedInventoryProjection,
 };
 use dof100_domain::{
-    AccountId, CharacterId, ExpectedNativeSlot, InventoryRules, NativeMoveRequest, TITLE_ACTOR_SLOT, TITLE_ITEM, TitleBagPosition, TitleExchangeRequest, TitleRecordEvidence, TrustedTitleRecordProjection,
+    AccountId, CharacterId, ExpectedNativeSlot, InventoryRules, NativeMoveRequest,
+    TITLE_ACTOR_SLOT, TITLE_ITEM, TitleBagPosition, TitleExchangeRequest, TitleRecordEvidence,
+    TrustedTitleRecordProjection,
 };
 use dof100_storage::{
     CharacterNativeBagRepository, CharacterNativeWearRepository, CharacterVersion,
     VersionedCharacter,
 };
 use dof100_wire::{
-    Direction, FrameAssembler, WireError, InventoryNotification, MoveItemspaceRequest, encode_inventory_frame, encode_server_body_frame,
+    Direction, FrameAssembler, InventoryNotification, MoveItemspaceRequest, WireError,
+    encode_inventory_frame, encode_server_body_frame,
 };
 use std::{
     collections::BTreeMap,
@@ -64,21 +67,21 @@ pub struct LocalFeed {
     pub reply: Option<LocalMoveReply>,
 }
 /// 仅原版称号的同步前置输出，worn N14 在可信外部人物刷新确认前不会提供。
-#[derive(Clone,Debug,Eq,PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LocalTitleSyncPrelude {
-    pub version:CharacterVersion,
-    pub main:Vec<u8>,
-    pub emptied_bag:Option<Vec<u8>>,
+    pub version: CharacterVersion,
+    pub main: Vec<u8>,
+    pub emptied_bag: Option<Vec<u8>>,
 }
 struct ArmedTitleScope {
-    sequence:u16,
-    wire:MoveItemspaceRequest,
-    request:TitleExchangeRequest,
-    projection:TrustedTitleRecordProjection,
+    sequence: u16,
+    wire: MoveItemspaceRequest,
+    request: TitleExchangeRequest,
+    projection: TrustedTitleRecordProjection,
 }
 struct DeferredTitleSync {
-    version:CharacterVersion,
-    worn:InventoryNotification,
+    version: CharacterVersion,
+    worn: InventoryNotification,
 }
 struct ActiveSession {
     handle: LocalSessionHandle,
@@ -171,8 +174,8 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
                 offered: None,
                 presented: None,
                 pending_sync: None,
-                title_scope:None,
-                deferred_title_sync:None,
+                title_scope: None,
+                deferred_title_sync: None,
                 awaiting_sync_confirmation: false,
             },
         );
@@ -213,11 +216,16 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         if s.awaiting_sync_confirmation && s.offered != Some(version) {
             return Err(s.fail(LocalSessionError::Conflict));
         }
-        if s.deferred_title_sync.as_ref().is_some_and(|pending|pending.version!=version){return Err(s.fail(LocalSessionError::Conflict));}
+        if s.deferred_title_sync
+            .as_ref()
+            .is_some_and(|pending| pending.version != version)
+        {
+            return Err(s.fail(LocalSessionError::Conflict));
+        }
         if s.pending_sync.is_none() && s.deferred_title_sync.is_none() {
             s.offered = Some(version);
             s.presented = None;
-            s.title_scope=None;
+            s.title_scope = None;
         }
         Ok(row)
     }
@@ -236,7 +244,9 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         if s.pending_sync.is_some() {
             return Err(LocalSessionError::NeedsSync);
         }
-        if s.deferred_title_sync.is_some(){return Err(LocalSessionError::NeedsActorRefresh);}
+        if s.deferred_title_sync.is_some() {
+            return Err(LocalSessionError::NeedsActorRefresh);
+        }
         if expected.owner != handle.owner
             || expected.id != handle.character
             || s.offered != Some(expected)
@@ -258,7 +268,7 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
             return Err(LocalSessionError::Conflict);
         }
         s.presented = Some(row);
-        s.title_scope=None;
+        s.title_scope = None;
         s.offered = None;
         s.awaiting_sync_confirmation = false;
         Ok(())
@@ -266,25 +276,50 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
     /// 独立可信宿主须为下一合成序号、精确预期C19和已展示完整两位置登记一次性记录证据。
     /// 不能从客户端请求中的模板、actor或校验等推断授权、记录为空或资格。
     pub fn arm_original_title_trusted(
-        &mut self,handle:LocalSessionHandle,sequence:u16,wire:MoveItemspaceRequest,
-        projection:TrustedTitleRecordProjection,
-    )->Result<(),LocalSessionError>{
-        let s=self.current_mut(handle)?;
-        if s.assembler.buffered_len()!=0{return Err(LocalSessionError::PartialFrame);}
-        if s.pending_sync.is_some(){return Err(LocalSessionError::NeedsSync);}
-        if s.deferred_title_sync.is_some(){return Err(LocalSessionError::NeedsActorRefresh);}
-        if s.title_scope.is_some(){return Err(LocalSessionError::TitleScopeAlreadyArmed);}
-        if u32::from(sequence)!=s.next_input{return Err(LocalSessionError::SequenceMismatch);}
-        let row=s.presented.as_ref().ok_or(LocalSessionError::NeedsPresentation)?;
-        let (request,resolved_bag)=title_request(row,wire)?;
-        let version=s.version(row);
-        if projection.owner!=version.owner||projection.character!=version.id||projection.revision!=version.revision
-            || projection.bag!=resolved_bag||projection.worn!=request.expected_worn
-            || projection.equipment_records!=TitleRecordEvidence::ConfirmedAbsent
-            || projection.skill_switch_records!=TitleRecordEvidence::ConfirmedAbsent {
+        &mut self,
+        handle: LocalSessionHandle,
+        sequence: u16,
+        wire: MoveItemspaceRequest,
+        projection: TrustedTitleRecordProjection,
+    ) -> Result<(), LocalSessionError> {
+        let s = self.current_mut(handle)?;
+        if s.assembler.buffered_len() != 0 {
+            return Err(LocalSessionError::PartialFrame);
+        }
+        if s.pending_sync.is_some() {
+            return Err(LocalSessionError::NeedsSync);
+        }
+        if s.deferred_title_sync.is_some() {
+            return Err(LocalSessionError::NeedsActorRefresh);
+        }
+        if s.title_scope.is_some() {
+            return Err(LocalSessionError::TitleScopeAlreadyArmed);
+        }
+        if u32::from(sequence) != s.next_input {
+            return Err(LocalSessionError::SequenceMismatch);
+        }
+        let row = s
+            .presented
+            .as_ref()
+            .ok_or(LocalSessionError::NeedsPresentation)?;
+        let (request, resolved_bag) = title_request(row, wire)?;
+        let version = s.version(row);
+        if projection.owner != version.owner
+            || projection.character != version.id
+            || projection.revision != version.revision
+            || projection.bag != resolved_bag
+            || projection.worn != request.expected_worn
+            || projection.equipment_records != TitleRecordEvidence::ConfirmedAbsent
+            || projection.skill_switch_records != TitleRecordEvidence::ConfirmedAbsent
+        {
             return Err(LocalSessionError::TitleScopeMismatch);
         }
-        s.title_scope=Some(ArmedTitleScope{sequence,wire,request,projection});
+        s.title_scope = Some(ArmedTitleScope {
+            sequence,
+            wire,
+            request,
+            projection,
+        });
         Ok(())
     }
 
@@ -302,7 +337,9 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         if s.pending_sync.is_some() {
             return Err(LocalSessionError::NeedsSync);
         }
-        if s.deferred_title_sync.is_some(){return Err(LocalSessionError::NeedsActorRefresh);}
+        if s.deferred_title_sync.is_some() {
+            return Err(LocalSessionError::NeedsActorRefresh);
+        }
         if s.presented.is_none() {
             return Err(LocalSessionError::NeedsPresentation);
         }
@@ -331,24 +368,52 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
         let wire = frame
             .inspect_move_itemspace()
             .map_err(|e| s.fail(LocalSessionError::Wire(e)))?;
-        let armed=s.title_scope.take();
+        let armed = s.title_scope.take();
         // 已登记的可信授权只可使用一次，且不能被另一条普通/称号命令替换。
-        if armed.as_ref().is_some_and(|a|a.sequence!=frame.sequence()||a.wire!=wire){
+        if armed
+            .as_ref()
+            .is_some_and(|a| a.sequence != frame.sequence() || a.wire != wire)
+        {
             return Err(s.fail(LocalSessionError::TitleScopeMismatch));
         }
-        let ordinary=wire.source.list==0 && wire.destination.list==0;
-        let (expected,intent)={
-            let row=s.presented.as_ref().ok_or(LocalSessionError::NeedsPresentation)?;
-            let expected=s.version(row);
+        let ordinary = wire.source.list == 0 && wire.destination.list == 0;
+        let (expected, intent) = {
+            let row = s
+                .presented
+                .as_ref()
+                .ok_or(LocalSessionError::NeedsPresentation)?;
+            let expected = s.version(row);
             if ordinary {
-                let Some(bag)=row.state.native_bag() else {return Err(s.fail(LocalSessionError::NativeBagUnavailable));};
-                let position=|slot|ExpectedNativeSlot{slot,identity:bag.slot_identity(slot)};
-                (expected,C19Intent::Bag(NativeMoveRequest{source:position(wire.source.slot),destination:position(wire.destination.slot),quantity:wire.count}))
-            }else{
+                let Some(bag) = row.state.native_bag() else {
+                    return Err(s.fail(LocalSessionError::NativeBagUnavailable));
+                };
+                let position = |slot| ExpectedNativeSlot {
+                    slot,
+                    identity: bag.slot_identity(slot),
+                };
+                (
+                    expected,
+                    C19Intent::Bag(NativeMoveRequest {
+                        source: position(wire.source.slot),
+                        destination: position(wire.destination.slot),
+                        quantity: wire.count,
+                    }),
+                )
+            } else {
                 // 原有未登记称号/其他路线仍拒绝，不使用手动批准或从报文创建投影。
-                let Some(armed)=armed else {return Err(s.fail(LocalSessionError::UnsupportedRoute));};
-                if s.next_output>u32::from(u16::MAX)-3{return Err(s.fail(LocalSessionError::SequenceExhausted));}
-                (expected,C19Intent::OriginalTitle{request:armed.request,projection:Some(armed.projection)})
+                let Some(armed) = armed else {
+                    return Err(s.fail(LocalSessionError::UnsupportedRoute));
+                };
+                if s.next_output > u32::from(u16::MAX) - 3 {
+                    return Err(s.fail(LocalSessionError::SequenceExhausted));
+                }
+                (
+                    expected,
+                    C19Intent::OriginalTitle {
+                        request: armed.request,
+                        projection: Some(armed.projection),
+                    },
+                )
             }
         };
         s.next_input += 1;
@@ -408,12 +473,16 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
     ) -> Result<Vec<u8>, LocalSessionError> {
         let store = self.store;
         let s = self.current_mut(handle)?;
-        if s.deferred_title_sync.is_some(){return Err(LocalSessionError::NeedsActorRefresh);}
+        if s.deferred_title_sync.is_some() {
+            return Err(LocalSessionError::NeedsActorRefresh);
+        }
         let receipt = s
             .pending_sync
             .as_ref()
             .ok_or(LocalSessionError::MissingSync)?;
-        if receipt.title_bag_slot.is_some(){return Err(LocalSessionError::NeedsTitleSync);}
+        if receipt.title_bag_slot.is_some() {
+            return Err(LocalSessionError::NeedsTitleSync);
+        }
         let version = receipt.version();
         let latest = store
             .load(handle.owner, handle.character)
@@ -442,43 +511,95 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
     /// 同次称号提交的N13及必要空bag N14，实际完整钱包/属性投影缺失就不产生前置输出。
     /// 不生成N2或提前释放穿戴N14；后续必须由可信独立人物刷新确认门控。
     pub fn prepare_title_sync_trusted(
-        &mut self,handle:LocalSessionHandle,projection:&TrustedInventoryProjection,
-    )->Result<LocalTitleSyncPrelude,LocalSessionError>{
-        let store=self.store;let s=self.current_mut(handle)?;
-        if s.deferred_title_sync.is_some(){return Err(LocalSessionError::NeedsActorRefresh);}
-        let receipt=s.pending_sync.as_ref().ok_or(LocalSessionError::MissingSync)?;
-        if receipt.title_bag_slot.is_none(){return Err(LocalSessionError::MissingSync);}
-        let version=receipt.version();
-        let latest=store.load(handle.owner,handle.character).map_err(map_store)?;
-        if s.version(&latest)!=version{return Err(s.fail(LocalSessionError::Conflict));}
-        let plan=receipt.plan_inventory_sync(projection).map_err(LocalSessionError::Sync)?;
-        let Some(worn)=plan.worn_title else{return Err(s.fail(LocalSessionError::Invariant));};
-        if !plan.requires_actor_refresh{return Err(s.fail(LocalSessionError::Invariant));}
-        let prelude_count=1+u32::from(plan.emptied_bag.is_some());
+        &mut self,
+        handle: LocalSessionHandle,
+        projection: &TrustedInventoryProjection,
+    ) -> Result<LocalTitleSyncPrelude, LocalSessionError> {
+        let store = self.store;
+        let s = self.current_mut(handle)?;
+        if s.deferred_title_sync.is_some() {
+            return Err(LocalSessionError::NeedsActorRefresh);
+        }
+        let receipt = s
+            .pending_sync
+            .as_ref()
+            .ok_or(LocalSessionError::MissingSync)?;
+        if receipt.title_bag_slot.is_none() {
+            return Err(LocalSessionError::MissingSync);
+        }
+        let version = receipt.version();
+        let latest = store
+            .load(handle.owner, handle.character)
+            .map_err(map_store)?;
+        if s.version(&latest) != version {
+            return Err(s.fail(LocalSessionError::Conflict));
+        }
+        let plan = receipt
+            .plan_inventory_sync(projection)
+            .map_err(LocalSessionError::Sync)?;
+        let Some(worn) = plan.worn_title else {
+            return Err(s.fail(LocalSessionError::Invariant));
+        };
+        if !plan.requires_actor_refresh {
+            return Err(s.fail(LocalSessionError::Invariant));
+        }
+        let prelude_count = 1 + u32::from(plan.emptied_bag.is_some());
         // 为剩余完整前置通知与随后worn N14预留；N2不计入本合成序列。
-        if s.next_output+prelude_count>u32::from(u16::MAX){return Err(s.fail(LocalSessionError::SequenceExhausted));}
-        let main=encode_inventory_frame(s.next_output as u16,&plan.main).map_err(|e|s.fail(LocalSessionError::Wire(e)))?;
-        let emptied_bag=plan.emptied_bag.as_ref().map(|body|encode_inventory_frame((s.next_output+1) as u16,body)).transpose().map_err(|e|s.fail(LocalSessionError::Wire(e)))?;
-        s.next_output+=prelude_count;
-        s.pending_sync=None;s.presented=None;s.offered=None;
-        s.deferred_title_sync=Some(DeferredTitleSync{version,worn});
-        Ok(LocalTitleSyncPrelude{version,main,emptied_bag})
+        if s.next_output + prelude_count > u32::from(u16::MAX) {
+            return Err(s.fail(LocalSessionError::SequenceExhausted));
+        }
+        let main = encode_inventory_frame(s.next_output as u16, &plan.main)
+            .map_err(|e| s.fail(LocalSessionError::Wire(e)))?;
+        let emptied_bag = plan
+            .emptied_bag
+            .as_ref()
+            .map(|body| encode_inventory_frame((s.next_output + 1) as u16, body))
+            .transpose()
+            .map_err(|e| s.fail(LocalSessionError::Wire(e)))?;
+        s.next_output += prelude_count;
+        s.pending_sync = None;
+        s.presented = None;
+        s.offered = None;
+        s.deferred_title_sync = Some(DeferredTitleSync { version, worn });
+        Ok(LocalTitleSyncPrelude {
+            version,
+            main,
+            emptied_bag,
+        })
     }
 
     /// 仅在可信外部实际完成前置输出及人物刷新后确认同次角色版本。
     /// 本实现没有真实N2来源/发送，客户端任意声明不可调用此方法；合成测试可模拟独立完成边界。
     /// 只有此时释放此前保留的称号N14，之后仍需确认实际展示。
     pub fn confirm_title_actor_refresh_trusted(
-        &mut self,handle:LocalSessionHandle,version:CharacterVersion,
-    )->Result<Vec<u8>,LocalSessionError>{
-        let store=self.store;let s=self.current_mut(handle)?;
-        let deferred=s.deferred_title_sync.as_ref().ok_or(LocalSessionError::MissingSync)?;
-        if deferred.version!=version{return Err(s.fail(LocalSessionError::Conflict));}
-        let latest=store.load(handle.owner,handle.character).map_err(map_store)?;
-        if s.version(&latest)!=version{return Err(s.fail(LocalSessionError::Conflict));}
-        if s.next_output>u32::from(u16::MAX){return Err(s.fail(LocalSessionError::SequenceExhausted));}
-        let bytes=encode_inventory_frame(s.next_output as u16,&deferred.worn).map_err(|e|s.fail(LocalSessionError::Wire(e)))?;
-        s.next_output+=1;s.deferred_title_sync=None;s.offered=Some(version);s.awaiting_sync_confirmation=true;
+        &mut self,
+        handle: LocalSessionHandle,
+        version: CharacterVersion,
+    ) -> Result<Vec<u8>, LocalSessionError> {
+        let store = self.store;
+        let s = self.current_mut(handle)?;
+        let deferred = s
+            .deferred_title_sync
+            .as_ref()
+            .ok_or(LocalSessionError::MissingSync)?;
+        if deferred.version != version {
+            return Err(s.fail(LocalSessionError::Conflict));
+        }
+        let latest = store
+            .load(handle.owner, handle.character)
+            .map_err(map_store)?;
+        if s.version(&latest) != version {
+            return Err(s.fail(LocalSessionError::Conflict));
+        }
+        if s.next_output > u32::from(u16::MAX) {
+            return Err(s.fail(LocalSessionError::SequenceExhausted));
+        }
+        let bytes = encode_inventory_frame(s.next_output as u16, &deferred.worn)
+            .map_err(|e| s.fail(LocalSessionError::Wire(e)))?;
+        s.next_output += 1;
+        s.deferred_title_sync = None;
+        s.offered = Some(version);
+        s.awaiting_sync_confirmation = true;
         Ok(bytes)
     }
 
@@ -496,32 +617,72 @@ impl<'a, R: CharacterNativeBagRepository + CharacterNativeWearRepository> LocalS
 }
 // 从已经确认的历史快照定位完整双身份，不用模板code推断实例。
 // 自动槽预校验遵循原版首个未锁空装备栏；实际存档域仍会再次校验及决议。
-fn title_request(row:&VersionedCharacter,wire:MoveItemspaceRequest)->Result<(TitleExchangeRequest,ExpectedNativeSlot),LocalSessionError>{
-    let worn=|list|matches!(list,3|17);
-    let worn_first=worn(wire.source.list);
-    if !(worn_first&&wire.destination.list==0 || wire.source.list==0&&worn(wire.destination.list))
-        || wire.source.slot==u16::MAX || wire.count>1 {
+fn title_request(
+    row: &VersionedCharacter,
+    wire: MoveItemspaceRequest,
+) -> Result<(TitleExchangeRequest, ExpectedNativeSlot), LocalSessionError> {
+    let worn = |list| matches!(list, 3 | 17);
+    let worn_first = worn(wire.source.list);
+    if !(worn_first && wire.destination.list == 0
+        || wire.source.list == 0 && worn(wire.destination.list))
+        || wire.source.slot == u16::MAX
+        || wire.count > 1
+    {
         return Err(LocalSessionError::UnsupportedRoute);
     }
-    let bag=row.state.native_bag().ok_or(LocalSessionError::NativeBagUnavailable)?;
-    let wear=row.state.native_wear().ok_or(LocalSessionError::NativeBagUnavailable)?;
-    let auto=wire.destination.slot==u16::MAX;
-    let actor=if worn_first{wire.source.slot}else if auto{TITLE_ACTOR_SLOT}else{wire.destination.slot};
-    if actor!=TITLE_ACTOR_SLOT{return Err(LocalSessionError::UnsupportedRoute);}
-    let slot=if worn_first&&auto {
-        (9..=40+bag.extra_slots()).find(|slot|bag.slot_identity(*slot).is_none()&&!bag.locked_slots().any(|s|s==*slot)).ok_or(LocalSessionError::TitleScopeMismatch)?
-    }else if worn_first{wire.destination.slot}else{wire.source.slot};
-    let resolved=ExpectedNativeSlot{slot,identity:bag.slot_identity(slot)};
-    let item=resolved.identity.map(|i|i.item.get());
-    let wore=wear.title().map(|i|i.item.get());
-    if item.is_some_and(|i|i!=u64::from(TITLE_ITEM)) || wore.is_some_and(|i|i!=u64::from(TITLE_ITEM)) || item.is_none()&&wore.is_none(){
-        return Err(LocalSessionError::UnsupportedRoute);
-    }
-    let request=TitleExchangeRequest{
-        bag:if worn_first&&auto{TitleBagPosition::AutoUnequip}else{TitleBagPosition::Explicit(resolved)},
-        actor_slot:actor,expected_worn:wear.title(),count:wire.count,
+    let bag = row
+        .state
+        .native_bag()
+        .ok_or(LocalSessionError::NativeBagUnavailable)?;
+    let wear = row
+        .state
+        .native_wear()
+        .ok_or(LocalSessionError::NativeBagUnavailable)?;
+    let auto = wire.destination.slot == u16::MAX;
+    let actor = if worn_first {
+        wire.source.slot
+    } else if auto {
+        TITLE_ACTOR_SLOT
+    } else {
+        wire.destination.slot
     };
-    Ok((request,resolved))
+    if actor != TITLE_ACTOR_SLOT {
+        return Err(LocalSessionError::UnsupportedRoute);
+    }
+    let slot = if worn_first && auto {
+        (9..=40 + bag.extra_slots())
+            .find(|slot| {
+                bag.slot_identity(*slot).is_none() && !bag.locked_slots().any(|s| s == *slot)
+            })
+            .ok_or(LocalSessionError::TitleScopeMismatch)?
+    } else if worn_first {
+        wire.destination.slot
+    } else {
+        wire.source.slot
+    };
+    let resolved = ExpectedNativeSlot {
+        slot,
+        identity: bag.slot_identity(slot),
+    };
+    let item = resolved.identity.map(|i| i.item.get());
+    let wore = wear.title().map(|i| i.item.get());
+    if item.is_some_and(|i| i != u64::from(TITLE_ITEM))
+        || wore.is_some_and(|i| i != u64::from(TITLE_ITEM))
+        || item.is_none() && wore.is_none()
+    {
+        return Err(LocalSessionError::UnsupportedRoute);
+    }
+    let request = TitleExchangeRequest {
+        bag: if worn_first && auto {
+            TitleBagPosition::AutoUnequip
+        } else {
+            TitleBagPosition::Explicit(resolved)
+        },
+        actor_slot: actor,
+        expected_worn: wear.title(),
+        count: wire.count,
+    };
+    Ok((request, resolved))
 }
 
 // compare_exchange_weak is available on the core Rust 1.85 baseline and avoids
@@ -589,26 +750,97 @@ mod sequence_boundary_tests {
         }
     }
     #[test]
-    fn title_requires_four_output_positions_before_actual_commit(){
-        use dof100_domain::{Inventory,ItemId,NativeBagState,NativeStack,EquipmentInstance,NativeWearState};
-        use dof100_wire::{MovePosition,encode_c19_fixture};
+    fn title_requires_four_output_positions_before_actual_commit() {
+        use dof100_domain::{
+            EquipmentInstance, Inventory, ItemId, NativeBagState, NativeStack, NativeWearState,
+        };
+        use dof100_wire::{MovePosition, encode_c19_fixture};
         use std::num::NonZeroU64;
-        let store=MemoryCharacterRepository::default();
-        let owner=AccountId::new(1).unwrap();let id=CharacterId::new(1).unwrap();
-        let item=ItemId::new(u64::from(TITLE_ITEM)).unwrap();
-        let rules=InventoryRules::new(10,[(item,1)]).unwrap();
-        let mut state=Character::restore_with_inventory(id,owner,"合成序号".into(),1,0,Inventory::from_counts(&rules,[(item,1)]).unwrap()).unwrap();
-        state.initialize_native_bag(NativeBagState::restore(0,vec![NativeStack{slot:9,item,quantity:1}],[],[EquipmentInstance{slot:9,id:NonZeroU64::MIN}],NonZeroU64::new(2).unwrap()).unwrap()).unwrap();
-        state.initialize_native_wear(NativeWearState::empty()).unwrap();
-        let row=store.create(state).unwrap();let version=CharacterVersion{owner,id,revision:row.revision};
-        let mut host=LocalSessionHost::new(&store,&rules);
-        let wire=MoveItemspaceRequest{source:MovePosition{list:0,slot:9,code:TITLE_ITEM},count:1,destination:MovePosition{list:3,slot:TITLE_ACTOR_SLOT,code:0},destination_stack:0,actor:0,opaque_tail:[0;2]};
-        let projection=TrustedTitleRecordProjection{owner,character:id,revision:row.revision,bag:ExpectedNativeSlot{slot:9,identity:row.state.native_bag().unwrap().slot_identity(9)},worn:None,equipment_records:TitleRecordEvidence::ConfirmedAbsent,skill_switch_records:TitleRecordEvidence::ConfirmedAbsent};
-        let h=host.open_trusted(owner,version).unwrap();host.read_selected_trusted(h).unwrap();host.confirm_presented_trusted(h,version).unwrap();
-        host.arm_original_title_trusted(h,0,wire,projection).unwrap();
-        host.current_mut(h).unwrap().next_output=u32::from(u16::MAX)-2;
-        assert_eq!(host.feed(h,&encode_c19_fixture(1,0,wire).unwrap()),Err(LocalSessionError::SequenceExhausted));
-        assert_eq!(store.load(owner,id).unwrap(),row);assert_eq!(host.read_selected_trusted(h),Err(LocalSessionError::Closed));
+        let store = MemoryCharacterRepository::default();
+        let owner = AccountId::new(1).unwrap();
+        let id = CharacterId::new(1).unwrap();
+        let item = ItemId::new(u64::from(TITLE_ITEM)).unwrap();
+        let rules = InventoryRules::new(10, [(item, 1)]).unwrap();
+        let mut state = Character::restore_with_inventory(
+            id,
+            owner,
+            "合成序号".into(),
+            1,
+            0,
+            Inventory::from_counts(&rules, [(item, 1)]).unwrap(),
+        )
+        .unwrap();
+        state
+            .initialize_native_bag(
+                NativeBagState::restore(
+                    0,
+                    vec![NativeStack {
+                        slot: 9,
+                        item,
+                        quantity: 1,
+                    }],
+                    [],
+                    [EquipmentInstance {
+                        slot: 9,
+                        id: NonZeroU64::MIN,
+                    }],
+                    NonZeroU64::new(2).unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        state
+            .initialize_native_wear(NativeWearState::empty())
+            .unwrap();
+        let row = store.create(state).unwrap();
+        let version = CharacterVersion {
+            owner,
+            id,
+            revision: row.revision,
+        };
+        let mut host = LocalSessionHost::new(&store, &rules);
+        let wire = MoveItemspaceRequest {
+            source: MovePosition {
+                list: 0,
+                slot: 9,
+                code: TITLE_ITEM,
+            },
+            count: 1,
+            destination: MovePosition {
+                list: 3,
+                slot: TITLE_ACTOR_SLOT,
+                code: 0,
+            },
+            destination_stack: 0,
+            actor: 0,
+            opaque_tail: [0; 2],
+        };
+        let projection = TrustedTitleRecordProjection {
+            owner,
+            character: id,
+            revision: row.revision,
+            bag: ExpectedNativeSlot {
+                slot: 9,
+                identity: row.state.native_bag().unwrap().slot_identity(9),
+            },
+            worn: None,
+            equipment_records: TitleRecordEvidence::ConfirmedAbsent,
+            skill_switch_records: TitleRecordEvidence::ConfirmedAbsent,
+        };
+        let h = host.open_trusted(owner, version).unwrap();
+        host.read_selected_trusted(h).unwrap();
+        host.confirm_presented_trusted(h, version).unwrap();
+        host.arm_original_title_trusted(h, 0, wire, projection)
+            .unwrap();
+        host.current_mut(h).unwrap().next_output = u32::from(u16::MAX) - 2;
+        assert_eq!(
+            host.feed(h, &encode_c19_fixture(1, 0, wire).unwrap()),
+            Err(LocalSessionError::SequenceExhausted)
+        );
+        assert_eq!(store.load(owner, id).unwrap(), row);
+        assert_eq!(
+            host.read_selected_trusted(h),
+            Err(LocalSessionError::Closed)
+        );
     }
-
 }
