@@ -282,3 +282,6 @@ mod account_cargo_expansion_wire;
 
 mod battle_pass;
 pub use battle_pass::{BattlePassService, CommittedBattlePass, TrustedBattlePassContext};
+
+mod active_quest561;
+pub use active_quest561::{ActiveQuest561Service, TrustedActiveQuest561};
