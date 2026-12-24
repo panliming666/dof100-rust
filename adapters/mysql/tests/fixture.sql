@@ -29,7 +29,7 @@ DELIMITER //
 CREATE TRIGGER dof100_rust_test_reject_update BEFORE UPDATE ON dof100_rust_characters
 FOR EACH ROW
 BEGIN
-    IF NEW.character_id IN (900,1900,6900,7900) THEN
+    IF NEW.character_id IN (900,1900,6900,7900,10900) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'synthetic rollback fixture';
     END IF;
 END//
