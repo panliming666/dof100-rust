@@ -1,0 +1,26 @@
+name: 清理已合入纹章交换及金库同步功能分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-charm-cargo-main.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "73f8feccaa3895c13725ea9c3d38621a515e0767"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "73f8feccaa3895c13725ea9c3d38621a515e0767"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent d5ce66ee404a1f7455d60696515c7af905583c4e'
+          test "$(git ls-remote origin refs/heads/feature/native-charm-persistence | cut -f1)" = "d5ce66ee404a1f7455d60696515c7af905583c4e"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 05a8a737e470605b13dbda11565bb0e9ba3ac4bd'
+          test "$(git ls-remote origin refs/heads/feature/account-cargo-main-sync | cut -f1)" = "05a8a737e470605b13dbda11565bb0e9ba3ac4bd"
+          git push --atomic --force-with-lease=refs/heads/feature/native-charm-persistence:d5ce66ee404a1f7455d60696515c7af905583c4e --force-with-lease=refs/heads/feature/account-cargo-main-sync:05a8a737e470605b13dbda11565bb0e9ba3ac4bd origin :refs/heads/feature/native-charm-persistence :refs/heads/feature/account-cargo-main-sync
+          test -z "$(git ls-remote origin refs/heads/feature/native-charm-persistence refs/heads/feature/account-cargo-main-sync)"
