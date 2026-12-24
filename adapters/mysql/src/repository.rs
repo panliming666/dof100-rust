@@ -2,7 +2,9 @@
 //! 不开放 SQL、网络监听、库初始化或 C# 存档导入。
 use dof100_domain::{AccountId, Character, CharacterId, InventoryRules, QuestCatalog};
 use dof100_storage::{
-    CharacterRepository, MAX_SNAPSHOT_BYTES, SnapshotCodec, StoreError, VersionedCharacter,
+    CharacterGoldTransferRepository, CharacterRepository, CharacterVersion, GoldTransfer,
+    MAX_SNAPSHOT_BYTES, SnapshotCodec, StoreError, TransferError, TransferReceipt,
+    VersionedCharacter,
 };
 use mysql::prelude::Queryable;
 use mysql::{Conn, IsolationLevel, LocalInfileHandler, Opts, OptsBuilder, Transaction, TxOpts};
@@ -243,10 +245,10 @@ impl<'a> MysqlCharacterRepository<'a> {
         Ok(payload)
     }
 
-    fn write<T>(
+    fn write<T, E: From<StoreError>>(
         &self,
-        op: impl FnOnce(&mut Transaction<'_>) -> Result<T, StoreError>,
-    ) -> Result<T, StoreError> {
+        op: impl FnOnce(&mut Transaction<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
         let _guard = self.gate.lock().map_err(|_| StoreError::Unavailable)?;
         let mut conn = self.connect_verified()?;
         let mut tx = conn
@@ -255,7 +257,7 @@ impl<'a> MysqlCharacterRepository<'a> {
             )
             .map_err(|_| StoreError::Unavailable)?;
         match op(&mut tx) {
-            Ok(receipt) => committed_receipt(receipt, || tx.commit()),
+            Ok(receipt) => committed_receipt(receipt, || tx.commit()).map_err(E::from),
             Err(error) => {
                 // 未发送 COMMIT；确认回滚后才保留具体业务错误。
                 tx.rollback().map_err(|_| StoreError::Unavailable)?;
@@ -263,6 +265,41 @@ impl<'a> MysqlCharacterRepository<'a> {
             }
         }
         // Conn 在任何分支离开时直接 drop，不可能归还 pool 或自动重放。
+    }
+
+    fn locked_optional(
+        &self,
+        tx: &mut Transaction<'_>,
+        key: CharacterVersion,
+    ) -> Result<Option<VersionedCharacter>, StoreError> {
+        match self.read_row(tx, true, key.owner, key.id) {
+            Ok(row) => Ok(Some(row)),
+            Err(StoreError::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn update_checked(
+        tx: &mut Transaction<'_>,
+        row: &VersionedCharacter,
+        expected_revision: u64,
+        payload: Vec<u8>,
+    ) -> Result<(), StoreError> {
+        tx.exec_drop(
+            UPDATE_ROW,
+            (
+                row.revision,
+                payload,
+                row.state.id().get(),
+                row.state.owner().get(),
+                expected_revision,
+            ),
+        )
+        .map_err(|_| StoreError::Unavailable)?;
+        if tx.affected_rows() != 1 {
+            return Err(StoreError::Unavailable);
+        }
+        Ok(())
     }
 }
 
@@ -314,21 +351,43 @@ impl CharacterRepository for MysqlCharacterRepository<'_> {
             let current = self.read_row(tx, true, state.owner(), state.id())?;
             let next = current.checked_replacement(expected_revision, state)?;
             let payload = self.encode_checked(&next)?;
-            tx.exec_drop(
-                UPDATE_ROW,
-                (
-                    next.revision,
-                    payload,
-                    next.state.id().get(),
-                    next.state.owner().get(),
-                    expected_revision,
-                ),
-            )
-            .map_err(|_| StoreError::Unavailable)?;
-            if tx.affected_rows() != 1 {
-                return Err(StoreError::Unavailable);
-            }
+            Self::update_checked(tx, &next, expected_revision, payload)?;
             Ok(next)
+        })
+    }
+}
+
+impl CharacterGoldTransferRepository for MysqlCharacterRepository<'_> {
+    fn transfer_gold(&self, request: GoldTransfer) -> Result<TransferReceipt, TransferError> {
+        request.validate_request()?;
+        self.write(|tx| {
+            // 物理锁与 SQL 写入都按全局角色 ID 升序；
+            // 逆向转账或不同账号不能反转锁顺序。
+            let source_first = request.source.id < request.target.id;
+            let (source, target) = if source_first {
+                let source = self.locked_optional(tx, request.source)?;
+                let target = self.locked_optional(tx, request.target)?;
+                (source, target)
+            } else {
+                let target = self.locked_optional(tx, request.target)?;
+                let source = self.locked_optional(tx, request.source)?;
+                (source, target)
+            };
+
+            // 逻辑错误仍按源到目标检查。任一读/版本/余额/编解码失败，
+            // 即使已经取得两行锁，也不会发送第一条 UPDATE。
+            let receipt = request.prepare_locked(source.as_ref(), target.as_ref())?;
+            let source_payload = self.encode_checked(&receipt.source)?;
+            let target_payload = self.encode_checked(&receipt.target)?;
+            if source_first {
+                Self::update_checked(tx, &receipt.source, request.source.revision, source_payload)?;
+                Self::update_checked(tx, &receipt.target, request.target.revision, target_payload)?;
+            } else {
+                Self::update_checked(tx, &receipt.target, request.target.revision, target_payload)?;
+                Self::update_checked(tx, &receipt.source, request.source.revision, source_payload)?;
+            }
+            // write 只有实际 COMMIT 成功才返回完整回执。
+            Ok(receipt)
         })
     }
 }
