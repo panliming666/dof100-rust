@@ -90,3 +90,8 @@ impl CharacterRepository for MemoryCharacterRepository {
         Ok(next)
     }
 }
+
+mod transfer;
+pub use transfer::{
+    CharacterGoldTransferRepository, CharacterVersion, GoldTransfer, TransferError, TransferReceipt,
+};

@@ -31,3 +31,5 @@ SELF_TEST_PASS revision=1 gold=75 backend=memory network=disabled
 ```
 
 合成测试不读取真实客户端或现有玩家数据库。MySQL 持久化、游戏协议和客户端端到端验收仍待实现。详细路线见 [架构与里程碑](docs/ARCHITECTURE.md)。
+
+当前已增加合成跨角色金币事务契约（内存参考实现）：检查两侧账号与版本，资产扣减和增加必须一起提交，溢出、余额不足或并发冲突时均不改动存储。它不是原版交易功能验收。
