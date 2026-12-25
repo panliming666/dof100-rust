@@ -131,42 +131,16 @@ pub fn plan_native_dgn3_starter_wear(
     if usize::from(prior) >= room.actors.iter().filter(|actor| actor.hostile).count() {
         return Err(E::Ineligible);
     }
-    let attempted = prior == 0;
-    let changes = plan_starter_wear_changes(
-        observed.profile,
-        observed.complete_starter_only,
-        observed.instances,
-        attempted,
-        request.draw,
-    )?;
-    Ok(NativeDgn3WearPlan {
-        scope: request.scope,
-        map: request.room.map,
-        attempted,
-        changes,
-    })
-}
-
-/// Shared deterministic six-instance candidate, after a route-specific
-/// owner/event gate. This helper never proves a death or creates RNG.
-pub(crate) fn plan_starter_wear_changes(
-    profile: &NativeFreshRoleProfile,
-    complete_starter_only: bool,
-    instances: &[BirthEquipmentInstance],
-    attempted: bool,
-    draw: Option<NativeDgn3WearDraw>,
-) -> Result<Vec<NativeDgn3WearChange>, NativeDgn3WearError> {
-    use NativeDgn3WearError as E;
-    let starter = profile.starter_equipment();
+    let starter = observed.profile.starter_equipment();
     if (starter.job(), starter.branch()) != (9, 0) {
         return Err(E::UnsupportedCareer);
     }
-    if !complete_starter_only || instances.len() != 6 {
+    if !observed.complete_starter_only || observed.instances.len() != 6 {
         return Err(E::IncompleteEquipment);
     }
     let mut identities = BTreeSet::new();
     let mut positions = BTreeSet::new();
-    for row in instances {
+    for row in observed.instances {
         let index = usize::try_from(row.local_id.get() - 1).map_err(|_| E::InvalidInstance)?;
         let expected = starter.rows().get(index).ok_or(E::InvalidInstance)?;
         let template = u32::try_from(row.item.get()).map_err(|_| E::InvalidInstance)?;
@@ -193,13 +167,19 @@ pub(crate) fn plan_starter_wear_changes(
         }
     }
 
-    if !attempted {
-        if draw.is_some() {
+    let mut plan = NativeDgn3WearPlan {
+        scope: request.scope,
+        map: request.room.map,
+        attempted: prior == 0,
+        changes: Vec::new(),
+    };
+    if prior != 0 {
+        if request.draw.is_some() {
             return Err(E::InvalidDraw);
         }
-        return Ok(Vec::new());
+        return Ok(plan);
     }
-    let draw = draw.ok_or(E::UnknownFacts)?;
+    let draw = request.draw.ok_or(E::UnknownFacts)?;
     if draw.weapon >= 12
         || draw.armor >= 18
         || (draw.armor == 0 && !matches!(draw.armor_part, Some(12..=16)))
@@ -207,8 +187,7 @@ pub(crate) fn plan_starter_wear_changes(
     {
         return Err(E::InvalidDraw);
     }
-    let mut changes = Vec::new();
-    for row in instances {
+    for row in observed.instances {
         let Position::Worn(slot) = row.position else {
             continue;
         };
@@ -219,12 +198,12 @@ pub(crate) fn plan_starter_wear_changes(
             draw.armor_part == Some(part)
         };
         if selected && row.current_durability > 0 {
-            changes.push(NativeDgn3WearChange {
+            plan.changes.push(NativeDgn3WearChange {
                 before: *row,
                 canonical_key: 65536 + u32::from(part),
                 after_durability: row.current_durability - 1,
             });
         }
     }
-    Ok(changes)
+    Ok(plan)
 }

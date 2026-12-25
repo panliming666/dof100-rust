@@ -1,4 +1,4 @@
-name: Rust 原版副本和装备纯候选五路双工具链专项
+name: Rust 原版任务进度与副本终局通知双工具链专项
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -8,7 +8,7 @@ concurrency:
   group: rust-next-format
   cancel-in-progress: false
 jobs:
-  domain-wear:
+  quest561:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -19,72 +19,20 @@ jobs:
         id: toolchain
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-domain --check
-      - name: Test native_dgn3_starter_wear
+        run: cargo +1.100.1 fmt -p dof100-server --check
+      - name: Test native_early_quest561
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_dgn3_starter_wear
-      - name: Test native_job9_tutorial_starter_wear
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_job9_tutorial_starter_wear
+        run: cargo +1.100.1 test --locked --offline -p dof100-server --test native_early_quest561
       - name: Strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-server --all-targets -- -D warnings
       - name: Minimum Rust toolchain source tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
           set -euo pipefail
           rustup toolchain install 1.85.0 --profile minimal
-          cargo +1.85.0 test --locked --offline -p dof100-domain --test native_dgn3_starter_wear
-          cargo +1.85.0 test --locked --offline -p dof100-domain --test native_job9_tutorial_starter_wear
-  domain-pickup:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Install validated toolchain
-        id: toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-domain --check
-      - name: Test native_dgn3_ground_ledger
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_dgn3_ground_ledger
-      - name: Strict lint
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
-      - name: Minimum Rust toolchain source tests
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          rustup toolchain install 1.85.0 --profile minimal
-          cargo +1.85.0 test --locked --offline -p dof100-domain --test native_dgn3_ground_ledger
-  storage-consumed:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Install validated toolchain
-        id: toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-storage --check
-      - name: Test native_pinned_job9_consumed_codec
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-storage --test native_pinned_job9_consumed_codec
-      - name: Strict lint
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-storage --all-targets -- -D warnings
-      - name: Minimum Rust toolchain source tests
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          rustup toolchain install 1.85.0 --profile minimal
-          cargo +1.85.0 test --locked --offline -p dof100-storage --test native_pinned_job9_consumed_codec
-  wire-selector:
+          cargo +1.85.0 test --locked --offline -p dof100-server --test native_early_quest561
+  terminal31:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -96,12 +44,9 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Check package formatting
         run: cargo +1.100.1 fmt -p dof100-wire --check
-      - name: Test native_selector15
+      - name: Test native_story_terminal31
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_selector15
-      - name: Test native_selector27
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_selector27
+        run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_story_terminal31
       - name: Strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-wire --all-targets -- -D warnings
@@ -110,5 +55,4 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.85.0 --profile minimal
-          cargo +1.85.0 test --locked --offline -p dof100-wire --test native_selector15
-          cargo +1.85.0 test --locked --offline -p dof100-wire --test native_selector27
+          cargo +1.85.0 test --locked --offline -p dof100-wire --test native_story_terminal31
