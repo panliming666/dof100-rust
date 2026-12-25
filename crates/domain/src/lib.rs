@@ -418,3 +418,5 @@ pub mod native_shared_seria_stage;
 pub mod native_raid_entry_stage;
 
 pub mod native_earring_collection_progress;
+
+pub mod native_ordinary_quest_destinations;
