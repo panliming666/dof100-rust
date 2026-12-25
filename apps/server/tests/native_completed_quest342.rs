@@ -77,8 +77,7 @@ fn confirmed_faction_choices_and_legacy_no_answer_have_source_flags() {
         assert!(raw[4 + 3870..=4 + 3874].iter().all(|&flag| flag == 0));
     }
     let answers = [faction(3868, KnownQuestionAnswer::VerifiedAnswer(2))];
-    let view =
-        prepare_raw_completion342(observed(&[3867, 3868, 3873], &answers), scope()).unwrap();
+    let view = prepare_raw_completion342(observed(&[3867, 3868, 3873], &answers), scope()).unwrap();
     assert_eq!(view.raw_table()[4 + 3868], 3);
     assert_eq!(view.raw_table()[4 + 3873], 1);
 }
@@ -86,11 +85,8 @@ fn confirmed_faction_choices_and_legacy_no_answer_have_source_flags() {
 #[test]
 fn source_ignores_outside_indices_but_unknown_inside_is_not_partial_output() {
     let original = prepare_raw_completion342(observed(&[3145], &[]), scope()).unwrap();
-    let outside = prepare_raw_completion342(
-        observed(&[0, 3145, 30_000, u32::MAX], &[]),
-        scope(),
-    )
-    .unwrap();
+    let outside =
+        prepare_raw_completion342(observed(&[0, 3145, 30_000, u32::MAX], &[]), scope()).unwrap();
     assert_eq!(outside, original);
     assert_eq!(
         prepare_raw_completion342(observed(&[3145, 29999], &[]), scope()),
