@@ -1,6 +1,6 @@
 use dof100_domain::{
-    AccountId, Character, CharacterId, Inventory, InventoryRules, ItemId, NativeBagView,
-    NativeBagState, NativeStack, SeriaOffer, SeriaPrice, SeriaRoom, SeriaShopError, SeriaTab,
+    AccountId, Character, CharacterId, Inventory, InventoryRules, ItemId, NativeBagState,
+    NativeBagView, NativeStack, SeriaOffer, SeriaPrice, SeriaRoom, SeriaShopError, SeriaTab,
     content_stage::{ContentStage, ProgressionPolicy},
     native_stage_manifest::{StageContentKey, StageManifest, StageRule},
 };
@@ -656,10 +656,7 @@ fn staged_repository_requires_native_state_but_legacy_cn100_view_stays_supported
         .buy_trusted(owner(1), k(&before), context(&before), &v, 1106, 1)
         .unwrap();
     assert_eq!(
-        (
-            original.character.revision,
-            original.character.state.gold()
-        ),
+        (original.character.revision, original.character.state.gold()),
         (1, 900)
     );
 }
@@ -671,14 +668,7 @@ fn staged_repository_both_entrypoints_share_real_native_bag_and_stage_checks() {
     let stacks = vec![stack(367, 3037, 15)];
     let mut c = character(1, 1, 1000, &stacks, &rules);
     c.initialize_native_bag(
-        NativeBagState::restore(
-            0,
-            stacks,
-            [],
-            [],
-            std::num::NonZeroU64::new(1).unwrap(),
-        )
-        .unwrap(),
+        NativeBagState::restore(0, stacks, [], [], std::num::NonZeroU64::new(1).unwrap()).unwrap(),
     )
     .unwrap();
     let before = store.create(c).unwrap();

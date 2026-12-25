@@ -378,7 +378,14 @@ fn mysql84_v1_seria_native_atomic_contract() {
                 Err(E::EligibilityRequired)
             );
             assert_eq!(
-                low.buy_trusted(who, version(&stage_row), ctx(&stage_row), &stage_view, item, 1),
+                low.buy_trusted(
+                    who,
+                    version(&stage_row),
+                    ctx(&stage_row),
+                    &stage_view,
+                    item,
+                    1
+                ),
                 Err(E::EligibilityRequired)
             );
         }
@@ -453,7 +460,14 @@ fn mysql84_v1_seria_native_atomic_contract() {
     assert_eq!(purchase.slot_plan.gained, stack(65, 1106, 9));
     assert_eq!(read(&other, &stage_row), purchase.character);
     assert_eq!(
-        allowed.buy_trusted(who, version(&stage_row), ctx(&stage_row), &stage_view, 1106, 1),
+        allowed.buy_trusted(
+            who,
+            version(&stage_row),
+            ctx(&stage_row),
+            &stage_view,
+            1106,
+            1
+        ),
         Err(E::Conflict)
     );
 
@@ -476,7 +490,10 @@ fn mysql84_v1_seria_native_atomic_contract() {
     assert_eq!(cube.slot_plan.colorless_spent, 15);
     assert_eq!(cube.slot_plan.gained, stack(363, 3033, 3));
     assert_eq!(read(&other, &stage_row), cube.character);
-    assert_eq!((cube.character.revision, cube.character.state.gold()), (2, 800));
+    assert_eq!(
+        (cube.character.revision, cube.character.state.gold()),
+        (2, 800)
+    );
     assert_common(&cube.character);
 
     // The MySQL stage-aware view override must still reject aggregate-only
@@ -484,21 +501,21 @@ fn mysql84_v1_seria_native_atomic_contract() {
     let aggregate = store
         .create(Character::restore(id(9201), who, "stage aggregate".into(), 1, 1000).unwrap())
         .unwrap();
-    let aggregate_view = NativeBagView::new(
-        who,
-        aggregate.state.id(),
-        aggregate.revision,
-        0,
-        vec![],
-        [],
-    )
-    .unwrap();
+    let aggregate_view =
+        NativeBagView::new(who, aggregate.state.id(), aggregate.revision, 0, vec![], []).unwrap();
     assert_eq!(
         allowed.buy_native_trusted(who, version(&aggregate), ctx(&aggregate), 1106, 1),
         Err(E::Unavailable)
     );
     assert_eq!(
-        allowed.buy_trusted(who, version(&aggregate), ctx(&aggregate), &aggregate_view, 1106, 1),
+        allowed.buy_trusted(
+            who,
+            version(&aggregate),
+            ctx(&aggregate),
+            &aggregate_view,
+            1106,
+            1
+        ),
         Err(E::Unavailable)
     );
     assert_eq!(read(&other, &aggregate), aggregate);

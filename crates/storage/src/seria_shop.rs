@@ -138,9 +138,9 @@ pub trait CharacterSeriaRepository: CharacterRepository {
         if policy.stage() != ContentStage::Level100 && snapshot.state.native_bag().is_none() {
             return Err(SeriaShopError::Native(dof100_domain::NativeBagError::MissingState).into());
         }
-        let slot_plan = snapshot.state.buy_seria_quantity_with_stage(
-            rules, room, view, item, quantity, policy, manifest,
-        )?;
+        let slot_plan = snapshot
+            .state
+            .buy_seria_quantity_with_stage(rules, room, view, item, quantity, policy, manifest)?;
         let character = self.save(expected.revision, snapshot.state)?;
         Ok(SeriaPurchaseReceipt {
             character,
