@@ -176,7 +176,8 @@ impl MemoryNativeBirthRepository {
         if caller != issued.account.owner() {
             return Err(E::WrongOwner);
         }
-        let member = issued
+        // Preserve pre-lock scope/error order of the read-only admission.
+        issued
             .account
             .roster()
             .get(usize::from(index))
@@ -185,6 +186,31 @@ impl MemoryNativeBirthRepository {
             .realm
             .read()
             .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        self.observe_selection_admission_locked(caller, issued, index, document, &guard)
+    }
+
+    // The same original validation also runs under the caller's held realm
+    // lock at lease reservation, never a check-then-unlock-then-insert.
+    fn observe_selection_admission_locked<'a>(
+        &'a self,
+        caller: AccountId,
+        issued: &NativePinnedMemorySelectionList<'a>,
+        index: u16,
+        document: Option<&NativePinnedMemorySharedDocumentObservation<'a>>,
+        guard: &super::super::RealmMode,
+    ) -> Result<NativePinnedMemorySelectionAdmission<'a>, MemoryNativeSelectionError> {
+        use MemoryNativeSelectionError as E;
+        if !std::ptr::eq(self, issued.repository) {
+            return Err(E::WrongRepository);
+        }
+        if caller != issued.account.owner() {
+            return Err(E::WrongOwner);
+        }
+        let member = issued
+            .account
+            .roster()
+            .get(usize::from(index))
+            .ok_or(E::IndexOutOfRange)?;
         let (profile, current) = guard.pinned().map_err(E::Store)?;
         check_profile(profile, issued.account.profile().id()).map_err(E::Store)?;
         let account = current
@@ -242,3 +268,11 @@ impl MemoryNativeBirthRepository {
         })
     }
 }
+
+#[path = "memory_native_pending_entry_lease.rs"]
+mod lease;
+pub(in super::super) use lease::PendingEntryRegistry;
+pub use lease::{
+    MemoryNativePendingEntryError, NativePinnedMemoryPendingEntryConnection,
+    NativePinnedMemoryPendingEntryReservation,
+};
