@@ -14,8 +14,8 @@ fn actual_normal_return_empty_c7_and_original_local_ack_shape() {
     let request = NativeReturn7Request::decode(&[]).unwrap();
     assert!(request.uninterpreted_body().is_empty());
     let candidate = [1, 0, 0, 0, 0];
-    let result = NativeReturn7ReplyShape::decode(request, NATIVE_RETURN7_REPLY_KEY, &candidate)
-        .unwrap();
+    let result =
+        NativeReturn7ReplyShape::decode(request, NATIVE_RETURN7_REPLY_KEY, &candidate).unwrap();
     assert_eq!(result.raw(), &candidate);
     assert_eq!(NATIVE_RETURN7_REPLY_KEY.class, 1);
     assert_eq!(NATIVE_RETURN7_REPLY_KEY.opcode, 7);
@@ -32,7 +32,10 @@ fn new_actual_busy_account_c4_reuses_existing_failure20_not_new_error_code() {
     assert_eq!(ordered_index.roster_index(), 1);
     assert_eq!(NATIVE_SELECTION4_REPLY_KEY.class, 1);
     assert_eq!(NATIVE_SELECTION4_REPLY_KEY.opcode, 4);
-    assert_eq!(NativeSelection4Refusal::Rejected20.encode_body(), [0, 20, 0]);
+    assert_eq!(
+        NativeSelection4Refusal::Rejected20.encode_body(),
+        [0, 20, 0]
+    );
     assert_eq!(
         NativeSelection4Refusal::Unconfirmed1.encode_body(),
         [0, 1, 0]
@@ -64,7 +67,10 @@ fn unknown_return_payload_or_nonlocal_reply_not_treated_as_success() {
     assert_eq!(
         NativeReturn7ReplyShape::decode(
             request,
-            MessageKey { class: 0, opcode: 7 },
+            MessageKey {
+                class: 0,
+                opcode: 7
+            },
             &[1, 0, 0, 0, 0],
         ),
         Err(WireError::UnsupportedMessage)
