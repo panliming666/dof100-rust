@@ -665,3 +665,108 @@ fn valid_outer_checksum_does_not_accept_nested_stale_or_invalid_structure() {
     recheck_outer_crc(&mut malformed);
     assert_eq!(codec().decode(&malformed, scope()), Err(E::InvalidUtf8));
 }
+
+fn read_scope(account: &ValidatedAdventureAccount, world: u64, role_revision: u64) -> dof100_storage::native_adventure_account_progress::AdventureAccountProgressReadScope {
+    use dof100_storage::native_adventure_account_progress::AdventureAccountProgressReadScope;
+    AdventureAccountProgressReadScope {
+        account: AdventureProgressScope {
+            realm: account.scope().realm,
+            owner: account.scope().owner,
+            world_revision: world,
+            roster_revision: 7,
+            account_revision: account.scope().revision,
+        },
+        rules_generation: generation(),
+        role: actor().role,
+        role_revision,
+        selection_generation: actor().selection_generation,
+    }
+}
+fn roster_member(read: dof100_storage::native_adventure_account_progress::AdventureAccountProgressReadScope, xp:u64) -> ObservedAdventureMember {
+    ObservedAdventureMember {
+        scope: read.account,
+        role:read.role,
+        role_revision:read.role_revision,
+        cumulative_experience:xp,
+    }
+}
+
+#[test]
+fn actual_story_xp_and_card_challenge_join_use_same_observed_account() {
+    use dof100_storage::native_adventure_account_progress::*;
+    let initial=before();
+    // Ordinary isolated original C46/C42/C34 observable source XP/world,
+    // not a reconstruction of actual Rust stored role or account revisions.
+    let AdventureCardPreparation::Changed(card)=codec().prepare_card_challenge(&initial,actor(),entry(),fact(),true).unwrap() else {panic!("expected card challenge candidate")};
+    let after_card=card.after();
+    for (account,world,xp,team) in [
+        (&initial,54,6604,1981),
+        (&initial,55,7972,2391),
+        (after_card,56,7972,2391),
+        (after_card,57,9640,2892),
+        (after_card,60,10258,3077),
+    ] {
+        let read=read_scope(account,world,world);
+        let members=[roster_member(read,xp)];
+        let result=project_observed_adventure_account_progress(read,account,CompleteAdventureRosterRead{scope:read,complete:true,members:Some(&members)}).unwrap();
+        assert_eq!(result.scope(),read);
+        assert_eq!((result.progress().level,result.progress().experience,result.progress().next),(1,team,500_000_000));
+        assert_eq!(result.progress().materials, account.progress().materials);
+    }
+    assert_eq!(initial.scope().revision,3);
+    assert_eq!(after_card.scope().revision,4);
+}
+
+#[test]
+fn same_owner_other_roles_contribute_and_foreign_rows_are_rejected() {
+    use dof100_storage::native_adventure_account_progress::*;
+    let account=before();let read=read_scope(&account,54,22);
+    let selected=roster_member(read,6604);
+    let other=ObservedAdventureMember{role:CharacterId::new(18).unwrap(),role_revision:6,cumulative_experience:7005,..selected};
+    let members=[selected,other];
+    let by_roster=project_observed_adventure_account_progress(read,&account,CompleteAdventureRosterRead{scope:read,complete:true,members:Some(&members)}).unwrap();
+    assert_eq!(by_roster.progress().experience,4082);
+    let duplicate=[selected,other,other];
+    assert_eq!(project_observed_adventure_account_progress(read,&account,CompleteAdventureRosterRead{scope:read,complete:true,members:Some(&duplicate)}),Err(AdventureAccountProgressReadError::Projection(AdventureProgressError::DuplicateRole)));
+    let foreign=[selected,ObservedAdventureMember{scope:AdventureProgressScope{owner:AccountId::new(99).unwrap(),..read.account},..other}];
+    assert_eq!(project_observed_adventure_account_progress(read,&account,CompleteAdventureRosterRead{scope:read,complete:true,members:Some(&foreign)}),Err(AdventureAccountProgressReadError::WrongScope));
+}
+
+#[test]
+fn missing_selected_stale_role_unknown_roster_and_world_scope_fail_closed() {
+    use dof100_storage::native_adventure_account_progress::*;
+    use AdventureAccountProgressReadError as E;
+    let account=before();let read=read_scope(&account,54,22);
+    let selected=roster_member(read,6604);
+    let members=[selected];
+    let obs=CompleteAdventureRosterRead{scope:read,complete:true,members:Some(&members)};
+    assert_eq!(project_observed_adventure_account_progress(read,&account,CompleteAdventureRosterRead{complete:false,..obs}),Err(E::UnknownRoster));
+    assert_eq!(project_observed_adventure_account_progress(read,&account,CompleteAdventureRosterRead{members:None,..obs}),Err(E::UnknownRoster));
+    assert_eq!(project_observed_adventure_account_progress(read,&account,CompleteAdventureRosterRead{members:Some(&[]),..obs}),Err(E::SelectedRoleMissing));
+    let wrong=[ObservedAdventureMember{role:CharacterId::new(18).unwrap(),..selected}];
+    assert_eq!(project_observed_adventure_account_progress(read,&account,CompleteAdventureRosterRead{members:Some(&wrong),..obs}),Err(E::SelectedRoleMissing));
+    let old=[ObservedAdventureMember{role_revision:21,..selected}];
+    assert_eq!(project_observed_adventure_account_progress(read,&account,CompleteAdventureRosterRead{members:Some(&old),..obs}),Err(E::StaleSelectedRole));
+    for wrong in [
+        AdventureAccountProgressReadScope {account:AdventureProgressScope{world_revision:53,..read.account},..read},
+        AdventureAccountProgressReadScope {account:AdventureProgressScope{roster_revision:6,..read.account},..read},
+        AdventureAccountProgressReadScope {account:AdventureProgressScope{account_revision:2,..read.account},..read},
+        AdventureAccountProgressReadScope {selection_generation:NonZeroU64::new(99).unwrap(),..read},
+    ] {
+        assert_eq!(project_observed_adventure_account_progress(read,&account,CompleteAdventureRosterRead{scope:wrong,..obs}),Err(E::WrongScope));
+    }
+    let old_world=[ObservedAdventureMember{scope:AdventureProgressScope{world_revision:53,..read.account},..selected}];
+    assert_eq!(project_observed_adventure_account_progress(read,&account,CompleteAdventureRosterRead{members:Some(&old_world),..obs}),Err(E::WrongScope));
+}
+
+#[test]
+fn current_account_revision_and_rules_generation_cannot_be_substituted() {
+    use dof100_storage::native_adventure_account_progress::*;
+    use AdventureAccountProgressReadError as E;
+    let account=before();let read=read_scope(&account,54,22);
+    let members=[roster_member(read,6604)];
+    let wrong_rules=AdventureAccountProgressReadScope{rules_generation:NonZeroU64::new(2).unwrap(),..read};
+    assert_eq!(project_observed_adventure_account_progress(wrong_rules,&account,CompleteAdventureRosterRead{scope:wrong_rules,complete:true,members:Some(&members)}),Err(E::Account(AdventureAccountCodecError::WrongGeneration)));
+    let wrong_revision=AdventureAccountProgressReadScope {account:AdventureProgressScope{account_revision:4,..read.account},..read};
+    assert_eq!(project_observed_adventure_account_progress(wrong_revision,&account,CompleteAdventureRosterRead{scope:wrong_revision,complete:true,members:Some(&members)}),Err(E::WrongScope));
+}
