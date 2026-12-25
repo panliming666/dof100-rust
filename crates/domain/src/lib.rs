@@ -518,3 +518,5 @@ pub mod native_extractor_metadata;
 pub mod native_growth_support_route_metadata;
 pub mod native_job9_tp_display;
 pub mod native_title_clone_metadata;
+
+pub mod native_worn_craft_display;
