@@ -430,3 +430,5 @@ pub mod native_pickup_cargo_material_metadata;
 pub mod native_early_accept3145_stage;
 
 pub mod native_ghost_train_metadata;
+
+pub mod native_mail_attachment_source_metadata;
