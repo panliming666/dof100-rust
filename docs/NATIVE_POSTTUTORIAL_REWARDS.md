@@ -133,3 +133,38 @@ rarity/Lv；`RepairCatalog.cs` `c2801673cdd6217a756427ea8071c2b63b0426a1`
 
 专项 `cargo test -p dof100-domain --test native_posttutorial_equipment_metadata`，
 只验证真实六个键、原穿戴位、耐久/修理/卖价及未证输入拒绝。
+
+## 第七项真实运行分类与整包容量形状（补充实际 oracle）
+
+C# 实际隔离 MySQL 8.4 oracle run51739917156/job159948199035 真实通过158项，
+`OBS C34 item` 直接证实 10165055 在当前无相关 MOD 覆盖的源实现中：
+
+- CategoryRange177..232，未扩格实际 BagRange177..208；当前实现 StackCapacity
+  2147483647（int.MaxValue fallback），SeparateCopies=false，WornSlot=-1、
+  rarity=-1、requiredLevel=0、MaxDurability=0，原新物品无耐久记录。
+- 真实 C34 3145 该项实际在177，六件装备实际在10..15，耐久均为各原最大值。
+  此次 slot9 已被实际随机剧情卡占用，不能把任何实际落位或随机卡/金币当固定配置。
+  此角色实际 3145 领取金币不增；下一合法 4873 真实钱包从1132到1233（+101），
+  背包不变，重放不写。以上是一次实际合成角色流程而非全版本随机结论。
+- `CharStore.SpiritStones.cs` blob `07f198715ac02ccf4d918019807018727e757c21`：
+  SplitLimit 原配置、活动物品、MOD限额等优先；StackCapacity 特定规则后才
+  fallback int.MaxValue。不得称该数是原物品未取得的 PVF stack-limit 字段。
+  `CharStore.JarGuidance.cs` `d22af00531ba0b683cfee259793c26c9456bd536` 的
+  SharedStone 仅490024545或490022159，10165055不适用期限相等的合并限制。
+- `CharStore.Bag.cs` `b4ca7e527c8e0766fa1117c7499dab8945ea894f` 原 PlaceInBag：
+  普通可堆叠在实际合法范围、未锁同模板且数量<=cap-1时可以合并，否则需要空且未锁
+  位置；六件 gear 仍独立占位，两个类别互不争夺槽。
+  `CharStore.cs` `d080d6d69761aa63a473188e27867a36c65bdd3d` 原 GetInventory
+  过滤过期/归并固定槽，保留有效角色库存观察；WithInventory最终按槽排序。
+  此候选不推断漏掉或未知的真实库存、锁、过期记录。
+
+`job9_3145_quest_item_metadata` 只有独立可信已核验当前CN100无相关规则覆盖时才
+返回该实证描述。新 `assess_3145_reward_capacity` 要求完整当前有效主包/锁、原
+角色scope、已知扩格0..3、原职业及规则；在六装备容量前置基础上验证10165055
+实际可合并或有空位的必要容量形状。未知数据、重复/畸形库存、超过封闭数值范围等拒绝。
+不选择具体合并槽或新槽、不分配实例、不创建属性、不写角色、任务或钱包，也不把
+`fits_capacity_only` 视为领取或原事务成功。真实角色统一 allocator/metadata写入及
+当前版本/原资格/同原子存档仍待接入。
+
+专项：`cargo test -p dof100-domain --test native_posttutorial_quest_item_capacity`，
+四组覆盖实证分类、原扩格、满栈/可合并/锁空位、非法位置、装备独立容量与未知状态。
