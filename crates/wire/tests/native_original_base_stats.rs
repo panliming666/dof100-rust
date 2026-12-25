@@ -441,7 +441,7 @@ fn unsupported_careers_or_levels_do_not_fallback_or_clamp() {
             Err(NativeBaseStatsError::UnsupportedCareer)
         );
     }
-    for job in (1..=15).filter(|job| ![1, 2, 3, 4, 5, 6, 7, 8, 11].contains(job)) {
+    for job in (1..=15).filter(|job| ![1, 2, 3, 4, 5, 6, 7, 8, 9, 11].contains(job)) {
         for grow in 1..=255 {
             assert_eq!(
                 NativeOriginalBaseStats::new(job, 1, grow),
@@ -631,13 +631,19 @@ fn only_verified_numeric_stage_and_branch_ranges_are_accepted() {
         (6, 4),
         (7, 4),
         (8, 5),
+        (9, 0),
         (11, 5),
     ] {
         for raw in 1..=255 {
             let (branch, stage) = (raw & 15, raw >> 4);
             for level in 1..=100 {
                 let result = NativeOriginalBaseStats::new(job, level, raw);
-                if !(1..=last_branch).contains(&branch) || stage > 3 {
+                let valid_branch = if last_branch == 0 {
+                    branch == 0
+                } else {
+                    (1..=last_branch).contains(&branch)
+                };
+                if !valid_branch || stage > 3 {
                     assert_eq!(result, Err(NativeBaseStatsError::UnsupportedCareer));
                     continue;
                 }
@@ -2053,4 +2059,47 @@ fn original_male_mage_growth_preserves_five_source_branches_and_asymmetric_stats
             NativeOriginalBaseStats::new(8, level, 5)
         );
     }
+}
+
+// Dark knight has only the canonical branch0. These are independent
+// source-derived bytes at the three actual awakening profile minima,
+// not evidence that any player has acquired an awakening.
+#[test]
+fn original_dark_knight_has_only_canonical_branch0_and_three_numeric_stage_envelopes() {
+    let source_goldens = [
+        (
+            0x10,
+            50,
+            "72830000565e00007b097b093708370800000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000389109000000bd0634210000102710274f1acc1020a107006400000000000000",
+        ),
+        (
+            0x20,
+            75,
+            "64af0000c07600002b0e2b0e510c510c00000000c80038ff00000000000000000000000000000000000000000000000000000000000000000000000030b60a0000002e093421000010271027c61bcc1020a107006400000000000000",
+        ),
+        (
+            0x30,
+            100,
+            "56db00002a8f0000db12db126b106b1000000000c80038ff00000000000000000000000000000000000000000000000000000000000000000000000028db0b0000009f0b34210000102710273d1dcc1020a107006400000000000000",
+        ),
+    ];
+    for (raw, level, expected) in source_goldens {
+        let canonical = NativeOriginalBaseStats::new(9, level, raw).unwrap();
+        assert_eq!(canonical.body().as_slice(), hex(expected));
+        assert_eq!(canonical, NativeOriginalBaseStats::new(9, level, 0).unwrap());
+        assert_eq!(
+            NativeOriginalBaseStats::new(9, level - 1, raw),
+            Err(NativeBaseStatsError::InvalidAwakeningLevel)
+        );
+        // Original source GetGrowType normalizes stored low nibble 1 upstream.
+        // This pure canonical block does not implicitly normalize a raw alias.
+        assert_eq!(
+            NativeOriginalBaseStats::new(9, level, raw | 1),
+            Err(NativeBaseStatsError::UnsupportedCareer)
+        );
+    }
+    assert_eq!(
+        NativeOriginalBaseStats::new(9, 100, 0x01),
+        Err(NativeBaseStatsError::UnsupportedCareer)
+    );
 }
