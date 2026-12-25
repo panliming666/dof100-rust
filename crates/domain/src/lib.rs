@@ -287,6 +287,7 @@ pub mod native_story;
 
 pub mod native_story_full_clear;
 
+pub mod native_current_role_assets;
 pub mod native_posttutorial_rewards;
 pub mod native_quest_object;
 pub mod native_quest_steps;
@@ -401,6 +402,7 @@ pub mod native_shared_handin3622;
 pub mod native_shared_npc_materials;
 pub mod native_shared_resume3763;
 
+pub mod native_adventure_gain_gold;
 pub mod native_early_handin;
 pub mod native_kiri_first_reinforce;
 pub mod native_npc_sale;
