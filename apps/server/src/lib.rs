@@ -203,7 +203,7 @@ pub use fatigue::{
 };
 
 mod seria_shop;
-pub use seria_shop::{SeriaShopContext, SeriaShopService};
+pub use seria_shop::{SeriaShopContext, SeriaShopService, StagedSeriaShopService};
 
 mod native_move;
 pub use native_move::{NativeMoveContext, NativeMoveService};
