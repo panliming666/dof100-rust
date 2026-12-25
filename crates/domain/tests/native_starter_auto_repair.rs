@@ -81,7 +81,10 @@ fn one_recorded_broken_eligible_item_repairs_all_recorded_damaged_eligible_once(
     assert_eq!(plan.terms_after.repair_until, NOW + 10);
     assert_eq!(plan.changes.len(), 3);
     assert_eq!(
-        plan.changes.iter().map(|c| (c.canonical_key, c.after_durability)).collect::<Vec<_>>(),
+        plan.changes
+            .iter()
+            .map(|c| (c.canonical_key, c.after_durability))
+            .collect::<Vec<_>>(),
         [(65547, 45), (65548, 32), (3, 40)]
     );
     assert_eq!(plan.changes[0].before, r[0].instance);
@@ -93,11 +96,17 @@ fn one_recorded_broken_eligible_item_repairs_all_recorded_damaged_eligible_once(
 fn ordinary_bag_broken_or_only_damage_or_fresh_absence_does_not_trigger() {
     let p = profile();
     let mut r = rows(&p);
-    assert_eq!(plan_starter_auto_repair(&observation(&p, &r), scope()), Err(E::NoBrokenEligible));
+    assert_eq!(
+        plan_starter_auto_repair(&observation(&p, &r), scope()),
+        Err(E::NoBrokenEligible)
+    );
     damage(&mut r[0], 0);
     r[0].instance.position = Position::Bag(9);
     damage(&mut r[1], 1);
-    assert_eq!(plan_starter_auto_repair(&observation(&p, &r), scope()), Err(E::NoBrokenEligible));
+    assert_eq!(
+        plan_starter_auto_repair(&observation(&p, &r), scope()),
+        Err(E::NoBrokenEligible)
+    );
     r[0].instance.position = Position::Bag(8);
     let plan = plan_starter_auto_repair(&observation(&p, &r), scope()).unwrap();
     assert_eq!(plan.changes.len(), 2);
@@ -113,12 +122,27 @@ fn original_account_day_expiry_daily_cap_and_rollback_are_explicit() {
     let base = obs.service.unwrap();
     obs.service = Some(StarterAutoRepairTerms { repairs: 6, ..base });
     assert_eq!(plan_starter_auto_repair(&obs, scope()), Err(E::Exhausted));
-    obs.service = Some(StarterAutoRepairTerms { repair_until: NOW, ..base });
-    assert_eq!(plan_starter_auto_repair(&obs, scope()), Err(E::InactiveService));
-    obs.service = Some(StarterAutoRepairTerms { repair_until: 0, ..base });
-    assert_eq!(plan_starter_auto_repair(&obs, scope()), Err(E::InactiveService));
+    obs.service = Some(StarterAutoRepairTerms {
+        repair_until: NOW,
+        ..base
+    });
+    assert_eq!(
+        plan_starter_auto_repair(&obs, scope()),
+        Err(E::InactiveService)
+    );
+    obs.service = Some(StarterAutoRepairTerms {
+        repair_until: 0,
+        ..base
+    });
+    assert_eq!(
+        plan_starter_auto_repair(&obs, scope()),
+        Err(E::InactiveService)
+    );
     obs.service = Some(StarterAutoRepairTerms { repairs: 7, ..base });
-    assert_eq!(plan_starter_auto_repair(&obs, scope()), Err(E::InvalidService));
+    assert_eq!(
+        plan_starter_auto_repair(&obs, scope()),
+        Err(E::InvalidService)
+    );
     obs.service = Some(StarterAutoRepairTerms {
         day: FatigueDay::from_unix_seconds(NOW - 1),
         repairs: 6,
@@ -132,9 +156,15 @@ fn original_account_day_expiry_daily_cap_and_rollback_are_explicit() {
         day: FatigueDay::from_unix_seconds(NOW + 86400),
         ..base
     });
-    assert_eq!(plan_starter_auto_repair(&obs, scope()), Err(E::InvalidService));
+    assert_eq!(
+        plan_starter_auto_repair(&obs, scope()),
+        Err(E::InvalidService)
+    );
     obs.service = None;
-    assert_eq!(plan_starter_auto_repair(&obs, scope()), Err(E::UnknownObservation));
+    assert_eq!(
+        plan_starter_auto_repair(&obs, scope()),
+        Err(E::UnknownObservation)
+    );
 }
 
 #[test]
@@ -147,14 +177,29 @@ fn invalid_scope_scene_or_unknown_legacy_record_does_not_repair() {
     other.account_revision += 1;
     assert_eq!(plan_starter_auto_repair(&obs, other), Err(E::WrongScope));
     obs.scene = Scene::Other;
-    assert_eq!(plan_starter_auto_repair(&obs, scope()), Err(E::InvalidScene));
+    assert_eq!(
+        plan_starter_auto_repair(&obs, scope()),
+        Err(E::InvalidScene)
+    );
     obs.scene = Scene::Dungeon { dungeon: 0 };
-    assert_eq!(plan_starter_auto_repair(&obs, scope()), Err(E::InvalidScene));
+    assert_eq!(
+        plan_starter_auto_repair(&obs, scope()),
+        Err(E::InvalidScene)
+    );
     obs = observation(&p, &r);
     obs.now_utc = None;
-    assert_eq!(plan_starter_auto_repair(&obs, scope()), Err(E::UnknownObservation));
+    assert_eq!(
+        plan_starter_auto_repair(&obs, scope()),
+        Err(E::UnknownObservation)
+    );
     r[0].evidence = Record::KnownFreshAbsent;
-    assert_eq!(plan_starter_auto_repair(&observation(&p, &r), scope()), Err(E::InvalidDurability));
+    assert_eq!(
+        plan_starter_auto_repair(&observation(&p, &r), scope()),
+        Err(E::InvalidDurability)
+    );
     r[0].evidence = Record::Unknown;
-    assert_eq!(plan_starter_auto_repair(&observation(&p, &r), scope()), Err(E::UnknownObservation));
+    assert_eq!(
+        plan_starter_auto_repair(&observation(&p, &r), scope()),
+        Err(E::UnknownObservation)
+    );
 }
