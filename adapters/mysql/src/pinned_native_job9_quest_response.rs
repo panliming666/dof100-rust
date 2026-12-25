@@ -4,7 +4,9 @@ use super::*;
 use dof100_domain::native_posttutorial_rewards::TownRewardScope;
 use dof100_server::{
     native_completed_quest342::EffectiveCompletionSnapshot,
-    native_early_c31_parts::{EarlyC31PartKind, ObservedFirstC31Availability, PreparedEarlyC31Parts},
+    native_early_c31_parts::{
+        EarlyC31PartKind, ObservedFirstC31Availability, PreparedEarlyC31Parts,
+    },
 };
 
 /// Exact repository-bound current observation after a genuine C31 operation.
@@ -41,7 +43,9 @@ impl MysqlC31PreparedContinuation<'_> {
         {
             return Err(E::WrongRepository);
         }
-        let actual = self.repository.load_role(self.caller, captured.identity().id)?;
+        let actual = self
+            .repository
+            .load_role(self.caller, captured.identity().id)?;
         if actual != *captured {
             return Err(E::StaleRole);
         }
