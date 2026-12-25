@@ -465,3 +465,8 @@ pub use native_selector15::{
 
 mod native_selector27;
 pub use native_selector27::{NATIVE_SELECTOR27_KEY, NativeSelector27ExcludedShape};
+
+mod native_story_terminal31;
+pub use native_story_terminal31::{
+    NATIVE_STORY_TERMINAL31_KEY, NativeStoryTerminal31Shape, ObservedNativeStoryTerminal31,
+};
