@@ -28,12 +28,12 @@ use dof100_server::{
 use dof100_storage::{
     native_live_roster::NativeLiveRosterSnapshot,
     native_pinned_birth_codec::ValidatedNativePinnedBirthPayload,
+    native_pinned_job9_consumed_codec::{
+        NativePinnedJob9ConsumedCodec, ValidatedNativePinnedJob9Consumed,
+    },
     native_pinned_job9_first_combat_codec::{
         NativeJob9FirstCombatPhase, NativePinnedJob9FirstCombatCodec,
         ValidatedNativePinnedJob9FirstCombatPayload,
-    },
-    native_pinned_job9_consumed_codec::{
-        NativePinnedJob9ConsumedCodec, ValidatedNativePinnedJob9Consumed,
     },
     native_pinned_job9_quest_codec::{
         NativePinnedJob9QuestCodec, ValidatedNativePinnedJob9QuestPayload,
@@ -155,12 +155,11 @@ mod quest;
 pub use quest::MysqlC31PreparedContinuation;
 pub use quest::{
     MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
-    SyntheticSqlJob9FirstCombatHostObservation,
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
     MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
     MysqlPinnedMaterialObservation, SyntheticMysqlPinnedCombatConfig,
-    SyntheticMysqlPinnedMaterialConfig,
-    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStoryEntryConfig,
+    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
+    SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9FirstCombatHostObservation,
     SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
 };
 
@@ -481,7 +480,9 @@ impl MysqlPinnedJob9StageRepository {
             .map_err(E::Job9Codec)?;
         let story_entry_codec = if matches!(
             config.namespace,
-            PinnedSkillNamespace::StoryEntry14 | PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17
+            PinnedSkillNamespace::StoryEntry14
+                | PinnedSkillNamespace::Material15
+                | PinnedSkillNamespace::Combat17
         ) {
             Some(
                 NativePinnedJob9StoryEntryCodec::new(config.generation, config.profile.id())

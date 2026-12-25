@@ -95,7 +95,10 @@ impl MysqlPinnedJob9QuestRepository {
     }
 
     fn require_material_namespace(&self) -> Result<(), E> {
-        if !matches!(self.inner.base.config.namespace, PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17) {
+        if !matches!(
+            self.inner.base.config.namespace,
+            PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17
+        ) {
             return Err(E::StageUnsupportedScope);
         }
         Ok(())

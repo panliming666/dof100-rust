@@ -216,10 +216,9 @@ pub use job9_stage::{
     MysqlPinnedJob9TutorialSelection, MysqlPinnedMaterialObservation, MysqlPinnedStageObservation,
     MysqlPinnedStageUpgradeReceipt, MysqlPinnedStarterMaterialCurrent,
     SyntheticMysqlPinnedCombatConfig, SyntheticMysqlPinnedDisassemblyConfig,
-    SyntheticMysqlPinnedMaterialConfig,
-    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
-    SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9FirstCombatHostObservation,
-    SyntheticSqlJob9RoomHostObservation,
+    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
+    SyntheticMysqlPinnedStageConfig, SyntheticMysqlPinnedStoryEntryConfig,
+    SyntheticSqlJob9FirstCombatHostObservation, SyntheticSqlJob9RoomHostObservation,
     SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession,
     SyntheticSqlStarterSelection,
 };

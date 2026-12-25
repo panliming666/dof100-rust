@@ -433,14 +433,17 @@ impl MysqlPinnedJob9QuestRepository {
                     progression: Some(*pending.progression()),
                     staged_ground: ground_pending.appended().to_vec(),
                 },
-                Some((actual, CombatAnchor {
-                    run: pending.after_run().clone(),
-                    ground: ground_pending.after().clone(),
-                    event,
-                    facts: host.facts,
-                    epoch: actual_epoch,
-                    wear_attempted: false,
-                })),
+                Some((
+                    actual,
+                    CombatAnchor {
+                        run: pending.after_run().clone(),
+                        ground: ground_pending.after().clone(),
+                        event,
+                        facts: host.facts,
+                        epoch: actual_epoch,
+                        wear_attempted: false,
+                    },
+                )),
             ))
         });
         match result {

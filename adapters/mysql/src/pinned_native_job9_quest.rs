@@ -46,10 +46,9 @@ pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterial
 #[path = "pinned_native_job9_room_session.rs"]
 mod room_session;
 pub use room_session::{
-    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
+    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt, MysqlPinnedJob9RoomObservation,
     SyntheticMysqlPinnedCombatConfig, SyntheticSqlJob9FirstCombatHostObservation,
-    MysqlPinnedJob9RoomObservation, SyntheticSqlJob9RoomHostObservation,
-    SyntheticSqlJob9StoryRoomSession,
+    SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
 };
 
 pub struct SyntheticMysqlPinnedQuestConfig {
@@ -240,13 +239,17 @@ impl MysqlPinnedJob9QuestCurrentRole {
     pub fn accepted_state(&self) -> Option<&ValidatedNativePinnedJob9QuestPayload> {
         match &self.row.role {
             LegacyJob9Payload::Accepted(p) => Some(p),
-            LegacyJob9Payload::Tutorial(_) | LegacyJob9Payload::StoryEntry(_) | LegacyJob9Payload::Combat(_) => None,
+            LegacyJob9Payload::Tutorial(_)
+            | LegacyJob9Payload::StoryEntry(_)
+            | LegacyJob9Payload::Combat(_) => None,
         }
     }
     pub fn tutorial_state(&self) -> Option<&ValidatedNativePinnedJob9TutorialPayload> {
         match &self.row.role {
             LegacyJob9Payload::Tutorial(p) => Some(p),
-            LegacyJob9Payload::Accepted(_) | LegacyJob9Payload::StoryEntry(_) | LegacyJob9Payload::Combat(_) => None,
+            LegacyJob9Payload::Accepted(_)
+            | LegacyJob9Payload::StoryEntry(_)
+            | LegacyJob9Payload::Combat(_) => None,
         }
     }
     pub fn story_entry_state(&self) -> Option<&ValidatedNativePinnedJob9StoryEntryPayload> {
