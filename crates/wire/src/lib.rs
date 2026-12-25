@@ -451,3 +451,9 @@ mod native_ground_death_shape;
 pub use native_ground_death_shape::{
     GROUND_DEATH38_KEY, GROUND_DEATH38_SCENE_ROW_BYTES, GroundDeath38Row, GroundDeath38Shape,
 };
+
+mod native_return7;
+pub use native_return7::{NATIVE_RETURN7_REPLY_KEY, NativeReturn7ReplyShape, NativeReturn7Request};
+
+mod native_login_layout;
+pub use native_login_layout::{NativeLogin1Layout, NativeLogin585Layout};
