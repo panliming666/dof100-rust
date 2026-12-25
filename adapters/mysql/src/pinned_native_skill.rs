@@ -85,6 +85,11 @@ const MATERIAL_USER: &str = "dof100_rust_material_test";
 const MATERIAL_AUTH_USER: &str = "dof100_rust_material_test@localhost";
 const MATERIAL_SCHEMA_VERSION: u32 = 15;
 const MATERIAL_NAME_MODE: u8 = 11;
+const DISASSEMBLY_DB: &str = "dof100_rust_pinned_disassembly_test";
+const DISASSEMBLY_USER: &str = "dof100_rust_disasm_test";
+const DISASSEMBLY_AUTH_USER: &str = "dof100_rust_disasm_test@localhost";
+const DISASSEMBLY_SCHEMA_VERSION: u32 = 16;
+const DISASSEMBLY_NAME_MODE: u8 = 12;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PinnedSkillNamespace {
@@ -95,6 +100,7 @@ enum PinnedSkillNamespace {
     Quest13,
     StoryEntry14,
     Material15,
+    Disassembly16,
 }
 impl PinnedSkillNamespace {
     fn db(self) -> &'static str {
@@ -106,6 +112,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_DB,
             Self::StoryEntry14 => STORY_ENTRY_DB,
             Self::Material15 => MATERIAL_DB,
+            Self::Disassembly16 => DISASSEMBLY_DB,
         }
     }
     fn user(self) -> &'static str {
@@ -117,6 +124,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_USER,
             Self::StoryEntry14 => STORY_ENTRY_USER,
             Self::Material15 => MATERIAL_USER,
+            Self::Disassembly16 => DISASSEMBLY_USER,
         }
     }
     fn auth_user(self) -> &'static str {
@@ -128,6 +136,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_AUTH_USER,
             Self::StoryEntry14 => STORY_ENTRY_AUTH_USER,
             Self::Material15 => MATERIAL_AUTH_USER,
+            Self::Disassembly16 => DISASSEMBLY_AUTH_USER,
         }
     }
     fn schema_version(self) -> u32 {
@@ -139,6 +148,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_SCHEMA_VERSION,
             Self::StoryEntry14 => STORY_ENTRY_SCHEMA_VERSION,
             Self::Material15 => MATERIAL_SCHEMA_VERSION,
+            Self::Disassembly16 => DISASSEMBLY_SCHEMA_VERSION,
         }
     }
     fn has_shared_document(self) -> bool {
@@ -147,7 +157,7 @@ impl PinnedSkillNamespace {
     fn has_entry_state(self) -> bool {
         matches!(
             self,
-            Self::Entry11 | Self::Stage12 | Self::Quest13 | Self::StoryEntry14 | Self::Material15
+            Self::Entry11 | Self::Stage12 | Self::Quest13 | Self::StoryEntry14 | Self::Material15 | Self::Disassembly16
         )
     }
     fn name_mode(self) -> u8 {
@@ -159,6 +169,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_NAME_MODE,
             Self::StoryEntry14 => STORY_ENTRY_NAME_MODE,
             Self::Material15 => MATERIAL_NAME_MODE,
+            Self::Disassembly16 => DISASSEMBLY_NAME_MODE,
         }
     }
 }
@@ -1055,6 +1066,7 @@ impl MysqlPinnedSkillRepository {
                             | PinnedSkillNamespace::Quest13
                             | PinnedSkillNamespace::StoryEntry14
                             | PinnedSkillNamespace::Material15
+                            | PinnedSkillNamespace::Disassembly16
                     ) {
                         E::CommitOutcomeUnknown
                     } else {
