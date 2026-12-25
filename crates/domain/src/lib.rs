@@ -552,3 +552,5 @@ pub mod native_initial_skill_source_metadata;
 mod native_initial_skill_source_metadata_data;
 pub mod native_low_nonweapon_metadata;
 pub mod native_quest_object_metadata;
+
+pub mod native_pet_artifact_layout;
