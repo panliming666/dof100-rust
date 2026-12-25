@@ -58,10 +58,16 @@ impl NativeDgn3GroundDrop {
 }
 #[derive(Clone,Debug,Eq,PartialEq)]
 pub struct NativeDgn3GroundRollCandidate {
+    current:CurrentRoomObservation,
+    source:ActorObservation,
+    facts:NativeDgn3GroundFacts,
     drops:Vec<NativeDgn3GroundDrop>,
     consumed_samples:usize,
 }
 impl NativeDgn3GroundRollCandidate {
+    pub fn current(&self)->CurrentRoomObservation{self.current}
+    pub fn source(&self)->ActorObservation{self.source}
+    pub fn facts(&self)->NativeDgn3GroundFacts{self.facts}
     pub fn drops(&self)->&[NativeDgn3GroundDrop]{&self.drops}
     pub fn consumed_samples(&self)->usize{self.consumed_samples}
 }
@@ -160,7 +166,7 @@ pub fn plan_native_dgn3_ground_roll(current:CurrentRoomObservation,observed:Acto
         add(&mut drops,10149045+volume,1,NativeDgn3GroundKind::StoryBook)?;
     }
     if tape.at!=samples.len(){return Err(E::UnusedSample);}
-    Ok(NativeDgn3GroundRollCandidate{drops,consumed_samples:tape.at})
+    Ok(NativeDgn3GroundRollCandidate{current,source:observed,facts,drops,consumed_samples:tape.at})
 }
 
 // Only reachable numeric grade/rarity/weight facts, original weighted
