@@ -219,3 +219,6 @@ pub use native_pinned_live_codec::native_pinned_job9_tutorial_codec;
 
 /// Closed read-only post-tutorial observation; not a current-role store.
 pub mod native_pinned_job9_post_tutorial;
+
+/// Closed original job9 3145 current accepted state (not a standalone store).
+pub mod native_pinned_job9_quest_codec;
