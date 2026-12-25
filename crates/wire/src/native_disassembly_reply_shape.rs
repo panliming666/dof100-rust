@@ -44,9 +44,9 @@ impl<'a> NativeDisassemblyReplyShape<'a> {
         }
         let (reference, machine) = match request.kind() {
             NativeDisassemblyKind::Ordinary26 { reference, .. } => (reference, false),
-            NativeDisassemblyKind::OwnMachine235 { owner_role_candidate } => {
-                (owner_role_candidate, true)
-            }
+            NativeDisassemblyKind::OwnMachine235 {
+                owner_role_candidate,
+            } => (owner_role_candidate, true),
         };
         if body[0] != 1
             || usize::from(body[1]) != slots.len()
@@ -75,7 +75,11 @@ impl<'a> NativeDisassemblyReplyShape<'a> {
             if item == 0 || granted == 0 || granted > i32::MAX as u32 {
                 return Err(WireError::InvalidBodyValue);
             }
-            grants.push(NativeDisassemblyGrantRow { slot, item, granted });
+            grants.push(NativeDisassemblyGrantRow {
+                slot,
+                item,
+                granted,
+            });
         }
         let own_machine = machine.then(|| NativeOwnMachineReplyFields {
             reported_gold: read_u32(&body[rows_end..rows_end + 4]),
