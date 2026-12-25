@@ -1,8 +1,13 @@
 use dof100_domain::{
     AccountId, CharacterId, SERIA_SHOP, SeriaOffer,
     content_stage::{ContentAdmission, ContentStage, ProgressionPolicy},
-    native_stage_manifest::{StageContentKey, StageManifest, StageManifestError, StageRoomKey, StageRule},
-    raid_admission::{RaidAdmission, RaidAdmissionError, RaidCalendar, RaidKind, RaidMemberId, RaidMemberView, RaidMode, RaidQuota},
+    native_stage_manifest::{
+        StageContentKey, StageManifest, StageManifestError, StageRoomKey, StageRule,
+    },
+    raid_admission::{
+        RaidAdmission, RaidAdmissionError, RaidCalendar, RaidKind, RaidMemberId, RaidMemberView,
+        RaidMode, RaidQuota,
+    },
 };
 
 use ContentAdmission::{Allowed, OriginalDenied, StageLocked, UnknownRequirement};
@@ -124,10 +129,9 @@ fn explicit_config_is_policy_not_inferred_historical_matching() {
 fn stage_config_rejects_identical_duplicate_conflicting_duplicate_or_unknown_key() {
     for repeated in [Level86, Level95] {
         assert_eq!(
-            StageManifest::from_server_config(&[
-                rule(TUTORIAL, Level86),
-                rule(TUTORIAL, repeated),
-            ]),
+            StageManifest::from_server_config(
+                &[rule(TUTORIAL, Level86), rule(TUTORIAL, repeated),]
+            ),
             Err(StageManifestError::DuplicateKey(TUTORIAL))
         );
     }
@@ -142,11 +146,15 @@ fn default_100_is_exact_original_gate_passthrough_even_without_stage_annotations
     let manifest = StageManifest::from_server_config(&[rule(TUTORIAL, Level86)]).unwrap();
     for key in [TUTORIAL, STORY, FULL_STORY, GUIDE, HUNT, CLEAR, UNKNOWN] {
         assert_eq!(
-            manifest.admit(ProgressionPolicy::default(), key, true).admission,
+            manifest
+                .admit(ProgressionPolicy::default(), key, true)
+                .admission,
             Allowed
         );
         assert_eq!(
-            manifest.admit(ProgressionPolicy::default(), key, false).admission,
+            manifest
+                .admit(ProgressionPolicy::default(), key, false)
+                .admission,
             OriginalDenied
         );
     }
@@ -263,11 +271,8 @@ fn configured_lower_stage_cannot_bypass_real_raid_level_gate() {
 
 #[test]
 fn explicit_hunt_and_clear_rules_never_replace_verified_quest_or_combat_gate() {
-    let manifest = StageManifest::from_server_config(&[
-        rule(HUNT, Level86),
-        rule(CLEAR, Level86),
-    ])
-    .unwrap();
+    let manifest =
+        StageManifest::from_server_config(&[rule(HUNT, Level86), rule(CLEAR, Level86)]).unwrap();
     for key in [HUNT, CLEAR] {
         assert_eq!(
             manifest.admit(policy(Level86), key, false).admission,
@@ -283,7 +288,10 @@ fn explicit_hunt_and_clear_rules_never_replace_verified_quest_or_combat_gate() {
 #[test]
 fn only_the_exact_current_ordinary_seria_shop_catalog_can_be_configured() {
     for item in SeriaOffer::ITEMS {
-        let key = StageContentKey::ShopOffer { shop: SERIA_SHOP, item };
+        let key = StageContentKey::ShopOffer {
+            shop: SERIA_SHOP,
+            item,
+        };
         assert!(key.is_source_known());
         let empty = StageManifest::default();
         assert_eq!(
@@ -301,9 +309,18 @@ fn only_the_exact_current_ordinary_seria_shop_catalog_can_be_configured() {
         );
     }
     for key in [
-        StageContentKey::ShopOffer { shop: 16, item: 3033 },
-        StageContentKey::ShopOffer { shop: SERIA_SHOP, item: 490711078 },
-        StageContentKey::ShopOffer { shop: SERIA_SHOP, item: 0 },
+        StageContentKey::ShopOffer {
+            shop: 16,
+            item: 3033,
+        },
+        StageContentKey::ShopOffer {
+            shop: SERIA_SHOP,
+            item: 490711078,
+        },
+        StageContentKey::ShopOffer {
+            shop: SERIA_SHOP,
+            item: 0,
+        },
     ] {
         assert!(!key.is_source_known());
         assert_eq!(
