@@ -20,15 +20,18 @@ pub struct Actor {
     pub placement: u16,
     pub template: u32,
     pub level: u8,
+    /// Explicit original ExtendedRoom.Teams entry, if any.
+    pub team_override: Option<u32>,
     pub hostile: bool,
     pub boss: bool,
 }
 
-const fn enemy(placement: u16, template: u32) -> Actor {
+const fn enemy(placement: u16, template: u32, level: u8) -> Actor {
     Actor {
         placement,
         template,
-        level: 5,
+        level,
+        team_override: None,
         hostile: true,
         boss: false,
     }
@@ -47,18 +50,23 @@ static ROOMS: &[Room] = &[
         map: 76121,
         x: 0,
         y: 1,
-        actors: &[enemy(402, 1), enemy(403, 1), enemy(404, 1), enemy(405, 1)],
+        actors: &[
+            enemy(402, 1, 3),
+            enemy(403, 1, 3),
+            enemy(404, 1, 3),
+            enemy(405, 1, 3),
+        ],
     },
     Room {
         map: 76122,
         x: 1,
         y: 1,
         actors: &[
-            enemy(406, 1),
-            enemy(407, 1),
-            enemy(408, 1),
-            enemy(409, 1),
-            enemy(410, 2),
+            enemy(406, 1, 3),
+            enemy(407, 1, 3),
+            enemy(408, 1, 3),
+            enemy(409, 1, 3),
+            enemy(410, 2, 3),
         ],
     },
     Room {
@@ -66,13 +74,13 @@ static ROOMS: &[Room] = &[
         x: 2,
         y: 1,
         actors: &[
-            enemy(411, 1),
-            enemy(412, 1),
-            enemy(413, 1),
-            enemy(414, 2),
-            enemy(415, 2),
-            enemy(416, 2),
-            enemy(417, 1),
+            enemy(411, 1, 3),
+            enemy(412, 1, 3),
+            enemy(413, 1, 3),
+            enemy(414, 2, 3),
+            enemy(415, 2, 3),
+            enemy(416, 2, 3),
+            enemy(417, 1, 3),
         ],
     },
     Room {
@@ -80,11 +88,11 @@ static ROOMS: &[Room] = &[
         x: 2,
         y: 0,
         actors: &[
-            enemy(418, 1),
-            enemy(419, 11),
-            enemy(420, 1),
-            enemy(421, 1),
-            enemy(422, 1),
+            enemy(418, 1, 3),
+            enemy(419, 11, 3),
+            enemy(420, 1, 3),
+            enemy(421, 1, 3),
+            enemy(422, 1, 3),
         ],
     },
     Room {
@@ -92,12 +100,12 @@ static ROOMS: &[Room] = &[
         x: 3,
         y: 0,
         actors: &[
-            enemy(423, 11),
-            enemy(424, 2),
-            enemy(425, 2),
-            enemy(426, 11),
-            enemy(427, 1),
-            enemy(428, 2),
+            enemy(423, 11, 3),
+            enemy(424, 2, 3),
+            enemy(425, 2, 3),
+            enemy(426, 11, 3),
+            enemy(427, 1, 5),
+            enemy(428, 2, 3),
         ],
     },
     Room {
@@ -108,14 +116,16 @@ static ROOMS: &[Room] = &[
             Actor {
                 placement: 429,
                 template: 107000903,
-                level: 5,
+                level: 3,
+                team_override: Some(100),
                 hostile: true,
                 boss: true,
             },
             Actor {
                 placement: 430,
                 template: 107000906,
-                level: 5,
+                level: 3,
+                team_override: Some(0),
                 hostile: false,
                 boss: false,
             },
