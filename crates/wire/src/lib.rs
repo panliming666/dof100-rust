@@ -333,3 +333,6 @@ pub use battle_pass1767::{
 
 mod native_creation5;
 pub use native_creation5::{NativeCreation5Accepted, NativeCreation5Reply, NativeCreation5Request};
+
+mod native_roster2;
+pub use native_roster2::{NATIVE_ROSTER2_KEY, NativeRoster2, NativeRoster2Row};
