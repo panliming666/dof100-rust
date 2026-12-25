@@ -359,3 +359,9 @@ mod native_selection4;
 pub use native_selection4::{
     IssuedNativeSelection4List, NativeSelection4Error, NativeSelection4Service,
 };
+
+mod native_same_day_entry_parts;
+pub use native_same_day_entry_parts::{
+    NativeSameDayEntryPartsError, NativeSameDayEntryStateParts,
+    project_same_day_native_entry_state_parts,
+};
