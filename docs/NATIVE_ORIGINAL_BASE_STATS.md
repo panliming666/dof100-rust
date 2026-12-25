@@ -26,3 +26,5 @@
 补充男神枪手 job2 的原始raw0+五有效转职分支。固定源 `CharacterStats.Pvf.cs` d7c77aef，真实 `initial-job-skills.json` ed772037 对job2的branch0..5行数7/8/6/7/10/6，`awakening-profiles.json`2a27044d 各branch1..5三阶段50/75/100。分支4原四维成长4.7/4.3/4.7/4.3独立；保留154组原golden、新25组独立来源计算，所有有效数值阶段及错误raw范围验证。女神枪手非零分支仍未接入；不视为实得觉醒或角色授权，无真实交互/状态。
 
 补充女神枪手 job5：原始成长表 d7c77aef 仅5行（raw0及有效branch1..4）；真实 `initial-job-skills.json` ed772037 对branch0..5行数7/8/6/7/11/**0**，虽然 `awakening-profiles.json`2a27044d 存在孤立branch5 stage1/2，但无有效原成长行及初始技能行，按原 `SkillBranches.HasBranch` 严格拒绝branch5，不能借用男枪手第五分支。1..4均有真实三阶段50/75/100；保留179组原golden另20组，共199，女branch4 HP/MP与男表不同。依原始基础纯数值，不是实际角色、觉醒获得或授权；不接真实状态、网络或存储。
+
+补充女魔法师 job3，固定原表 d7c77aef 含raw0及branch1..5六行；`initial-job-skills.json` ed772037 的branch0..5各7/8/12/14/9/6条非空，`awakening-profiles.json`2a27044d 五分支各三阶段50/75/100；四维不成对假设，尤其branch2原3.8/3.7/5.3/5.2，branch5负重成长300而其余250。保留199组旧golden，新增25组独立源数值，共224；完整数值范围测试扩job3。男魔法师非零仍不接；无真实状态、角色授权、登录、网络或存储。
