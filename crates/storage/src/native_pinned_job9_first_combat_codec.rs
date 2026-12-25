@@ -616,6 +616,37 @@ impl NativePinnedJob9FirstCombatCodec {
         Ok(b)
     }
 
+    /// Inspect only the nested canonical NPQ2 paid witness. This is not a
+    /// current role decode or actual entry proof. The SQL full-row scanner
+    /// independently validates its physical NER2 entry against this witness
+    /// before exposing any current role.
+    pub fn inspect_historical_paid_witness(
+        &self,
+        bytes: &[u8],
+        identity: &NativePinnedRosterMember,
+    ) -> Result<ValidatedNativePinnedJob9StoryEntryPayload, NativePinnedJob9FirstCombatError> {
+        use NativePinnedJob9FirstCombatError as E;
+        if bytes.len() < HEADER + 4
+            || bytes.len() > MAX_NATIVE_PINNED_JOB9_FIRST_COMBAT_BYTES
+            || &bytes[..4] != MAGIC
+        {
+            return Err(E::InvalidPayload);
+        }
+        let n =
+            u32::from_le_bytes(bytes[34..38].try_into().map_err(|_| E::InvalidPayload)?) as usize;
+        let end = HEADER.checked_add(n).ok_or(E::InvalidPayload)?;
+        if end.checked_add(4).ok_or(E::InvalidPayload)? > bytes.len() {
+            return Err(E::InvalidPayload);
+        }
+        self.paid
+            .decode(
+                bytes.get(HEADER..end).ok_or(E::InvalidPayload)?,
+                identity,
+                26,
+            )
+            .map_err(E::Paid)
+    }
+
     /// Decode exact current values by bounded deterministic source replay of
     /// one historical first actor and, only if present, one positive wear.
     /// This validation does NOT restore a live observer, session, ground

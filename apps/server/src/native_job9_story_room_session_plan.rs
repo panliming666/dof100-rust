@@ -199,6 +199,17 @@ impl NativeJob9StoryRoomSessionPlan {
         }
         Ok(())
     }
+    /// Reuse the same current-room and closed-effect predicate when a
+    /// separate synthetic combat integration plans its first actor.
+    /// The returned observer is descriptive, never authorization.
+    pub fn observe_current_for_combat(
+        &self,
+        current: NativeJob9StoryRoomCurrent<'_>,
+    ) -> Result<&NativeJob9StoryRunXpCandidate, NativeJob9StoryRoomPlanError> {
+        self.checked_current(current)?;
+        Ok(&self.observation)
+    }
+
     fn plan(
         &self,
         event: Event,

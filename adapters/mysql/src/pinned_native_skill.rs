@@ -90,6 +90,11 @@ const DISASSEMBLY_USER: &str = "dof100_rust_disasm_test";
 const DISASSEMBLY_AUTH_USER: &str = "dof100_rust_disasm_test@localhost";
 const DISASSEMBLY_SCHEMA_VERSION: u32 = 16;
 const DISASSEMBLY_NAME_MODE: u8 = 12;
+const COMBAT_DB: &str = "dof100_rust_pinned_combat_test";
+const COMBAT_USER: &str = "dof100_rust_combat_test";
+const COMBAT_AUTH_USER: &str = "dof100_rust_combat_test@localhost";
+const COMBAT_SCHEMA_VERSION: u32 = 17;
+const COMBAT_NAME_MODE: u8 = 13;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PinnedSkillNamespace {
@@ -101,6 +106,7 @@ enum PinnedSkillNamespace {
     StoryEntry14,
     Material15,
     Disassembly16,
+    Combat17,
 }
 impl PinnedSkillNamespace {
     fn db(self) -> &'static str {
@@ -113,6 +119,7 @@ impl PinnedSkillNamespace {
             Self::StoryEntry14 => STORY_ENTRY_DB,
             Self::Material15 => MATERIAL_DB,
             Self::Disassembly16 => DISASSEMBLY_DB,
+            Self::Combat17 => COMBAT_DB,
         }
     }
     fn user(self) -> &'static str {
@@ -125,6 +132,7 @@ impl PinnedSkillNamespace {
             Self::StoryEntry14 => STORY_ENTRY_USER,
             Self::Material15 => MATERIAL_USER,
             Self::Disassembly16 => DISASSEMBLY_USER,
+            Self::Combat17 => COMBAT_USER,
         }
     }
     fn auth_user(self) -> &'static str {
@@ -137,6 +145,7 @@ impl PinnedSkillNamespace {
             Self::StoryEntry14 => STORY_ENTRY_AUTH_USER,
             Self::Material15 => MATERIAL_AUTH_USER,
             Self::Disassembly16 => DISASSEMBLY_AUTH_USER,
+            Self::Combat17 => COMBAT_AUTH_USER,
         }
     }
     fn schema_version(self) -> u32 {
@@ -149,6 +158,7 @@ impl PinnedSkillNamespace {
             Self::StoryEntry14 => STORY_ENTRY_SCHEMA_VERSION,
             Self::Material15 => MATERIAL_SCHEMA_VERSION,
             Self::Disassembly16 => DISASSEMBLY_SCHEMA_VERSION,
+            Self::Combat17 => COMBAT_SCHEMA_VERSION,
         }
     }
     fn has_shared_document(self) -> bool {
@@ -163,6 +173,7 @@ impl PinnedSkillNamespace {
                 | Self::StoryEntry14
                 | Self::Material15
                 | Self::Disassembly16
+                | Self::Combat17
         )
     }
     fn name_mode(self) -> u8 {
@@ -175,6 +186,7 @@ impl PinnedSkillNamespace {
             Self::StoryEntry14 => STORY_ENTRY_NAME_MODE,
             Self::Material15 => MATERIAL_NAME_MODE,
             Self::Disassembly16 => DISASSEMBLY_NAME_MODE,
+            Self::Combat17 => COMBAT_NAME_MODE,
         }
     }
 }
@@ -197,14 +209,16 @@ pub use job9_stage::MysqlC31PreparedContinuation;
 pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
     MysqlPinnedJob9CurrentRole, MysqlPinnedJob9DisassemblyRepository,
+    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
     MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
     MysqlPinnedJob9StageRepository, MysqlPinnedJob9TutorialEventReceipt,
     MysqlPinnedJob9TutorialSelection, MysqlPinnedMaterialObservation, MysqlPinnedStageObservation,
     MysqlPinnedStageUpgradeReceipt, MysqlPinnedStarterMaterialCurrent,
-    SyntheticMysqlPinnedDisassemblyConfig, SyntheticMysqlPinnedMaterialConfig,
-    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
-    SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9RoomHostObservation,
+    SyntheticMysqlPinnedCombatConfig, SyntheticMysqlPinnedDisassemblyConfig,
+    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
+    SyntheticMysqlPinnedStageConfig, SyntheticMysqlPinnedStoryEntryConfig,
+    SyntheticSqlJob9FirstCombatHostObservation, SyntheticSqlJob9RoomHostObservation,
     SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession,
     SyntheticSqlStarterSelection,
 };
@@ -277,6 +291,11 @@ pub enum MysqlPinnedSkillError {
     Job9OutcomeUnknown,
     Job9CreationProjection,
     Job9QuestCodec(dof100_storage::native_pinned_job9_quest_codec::NativePinnedJob9QuestCodecError),
+    Job9FirstCombat(
+        dof100_storage::native_pinned_job9_first_combat_codec::NativePinnedJob9FirstCombatError,
+    ),
+    Job9GroundRoll(dof100_domain::native_dgn3_ground_roll::NativeDgn3GroundError),
+    Job9GroundLedger(dof100_domain::native_dgn3_ground_ledger::NativeDgn3GroundLedgerError),
     Job9StoryRoomPlan(
         dof100_server::native_job9_story_room_session_plan::NativeJob9StoryRoomPlanError,
     ),
@@ -1075,6 +1094,7 @@ impl MysqlPinnedSkillRepository {
                             | PinnedSkillNamespace::StoryEntry14
                             | PinnedSkillNamespace::Material15
                             | PinnedSkillNamespace::Disassembly16
+                            | PinnedSkillNamespace::Combat17
                     ) {
                         E::CommitOutcomeUnknown
                     } else {
