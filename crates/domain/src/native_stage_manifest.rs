@@ -4,7 +4,7 @@
 use crate::{
     RogerRecipe, SERIA_SHOP, SeriaOffer,
     content_stage::{ContentAdmission, ContentRequirement, ContentStage, ProgressionPolicy},
-    native_clear_quests, native_early_story3145, native_hunts, native_story,
+    native_clear_quests, native_early_quest4873, native_early_story3145, native_hunts, native_story,
     native_story_full_clear, native_tutorial,
     raid_admission::RaidMode,
 };
@@ -45,6 +45,10 @@ pub enum StageContentKey {
     ProductionRecipe {
         recipe: u32,
     },
+    /// Exact source-supported ordinary new quest offer only.
+    QuestOffer {
+        quest: u16,
+    },
 }
 
 impl StageContentKey {
@@ -77,6 +81,7 @@ impl StageContentKey {
                 shop == SERIA_SHOP && SeriaOffer::lookup(item).is_ok()
             }
             Self::ProductionRecipe { recipe } => RogerRecipe::lookup(recipe).is_some(),
+            Self::QuestOffer { quest } => quest == native_early_quest4873::QUEST,
         }
     }
 }
