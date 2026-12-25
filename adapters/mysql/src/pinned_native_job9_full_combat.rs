@@ -22,6 +22,9 @@ use dof100_storage::{
 };
 use mysql::{Transaction, prelude::Queryable};
 use std::{num::NonZeroU64, path::Path};
+#[path="pinned_native_job9_story_clear.rs"]
+mod story_clear;
+pub use story_clear::{MysqlPinnedStoryClearCommitted, MysqlPinnedStoryClearCurrentRole,MysqlPinnedStoryClearObservation,SyntheticMysqlPinnedStoryClearConfig};
 
 pub struct SyntheticMysqlPinnedFullCombatConfig {
     inner: SyntheticMysqlPinnedSkillConfig,
@@ -86,6 +89,8 @@ pub struct SyntheticSqlJob9FullCombatSession<'a> {
     paid_bytes: Vec<u8>,
     projected: PreparedNativePinnedJob9StoryCombat,
     uncertain: bool,
+    clear_committed:bool,
+    clear_round:Option<dof100_storage::native_pinned_job9_story_clear_codec::ObservedOrdinaryStoryClear>,
 }
 impl SyntheticSqlJob9FullCombatSession<'_> {
     pub fn visit(&self) -> RoomVisit {
@@ -188,6 +193,8 @@ impl MysqlPinnedJob9QuestRepository {
                 paid_bytes,
                 projected,
                 uncertain: false,
+                clear_committed:false,
+                clear_round:None,
             },
         ))
     }
@@ -236,6 +243,10 @@ impl MysqlPinnedJob9QuestRepository {
         let materials = read_materials(tx, &state, self.inner.realm(), caller)?;
         if current != session.anchor.current || materials != session.anchor.materials {
             return Err(E::StaleRole);
+        }
+        if self.inner.base.config.namespace==PinnedSkillNamespace::StoryClear20 {
+            let before=super::adventure_account::read_existing_adventure_account(tx,&state,self.inner.realm(),caller,self.inner.base.config.generation)?;
+            if session.anchor.adventure.as_ref()!=Some(&before){return Err(E::StaleRole);}
         }
         Ok((state, current, materials))
     }
@@ -335,6 +346,7 @@ impl MysqlPinnedJob9QuestRepository {
         {
             return Err(E::InvalidRecord);
         }
+        let adventure=if self.inner.base.config.namespace==PinnedSkillNamespace::StoryClear20{Some(super::adventure_account::read_existing_adventure_account(tx,before,self.inner.realm(),caller,self.inner.base.config.generation)?)}else{None};
         tx.exec_drop("UPDATE pinned_skill_roles SET role_revision=?,live_payload=? WHERE realm_id=? AND owner_id=? AND role_id=? AND role_revision=? AND live_payload=?",(revision,prepared.bytes(),self.inner.realm().get(),caller.get(),id.get(),current.role.revision(),&current.bytes)).map_err(|_|E::Unavailable)?;
         if tx.affected_rows() != 1 {
             return Err(E::InvalidRecord);
@@ -369,6 +381,10 @@ impl MysqlPinnedJob9QuestRepository {
             || read_materials(tx, &after, self.inner.realm(), caller)? != *materials
         {
             return Err(E::InvalidRecord);
+        }
+        if let Some(expected)=adventure {
+            let observed=super::adventure_account::read_existing_adventure_account(tx,&after,self.inner.realm(),caller,self.inner.base.config.generation)?;
+            if expected!=observed{return Err(E::InvalidRecord);}
         }
         Ok(actual)
     }

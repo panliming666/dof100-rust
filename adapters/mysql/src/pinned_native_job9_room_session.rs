@@ -28,6 +28,10 @@ use dof100_storage::{
 mod first_combat;
 #[path = "pinned_native_job9_full_combat.rs"]
 mod full_combat;
+#[path="pinned_native_job9_adventure_account.rs"]
+mod adventure_account;
+pub(super) use adventure_account::read_existing_adventure_account;
+pub use full_combat::{MysqlPinnedStoryClearCommitted, MysqlPinnedStoryClearCurrentRole, MysqlPinnedStoryClearObservation, SyntheticMysqlPinnedStoryClearConfig};
 pub use first_combat::{
     MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
     SyntheticMysqlPinnedCombatConfig, SyntheticSqlJob9FirstCombatHostObservation,
@@ -44,6 +48,7 @@ pub(super) struct RoomAnchor {
     effects: NativeJob9StoryRoomEffects,
     combat: Option<first_combat::CombatAnchor>,
     outcome_unknown: bool,
+    pub(super) adventure:Option<dof100_storage::native_adventure_account_codec::ValidatedAdventureAccount>,
 }
 
 /// Private actual same in-process repo-bound synthetic host scope. No Clone,
@@ -186,6 +191,7 @@ pub(super) fn verify_committed_candidate(
         effects,
         combat: None,
         outcome_unknown: false,
+        adventure:None,
     })
 }
 
@@ -221,7 +227,7 @@ impl MysqlPinnedJob9QuestRepository {
         ),
         E,
     > {
-        if self.inner.base.config.namespace == PinnedSkillNamespace::FullCombat19 {
+        if matches!(self.inner.base.config.namespace,PinnedSkillNamespace::FullCombat19|PinnedSkillNamespace::StoryClear20) {
             return Err(E::StageUnsupportedScope);
         }
         let (role, anchor) =

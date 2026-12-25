@@ -1,0 +1,7 @@
+# Schema20 同场普通 C46 独立回归候选
+
+Fresh isolated schema20/mode16 realm20001，独立源测试，不迁移不填旧账户。明确已有同账户 NAA1 revision1 两份实际原版合成账号观察（C# run51785993545/job160096122994 raw42与normalized一致；Hope确切 fixture HEX payload 1533B，owner1/5不同scope）；这些是显式源观察测试夹具，不是原版账户初始化或实际账号。owner7 NULL pair拒绝在 C16 debit 前，不能建立或补旧账户。真实普通 DGN3 C46 源 CommitStoryClear/CommitClearProgress 同次角色更新，实际前XP6604/后7972、ready不变、raw story_clear_entry 与 pending free card 同一 ticks，账户42字段不变、重复无结果/无写。原版 source GameServer.StorySettlement.cs e6d43ae1、CharStore.RaidCards.cs c7b94c03；真实源 numeric card pool 与普通条件已在 NPD3 核验。实际不同卡和金币只是观察，不固定全局，也不抽奖。
+
+重用 v19 同一 paid 28死亡逐事务，独立首房耐久及 ready；只对 explicit same session+entry/current role/world/entry/roster/wallet/material12/doc/完整账户 NAA1 进行实际读回验证。Clear role CAS+world CAS一次，NAA1实读完整 scope/revision/byte equality，不更新账户，真实同账户全 roster 当前累计XP只读派生 before/after AdventureProgress（不是独立账本）；实际 inactive side effects 必须显式 source fact，此处是合成可复核观察，不代表真实认证或客户端。未知停止；已知回滚留原ready及相同已冻结round，拒新观察reward；成功重放无新增结果/写；重启只读当前pending free，不产生旧免费/付费round。禁止实际领取/发奖/真实账号/network/权限路径。
+
+新 fixture fixture_pinned_job9_story_clear_v20.sql，runner pinned_native_job9_story_clear，exact ignored mysql_pinned_job9_story_clear_contract / mysql_pinned_job9_story_clear_restart；必须真实独立库并实际restart各1 PASS且markers MYSQL84_V20_PINNED_JOB9_STORY_CLEAR_CONTRACT_PASS、MYSQL84_V20_PINNED_JOB9_STORY_CLEAR_RESTART_PASS。另继承Hope两个已实际通过的纯 canonical fixture 校验测试。提交时仅源及 fixture，未运行数据库，v19同样未实际数据库检验。
