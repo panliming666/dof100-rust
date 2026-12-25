@@ -74,7 +74,11 @@ fn request(ledger: &NativeJob9TutorialXpLedger, map: u32, actor: u16) -> NativeJ
         acceleration_active: Some(false),
     }
 }
-fn fixture() -> (NativeFreshRoleProfile, NativeJob9TutorialXpLedger, OriginalLevelXp) {
+fn fixture() -> (
+    NativeFreshRoleProfile,
+    NativeJob9TutorialXpLedger,
+    OriginalLevelXp,
+) {
     let p = profile();
     let mut xp = OriginalLevelXp::level_one();
     let mut ledger = NativeJob9TutorialXpLedger::start(tutorial(), &p, xp, false).unwrap();
@@ -112,9 +116,14 @@ fn exact_job9_six_starter_identities_and_known_durability_plan_at_actual_first_e
     let mut r = rows(&p);
     assert_eq!(
         r.map(|row| row.item.get()),
-        [101010912, 400180181, 400080184, 400230179, 400130181, 400280186]
+        [
+            101010912, 400180181, 400080184, 400230179, 400130181, 400280186
+        ]
     );
-    assert_eq!(r.map(|row| row.current_durability), [45, 32, 40, 26, 34, 26]);
+    assert_eq!(
+        r.map(|row| row.current_durability),
+        [45, 32, 40, 26, 34, 26]
+    );
     assert_eq!(r.map(|row| row.local_id.get()), [1, 2, 3, 4, 5, 6]);
     r[0].locked = true;
     let before = r;
@@ -147,9 +156,17 @@ fn first_no_wear_and_following_or_replayed_actors_never_draw_again() {
     let r = rows(&p);
     let first = request(&ledger, 61012, 401);
     let plan = plan_native_job9_tutorial_starter_wear(
-        &ledger, xp, &observation(&p, &r), first,
-        Some(Draw { weapon: 11, armor: 17, armor_part: None }),
-    ).unwrap();
+        &ledger,
+        xp,
+        &observation(&p, &r),
+        first,
+        Some(Draw {
+            weapon: 11,
+            armor: 17,
+            armor_part: None,
+        }),
+    )
+    .unwrap();
     assert!(plan.event.is_some());
     assert!(plan.changes.is_empty());
     let advanced = ledger.plan_observed_death(first.death, xp).unwrap();
@@ -157,14 +174,18 @@ fn first_no_wear_and_following_or_replayed_actors_never_draw_again() {
     let next_xp = advanced.progression().unwrap().after;
     for actor in [401, 402] {
         let q = request(next, 61012, actor);
-        let plan = plan_native_job9_tutorial_starter_wear(
-            next, next_xp, &observation(&p, &r), q, None,
-        ).unwrap();
+        let plan =
+            plan_native_job9_tutorial_starter_wear(next, next_xp, &observation(&p, &r), q, None)
+                .unwrap();
         assert!(plan.event.is_none());
         assert!(plan.changes.is_empty());
         assert_eq!(
             plan_native_job9_tutorial_starter_wear(
-                next, next_xp, &observation(&p, &r), q, Some(two_draws()),
+                next,
+                next_xp,
+                &observation(&p, &r),
+                q,
+                Some(two_draws()),
             ),
             Err(E::Assets(NativeDgn3WearError::InvalidDraw))
         );
@@ -179,15 +200,26 @@ fn zero_durability_and_empty_wear_position_do_not_retarget_and_invalid_facts_fai
     r[0].current_durability = 0;
     r[4].position = Position::Bag(9);
     let plan = plan_native_job9_tutorial_starter_wear(
-        &ledger, xp, &observation(&p, &r), q, Some(two_draws()),
-    ).unwrap();
+        &ledger,
+        xp,
+        &observation(&p, &r),
+        q,
+        Some(two_draws()),
+    )
+    .unwrap();
     assert!(plan.event.is_some());
     assert!(plan.changes.is_empty());
 
     let mut wrong = q;
     wrong.scope.assets.revision += 1;
     assert_eq!(
-        plan_native_job9_tutorial_starter_wear(&ledger, xp, &observation(&p, &r), wrong, Some(two_draws())),
+        plan_native_job9_tutorial_starter_wear(
+            &ledger,
+            xp,
+            &observation(&p, &r),
+            wrong,
+            Some(two_draws())
+        ),
         Err(E::Event(NativeJob9WearError::WrongScope))
     );
     assert_eq!(
@@ -196,8 +228,15 @@ fn zero_durability_and_empty_wear_position_do_not_retarget_and_invalid_facts_fai
     );
     assert_eq!(
         plan_native_job9_tutorial_starter_wear(
-            &ledger, xp, &observation(&p, &r), q,
-            Some(Draw { weapon: 0, armor: 0, armor_part: None }),
+            &ledger,
+            xp,
+            &observation(&p, &r),
+            q,
+            Some(Draw {
+                weapon: 0,
+                armor: 0,
+                armor_part: None
+            }),
         ),
         Err(E::Assets(NativeDgn3WearError::InvalidDraw))
     );
@@ -209,7 +248,13 @@ fn zero_durability_and_empty_wear_position_do_not_retarget_and_invalid_facts_fai
     );
     r[0].current_durability = u16::MAX;
     assert_eq!(
-        plan_native_job9_tutorial_starter_wear(&ledger, xp, &observation(&p, &r), q, Some(two_draws())),
+        plan_native_job9_tutorial_starter_wear(
+            &ledger,
+            xp,
+            &observation(&p, &r),
+            q,
+            Some(two_draws())
+        ),
         Err(E::Assets(NativeDgn3WearError::InvalidDurability))
     );
 }
