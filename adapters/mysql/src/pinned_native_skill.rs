@@ -85,6 +85,11 @@ const MATERIAL_USER: &str = "dof100_rust_material_test";
 const MATERIAL_AUTH_USER: &str = "dof100_rust_material_test@localhost";
 const MATERIAL_SCHEMA_VERSION: u32 = 15;
 const MATERIAL_NAME_MODE: u8 = 11;
+const COMBAT_DB: &str = "dof100_rust_pinned_combat_test";
+const COMBAT_USER: &str = "dof100_rust_combat_test";
+const COMBAT_AUTH_USER: &str = "dof100_rust_combat_test@localhost";
+const COMBAT_SCHEMA_VERSION: u32 = 17;
+const COMBAT_NAME_MODE: u8 = 13;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PinnedSkillNamespace {
@@ -95,6 +100,7 @@ enum PinnedSkillNamespace {
     Quest13,
     StoryEntry14,
     Material15,
+    Combat17,
 }
 impl PinnedSkillNamespace {
     fn db(self) -> &'static str {
@@ -106,6 +112,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_DB,
             Self::StoryEntry14 => STORY_ENTRY_DB,
             Self::Material15 => MATERIAL_DB,
+            Self::Combat17 => COMBAT_DB,
         }
     }
     fn user(self) -> &'static str {
@@ -117,6 +124,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_USER,
             Self::StoryEntry14 => STORY_ENTRY_USER,
             Self::Material15 => MATERIAL_USER,
+            Self::Combat17 => COMBAT_USER,
         }
     }
     fn auth_user(self) -> &'static str {
@@ -128,6 +136,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_AUTH_USER,
             Self::StoryEntry14 => STORY_ENTRY_AUTH_USER,
             Self::Material15 => MATERIAL_AUTH_USER,
+            Self::Combat17 => COMBAT_AUTH_USER,
         }
     }
     fn schema_version(self) -> u32 {
@@ -139,6 +148,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_SCHEMA_VERSION,
             Self::StoryEntry14 => STORY_ENTRY_SCHEMA_VERSION,
             Self::Material15 => MATERIAL_SCHEMA_VERSION,
+            Self::Combat17 => COMBAT_SCHEMA_VERSION,
         }
     }
     fn has_shared_document(self) -> bool {
@@ -147,7 +157,7 @@ impl PinnedSkillNamespace {
     fn has_entry_state(self) -> bool {
         matches!(
             self,
-            Self::Entry11 | Self::Stage12 | Self::Quest13 | Self::StoryEntry14 | Self::Material15
+            Self::Entry11 | Self::Stage12 | Self::Quest13 | Self::StoryEntry14 | Self::Material15 | Self::Combat17
         )
     }
     fn name_mode(self) -> u8 {
@@ -159,6 +169,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_NAME_MODE,
             Self::StoryEntry14 => STORY_ENTRY_NAME_MODE,
             Self::Material15 => MATERIAL_NAME_MODE,
+            Self::Combat17 => COMBAT_NAME_MODE,
         }
     }
 }
@@ -182,6 +193,8 @@ pub use job9_stage::{
     MysqlPinnedJob9CurrentRole, MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome,
     MysqlPinnedJob9QuestReceipt, MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection,
     MysqlPinnedJob9RoomObservation, MysqlPinnedJob9StageRepository,
+    MysqlPinnedJob9FirstXpReceipt, MysqlPinnedJob9FirstWearReceipt,
+    SyntheticMysqlPinnedCombatConfig, SyntheticSqlJob9FirstCombatHostObservation,
     MysqlPinnedJob9TutorialEventReceipt, MysqlPinnedJob9TutorialSelection,
     MysqlPinnedMaterialObservation, MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
     SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
@@ -258,6 +271,9 @@ pub enum MysqlPinnedSkillError {
     Job9OutcomeUnknown,
     Job9CreationProjection,
     Job9QuestCodec(dof100_storage::native_pinned_job9_quest_codec::NativePinnedJob9QuestCodecError),
+    Job9FirstCombat(dof100_storage::native_pinned_job9_first_combat_codec::NativePinnedJob9FirstCombatError),
+    Job9GroundRoll(dof100_domain::native_dgn3_ground_roll::NativeDgn3GroundError),
+    Job9GroundLedger(dof100_domain::native_dgn3_ground_ledger::NativeDgn3GroundLedgerError),
     Job9StoryRoomPlan(
         dof100_server::native_job9_story_room_session_plan::NativeJob9StoryRoomPlanError,
     ),
@@ -1055,6 +1071,7 @@ impl MysqlPinnedSkillRepository {
                             | PinnedSkillNamespace::Quest13
                             | PinnedSkillNamespace::StoryEntry14
                             | PinnedSkillNamespace::Material15
+                            | PinnedSkillNamespace::Combat17
                     ) {
                         E::CommitOutcomeUnknown
                     } else {

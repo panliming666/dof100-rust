@@ -24,10 +24,20 @@ use dof100_storage::{
     native_shared_document::NativeSharedDocumentRevision,
 };
 
+#[path = "pinned_native_job9_first_combat.rs"]
+mod first_combat;
+pub use first_combat::{
+    MysqlPinnedJob9FirstXpReceipt, MysqlPinnedJob9FirstWearReceipt,
+    SyntheticMysqlPinnedCombatConfig, SyntheticSqlJob9FirstCombatHostObservation,
+};
+
 pub(super) struct RoomAnchor {
     current: Job9CurrentRow,
     materials: SharedMaterialBalances,
     plan: NativeJob9StoryRoomSessionPlan,
+    effects: NativeJob9StoryRoomEffects,
+    combat: Option<first_combat::CombatAnchor>,
+    outcome_unknown: bool,
 }
 
 /// Private actual same in-process repo-bound synthetic host scope. No Clone,
@@ -60,16 +70,16 @@ impl MysqlPinnedJob9RoomObservation {
 }
 impl SyntheticSqlJob9StoryRoomSession<'_> {
     pub fn visit(&self) -> RoomVisit {
-        self.anchor.plan.visit()
+        self.anchor.combat.as_ref().map_or_else(|| self.anchor.plan.visit(), |combat| combat.visit())
     }
     pub fn loaded(&self) -> bool {
-        self.anchor.plan.loaded()
+        self.anchor.combat.as_ref().map_or_else(|| self.anchor.plan.loaded(), |combat| combat.loaded())
     }
     pub fn observation_revision(&self) -> u64 {
-        self.anchor.plan.observation_revision()
+        self.anchor.combat.as_ref().map_or_else(|| self.anchor.plan.observation_revision(), |combat| combat.observation_revision())
     }
     pub fn epoch(&self) -> NativeJob9StoryRoomEpoch {
-        self.anchor.plan.epoch()
+        self.anchor.combat.as_ref().map_or_else(|| self.anchor.plan.epoch(), |combat| combat.epoch())
     }
     pub fn materials(&self) -> &SharedMaterialBalances {
         &self.anchor.materials
@@ -155,6 +165,9 @@ pub(super) fn verify_committed_candidate(
         current: actual.clone(),
         materials,
         plan: staged,
+        effects,
+        combat: None,
+        outcome_unknown: false,
     })
 }
 
@@ -232,9 +245,11 @@ impl MysqlPinnedJob9QuestRepository {
         {
             return Err(E::WrongRepository);
         }
-        if self.inner.base.config.namespace != PinnedSkillNamespace::Material15 {
+        if !matches!(self.inner.base.config.namespace, PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17) {
             return Err(E::StageUnsupportedScope);
         }
+        if session.anchor.outcome_unknown { return Err(E::Job9OutcomeUnknown); }
+        if session.anchor.combat.is_some() { return Err(E::StageUnsupportedScope); }
         let pending: PendingNativeJob9StoryRoomPlan = self.inner.base.transaction(|tx| {
             let (stage, state) = self
                 .inner

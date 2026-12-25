@@ -46,7 +46,8 @@ pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterial
 mod room_session;
 pub use room_session::{
     MysqlPinnedJob9RoomObservation, SyntheticSqlJob9RoomHostObservation,
-    SyntheticSqlJob9StoryRoomSession,
+    SyntheticSqlJob9StoryRoomSession, MysqlPinnedJob9FirstXpReceipt, MysqlPinnedJob9FirstWearReceipt,
+    SyntheticMysqlPinnedCombatConfig, SyntheticSqlJob9FirstCombatHostObservation,
 };
 
 pub struct SyntheticMysqlPinnedQuestConfig {
@@ -151,6 +152,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             CurrentJob9Payload::Tutorial(_) => 0,
             CurrentJob9Payload::Accepted(p) => p.live_gold(),
             CurrentJob9Payload::StoryEntry(p) => p.quest().live_gold(),
+            CurrentJob9Payload::Combat(p) => p.live_gold(),
         }
     }
     pub fn current_skills(&self) -> &[InitialSkill] {
@@ -158,6 +160,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             CurrentJob9Payload::Tutorial(p) => p.current_skills(),
             CurrentJob9Payload::Accepted(p) => p.current_skills(),
             CurrentJob9Payload::StoryEntry(p) => p.quest().current_skills(),
+            CurrentJob9Payload::Combat(p) => p.current_skills(),
         }
     }
     pub fn current_skill_paid_sp(&self) -> u16 {
@@ -165,6 +168,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             CurrentJob9Payload::Tutorial(p) => p.current_skill_paid_sp(),
             CurrentJob9Payload::Accepted(p) => p.current_skill_paid_sp(),
             CurrentJob9Payload::StoryEntry(p) => p.quest().current_skill_paid_sp(),
+            CurrentJob9Payload::Combat(p) => p.current_skill_paid_sp(),
         }
     }
     pub fn raw_accepted_quests(&self) -> &[u32] {
@@ -172,6 +176,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             CurrentJob9Payload::Tutorial(p) => p.raw_accepted_quests(),
             CurrentJob9Payload::Accepted(p) => p.raw_accepted_quests(),
             CurrentJob9Payload::StoryEntry(p) => p.quest().raw_accepted_quests(),
+            CurrentJob9Payload::Combat(p) => p.raw_accepted_quests(),
         }
     }
     pub fn raw_completed_quests(&self) -> &[u32] {
@@ -179,18 +184,19 @@ impl MysqlPinnedJob9QuestCurrentRole {
             CurrentJob9Payload::Tutorial(p) => p.raw_completed_quests(),
             CurrentJob9Payload::Accepted(p) => p.raw_completed_quests(),
             CurrentJob9Payload::StoryEntry(p) => p.quest().raw_completed_quests(),
+            CurrentJob9Payload::Combat(p) => p.raw_completed_quests(),
         }
     }
     pub fn accepted_state(&self) -> Option<&ValidatedNativePinnedJob9QuestPayload> {
         match &self.row.role {
             CurrentJob9Payload::Accepted(p) => Some(p),
-            CurrentJob9Payload::Tutorial(_) | CurrentJob9Payload::StoryEntry(_) => None,
+            CurrentJob9Payload::Tutorial(_) | CurrentJob9Payload::StoryEntry(_) | CurrentJob9Payload::Combat(_) => None,
         }
     }
     pub fn tutorial_state(&self) -> Option<&ValidatedNativePinnedJob9TutorialPayload> {
         match &self.row.role {
             CurrentJob9Payload::Tutorial(p) => Some(p),
-            CurrentJob9Payload::Accepted(_) | CurrentJob9Payload::StoryEntry(_) => None,
+            CurrentJob9Payload::Accepted(_) | CurrentJob9Payload::StoryEntry(_) | CurrentJob9Payload::Combat(_) => None,
         }
     }
     pub fn story_entry_state(&self) -> Option<&ValidatedNativePinnedJob9StoryEntryPayload> {
@@ -198,6 +204,9 @@ impl MysqlPinnedJob9QuestCurrentRole {
             CurrentJob9Payload::StoryEntry(p) => Some(p),
             _ => None,
         }
+    }
+    pub fn first_combat_state(&self) -> Option<&dof100_storage::native_pinned_job9_first_combat_codec::ValidatedNativePinnedJob9FirstCombatPayload> {
+        match &self.row.role { CurrentJob9Payload::Combat(p) => Some(p), _ => None }
     }
     pub fn account(&self) -> &MysqlPinnedSkillAccountObservation {
         &self.row.account
@@ -379,7 +388,7 @@ impl MysqlPinnedJob9QuestRepository {
             let current =
                 self.inner
                     .read_current_any(tx, caller, member.identity.id, stage, &state)?;
-            if matches!(&current.role, CurrentJob9Payload::StoryEntry(_)) {
+            if matches!(&current.role, CurrentJob9Payload::StoryEntry(_) | CurrentJob9Payload::Combat(_)) {
                 return Err(E::StageUnsupportedScope);
             }
             if let CurrentJob9Payload::Tutorial(role) = &current.role
@@ -428,7 +437,7 @@ impl MysqlPinnedJob9QuestRepository {
                     })));
                 }
                 CurrentJob9Payload::Tutorial(role)=>role,
-                CurrentJob9Payload::StoryEntry(_)=>return Err(E::StageUnsupportedScope),
+                CurrentJob9Payload::StoryEntry(_) | CurrentJob9Payload::Combat(_)=>return Err(E::StageUnsupportedScope),
             };
             let selection=role_selection(role);
             let pending=codec.plan_first(&current.bytes,role,selection,quest).map_err(E::Job9QuestCodec)?;
@@ -488,7 +497,7 @@ impl MysqlPinnedJob9QuestRepository {
         ),
         E,
     > {
-        if effects.is_some() && self.inner.base.config.namespace != PinnedSkillNamespace::Material15
+        if effects.is_some() && !matches!(self.inner.base.config.namespace, PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17)
         {
             return Err(E::StageUnsupportedScope);
         }
