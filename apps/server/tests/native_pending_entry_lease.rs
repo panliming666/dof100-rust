@@ -90,7 +90,7 @@ fn initialize_document(repo: &MemoryNativeBirthRepository, who: AccountId) {
         .unwrap();
 }
 #[test]
-fn one_repository_actual_pending_lease_never_takes_over_and_exact_release_cannot_evict_new() {
+fn one_account_pending_lease_never_takes_over_and_exact_release_cannot_evict_new() {
     let repo = repo(Some(70));
     let first = birth(&repo, owner(1), b"First");
     let second = birth(&repo, owner(1), &[0x95, 0x32, 0x82, 0x36]);
@@ -131,6 +131,12 @@ fn one_repository_actual_pending_lease_never_takes_over_and_exact_release_cannot
         Some(NativeSelection4Error::Lease(E::BusyRole))
     );
     assert_eq!(
+        independent
+            .reserve_pending_entry(owner(1), &mut b, &issued, &second_admission, &doc)
+            .err(),
+        Some(NativeSelection4Error::Lease(E::BusyAccount))
+    );
+    assert_eq!(
         service
             .reserve_pending_entry(owner(1), &mut a, &issued, &second_admission, &doc)
             .err(),
@@ -140,7 +146,7 @@ fn one_repository_actual_pending_lease_never_takes_over_and_exact_release_cannot
         service.return_pending_entry_to_list(owner(2), &mut a, &r),
         Err(NativeSelection4Error::Lease(E::WrongOwner))
     );
-    // Same repo distinct account/role does not falsely become an account-wide lock.
+    // A different account can still reserve independently.
     let other_list = issue(&repo, owner(2));
     let other_doc = repo
         .observe_fresh_shared_document(realm(), PROFILE, owner(2))
@@ -166,6 +172,16 @@ fn one_repository_actual_pending_lease_never_takes_over_and_exact_release_cannot
         service.return_pending_entry_to_list(owner(1), &mut b, &r),
         Err(NativeSelection4Error::Lease(E::StaleReservation))
     );
+    assert_eq!(
+        service
+            .reserve_pending_entry(owner(1), &mut a, &issued, &second_admission, &doc)
+            .err(),
+        Some(NativeSelection4Error::Lease(E::BusyAccount))
+    );
+    // Explicitly release the account before sequentially selecting the sibling.
+    independent
+        .return_pending_entry_to_list(owner(1), &mut b, &replaced)
+        .unwrap();
     let new_second = service
         .reserve_pending_entry(owner(1), &mut a, &issued, &second_admission, &doc)
         .unwrap();
@@ -174,8 +190,8 @@ fn one_repository_actual_pending_lease_never_takes_over_and_exact_release_cannot
         service.return_pending_entry_to_list(owner(1), &mut a, &repeat),
         Err(NativeSelection4Error::Lease(E::StaleReservation))
     );
-    // Drop releases only a's second role, not b's replacement of first.
-    drop(a);
+    // Delayed cleanup of b's already returned connection cannot release a's sibling.
+    drop(b);
     let mut replacement = service
         .open_pending_entry_connection(owner(1), &issued)
         .unwrap();
@@ -183,8 +199,10 @@ fn one_repository_actual_pending_lease_never_takes_over_and_exact_release_cannot
         service
             .reserve_pending_entry(owner(1), &mut replacement, &issued, &admission, &doc)
             .err(),
-        Some(NativeSelection4Error::Lease(E::BusyRole))
+        Some(NativeSelection4Error::Lease(E::BusyAccount))
     );
+    // Drop a releases exactly its active sibling account token.
+    drop(a);
     let new_lease = service
         .reserve_pending_entry(owner(1), &mut replacement, &issued, &second_admission, &doc)
         .unwrap();
@@ -309,6 +327,98 @@ fn simultaneous_independent_connections_one_actual_pending_reservation() {
         repo.observe_pinned_account(realm(), PROFILE, owner(1))
             .unwrap(),
         *admission.account()
+    );
+}
+
+#[test]
+fn simultaneous_sibling_connections_only_one_account_reservation_and_sequential_switch() {
+    let repo = repo(Some(70));
+    let first = birth(&repo, owner(1), b"RaceFirst");
+    let second = birth(&repo, owner(1), b"RaceSecond");
+    initialize_document(&repo, owner(1));
+    let service = NativeSelection4Service::new(&repo);
+    let independent = NativeSelection4Service::new(&repo);
+    let issued = issue(&repo, owner(1));
+    let doc = repo
+        .observe_fresh_shared_document(realm(), PROFILE, owner(1))
+        .unwrap();
+    let a_role = service
+        .observe_document_confirmed_pending_admission(owner(1), &issued, &[0, 0], &doc)
+        .unwrap();
+    let b_role = independent
+        .observe_document_confirmed_pending_admission(owner(1), &issued, &[1, 0], &doc)
+        .unwrap();
+    let mut a = service
+        .open_pending_entry_connection(owner(1), &issued)
+        .unwrap();
+    let mut b = independent
+        .open_pending_entry_connection(owner(1), &issued)
+        .unwrap();
+    let gate = Barrier::new(2);
+    let (left, right) = thread::scope(|scope| {
+        let l = scope.spawn(|| {
+            gate.wait();
+            service.reserve_pending_entry(owner(1), &mut a, &issued, &a_role, &doc)
+        });
+        let r = scope.spawn(|| {
+            gate.wait();
+            independent.reserve_pending_entry(owner(1), &mut b, &issued, &b_role, &doc)
+        });
+        (l.join().unwrap(), r.join().unwrap())
+    });
+    assert_eq!(left.is_ok() as usize + right.is_ok() as usize, 1);
+    if let Ok(winner) = left {
+        assert_eq!(winner.role().identity().id, first);
+        assert_eq!(
+            right.err(),
+            Some(NativeSelection4Error::Lease(E::BusyAccount))
+        );
+        service
+            .return_pending_entry_to_list(owner(1), &mut a, &winner)
+            .unwrap();
+        let second_lease = independent
+            .reserve_pending_entry(owner(1), &mut b, &issued, &b_role, &doc)
+            .unwrap();
+        assert_eq!(second_lease.role().identity().id, second);
+        assert_eq!(
+            service.return_pending_entry_to_list(owner(1), &mut a, &winner),
+            Err(NativeSelection4Error::Lease(E::StaleReservation))
+        );
+        assert!(
+            independent
+                .reserve_pending_entry(owner(1), &mut b, &issued, &b_role, &doc)
+                .unwrap()
+                .same_reservation(&second_lease)
+        );
+    } else {
+        assert_eq!(
+            left.err(),
+            Some(NativeSelection4Error::Lease(E::BusyAccount))
+        );
+        let winner = right.unwrap();
+        assert_eq!(winner.role().identity().id, second);
+        independent
+            .return_pending_entry_to_list(owner(1), &mut b, &winner)
+            .unwrap();
+        let first_lease = service
+            .reserve_pending_entry(owner(1), &mut a, &issued, &a_role, &doc)
+            .unwrap();
+        assert_eq!(first_lease.role().identity().id, first);
+        assert_eq!(
+            independent.return_pending_entry_to_list(owner(1), &mut b, &winner),
+            Err(NativeSelection4Error::Lease(E::StaleReservation))
+        );
+        assert!(
+            service
+                .reserve_pending_entry(owner(1), &mut a, &issued, &a_role, &doc)
+                .unwrap()
+                .same_reservation(&first_lease)
+        );
+    }
+    assert_eq!(
+        repo.observe_pinned_account(realm(), PROFILE, owner(1))
+            .unwrap(),
+        *a_role.account()
     );
 }
 

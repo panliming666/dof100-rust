@@ -21,6 +21,7 @@ pub enum SqlPendingEntryError {
     WrongAdmission,
     Closed,
     BusyRole,
+    BusyAccount,
     ReturnToListRequired,
     StaleReservation,
     Unavailable,
@@ -31,6 +32,7 @@ struct ActiveToken {
     generation: Arc<()>,
 }
 struct Entry<'repo> {
+    character: CharacterId,
     connection: Arc<()>,
     generation: Arc<()>,
     proof: Arc<MysqlPinnedPreparedEntrySubset<'repo>>,
@@ -39,10 +41,11 @@ struct Entry<'repo> {
 /// The trusted host creates exactly one wrapper for its shared repository
 /// and uses it for all local connections/services. Independently created
 /// wrappers, repository instances or processes do NOT share presence.
+/// Each account has at most one reservation across all roles in this host.
 /// No SQL table, role write or global uniqueness claim.
 pub struct SqlPendingEntryHost<'repo> {
     repository: &'repo MysqlPinnedSkillRepository,
-    registry: Mutex<BTreeMap<CharacterId, Entry<'repo>>>,
+    registry: Mutex<BTreeMap<AccountId, Entry<'repo>>>,
 }
 
 /// Non-cloneable local connection identity. Opening it merely binds the
@@ -104,13 +107,14 @@ impl<'host, 'repo> SqlPendingEntryConnection<'host, 'repo> {
             return Ok(());
         };
         let mut registry = self.host.registry.lock().map_err(|_| E::Unavailable)?;
-        let entry = registry.get(&active.character).ok_or(E::StaleReservation)?;
-        if !Arc::ptr_eq(&entry.connection, &self.token)
+        let entry = registry.get(&self.owner).ok_or(E::StaleReservation)?;
+        if entry.character != active.character
+            || !Arc::ptr_eq(&entry.connection, &self.token)
             || !Arc::ptr_eq(&entry.generation, &active.generation)
         {
             return Err(E::StaleReservation);
         }
-        registry.remove(&active.character);
+        registry.remove(&self.owner);
         self.active = None;
         Ok(())
     }
@@ -215,8 +219,9 @@ impl<'repo> SqlPendingEntryHost<'repo> {
             if active.character != character {
                 return Err(E::ReturnToListRequired);
             }
-            let entry = registry.get(&character).ok_or(E::StaleReservation)?;
-            if !Arc::ptr_eq(&entry.connection, &connection.token)
+            let entry = registry.get(&caller).ok_or(E::StaleReservation)?;
+            if entry.character != character
+                || !Arc::ptr_eq(&entry.connection, &connection.token)
                 || !Arc::ptr_eq(&entry.generation, &active.generation)
             {
                 return Err(E::StaleReservation);
@@ -226,8 +231,12 @@ impl<'repo> SqlPendingEntryHost<'repo> {
             }
             (Arc::clone(&entry.generation), Arc::clone(&entry.proof))
         } else {
-            if registry.contains_key(&character) {
-                return Err(E::BusyRole);
+            if let Some(entry) = registry.get(&caller) {
+                return Err(if entry.character == character {
+                    E::BusyRole
+                } else {
+                    E::BusyAccount
+                });
             }
             if registry
                 .values()
@@ -238,8 +247,9 @@ impl<'repo> SqlPendingEntryHost<'repo> {
             let generation = Arc::new(());
             let proof = Arc::new(current);
             registry.insert(
-                character,
+                caller,
                 Entry {
+                    character,
                     connection: Arc::clone(&connection.token),
                     generation: Arc::clone(&generation),
                     proof: Arc::clone(&proof),
