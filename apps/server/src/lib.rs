@@ -262,7 +262,7 @@ mod account_cargo_wire;
 mod seria21;
 pub use seria21::{
     CommittedSeria21, Seria21BagChange, Seria21Context, Seria21Phase, Seria21ProjectionError,
-    Seria21Service, TrustedSeria21Projection,
+    Seria21Service, StagedSeria21Service, TrustedSeria21Projection,
 };
 
 mod native_collection;
