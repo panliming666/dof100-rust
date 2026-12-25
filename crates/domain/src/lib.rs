@@ -512,3 +512,5 @@ pub mod native_black_crow_522_route_metadata;
 pub mod native_expert_rank;
 pub mod native_title_history_metadata;
 pub mod native_weapon_grade_400_416;
+
+pub mod native_job9_tp_display;
