@@ -74,7 +74,9 @@ fn committed_birth(
     job: u8,
     branch: u8,
 ) -> NativePinnedCommittedRoleRecord {
-    let before = store.observe_pinned_account(realm(), PROFILE, owner()).unwrap();
+    let before = store
+        .observe_pinned_account(realm(), PROFILE, owner())
+        .unwrap();
     let request = NativePinnedRosterRequest {
         realm: realm(),
         profile_id: PROFILE.into(),
@@ -95,10 +97,7 @@ fn committed_birth(
         .clone();
     if job == 9 {
         let prepared = prepared.unwrap();
-        assert_eq!(
-            codec().encode_fresh(&role).unwrap(),
-            prepared.live_bytes()
-        );
+        assert_eq!(codec().encode_fresh(&role).unwrap(), prepared.live_bytes());
         assert_eq!(
             NativePinnedBirthCodec::new(nz(1), PROFILE)
                 .unwrap()
@@ -130,11 +129,7 @@ fn scope(payload: &ValidatedNativePinnedJob9TutorialPayload) -> NativeJob9Tutori
     }
 }
 
-fn death(
-    payload: &ValidatedNativePinnedJob9TutorialPayload,
-    map: u32,
-    actor: u16,
-) -> Event {
+fn death(payload: &ValidatedNativePinnedJob9TutorialPayload, map: u32, actor: u16) -> Event {
     Event::Death(TrustedJob9TutorialDeath {
         scope: scope(payload),
         expected_revision: payload.ledger().unwrap().revision(),
@@ -143,12 +138,7 @@ fn death(
     })
 }
 
-fn loaded(
-    payload: &ValidatedNativePinnedJob9TutorialPayload,
-    map: u32,
-    x: u8,
-    y: u8,
-) -> Event {
+fn loaded(payload: &ValidatedNativePinnedJob9TutorialPayload, map: u32, x: u8, y: u8) -> Event {
     Event::Loaded(TrustedJob9TutorialLoad {
         scope: scope(payload),
         expected_revision: payload.ledger().unwrap().revision(),
@@ -171,7 +161,9 @@ fn started(
     payload: &ValidatedNativePinnedJob9TutorialPayload,
 ) -> ValidatedNativePinnedJob9TutorialPayload {
     let event = Event::Start(scope(payload));
-    let pending = codec.plan_event(payload, selection(payload), event).unwrap();
+    let pending = codec
+        .plan_event(payload, selection(payload), event)
+        .unwrap();
     codec
         .revalidate_event(payload, selection(payload), event, &pending)
         .unwrap();
@@ -213,17 +205,25 @@ fn exact_actual_birth_anchor_then_pure_16_kill_current_role_trace() {
         for room in route.rooms {
             let event = loaded(&p, room.map, room.x, room.y);
             let pending = codec.plan_event(&p, selection(&p), event).unwrap();
-            codec.revalidate_event(&p, selection(&p), event, &pending).unwrap();
+            codec
+                .revalidate_event(&p, selection(&p), event, &pending)
+                .unwrap();
             assert!(pending.changes_state());
             assert_eq!(pending.progression(), None);
             assert_eq!(pending.completion(), None);
             p = codec
-                .decode(pending.after_bytes(), role.identity(), pending.after().revision())
+                .decode(
+                    pending.after_bytes(),
+                    role.identity(),
+                    pending.after().revision(),
+                )
                 .unwrap();
             for &actor in room.enemies {
                 let event = death(&p, room.map, actor);
                 let pending = codec.plan_event(&p, selection(&p), event).unwrap();
-                codec.revalidate_event(&p, selection(&p), event, &pending).unwrap();
+                codec
+                    .revalidate_event(&p, selection(&p), event, &pending)
+                    .unwrap();
                 if first_pending.is_none() {
                     first_pending = Some(pending.clone());
                 }
@@ -233,7 +233,10 @@ fn exact_actual_birth_anchor_then_pure_16_kill_current_role_trace() {
                 assert_eq!(progress.applied_character_exp, 78);
                 assert_eq!(progress.after.total_exp(), kills * 78);
                 assert_eq!(progress.after.level(), level);
-                assert_eq!(progress.after.natural_points().sp, if level == 1 { 0 } else { 30 });
+                assert_eq!(
+                    progress.after.natural_points().sp,
+                    if level == 1 { 0 } else { 30 }
+                );
                 assert_eq!(pending.completion().is_some(), kills == 16);
                 if kills == 13 {
                     assert_eq!(progress.before.total_exp(), 936);
@@ -242,7 +245,11 @@ fn exact_actual_birth_anchor_then_pure_16_kill_current_role_trace() {
                     assert_eq!(progress.natural_points_increase.sp, 30);
                 }
                 p = codec
-                    .decode(pending.after_bytes(), role.identity(), pending.after().revision())
+                    .decode(
+                        pending.after_bytes(),
+                        role.identity(),
+                        pending.after().revision(),
+                    )
                     .unwrap();
                 assert_eq!(&p, pending.after());
                 assert_eq!(p.birth_bytes(), old_birth.as_slice());
@@ -297,7 +304,9 @@ fn exact_actual_birth_anchor_then_pure_16_kill_current_role_trace() {
         );
         // Actual Memory role was NOT mutated by any pure plan.
         assert_eq!(
-            store.load_pinned_role(realm(), PROFILE, owner(), role.identity().id).unwrap(),
+            store
+                .load_pinned_role(realm(), PROFILE, owner(), role.identity().id)
+                .unwrap(),
             role
         );
     }
@@ -321,10 +330,18 @@ fn scope_stale_start_and_invalid_event_are_not_authority() {
         codec.plan_event(&p, selection(&p), Event::Start(s)),
         Err(T::AlreadyStarted)
     );
-    assert!(codec.plan_event(&p, selection(&p), loaded(&p, 61008, 1, 0)).is_err());
-    let first = codec.plan_event(&p, selection(&p), loaded(&p, 61007, 0, 0)).unwrap();
+    assert!(
+        codec
+            .plan_event(&p, selection(&p), loaded(&p, 61008, 1, 0))
+            .is_err()
+    );
+    let first = codec
+        .plan_event(&p, selection(&p), loaded(&p, 61007, 0, 0))
+        .unwrap();
     let p = first.after();
-    let next = codec.plan_event(p, selection(p), loaded(p, 61008, 1, 0)).unwrap();
+    let next = codec
+        .plan_event(p, selection(p), loaded(p, 61008, 1, 0))
+        .unwrap();
     let p = next.after();
     let event = death(p, 61008, 401);
     let one = codec.plan_event(p, selection(p), event).unwrap();
@@ -334,9 +351,21 @@ fn scope_stale_start_and_invalid_event_are_not_authority() {
         codec.revalidate_event(after, selection(after), death(after, 61008, 402), &one),
         Err(T::RequestMismatch)
     );
-    assert!(codec.plan_event(after, selection(after), death(after, 61009, 401)).is_err());
-    assert!(codec.plan_event(after, selection(after), death(after, 61008, 403)).is_err());
-    assert!(codec.plan_c475_after_complete(after, selection(after), s, 3).is_err());
+    assert!(
+        codec
+            .plan_event(after, selection(after), death(after, 61009, 401))
+            .is_err()
+    );
+    assert!(
+        codec
+            .plan_event(after, selection(after), death(after, 61008, 403))
+            .is_err()
+    );
+    assert!(
+        codec
+            .plan_c475_after_complete(after, selection(after), s, 3)
+            .is_err()
+    );
 }
 
 #[test]
@@ -346,11 +375,17 @@ fn crc_recomputed_header_ledger_scope_xp_and_projection_tampering_rejects() {
     let codec = codec();
     let initial = initial(&codec, &role);
     let p = started(&codec, &initial);
-    let next = codec.plan_event(&p, selection(&p), loaded(&p, 61007, 0, 0)).unwrap();
+    let next = codec
+        .plan_event(&p, selection(&p), loaded(&p, 61007, 0, 0))
+        .unwrap();
     let p = next.after();
-    let next = codec.plan_event(p, selection(p), loaded(p, 61008, 1, 0)).unwrap();
+    let next = codec
+        .plan_event(p, selection(p), loaded(p, 61008, 1, 0))
+        .unwrap();
     let p = next.after();
-    let one = codec.plan_event(p, selection(p), death(p, 61008, 401)).unwrap();
+    let one = codec
+        .plan_event(p, selection(p), death(p, 61008, 401))
+        .unwrap();
     let bytes = one.after_bytes();
     let p = one.after();
     assert_eq!(&bytes[..4], b"NPT1");
@@ -362,34 +397,66 @@ fn crc_recomputed_header_ledger_scope_xp_and_projection_tampering_rejects() {
         let mut bad = bytes.to_vec();
         bad[index] ^= 0x80;
         repair_crc(&mut bad);
-        assert!(codec.decode(&bad, p.identity(), p.revision()).is_err(), "offset {index}");
+        assert!(
+            codec.decode(&bad, p.identity(), p.revision()).is_err(),
+            "offset {index}"
+        );
     }
     let mut bad = bytes.to_vec();
     *bad.last_mut().unwrap() ^= 1;
-    assert_eq!(codec.decode(&bad, p.identity(), p.revision()), Err(E::ChecksumMismatch));
+    assert_eq!(
+        codec.decode(&bad, p.identity(), p.revision()),
+        Err(E::ChecksumMismatch)
+    );
     for end in 0..bytes.len() {
-        assert!(codec.decode(&bytes[..end], p.identity(), p.revision()).is_err());
+        assert!(
+            codec
+                .decode(&bytes[..end], p.identity(), p.revision())
+                .is_err()
+        );
     }
     let mut bad = bytes.to_vec();
     bad.insert(bad.len() - 4, 0);
     repair_crc(&mut bad);
-    assert_eq!(codec.decode(&bad, p.identity(), p.revision()), Err(E::TrailingData));
     assert_eq!(
-        codec.decode(&vec![0; MAX_NATIVE_PINNED_JOB9_TUTORIAL_BYTES + 1], p.identity(), p.revision()),
+        codec.decode(&bad, p.identity(), p.revision()),
+        Err(E::TrailingData)
+    );
+    assert_eq!(
+        codec.decode(
+            &vec![0; MAX_NATIVE_PINNED_JOB9_TUTORIAL_BYTES + 1],
+            p.identity(),
+            p.revision()
+        ),
         Err(E::TooLarge)
     );
-    assert_eq!(codec.decode(bytes, p.identity(), p.revision() + 1), Err(E::RevisionMismatch));
+    assert_eq!(
+        codec.decode(bytes, p.identity(), p.revision() + 1),
+        Err(E::RevisionMismatch)
+    );
     let mut foreign = p.identity().clone();
     foreign.owner = AccountId::new(2).unwrap();
     assert!(codec.decode(bytes, &foreign, p.revision()).is_err());
-    assert!(NativePinnedLiveCodec::new(nz(1), PROFILE).unwrap().decode(bytes, p.identity(), p.revision()).is_err());
-    assert!(NativePinnedSkillCodec::new(nz(1), PROFILE).unwrap().decode(bytes, p.identity(), p.revision()).is_err());
+    assert!(
+        NativePinnedLiveCodec::new(nz(1), PROFILE)
+            .unwrap()
+            .decode(bytes, p.identity(), p.revision())
+            .is_err()
+    );
+    assert!(
+        NativePinnedSkillCodec::new(nz(1), PROFILE)
+            .unwrap()
+            .decode(bytes, p.identity(), p.revision())
+            .is_err()
+    );
     // Run IDs in decoded bytes are data, not provenance: with a valid CRC
     // and nonzero ID, only the independent current run scope may plan events.
     let mut different_run = bytes.to_vec();
     different_run[64..72].copy_from_slice(&9u64.to_le_bytes());
     repair_crc(&mut different_run);
-    let other = codec.decode(&different_run, p.identity(), p.revision()).unwrap();
+    let other = codec
+        .decode(&different_run, p.identity(), p.revision())
+        .unwrap();
     assert_eq!(other.ledger().unwrap().scope().run, nz(9));
     assert_eq!(
         codec.plan_event(&other, selection(&other), death(p, 61008, 402)),
@@ -434,5 +501,8 @@ fn other_career_and_actual_nonfresh_starter_state_cannot_be_encoded_as_npt1() {
     fake.extend_from_slice(&moved_projection);
     fake.extend_from_slice(&[0; 4]);
     repair_crc(&mut fake);
-    assert_eq!(codec().decode(&fake, role.identity(), 1), Err(E::UnsupportedState));
+    assert_eq!(
+        codec().decode(&fake, role.identity(), 1),
+        Err(E::UnsupportedState)
+    );
 }

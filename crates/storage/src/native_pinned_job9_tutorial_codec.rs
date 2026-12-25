@@ -5,8 +5,7 @@ use super::{
     NativePinnedLiveSelection, ValidatedNativePinnedLivePayload,
 };
 use crate::{
-    memory_native_birth::NativePinnedCommittedRoleRecord,
-    native_birth_codec::crc32,
+    memory_native_birth::NativePinnedCommittedRoleRecord, native_birth_codec::crc32,
     native_pinned_birth_codec::ValidatedNativePinnedBirthPayload,
 };
 use dof100_domain::{
@@ -354,9 +353,8 @@ impl NativePinnedJob9TutorialCodec {
         if &header[..4] != MAGIC {
             return Err(E::InvalidMagic);
         }
-        let u64_at = |at: usize| {
-            u64::from_le_bytes(header[at..at + 8].try_into().expect("fixed header"))
-        };
+        let u64_at =
+            |at: usize| u64::from_le_bytes(header[at..at + 8].try_into().expect("fixed header"));
         if u16::from_le_bytes([header[4], header[5]]) != NATIVE_PINNED_JOB9_TUTORIAL_CODEC_VERSION {
             return Err(E::UnsupportedVersion);
         }
@@ -398,11 +396,13 @@ impl NativePinnedJob9TutorialCodec {
         let (run_delta, terminal_hint) = if ledger_len == 0 {
             (0, false)
         } else {
-            let local_revision = u64::from_le_bytes(
-                ledger_bytes[39..47].try_into().map_err(|_| E::Truncated)?,
-            );
+            let local_revision =
+                u64::from_le_bytes(ledger_bytes[39..47].try_into().map_err(|_| E::Truncated)?);
             let terminal = ledger_bytes[36] == 6 && ledger_bytes[37..39] == [255, 255];
-            (local_revision.checked_add(1).ok_or(E::RevisionMismatch)?, terminal)
+            (
+                local_revision.checked_add(1).ok_or(E::RevisionMismatch)?,
+                terminal,
+            )
         };
         let asset_revision = revision.checked_sub(run_delta).ok_or(E::RevisionMismatch)?;
         // First supported full route has no verified wear-change/durability
@@ -413,9 +413,9 @@ impl NativePinnedJob9TutorialCodec {
         let inner_revision = asset_revision
             .checked_add(u64::from(u8::from(terminal_hint)))
             .ok_or(E::RevisionMismatch)?;
-        let projection = self
-            .projection
-            .decode(projection_bytes, expected_identity, inner_revision)?;
+        let projection =
+            self.projection
+                .decode(projection_bytes, expected_identity, inner_revision)?;
         let birth = projection.birth();
         if birth.profile().career().job() != 9
             || birth.profile().career().branch() != 0
@@ -487,7 +487,9 @@ impl NativePinnedJob9TutorialCodec {
             || scope.realm != selection.realm
             || scope.owner != selection.owner
             || scope.character != selection.character
-            || before.ledger().is_some_and(|ledger| ledger.scope() != scope)
+            || before
+                .ledger()
+                .is_some_and(|ledger| ledger.scope() != scope)
         {
             return Err(E::WrongScope);
         }
@@ -538,17 +540,14 @@ impl NativePinnedJob9TutorialCodec {
                 )
             }
             NativePinnedJob9TutorialEvent::Loaded(load) => (
-                before
-                    .ledger()
-                    .ok_or(E::NotStarted)?
-                    .plan_loaded(
-                        load.scope,
-                        load.expected_revision,
-                        current_xp,
-                        load.map,
-                        load.x,
-                        load.y,
-                    )?,
+                before.ledger().ok_or(E::NotStarted)?.plan_loaded(
+                    load.scope,
+                    load.expected_revision,
+                    current_xp,
+                    load.map,
+                    load.x,
+                    load.y,
+                )?,
                 None,
                 None,
             ),
@@ -562,7 +561,10 @@ impl NativePinnedJob9TutorialCodec {
         };
         let changed = before.ledger() != Some(&ledger);
         let after_revision = if changed {
-            before.revision().checked_add(1).ok_or(E::RevisionOverflow)?
+            before
+                .revision()
+                .checked_add(1)
+                .ok_or(E::RevisionOverflow)?
         } else {
             before.revision()
         };
