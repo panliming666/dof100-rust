@@ -85,7 +85,10 @@ fn unknown_nonordinary_wrong_location_and_invalid_role_refused() {
             ..f
         },
         OrdinaryTownSelfFacts { role_id: 0, ..f },
-        OrdinaryTownSelfFacts { role_id: 65536, ..f },
+        OrdinaryTownSelfFacts {
+            role_id: 65536,
+            ..f
+        },
         OrdinaryTownSelfFacts { town: 39, ..f },
         OrdinaryTownSelfFacts { area: 0, ..f },
         OrdinaryTownSelfFacts { area: 257, ..f },
