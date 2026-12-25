@@ -369,7 +369,10 @@ fn simultaneous_sibling_connections_only_one_account_reservation_and_sequential_
     assert_eq!(left.is_ok() as usize + right.is_ok() as usize, 1);
     if let Ok(winner) = left {
         assert_eq!(winner.role().identity().id, first);
-        assert_eq!(right.err(), Some(NativeSelection4Error::Lease(E::BusyAccount)));
+        assert_eq!(
+            right.err(),
+            Some(NativeSelection4Error::Lease(E::BusyAccount))
+        );
         service
             .return_pending_entry_to_list(owner(1), &mut a, &winner)
             .unwrap();
@@ -381,12 +384,17 @@ fn simultaneous_sibling_connections_only_one_account_reservation_and_sequential_
             service.return_pending_entry_to_list(owner(1), &mut a, &winner),
             Err(NativeSelection4Error::Lease(E::StaleReservation))
         );
-        assert!(independent
-            .reserve_pending_entry(owner(1), &mut b, &issued, &b_role, &doc)
-            .unwrap()
-            .same_reservation(&second_lease));
+        assert!(
+            independent
+                .reserve_pending_entry(owner(1), &mut b, &issued, &b_role, &doc)
+                .unwrap()
+                .same_reservation(&second_lease)
+        );
     } else {
-        assert_eq!(left.err(), Some(NativeSelection4Error::Lease(E::BusyAccount)));
+        assert_eq!(
+            left.err(),
+            Some(NativeSelection4Error::Lease(E::BusyAccount))
+        );
         let winner = right.unwrap();
         assert_eq!(winner.role().identity().id, second);
         independent
@@ -400,13 +408,16 @@ fn simultaneous_sibling_connections_only_one_account_reservation_and_sequential_
             independent.return_pending_entry_to_list(owner(1), &mut b, &winner),
             Err(NativeSelection4Error::Lease(E::StaleReservation))
         );
-        assert!(service
-            .reserve_pending_entry(owner(1), &mut a, &issued, &a_role, &doc)
-            .unwrap()
-            .same_reservation(&first_lease));
+        assert!(
+            service
+                .reserve_pending_entry(owner(1), &mut a, &issued, &a_role, &doc)
+                .unwrap()
+                .same_reservation(&first_lease)
+        );
     }
     assert_eq!(
-        repo.observe_pinned_account(realm(), PROFILE, owner(1)).unwrap(),
+        repo.observe_pinned_account(realm(), PROFILE, owner(1))
+            .unwrap(),
         *a_role.account()
     );
 }
