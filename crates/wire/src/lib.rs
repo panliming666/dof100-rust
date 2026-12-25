@@ -440,3 +440,6 @@ mod native_disassembly_reply_shape;
 pub use native_disassembly_reply_shape::{
     NativeDisassemblyGrantRow, NativeDisassemblyReplyShape, NativeOwnMachineReplyFields,
 };
+
+mod native_return7;
+pub use native_return7::{NATIVE_RETURN7_REPLY_KEY, NativeReturn7ReplyShape, NativeReturn7Request};
