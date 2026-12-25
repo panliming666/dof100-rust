@@ -1,4 +1,4 @@
-name: Rust 狩猎、任务对象及技能面板快速验证
+name: Rust 同日入场状态和原版教程角色编码验证
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -10,29 +10,29 @@ concurrency:
 jobs:
   next-slices:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Use validated toolchain
+      - name: Use validated Rust toolchain
         run: |
-          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
           rustup override set 1.100.1
-      - name: Check formatting
-        run: cargo fmt --all --check
-      - name: Targeted original-source regression tests
+      - name: Check workspace and adapter formats
+        shell: bash
+        run: |
+          status=0
+          cargo fmt --all --check || status=1
+          cargo fmt --all --check --manifest-path adapters/mysql/Cargo.toml || status=1
+          exit "$status"
+      - name: Targeted authoritative-state and codec unit tests
         run: |
           set -euo pipefail
-          cargo test -p dof100-domain --test native_hunt_batch_contract --locked --offline
-          cargo test -p dof100-server --test native_hunt_projection --locked --offline
-          cargo test -p dof100-domain --test native_quest_object_contract --locked --offline
-          cargo test -p dof100-wire --test native_skill_panel19 --locked --offline
-          cargo test -p dof100-domain --test native_job9_tutorial_xp --locked --offline
-          cargo test -p dof100-wire --test native_entry_quest_view --locked --offline
-          cargo test -p dof100-wire --test native_legacy_pc_claims --locked --offline
-          cargo test -p dof100-domain --test content_stage --locked --offline
-          cargo test -p dof100-server --test content_stage_config --locked --offline
-          cargo test -p dof100-domain --test native_stage_manifest --locked --offline
-          cargo test -p dof100-server --test seria21 --locked --offline
-          cargo test -p dof100-storage --test memory_native_stage_tutorial --locked --offline
+          cargo test -p dof100-server --test native_same_day_entry_parts --locked --offline
+          cargo test -p dof100-storage --test native_pinned_job9_tutorial_codec --locked --offline
+      - name: Test standalone MySQL adapter without live database
+        run: |
+          set -euo pipefail
+          cargo fetch --locked --manifest-path adapters/mysql/Cargo.toml
+          cargo test --locked --offline --manifest-path adapters/mysql/Cargo.toml

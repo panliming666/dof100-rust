@@ -13,7 +13,8 @@ use dof100_mysql_adapter::pinned_native_creation5::{
     MysqlNativeCreation5Service,
 };
 use dof100_mysql_adapter::pinned_native_skill::{
-    MysqlPinnedCurrentEntryState, MysqlPinnedSkillError as E, MysqlPinnedSkillRepository,
+    MysqlPinnedCurrentEntryState, MysqlPinnedPreparedEntrySubset,
+    MysqlPinnedPreparedEntrySubsetError as PE, MysqlPinnedSkillError as E, MysqlPinnedSkillRepository,
     MysqlPinnedSkillSelectionError as S4, MysqlPinnedSkillTutorialStart,
     SyntheticMysqlPinnedEntryConfig, SyntheticSqlPinnedTownObservation,
 };
@@ -92,6 +93,21 @@ fn assert_entry(state: &MysqlPinnedCurrentEntryState) {
         (128, u64::from(u32::MAX))
     );
 }
+fn assert_prepared_subset(
+    subset: &MysqlPinnedPreparedEntrySubset<'_>,
+    role: &ValidatedNativePinnedSkillPayload,
+) {
+    assert_eq!(subset.phase().pending().role(), role);
+    assert_entry(subset.phase().pending().entry_state().unwrap());
+    assert_eq!(
+        subset.phase().plan().pre_ack(),
+        subset.phase().plan().post_refresh()
+    );
+    assert_eq!(subset.parts().notices426(), &[0]);
+    assert_eq!(subset.parts().tutorial715(), &[0]);
+    assert_eq!(subset.parts().fatigue36(), &[0, 0, 156, 0, 0, 0, 0, 0, 0, 0]);
+}
+
 fn birth(
     store: &MysqlPinnedSkillRepository,
     who: u64,
@@ -152,6 +168,17 @@ fn mysql_pinned_native_entry_state_contract() {
     let r = realm(11001);
     let service = MysqlNativeCreation5Service::new(&store);
     let fresh = store.observe_shared_document(r, PROFILE).unwrap();
+    // No issued proof on an actual uninitialized shared document; the
+    // new prepared API cannot be called with descriptive/fabricated rows.
+    let before_genesis = service
+        .observe_trusted_character_list(r, PROFILE, owner(1))
+        .unwrap();
+    assert_eq!(
+        store
+            .issue_ordinary_selection_list(owner(1), &before_genesis, 22)
+            .err(),
+        Some(S4::Storage(E::SharedDocumentUninitialized))
+    );
     store.commit_shared_genesis(&fresh).unwrap();
     let original = store.observe_account(r, PROFILE, owner(1)).unwrap();
     assert_eq!(original.world_revision, 100);
@@ -227,6 +254,42 @@ fn mysql_pinned_native_entry_state_contract() {
     assert!(!same.plan().refresh_changes_state());
     assert_eq!(same.plan().pre_ack().fatigue().remaining(), 156);
     assert_eq!(same.plan().post_refresh().fatigue().remaining(), 156);
+    let prepared = store
+        .observe_prepared_entry_subset(owner(1), &issued, 0, NOW)
+        .unwrap();
+    assert_prepared_subset(&prepared, &one);
+    assert!(prepared.phase().pending().belongs_to(&issued));
+    assert_eq!(prepared.phase().pending().account(), &before);
+    for wrong_day in [NOW - 86400, NOW + 86400] {
+        assert_eq!(
+            store
+                .observe_prepared_entry_subset(owner(1), &issued, 0, wrong_day)
+                .err(),
+            Some(PE::Projection(
+                dof100_server::NativeSameDayEntryPartsError::NotSameDay
+            ))
+        );
+    }
+    for (caller, index, when, error) in [
+        (owner(1), 0, -1, S4::Storage(E::EntryStateClock)),
+        (owner(2), 0, NOW, S4::WrongSelection),
+        (owner(1), 100, NOW, S4::InvalidIndex),
+    ] {
+        assert_eq!(
+            store
+                .observe_prepared_entry_subset(caller, &issued, index, when)
+                .err(),
+            Some(PE::Selection(error))
+        );
+    }
+    let other_repository = open(11001);
+    assert_eq!(
+        other_repository
+            .observe_prepared_entry_subset(owner(1), &issued, 0, NOW)
+            .err(),
+        Some(PE::Selection(S4::WrongSelection))
+    );
+    assert_eq!(store.observe_account(r, PROFILE, owner(1)).unwrap(), before);
     let next_day = store
         .observe_selection_entry_phase(owner(1), &issued, 0, NOW + 86400)
         .unwrap();
@@ -273,6 +336,11 @@ fn mysql_pinned_native_entry_state_contract() {
         .unwrap();
     assert_eq!(pending2.pending().role(), &two);
     assert_entry(pending2.pending().entry_state().unwrap());
+    let prepared2 = store
+        .observe_prepared_entry_subset(owner(2), &issued2, 0, NOW)
+        .unwrap();
+    assert_prepared_subset(&prepared2, &two);
+    assert!(prepared2.phase().pending().belongs_to(&issued2));
 
     // Preserve the existing restricted tutorial/fixed-level2/skill/move
     // lifecycle in the same actual row; this is NOT the full job9 per-kill
@@ -373,6 +441,12 @@ fn mysql_pinned_native_entry_state_contract() {
             .err(),
         Some(S4::StaleSelection)
     );
+    assert_eq!(
+        store
+            .observe_prepared_entry_subset(owner(1), &issued, 0, NOW)
+            .err(),
+        Some(PE::Selection(S4::StaleSelection))
+    );
     let fresh_host = service
         .observe_trusted_character_list(r, PROFILE, owner(1))
         .unwrap();
@@ -384,6 +458,10 @@ fn mysql_pinned_native_entry_state_contract() {
         .unwrap();
     assert_eq!(progressed.pending().role(), moved.role());
     assert_entry(progressed.pending().entry_state().unwrap());
+    let prepared_progressed = store
+        .observe_prepared_entry_subset(owner(1), &fresh_list, 0, NOW)
+        .unwrap();
+    assert_prepared_subset(&prepared_progressed, moved.role());
     // Account tutorial flags remain ACTUAL account state; role tutorial=true
     // never creates a guessed account N715 flag.
     assert!(progressed.plan().account().tutorial_flags().is_empty());
@@ -401,6 +479,12 @@ fn mysql_pinned_native_entry_state_contract() {
     assert_eq!(
         store.observe_account(r, PROFILE, owner(1)).unwrap(),
         before_doc
+    );
+    assert_eq!(
+        store
+            .observe_prepared_entry_subset(owner(1), &fresh_list, 0, NOW)
+            .err(),
+        Some(PE::Selection(S4::StaleSelection))
     );
     let next = birth(&store, 1, b"AfterEntry", 0, 0);
     assert_eq!(next.identity().id, id(102));
@@ -431,6 +515,19 @@ fn mysql_pinned_native_entry_state_contract() {
             .world_revision,
         107
     );
+    let final_prepared = store
+        .observe_prepared_entry_subset(owner(1), &final_list, 1, NOW)
+        .unwrap();
+    assert_prepared_subset(&final_prepared, &next);
+    assert_eq!(
+        final_prepared.phase().pending().shared_document_revision(),
+        Some(Rev::Present(nz(2)))
+    );
+    assert_eq!(
+        final_prepared.phase().pending().account().world_revision,
+        107
+    );
+    println!("MYSQL84_V11_PINNED_NATIVE_ENTRY_PREPARED_SUBSET_PASS");
     println!("MYSQL84_V11_PINNED_NATIVE_ENTRY_STATE_CONTRACT_PASS");
 }
 #[test]
@@ -476,6 +573,22 @@ fn mysql_pinned_native_entry_state_restart() {
         .unwrap();
     assert_eq!(two.pending().role().identity().name.raw(), NON_BMP);
     assert_entry(two.pending().entry_state().unwrap());
+    let one_prepared = store
+        .observe_prepared_entry_subset(owner(1), &issued, 0, NOW)
+        .unwrap();
+    let next_prepared = store
+        .observe_prepared_entry_subset(owner(1), &issued, 1, NOW)
+        .unwrap();
+    let two_prepared = store
+        .observe_prepared_entry_subset(owner(2), &issued2, 0, NOW)
+        .unwrap();
+    assert_prepared_subset(&one_prepared, one.pending().role());
+    assert_prepared_subset(&next_prepared, next.pending().role());
+    assert_prepared_subset(&two_prepared, two.pending().role());
+    assert_eq!(
+        one_prepared.phase().pending().shared_document_revision(),
+        Some(Rev::Present(nz(2)))
+    );
     for (who, amount, wallet_rev, roster_rev) in [
         (1, 0, 7, 12),
         (2, i32::MAX, 8, 21),
@@ -496,5 +609,6 @@ fn mysql_pinned_native_entry_state_restart() {
             (amount, wallet_rev)
         );
     }
+    println!("MYSQL84_V11_PINNED_NATIVE_ENTRY_PREPARED_SUBSET_RESTART_PASS");
     println!("MYSQL84_V11_PINNED_NATIVE_ENTRY_STATE_RESTART_PASS");
 }

@@ -364,3 +364,9 @@ pub mod native_hunt_projection;
 
 mod content_stage_config;
 pub use content_stage_config::{CONTENT_STAGE_ENV, HostContentStageConfig, HostContentStageError};
+
+mod native_same_day_entry_parts;
+pub use native_same_day_entry_parts::{
+    NativeSameDayEntryPartsError, NativeSameDayEntryStateParts,
+    project_same_day_native_entry_state_parts,
+};
