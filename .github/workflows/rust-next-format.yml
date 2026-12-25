@@ -1,4 +1,4 @@
-name: Rust 原版地下城掉落记录教程耐久并行专项
+name: Rust 原版副本NPC与初装证据五路并行专项
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -6,11 +6,11 @@ permissions:
   contents: read
 concurrency:
   group: rust-next-format
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
-  dgn3-wear:
+  domain-combat:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -20,36 +20,27 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Check package formatting
         run: cargo +1.100.1 fmt -p dof100-domain --check
-      - name: Run independent source contract tests
+      - name: Test native_dgn3_starter_wear
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_dgn3_starter_wear
-      - name: Strict lint
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
-  dgn3-ground:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Install validated toolchain
-        id: toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-domain --check
-      - name: Run independent source contract tests
+      - name: Test native_dgn3_ground_roll
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_dgn3_ground_roll
+      - name: Test native_dgn3_ground_ledger
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_dgn3_ground_ledger
+      - name: Test native_job9_tutorial_wear_scope
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_job9_tutorial_wear_scope
       - name: Test exact weighted boundary unit
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 test --locked --offline -p dof100-domain --lib exact_filtered_source_pool_totals_and_every_weighted_boundary
       - name: Strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
-  ground-ledger:
+  domain-npc:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -59,33 +50,18 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Check package formatting
         run: cargo +1.100.1 fmt -p dof100-domain --check
-      - name: Run independent source contract tests
+      - name: Test native_shared_npc_materials
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_dgn3_ground_ledger
+        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_shared_npc_materials
+      - name: Test native_shared_resume3763
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_shared_resume3763
       - name: Strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
-  tutorial-wear:
+  wire-ground:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Install validated toolchain
-        id: toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-domain --check
-      - name: Run independent source contract tests
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_job9_tutorial_wear_scope
-      - name: Strict lint
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
-  ground-pickup-wire:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -95,15 +71,39 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Check package formatting
         run: cargo +1.100.1 fmt -p dof100-wire --check
-      - name: Run independent source contract tests
+      - name: Test native_ground_pickup
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_ground_pickup
+      - name: Test native_ground_death_shape
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_ground_death_shape
       - name: Strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-wire --all-targets -- -D warnings
-  town-starter-storage:
+  wire-npc-c26:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install validated toolchain
+        id: toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Check package formatting
+        run: cargo +1.100.1 fmt -p dof100-wire --check
+      - name: Test native_shared_npc_progress
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_shared_npc_progress
+      - name: Test native_disassembly_reply_shape
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_disassembly_reply_shape
+      - name: Strict lint
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-wire --all-targets -- -D warnings
+  storage-town:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -113,45 +113,12 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Check package formatting
         run: cargo +1.100.1 fmt -p dof100-storage --check
-      - name: Run independent source contract tests
+      - name: Test native_pinned_job9_town_move_codec
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 test --locked --offline -p dof100-storage --test native_pinned_job9_town_move_codec
+      - name: Test native_pinned_job9_town_quest_codec
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-storage --test native_pinned_job9_town_quest_codec
       - name: Strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-storage --all-targets -- -D warnings
-  npc-domain:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Install validated toolchain
-        id: toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-domain --check
-      - name: Run independent source contract tests
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_shared_npc_materials
-      - name: Strict lint
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
-  npc-wire:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Install validated toolchain
-        id: toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-wire --check
-      - name: Run independent source contract tests
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_shared_npc_progress
-      - name: Strict lint
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-wire --all-targets -- -D warnings

@@ -106,10 +106,7 @@ impl<'a> GroundPickup39Shape<'a> {
     /// against the observed four-byte request. The key echo and original
     /// constants are shape checks only. Unknown request tails and future
     /// special/party formats are outside this narrow interpretation.
-    pub fn decode(
-        request: GroundPickup43Request<'_>,
-        body: &'a [u8],
-    ) -> Result<Self, WireError> {
+    pub fn decode(request: GroundPickup43Request<'_>, body: &'a [u8]) -> Result<Self, WireError> {
         if !request.opaque_tail().is_empty() {
             return Err(WireError::InvalidBodyValue);
         }

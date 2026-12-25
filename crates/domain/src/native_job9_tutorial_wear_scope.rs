@@ -115,10 +115,19 @@ pub fn observe_native_job9_first_wear(
     if route.dungeon != 10001 || loaded.map != request.death.map {
         return Err(E::InvalidRoute);
     }
-    let index = route.rooms.iter().position(|room| *room == loaded).ok_or(E::InvalidRoute)?;
-    let previous_count: usize = route.rooms[..index].iter().map(|room| room.enemies.len()).sum();
+    let index = route
+        .rooms
+        .iter()
+        .position(|room| *room == loaded)
+        .ok_or(E::InvalidRoute)?;
+    let previous_count: usize = route.rooms[..index]
+        .iter()
+        .map(|room| room.enemies.len())
+        .sum();
     let credited = usize::try_from(ledger.credited_count()).map_err(|_| E::InvalidRoute)?;
-    let prior = credited.checked_sub(previous_count).ok_or(E::InvalidRoute)?;
+    let prior = credited
+        .checked_sub(previous_count)
+        .ok_or(E::InvalidRoute)?;
     if prior >= loaded.enemies.len() {
         return Err(E::InvalidRoute);
     }
