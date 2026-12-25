@@ -1,0 +1,124 @@
+//! Source-derived ordinary base-stat block, strictly for the two original
+//! branchless careers. No equipment, crafting, durability or server damage
+//! calculation is part of this value. It is not a complete message.
+
+pub const NATIVE_BASE_STATS_BYTES: usize = 92;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeBaseStatsError {
+    UnsupportedCareer,
+    InvalidLevel,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeOriginalBaseStats {
+    body: [u8; NATIVE_BASE_STATS_BYTES],
+}
+
+// All original job9/job10 branch0 base and growth numbers have at most one
+// decimal place. Represent exact tenths here rather than rounding binary
+// floating point. C# Math.Round(value*10) returns these same integral
+// values throughout Lv1..100; no half-ties occur for these two rows.
+#[derive(Clone, Copy)]
+struct Career {
+    hp: (i32, i32),
+    mp: (i32, i32),
+    strength_vitality: (i32, i32),
+    intelligence_spirit: (i32, i32),
+    load: (i32, i32),
+    mp_regen: (i32, i32),
+    hit_recovery: (i32, i32),
+    dark: i32,
+    light: i32,
+    move_speed: i32,
+    jump: i32,
+}
+
+const JOB9: Career = Career {
+    hp: (1800, 450),
+    mp: (1400, 250),
+    strength_vitality: (75, 48),
+    intelligence_spirit: (45, 42),
+    load: (480_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 15),
+    dark: 200,
+    light: -200,
+    move_speed: 8500,
+    jump: 4300,
+};
+
+const JOB10: Career = Career {
+    hp: (1200, 350),
+    mp: (2000, 350),
+    strength_vitality: (45, 40),
+    intelligence_spirit: (75, 50),
+    load: (340_000, 2500),
+    mp_regen: (800, 40),
+    hit_recovery: (5000, 10),
+    dark: 0,
+    light: 0,
+    move_speed: 8200,
+    jump: 3500,
+};
+
+fn put_u32(body: &mut [u8], offset: usize, value: i32) {
+    body[offset..offset + 4].copy_from_slice(&(value.max(0) as u32).to_le_bytes());
+}
+
+fn put_u16(body: &mut [u8], offset: usize, value: i32) {
+    body[offset..offset + 2]
+        .copy_from_slice(&(value.clamp(0, i32::from(u16::MAX)) as u16).to_le_bytes());
+}
+
+fn put_i16(body: &mut [u8], offset: usize, value: i32) {
+    body[offset..offset + 2].copy_from_slice(
+        &(value.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16).to_le_bytes(),
+    );
+}
+
+impl NativeOriginalBaseStats {
+    /// Current CN100 source data only. Reject unknown career/growth rather
+    /// than copying the original general-purpose fallback to another career.
+    /// Level is explicit and never silently clamped across an invalid state.
+    pub fn new(job: u8, level: u8, raw_grow: u8) -> Result<Self, NativeBaseStatsError> {
+        if !(1..=100).contains(&level) {
+            return Err(NativeBaseStatsError::InvalidLevel);
+        }
+        let career = match (job, raw_grow) {
+            (9, 0) => JOB9,
+            (10, 0) => JOB10,
+            _ => return Err(NativeBaseStatsError::UnsupportedCareer),
+        };
+        let n = i32::from(level) - 1;
+        let scaled = |(base, growth): (i32, i32)| base + growth * n;
+        let mut body = [0; NATIVE_BASE_STATS_BYTES];
+        put_u32(&mut body, 0, scaled(career.hp) + 9800);
+        put_u32(&mut body, 4, scaled(career.mp) + 10_500);
+        for offset in [8, 10] {
+            put_u16(&mut body, offset, scaled(career.strength_vitality));
+        }
+        for offset in [12, 14] {
+            put_u16(&mut body, offset, scaled(career.intelligence_spirit));
+        }
+        // Fire/water and all 18 status resistances are zero in these
+        // original base rows. Dark/light remain SIGNED tenths.
+        put_i16(&mut body, 20, career.dark);
+        put_i16(&mut body, 22, career.light);
+        put_u32(&mut body, 60, scaled(career.load));
+        // HpRegen at 64 is zero; MpRegen is the original scaled value.
+        put_u16(&mut body, 66, scaled(career.mp_regen));
+        put_u32(&mut body, 68, career.move_speed);
+        put_u16(&mut body, 72, 10_000);
+        put_u16(&mut body, 74, 10_000);
+        put_u16(&mut body, 76, scaled(career.hit_recovery));
+        put_u16(&mut body, 78, career.jump);
+        put_u32(&mut body, 80, 500_000);
+        body[84] = 100;
+        Ok(Self { body })
+    }
+
+    pub fn body(&self) -> &[u8; NATIVE_BASE_STATS_BYTES] {
+        &self.body
+    }
+}
