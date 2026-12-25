@@ -14,7 +14,6 @@ use dof100_domain::{
 use dof100_server::{HostContentStageConfig,native_job9_story_room_session_plan::validate_native_story_room_move};
 use dof100_storage::{
     native_job9_story_combat_transcript::ObservedStoryWear,
-    native_pinned_job9_first_combat_codec::NativeJob9FirstCombatFacts,
     native_pinned_job9_quest_codec::NativePinnedJob9QuestCodec,
     native_pinned_job9_story_combat_codec::{NativePinnedJob9StoryCombatCodec,ObservedCombatHistory,PreparedNativePinnedJob9StoryCombat,ValidatedNativePinnedJob9StoryCombat},
 };
