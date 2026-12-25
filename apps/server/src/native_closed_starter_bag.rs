@@ -45,9 +45,7 @@ fn verified_initial_non_pool(birth: &ValidatedNativePinnedBirthPayload) -> bool 
 
 fn all_current_worn(rows: &[BirthEquipmentInstance]) -> bool {
     rows.iter().all(|row| {
-        matches!(row.position, BirthEquipmentPosition::Worn(_))
-            && row.quantity == 1
-            && !row.locked
+        matches!(row.position, BirthEquipmentPosition::Worn(_)) && row.quantity == 1 && !row.locked
     })
 }
 
@@ -74,9 +72,9 @@ pub fn prepare_closed_starter_main_bag(
         ClosedStarterMainBagRole::Tutorial(current) => {
             let finished = current.revision() == 24
                 && current.tutorial_finished()
-                && current.ledger().is_some_and(|ledger| {
-                    ledger.is_complete() && ledger.revision() == 23
-                })
+                && current
+                    .ledger()
+                    .is_some_and(|ledger| ledger.is_complete() && ledger.revision() == 23)
                 && current.live_progression().level() == 2
                 && current.live_progression().total_exp() == 1248;
             let fresh = current.revision() == 0
@@ -121,9 +119,10 @@ pub fn prepare_closed_starter_main_bag(
                 || scope.owner != prior.material_after.owner
                 || scope.revision < prior.material_after.revision
                 || (scope.revision == prior.material_after.revision
-                    && prior.earned.iter().any(|row| {
-                        balances.quantity(row.kind) < row.quantity
-                    }))
+                    && prior
+                        .earned
+                        .iter()
+                        .any(|row| balances.quantity(row.kind) < row.quantity))
             {
                 return Err(E::InconsistentMaterialObservation);
             }

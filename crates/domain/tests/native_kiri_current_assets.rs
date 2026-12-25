@@ -13,7 +13,9 @@ use dof100_domain::{
     native_kiri_first_reinforce::{
         KiriFirstError, KiriFirstPosition, KiriFirstRequest, KiriFirstScene, KiriFirstScope,
     },
-    native_shared_materials::{SharedMaterialBalances, SharedMaterialKind as K, SharedMaterialRow, SharedMaterialScope},
+    native_shared_materials::{
+        SharedMaterialBalances, SharedMaterialKind as K, SharedMaterialRow, SharedMaterialScope,
+    },
 };
 use std::num::NonZeroU64;
 
@@ -35,7 +37,11 @@ fn balances(revision: u64, cubes: u32) -> SharedMaterialBalances {
     let s = scope();
     let rows = K::ALL.map(|kind| SharedMaterialRow {
         item: kind.item(),
-        quantity: if kind == K::ColorlessCube { u64::from(cubes) } else { 13 },
+        quantity: if kind == K::ColorlessCube {
+            u64::from(cubes)
+        } else {
+            13
+        },
     });
     SharedMaterialBalances::restore_complete(
         SharedMaterialScope {
@@ -65,7 +71,11 @@ fn target(position: Position, durability: Value<u16>) -> NativeCurrentGearInstan
         },
         attributes: NativeCurrentGearAttributes {
             durability,
-            unsealed: Value::Recorded(vec![NativeCurrentSealRoll { id: 1, w1: 2, w2: 3 }]),
+            unsealed: Value::Recorded(vec![NativeCurrentSealRoll {
+                id: 1,
+                w1: 2,
+                w2: 3,
+            }]),
             craft: Value::KnownAbsent,
             change_ability: Presence::KnownAbsent,
             other_records: Presence::KnownAbsent,
@@ -117,17 +127,20 @@ fn inventory() -> [NativeCurrentStack; 1] {
 }
 
 fn locks() -> [NativeCurrentSlotLock; 2] {
-    [NativeCurrentSlotLock {
-        position: Position::Bag(10),
-        inventory_lock: true,
-        sort_lock: false,
-        equipment_lock: false,
-    }, NativeCurrentSlotLock {
-        position: Position::Bag(11),
-        inventory_lock: false,
-        sort_lock: true,
-        equipment_lock: true,
-    }]
+    [
+        NativeCurrentSlotLock {
+            position: Position::Bag(10),
+            inventory_lock: true,
+            sort_lock: false,
+            equipment_lock: false,
+        },
+        NativeCurrentSlotLock {
+            position: Position::Bag(11),
+            inventory_lock: false,
+            sort_lock: true,
+            equipment_lock: true,
+        },
+    ]
 }
 
 fn assets(
@@ -175,7 +188,10 @@ fn observe<'a>(
     }
 }
 
-fn request(observed: &KiriCurrentAssetObservation<'_>, position: KiriFirstPosition) -> KiriFirstRequest {
+fn request(
+    observed: &KiriCurrentAssetObservation<'_>,
+    position: KiriFirstPosition,
+) -> KiriFirstRequest {
     let s = observed.assets.scope();
     KiriFirstRequest {
         scope: KiriFirstScope {
@@ -263,7 +279,12 @@ fn exact_actual_target_metadata_and_complete_current_records_required() {
     );
     let mut other = other_gear();
     other.attributes.craft = Value::Unknown;
-    let before = assets(scope(), 1_000_000, &[other, target(Position::Bag(9), Value::Recorded(48))], &[]);
+    let before = assets(
+        scope(),
+        1_000_000,
+        &[other, target(Position::Bag(9), Value::Recorded(48))],
+        &[],
+    );
     let o = observe(&before, &shared);
     assert_eq!(
         plan_kiri_current_asset_reinforce(&o, request(&o, KiriFirstPosition::Bag(9))),
@@ -280,7 +301,12 @@ fn exact_actual_target_metadata_and_complete_current_records_required() {
         plan_kiri_current_asset_reinforce(&o, request(&o, KiriFirstPosition::Bag(9))),
         Err(E::Kiri(KiriFirstError::UnknownCraft))
     );
-    let before = assets(scope(), 1_000_000, &[target(Position::Bag(9), Value::Recorded(47))], &[]);
+    let before = assets(
+        scope(),
+        1_000_000,
+        &[target(Position::Bag(9), Value::Recorded(47))],
+        &[],
+    );
     let o = observe(&before, &shared);
     assert_eq!(
         plan_kiri_current_asset_reinforce(&o, request(&o, KiriFirstPosition::Bag(9))),
@@ -348,10 +374,19 @@ fn exact_scope_target_and_revision_overflow_fail_without_partial_candidate() {
     q.scope.account.revision += 1;
     assert_eq!(plan_kiri_current_asset_reinforce(&o, q), Err(E::WrongScope));
     q = request(&o, KiriFirstPosition::Bag(10));
-    assert_eq!(plan_kiri_current_asset_reinforce(&o, q), Err(E::WrongTarget));
+    assert_eq!(
+        plan_kiri_current_asset_reinforce(&o, q),
+        Err(E::WrongTarget)
+    );
     for s in [
-        NativeAssetScope { role_revision: u64::MAX, ..scope() },
-        NativeAssetScope { asset_revision: u64::MAX, ..scope() },
+        NativeAssetScope {
+            role_revision: u64::MAX,
+            ..scope()
+        },
+        NativeAssetScope {
+            asset_revision: u64::MAX,
+            ..scope()
+        },
     ] {
         let before = assets(s, 1_000_000, std::slice::from_ref(&g), &[]);
         let o = observe(&before, &shared);

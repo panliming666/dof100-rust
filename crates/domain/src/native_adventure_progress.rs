@@ -5,13 +5,47 @@ use std::collections::BTreeSet;
 
 /// Original AdventureRules.Pvf.cs table, indexed by the level being entered.
 pub const ADVENTURE_REQUIRED: [u64; 41] = [
-    0, 0, 500000000, 530000000, 561800000, 595508000, 631238480, 669112788,
-    709259556, 751815129, 796924037, 844739479, 895423848, 949149279,
-    1006098235, 1066464130, 1130451977, 1198279096, 1270175842, 1346386392,
-    1427169576, 1512799751, 1603567736, 1699781800, 1801768708, 1909874830,
-    2024467320, 2145935359, 2274691481, 2411172970, 2555843348, 2709193949,
-    2871745586, 3044050321, 3226693340, 3420294941, 9616082053, 17603507941,
-    27587790301, 39568929133, 51550067965,
+    0,
+    0,
+    500000000,
+    530000000,
+    561800000,
+    595508000,
+    631238480,
+    669112788,
+    709259556,
+    751815129,
+    796924037,
+    844739479,
+    895423848,
+    949149279,
+    1006098235,
+    1066464130,
+    1130451977,
+    1198279096,
+    1270175842,
+    1346386392,
+    1427169576,
+    1512799751,
+    1603567736,
+    1699781800,
+    1801768708,
+    1909874830,
+    2024467320,
+    2145935359,
+    2274691481,
+    2411172970,
+    2555843348,
+    2709193949,
+    2871745586,
+    3044050321,
+    3226693340,
+    3420294941,
+    9616082053,
+    17603507941,
+    27587790301,
+    39568929133,
+    51550067965,
 ];
 pub const ADVENTURE_POINT_INTERVAL: u64 = 15_000_000;
 pub const ADVENTURE_POINT_LIMIT: i32 = 250;
@@ -173,9 +207,8 @@ pub fn project_adventure_progress(
     // The original splits quotient/remainder to avoid overflowing earned*30.
     let mut balance = earned / 100 * 30 + earned % 100 * 30 / 100;
     let units = balance / ADVENTURE_POINT_INTERVAL;
-    let points = ADVENTURE_POINT_LIMIT.min(
-        fields.crystals + units.saturating_sub(fields.settled).min(250) as i32,
-    );
+    let points = ADVENTURE_POINT_LIMIT
+        .min(fields.crystals + units.saturating_sub(fields.settled).min(250) as i32);
     let mut level = 1usize;
     while level < 40 && balance >= ADVENTURE_REQUIRED[level + 1] {
         level += 1;
@@ -184,7 +217,11 @@ pub fn project_adventure_progress(
     Ok(ProjectedAdventureProgress {
         level: level as u8,
         experience: if level == 40 { 0 } else { balance },
-        next: if level == 40 { 0 } else { ADVENTURE_REQUIRED[level + 1] },
+        next: if level == 40 {
+            0
+        } else {
+            ADVENTURE_REQUIRED[level + 1]
+        },
         capsule: fields.capsule.min(ADVENTURE_CAPSULE_CAP),
         points,
         point_units: fields.settled.max(units),

@@ -85,7 +85,10 @@ fn observation<'a>(
         members: Some(roster),
     }
 }
-fn project(account: &ObservedAdventureProgressFields, roster: &[ObservedAdventureMember]) -> ProjectedAdventureProgress {
+fn project(
+    account: &ObservedAdventureProgressFields,
+    roster: &[ObservedAdventureMember],
+) -> ProjectedAdventureProgress {
     project_adventure_progress(scope(), observation(account, roster)).unwrap()
 }
 
@@ -95,7 +98,13 @@ fn four_actual_original_ordinary_team_xp_observations() {
     // Actual C# 51776314820 / job160065171839: before/after C46,
     // C34 3145, C34 4873. C42 challenge/wallet changes do not add
     // character XP; its repeated 7972 observation stays at 2391.
-    for (xp, expected) in [(6604, 1981), (7972, 2391), (7972, 2391), (9640, 2892), (10258, 3077)] {
+    for (xp, expected) in [
+        (6604, 1981),
+        (7972, 2391),
+        (7972, 2391),
+        (9640, 2892),
+        (10258, 3077),
+    ] {
         let team = project(&account, &[member(9, xp)]);
         assert_eq!(
             team,
@@ -129,7 +138,14 @@ fn whole_roster_plus_retired_and_extra_minus_redeemed() {
     assert_ne!(project(&account, &[roster[0]]), result);
     assert_eq!(project(&account, &[]).experience, 299);
     assert_eq!(
-        project(&ObservedAdventureProgressFields { redeemed: u64::MAX, ..account }, &roster).experience,
+        project(
+            &ObservedAdventureProgressFields {
+                redeemed: u64::MAX,
+                ..account
+            },
+            &roster
+        )
+        .experience,
         0
     );
 }
@@ -138,11 +154,25 @@ fn whole_roster_plus_retired_and_extra_minus_redeemed() {
 fn exact_first_threshold_and_saturating_level40() {
     let a = fields();
     let immediately_below = project(&a, &[member(9, 1_666_666_666)]);
-    assert_eq!((immediately_below.level, immediately_below.experience, immediately_below.next), (1, 499_999_999, 500_000_000));
+    assert_eq!(
+        (
+            immediately_below.level,
+            immediately_below.experience,
+            immediately_below.next
+        ),
+        (1, 499_999_999, 500_000_000)
+    );
     let crossed = project(&a, &[member(9, 1_666_666_667)]);
-    assert_eq!((crossed.level, crossed.experience, crossed.next), (2, 0, 530_000_000));
+    assert_eq!(
+        (crossed.level, crossed.experience, crossed.next),
+        (2, 0, 530_000_000)
+    );
     let capped = project(
-        &ObservedAdventureProgressFields { retired: u64::MAX - 1, extra: 10, ..a },
+        &ObservedAdventureProgressFields {
+            retired: u64::MAX - 1,
+            extra: 10,
+            ..a
+        },
         &[member(9, u64::MAX)],
     );
     let exact_units = (u64::MAX / 100 * 30 + u64::MAX % 100 * 30 / 100) / ADVENTURE_POINT_INTERVAL;
@@ -164,25 +194,60 @@ fn all_level_table_thresholds_are_indexed_by_level_entered() {
         assert_eq!(before.experience, required - 1);
         assert_eq!(usize::from(reached.level), level);
         assert_eq!(reached.experience, 0);
-        assert_eq!(reached.next, ADVENTURE_REQUIRED.get(level + 1).copied().unwrap_or(0));
+        assert_eq!(
+            reached.next,
+            ADVENTURE_REQUIRED.get(level + 1).copied().unwrap_or(0)
+        );
     }
 }
 
 #[test]
 fn settled_units_do_not_refill_spent_points_at_cap() {
     let roster = [member(9, 500_000_000)]; // 150m balance / 15m = 10 units
-    let a = ObservedAdventureProgressFields { settled: 7, crystals: 249, capsule: u64::MAX, ..fields() };
+    let a = ObservedAdventureProgressFields {
+        settled: 7,
+        crystals: 249,
+        capsule: u64::MAX,
+        ..fields()
+    };
     let p = project(&a, &roster);
-    assert_eq!((p.points, p.point_units, p.capsule), (250, 10, ADVENTURE_CAPSULE_CAP));
-    assert_eq!(project(&ObservedAdventureProgressFields { settled: 10, crystals: 1, ..a }, &roster).points, 1);
-    let old = project(&ObservedAdventureProgressFields { settled: 15, crystals: 1, ..a }, &roster);
+    assert_eq!(
+        (p.points, p.point_units, p.capsule),
+        (250, 10, ADVENTURE_CAPSULE_CAP)
+    );
+    assert_eq!(
+        project(
+            &ObservedAdventureProgressFields {
+                settled: 10,
+                crystals: 1,
+                ..a
+            },
+            &roster
+        )
+        .points,
+        1
+    );
+    let old = project(
+        &ObservedAdventureProgressFields {
+            settled: 15,
+            crystals: 1,
+            ..a
+        },
+        &roster,
+    );
     assert_eq!((old.points, old.point_units), (1, 15));
 }
 
 #[test]
 fn all_material_fields_and_other_projection_scalars_are_preserved_without_mutation() {
     let v = materials(std::array::from_fn(|i| i32::try_from(i).unwrap() - 10));
-    let a = ObservedAdventureProgressFields { materials: v, glory: 91, coins: 13, capsule: 740, ..fields() };
+    let a = ObservedAdventureProgressFields {
+        materials: v,
+        glory: 91,
+        coins: 13,
+        capsule: 740,
+        ..fields()
+    };
     let before = a;
     let p = project(&a, &[member(9, 6604)]);
     assert_eq!(p.materials, v);
@@ -197,29 +262,92 @@ fn missing_incomplete_stale_foreign_duplicate_or_unnormalized_observation_fails_
     let row = member(9, 6604);
     let rows = [row];
     let obs = observation(&a, &rows);
-    fn check(candidate: CompleteAdventureProgressObservation<'_>) -> Result<ProjectedAdventureProgress, AdventureProgressError> {
+    fn check(
+        candidate: CompleteAdventureProgressObservation<'_>,
+    ) -> Result<ProjectedAdventureProgress, AdventureProgressError> {
         project_adventure_progress(scope(), candidate)
     }
-    assert_eq!(check(CompleteAdventureProgressObservation { account_fields_complete: false, ..obs }), Err(E::UnknownAccountFields));
-    assert_eq!(check(CompleteAdventureProgressObservation { account_fields: None, ..obs }), Err(E::UnknownAccountFields));
-    assert_eq!(check(CompleteAdventureProgressObservation { roster_complete: false, ..obs }), Err(E::UnknownRoster));
-    assert_eq!(check(CompleteAdventureProgressObservation { members: None, ..obs }), Err(E::UnknownRoster));
-    assert_eq!(check(CompleteAdventureProgressObservation { service_period_normalized: false, ..obs }), Err(E::UnnormalizedPeriod));
-    let stale = AdventureProgressScope { world_revision: 53, ..scope() };
-    assert_eq!(check(CompleteAdventureProgressObservation { scope: stale, ..obs }), Err(E::WrongScope));
+    assert_eq!(
+        check(CompleteAdventureProgressObservation {
+            account_fields_complete: false,
+            ..obs
+        }),
+        Err(E::UnknownAccountFields)
+    );
+    assert_eq!(
+        check(CompleteAdventureProgressObservation {
+            account_fields: None,
+            ..obs
+        }),
+        Err(E::UnknownAccountFields)
+    );
+    assert_eq!(
+        check(CompleteAdventureProgressObservation {
+            roster_complete: false,
+            ..obs
+        }),
+        Err(E::UnknownRoster)
+    );
+    assert_eq!(
+        check(CompleteAdventureProgressObservation {
+            members: None,
+            ..obs
+        }),
+        Err(E::UnknownRoster)
+    );
+    assert_eq!(
+        check(CompleteAdventureProgressObservation {
+            service_period_normalized: false,
+            ..obs
+        }),
+        Err(E::UnnormalizedPeriod)
+    );
+    let stale = AdventureProgressScope {
+        world_revision: 53,
+        ..scope()
+    };
+    assert_eq!(
+        check(CompleteAdventureProgressObservation {
+            scope: stale,
+            ..obs
+        }),
+        Err(E::WrongScope)
+    );
     for wrong in [
         stale,
-        AdventureProgressScope { owner: AccountId::new(3).unwrap(), ..scope() },
-        AdventureProgressScope { realm: NativeRealmKey::new(NonZeroU64::new(2).unwrap()), ..scope() },
-        AdventureProgressScope { roster_revision: 2, ..scope() },
-        AdventureProgressScope { account_revision: 3, ..scope() },
+        AdventureProgressScope {
+            owner: AccountId::new(3).unwrap(),
+            ..scope()
+        },
+        AdventureProgressScope {
+            realm: NativeRealmKey::new(NonZeroU64::new(2).unwrap()),
+            ..scope()
+        },
+        AdventureProgressScope {
+            roster_revision: 2,
+            ..scope()
+        },
+        AdventureProgressScope {
+            account_revision: 3,
+            ..scope()
+        },
     ] {
-        let mixed = [row, ObservedAdventureMember { role: CharacterId::new(10).unwrap(), scope: wrong, ..row }];
+        let mixed = [
+            row,
+            ObservedAdventureMember {
+                role: CharacterId::new(10).unwrap(),
+                scope: wrong,
+                ..row
+            },
+        ];
         assert_eq!(check(observation(&a, &mixed)), Err(E::WrongScope));
     }
     assert_eq!(check(observation(&a, &[row, row])), Err(E::DuplicateRole));
     for crystals in [-1, 251] {
         let corrupt = ObservedAdventureProgressFields { crystals, ..a };
-        assert_eq!(check(observation(&corrupt, &rows)), Err(E::InvalidHeldCrystals));
+        assert_eq!(
+            check(observation(&corrupt, &rows)),
+            Err(E::InvalidHeldCrystals)
+        );
     }
 }

@@ -14,8 +14,9 @@ use dof100_domain::{
     native_job9_tutorial_xp::{NativeJob9TutorialScope, TrustedJob9TutorialDeath},
     native_pinned_roster::NativePinnedRosterRequest,
     native_shared_materials::{
-        SharedMaterialActorScope, SharedMaterialBalances, SharedMaterialKind as K, SharedMaterialRow, SharedMaterialScope,
-        VerifiedSeriaCubeExchange, plan_seria_cube_exchange,
+        SharedMaterialActorScope, SharedMaterialBalances, SharedMaterialKind as K,
+        SharedMaterialRow, SharedMaterialScope, VerifiedSeriaCubeExchange,
+        plan_seria_cube_exchange,
     },
     native_starter_equipment::StarterWearSlot,
     native_starter_move::{StarterMoveRequest, StarterMoveTarget},
@@ -58,7 +59,6 @@ fn selection(p: &ValidatedNativePinnedJob9TutorialPayload) -> NativePinnedLiveSe
     }
 }
 
-
 use dof100_server::native_closed_starter_bag::{
     ClosedStarterMainBagError as BagError, ClosedStarterMainBagRole as Role,
     prepare_closed_starter_main_bag,
@@ -87,7 +87,10 @@ fn repo() -> MemoryNativeBirthRepository {
     )
     .unwrap()
 }
-fn fresh(store: &MemoryNativeBirthRepository, name: &[u8]) -> ValidatedNativePinnedJob9TutorialPayload {
+fn fresh(
+    store: &MemoryNativeBirthRepository,
+    name: &[u8],
+) -> ValidatedNativePinnedJob9TutorialPayload {
     let realm = NativeRealmKey::new(NonZeroU64::MIN);
     let owner = AccountId::new(1).unwrap();
     let account = store.observe_pinned_account(realm, PROFILE, owner).unwrap();
@@ -117,7 +120,13 @@ fn fresh(store: &MemoryNativeBirthRepository, name: &[u8]) -> ValidatedNativePin
     let original = tutor.encode_fresh(&role).unwrap();
     tutor.decode(&original, role.identity(), 0).unwrap()
 }
-fn terminal(fresh: &ValidatedNativePinnedJob9TutorialPayload) -> (Vec<u8>, ValidatedNativePinnedJob9TutorialPayload, ValidatedNativePinnedJob9TutorialPayload) {
+fn terminal(
+    fresh: &ValidatedNativePinnedJob9TutorialPayload,
+) -> (
+    Vec<u8>,
+    ValidatedNativePinnedJob9TutorialPayload,
+    ValidatedNativePinnedJob9TutorialPayload,
+) {
     let tutor = NativePinnedJob9TutorialCodec::new(nz(1), PROFILE).unwrap();
     let scope = NativeJob9TutorialScope {
         realm: fresh.identity().realm,
@@ -200,7 +209,9 @@ fn request(p: &ValidatedNativePinnedJob9TutorialPayload) -> StarterMoveRequest {
     }
 }
 
-fn moved(fresh: &ValidatedNativePinnedJob9TutorialPayload) -> (Vec<u8>, ValidatedNativePinnedJob9TownMove) {
+fn moved(
+    fresh: &ValidatedNativePinnedJob9TutorialPayload,
+) -> (Vec<u8>, ValidatedNativePinnedJob9TownMove) {
     let (bytes, historical, _) = terminal(fresh);
     let codec = NativePinnedJob9TownMoveCodec::new(nz(1), PROFILE).unwrap();
     let proposal = codec
@@ -301,7 +312,6 @@ fn closed(
     )
 }
 
-
 fn actor(
     identity: &dof100_domain::native_pinned_roster::NativePinnedRosterMember,
     version: u64,
@@ -316,31 +326,63 @@ fn actor(
     }
 }
 
-fn projection(role: Role<'_>, balances: &SharedMaterialBalances, actor: SharedMaterialActorScope) -> MainBag13 {
+fn projection(
+    role: Role<'_>,
+    balances: &SharedMaterialBalances,
+    actor: SharedMaterialActorScope,
+) -> MainBag13 {
     let result = prepare_closed_starter_main_bag(role, balances, actor, Some(actor), true).unwrap();
-    assert_eq!(result.key(), MessageKey { class: 0, opcode: 13 });
+    assert_eq!(
+        result.key(),
+        MessageKey {
+            class: 0,
+            opcode: 13
+        }
+    );
     let encoded = result.encode().unwrap();
-    assert_eq!(InventoryNotification::decode(result.key(), &encoded).unwrap(), result);
-    let InventoryNotification::MainBag(bag) = result else { panic!("main bag"); };
+    assert_eq!(
+        InventoryNotification::decode(result.key(), &encoded).unwrap(),
+        result
+    );
+    let InventoryNotification::MainBag(bag) = result else {
+        panic!("main bag");
+    };
     bag
 }
 
-fn consumed(fresh: &ValidatedNativePinnedJob9TutorialPayload, quantity: u32) -> (ValidatedNativePinnedJob9Consumed, SharedMaterialBalances) {
+fn consumed(
+    fresh: &ValidatedNativePinnedJob9TutorialPayload,
+    quantity: u32,
+) -> (ValidatedNativePinnedJob9Consumed, SharedMaterialBalances) {
     let (bytes, before) = moved(fresh);
     let moved_codec = NativePinnedJob9TownMoveCodec::new(nz(1), PROFILE).unwrap();
     let codec = NativePinnedJob9ConsumedCodec::new(nz(1), PROFILE).unwrap();
     let before_pool = pool(&before, 0, 0, 0);
-    let plan = plan(&moved_codec, &bytes, &before, &before_pool, gate(&before, &before_pool),
-        &STARTER_DISASSEMBLY_C26_BODY, roll(quantity)).unwrap();
+    let plan = plan(
+        &moved_codec,
+        &bytes,
+        &before,
+        &before_pool,
+        gate(&before, &before_pool),
+        &STARTER_DISASSEMBLY_C26_BODY,
+        roll(quantity),
+    )
+    .unwrap();
     let (activity, stamp) = closed(before.identity().realm, 1);
     let prepared = codec.prepare(&plan, &activity, stamp).unwrap();
-    let current = codec.decode(prepared.bytes(), before.identity(), 26).unwrap();
+    let current = codec
+        .decode(prepared.bytes(), before.identity(), 26)
+        .unwrap();
     (current, plan.materials_after().clone())
 }
 
 fn assert_plain_rows(bag: &MainBag13, expected: &[(u16, u32, u32)]) {
     assert_eq!(bag.extra_slots(), 0);
-    let rows: Vec<_> = bag.rows().iter().map(|r| (r.slot, r.template, r.quantity)).collect();
+    let rows: Vec<_> = bag
+        .rows()
+        .iter()
+        .map(|r| (r.slot, r.template, r.quantity))
+        .collect();
     assert_eq!(rows, expected);
     assert!(bag.rows().iter().all(|r| r.attributes == [0; 143]));
 }
@@ -353,19 +395,34 @@ fn actual_canonical_fresh_terminal_consumed_role_shapes_prepare_one_pool() {
     assert_ne!(first.identity().id, sibling.identity().id);
     let (current, balances) = consumed(&first, 6);
     let expected = [(0, 0, 0), (1, 1, 0), (367, 3037, 6), (369, 10100115, 1)];
-    let prepared = projection(Role::Consumed(&current), &balances, actor(current.identity(), 26, &balances, 1));
+    let prepared = projection(
+        Role::Consumed(&current),
+        &balances,
+        actor(current.identity(), 26, &balances, 1),
+    );
     assert_plain_rows(&prepared, &expected);
     // Independent closed sibling's current role is genuinely different.
     // Only account material rows necessarily match; the ordinary rows
     // are empty in these two particular closed prequest state types.
-    let prepared_sibling = projection(Role::Tutorial(&sibling), &balances, actor(sibling.identity(), 0, &balances, 2));
+    let prepared_sibling = projection(
+        Role::Tutorial(&sibling),
+        &balances,
+        actor(sibling.identity(), 0, &balances, 2),
+    );
     assert_plain_rows(&prepared_sibling, &expected);
     assert_eq!(&prepared.rows()[2..], &prepared_sibling.rows()[2..]);
     // Separately use terminal type as current observation, not the formerly
     // consumed role's historical predecessor masquerading as current.
     let (_, sibling_terminal, _) = terminal(&sibling);
     assert_eq!(sibling_terminal.revision(), 24);
-    assert_plain_rows(&projection(Role::Tutorial(&sibling_terminal), &balances, actor(sibling_terminal.identity(), 24, &balances, 3)), &expected);
+    assert_plain_rows(
+        &projection(
+            Role::Tutorial(&sibling_terminal),
+            &balances,
+            actor(sibling_terminal.identity(), 24, &balances, 3),
+        ),
+        &expected,
+    );
 }
 
 #[test]
@@ -375,17 +432,26 @@ fn later_account_exchange_uses_current_balances_not_historical_earned_receipt() 
     let (current, earned) = consumed(&fresh, 5);
     let initial = actor(current.identity(), 26, &earned, 1);
     let exchange = plan_seria_cube_exchange(
-        &earned, initial,
+        &earned,
+        initial,
         VerifiedSeriaCubeExchange {
-            scope: initial, target: K::Cube3033, quantity: 1,
-            original_shop_validated: true, current_owner_role_verified: true,
-            source_unlocked: true, target_unlocked: true,
+            scope: initial,
+            target: K::Cube3033,
+            quantity: 1,
+            original_shop_validated: true,
+            current_owner_role_verified: true,
+            source_unlocked: true,
+            target_unlocked: true,
         },
-    ).unwrap();
+    )
+    .unwrap();
     let later = exchange.after();
     let current_actor = actor(current.identity(), 26, later, 2);
     let bag = projection(Role::Consumed(&current), later, current_actor);
-    assert_plain_rows(&bag, &[(0,0,0),(1,1,0),(363,3033,1),(369,10100115,1)]);
+    assert_plain_rows(
+        &bag,
+        &[(0, 0, 0), (1, 1, 0), (363, 3033, 1), (369, 10100115, 1)],
+    );
     assert_eq!(earned.quantity(K::ColorlessCube), 5);
     assert_eq!(later.quantity(K::ColorlessCube), 0);
     assert_eq!(later.scope().revision, 2);
@@ -398,22 +464,82 @@ fn unsupported_active_role_stale_scope_and_incomplete_material_observation_rejec
     let (_, _, active) = terminal(&fresh);
     let (current, balances) = consumed(&fresh, 7);
     let exact = actor(current.identity(), 26, &balances, 3);
-    assert_eq!(prepare_closed_starter_main_bag(Role::Unsupported, &balances, exact, Some(exact), true), Err(BagError::UnsupportedCurrentRole));
+    assert_eq!(
+        prepare_closed_starter_main_bag(Role::Unsupported, &balances, exact, Some(exact), true),
+        Err(BagError::UnsupportedCurrentRole)
+    );
     let active_actor = actor(active.identity(), active.revision(), &balances, 3);
-    assert_eq!(prepare_closed_starter_main_bag(Role::Tutorial(&active), &balances, active_actor, Some(active_actor), true), Err(BagError::UnsupportedCurrentRole));
+    assert_eq!(
+        prepare_closed_starter_main_bag(
+            Role::Tutorial(&active),
+            &balances,
+            active_actor,
+            Some(active_actor),
+            true
+        ),
+        Err(BagError::UnsupportedCurrentRole)
+    );
     let mut wrong = exact;
     wrong.role_revision = 25;
-    assert_eq!(prepare_closed_starter_main_bag(Role::Consumed(&current), &balances, wrong, Some(wrong), true), Err(BagError::WrongCurrentScope));
+    assert_eq!(
+        prepare_closed_starter_main_bag(
+            Role::Consumed(&current),
+            &balances,
+            wrong,
+            Some(wrong),
+            true
+        ),
+        Err(BagError::WrongCurrentScope)
+    );
     wrong = exact;
     wrong.selection_generation = nz(4);
-    assert!(prepare_closed_starter_main_bag(Role::Consumed(&current), &balances, exact, Some(wrong), true).is_err());
-    assert!(prepare_closed_starter_main_bag(Role::Consumed(&current), &balances, exact, None, true).is_err());
-    assert!(prepare_closed_starter_main_bag(Role::Consumed(&current), &balances, exact, Some(exact), false).is_err());
+    assert!(
+        prepare_closed_starter_main_bag(
+            Role::Consumed(&current),
+            &balances,
+            exact,
+            Some(wrong),
+            true
+        )
+        .is_err()
+    );
+    assert!(
+        prepare_closed_starter_main_bag(Role::Consumed(&current), &balances, exact, None, true)
+            .is_err()
+    );
+    assert!(
+        prepare_closed_starter_main_bag(
+            Role::Consumed(&current),
+            &balances,
+            exact,
+            Some(exact),
+            false
+        )
+        .is_err()
+    );
     let (_, moved) = moved(&fresh);
     let before = pool(&moved, 0, 0, 0);
     let stale_actor = actor(current.identity(), 26, &before, 4);
-    assert_eq!(prepare_closed_starter_main_bag(Role::Consumed(&current), &before, stale_actor, Some(stale_actor), true), Err(BagError::InconsistentMaterialObservation));
+    assert_eq!(
+        prepare_closed_starter_main_bag(
+            Role::Consumed(&current),
+            &before,
+            stale_actor,
+            Some(stale_actor),
+            true
+        ),
+        Err(BagError::InconsistentMaterialObservation)
+    );
     let inconsistent = pool(&moved, 1, 6, 1);
     let bad_actor = actor(current.identity(), 26, &inconsistent, 4);
-    assert_eq!(prepare_closed_starter_main_bag(Role::Consumed(&current), &inconsistent, bad_actor, Some(bad_actor), true), Err(BagError::InconsistentMaterialObservation));
+    assert_eq!(
+        prepare_closed_starter_main_bag(
+            Role::Consumed(&current),
+            &inconsistent,
+            bad_actor,
+            Some(bad_actor),
+            true
+        ),
+        Err(BagError::InconsistentMaterialObservation)
+    );
 }

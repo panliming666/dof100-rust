@@ -2,9 +2,9 @@
 //! value. No write, import, real payment, acquisition, packet or authority.
 use crate::{
     native_current_role_assets::{
-        NativeAssetPosition, NativeAssetScope, NativeCurrentAssetError, NativeCurrentAssetObservation,
-        NativeCurrentGearMetadata, NativeCurrentRoleAssets, NativeObservedValue,
-        NativePlainEquipmentCraft,
+        NativeAssetPosition, NativeAssetScope, NativeCurrentAssetError,
+        NativeCurrentAssetObservation, NativeCurrentGearMetadata, NativeCurrentRoleAssets,
+        NativeObservedValue, NativePlainEquipmentCraft,
     },
     native_kiri_first_reinforce::{
         KIRI_FIRST_DURABILITY, KIRI_FIRST_WEAPON, KiriFirstDurability, KiriFirstError,
@@ -143,8 +143,14 @@ pub fn plan_kiri_current_asset_reinforce(
         request,
     )
     .map_err(E::Kiri)?;
-    let role_revision = scope.role_revision.checked_add(1).ok_or(E::RevisionOverflow)?;
-    let asset_revision = scope.asset_revision.checked_add(1).ok_or(E::RevisionOverflow)?;
+    let role_revision = scope
+        .role_revision
+        .checked_add(1)
+        .ok_or(E::RevisionOverflow)?;
+    let asset_revision = scope
+        .asset_revision
+        .checked_add(1)
+        .ok_or(E::RevisionOverflow)?;
     let mut gear = assets.gear().to_vec();
     let next = gear
         .iter_mut()
