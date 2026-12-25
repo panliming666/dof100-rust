@@ -432,3 +432,9 @@ pub mod native_early_accept3145_stage;
 pub mod native_ghost_train_metadata;
 
 pub mod native_mail_logical_display;
+
+pub mod native_weekly_palace_limit;
+
+pub mod native_job12_free_skill_metadata;
+
+pub mod native_mail_attachment_source_metadata;
