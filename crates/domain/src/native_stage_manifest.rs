@@ -2,7 +2,7 @@
 //! No historical 86/90/95 catalog is asserted, and no entry authority is granted.
 
 use crate::{
-    SERIA_SHOP, SeriaOffer,
+    RogerRecipe, SERIA_SHOP, SeriaOffer,
     content_stage::{ContentAdmission, ContentRequirement, ContentStage, ProgressionPolicy},
     native_clear_quests, native_early_story3145, native_hunts, native_story,
     native_story_full_clear, native_tutorial,
@@ -21,6 +21,9 @@ pub enum StageContentKey {
     Hunt { quest: u16, dungeon: u32 },
     Clear { quest: u16, dungeon: u32 },
     ShopOffer { shop: u32, item: u32 },
+    /// Exact current material-production recipe, shared by Roger and Melvin.
+    /// Native C25 has no NPC ID; original location/eligibility is separate.
+    ProductionRecipe { recipe: u32 },
 }
 
 impl StageContentKey {
@@ -52,6 +55,7 @@ impl StageContentKey {
             Self::ShopOffer { shop, item } => {
                 shop == SERIA_SHOP && SeriaOffer::lookup(item).is_ok()
             }
+            Self::ProductionRecipe { recipe } => RogerRecipe::lookup(recipe).is_some(),
         }
     }
 }
