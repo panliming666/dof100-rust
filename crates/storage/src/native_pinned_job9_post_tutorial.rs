@@ -192,14 +192,17 @@ impl NativePinnedJob9PostTutorialCodec {
         let route = ordinary_tutorial(9).ok_or(E::UnsupportedState)?;
         if observed.source_dungeon != route.dungeon
             || observed.source_map != route.boss_map
-            || ledger.loaded_room().is_none_or(|room| room.map != observed.source_map)
-            || observed.destination != (TutorialReturn {
-                town: 38,
-                area: 0,
-                x: 1677,
-                y: 222,
-                direction: 5,
-            })
+            || ledger
+                .loaded_room()
+                .is_none_or(|room| room.map != observed.source_map)
+            || observed.destination
+                != (TutorialReturn {
+                    town: 38,
+                    area: 0,
+                    x: 1677,
+                    y: 222,
+                    direction: 5,
+                })
         {
             return Err(E::WrongReturn);
         }
@@ -339,7 +342,11 @@ impl NativePinnedJob9PostTutorialCodec {
         // absent field interpreted as empty in an unknown future role.
         bytes.extend_from_slice(&[0; 6]);
         for quests in [current.raw_accepted(), current.raw_completed()] {
-            bytes.extend_from_slice(&u16::try_from(quests.len()).map_err(|_| E::UnsupportedState)?.to_le_bytes());
+            bytes.extend_from_slice(
+                &u16::try_from(quests.len())
+                    .map_err(|_| E::UnsupportedState)?
+                    .to_le_bytes(),
+            );
             for quest in quests {
                 bytes.extend_from_slice(&quest.to_le_bytes());
             }
@@ -376,18 +383,26 @@ impl NativePinnedJob9PostTutorialCodec {
         if u16::from_le_bytes([header[4], header[5]]) != NATIVE_PINNED_JOB9_POST_TUTORIAL_VERSION {
             return Err(E::UnsupportedVersion);
         }
-        if u64::from_le_bytes(header[6..14].try_into().map_err(|_| E::Truncated)?) != self.generation.get() {
+        if u64::from_le_bytes(header[6..14].try_into().map_err(|_| E::Truncated)?)
+            != self.generation.get()
+        {
             return Err(E::RulesMismatch);
         }
-        if u64::from_le_bytes(header[14..22].try_into().map_err(|_| E::Truncated)?) != expected_observation.expected_role_revision {
+        if u64::from_le_bytes(header[14..22].try_into().map_err(|_| E::Truncated)?)
+            != expected_observation.expected_role_revision
+        {
             return Err(E::StaleRole);
         }
-        let history_len = usize::try_from(u32::from_le_bytes(header[22..26].try_into().map_err(|_| E::Truncated)?))
-            .map_err(|_| E::TooLarge)?;
+        let history_len = usize::try_from(u32::from_le_bytes(
+            header[22..26].try_into().map_err(|_| E::Truncated)?,
+        ))
+        .map_err(|_| E::TooLarge)?;
         if history_len > MAX_NATIVE_PINNED_JOB9_TUTORIAL_BYTES {
             return Err(E::TooLarge);
         }
-        let historic = body.get(HEADER_BYTES..HEADER_BYTES + history_len).ok_or(E::Truncated)?;
+        let historic = body
+            .get(HEADER_BYTES..HEADER_BYTES + history_len)
+            .ok_or(E::Truncated)?;
         let observed = self.prepare(historic, expected_identity, expected_observation)?;
         if self.encode(&observed)? != bytes {
             return Err(E::NonCanonicalPayload);
