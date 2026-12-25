@@ -18,7 +18,9 @@ use dof100_domain::{
     native_birth_item_ledger::BirthEquipmentPosition,
     native_dgn3_ground_roll::NativeDgn3GroundRollCandidate,
     native_dgn3_starter_wear::{NativeDgn3WearDraw, NativeDgn3WearRequest, NativeDgn3WearScope},
-    native_early_story3145::{ActorObservation, CurrentRoomObservation, DUNGEON, FIRST_MAP, MAZE, QUEST, route},
+    native_early_story3145::{
+        ActorObservation, CurrentRoomObservation, DUNGEON, FIRST_MAP, MAZE, QUEST, route,
+    },
     native_early_story3145_run::{CombatObservation, LoadObservation},
     native_entry_state::NativeEntryRoleState,
     native_initial_career::InitialSkill,
@@ -263,7 +265,10 @@ impl NativePinnedJob9FirstCombatCodec {
         entry: &NativeEntryRoleState,
     ) -> Result<ValidatedNativePinnedJob9FirstCombatPayload, NativePinnedJob9FirstCombatError> {
         use NativePinnedJob9FirstCombatError as E;
-        let paid = self.paid.decode(paid_bytes, identity, 26).map_err(E::Paid)?;
+        let paid = self
+            .paid
+            .decode(paid_bytes, identity, 26)
+            .map_err(E::Paid)?;
         // Reuse the exact validated NPQ2 and physical paid entry contract.
         NativeJob9StoryRunXpCandidate::new(&paid, entry).map_err(E::Run)?;
         let career = paid.quest().birth().profile().career();
@@ -295,7 +300,10 @@ impl NativePinnedJob9FirstCombatCodec {
         paid_bytes: &[u8],
         paid: &ValidatedNativePinnedJob9StoryEntryPayload,
         entry: &NativeEntryRoleState,
-    ) -> Result<(ValidatedNativePinnedJob9FirstCombatPayload, Vec<u8>), NativePinnedJob9FirstCombatError> {
+    ) -> Result<
+        (ValidatedNativePinnedJob9FirstCombatPayload, Vec<u8>),
+        NativePinnedJob9FirstCombatError,
+    > {
         let result = self.base(paid_bytes, paid.identity(), entry)?;
         if result.paid_witness() != paid {
             return Err(NativePinnedJob9FirstCombatError::WrongScope);
@@ -309,8 +317,12 @@ impl NativePinnedJob9FirstCombatCodec {
         selection: NativePinnedLiveSelection,
     ) -> Result<(), NativePinnedJob9FirstCombatError> {
         let id = current.identity();
-        if (selection.realm, selection.owner, selection.character, selection.expected_role_revision)
-            != (id.realm, id.owner, id.id, current.revision())
+        if (
+            selection.realm,
+            selection.owner,
+            selection.character,
+            selection.expected_role_revision,
+        ) != (id.realm, id.owner, id.id, current.revision())
         {
             return Err(NativePinnedJob9FirstCombatError::WrongScope);
         }
@@ -349,9 +361,18 @@ impl NativePinnedJob9FirstCombatCodec {
         {
             return Err(NativePinnedJob9FirstCombatError::WrongScope);
         }
-        for room in route(QUEST, DUNGEON, MAZE).ok_or(NativePinnedJob9FirstCombatError::UnsupportedSource)? {
-            let expected: &[u16] = if after && room.map == FIRST_MAP { &[402] } else { &[] };
-            if !run.observed_placements(room.map).eq(expected.iter().copied()) {
+        for room in route(QUEST, DUNGEON, MAZE)
+            .ok_or(NativePinnedJob9FirstCombatError::UnsupportedSource)?
+        {
+            let expected: &[u16] = if after && room.map == FIRST_MAP {
+                &[402]
+            } else {
+                &[]
+            };
+            if !run
+                .observed_placements(room.map)
+                .eq(expected.iter().copied())
+            {
                 return Err(NativePinnedJob9FirstCombatError::WrongScope);
             }
         }
@@ -400,10 +421,15 @@ impl NativePinnedJob9FirstCombatCodec {
         {
             return Err(E::UnsupportedSource);
         }
-        let candidate = run.plan_event(run.scope(), NativeJob9StoryObservedEvent::Death {
-            observation,
-            facts: no_bonus(),
-        }).map_err(E::Run)?;
+        let candidate = run
+            .plan_event(
+                run.scope(),
+                NativeJob9StoryObservedEvent::Death {
+                    observation,
+                    facts: no_bonus(),
+                },
+            )
+            .map_err(E::Run)?;
         let progression = *candidate.xp_projection().ok_or(E::UnsupportedSource)?;
         if progression.before != current.progression
             || progression.applied_character_exp != 208
@@ -466,22 +492,25 @@ impl NativePinnedJob9FirstCombatCodec {
         }
         Self::check_run(current, after_run, true)?;
         let mut after = current.clone();
-        after.starter.apply_dgn3_first_wear(NativeDgn3WearRequest {
-            scope: NativeDgn3WearScope {
-                role_revision: current.revision(),
-                assets: current.starter.scope(),
-            },
-            room: Self::room(after_run),
-            actor: Self::actor(after_run),
-            first_confirmed_actor_death: Some(true),
-            preceding_room_deaths: Some(0),
-            scene_removal: Some(false),
-            alive: Some(true),
-            settlement_started: Some(false),
-            settlement_published: Some(false),
-            acceleration_active: Some(false),
-            draw: Some(draw),
-        }).map_err(|_| E::Wear)?;
+        after
+            .starter
+            .apply_dgn3_first_wear(NativeDgn3WearRequest {
+                scope: NativeDgn3WearScope {
+                    role_revision: current.revision(),
+                    assets: current.starter.scope(),
+                },
+                room: Self::room(after_run),
+                actor: Self::actor(after_run),
+                first_confirmed_actor_death: Some(true),
+                preceding_room_deaths: Some(0),
+                scene_removal: Some(false),
+                alive: Some(true),
+                settlement_started: Some(false),
+                settlement_published: Some(false),
+                acceleration_active: Some(false),
+                draw: Some(draw),
+            })
+            .map_err(|_| E::Wear)?;
         if after.starter != current.starter {
             if after.starter.scope().revision != 1 {
                 return Err(E::Wear);
@@ -533,12 +562,14 @@ impl NativePinnedJob9FirstCombatCodec {
             NativeJob9FirstCombatPhase::WearCommitted => 2,
         });
         b.extend_from_slice(&p.starter.scope().revision.to_le_bytes());
-        b.extend(p.wear_draw.map_or([255; 3], |draw| [
-            draw.weapon,
-            draw.armor,
-            draw.armor_part.unwrap_or(255),
-        ]));
-        b.extend_from_slice(&u32::try_from(p.paid_bytes.len()).map_err(|_| E::InvalidPayload)?.to_le_bytes());
+        b.extend(p.wear_draw.map_or([255; 3], |draw| {
+            [draw.weapon, draw.armor, draw.armor_part.unwrap_or(255)]
+        }));
+        b.extend_from_slice(
+            &u32::try_from(p.paid_bytes.len())
+                .map_err(|_| E::InvalidPayload)?
+                .to_le_bytes(),
+        );
         b.extend_from_slice(&p.paid_bytes);
         b.push(p.progression.level());
         b.extend_from_slice(&p.progression.total_exp().to_le_bytes());
@@ -559,13 +590,20 @@ impl NativePinnedJob9FirstCombatCodec {
             };
             b.extend([slot.internal_slot(), row.quantity]);
             b.extend_from_slice(&row.current_durability.to_le_bytes());
-            b.extend([match row.attributes {
-                FreshStarterAttributes::NoExplicitRecords => 0,
-            }, u8::from(row.locked)]);
+            b.extend([
+                match row.attributes {
+                    FreshStarterAttributes::NoExplicitRecords => 0,
+                },
+                u8::from(row.locked),
+            ]);
         }
         b.extend_from_slice(&[0; 6]); // closed carried/material/empty-lock counts
         for quests in [p.raw_accepted_quests(), p.raw_completed_quests()] {
-            b.extend_from_slice(&u16::try_from(quests.len()).map_err(|_| E::InvalidPayload)?.to_le_bytes());
+            b.extend_from_slice(
+                &u16::try_from(quests.len())
+                    .map_err(|_| E::InvalidPayload)?
+                    .to_le_bytes(),
+            );
             for quest in quests {
                 b.extend_from_slice(&quest.to_le_bytes());
             }
@@ -597,29 +635,44 @@ impl NativePinnedJob9FirstCombatCodec {
         {
             return Err(E::InvalidPayload);
         }
-        let n = u32::from_le_bytes(bytes[34..38].try_into().map_err(|_| E::InvalidPayload)?) as usize;
+        let n =
+            u32::from_le_bytes(bytes[34..38].try_into().map_err(|_| E::InvalidPayload)?) as usize;
         let end = HEADER.checked_add(n).ok_or(E::InvalidPayload)?;
         if end.checked_add(4).ok_or(E::InvalidPayload)? > bytes.len() {
             return Err(E::InvalidPayload);
         }
-        let initial = self.base(bytes.get(HEADER..end).ok_or(E::InvalidPayload)?, identity, entry)?;
+        let initial = self.base(
+            bytes.get(HEADER..end).ok_or(E::InvalidPayload)?,
+            identity,
+            entry,
+        )?;
         let phase = bytes[22];
         let payload = if phase == 0 {
             initial
         } else if phase == 1 || phase == 2 {
             // Reconstruct only the closed internal historical representation.
-            let run = NativeJob9StoryRunXpCandidate::new(initial.paid_witness(), entry).map_err(E::Run)?;
-            let load = run.plan_event(run.scope(), NativeJob9StoryObservedEvent::Loaded(LoadObservation {
-                visit: run.visit(),
-                original_load_confirmed: true,
-            })).map_err(E::Run)?;
+            let run = NativeJob9StoryRunXpCandidate::new(initial.paid_witness(), entry)
+                .map_err(E::Run)?;
+            let load = run
+                .plan_event(
+                    run.scope(),
+                    NativeJob9StoryObservedEvent::Loaded(LoadObservation {
+                        visit: run.visit(),
+                        original_load_confirmed: true,
+                    }),
+                )
+                .map_err(E::Run)?;
             let loaded = load.after();
-            let xp = self.xp_candidate(&initial, loaded, CombatObservation {
-                visit: loaded.visit(),
-                placement: 402,
-                template: 1,
-                original_death_confirmed: true,
-            })?;
+            let xp = self.xp_candidate(
+                &initial,
+                loaded,
+                CombatObservation {
+                    visit: loaded.visit(),
+                    placement: 402,
+                    template: 1,
+                    original_death_confirmed: true,
+                },
+            )?;
             if phase == 1 {
                 xp.after
             } else {
