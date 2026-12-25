@@ -131,7 +131,9 @@ impl ProgressionPolicy {
     /// the stage cap but cumulative XP already exceeds the exact threshold. No repair/downgrade.
     pub fn validate_existing(self, current: OriginalLevelXp) -> Result<(), ContentStageError> {
         if current.level() > self.max_level()
-            || self.capped_experience().is_some_and(|cap| current.total_exp() > cap)
+            || self
+                .capped_experience()
+                .is_some_and(|cap| current.total_exp() > cap)
         {
             return Err(ContentStageError::RoleBeyondConfiguredCap);
         }
@@ -146,9 +148,9 @@ impl ProgressionPolicy {
         amount: u64,
     ) -> Result<StageExperiencePlan, ContentStageError> {
         self.validate_existing(current)?;
-        let admitted = self.capped_experience().map_or(amount, |cap| {
-            amount.min(cap - current.total_exp())
-        });
+        let admitted = self
+            .capped_experience()
+            .map_or(amount, |cap| amount.min(cap - current.total_exp()));
         Ok(StageExperiencePlan {
             original: current.plan_verified_amount(admitted),
             discarded_at_stage_cap: amount - admitted,
