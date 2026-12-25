@@ -135,6 +135,8 @@ impl CurrentPinnedRole for CurrentJob9Payload {
 #[path = "pinned_native_job9_disassembly.rs"]
 mod disassembly;
 pub use disassembly::{
+    MysqlPinnedJob9SeriaMaterialRepository, SyntheticMysqlPinnedSeriaMaterialConfig,
+    TrustedSyntheticSeriaMaterialExchange,
     MysqlPinnedJob9DisassemblyRepository, MysqlPinnedStarterMaterialCurrent,
     SyntheticMysqlPinnedDisassemblyConfig, SyntheticSqlStarterSelection,
 };
@@ -175,6 +177,7 @@ impl MysqlPinnedSkillRepository {
                 | PinnedSkillNamespace::StoryEntry14
                 | PinnedSkillNamespace::Material15
                 | PinnedSkillNamespace::Disassembly16
+                | PinnedSkillNamespace::SeriaMaterial18
         ) {
             return if expected.is_none() {
                 Ok(None)
@@ -197,6 +200,7 @@ impl MysqlPinnedSkillRepository {
                 | PinnedSkillNamespace::StoryEntry14
                 | PinnedSkillNamespace::Material15
                 | PinnedSkillNamespace::Disassembly16
+                | PinnedSkillNamespace::SeriaMaterial18
         ) && (stage != ContentStage::Level100 || revision != 0)
         {
             return Err(E::StageUnsupportedScope);
@@ -473,7 +477,7 @@ impl MysqlPinnedJob9StageRepository {
         } else {
             None
         };
-        let disassembly_codecs = if config.namespace == PinnedSkillNamespace::Disassembly16 {
+        let disassembly_codecs = if matches!(config.namespace, PinnedSkillNamespace::Disassembly16 | PinnedSkillNamespace::SeriaMaterial18) {
             Some((
                 NativePinnedJob9TownMoveCodec::new(config.generation, config.profile.id())
                     .map_err(|_| E::InvalidRecord)?,
