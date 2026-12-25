@@ -45,11 +45,7 @@ fn u32_le(remaining: &mut &[u8]) -> Result<u32, WireError> {
     Ok(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
 }
 
-fn blob<'a>(
-    remaining: &mut &'a [u8],
-    minimum: u32,
-    maximum: u32,
-) -> Result<&'a [u8], WireError> {
+fn blob<'a>(remaining: &mut &'a [u8], minimum: u32, maximum: u32) -> Result<&'a [u8], WireError> {
     let len = u32_le(remaining)?;
     if len < minimum || len > maximum {
         return Err(WireError::InvalidBodyLength);

@@ -457,3 +457,11 @@ pub use native_return7::{NATIVE_RETURN7_REPLY_KEY, NativeReturn7ReplyShape, Nati
 
 mod native_login_layout;
 pub use native_login_layout::{NativeLogin1Layout, NativeLogin585Layout};
+
+mod native_selector15;
+pub use native_selector15::{
+    NATIVE_SELECTOR15_REPLY_KEY, NativeSelector15ReplyShape, NativeSelector15Request,
+};
+
+mod native_selector27;
+pub use native_selector27::{NATIVE_SELECTOR27_KEY, NativeSelector27ExcludedShape};

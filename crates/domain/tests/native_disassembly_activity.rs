@@ -73,7 +73,13 @@ fn unknown_partial_invalid_or_wrong_realm_and_version_never_infer_off() {
     let switches = flags(false, false);
     let actual = observation(false, &switches);
     assert_eq!(
-        prove(Observation { completeness: C::Unknown, ..actual }, stamp()),
+        prove(
+            Observation {
+                completeness: C::Unknown,
+                ..actual
+            },
+            stamp()
+        ),
         Err(E::UnknownConfig)
     );
     for missing in [&switches[0..1], &switches[1..2], &[]] {
@@ -83,28 +89,79 @@ fn unknown_partial_invalid_or_wrong_realm_and_version_never_infer_off() {
         );
     }
     let duplicate = [switches[0], switches[1], switches[0]];
-    assert_eq!(prove(observation(false, &duplicate), stamp()), Err(E::InvalidConfig));
-    let zero = [switches[0], switches[1], Switch { id: 0, enabled: false }];
-    assert_eq!(prove(observation(false, &zero), stamp()), Err(E::InvalidConfig));
-    let excessive: Vec<_> = (1..=257)
-        .map(|id| Switch { id, enabled: false })
-        .collect();
-    assert_eq!(prove(observation(false, &excessive), stamp()), Err(E::InvalidConfig));
-    assert_eq!(prove(actual, Stamp { realm: realm(2), ..stamp() }), Err(E::WrongRealm));
-    assert_eq!(prove(actual, Stamp { revision: 18, ..stamp() }), Err(E::StaleRevision));
-    for stage in [ContentStage::Level86, ContentStage::Level90, ContentStage::Level95] {
+    assert_eq!(
+        prove(observation(false, &duplicate), stamp()),
+        Err(E::InvalidConfig)
+    );
+    let zero = [
+        switches[0],
+        switches[1],
+        Switch {
+            id: 0,
+            enabled: false,
+        },
+    ];
+    assert_eq!(
+        prove(observation(false, &zero), stamp()),
+        Err(E::InvalidConfig)
+    );
+    let excessive: Vec<_> = (1..=257).map(|id| Switch { id, enabled: false }).collect();
+    assert_eq!(
+        prove(observation(false, &excessive), stamp()),
+        Err(E::InvalidConfig)
+    );
+    assert_eq!(
+        prove(
+            actual,
+            Stamp {
+                realm: realm(2),
+                ..stamp()
+            }
+        ),
+        Err(E::WrongRealm)
+    );
+    assert_eq!(
+        prove(
+            actual,
+            Stamp {
+                revision: 18,
+                ..stamp()
+            }
+        ),
+        Err(E::StaleRevision)
+    );
+    for stage in [
+        ContentStage::Level86,
+        ContentStage::Level90,
+        ContentStage::Level95,
+    ] {
         assert_eq!(
             prove(actual, Stamp { stage, ..stamp() }),
             Err(E::UnsupportedStage)
         );
         assert_eq!(
-            prove(Observation { stamp: Stamp { stage, ..stamp() }, ..actual }, Stamp { stage, ..stamp() }),
+            prove(
+                Observation {
+                    stamp: Stamp { stage, ..stamp() },
+                    ..actual
+                },
+                Stamp { stage, ..stamp() }
+            ),
             Err(E::UnsupportedStage)
         );
     }
-    let overflow = Stamp { revision: (i64::MAX as u64) + 1, ..stamp() };
+    let overflow = Stamp {
+        revision: (i64::MAX as u64) + 1,
+        ..stamp()
+    };
     assert_eq!(
-        prove(Observation { stamp: overflow, ..actual }, overflow),
+        prove(
+            Observation {
+                stamp: overflow,
+                ..actual
+            },
+            overflow
+        ),
         Err(E::InvalidConfig)
     );
 }
@@ -115,7 +172,9 @@ fn revalidation_binds_full_snapshot_not_just_off_value_or_stale_revision() {
     let initial = observation(false, &switches);
     let witness = prove(initial, stamp()).unwrap();
     let reordered = [switches[2], switches[1], switches[0]];
-    witness.revalidate(observation(false, &reordered), stamp()).unwrap();
+    witness
+        .revalidate(observation(false, &reordered), stamp())
+        .unwrap();
 
     let changed = flags(true, false);
     assert_eq!(
@@ -129,14 +188,23 @@ fn revalidation_binds_full_snapshot_not_just_off_value_or_stale_revision() {
     let unrelated = [
         switches[0],
         switches[1],
-        Switch { id: 427, enabled: false },
+        Switch {
+            id: 427,
+            enabled: false,
+        },
     ];
     assert_eq!(
         witness.revalidate(observation(false, &unrelated), stamp()),
         Err(E::ChangedSnapshot)
     );
-    let newer = Stamp { revision: 18, ..stamp() };
-    let now = Observation { stamp: newer, ..initial };
+    let newer = Stamp {
+        revision: 18,
+        ..stamp()
+    };
+    let now = Observation {
+        stamp: newer,
+        ..initial
+    };
     assert_eq!(witness.revalidate(now, stamp()), Err(E::StaleRevision));
     assert_eq!(witness.revalidate(now, newer), Err(E::ChangedSnapshot));
     assert_eq!(
