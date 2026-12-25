@@ -373,6 +373,7 @@ pub use native_same_day_entry_parts::{
 
 pub mod native_closed_starter_bag;
 mod native_shared_material_view;
+pub mod native_shared_seria_reply;
 pub use native_shared_material_view::{PreparedSharedMaterialView, SharedMaterialProjectionError};
 
 pub mod native_job9_story_room_session_plan;
