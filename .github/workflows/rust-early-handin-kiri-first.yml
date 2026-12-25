@@ -1,0 +1,35 @@
+name: Rust 原版任务交付及凯丽首次强化专项
+on:
+  push:
+    branches: ['ci/rust-early-handin-kiri-first']
+permissions:
+  contents: read
+jobs:
+  source-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ['1.85.0', '1.100.1']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        id: tools
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt --component clippy
+      - name: Check formatting
+        if: matrix.toolchain == '1.100.1'
+        run: cargo +1.100.1 fmt --all --check
+      - name: Exact independent gameplay tests
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cargo +${{ matrix.toolchain }} test --locked -p dof100-domain --test native_early_handin | tee "$RUNNER_TEMP/handin.log"
+          test "$(grep -Fc 'test result: ok. 5 passed; 0 failed;' "$RUNNER_TEMP/handin.log")" = 1
+          cargo +${{ matrix.toolchain }} test --locked -p dof100-domain --test native_kiri_first_reinforce | tee "$RUNNER_TEMP/reinforce.log"
+          test "$(grep -Fc 'test result: ok. 4 passed; 0 failed;' "$RUNNER_TEMP/reinforce.log")" = 1
+      - name: Strict domain lint
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.toolchain == '1.100.1' }}
+        run: cargo +1.100.1 clippy --locked -p dof100-domain --all-targets -- -D warnings
