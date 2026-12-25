@@ -222,7 +222,8 @@ pub fn observe_native_dgn3_clear_xp(
         facts.summer_clear_elixir,
         facts.assault_potion_active,
         facts.joann_bonus,
-    ) else {
+    )
+    else {
         return Err(E::UnknownFacts);
     };
     if current.map != TARGET_MAP || !actor.boss || !started || published || !confirmed {
@@ -247,7 +248,8 @@ pub fn observe_native_dgn3_clear_xp(
     } else {
         after_opal_basis * adventure_rate / 100
     };
-    let premium_rate = 100 + (if reward_grade { 20 } else { 0 }) + (if black_diamond { 5 } else { 0 });
+    let premium_rate =
+        100 + (if reward_grade { 20 } else { 0 }) + (if black_diamond { 5 } else { 0 });
     let after_premium_exp = after_adventure_exp * premium_rate / 100;
     let after_elixir = if elixir {
         after_premium_exp * 3

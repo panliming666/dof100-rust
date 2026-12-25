@@ -2,8 +2,8 @@ use dof100_domain::{
     AccountId, CharacterId,
     native_dgn3_xp::{
         NativeDgn3ClearXpFacts as ClearFacts, NativeDgn3KillXpFacts as KillFacts,
-        NativeDgn3RoleXpFacts as RoleFacts, NativeDgn3XpError as E,
-        observe_native_dgn3_clear_xp, observe_native_dgn3_kill_xp,
+        NativeDgn3RoleXpFacts as RoleFacts, NativeDgn3XpError as E, observe_native_dgn3_clear_xp,
+        observe_native_dgn3_kill_xp,
     },
     native_early_story3145::{
         ActorObservation, CurrentRoomObservation, DUNGEON, FIRST_MAP, MAZE, ObservationError,
@@ -128,7 +128,10 @@ fn all_28_source_enemies_use_actual_runtime_override_not_old_gzip() {
                     (3, 72, 93, 104, 208)
                 );
             }
-            assert_eq!(observed.after_known_modifiers_exp, observed.pre_modifier_exp);
+            assert_eq!(
+                observed.after_known_modifiers_exp,
+                observed.pre_modifier_exp
+            );
         }
     }
     assert_eq!(count, 28);
@@ -231,25 +234,43 @@ fn rejects_incomplete_or_wrong_event_context_without_claiming_an_award() {
     let a = actor(FIRST_MAP, 402, 1);
     let mut wrong = kill_facts(2);
     wrong.role.opal_active = None;
-    assert_eq!(observe_native_dgn3_kill_xp(first, a, wrong), Err(E::UnknownFacts));
+    assert_eq!(
+        observe_native_dgn3_kill_xp(first, a, wrong),
+        Err(E::UnknownFacts)
+    );
     wrong = kill_facts(2);
     wrong.growth_contract_active = None;
-    assert_eq!(observe_native_dgn3_kill_xp(first, a, wrong), Err(E::UnknownFacts));
+    assert_eq!(
+        observe_native_dgn3_kill_xp(first, a, wrong),
+        Err(E::UnknownFacts)
+    );
     wrong = kill_facts(2);
     wrong.role.difficulty = Some(1);
-    assert_eq!(observe_native_dgn3_kill_xp(first, a, wrong), Err(E::UnsupportedDifficulty));
+    assert_eq!(
+        observe_native_dgn3_kill_xp(first, a, wrong),
+        Err(E::UnsupportedDifficulty)
+    );
     wrong = kill_facts(2);
     wrong.role.entry = Some(StoryEntry {
         stamp: NonZeroU64::new(4).unwrap(),
         ..entry()
     });
-    assert_eq!(observe_native_dgn3_kill_xp(first, a, wrong), Err(E::WrongEntry));
+    assert_eq!(
+        observe_native_dgn3_kill_xp(first, a, wrong),
+        Err(E::WrongEntry)
+    );
     wrong = kill_facts(2);
     wrong.first_death_observed = Some(false);
-    assert_eq!(observe_native_dgn3_kill_xp(first, a, wrong), Err(E::UnverifiedDeath));
+    assert_eq!(
+        observe_native_dgn3_kill_xp(first, a, wrong),
+        Err(E::UnverifiedDeath)
+    );
     wrong = kill_facts(2);
     wrong.settlement_published = Some(true);
-    assert_eq!(observe_native_dgn3_kill_xp(first, a, wrong), Err(E::UnverifiedDeath));
+    assert_eq!(
+        observe_native_dgn3_kill_xp(first, a, wrong),
+        Err(E::UnverifiedDeath)
+    );
 
     assert_eq!(
         observe_native_dgn3_clear_xp(first, a, clear_facts(2)),
@@ -259,17 +280,32 @@ fn rejects_incomplete_or_wrong_event_context_without_claiming_an_award() {
     let boss = actor(TARGET_MAP, 429, 107000903);
     let mut clear = clear_facts(3);
     clear.adventure_level = None;
-    assert_eq!(observe_native_dgn3_clear_xp(end, boss, clear), Err(E::UnknownFacts));
+    assert_eq!(
+        observe_native_dgn3_clear_xp(end, boss, clear),
+        Err(E::UnknownFacts)
+    );
     clear = clear_facts(3);
     clear.adventure_level = Some(41);
-    assert_eq!(observe_native_dgn3_clear_xp(end, boss, clear), Err(E::InvalidAdventureLevel));
+    assert_eq!(
+        observe_native_dgn3_clear_xp(end, boss, clear),
+        Err(E::InvalidAdventureLevel)
+    );
     clear = clear_facts(3);
     clear.black_diamond = None;
-    assert_eq!(observe_native_dgn3_clear_xp(end, boss, clear), Err(E::UnknownFacts));
+    assert_eq!(
+        observe_native_dgn3_clear_xp(end, boss, clear),
+        Err(E::UnknownFacts)
+    );
     clear = clear_facts(3);
     clear.story_end_confirmed = Some(false);
-    assert_eq!(observe_native_dgn3_clear_xp(end, boss, clear), Err(E::UnverifiedClear));
+    assert_eq!(
+        observe_native_dgn3_clear_xp(end, boss, clear),
+        Err(E::UnverifiedClear)
+    );
     clear = clear_facts(3);
     clear.settlement_published = Some(true);
-    assert_eq!(observe_native_dgn3_clear_xp(end, boss, clear), Err(E::UnverifiedClear));
+    assert_eq!(
+        observe_native_dgn3_clear_xp(end, boss, clear),
+        Err(E::UnverifiedClear)
+    );
 }
