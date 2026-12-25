@@ -496,3 +496,5 @@ pub mod native_avatar_dye_metadata;
 pub mod native_equipment_slot_display;
 pub mod native_palace_215_route_metadata;
 pub mod native_weapon_grade_108;
+
+pub mod native_regular_potion_metadata;
