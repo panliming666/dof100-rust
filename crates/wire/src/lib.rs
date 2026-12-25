@@ -479,3 +479,8 @@ pub use native_story_free_card_exit::{
 
 mod native_quest_finish34_reply_shape;
 pub use native_quest_finish34_reply_shape::OrdinaryQuestFinish34ReplyShape;
+
+mod native_experience37_shape;
+pub use native_experience37_shape::{
+    NATIVE_EXPERIENCE37_KEY, NativeExperience37Shape, ObservedNativeExperience37,
+};
