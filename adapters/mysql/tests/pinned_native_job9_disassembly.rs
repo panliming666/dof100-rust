@@ -294,8 +294,8 @@ fn mysql_pinned_job9_disassembly_contract() {
     assert_eq!(
         receipt.ack_body(),
         &[
-            1, 1, 9, 0, 0, 255, 255, 2, 0x6f, 1, 0xdd, 0x0b, 0, 0, 6, 0, 0, 0,
-            0x71, 1, 0x93, 0x1d, 0x9a, 0, 1, 0, 0, 0,
+            1, 1, 9, 0, 0, 255, 255, 2, 0x6f, 1, 0xdd, 0x0b, 0, 0, 6, 0, 0, 0, 0x71, 1, 0x93, 0x1d,
+            0x9a, 0, 1, 0, 0, 0,
         ]
     );
     let done = receipt.current();
