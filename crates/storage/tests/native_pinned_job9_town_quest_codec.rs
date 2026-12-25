@@ -15,8 +15,7 @@ use dof100_storage::{
         MemoryNativeBirthRepository, SyntheticBirthAccount, SyntheticBirthRealm, SyntheticCeraSeed,
     },
     native_pinned_job9_town_move_codec::{
-        NativePinnedJob9TownMoveCodec, NativePinnedJob9TownMoveError as E,
-        TrustedNativeJob9TownMove,
+        NativePinnedJob9TownMoveCodec, TrustedNativeJob9TownMove, ValidatedNativePinnedJob9TownMove,
     },
     native_pinned_job9_town_quest_codec::{
         NativePinnedJob9TownQuestCodec, NativePinnedJob9TownQuestError as E,
