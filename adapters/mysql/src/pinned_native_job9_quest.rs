@@ -386,7 +386,9 @@ impl MysqlPinnedJob9QuestRepository {
             let (stage, state) = self
                 .inner
                 .lock_stage(tx, Some(caller), ContentStage::Level100)?;
-            MysqlPinnedJob9QuestCurrentRole::from_current(self.inner.read_current_any(tx, caller, id, stage, &state)?)
+            MysqlPinnedJob9QuestCurrentRole::from_current(
+                self.inner.read_current_any(tx, caller, id, stage, &state)?,
+            )
         })
     }
 
@@ -420,7 +422,10 @@ impl MysqlPinnedJob9QuestRepository {
             let current =
                 self.inner
                     .read_current_any(tx, caller, member.identity.id, stage, &state)?;
-            if !matches!(&current.role, CurrentJob9Payload::Tutorial(_) | CurrentJob9Payload::Accepted(_)) {
+            if !matches!(
+                &current.role,
+                CurrentJob9Payload::Tutorial(_) | CurrentJob9Payload::Accepted(_)
+            ) {
                 return Err(E::StageUnsupportedScope);
             }
             if let CurrentJob9Payload::Tutorial(role) = &current.role
