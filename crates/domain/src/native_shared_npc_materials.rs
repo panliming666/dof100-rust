@@ -3,7 +3,9 @@
 //! persisted dialogue, material debit, event completion or quest grant.
 use crate::{
     native_quest_steps::{ChildEligibility, child_eligibility},
-    native_shared_materials::{SharedMaterialActorScope, SharedMaterialBalances, SharedMaterialKind},
+    native_shared_materials::{
+        SharedMaterialActorScope, SharedMaterialBalances, SharedMaterialKind,
+    },
 };
 use std::collections::BTreeSet;
 
@@ -47,7 +49,10 @@ pub fn definition(quest: u16) -> Option<NpcMaterialDefinition> {
             town: 14,
             area: 0,
             requirements: REQUIREMENTS_3763,
-            completion: CompletionPath::NativeEventStep { parent: 3729, previous_step: 3762 },
+            completion: CompletionPath::NativeEventStep {
+                parent: 3729,
+                previous_step: 3762,
+            },
         }),
         _ => None,
     }
@@ -126,10 +131,18 @@ pub fn inspect(
     if !observation.lock_evidence_complete || locked.len() != observation.locked.len() {
         return Err(E::UnknownLocks);
     }
-    let missing: u32 = def.requirements.iter().map(|&(kind, required)| {
-        let held = if locked.contains(&kind) { 0 } else { balances.quantity(kind) };
-        required.saturating_sub(held)
-    }).sum();
+    let missing: u32 = def
+        .requirements
+        .iter()
+        .map(|&(kind, required)| {
+            let held = if locked.contains(&kind) {
+                0
+            } else {
+                balances.quantity(kind)
+            };
+            required.saturating_sub(held)
+        })
+        .sum();
     let remaining = missing.min(511) | if observation.met { 0 } else { 1 << 9 };
     Ok(NpcMaterialReport {
         actor: expected,
@@ -175,7 +188,9 @@ pub fn plan_meeting(
         return Err(E::TriggerNotConfirmed);
     }
     let def = report.definition;
-    if !scene.town_phase || scene.town != def.town || scene.area != def.area
+    if !scene.town_phase
+        || scene.town != def.town
+        || scene.area != def.area
         || scene.destination_npc != def.npc
     {
         return Err(E::WrongContext);

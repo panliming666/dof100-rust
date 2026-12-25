@@ -1,4 +1,4 @@
-name: Rust 原版共享材料NPC任务独立专项
+name: Rust NPC共享进度及原版初装移动并行专项
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -8,7 +8,7 @@ concurrency:
   group: rust-next-format
   cancel-in-progress: true
 jobs:
-  npc-material-regression:
+  npc-domain:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -20,9 +20,45 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Check package formatting
         run: cargo +1.100.1 fmt -p dof100-domain --check
-      - name: Run exact original NPC material tasks
+      - name: Run independent source contract tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_shared_npc_materials
-      - name: Strict domain lint
+      - name: Strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
+  npc-wire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install validated toolchain
+        id: toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Check package formatting
+        run: cargo +1.100.1 fmt -p dof100-wire --check
+      - name: Run independent source contract tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_shared_npc_progress
+      - name: Strict lint
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-wire --all-targets -- -D warnings
+  town-starter-storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install validated toolchain
+        id: toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Check package formatting
+        run: cargo +1.100.1 fmt -p dof100-storage --check
+      - name: Run independent source contract tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-storage --test native_pinned_job9_town_move_codec
+      - name: Strict lint
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-storage --all-targets -- -D warnings
