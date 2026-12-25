@@ -1016,6 +1016,58 @@ const JOB12_BRANCH4: Career = Career {
     ..JOB12
 };
 
+const JOB13_BRANCH1: Career = Career {
+    hp: (1700, 550),
+    mp: (1500, 150),
+    strength: (70, 55),
+    vitality: (70, 55),
+    intelligence: (50, 35),
+    spirit: (50, 35),
+    load: (450_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB13
+};
+
+const JOB13_BRANCH2: Career = Career {
+    hp: (1700, 500),
+    mp: (1500, 200),
+    strength: (70, 50),
+    vitality: (70, 50),
+    intelligence: (50, 40),
+    spirit: (50, 40),
+    load: (450_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB13
+};
+
+const JOB13_BRANCH3: Career = Career {
+    hp: (1700, 450),
+    mp: (1500, 250),
+    strength: (70, 30),
+    vitality: (70, 45),
+    intelligence: (50, 60),
+    spirit: (50, 45),
+    load: (450_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB13
+};
+
+const JOB13_BRANCH4: Career = Career {
+    hp: (1700, 450),
+    mp: (1500, 250),
+    strength: (70, 35),
+    vitality: (70, 35),
+    intelligence: (50, 55),
+    spirit: (50, 55),
+    load: (450_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB13
+};
+
 fn put_u32(body: &mut [u8], offset: usize, value: i32) {
     body[offset..offset + 4].copy_from_slice(&(value.max(0) as u32).to_le_bytes());
 }
@@ -1089,6 +1141,10 @@ fn verified_branch_stats(job: u8, level: u8, raw_grow: u8) -> Result<Career, Nat
         (12, 2) => JOB12_BRANCH2,
         (12, 3) => JOB12_BRANCH3,
         (12, 4) => JOB12_BRANCH4,
+        (13, 1) => JOB13_BRANCH1,
+        (13, 2) => JOB13_BRANCH2,
+        (13, 3) => JOB13_BRANCH3,
+        (13, 4) => JOB13_BRANCH4,
         _ => return Err(NativeBaseStatsError::UnsupportedCareer),
     };
     let minimum = match raw_grow >> 4 {
@@ -1140,6 +1196,7 @@ impl NativeOriginalBaseStats {
             (12, 0) => JOB12,
             (12, _) => verified_branch_stats(job, level, raw_grow)?,
             (13, 0) => JOB13,
+            (13, _) => verified_branch_stats(job, level, raw_grow)?,
             (14, 0) => JOB14,
             (15, 0) => JOB15,
             _ => return Err(NativeBaseStatsError::UnsupportedCareer),

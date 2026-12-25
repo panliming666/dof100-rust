@@ -491,3 +491,8 @@ pub mod native_weapon_grade_106;
 
 pub mod native_extra_slot_display;
 pub mod native_pet_bead_metadata;
+
+pub mod native_avatar_dye_metadata;
+pub mod native_equipment_slot_display;
+pub mod native_palace_215_route_metadata;
+pub mod native_weapon_grade_108;
