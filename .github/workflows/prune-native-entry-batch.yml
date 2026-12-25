@@ -1,0 +1,32 @@
+name: 清理已合入 Rust 原版入场和教程分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-native-entry-batch.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "74adbdc675ac6784ca355896b848ddd42de5f4af"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "74adbdc675ac6784ca355896b848ddd42de5f4af"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 08a20e6c7d3f54774821b8aea678e345c452b7a1'
+          test "$(git ls-remote origin refs/heads/feature/native-entry-state-oracle | cut -f1)" = "08a20e6c7d3f54774821b8aea678e345c452b7a1"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 916dbc9703b873cfe7f393f5d1dcedefbdc4ee87'
+          test "$(git ls-remote origin refs/heads/feature/mysql-native-entry-state | cut -f1)" = "916dbc9703b873cfe7f393f5d1dcedefbdc4ee87"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent b6115fe78ef3db2c1d8d248ee3e2ddabe530c84e'
+          test "$(git ls-remote origin refs/heads/feature/native-selection-legacy | cut -f1)" = "b6115fe78ef3db2c1d8d248ee3e2ddabe530c84e"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent e43d0164a438fa21e61621859311a909939873bf'
+          test "$(git ls-remote origin refs/heads/feature/native-town-self-wire | cut -f1)" = "e43d0164a438fa21e61621859311a909939873bf"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 605c44294f3b68f35cb83740253095d244a3b2b4'
+          test "$(git ls-remote origin refs/heads/feature/native-job9-tutorial-xp | cut -f1)" = "605c44294f3b68f35cb83740253095d244a3b2b4"
+          git push --atomic --force-with-lease=refs/heads/feature/native-entry-state-oracle:08a20e6c7d3f54774821b8aea678e345c452b7a1 --force-with-lease=refs/heads/feature/mysql-native-entry-state:916dbc9703b873cfe7f393f5d1dcedefbdc4ee87 --force-with-lease=refs/heads/feature/native-selection-legacy:b6115fe78ef3db2c1d8d248ee3e2ddabe530c84e --force-with-lease=refs/heads/feature/native-town-self-wire:e43d0164a438fa21e61621859311a909939873bf --force-with-lease=refs/heads/feature/native-job9-tutorial-xp:605c44294f3b68f35cb83740253095d244a3b2b4 origin :refs/heads/feature/native-entry-state-oracle :refs/heads/feature/mysql-native-entry-state :refs/heads/feature/native-selection-legacy :refs/heads/feature/native-town-self-wire :refs/heads/feature/native-job9-tutorial-xp
+          test -z "$(git ls-remote origin refs/heads/feature/native-entry-state-oracle refs/heads/feature/mysql-native-entry-state refs/heads/feature/native-selection-legacy refs/heads/feature/native-town-self-wire refs/heads/feature/native-job9-tutorial-xp)"
