@@ -97,17 +97,17 @@ jobs:
           export DOF100_MYSQL_TEST_SOCKET_DIR="$dir"
           export DOF100_MYSQL_TEST_MARKER="$marker"
           export DOF100_MYSQL_TEST_PASSWORD="$password"
-          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test pinned_native_job9_disassembly mysql_pinned_job9_material_contract -- --ignored --exact --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_material_contract.log"
-          test "$(grep -Fc 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_material_contract.log")" = 1
-          grep -F 'test mysql_pinned_job9_material_contract ...' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_material_contract.log" >/dev/null
-          grep -F 'MYSQL84_V16_STARTER_MATERIAL_ATOMIC_PASS' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_material_contract.log" >/dev/null
+          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test pinned_native_job9_disassembly mysql_pinned_job9_disassembly_contract -- --ignored --exact --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_disassembly_contract.log"
+          test "$(grep -Fc 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_disassembly_contract.log")" = 1
+          grep -F 'test mysql_pinned_job9_disassembly_contract ...' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_disassembly_contract.log" >/dev/null
+          grep -F 'MYSQL84_V16_STARTER_MATERIAL_ATOMIC_PASS' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_disassembly_contract.log" >/dev/null
           docker stop -t 30 "$cid" >/dev/null
           test "$(docker inspect --format '{{.State.Running}}' "$cid")" = false
           docker start "$cid" >/dev/null
           await_db
-          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test pinned_native_job9_disassembly mysql_pinned_job9_material_restart -- --ignored --exact --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_material_restart.log"
-          test "$(grep -Fc 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_material_restart.log")" = 1
-          grep -F 'MYSQL84_V16_STARTER_MATERIAL_RESTART_PASS' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_material_restart.log" >/dev/null
+          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test pinned_native_job9_disassembly mysql_pinned_job9_disassembly_restart -- --ignored --exact --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_disassembly_restart.log"
+          test "$(grep -Fc 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_disassembly_restart.log")" = 1
+          grep -F 'MYSQL84_V16_STARTER_MATERIAL_RESTART_PASS' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_disassembly_restart.log" >/dev/null
 
       - name: Real disposable MySQL schema v16 original activity active rejection
         shell: bash

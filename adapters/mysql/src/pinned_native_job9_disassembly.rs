@@ -1,11 +1,11 @@
 //! Isolated schema16 source-proven starter move and disassembly.
 //! This is not a live client service or authenticated selected-role lease.
+use super::quest::read_materials;
 use super::{
     CurrentJob9Payload, CurrentPinnedRole, E, Job9CurrentRow, LockedRealm,
-    MysqlPinnedJob9CreationSelection, MysqlPinnedJob9StageRepository,
-    PinnedSkillNamespace, StageStamp, SyntheticMysqlPinnedSkillConfig,
+    MysqlPinnedJob9CreationSelection, MysqlPinnedJob9StageRepository, PinnedSkillNamespace,
+    StageStamp, SyntheticMysqlPinnedSkillConfig,
 };
-use super::quest::read_materials;
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
     content_stage::ContentStage,
@@ -52,7 +52,12 @@ impl SyntheticMysqlPinnedDisassemblyConfig {
         }
         let mut inner = SyntheticMysqlPinnedSkillConfig::new_in_namespace(
             PinnedSkillNamespace::Disassembly16,
-            socket_dir, password, generation, marker, realm, profile_id,
+            socket_dir,
+            password,
+            generation,
+            marker,
+            realm,
+            profile_id,
         )?;
         inner.requested_stage = Some(ContentStage::Level100);
         Ok(Self { inner })
@@ -70,11 +75,15 @@ pub struct MysqlPinnedStarterMaterialCurrent {
     materials: SharedMaterialBalances,
 }
 impl MysqlPinnedStarterMaterialCurrent {
-    pub fn role_revision(&self) -> u64 { self.row.role.revision() }
+    pub fn role_revision(&self) -> u64 {
+        self.row.role.revision()
+    }
     pub fn equipment(&self) -> &[BirthEquipmentInstance] {
         self.row.role.current_equipment_instances()
     }
-    pub fn materials(&self) -> &SharedMaterialBalances { &self.materials }
+    pub fn materials(&self) -> &SharedMaterialBalances {
+        &self.materials
+    }
     pub fn moved(&self) -> Option<&ValidatedNativePinnedJob9TownMove> {
         match &self.row.role {
             CurrentJob9Payload::Moved(role) => Some(role),
@@ -119,17 +128,25 @@ impl MysqlPinnedJob9DisassemblyRepository {
     }
 
     pub fn observe_role(
-        &self, owner: AccountId, id: CharacterId,
+        &self,
+        owner: AccountId,
+        id: CharacterId,
     ) -> Result<MysqlPinnedStarterMaterialCurrent, E> {
         self.inner.base.transaction(|tx| {
-            let (stamp, state) = self.inner.lock_stage(tx, Some(owner), ContentStage::Level100)?;
+            let (stamp, state) = self
+                .inner
+                .lock_stage(tx, Some(owner), ContentStage::Level100)?;
             self.read_current(tx, owner, id, stamp, &state)
         })
     }
 
     fn read_current(
-        &self, tx: &mut Transaction<'_>, owner: AccountId, id: CharacterId,
-        stamp: StageStamp, state: &LockedRealm<CurrentJob9Payload>,
+        &self,
+        tx: &mut Transaction<'_>,
+        owner: AccountId,
+        id: CharacterId,
+        stamp: StageStamp,
+        state: &LockedRealm<CurrentJob9Payload>,
     ) -> Result<MysqlPinnedStarterMaterialCurrent, E> {
         Ok(MysqlPinnedStarterMaterialCurrent {
             row: self.inner.read_current_any(tx, owner, id, stamp, state)?,
@@ -138,40 +155,68 @@ impl MysqlPinnedJob9DisassemblyRepository {
     }
 
     pub fn observe_selection<'a>(
-        &'a self, owner: AccountId, issued: &MysqlPinnedJob9CreationSelection<'a>,
-        index: u16, selected: NativePinnedLiveSelection, generation: NonZeroU64,
+        &'a self,
+        owner: AccountId,
+        issued: &MysqlPinnedJob9CreationSelection<'a>,
+        index: u16,
+        selected: NativePinnedLiveSelection,
+        generation: NonZeroU64,
     ) -> Result<SyntheticSqlStarterSelection<'a>, E> {
         self.inner.base.transaction(|tx| {
             let (stamp, state, _) = self.inner.check_creation(tx, owner, issued)?;
             let roster = state.live_roster(self.inner.realm(), owner)?;
             let member = roster.rows.get(usize::from(index)).ok_or(E::RoleNotFound)?;
-            if selected != (NativePinnedLiveSelection {
-                realm: member.identity.realm, owner, character: member.identity.id,
-                expected_role_revision: member.role_revision,
-            }) {
+            if selected
+                != (NativePinnedLiveSelection {
+                    realm: member.identity.realm,
+                    owner,
+                    character: member.identity.id,
+                    expected_role_revision: member.role_revision,
+                })
+            {
                 return Err(E::WrongRepository);
             }
             let current = self.read_current(tx, owner, selected.character, stamp, &state)?;
             match &current.row.role {
-                CurrentJob9Payload::Tutorial(role) if role.revision() == 24 && role.tutorial_finished() => {}
+                CurrentJob9Payload::Tutorial(role)
+                    if role.revision() == 24 && role.tutorial_finished() => {}
                 CurrentJob9Payload::Moved(_) => {}
                 _ => return Err(E::StageUnsupportedScope),
             }
-            Ok(SyntheticSqlStarterSelection { repository: self, current, generation })
+            Ok(SyntheticSqlStarterSelection {
+                repository: self,
+                current,
+                generation,
+            })
         })
     }
 
     fn check_current(
-        &self, tx: &mut Transaction<'_>, selected: &SyntheticSqlStarterSelection<'_>,
-        selection: NativePinnedLiveSelection, generation: NonZeroU64,
-    ) -> Result<(StageStamp, LockedRealm<CurrentJob9Payload>, MysqlPinnedStarterMaterialCurrent), E> {
-        if !std::ptr::eq(self, selected.repository) || generation != selected.generation
+        &self,
+        tx: &mut Transaction<'_>,
+        selected: &SyntheticSqlStarterSelection<'_>,
+        selection: NativePinnedLiveSelection,
+        generation: NonZeroU64,
+    ) -> Result<
+        (
+            StageStamp,
+            LockedRealm<CurrentJob9Payload>,
+            MysqlPinnedStarterMaterialCurrent,
+        ),
+        E,
+    > {
+        if !std::ptr::eq(self, selected.repository)
+            || generation != selected.generation
             || selection.realm != self.inner.realm()
             || selection.owner != selected.current.row.account.owner
             || selection.character != selected.current.row.role.identity().id
             || selection.expected_role_revision != selected.current.role_revision()
-        { return Err(E::WrongRepository); }
-        let (stamp, state) = self.inner.lock_stage(tx, Some(selection.owner), ContentStage::Level100)?;
+        {
+            return Err(E::WrongRepository);
+        }
+        let (stamp, state) =
+            self.inner
+                .lock_stage(tx, Some(selection.owner), ContentStage::Level100)?;
         let current = self.read_current(tx, selection.owner, selection.character, stamp, &state)?;
         if current != selected.current || current.row.entry.role_record().revision() != 0 {
             return Err(E::StaleRole);
@@ -182,16 +227,40 @@ impl MysqlPinnedJob9DisassemblyRepository {
     /// Actual source C19 typed move (request decoded by trusted fixture).
     /// Successful result is returned only after the existing SQL COMMIT.
     pub fn move_starter(
-        &self, selected: &SyntheticSqlStarterSelection<'_>,
-        trusted: TrustedNativeJob9TownMove, request: StarterMoveRequest,
+        &self,
+        selected: &SyntheticSqlStarterSelection<'_>,
+        trusted: TrustedNativeJob9TownMove,
+        request: StarterMoveRequest,
     ) -> Result<MysqlPinnedStarterMaterialCurrent, E> {
         self.inner.base.transaction(|tx| {
-            let (stamp, before, current) = self.check_current(tx, selected, trusted.selection, trusted.selection_generation)?;
-            let CurrentJob9Payload::Tutorial(role) = &current.row.role else { return Err(E::StaleRole); };
-            let codecs = self.inner.disassembly_codecs.as_ref().ok_or(E::StageUnsupportedScope)?;
-            let pending = codecs.0.plan(&current.row.bytes, role, trusted, request).map_err(|_| E::InvalidRecord)?;
+            let (stamp, before, current) = self.check_current(
+                tx,
+                selected,
+                trusted.selection,
+                trusted.selection_generation,
+            )?;
+            let CurrentJob9Payload::Tutorial(role) = &current.row.role else {
+                return Err(E::StaleRole);
+            };
+            let codecs = self
+                .inner
+                .disassembly_codecs
+                .as_ref()
+                .ok_or(E::StageUnsupportedScope)?;
+            let pending = codecs
+                .0
+                .plan(&current.row.bytes, role, trusted, request)
+                .map_err(|_| E::InvalidRecord)?;
             let expected_role = CurrentJob9Payload::Moved(Box::new(pending.after().clone()));
-            self.commit_role(tx, stamp, &before, &current, pending.after_bytes(), &expected_role, &current.materials)
+            self.commit_role(
+                tx,
+                stamp,
+                &before,
+                &current,
+                pending.after_bytes(),
+                &expected_role,
+                &current.materials,
+            )
         })
     }
 
@@ -199,8 +268,11 @@ impl MysqlPinnedJob9DisassemblyRepository {
     /// trusted server fixture, never read from the client body. No arbitrary
     /// pool credit or active activity mutation; active/unknown effects reject.
     pub fn disassemble_starter(
-        &self, selected: &SyntheticSqlStarterSelection<'_>,
-        trusted: TrustedNativeStarterDisassembly, body: &[u8], roll: TrustedStarterDisassemblyRoll,
+        &self,
+        selected: &SyntheticSqlStarterSelection<'_>,
+        trusted: TrustedNativeStarterDisassembly,
+        body: &[u8],
+        roll: TrustedStarterDisassemblyRoll,
     ) -> Result<MysqlPinnedStarterMaterialCurrent, E> {
         self.inner.base.transaction(|tx| {
             let (stamp, before, current) = self.check_current(tx, selected, trusted.selection, trusted.selection_generation)?;
@@ -228,40 +300,65 @@ impl MysqlPinnedJob9DisassemblyRepository {
 
     #[allow(clippy::too_many_arguments)]
     fn commit_role(
-        &self, tx: &mut Transaction<'_>, stamp: StageStamp,
-        before: &LockedRealm<CurrentJob9Payload>, current: &MysqlPinnedStarterMaterialCurrent,
-        bytes: &[u8], expected_role: &CurrentJob9Payload, materials: &SharedMaterialBalances,
+        &self,
+        tx: &mut Transaction<'_>,
+        stamp: StageStamp,
+        before: &LockedRealm<CurrentJob9Payload>,
+        current: &MysqlPinnedStarterMaterialCurrent,
+        bytes: &[u8],
+        expected_role: &CurrentJob9Payload,
+        materials: &SharedMaterialBalances,
     ) -> Result<MysqlPinnedStarterMaterialCurrent, E> {
         let id = current.row.role.identity().id;
         let owner = current.row.account.owner;
         let world = before.revision.checked_add(1).ok_or(E::InvalidRecord)?;
-        if current.role_revision().checked_add(1) != Some(expected_role.revision()) { return Err(E::InvalidRecord); }
+        if current.role_revision().checked_add(1) != Some(expected_role.revision()) {
+            return Err(E::InvalidRecord);
+        }
         tx.exec_drop(
             "UPDATE pinned_skill_roles SET role_revision=?,live_payload=? WHERE realm_id=? AND owner_id=? AND role_id=? AND role_revision=? AND live_payload=?",
             (expected_role.revision(), bytes, self.inner.realm().get(), owner.get(), id.get(), current.role_revision(), current.row.bytes.as_slice())
         ).map_err(|_| E::Unavailable)?;
-        if tx.affected_rows() != 1 { return Err(E::StaleRole); }
+        if tx.affected_rows() != 1 {
+            return Err(E::StaleRole);
+        }
         tx.exec_drop(
             "UPDATE pinned_skill_realms SET world_revision=? WHERE realm_id=? AND world_revision=? AND next_id=? AND content_stage=? AND stage_revision=?",
             (world, self.inner.realm().get(), before.revision, before.next_id, stamp.stage.max_level(), stamp.revision)
         ).map_err(|_| E::Unavailable)?;
-        if tx.affected_rows() != 1 { return Err(E::StaleRole); }
-        let (after_stamp, after) = self.inner.lock_stage(tx, Some(owner), ContentStage::Level100)?;
+        if tx.affected_rows() != 1 {
+            return Err(E::StaleRole);
+        }
+        let (after_stamp, after) =
+            self.inner
+                .lock_stage(tx, Some(owner), ContentStage::Level100)?;
         let actual = self.read_current(tx, owner, id, after_stamp, &after)?;
         let mut expected_account = current.row.account.clone();
         expected_account.world_revision = world;
-        if after_stamp != stamp || &actual.row.role != expected_role || actual.row.bytes != bytes
-            || actual.row.account != expected_account || actual.row.entry != current.row.entry
-            || actual.row.document != current.row.document || &actual.materials != materials
-            || before.next_id != after.next_id || before.accounts != after.accounts
-            || before.entry != after.entry || before.caller_roles.iter().any(|(other, role)| *other != id && after.caller_roles.get(other) != Some(role))
-        { return Err(E::InvalidRecord); }
+        if after_stamp != stamp
+            || &actual.row.role != expected_role
+            || actual.row.bytes != bytes
+            || actual.row.account != expected_account
+            || actual.row.entry != current.row.entry
+            || actual.row.document != current.row.document
+            || &actual.materials != materials
+            || before.next_id != after.next_id
+            || before.accounts != after.accounts
+            || before.entry != after.entry
+            || before
+                .caller_roles
+                .iter()
+                .any(|(other, role)| *other != id && after.caller_roles.get(other) != Some(role))
+        {
+            return Err(E::InvalidRecord);
+        }
         Ok(actual)
     }
 }
 
 fn read_activity_rows(
-    tx: &mut Transaction<'_>, realm: NativeRealmKey,
+    tx: &mut Transaction<'_>,
+    realm: NativeRealmKey,
 ) -> Result<(DisassemblyActivityStamp, bool, Vec<OriginalActivitySwitch>), E> {
     let (revision, master, declared): (u64, u8, u32) = tx.exec_first_opt(
         "SELECT revision,master_enabled,declared_count FROM pinned_skill_disassembly_activity WHERE realm_id=? FOR SHARE",
@@ -271,19 +368,42 @@ fn read_activity_rows(
         "SELECT activity_id,enabled FROM pinned_skill_disassembly_switches WHERE realm_id=? ORDER BY activity_id FOR SHARE",
         (realm.get(),)
     ).map_err(|_| E::Unavailable)?;
-    if master > 1 || declared != 2 || raw.len() != 2 || raw[0].0 != 389 || raw[1].0 != 2520 || raw.iter().any(|row| row.1 > 1) {
+    if master > 1
+        || declared != 2
+        || raw.len() != 2
+        || raw[0].0 != 389
+        || raw[1].0 != 2520
+        || raw.iter().any(|row| row.1 > 1)
+    {
         return Err(E::InvalidRecord);
     }
-    let stamp = DisassemblyActivityStamp { realm, stage: ContentStage::Level100, revision };
-    let switches = raw.into_iter().map(|(id, enabled)| OriginalActivitySwitch { id, enabled: enabled == 1 }).collect();
+    let stamp = DisassemblyActivityStamp {
+        realm,
+        stage: ContentStage::Level100,
+        revision,
+    };
+    let switches = raw
+        .into_iter()
+        .map(|(id, enabled)| OriginalActivitySwitch {
+            id,
+            enabled: enabled == 1,
+        })
+        .collect();
     Ok((stamp, master == 1, switches))
 }
 fn read_closed_activity(
-    tx: &mut Transaction<'_>, realm: NativeRealmKey,
+    tx: &mut Transaction<'_>,
+    realm: NativeRealmKey,
 ) -> Result<ClosedDisassemblyActivityWitness, E> {
     let (stamp, master_enabled, switches) = read_activity_rows(tx, realm)?;
-    prove_closed_disassembly_activities(DisassemblyActivityObservation {
-        stamp, completeness: ActivitySnapshotCompleteness::VerifiedComplete,
-        master_enabled, switches: &switches,
-    }, stamp).map_err(|_| E::StageUnsupportedScope)
+    prove_closed_disassembly_activities(
+        DisassemblyActivityObservation {
+            stamp,
+            completeness: ActivitySnapshotCompleteness::VerifiedComplete,
+            master_enabled,
+            switches: &switches,
+        },
+        stamp,
+    )
+    .map_err(|_| E::StageUnsupportedScope)
 }

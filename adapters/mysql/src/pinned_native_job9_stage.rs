@@ -28,13 +28,17 @@ use dof100_server::{
 use dof100_storage::{
     native_live_roster::NativeLiveRosterSnapshot,
     native_pinned_birth_codec::ValidatedNativePinnedBirthPayload,
-    native_pinned_job9_consumed_codec::{NativePinnedJob9ConsumedCodec, ValidatedNativePinnedJob9Consumed},
-    native_pinned_job9_town_move_codec::{NativePinnedJob9TownMoveCodec, ValidatedNativePinnedJob9TownMove},
+    native_pinned_job9_consumed_codec::{
+        NativePinnedJob9ConsumedCodec, ValidatedNativePinnedJob9Consumed,
+    },
     native_pinned_job9_quest_codec::{
         NativePinnedJob9QuestCodec, ValidatedNativePinnedJob9QuestPayload,
     },
     native_pinned_job9_story_entry_codec::{
         NativePinnedJob9StoryEntryCodec, ValidatedNativePinnedJob9StoryEntryPayload,
+    },
+    native_pinned_job9_town_move_codec::{
+        NativePinnedJob9TownMoveCodec, ValidatedNativePinnedJob9TownMove,
     },
     native_pinned_job9_tutorial_codec::{
         NativePinnedJob9TutorialCodec, NativePinnedJob9TutorialEvent as Event,
@@ -460,7 +464,6 @@ impl MysqlPinnedJob9StageRepository {
         let story_entry_codec = if matches!(
             config.namespace,
             PinnedSkillNamespace::StoryEntry14 | PinnedSkillNamespace::Material15
-                | PinnedSkillNamespace::Disassembly16
         ) {
             Some(
                 NativePinnedJob9StoryEntryCodec::new(config.generation, config.profile.id())
@@ -471,8 +474,10 @@ impl MysqlPinnedJob9StageRepository {
         };
         let disassembly_codecs = if config.namespace == PinnedSkillNamespace::Disassembly16 {
             Some((
-                NativePinnedJob9TownMoveCodec::new(config.generation, config.profile.id()).map_err(|_| E::InvalidRecord)?,
-                NativePinnedJob9ConsumedCodec::new(config.generation, config.profile.id()).map_err(|_| E::InvalidRecord)?,
+                NativePinnedJob9TownMoveCodec::new(config.generation, config.profile.id())
+                    .map_err(|_| E::InvalidRecord)?,
+                NativePinnedJob9ConsumedCodec::new(config.generation, config.profile.id())
+                    .map_err(|_| E::InvalidRecord)?,
             ))
         } else {
             None
@@ -504,11 +509,27 @@ impl MysqlPinnedJob9StageRepository {
     fn decode_role(&self, row: SqlRole) -> Result<CurrentJob9Payload, E> {
         let (identity, birth, revision, bytes) = self.base.decode_role_parts(row)?;
         let role = if bytes.starts_with(b"NTW1") {
-            let codecs = self.disassembly_codecs.as_ref().ok_or(E::StageUnsupportedScope)?;
-            CurrentJob9Payload::Moved(Box::new(codecs.0.decode(&bytes, &identity, revision).map_err(|_| E::InvalidRecord)?))
+            let codecs = self
+                .disassembly_codecs
+                .as_ref()
+                .ok_or(E::StageUnsupportedScope)?;
+            CurrentJob9Payload::Moved(Box::new(
+                codecs
+                    .0
+                    .decode(&bytes, &identity, revision)
+                    .map_err(|_| E::InvalidRecord)?,
+            ))
         } else if bytes.starts_with(b"NTD1") {
-            let codecs = self.disassembly_codecs.as_ref().ok_or(E::StageUnsupportedScope)?;
-            CurrentJob9Payload::Consumed(Box::new(codecs.1.decode(&bytes, &identity, revision).map_err(|_| E::InvalidRecord)?))
+            let codecs = self
+                .disassembly_codecs
+                .as_ref()
+                .ok_or(E::StageUnsupportedScope)?;
+            CurrentJob9Payload::Consumed(Box::new(
+                codecs
+                    .1
+                    .decode(&bytes, &identity, revision)
+                    .map_err(|_| E::InvalidRecord)?,
+            ))
         } else if bytes.starts_with(b"NPQ2") {
             let codec = self
                 .story_entry_codec

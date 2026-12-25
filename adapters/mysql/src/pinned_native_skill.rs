@@ -17,7 +17,7 @@ use dof100_domain::{
         NativePinnedRosterObservation, NativePinnedRosterRequest, NativePinnedRosterView,
     },
     native_skill179::{Skill179Plan, Skill179Request, Skill179Scene},
-    native_starter_move::{NativeStarterMoveState, StarterMoveReceipt, StarterMoveRequest},
+    native_starter_move::{StarterMoveReceipt, StarterMoveRequest},
     native_tutorial::{
         NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialReturn, TutorialRoute,
         TutorialScope,
@@ -157,7 +157,12 @@ impl PinnedSkillNamespace {
     fn has_entry_state(self) -> bool {
         matches!(
             self,
-            Self::Entry11 | Self::Stage12 | Self::Quest13 | Self::StoryEntry14 | Self::Material15 | Self::Disassembly16
+            Self::Entry11
+                | Self::Stage12
+                | Self::Quest13
+                | Self::StoryEntry14
+                | Self::Material15
+                | Self::Disassembly16
         )
     }
     fn name_mode(self) -> u8 {
@@ -189,18 +194,18 @@ pub use entry_state::{
 #[path = "pinned_native_job9_stage.rs"]
 mod job9_stage;
 pub use job9_stage::{
-    MysqlPinnedJob9DisassemblyRepository, MysqlPinnedStarterMaterialCurrent,
-    SyntheticMysqlPinnedDisassemblyConfig, SyntheticSqlStarterSelection,
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
-    MysqlPinnedJob9CurrentRole, MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome,
-    MysqlPinnedJob9QuestReceipt, MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection,
-    MysqlPinnedJob9RoomObservation, MysqlPinnedJob9StageRepository,
-    MysqlPinnedJob9TutorialEventReceipt, MysqlPinnedJob9TutorialSelection,
-    MysqlPinnedMaterialObservation, MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
-    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
-    SyntheticMysqlPinnedStageConfig, SyntheticMysqlPinnedStoryEntryConfig,
-    SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
-    SyntheticSqlJob9TutorialSession,
+    MysqlPinnedJob9CurrentRole, MysqlPinnedJob9DisassemblyRepository,
+    MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
+    MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
+    MysqlPinnedJob9StageRepository, MysqlPinnedJob9TutorialEventReceipt,
+    MysqlPinnedJob9TutorialSelection, MysqlPinnedMaterialObservation, MysqlPinnedStageObservation,
+    MysqlPinnedStageUpgradeReceipt, MysqlPinnedStarterMaterialCurrent,
+    SyntheticMysqlPinnedDisassemblyConfig, SyntheticMysqlPinnedMaterialConfig,
+    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
+    SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9RoomHostObservation,
+    SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession,
+    SyntheticSqlStarterSelection,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
