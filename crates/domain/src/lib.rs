@@ -476,3 +476,5 @@ pub mod native_weapon_grade_seven_digit;
 pub mod native_end_rift_route_metadata;
 pub mod native_job1_free_skill_metadata;
 pub mod native_weapon_grade_100_101;
+
+pub mod native_fixed_skill_display;
