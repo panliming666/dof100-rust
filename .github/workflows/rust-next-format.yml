@@ -31,6 +31,7 @@ jobs:
           set -euo pipefail
           cargo test -p dof100-server --test native_same_day_entry_parts --locked --offline
           cargo test -p dof100-storage --test native_pinned_job9_tutorial_codec --locked --offline
+          cargo test -p dof100-server --test seria_shop --locked --offline
       - name: Test standalone MySQL adapter without live database
         run: |
           set -euo pipefail
