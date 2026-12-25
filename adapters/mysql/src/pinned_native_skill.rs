@@ -80,6 +80,11 @@ const STORY_ENTRY_USER: &str = "dof100_rust_story_entry_test";
 const STORY_ENTRY_AUTH_USER: &str = "dof100_rust_story_entry_test@localhost";
 const STORY_ENTRY_SCHEMA_VERSION: u32 = 14;
 const STORY_ENTRY_NAME_MODE: u8 = 10;
+const MATERIAL_DB: &str = "dof100_rust_pinned_material_test";
+const MATERIAL_USER: &str = "dof100_rust_material_test";
+const MATERIAL_AUTH_USER: &str = "dof100_rust_material_test@localhost";
+const MATERIAL_SCHEMA_VERSION: u32 = 15;
+const MATERIAL_NAME_MODE: u8 = 11;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PinnedSkillNamespace {
@@ -89,6 +94,7 @@ enum PinnedSkillNamespace {
     Stage12,
     Quest13,
     StoryEntry14,
+    Material15,
 }
 impl PinnedSkillNamespace {
     fn db(self) -> &'static str {
@@ -99,6 +105,7 @@ impl PinnedSkillNamespace {
             Self::Stage12 => STAGE_DB,
             Self::Quest13 => QUEST_DB,
             Self::StoryEntry14 => STORY_ENTRY_DB,
+            Self::Material15 => MATERIAL_DB,
         }
     }
     fn user(self) -> &'static str {
@@ -109,6 +116,7 @@ impl PinnedSkillNamespace {
             Self::Stage12 => STAGE_USER,
             Self::Quest13 => QUEST_USER,
             Self::StoryEntry14 => STORY_ENTRY_USER,
+            Self::Material15 => MATERIAL_USER,
         }
     }
     fn auth_user(self) -> &'static str {
@@ -119,6 +127,7 @@ impl PinnedSkillNamespace {
             Self::Stage12 => STAGE_AUTH_USER,
             Self::Quest13 => QUEST_AUTH_USER,
             Self::StoryEntry14 => STORY_ENTRY_AUTH_USER,
+            Self::Material15 => MATERIAL_AUTH_USER,
         }
     }
     fn schema_version(self) -> u32 {
@@ -129,6 +138,7 @@ impl PinnedSkillNamespace {
             Self::Stage12 => STAGE_SCHEMA_VERSION,
             Self::Quest13 => QUEST_SCHEMA_VERSION,
             Self::StoryEntry14 => STORY_ENTRY_SCHEMA_VERSION,
+            Self::Material15 => MATERIAL_SCHEMA_VERSION,
         }
     }
     fn has_shared_document(self) -> bool {
@@ -137,7 +147,7 @@ impl PinnedSkillNamespace {
     fn has_entry_state(self) -> bool {
         matches!(
             self,
-            Self::Entry11 | Self::Stage12 | Self::Quest13 | Self::StoryEntry14
+            Self::Entry11 | Self::Stage12 | Self::Quest13 | Self::StoryEntry14 | Self::Material15
         )
     }
     fn name_mode(self) -> u8 {
@@ -148,6 +158,7 @@ impl PinnedSkillNamespace {
             Self::Stage12 => STAGE_NAME_MODE,
             Self::Quest13 => QUEST_NAME_MODE,
             Self::StoryEntry14 => STORY_ENTRY_NAME_MODE,
+            Self::Material15 => MATERIAL_NAME_MODE,
         }
     }
 }
@@ -170,9 +181,10 @@ pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
     MysqlPinnedJob9CurrentRole, MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome,
     MysqlPinnedJob9QuestReceipt, MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection,
+    MysqlPinnedMaterialObservation,
     MysqlPinnedJob9StageRepository, MysqlPinnedJob9TutorialEventReceipt,
     MysqlPinnedJob9TutorialSelection, MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
-    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
+    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
     SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9TutorialSession,
 };
 
@@ -1037,6 +1049,7 @@ impl MysqlPinnedSkillRepository {
                         PinnedSkillNamespace::Stage12
                             | PinnedSkillNamespace::Quest13
                             | PinnedSkillNamespace::StoryEntry14
+                            | PinnedSkillNamespace::Material15
                     ) {
                         E::CommitOutcomeUnknown
                     } else {
