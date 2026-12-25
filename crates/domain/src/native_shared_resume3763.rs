@@ -3,7 +3,9 @@
 //! No success reply, player creation, durable write or parent reward.
 use crate::{
     native_quest_steps::{missing_child_entries, parent_ready},
-    native_shared_materials::{SharedMaterialActorScope, SharedMaterialBalances, SharedMaterialError, SharedMaterialRow},
+    native_shared_materials::{
+        SharedMaterialActorScope, SharedMaterialBalances, SharedMaterialError, SharedMaterialRow,
+    },
     native_shared_npc_materials::{self as npc, NpcLedgerObservation, NpcMaterialError},
 };
 use std::collections::BTreeSet;
@@ -111,7 +113,10 @@ pub fn plan_resume(
     if !observation.complete_raw_ledger
         || !valid_list(ledger.raw_accepted)
         || !valid_list(ledger.raw_completed)
-        || ledger.raw_accepted.iter().any(|id| ledger.raw_completed.contains(id))
+        || ledger
+            .raw_accepted
+            .iter()
+            .any(|id| ledger.raw_completed.contains(id))
     {
         return Err(E::InvalidLedger);
     }
@@ -138,7 +143,8 @@ pub fn plan_resume(
     }
     if !ledger.raw_completed.contains(&FIRST_CHILD) || ledger.raw_completed.contains(&CHILD) {
         return Ok(ResumeCandidate::NoPendingEventChild {
-            parent_ready: parent_ready(PARENT, ledger.raw_completed, ledger.raw_completed) == Some(true),
+            parent_ready: parent_ready(PARENT, ledger.raw_completed, ledger.raw_completed)
+                == Some(true),
         });
     }
     if !ledger.raw_accepted.contains(&CHILD) {
@@ -146,21 +152,37 @@ pub fn plan_resume(
     }
     let report = npc::inspect(balances, expected, ledger, CHILD).map_err(E::Native)?;
     if !report.objective_ready {
-        return Ok(ResumeCandidate::ObjectiveIncomplete { remaining: report.remaining });
+        return Ok(ResumeCandidate::ObjectiveIncomplete {
+            remaining: report.remaining,
+        });
     }
-    let role_gold_after = observation.role_gold.checked_add(CHILD_GOLD)
-        .filter(|&gold| gold <= i32::MAX as u32).ok_or(E::Overflow)?;
+    let role_gold_after = observation
+        .role_gold
+        .checked_add(CHILD_GOLD)
+        .filter(|&gold| gold <= i32::MAX as u32)
+        .ok_or(E::Overflow)?;
     // Only the source-known four debits, each once, on a private complete
     // candidate. No ambient account credit or generic debit API.
     let mut rows: [SharedMaterialRow; 12] = balances.rows();
     for &(kind, count) in report.definition.requirements {
-        let row = rows.iter_mut().find(|r| r.item == kind.item()).ok_or(E::InvalidLedger)?;
-        row.quantity = row.quantity.checked_sub(u64::from(count)).ok_or(E::InvalidLedger)?;
+        let row = rows
+            .iter_mut()
+            .find(|r| r.item == kind.item())
+            .ok_or(E::InvalidLedger)?;
+        row.quantity = row
+            .quantity
+            .checked_sub(u64::from(count))
+            .ok_or(E::InvalidLedger)?;
     }
     let mut scope = balances.scope();
     scope.revision = scope.revision.checked_add(1).ok_or(E::Overflow)?;
     let after_pool = SharedMaterialBalances::restore_complete(scope, &rows).map_err(E::Shared)?;
-    let mut accepted: Vec<u16> = ledger.raw_accepted.iter().copied().filter(|&id| id != CHILD).collect();
+    let mut accepted: Vec<u16> = ledger
+        .raw_accepted
+        .iter()
+        .copied()
+        .filter(|&id| id != CHILD)
+        .collect();
     let mut completed = ledger.raw_completed.to_vec();
     completed.push(CHILD);
     let extra = missing_child_entries(&accepted, &completed);
@@ -176,4 +198,3 @@ pub fn plan_resume(
     };
     Ok(ResumeCandidate::Child(Box::new(candidate)))
 }
-
