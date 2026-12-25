@@ -53,30 +53,51 @@ static ROOMS: &[Room] = &[
         map: 76122,
         x: 1,
         y: 1,
-        actors: &[enemy(406, 1), enemy(407, 1), enemy(408, 1), enemy(409, 1), enemy(410, 2)],
+        actors: &[
+            enemy(406, 1),
+            enemy(407, 1),
+            enemy(408, 1),
+            enemy(409, 1),
+            enemy(410, 2),
+        ],
     },
     Room {
         map: 76123,
         x: 2,
         y: 1,
         actors: &[
-            enemy(411, 1), enemy(412, 1), enemy(413, 1), enemy(414, 2),
-            enemy(415, 2), enemy(416, 2), enemy(417, 1),
+            enemy(411, 1),
+            enemy(412, 1),
+            enemy(413, 1),
+            enemy(414, 2),
+            enemy(415, 2),
+            enemy(416, 2),
+            enemy(417, 1),
         ],
     },
     Room {
         map: 76124,
         x: 2,
         y: 0,
-        actors: &[enemy(418, 1), enemy(419, 11), enemy(420, 1), enemy(421, 1), enemy(422, 1)],
+        actors: &[
+            enemy(418, 1),
+            enemy(419, 11),
+            enemy(420, 1),
+            enemy(421, 1),
+            enemy(422, 1),
+        ],
     },
     Room {
         map: 76125,
         x: 3,
         y: 0,
         actors: &[
-            enemy(423, 11), enemy(424, 2), enemy(425, 2),
-            enemy(426, 11), enemy(427, 1), enemy(428, 2),
+            enemy(423, 11),
+            enemy(424, 2),
+            enemy(425, 2),
+            enemy(426, 11),
+            enemy(427, 1),
+            enemy(428, 2),
         ],
     },
     Room {
@@ -84,8 +105,20 @@ static ROOMS: &[Room] = &[
         x: 4,
         y: 0,
         actors: &[
-            Actor { placement: 429, template: 107000903, level: 5, hostile: true, boss: true },
-            Actor { placement: 430, template: 107000906, level: 5, hostile: false, boss: false },
+            Actor {
+                placement: 429,
+                template: 107000903,
+                level: 5,
+                hostile: true,
+                boss: true,
+            },
+            Actor {
+                placement: 430,
+                template: 107000906,
+                level: 5,
+                hostile: false,
+                boss: false,
+            },
         ],
     },
 ];
@@ -102,8 +135,7 @@ pub fn room(quest: u16, dungeon: u32, maze: u8, map: u32) -> Option<&'static Roo
 /// or permission to move there in an actual combat session.
 pub fn adjacent_cells(from: u32, to: u32) -> bool {
     ROOMS.windows(2).any(|pair| {
-        (pair[0].map == from && pair[1].map == to)
-            || (pair[0].map == to && pair[1].map == from)
+        (pair[0].map == from && pair[1].map == to) || (pair[0].map == to && pair[1].map == from)
     })
 }
 
@@ -157,7 +189,9 @@ pub fn hostile_membership(
     if route(current.quest, current.dungeon, current.maze).is_none() {
         return Err(E::RouteMismatch);
     }
-    if !current.selected || !current.ordinary_story || !current.active_eligible_quest
+    if !current.selected
+        || !current.ordinary_story
+        || !current.active_eligible_quest
         || current.completed_quest
     {
         return Err(E::Ineligible);
@@ -168,9 +202,12 @@ pub fn hostile_membership(
     if current.map != observed.map {
         return Err(E::WrongMap);
     }
-    let current_room = room(current.quest, current.dungeon, current.maze, current.map)
-        .ok_or(E::WrongMap)?;
-    let actor = current_room.actors.iter().find(|a| a.placement == observed.placement)
+    let current_room =
+        room(current.quest, current.dungeon, current.maze, current.map).ok_or(E::WrongMap)?;
+    let actor = current_room
+        .actors
+        .iter()
+        .find(|a| a.placement == observed.placement)
         .ok_or(E::UnknownActor)?;
     if !actor.hostile {
         return Err(E::NonHostile);
