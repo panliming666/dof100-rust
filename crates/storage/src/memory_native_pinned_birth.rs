@@ -20,6 +20,8 @@ use dof100_domain::{
     native_skill179::NativeSkill179State,
     native_starter_move::{NativeStarterMoveState, StarterMoveScope},
 };
+use crate::native_live_roster::{NativeLiveRosterRow, NativeLiveRosterSnapshot};
+use dof100_domain::native_birth_item_ledger::BirthEquipmentPosition;
 use std::sync::RwLock;
 
 #[path = "memory_native_pinned_fresh_deletion.rs"]
@@ -162,6 +164,7 @@ pub struct NativePinnedBirthReceipt {
     account: NativePinnedBirthAccountObservation,
     roster_index: u16,
     next_id: u32,
+    live_roster: NativeLiveRosterSnapshot,
 }
 impl NativePinnedBirthReceipt {
     pub fn role(&self) -> &NativePinnedCommittedRoleRecord {
@@ -175,6 +178,10 @@ impl NativePinnedBirthReceipt {
     }
     pub fn next_id(&self) -> u32 {
         self.next_id
+    }
+    /// Complete actual current role roster from the same locked staged publication.
+    pub fn live_roster(&self) -> &NativeLiveRosterSnapshot {
+        &self.live_roster
     }
 }
 
@@ -240,6 +247,61 @@ impl RealmState<NativePinnedCommittedRoleRecord> {
                 .collect(),
         })
         .map_err(E::PinnedRoster)
+    }
+
+    /// Project every actual current role in the account's ordered roster from this very state.
+    /// A prepublication failure aborts the transaction; no postcommit re-read race.
+    fn project_live_roster(
+        &self,
+        account: &NativePinnedBirthAccountObservation,
+    ) -> Result<NativeLiveRosterSnapshot, E> {
+        let mut rows = Vec::with_capacity(account.roster().len());
+        for member in account.roster() {
+            let role = self.roles.get(&member.id).ok_or(E::AllocationMismatch)?;
+            let scope = role.live_starter().scope();
+            let live = role.live_progression();
+            if role.identity() != member
+                || scope.character != member.id
+                || scope.owner != member.owner
+                || !matches!((live.level(), live.total_exp()), (1, 0) | (2, 1000))
+                || role.birth_profile().career().branch() != member.birth_career.branch()
+                || role.birth_profile().career().job() != member.birth_career.job()
+            {
+                return Err(E::AllocationMismatch);
+            }
+            let mut worn = Vec::new();
+            for item in role.live_starter().instances() {
+                match item.position {
+                    BirthEquipmentPosition::Worn(slot) => {
+                        if item.quantity != 1 {
+                            return Err(E::AllocationMismatch);
+                        }
+                        worn.push((slot.actor_slot(), u32::try_from(item.item.get()).map_err(|_| E::AllocationMismatch)?));
+                    }
+                    BirthEquipmentPosition::Bag(_) => {}
+                    BirthEquipmentPosition::WornTitle => return Err(E::AllocationMismatch),
+                }
+            }
+            worn.sort_unstable_by_key(|row| row.0);
+            rows.push(NativeLiveRosterRow {
+                identity: member.clone(),
+                role_revision: role.revision(),
+                level: live.level(),
+                grow: member.birth_career.branch(),
+                worn,
+            });
+        }
+        let snapshot = NativeLiveRosterSnapshot {
+            realm: account.realm(),
+            owner: account.owner(),
+            profile: account.profile(),
+            world_revision: account.world_revision(),
+            roster_revision: account.roster_revision(),
+            configured_slots: self.pinned_view(account.profile())?.limit(),
+            rows,
+        };
+        snapshot.validate().map_err(E::Roster)?;
+        Ok(snapshot)
     }
 
     fn observe_pinned(
@@ -376,11 +438,13 @@ impl MemoryNativeBirthRepository {
         {
             return Err(E::AllocationMismatch);
         }
+        let live_roster = staged.project_live_roster(&account)?;
         let receipt = NativePinnedBirthReceipt {
             role,
             account,
             roster_index: allocation.roster_index(),
             next_id: allocation.proposed_next_id(),
+            live_roster,
         };
         *current = staged;
         Ok(receipt)
