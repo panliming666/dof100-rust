@@ -57,3 +57,18 @@ fn all_31_existing_roger_material_recipes_are_outside_the_shared_whitelist() {
         assert!(!SHARED.contains(&recipe.output));
     }
 }
+
+#[test]
+fn original_collection_expense_order_still_identifies_role_and_shared_costs() {
+    let rows = definitions();
+    for (quest, expected) in [
+        (649, &[(0, 150000), (3033, 1000), (3036, 1000)][..]),
+        (650, &[(0, 400000), (3034, 1000), (3035, 1000)][..]),
+        (676, &[(3037, 100)][..]),
+        (677, &[(3037, 200)][..]),
+        (12829, &[(3262, 100)][..]),
+    ] {
+        let row = rows.iter().find(|row| row.quest == quest).unwrap();
+        assert_eq!(row.requirements, expected);
+    }
+}
