@@ -465,3 +465,6 @@ pub use native_selector15::{
 
 mod native_selector27;
 pub use native_selector27::{NATIVE_SELECTOR27_KEY, NativeSelector27ExcludedShape};
+
+mod native_quest_finish34_reply_shape;
+pub use native_quest_finish34_reply_shape::OrdinaryQuestFinish34ReplyShape;
