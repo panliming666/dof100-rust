@@ -57,9 +57,19 @@ fn actual_full_c46_n34_n35_n36_goldens_match_all_source_bytes() {
     // scope label descriptive synthetic; all dynamic body fields actual sample.
     let request = NativeStoryResult46Request::decode(&[0; 16]).unwrap();
     let prepared = PreparedOrdinaryStoryClear46Data::new(request, Some(observed())).unwrap();
-    assert_eq!(prepared.play34(), &[0, 0x63, 0x02, 0, 0, 0, 0, 1, 1, 1, 0, 0x63, 0x02, 0, 0, 0]);
-    let raw = prepared.reward35().iter().map(|b| format!("{b:02X}")).collect::<String>();
-    assert_eq!(raw, "58050000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000002000000000E040000986C000001000000000000020000000000000000A1CED91701000000000000A00F0000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+    assert_eq!(
+        prepared.play34(),
+        &[0, 0x63, 0x02, 0, 0, 0, 0, 1, 1, 1, 0, 0x63, 0x02, 0, 0, 0]
+    );
+    let raw = prepared
+        .reward35()
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<String>();
+    assert_eq!(
+        raw,
+        "58050000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000002000000000E040000986C000001000000000000020000000000000000A1CED91701000000000000A00F0000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    );
     assert_eq!(prepared.fatigue36(), &[1, 0, 0x9c, 0, 0, 0, 0, 0, 0, 0]);
 }
 
@@ -96,7 +106,9 @@ fn unknown_round_or_wrong_scope_fatigue_and_paid_condition_reject() {
     let mut unknown_round = good;
     unknown_round.round.frozen_current_round_confirmed = false;
     let mut unknown_eligibility = good;
-    unknown_eligibility.round.ordinary_item_eligibility_confirmed = false;
+    unknown_eligibility
+        .round
+        .ordinary_item_eligibility_confirmed = false;
     let mut wrong_gold = good;
     wrong_gold.round.free_gold = 1151;
     let mut wrong_cost = good;
@@ -104,12 +116,28 @@ fn unknown_round_or_wrong_scope_fatigue_and_paid_condition_reject() {
     let mut second_clear = good;
     second_clear.result.published_before = true;
     for bad in [
-        None, Some(wrong_scope), Some(wrong_run), Some(unknown_paid), Some(no_paid),
-        Some(unknown_round), Some(unknown_eligibility), Some(wrong_gold), Some(wrong_cost),
+        None,
+        Some(wrong_scope),
+        Some(wrong_run),
+        Some(unknown_paid),
+        Some(no_paid),
+        Some(unknown_round),
+        Some(unknown_eligibility),
+        Some(wrong_gold),
+        Some(wrong_cost),
         Some(second_clear),
-        Some(ObservedOrdinaryStoryClear46Data { receipt_run: NonZeroU64::new(2).unwrap(), ..good }),
-        Some(ObservedOrdinaryStoryClear46Data { after_remaining_fatigue: 154, ..good }),
-        Some(ObservedOrdinaryStoryClear46Data { fatigue_limit: 150, ..good }),
+        Some(ObservedOrdinaryStoryClear46Data {
+            receipt_run: NonZeroU64::new(2).unwrap(),
+            ..good
+        }),
+        Some(ObservedOrdinaryStoryClear46Data {
+            after_remaining_fatigue: 154,
+            ..good
+        }),
+        Some(ObservedOrdinaryStoryClear46Data {
+            fatigue_limit: 150,
+            ..good
+        }),
     ] {
         assert_eq!(
             PreparedOrdinaryStoryClear46Data::new(request, bad),
@@ -121,13 +149,20 @@ fn unknown_round_or_wrong_scope_fatigue_and_paid_condition_reject() {
 #[test]
 fn actual_c46_n37_sp120_and_xp_use_existing_read_only_decoder() {
     let hex = "05241F00000000000000000000780078000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
-    let body: Vec<u8> = hex.as_bytes().chunks_exact(2).map(|pair| {
-        u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()
-    }).collect();
+    let body: Vec<u8> = hex
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect();
     let existing = NativeExperience37Shape::decode(
-        Some(ObservedNativeExperience37 { level: 5, stored_experience: 7972, available_sp: 120 }),
+        Some(ObservedNativeExperience37 {
+            level: 5,
+            stored_experience: 7972,
+            available_sp: 120,
+        }),
         NATIVE_EXPERIENCE37_KEY,
         &body,
-    ).unwrap();
+    )
+    .unwrap();
     assert_eq!(existing.raw(), body);
 }
