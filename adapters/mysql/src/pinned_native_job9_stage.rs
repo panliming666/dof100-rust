@@ -118,10 +118,10 @@ impl CurrentPinnedRole for CurrentJob9Payload {
 mod quest;
 pub use quest::{
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
-    MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedMaterialObservation,
-    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
-    SyntheticMysqlPinnedStoryEntryConfig,
-    SyntheticSqlJob9StoryRoomSession,SyntheticSqlJob9RoomHostObservation, MysqlPinnedJob9RoomObservation,
+    MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
+    MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterialConfig,
+    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStoryEntryConfig,
+    SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
