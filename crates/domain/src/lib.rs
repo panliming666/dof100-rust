@@ -328,6 +328,7 @@ pub mod sirocco_solo_progress;
 pub mod native_initial_career;
 
 pub mod native_level_progression;
+pub mod native_magic_extractor;
 
 /// Original verified Lv1 worn-equipment plan; no character creation or persistence.
 pub mod native_starter_equipment;
