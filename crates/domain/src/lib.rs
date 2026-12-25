@@ -463,3 +463,8 @@ pub mod native_weapon_grade_metadata;
 pub mod native_job4_free_skill_metadata;
 pub mod native_operation_hope_metadata;
 pub mod native_weapon_grade_legacy;
+
+pub mod native_job0_free_skill_metadata;
+pub mod native_weapon_grade_mid_id;
+
+pub mod native_lost_land_route_metadata;

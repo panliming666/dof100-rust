@@ -777,6 +777,58 @@ const JOB3_BRANCH5: Career = Career {
     ..JOB3
 };
 
+const JOB4_BRANCH1: Career = Career {
+    hp: (2200, 550),
+    mp: (1000, 150),
+    strength: (65, 35),
+    vitality: (65, 55),
+    intelligence: (45, 35),
+    spirit: (65, 55),
+    load: (480_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (5000, 20),
+    ..JOB4
+};
+
+const JOB4_BRANCH2: Career = Career {
+    hp: (2200, 500),
+    mp: (1000, 200),
+    strength: (65, 52),
+    vitality: (65, 50),
+    intelligence: (45, 39),
+    spirit: (65, 39),
+    load: (480_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (5000, 20),
+    ..JOB4
+};
+
+const JOB4_BRANCH3: Career = Career {
+    hp: (2200, 400),
+    mp: (1000, 300),
+    strength: (65, 50),
+    vitality: (65, 40),
+    intelligence: (45, 50),
+    spirit: (65, 40),
+    load: (480_000, 3000),
+    mp_regen: (500, 50),
+    hit_recovery: (5000, 10),
+    ..JOB4
+};
+
+const JOB4_BRANCH4: Career = Career {
+    hp: (2200, 400),
+    mp: (1000, 300),
+    strength: (65, 35),
+    vitality: (65, 35),
+    intelligence: (45, 55),
+    spirit: (65, 55),
+    load: (480_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (5000, 20),
+    ..JOB4
+};
+
 fn put_u32(body: &mut [u8], offset: usize, value: i32) {
     body[offset..offset + 4].copy_from_slice(&(value.max(0) as u32).to_le_bytes());
 }
@@ -829,6 +881,10 @@ fn verified_branch_stats(job: u8, level: u8, raw_grow: u8) -> Result<Career, Nat
         (3, 3) => JOB3_BRANCH3,
         (3, 4) => JOB3_BRANCH4,
         (3, 5) => JOB3_BRANCH5,
+        (4, 1) => JOB4_BRANCH1,
+        (4, 2) => JOB4_BRANCH2,
+        (4, 3) => JOB4_BRANCH3,
+        (4, 4) => JOB4_BRANCH4,
         _ => return Err(NativeBaseStatsError::UnsupportedCareer),
     };
     let minimum = match raw_grow >> 4 {
@@ -862,6 +918,7 @@ impl NativeOriginalBaseStats {
             (3, 0) => JOB3,
             (3, _) => verified_branch_stats(job, level, raw_grow)?,
             (4, 0) => JOB4,
+            (4, _) => verified_branch_stats(job, level, raw_grow)?,
             (5, 0) => JOB5,
             (5, _) => verified_branch_stats(job, level, raw_grow)?,
             (6, 0) => JOB6,
