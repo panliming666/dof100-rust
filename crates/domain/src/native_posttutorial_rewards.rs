@@ -435,10 +435,13 @@ pub struct QuestItemRewardMetadata {
 impl QuestItemRewardMetadata {
     /// Original ordinary category tab: 32 slots plus each verified expansion.
     pub fn available_range(self, expansion_stage: u8) -> Option<(u16, u16)> {
-        if expansion_stage > 3 {
+        if expansion_stage > 3 || self.category_first > self.category_last {
             return None;
         }
-        let end = self.category_first + 31 + 8 * u16::from(expansion_stage);
+        let end = self
+            .category_first
+            .checked_add(31)?
+            .checked_add(8 * u16::from(expansion_stage))?;
         Some((self.category_first, end.min(self.category_last)))
     }
 }
