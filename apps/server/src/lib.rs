@@ -347,3 +347,10 @@ pub use native_creation5::{
     CommittedNativeCreation5, NativeCreation5Error, NativeCreation5Outcome, NativeCreation5Service,
     TrustedNativeCreation5Selection,
 };
+
+mod native_creation5_parts;
+pub use native_creation5_parts::{
+    NativeCreation5PreparationError, NativeCreation5ProjectionError, NativeCreation5ReceiptFacts,
+    NativeCreation5ReplyParts, NativeCreation5RequestScope, NativeCreation5WalletFacts,
+    parse_native_creation5_request, project_native_creation5_parts,
+};

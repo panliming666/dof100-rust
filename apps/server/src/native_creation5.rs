@@ -1,18 +1,19 @@
 //! Closed, already-authorized synthetic account creation bridge, not authentication or networking.
+use crate::{
+    NativeCreation5PreparationError, NativeCreation5ReceiptFacts, NativeCreation5ReplyParts,
+    NativeCreation5RequestScope, NativeCreation5WalletFacts, parse_native_creation5_request,
+    project_native_creation5_parts,
+};
 use dof100_domain::{
-    AccountId, NativeBirthCareer, NativeRealmKey, NativeRosterError,
-    native_encoded_name::{NativeEncodedNameError, NativeEncodedRoleName},
+    AccountId, NativeRealmKey, NativeRosterError, native_encoded_name::NativeEncodedNameError,
     native_pinned_birth_candidate::NativePinnedBirthCandidateError,
-    native_pinned_roster::{NativePinnedRosterError, NativePinnedRosterRequest},
+    native_pinned_roster::NativePinnedRosterError,
 };
 use dof100_storage::memory_native_birth::{
     MemoryNativeBirthError, MemoryNativeBirthRepository, NativePinnedBirthAccountObservation,
-    NativePinnedBirthReceipt,
+    NativePinnedBirthReceipt, NativePinnedCeraObservation,
 };
-use dof100_wire::{
-    NativeCreation5Accepted, NativeCreation5Reply, NativeCreation5Request, NativeRoster2,
-    NativeRoster2Row,
-};
+use dof100_wire::{NativeCreation5Accepted, NativeCreation5Reply, NativeRoster2};
 
 /// The trusted host, not any C5 bytes, supplies this observation after independently authorizing
 /// the caller and placing it at the synthetic character-list boundary.
@@ -39,8 +40,7 @@ pub enum NativeCreation5Error {
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct CommittedNativeCreation5 {
     receipt: NativePinnedBirthReceipt,
-    ack: NativeCreation5Reply,
-    roster: NativeRoster2,
+    parts: NativeCreation5ReplyParts,
 }
 
 impl CommittedNativeCreation5 {
@@ -49,11 +49,11 @@ impl CommittedNativeCreation5 {
     }
 
     pub fn ack(&self) -> &NativeCreation5Reply {
-        &self.ack
+        self.parts.ack()
     }
 
     pub fn roster(&self) -> &NativeRoster2 {
-        &self.roster
+        self.parts.roster()
     }
 }
 
@@ -112,34 +112,15 @@ impl<'a> NativeCreation5Service<'a> {
         if &current != before {
             return Err(E::StaleSelection);
         }
-        if before.wallet().is_none() {
-            return Err(E::Storage(MemoryNativeBirthError::UnknownWallet));
-        }
-        let Ok(raw) = NativeCreation5Request::decode(body) else {
-            return Ok(O::Rejected20);
-        };
-        let name = match NativeEncodedRoleName::new(before.profile(), raw.name()) {
-            Ok(name) => name,
-            Err(
-                NativeEncodedNameError::InvalidLength
-                | NativeEncodedNameError::NonCanonicalEncoding
-                | NativeEncodedNameError::Control
-                | NativeEncodedNameError::Blank,
-            ) => return Ok(O::Rejected20),
-            Err(err) => return Err(E::NameProfile(err)),
-        };
-        if NativeBirthCareer::from_raw_creation(raw.job(), raw.raw_branch()).is_err() {
-            return Ok(O::Rejected20);
-        }
-        let request = NativePinnedRosterRequest {
-            realm: before.realm(),
-            profile_id: before.profile().id().to_owned(),
-            owner: authorized_caller,
-            expected_world_revision: before.world_revision(),
-            expected_account_revision: before.roster_revision(),
-            name,
-            job: raw.job(),
-            raw_branch: raw.raw_branch(),
+        let wallet = before
+            .wallet()
+            .ok_or(E::Storage(MemoryNativeBirthError::UnknownWallet))?;
+        let request = match parse_native_creation5_request(scope(before), body) {
+            Ok(request) => request,
+            Err(NativeCreation5PreparationError::Rejected20) => return Ok(O::Rejected20),
+            Err(NativeCreation5PreparationError::NameProfile(error)) => {
+                return Err(E::NameProfile(error));
+            }
         };
         let candidate = match self.repository.plan_pinned_birth(
             authorized_caller,
@@ -159,67 +140,57 @@ impl<'a> NativeCreation5Service<'a> {
         };
         let allocation = candidate.allocation();
         // Prove the reply is representable before publication. Do not expose this proposal.
-        let accepted =
-            NativeCreation5Accepted::new(allocation.roster_index(), allocation.member().name.raw())
-                .map_err(|_| E::InvalidCommittedReceipt)?;
+        NativeCreation5Accepted::new(allocation.roster_index(), allocation.member().name.raw())
+            .map_err(|_| E::InvalidCommittedReceipt)?;
         let receipt = self
             .repository
             .commit_pinned_birth(authorized_caller, &candidate, before.wallet())
             .map_err(E::Storage)?;
-        // The actual sealed publication, not the client or candidate alone, licenses the ACK.
-        if receipt.role().identity() != allocation.member()
-            || receipt.role().revision() != 0
-            || receipt.role().birth_profile() != candidate.profile()
-            || receipt.role().items() != candidate.items()
-            || receipt.roster_index() != accepted.roster_index()
-            || receipt.role().identity().name.raw() != accepted.name()
-            || receipt.next_id() != allocation.proposed_next_id()
-            || receipt.account().realm() != before.realm()
-            || receipt.account().owner() != authorized_caller
-            || receipt.account().profile() != before.profile()
-            || receipt.account().wallet() != before.wallet()
-            || receipt.account().world_revision() != allocation.proposed_world_revision()
-            || receipt.account().roster_revision() != allocation.proposed_account_revision()
-            || receipt.account().roster() != allocation.ordered_account_roster()
-        {
+        // Only the actual sealed publication licenses the reply. A projection mismatch
+        // after publication is never Fail20 or permission to retry as a rejection.
+        if receipt.account().wallet() != Some(wallet) {
             return Err(E::InvalidCommittedReceipt);
         }
-        // Projection is from the same prevalidated, locked actual publication. An unexpected
-        // mismatch after publication is not Fail20 and must never be retried as a rejection.
-        let snapshot = receipt.live_roster();
-        if snapshot.realm != receipt.account().realm()
-            || snapshot.owner != receipt.account().owner()
-            || snapshot.profile != receipt.account().profile()
-            || snapshot.world_revision != receipt.account().world_revision()
-            || snapshot.roster_revision != receipt.account().roster_revision()
-            || snapshot
-                .rows
-                .iter()
-                .map(|row| &row.identity)
-                .ne(receipt.account().roster())
-        {
-            return Err(E::InvalidCommittedReceipt);
-        }
-        let rows = snapshot
-            .rows
-            .iter()
-            .map(|row| {
-                NativeRoster2Row::new(
-                    row.identity.name.raw().to_vec(),
-                    row.identity.birth_career.job(),
-                    row.grow,
-                    row.level,
-                    row.worn.clone(),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| E::InvalidCommittedReceipt)?;
-        let roster = NativeRoster2::new(u16::from(snapshot.configured_slots), rows)
-            .map_err(|_| E::InvalidCommittedReceipt)?;
+        let parts = project_native_creation5_parts(
+            &candidate,
+            wallet_facts(wallet),
+            NativeCreation5ReceiptFacts {
+                scope: scope(receipt.account()),
+                wallet: receipt.account().wallet().map(wallet_facts),
+                role_identity: receipt.role().identity(),
+                role_revision: receipt.role().revision(),
+                role_profile: receipt.role().birth_profile(),
+                role_items: receipt.role().items(),
+                roster_index: receipt.roster_index(),
+                next_id: receipt.next_id(),
+                roster: receipt.account().roster(),
+                live_roster: receipt.live_roster(),
+            },
+        )
+        .map_err(|_| E::InvalidCommittedReceipt)?;
         Ok(O::Committed(Box::new(CommittedNativeCreation5 {
             receipt,
-            ack: NativeCreation5Reply::Accepted(accepted),
-            roster,
+            parts,
         })))
+    }
+}
+
+fn scope(account: &NativePinnedBirthAccountObservation) -> NativeCreation5RequestScope {
+    NativeCreation5RequestScope {
+        realm: account.realm(),
+        owner: account.owner(),
+        profile: account.profile(),
+        world_revision: account.world_revision(),
+        roster_revision: account.roster_revision(),
+    }
+}
+
+fn wallet_facts(wallet: NativePinnedCeraObservation) -> NativeCreation5WalletFacts {
+    NativeCreation5WalletFacts {
+        realm: wallet.realm(),
+        owner: wallet.owner(),
+        profile: wallet.profile(),
+        amount: wallet.amount(),
+        revision: wallet.revision(),
     }
 }
