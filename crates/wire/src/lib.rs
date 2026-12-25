@@ -435,8 +435,3 @@ pub use native_fixed_material_rows::{
 
 mod native_disassembly_request;
 pub use native_disassembly_request::{NativeDisassemblyKind, NativeDisassemblyRequest};
-
-mod native_disassembly_reply_shape;
-pub use native_disassembly_reply_shape::{
-    NativeDisassemblyGrantRow, NativeDisassemblyReplyShape, NativeOwnMachineReplyFields,
-};

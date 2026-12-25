@@ -1,4 +1,4 @@
-name: Rust 分解回执与剧情状态并行专项
+name: Rust 原版共享材料NPC任务独立专项
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -8,7 +8,7 @@ concurrency:
   group: rust-next-format
   cancel-in-progress: true
 jobs:
-  disassembly-reply:
+  npc-material-regression:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -19,46 +19,10 @@ jobs:
         id: toolchain
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-wire --check
-      - name: Run independent feature tests
+        run: cargo +1.100.1 fmt -p dof100-domain --check
+      - name: Run exact original NPC material tasks
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_disassembly_reply_shape
-      - name: Strict lint
+        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_shared_npc_materials
+      - name: Strict domain lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-wire --all-targets -- -D warnings
-  run-xp-storage:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Install validated toolchain
-        id: toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-storage --check
-      - name: Run independent feature tests
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-storage --test native_job9_story_run_xp_candidate
-      - name: Strict lint
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-storage --all-targets -- -D warnings
-  room-session-app:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Install validated toolchain
-        id: toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-server --check
-      - name: Run independent feature tests
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-server --test native_job9_story_room_session_plan
-      - name: Strict lint
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-server --all-targets -- -D warnings
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
