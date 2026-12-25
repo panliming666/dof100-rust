@@ -1,6 +1,8 @@
 use dof100_domain::{
     AccountId, Character, CharacterId, Inventory, InventoryRules, ItemId, NativeBagView,
-    NativeStack, SeriaOffer, SeriaPrice, SeriaRoom, SeriaShopError, SeriaTab,
+    NativeBagState, NativeStack, SeriaOffer, SeriaPrice, SeriaRoom, SeriaShopError, SeriaTab,
+    content_stage::{ContentStage, ProgressionPolicy},
+    native_stage_manifest::{StageContentKey, StageManifest, StageRule},
 };
 use dof100_server::{ErrorCode, SeriaShopContext, SeriaShopService};
 use dof100_storage::{
@@ -619,4 +621,117 @@ fn real_file_reopen_preserves_quantity_payment_and_revision_but_not_slots() {
     );
     drop(reopened);
     fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn staged_repository_requires_native_state_but_legacy_cn100_view_stays_supported() {
+    let store = MemoryCharacterRepository::default();
+    let rules = rules(128);
+    let before = store.create(character(1, 1, 1000, &[], &rules)).unwrap();
+    let v = view(&before, vec![], vec![], 0);
+    let manifest = StageManifest::from_server_config(&[StageRule {
+        key: StageContentKey::ShopOffer {
+            shop: 15,
+            item: 1106,
+        },
+        required_stage: ContentStage::Level86,
+    }])
+    .unwrap();
+    let low = SeriaShopService::with_stage(
+        &store,
+        &rules,
+        ProgressionPolicy::new(ContentStage::Level86),
+        &manifest,
+    );
+    assert_eq!(
+        low.buy_native_trusted(owner(1), k(&before), context(&before), 1106, 1),
+        Err(ErrorCode::Unavailable)
+    );
+    assert_eq!(
+        low.buy_trusted(owner(1), k(&before), context(&before), &v, 1106, 1),
+        Err(ErrorCode::Unavailable)
+    );
+    assert_eq!(read(&store, &before), before);
+    let original = SeriaShopService::new(&store, &rules)
+        .buy_trusted(owner(1), k(&before), context(&before), &v, 1106, 1)
+        .unwrap();
+    assert_eq!(
+        (
+            original.character.revision,
+            original.character.state.gold()
+        ),
+        (1, 900)
+    );
+}
+
+#[test]
+fn staged_repository_both_entrypoints_share_real_native_bag_and_stage_checks() {
+    let store = MemoryCharacterRepository::default();
+    let rules = rules(128);
+    let stacks = vec![stack(367, 3037, 15)];
+    let mut c = character(1, 1, 1000, &stacks, &rules);
+    c.initialize_native_bag(
+        NativeBagState::restore(
+            0,
+            stacks,
+            [],
+            [],
+            std::num::NonZeroU64::new(1).unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let before = store.create(c).unwrap();
+    let v = before
+        .state
+        .native_bag()
+        .unwrap()
+        .view(&before.state, before.revision)
+        .unwrap();
+    let empty = StageManifest::default();
+    let low = SeriaShopService::with_stage(
+        &store,
+        &rules,
+        ProgressionPolicy::new(ContentStage::Level95),
+        &empty,
+    );
+    for item in SeriaOffer::ITEMS {
+        assert_eq!(
+            low.buy_native_trusted(owner(1), k(&before), context(&before), item, 1),
+            Err(ErrorCode::EligibilityRequired)
+        );
+        assert_eq!(
+            low.buy_trusted(owner(1), k(&before), context(&before), &v, item, 1),
+            Err(ErrorCode::EligibilityRequired)
+        );
+    }
+    assert_eq!(read(&store, &before), before);
+    let configured = StageManifest::from_server_config(&[StageRule {
+        key: StageContentKey::ShopOffer {
+            shop: 15,
+            item: 3033,
+        },
+        required_stage: ContentStage::Level95,
+    }])
+    .unwrap();
+    let allowed = SeriaShopService::with_stage(
+        &store,
+        &rules,
+        ProgressionPolicy::new(ContentStage::Level95),
+        &configured,
+    );
+    assert_eq!(
+        allowed.buy_trusted(owner(2), k(&before), context(&before), &v, 3033, 1),
+        Err(ErrorCode::CharacterUnavailable)
+    );
+    let receipt = allowed
+        .buy_trusted(owner(1), k(&before), context(&before), &v, 3033, 2)
+        .unwrap();
+    assert_eq!(receipt.slot_plan.colorless_spent, 10);
+    assert_eq!(receipt.character.state.inventory().quantity(item(3037)), 5);
+    assert_eq!(read(&store, &before), receipt.character);
+    assert_eq!(
+        allowed.buy_native_trusted(owner(1), k(&before), context(&before), 3033, 1),
+        Err(ErrorCode::Conflict)
+    );
 }
