@@ -403,3 +403,6 @@ pub use native_story_room45::{
     NATIVE_STORY_ROOM45_REPLY_KEY, NativeStoryRoom45Request, NativeStoryRoom45Transition,
     ObservedNativeStoryCellMove45, PreparedNativeStoryCellMove45Body,
 };
+
+mod native_disassembly_request;
+pub use native_disassembly_request::{NativeDisassemblyKind, NativeDisassemblyRequest};
