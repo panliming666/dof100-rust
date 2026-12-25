@@ -29,7 +29,8 @@ pub fn has_original_door(from: u32, to: u32) -> bool {
     };
     let incoming = (outgoing >> 2) | ((outgoing & 3) << 2);
     let at = |x: u8, y: u8| {
-        DOORS.get(usize::from(y))
+        DOORS
+            .get(usize::from(y))
             .and_then(|row| row.get(usize::from(x)))
             .map_or(0, |cell| *cell - b'A')
     };
@@ -141,7 +142,10 @@ impl EarlyStoryRunObservation {
     }
 
     pub fn observed_placements(&self, map: u32) -> impl Iterator<Item = u16> + '_ {
-        self.killed.get(&map).into_iter().flat_map(|ids| ids.iter().copied())
+        self.killed
+            .get(&map)
+            .into_iter()
+            .flat_map(|ids| ids.iter().copied())
     }
 
     /// True only for a loaded current visit when every hostile placement is
@@ -150,13 +154,21 @@ impl EarlyStoryRunObservation {
         if !self.loaded {
             return false;
         }
-        let Some(room) = catalog::room(catalog::QUEST, catalog::DUNGEON, catalog::MAZE, self.visit.map) else {
+        let Some(room) = catalog::room(
+            catalog::QUEST,
+            catalog::DUNGEON,
+            catalog::MAZE,
+            self.visit.map,
+        ) else {
             return false;
         };
         let Some(killed) = self.killed.get(&self.visit.map) else {
             return false;
         };
-        room.actors.iter().filter(|a| a.hostile).all(|a| killed.contains(&a.placement))
+        room.actors
+            .iter()
+            .filter(|a| a.hostile)
+            .all(|a| killed.contains(&a.placement))
     }
 
     /// Observe actual accepted C37 for the current visit. Duplicate load is
@@ -191,7 +203,11 @@ impl EarlyStoryRunObservation {
         if !has_original_door(self.visit.map, observation.to_map) {
             return Err(RunError::WrongDoor);
         }
-        let ordinal = self.visit.ordinal.checked_add(1).ok_or(RunError::VisitOverflow)?;
+        let ordinal = self
+            .visit
+            .ordinal
+            .checked_add(1)
+            .ok_or(RunError::VisitOverflow)?;
         self.visit = RoomVisit {
             entry: self.visit.entry,
             map: observation.to_map,
@@ -201,7 +217,10 @@ impl EarlyStoryRunObservation {
         Ok(self.visit)
     }
 
-    pub fn observe_combat(&mut self, observation: CombatObservation) -> Result<CombatResult, RunError> {
+    pub fn observe_combat(
+        &mut self,
+        observation: CombatObservation,
+    ) -> Result<CombatResult, RunError> {
         if observation.visit != self.visit {
             return Err(RunError::WrongVisit);
         }
@@ -232,8 +251,14 @@ impl EarlyStoryRunObservation {
                 placement: observation.placement,
                 template: observation.template,
             },
-        ).map_err(RunError::InvalidActor)?;
-        if !self.killed.entry(self.visit.map).or_default().insert(actor.placement) {
+        )
+        .map_err(RunError::InvalidActor)?;
+        if !self
+            .killed
+            .entry(self.visit.map)
+            .or_default()
+            .insert(actor.placement)
+        {
             return Ok(CombatResult::AlreadyObserved);
         }
         Ok(CombatResult::Observed(actor))
