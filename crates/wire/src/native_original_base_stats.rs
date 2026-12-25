@@ -52,6 +52,70 @@ const JOB0: Career = Career {
     jump: 4300,
 };
 
+const JOB1: Career = Career {
+    hp: (2000, 500),
+    mp: (1200, 200),
+    strength_vitality: (75, 50),
+    intelligence_spirit: (45, 40),
+    load: (430_000, 2700),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 15),
+    dark: -200,
+    light: 200,
+    move_speed: 9100,
+    attack_speed: 9500,
+    cast_speed: 10_000,
+    jump: 4700,
+};
+
+const JOB2: Career = Career {
+    hp: (1600, 400),
+    mp: (1600, 300),
+    strength_vitality: (65, 45),
+    intelligence_spirit: (55, 45),
+    load: (400_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 10),
+    dark: 0,
+    light: 0,
+    move_speed: 8300,
+    attack_speed: 9500,
+    cast_speed: 8000,
+    jump: 4700,
+};
+
+const JOB5: Career = Career {
+    hp: (1500, 375),
+    mp: (1700, 325),
+    strength_vitality: (65, 45),
+    intelligence_spirit: (55, 45),
+    load: (400_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (5500, 10),
+    dark: 0,
+    light: 0,
+    move_speed: 8500,
+    attack_speed: 9500,
+    cast_speed: 8000,
+    jump: 4400,
+};
+
+const JOB7: Career = Career {
+    hp: (2100, 500),
+    mp: (1100, 180),
+    strength_vitality: (75, 50),
+    intelligence_spirit: (45, 40),
+    load: (430_000, 2700),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 15),
+    dark: -200,
+    light: 200,
+    move_speed: 8800,
+    attack_speed: 9500,
+    cast_speed: 10_000,
+    jump: 4700,
+};
+
 const JOB9: Career = Career {
     hp: (1800, 450),
     mp: (1400, 250),
@@ -125,6 +189,10 @@ impl NativeOriginalBaseStats {
         }
         let career = match (job, raw_grow) {
             (0, 0) => JOB0,
+            (1, 0) => JOB1,
+            (2, 0) => JOB2,
+            (5, 0) => JOB5,
+            (7, 0) => JOB7,
             (9, 0) => JOB9,
             (10, 0) => JOB10,
             (11, 0) => JOB11,

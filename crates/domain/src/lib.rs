@@ -418,3 +418,9 @@ pub mod native_shared_seria_stage;
 pub mod native_raid_entry_stage;
 
 pub mod native_earring_collection_progress;
+
+pub mod native_ordinary_quest_destinations;
+
+pub mod native_early_quest_offer_stage;
+
+pub mod native_monthly_cash_limit;
