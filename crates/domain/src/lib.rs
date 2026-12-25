@@ -485,3 +485,9 @@ pub mod native_palace_176_route_metadata;
 pub mod native_skill_point_display;
 pub mod native_storm_lane_route_metadata;
 pub mod native_weapon_grade_104;
+
+pub mod native_palace_002_route_metadata;
+pub mod native_weapon_grade_106;
+
+pub mod native_extra_slot_display;
+pub mod native_pet_bead_metadata;
