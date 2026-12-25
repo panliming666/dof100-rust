@@ -562,3 +562,5 @@ pub mod native_medal_metadata;
 pub mod native_personal_cargo_layout;
 pub mod native_sirocco_raid_route_metadata;
 pub mod native_town_aeterna_source_metadata;
+
+pub mod native_ozma_raid_route_metadata;
