@@ -63,9 +63,18 @@ fn actual_c42_free_card71_tile2_exact_raw_and_old_decoder_roundtrip() {
 #[test]
 fn synthetic_other_free_tiles_preserve_all_unrevealed_rows() {
     for (tile, capture) in [
-        (0, "0100ff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000"),
-        (1, "01ffff000000ff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000"),
-        (3, "01ffff0000ffff0000ffff000000ff0000ffff0000ffff0000ffff0000ffff0000"),
+        (
+            0,
+            "0100ff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000",
+        ),
+        (
+            1,
+            "01ffff000000ff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000",
+        ),
+        (
+            3,
+            "01ffff0000ffff0000ffff000000ff0000ffff0000ffff0000ffff0000ffff0000",
+        ),
     ] {
         let facts = observed(tile);
         let prepared = PreparedNativeFreeCard71::new(facts.run, Some(facts)).unwrap();

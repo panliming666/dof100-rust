@@ -26,7 +26,9 @@ pub struct ObservedSoloStoryFreeCardExit {
     pub observed_no_paid_card_owner: bool,
 }
 
-fn validate_free_card_observation(observed: ObservedSoloStoryFreeCardExit) -> Result<(), WireError> {
+fn validate_free_card_observation(
+    observed: ObservedSoloStoryFreeCardExit,
+) -> Result<(), WireError> {
     let scope = observed.before;
     if scope != observed.after_card
         || scope.owner_id == 0
