@@ -262,7 +262,7 @@ mod account_cargo_wire;
 mod seria21;
 pub use seria21::{
     CommittedSeria21, Seria21BagChange, Seria21Context, Seria21Phase, Seria21ProjectionError,
-    Seria21Service, TrustedSeria21Projection,
+    Seria21Service, StagedSeria21Service, TrustedSeria21Projection,
 };
 
 mod native_collection;
@@ -359,3 +359,8 @@ mod native_selection4;
 pub use native_selection4::{
     IssuedNativeSelection4List, NativeSelection4Error, NativeSelection4Service,
 };
+
+pub mod native_hunt_projection;
+
+mod content_stage_config;
+pub use content_stage_config::{CONTENT_STAGE_ENV, HostContentStageConfig, HostContentStageError};
