@@ -9,7 +9,10 @@ use dof100_storage::memory_native_birth::{
     MemoryNativeBirthError, MemoryNativeBirthRepository, NativePinnedBirthAccountObservation,
     NativePinnedBirthReceipt,
 };
-use dof100_wire::{NativeCreation5Accepted, NativeCreation5Reply, NativeCreation5Request, NativeRoster2, NativeRoster2Row};
+use dof100_wire::{
+    NativeCreation5Accepted, NativeCreation5Reply, NativeCreation5Request, NativeRoster2,
+    NativeRoster2Row,
+};
 
 /// The trusted host, not any C5 bytes, supplies this observation after independently authorizing
 /// the caller and placing it at the synthetic character-list boundary.
@@ -189,19 +192,28 @@ impl<'a> NativeCreation5Service<'a> {
             || snapshot.profile != receipt.account().profile()
             || snapshot.world_revision != receipt.account().world_revision()
             || snapshot.roster_revision != receipt.account().roster_revision()
-            || snapshot.rows.iter().map(|row| &row.identity).ne(receipt.account().roster())
+            || snapshot
+                .rows
+                .iter()
+                .map(|row| &row.identity)
+                .ne(receipt.account().roster())
         {
             return Err(E::InvalidCommittedReceipt);
         }
-        let rows = snapshot.rows.iter().map(|row| {
-            NativeRoster2Row::new(
-                row.identity.name.raw().to_vec(),
-                row.identity.birth_career.job(),
-                row.grow,
-                row.level,
-                row.worn.clone(),
-            )
-        }).collect::<Result<Vec<_>, _>>().map_err(|_| E::InvalidCommittedReceipt)?;
+        let rows = snapshot
+            .rows
+            .iter()
+            .map(|row| {
+                NativeRoster2Row::new(
+                    row.identity.name.raw().to_vec(),
+                    row.identity.birth_career.job(),
+                    row.grow,
+                    row.level,
+                    row.worn.clone(),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| E::InvalidCommittedReceipt)?;
         let roster = NativeRoster2::new(u16::from(snapshot.configured_slots), rows)
             .map_err(|_| E::InvalidCommittedReceipt)?;
         Ok(O::Committed(Box::new(CommittedNativeCreation5 {

@@ -1,9 +1,8 @@
 //! Shared descriptive projection of a complete closed native roster.
 //! Public rows are data, not authority; only sealed repository receipts attest to actual publication.
 use dof100_domain::{
-    AccountId, NativeRealmKey, NativeRosterError, NATIVE_ROSTER_CAPACITY,
-    native_encoded_name::VerifiedNativeNameProfile,
-    native_pinned_roster::NativePinnedRosterMember,
+    AccountId, NATIVE_ROSTER_CAPACITY, NativeRealmKey, NativeRosterError,
+    native_encoded_name::VerifiedNativeNameProfile, native_pinned_roster::NativePinnedRosterMember,
     native_starter_equipment::starter_equipment_metadata,
 };
 use std::collections::BTreeSet;
@@ -37,7 +36,10 @@ impl NativeLiveRosterSnapshot {
         let mut names = BTreeSet::new();
         if self.configured_slots > NATIVE_ROSTER_CAPACITY
             || self.rows.len() > usize::from(NATIVE_ROSTER_CAPACITY)
-            || self.rows.windows(2).any(|w| w[0].identity.slot >= w[1].identity.slot)
+            || self
+                .rows
+                .windows(2)
+                .any(|w| w[0].identity.slot >= w[1].identity.slot)
         {
             return Err(NativeRosterError::InvalidRoster);
         }
@@ -59,7 +61,9 @@ impl NativeLiveRosterSnapshot {
                 return Err(NativeRosterError::InvalidRoster);
             }
             for &(actor, template) in &row.worn {
-                if starter_equipment_metadata(template).is_none_or(|metadata| metadata.slot.actor_slot() != actor) {
+                if starter_equipment_metadata(template)
+                    .is_none_or(|metadata| metadata.slot.actor_slot() != actor)
+                {
                     return Err(NativeRosterError::InvalidRoster);
                 }
             }
