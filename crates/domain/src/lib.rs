@@ -524,3 +524,10 @@ pub mod native_job10_tp_display;
 pub mod native_title_count_metadata;
 pub mod native_world_tree_town_metadata;
 pub mod native_worn_craft_display;
+
+pub mod native_ekern_route_metadata;
+pub mod native_epic_piece_metadata;
+pub mod native_other_job_tp_metadata;
+mod native_other_job_tp_metadata_data;
+pub mod native_pet_quest_step_metadata;
+pub mod native_seal_display;
