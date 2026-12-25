@@ -515,3 +515,8 @@ pub use native_ordinary_repair_reply_shape::{
     NativeOrdinaryRepairReplyFacts, NativeOrdinaryRepairReplyShape,
     NativeOrdinaryRepairReplyTarget,
 };
+
+mod native_original_base_stats;
+pub use native_original_base_stats::{
+    NATIVE_BASE_STATS_BYTES, NativeBaseStatsError, NativeOriginalBaseStats,
+};
