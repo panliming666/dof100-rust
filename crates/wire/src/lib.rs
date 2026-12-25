@@ -465,3 +465,9 @@ pub use native_selector15::{
 
 mod native_selector27;
 pub use native_selector27::{NATIVE_SELECTOR27_KEY, NativeSelector27ExcludedShape};
+
+mod native_story_free_card_exit;
+pub use native_story_free_card_exit::{
+    NATIVE_FREE_CARD71_REPLY_KEY, NATIVE_STORY_EXIT42_REPLY_KEY, NativeFreeCard71ReplyShape,
+    NativeStoryExit42ReplyShape, ObservedSoloStoryFreeCardExit, ObservedSoloStoryReturn42,
+};
