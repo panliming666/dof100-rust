@@ -16,9 +16,9 @@ use dof100_mysql_adapter::pinned_native_creation5::{
     MysqlNativeCreation5Service,
 };
 use dof100_mysql_adapter::pinned_native_skill::{
-    MysqlPinnedSkillError as E, MysqlPinnedSkillRepository, MysqlPinnedSkillTutorialSession,
-    MysqlPinnedSkillTutorialStart, SyntheticMysqlPinnedSkillConfig,
-    SyntheticSqlPinnedTownObservation,
+    MysqlPinnedSkillError as E, MysqlPinnedSkillRepository, MysqlPinnedSkillSelectionError as S4,
+    MysqlPinnedSkillTutorialSession, MysqlPinnedSkillTutorialStart,
+    SyntheticMysqlPinnedSkillConfig, SyntheticSqlPinnedTownObservation,
 };
 use dof100_storage::native_live_roster::{NativeLiveRosterRow, NativeLiveRosterSnapshot};
 use dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection;
@@ -404,6 +404,28 @@ fn mysql_pinned_native_skill_contract() {
     let selected = service
         .observe_trusted_character_list(realm(), PROFILE, owner(1))
         .unwrap();
+    let empty_issued = store
+        .issue_ordinary_selection_list(owner(1), &selected, 22)
+        .unwrap();
+    assert_eq!(empty_issued.snapshot(), &empty);
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(1), &empty_issued, 0)
+            .err(),
+        Some(S4::InvalidIndex)
+    );
+    assert_eq!(
+        store
+            .issue_ordinary_selection_list(owner(1), &selected, 21)
+            .err(),
+        Some(S4::WrongChannel)
+    );
+    assert_eq!(
+        store
+            .issue_ordinary_selection_list(owner(2), &selected, 22)
+            .err(),
+        Some(S4::WrongSelection)
+    );
     let valid = c5_body(CJK, 9, 1, false);
     assert_eq!(
         service.create(owner(2), &selected, &valid, NOW).err(),
@@ -435,6 +457,18 @@ fn mysql_pinned_native_skill_contract() {
     assert_eq!(roster(&store, 1), empty);
     let one = birth_c5(&store, 1, CJK, 9, false);
     let two = birth_c5(&store, 2, NON_BMP, 10, true);
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(1), &empty_issued, 0)
+            .err(),
+        Some(S4::StaleSelection)
+    );
+    assert_eq!(
+        store
+            .issue_ordinary_selection_list(owner(1), &selected, 22)
+            .err(),
+        Some(S4::StaleSelection)
+    );
     let duplicate_name = service
         .observe_trusted_character_list(realm(), PROFILE, owner(2))
         .unwrap();
@@ -473,6 +507,74 @@ fn mysql_pinned_native_skill_contract() {
     let other = roster(&store, 2);
     assert_eq!(other.rows.len(), 1);
     assert_row(&other.rows[0], &two, true);
+    let host = service
+        .observe_trusted_character_list(realm(), PROFILE, owner(1))
+        .unwrap();
+    let issued = store
+        .issue_ordinary_selection_list(owner(1), &host, 22)
+        .unwrap();
+    let another = store
+        .issue_ordinary_selection_list(owner(1), &host, 22)
+        .unwrap();
+    assert_eq!(issued.snapshot(), &old);
+    let admitted = store
+        .observe_selection_admission(owner(1), &issued, 0)
+        .unwrap();
+    assert!(admitted.belongs_to(&issued));
+    assert!(!admitted.belongs_to(&another));
+    assert_eq!(admitted.role(), &one);
+    assert_eq!(admitted.account(), &before);
+    assert_eq!(admitted.roster_index(), 0);
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(1), &issued, 100)
+            .err(),
+        Some(S4::InvalidIndex)
+    );
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(2), &issued, 0)
+            .err(),
+        Some(S4::WrongSelection)
+    );
+    let separate_admission_store =
+        MysqlPinnedSkillRepository::open(config_for_current_fixture()).unwrap();
+    assert_eq!(
+        separate_admission_store
+            .issue_ordinary_selection_list(owner(1), &host, 22)
+            .err(),
+        Some(S4::WrongSelection)
+    );
+    assert_eq!(
+        separate_admission_store
+            .observe_selection_admission(owner(1), &issued, 0)
+            .err(),
+        Some(S4::WrongSelection)
+    );
+    let host2 = service
+        .observe_trusted_character_list(realm(), PROFILE, owner(2))
+        .unwrap();
+    let issued2 = store
+        .issue_ordinary_selection_list(owner(2), &host2, 22)
+        .unwrap();
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(2), &issued2, 0)
+            .unwrap()
+            .role(),
+        &two
+    );
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(2), &issued2, 1)
+            .err(),
+        Some(S4::InvalidIndex)
+    );
+    assert_eq!(roster(&store, 1), old);
+    assert_eq!(
+        store.observe_account(realm(), PROFILE, owner(1)).unwrap(),
+        before
+    );
     let mut session = store
         .start_pinned_tutorial(owner(1), start_request(&one, 1))
         .unwrap();
@@ -502,6 +604,19 @@ fn mysql_pinned_native_skill_contract() {
         .commit_fixed_level2(realm(), PROFILE, owner(1), &session, &tutorial)
         .unwrap();
     let lvl2 = xp.role().clone();
+    // Historical list cannot authorize the same role after real XP/tutorial updates.
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(1), &issued, 0)
+            .err(),
+        Some(S4::StaleSelection)
+    );
+    assert_eq!(
+        store
+            .issue_ordinary_selection_list(owner(1), &host, 22)
+            .err(),
+        Some(S4::StaleSelection)
+    );
     assert_skill(&lvl2, 0, 0);
     assert_eq!(lvl2.revision(), 2);
     assert_eq!(
@@ -702,6 +817,12 @@ fn mysql_pinned_native_skill_contract() {
     let before5 = xp5.role().clone();
     let account5 = store.observe_account(realm(), PROFILE, owner(5)).unwrap();
     let rollback_roster = roster(&store, 5);
+    let host5 = service
+        .observe_trusted_character_list(realm(), PROFILE, owner(5))
+        .unwrap();
+    let issued5 = store
+        .issue_ordinary_selection_list(owner(5), &host5, 22)
+        .unwrap();
     assert_row(&rollback_roster.rows[0], &before5, true);
     assert_eq!(account5.world_revision, 112);
     let selected5 = store
@@ -730,6 +851,12 @@ fn mysql_pinned_native_skill_contract() {
         account5
     );
     assert_eq!(roster(&store, 5), rollback_roster);
+    let retained = store
+        .observe_selection_admission(owner(5), &issued5, 0)
+        .unwrap();
+    assert!(retained.belongs_to(&issued5));
+    assert_eq!(retained.role(), &before5);
+    assert_eq!(retained.account(), &account5);
     // Known rollback did not advance the in-process anchor.
     assert_eq!(
         store
@@ -740,6 +867,16 @@ fn mysql_pinned_native_skill_contract() {
     );
     // Actual older live role: move the weapon into the bag, then create a
     // second same-account role. Birth receipt must show both CURRENT rows.
+    let pre_move_host = service
+        .observe_trusted_character_list(realm(), PROFILE, owner(1))
+        .unwrap();
+    let pre_move_issued = store
+        .issue_ordinary_selection_list(owner(1), &pre_move_host, 22)
+        .unwrap();
+    let current_learned = store
+        .observe_selection_admission(owner(1), &pre_move_issued, 0)
+        .unwrap();
+    assert_eq!(current_learned.role(), &learned);
     let item = learned.live_starter().instances()[0];
     let move_request = StarterMoveRequest {
         scope: learned.live_starter().scope(),
@@ -771,6 +908,12 @@ fn mysql_pinned_native_skill_contract() {
         ),
         (4, 1)
     );
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(1), &pre_move_issued, 0)
+            .err(),
+        Some(S4::StaleSelection)
+    );
     let before_birth = roster(&store, 1);
     assert_eq!(before_birth.world_revision, 113);
     assert_eq!(before_birth.roster_revision, 11);
@@ -794,6 +937,17 @@ fn mysql_pinned_native_skill_contract() {
     let selected_new = service
         .observe_trusted_character_list(realm(), PROFILE, owner(1))
         .unwrap();
+    let pre_birth_issued = store
+        .issue_ordinary_selection_list(owner(1), &selected_new, 22)
+        .unwrap();
+    assert_eq!(pre_birth_issued.snapshot(), &before_birth);
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(1), &pre_birth_issued, 0)
+            .unwrap()
+            .role(),
+        moved.role()
+    );
     let (observed, committed) = thread::scope(|scope| {
         let reader = scope.spawn(|| {
             start.wait();
@@ -815,6 +969,12 @@ fn mysql_pinned_native_skill_contract() {
     });
     let receipt = committed.receipt();
     let after_birth = roster(&store, 1);
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(1), &pre_birth_issued, 0)
+            .err(),
+        Some(S4::StaleSelection)
+    );
     assert_eq!(receipt.live_roster(), &after_birth);
     assert_eq!(
         committed.parts().ack().encode(),
@@ -855,6 +1015,37 @@ fn mysql_pinned_native_skill_contract() {
     assert_eq!(receipt.roster_index(), 1);
     assert_eq!(receipt.role().identity().id, id(103));
     assert_eq!(after_birth.rows.len(), 2);
+    let newest_host = service
+        .observe_trusted_character_list(realm(), PROFILE, owner(1))
+        .unwrap();
+    let newest = store
+        .issue_ordinary_selection_list(owner(1), &newest_host, 22)
+        .unwrap();
+    assert_eq!(newest.snapshot(), &after_birth);
+    let a = store
+        .observe_selection_admission(owner(1), &newest, 0)
+        .unwrap();
+    let b = store
+        .observe_selection_admission(owner(1), &newest, 1)
+        .unwrap();
+    assert!(a.belongs_to(&newest) && b.belongs_to(&newest));
+    assert_eq!(a.role(), moved.role());
+    assert_eq!(b.role(), receipt.role());
+    assert_eq!((a.roster_index(), b.roster_index()), (0, 1));
+    assert_eq!(
+        (a.role().identity().id, b.role().identity().id),
+        (id(100), id(103))
+    );
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(1), &newest, 103)
+            .err(),
+        Some(S4::InvalidIndex)
+    );
+    assert_eq!(
+        store.observe_account(realm(), PROFILE, owner(1)).unwrap(),
+        *newest.account()
+    );
     assert_eq!(after_birth.world_revision, 114);
     assert_eq!(after_birth.roster_revision, 12);
     assert_row(&after_birth.rows[0], moved.role(), false);
@@ -940,6 +1131,46 @@ fn mysql_pinned_native_skill_restart() {
     assert_eq!(owner1.rows.len(), 2);
     assert_eq!(owner1.world_revision, 114);
     assert_eq!(owner1.roster_revision, 12);
+    let service = MysqlNativeCreation5Service::new(&store);
+    let host = service
+        .observe_trusted_character_list(realm(), PROFILE, owner(1))
+        .unwrap();
+    let issued = store
+        .issue_ordinary_selection_list(owner(1), &host, 22)
+        .unwrap();
+    assert_eq!(issued.snapshot(), &owner1);
+    let a = store
+        .observe_selection_admission(owner(1), &issued, 0)
+        .unwrap();
+    let b = store
+        .observe_selection_admission(owner(1), &issued, 1)
+        .unwrap();
+    assert_eq!((a.role(), b.role()), (&one, &next));
+    assert!(a.belongs_to(&issued) && b.belongs_to(&issued));
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(1), &issued, 2)
+            .err(),
+        Some(S4::InvalidIndex)
+    );
+    let host2 = service
+        .observe_trusted_character_list(realm(), PROFILE, owner(2))
+        .unwrap();
+    let issued2 = store
+        .issue_ordinary_selection_list(owner(2), &host2, 22)
+        .unwrap();
+    assert_eq!(
+        store
+            .observe_selection_admission(owner(2), &issued2, 0)
+            .unwrap()
+            .role(),
+        &two
+    );
+    assert_eq!(
+        store.observe_account(realm(), PROFILE, owner(1)).unwrap(),
+        *issued.account()
+    );
+    // Actual restart produces a fresh explicit host observation, never reconstructed from an old token.
     assert_row(&owner1.rows[0], &one, false);
     assert_row(&owner1.rows[1], &next, true);
     assert_row(&roster(&store, 2).rows[0], &two, true);

@@ -24,6 +24,13 @@ use dof100_domain::{
 };
 use std::sync::RwLock;
 
+#[path = "memory_native_pinned_selection.rs"]
+mod selection;
+pub use selection::{
+    MemoryNativeSelectionError, NativePinnedMemorySelectionAdmission,
+    NativePinnedMemorySelectionList,
+};
+
 #[path = "memory_native_pinned_fresh_deletion.rs"]
 mod fresh_deletion;
 pub use fresh_deletion::{
