@@ -2,7 +2,9 @@
 //! Closed seven-quest subset; no debit, slot allocation, reward or response.
 use crate::{
     native_collection_quests::definition,
-    native_shared_materials::{SharedMaterialActorScope, SharedMaterialBalances, SharedMaterialKind},
+    native_shared_materials::{
+        SharedMaterialActorScope, SharedMaterialBalances, SharedMaterialKind,
+    },
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,7 +41,10 @@ pub struct SharedCollectionObservation<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SharedCollectionCost {
     RoleGold(u32),
-    AccountMaterial { kind: SharedMaterialKind, count: u32 },
+    AccountMaterial {
+        kind: SharedMaterialKind,
+        count: u32,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -103,7 +108,9 @@ pub fn inspect(
     if locked.len() != observation.locked.len() {
         return Err(E::UnknownLocks);
     }
-    let requirements = definition(quest).ok_or(E::InvalidRequirements)?.requirements;
+    let requirements = definition(quest)
+        .ok_or(E::InvalidRequirements)?
+        .requirements;
     inspect_requirements(balances, observation, &locked, quest, requirements)
 }
 
@@ -170,11 +177,20 @@ mod tests {
         // claimed new original quest or a real account debit.
         let realm = crate::NativeRealmKey::new(std::num::NonZeroU64::new(1).unwrap());
         let owner = crate::AccountId::new(1).unwrap();
-        let scope = crate::native_shared_materials::SharedMaterialScope { realm, owner, revision: 2 };
-        let rows = SharedMaterialKind::ALL.map(|kind| crate::native_shared_materials::SharedMaterialRow {
-            item: kind.item(),
-            quantity: if kind == SharedMaterialKind::ColorlessCube { 4 } else { 0 },
-        });
+        let scope = crate::native_shared_materials::SharedMaterialScope {
+            realm,
+            owner,
+            revision: 2,
+        };
+        let rows =
+            SharedMaterialKind::ALL.map(|kind| crate::native_shared_materials::SharedMaterialRow {
+                item: kind.item(),
+                quantity: if kind == SharedMaterialKind::ColorlessCube {
+                    4
+                } else {
+                    0
+                },
+            });
         let balances = SharedMaterialBalances::restore_complete(scope, &rows).unwrap();
         let actor = SharedMaterialActorScope {
             account: scope,
@@ -192,7 +208,14 @@ mod tests {
             lock_evidence_complete: true,
             locked: &[],
         };
-        let report = inspect_requirements(&balances, proof, &BTreeSet::new(), 676, &[(3037, 2), (0, 5), (3037, 3)]).unwrap();
+        let report = inspect_requirements(
+            &balances,
+            proof,
+            &BTreeSet::new(),
+            676,
+            &[(3037, 2), (0, 5), (3037, 3)],
+        )
+        .unwrap();
         assert_eq!(report.missing_mask, 5);
         assert_eq!(report.cost_preview, None);
         assert_eq!(balances.quantity(SharedMaterialKind::ColorlessCube), 4);
