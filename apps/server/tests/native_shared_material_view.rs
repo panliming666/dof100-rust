@@ -122,11 +122,24 @@ fn actual_mapping_preserves_explicit_zero_delta_and_other_role_switch_needs_full
         selection_generation: nz(14),
         ..later
     };
-    let view = PreparedSharedMaterialView::new(&later_value, switched, Some(switched), true).unwrap();
-    assert_eq!(view.changed_deltas(&before, Some(switched)), Err(E::WrongCurrentScope));
-    assert!(view.project_main_bag(Some(switched), true, &non_pool()).is_ok());
-    assert_eq!(after.changed_deltas(&before, Some(a)), Err(E::WrongCurrentScope));
-    assert_eq!(before.changed_deltas(&after, Some(a)), Err(E::Wire(WireError::InvalidBodyValue)));
+    let view =
+        PreparedSharedMaterialView::new(&later_value, switched, Some(switched), true).unwrap();
+    assert_eq!(
+        view.changed_deltas(&before, Some(switched)),
+        Err(E::WrongCurrentScope)
+    );
+    assert!(
+        view.project_main_bag(Some(switched), true, &non_pool())
+            .is_ok()
+    );
+    assert_eq!(
+        after.changed_deltas(&before, Some(a)),
+        Err(E::WrongCurrentScope)
+    );
+    assert_eq!(
+        before.changed_deltas(&after, Some(a)),
+        Err(E::Wire(WireError::InvalidBodyValue))
+    );
     for switched_scope in [
         SharedMaterialActorScope {
             account: SharedMaterialScope {
@@ -148,8 +161,13 @@ fn actual_mapping_preserves_explicit_zero_delta_and_other_role_switch_needs_full
         },
     ] {
         let value = balances(switched_scope, initial);
-        let view = PreparedSharedMaterialView::new(&value, switched_scope, Some(switched_scope), true).unwrap();
-        assert_eq!(view.changed_deltas(&before, Some(switched_scope)), Err(E::WrongCurrentScope));
+        let view =
+            PreparedSharedMaterialView::new(&value, switched_scope, Some(switched_scope), true)
+                .unwrap();
+        assert_eq!(
+            view.changed_deltas(&before, Some(switched_scope)),
+            Err(E::WrongCurrentScope)
+        );
     }
 }
 
@@ -157,15 +175,48 @@ fn actual_mapping_preserves_explicit_zero_delta_and_other_role_switch_needs_full
 fn wrong_realm_owner_generation_or_unknown_metadata_fails_closed() {
     let a = actor();
     let pool = balances(a, [0; 12]);
-    assert_eq!(PreparedSharedMaterialView::new(&pool, a, None, true), Err(E::WrongCurrentScope));
-    assert_eq!(PreparedSharedMaterialView::new(&pool, a, Some(a), false), Err(E::UnverifiedPlainRows));
+    assert_eq!(
+        PreparedSharedMaterialView::new(&pool, a, None, true),
+        Err(E::WrongCurrentScope)
+    );
+    assert_eq!(
+        PreparedSharedMaterialView::new(&pool, a, Some(a), false),
+        Err(E::UnverifiedPlainRows)
+    );
     for wrong in [
-        SharedMaterialActorScope { account: SharedMaterialScope { realm: NativeRealmKey::new(nz(2)), ..a.account }, ..a },
-        SharedMaterialActorScope { account: SharedMaterialScope { owner: AccountId::new(99).unwrap(), ..a.account }, ..a },
-        SharedMaterialActorScope { account: SharedMaterialScope { revision: 8, ..a.account }, ..a },
-        SharedMaterialActorScope { role: CharacterId::new(4).unwrap(), ..a },
-        SharedMaterialActorScope { selection_generation: nz(14), ..a },
-        SharedMaterialActorScope { role_revision: 13, ..a },
+        SharedMaterialActorScope {
+            account: SharedMaterialScope {
+                realm: NativeRealmKey::new(nz(2)),
+                ..a.account
+            },
+            ..a
+        },
+        SharedMaterialActorScope {
+            account: SharedMaterialScope {
+                owner: AccountId::new(99).unwrap(),
+                ..a.account
+            },
+            ..a
+        },
+        SharedMaterialActorScope {
+            account: SharedMaterialScope {
+                revision: 8,
+                ..a.account
+            },
+            ..a
+        },
+        SharedMaterialActorScope {
+            role: CharacterId::new(4).unwrap(),
+            ..a
+        },
+        SharedMaterialActorScope {
+            selection_generation: nz(14),
+            ..a
+        },
+        SharedMaterialActorScope {
+            role_revision: 13,
+            ..a
+        },
     ] {
         assert_eq!(
             PreparedSharedMaterialView::new(&pool, a, Some(wrong), true),
@@ -173,16 +224,27 @@ fn wrong_realm_owner_generation_or_unknown_metadata_fails_closed() {
         );
     }
     let newer = SharedMaterialActorScope {
-        account: SharedMaterialScope { revision: 8, ..a.account },
+        account: SharedMaterialScope {
+            revision: 8,
+            ..a.account
+        },
         ..a
     };
-    assert_eq!(PreparedSharedMaterialView::new(&pool, newer, Some(newer), true), Err(E::WrongCurrentScope));
+    assert_eq!(
+        PreparedSharedMaterialView::new(&pool, newer, Some(newer), true),
+        Err(E::WrongCurrentScope)
+    );
     let view = PreparedSharedMaterialView::new(&pool, a, Some(a), true).unwrap();
-    assert_eq!(view.project_main_bag(Some(a), false, &non_pool()), Err(E::IncompleteNonPool));
-    assert_eq!(view.project_main_bag(None, true, &non_pool()), Err(E::WrongCurrentScope));
-    let stale_mirror = MainBag13::new(
-        0, vec![row(0, 0, 0), row(1, 1, 0), row(121, 3262, 5)],
-    ).unwrap();
+    assert_eq!(
+        view.project_main_bag(Some(a), false, &non_pool()),
+        Err(E::IncompleteNonPool)
+    );
+    assert_eq!(
+        view.project_main_bag(None, true, &non_pool()),
+        Err(E::WrongCurrentScope)
+    );
+    let stale_mirror =
+        MainBag13::new(0, vec![row(0, 0, 0), row(1, 1, 0), row(121, 3262, 5)]).unwrap();
     assert_eq!(
         view.project_main_bag(Some(a), true, &stale_mirror),
         Err(E::Wire(WireError::InvalidBodyValue))
