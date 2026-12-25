@@ -1,4 +1,4 @@
-//! Descriptive single-product monthly limit from the original CN100 source.
+//! Descriptive type102 monthly limits from the original CN100 source.
 //! No purchase plan, price, payment, award, expiry mutation or account authority.
 
 use crate::FatigueDay;
@@ -9,23 +9,30 @@ pub struct MonthlyProductDescription {
     pub item: u32,
     pub items_per_offer: u8,
     pub account_monthly_limit: u8,
+    /// Original template classification, not an expiry observation of an item instance.
     pub item_expires_at_service_month: bool,
 }
 
-/// Only the source-proven permanent item in this narrow description.
-/// Original CharStore.MonthlyCashItems.cs (3db1058) and CashShopCatalog.cs (894dd65).
+/// Exact type102 products in original CharStore.MonthlyCashItems.cs
+/// (3db1058) and CashShopCatalog.cs (894dd65). MonthlyCashItem in the
+/// former explicitly classifies the four expiring templates; 106044 is
+/// the permanent exception, not the similarly named 490710135.
 pub const fn monthly_product_description(product: u32) -> Option<MonthlyProductDescription> {
-    if product == 106044 {
-        Some(MonthlyProductDescription {
-            product,
-            item: 490706390,
-            items_per_offer: 1,
-            account_monthly_limit: 1,
-            item_expires_at_service_month: false,
-        })
-    } else {
-        None
-    }
+    let (item, expires) = match product {
+        106043 => (490710134, true),
+        106044 => (490706390, false),
+        106045 => (490710136, true),
+        106047 => (490710138, true),
+        106048 => (490710139, true),
+        _ => return None,
+    };
+    Some(MonthlyProductDescription {
+        product,
+        item,
+        items_per_offer: 1,
+        account_monthly_limit: 1,
+        item_expires_at_service_month: expires,
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
