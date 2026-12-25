@@ -1,4 +1,4 @@
-name: Rust 原版账号材料三层并行专项
+name: Rust 共享材料规则及任务消费并行验证
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -22,7 +22,11 @@ jobs:
         run: cargo +1.100.1 fmt -p dof100-domain --check
       - name: Run independent account material tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_shared_materials
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 test --locked --offline -p dof100-domain --test native_shared_materials --test native_shared_collection --test native_shared_material_consumer_audit
+          cargo +1.100.1 test --locked --offline -p dof100-domain --lib duplicate_pair_uses_total_for_every_original_bit | tee "$RUNNER_TEMP/shared-pair-proof.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/shared-pair-proof.log"
       - name: Check package strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
@@ -40,7 +44,9 @@ jobs:
         run: cargo +1.100.1 fmt -p dof100-storage --check
       - name: Run independent account material tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-storage --test memory_native_shared_materials
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 test --locked --offline -p dof100-storage --test memory_native_shared_materials
       - name: Check package strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-storage --all-targets -- -D warnings
@@ -58,7 +64,9 @@ jobs:
         run: cargo +1.100.1 fmt -p dof100-server --check
       - name: Run independent account material tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-server --test native_shared_material_view
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 test --locked --offline -p dof100-server --test native_shared_material_view
       - name: Check package strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-server --all-targets -- -D warnings
