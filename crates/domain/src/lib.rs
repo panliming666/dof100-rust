@@ -328,6 +328,7 @@ pub mod sirocco_solo_progress;
 pub mod native_initial_career;
 
 pub mod native_level_progression;
+pub mod native_magic_extractor;
 
 /// Original verified Lv1 worn-equipment plan; no character creation or persistence.
 pub mod native_starter_equipment;
@@ -359,6 +360,7 @@ pub mod native_pinned_roster;
 
 /// Sealed pure birth proposal for the fixed-profile realm; no commit or wallet observation.
 pub mod native_pinned_birth_candidate;
+pub mod native_starter_auto_repair;
 pub mod native_starter_repair;
 
 /// Exact original BlackCrow Weekly/Solo routes and synthetic reset decision only.
@@ -383,11 +385,16 @@ pub mod native_early_quest_xp;
 
 pub mod native_early_quest_catch_up;
 
+pub mod native_dgn3_free_card;
 pub mod native_dgn3_ground_ledger;
+pub mod native_dgn3_ground_pickup;
 pub mod native_dgn3_ground_roll;
 pub mod native_dgn3_starter_wear;
 pub mod native_dgn3_xp;
+pub mod native_disassembly_activity;
+pub mod native_job9_tutorial_starter_wear;
 pub mod native_job9_tutorial_wear_scope;
 pub mod native_shared_collection;
+pub mod native_shared_handin3622;
 pub mod native_shared_npc_materials;
 pub mod native_shared_resume3763;

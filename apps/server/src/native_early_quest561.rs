@@ -78,7 +78,10 @@ pub fn project_early_n561(
     if town_done && !story_done {
         return Err(E::InconsistentLedger);
     }
-    if ledger.readiness.is_some_and(|ready| ready.scope != expected) {
+    if ledger
+        .readiness
+        .is_some_and(|ready| ready.scope != expected)
+    {
         return Err(E::WrongScope);
     }
 
