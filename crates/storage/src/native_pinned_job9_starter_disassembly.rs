@@ -184,14 +184,17 @@ pub fn plan_native_job9_starter_disassembly(
     use NativeStarterDisassemblyError as E;
     let identity = before.identity();
     let scope = materials.scope();
-    if (identity.realm, identity.owner, identity.id, before.revision())
-        != (
-            trusted.selection.realm,
-            trusted.selection.owner,
-            trusted.selection.character,
-            trusted.selection.expected_role_revision,
-        )
-        || before.revision() != 25
+    if (
+        identity.realm,
+        identity.owner,
+        identity.id,
+        before.revision(),
+    ) != (
+        trusted.selection.realm,
+        trusted.selection.owner,
+        trusted.selection.character,
+        trusted.selection.expected_role_revision,
+    ) || before.revision() != 25
         || scope.realm != identity.realm
         || scope.owner != identity.owner
         || scope != trusted.expected_material_scope
@@ -297,8 +300,15 @@ pub fn plan_native_job9_starter_disassembly(
             remaining,
             consumed,
             next_instance: live.next_instance(),
-            asset_revision: live.scope().revision.checked_add(1).ok_or(E::RevisionOverflow)?,
-            role_revision: before.revision().checked_add(1).ok_or(E::RevisionOverflow)?,
+            asset_revision: live
+                .scope()
+                .revision
+                .checked_add(1)
+                .ok_or(E::RevisionOverflow)?,
+            role_revision: before
+                .revision()
+                .checked_add(1)
+                .ok_or(E::RevisionOverflow)?,
         },
         materials_before: materials.clone(),
         materials_after,
@@ -320,7 +330,13 @@ pub fn revalidate_native_job9_starter_disassembly(
 ) -> Result<(), NativeStarterDisassemblyError> {
     use NativeStarterDisassemblyError as E;
     if &plan_native_job9_starter_disassembly(
-        codec, before_bytes, before, materials, trusted, request, pending.roll,
+        codec,
+        before_bytes,
+        before,
+        materials,
+        trusted,
+        request,
+        pending.roll,
     )? != pending
     {
         return Err(E::StalePlan);

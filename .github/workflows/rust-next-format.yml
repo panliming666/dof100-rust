@@ -1,4 +1,4 @@
-name: Rust 原版材料交付与初装分解并行专项
+name: Rust 原版任务初装与返回角色列表三路专项
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -26,6 +26,12 @@ jobs:
       - name: Strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
+      - name: Minimum Rust toolchain source tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.0 --profile minimal
+          cargo +1.85.0 test --locked --offline -p dof100-domain --test native_shared_handin3622
   starter-disassembly:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -44,7 +50,13 @@ jobs:
       - name: Strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-storage --all-targets -- -D warnings
-  npc36-wire:
+      - name: Minimum Rust toolchain source tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.0 --profile minimal
+          cargo +1.85.0 test --locked --offline -p dof100-storage --test native_pinned_job9_starter_disassembly
+  native-login-wire:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -59,6 +71,16 @@ jobs:
       - name: Test native_starter_npc36
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_starter_npc36
+      - name: Test native_return7
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_return7
       - name: Strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-wire --all-targets -- -D warnings
+      - name: Minimum Rust toolchain source tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.0 --profile minimal
+          cargo +1.85.0 test --locked --offline -p dof100-wire --test native_starter_npc36
+          cargo +1.85.0 test --locked --offline -p dof100-wire --test native_return7

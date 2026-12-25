@@ -6,7 +6,10 @@ use dof100_domain::{
     },
     native_job9_tutorial_xp::{NativeJob9TutorialScope, TrustedJob9TutorialDeath},
     native_pinned_roster::NativePinnedRosterRequest,
-    native_shared_materials::{SharedMaterialBalances, SharedMaterialKind as K, SharedMaterialRow, SharedMaterialScope, SHARED_MATERIAL_MAX},
+    native_shared_materials::{
+        SHARED_MATERIAL_MAX, SharedMaterialBalances, SharedMaterialKind as K, SharedMaterialRow,
+        SharedMaterialScope,
+    },
     native_starter_equipment::StarterWearSlot,
     native_starter_move::{StarterMoveRequest, StarterMoveTarget},
     native_tutorial::ordinary_tutorial,
@@ -15,14 +18,14 @@ use dof100_storage::{
     memory_native_birth::{
         MemoryNativeBirthRepository, SyntheticBirthAccount, SyntheticBirthRealm, SyntheticCeraSeed,
     },
-    native_pinned_job9_town_move_codec::{
-        NativePinnedJob9TownMoveCodec, TrustedNativeJob9TownMove, ValidatedNativePinnedJob9TownMove,
-    },
     native_pinned_job9_starter_disassembly::{
         NativeStarterDisassemblyError as E, STARTER_DISASSEMBLY_C26_BODY,
         TrustedNativeStarterDisassembly, TrustedStarterDisassemblyRoll,
         plan_native_job9_starter_disassembly as plan,
         revalidate_native_job9_starter_disassembly as revalidate,
+    },
+    native_pinned_job9_town_move_codec::{
+        NativePinnedJob9TownMoveCodec, TrustedNativeJob9TownMove, ValidatedNativePinnedJob9TownMove,
     },
     native_pinned_job9_tutorial_codec::{
         NativePinnedJob9TutorialCodec, NativePinnedJob9TutorialEvent as Event,
@@ -173,12 +176,16 @@ fn request(p: &ValidatedNativePinnedJob9TutorialPayload) -> StarterMoveRequest {
     }
 }
 
-
 fn moved() -> (Vec<u8>, ValidatedNativePinnedJob9TownMove) {
     let (bytes, historical) = terminal();
     let codec = NativePinnedJob9TownMoveCodec::new(nz(1), PROFILE).unwrap();
     let proposal = codec
-        .plan(&bytes, &historical, trusted(&historical), request(&historical))
+        .plan(
+            &bytes,
+            &historical,
+            trusted(&historical),
+            request(&historical),
+        )
         .unwrap();
     (proposal.after_bytes().to_vec(), proposal.after().clone())
 }
@@ -234,7 +241,9 @@ fn gate(
 }
 
 fn roll(qty: u32) -> TrustedStarterDisassemblyRoll {
-    TrustedStarterDisassemblyRoll { colorless_quantity: qty }
+    TrustedStarterDisassemblyRoll {
+        colorless_quantity: qty,
+    }
 }
 
 #[test]
@@ -246,8 +255,26 @@ fn every_original_draw_consumes_one_actual_shoulder_and_prepares_only_two_accoun
     let original_balance = balance.clone();
     let trusted = gate(&before, &balance);
     for qty in 5..=10 {
-        let proposal = plan(&codec, &bytes, &before, &balance, trusted, &STARTER_DISASSEMBLY_C26_BODY, roll(qty)).unwrap();
-        revalidate(&codec, &bytes, &before, &balance, trusted, &STARTER_DISASSEMBLY_C26_BODY, &proposal).unwrap();
+        let proposal = plan(
+            &codec,
+            &bytes,
+            &before,
+            &balance,
+            trusted,
+            &STARTER_DISASSEMBLY_C26_BODY,
+            roll(qty),
+        )
+        .unwrap();
+        revalidate(
+            &codec,
+            &bytes,
+            &before,
+            &balance,
+            trusted,
+            &STARTER_DISASSEMBLY_C26_BODY,
+            &proposal,
+        )
+        .unwrap();
         assert_eq!(before, original);
         assert_eq!(balance, original_balance);
         let role = proposal.role_after();
@@ -262,28 +289,72 @@ fn every_original_draw_consumes_one_actual_shoulder_and_prepares_only_two_accoun
         assert_eq!(role.consumed().local_id, before.movement().local_id);
         assert_eq!(
             role.remaining().as_slice(),
-            before.live_starter().instances().iter().filter(|row| row.local_id != role.consumed().local_id).copied().collect::<Vec<_>>().as_slice()
+            before
+                .live_starter()
+                .instances()
+                .iter()
+                .filter(|row| row.local_id != role.consumed().local_id)
+                .copied()
+                .collect::<Vec<_>>()
+                .as_slice()
         );
-        assert!(role.remaining().iter().all(|row| matches!(row.position, Position::Worn(_))));
-        assert_eq!(role.historical_move().historical_terminal().live_progression().total_exp(), 1248);
+        assert!(
+            role.remaining()
+                .iter()
+                .all(|row| matches!(row.position, Position::Worn(_)))
+        );
+        assert_eq!(
+            role.historical_move()
+                .historical_terminal()
+                .live_progression()
+                .total_exp(),
+            1248
+        );
         assert_eq!(proposal.materials_before(), &balance);
         let after = proposal.materials_after();
-        assert_eq!(after.scope(), SharedMaterialScope { revision: 9, ..balance.scope() });
+        assert_eq!(
+            after.scope(),
+            SharedMaterialScope {
+                revision: 9,
+                ..balance.scope()
+            }
+        );
         for kind in K::ALL {
             assert_eq!(
                 after.quantity(kind),
-                balance.quantity(kind) + match kind {
-                    K::ColorlessCube => qty,
-                    K::CommonSoul => 1,
-                    _ => 0,
-                }
+                balance.quantity(kind)
+                    + match kind {
+                        K::ColorlessCube => qty,
+                        K::CommonSoul => 1,
+                        _ => 0,
+                    }
             );
         }
-        assert_eq!(proposal.earned().map(|row| (row.kind.slot(), row.kind.item(), row.quantity)), [(367, 3037, qty), (369, 10100115, 1)]);
-        let required = proposal.required_activity_resolution();
-        assert_eq!((required.battle_pass_fact_type, required.accepted_input_count, required.journey_activity), (17, 1, 389));
         assert_eq!(
-            revalidate(&codec, &bytes, &before, after, trusted, &STARTER_DISASSEMBLY_C26_BODY, &proposal),
+            proposal
+                .earned()
+                .map(|row| (row.kind.slot(), row.kind.item(), row.quantity)),
+            [(367, 3037, qty), (369, 10100115, 1)]
+        );
+        let required = proposal.required_activity_resolution();
+        assert_eq!(
+            (
+                required.battle_pass_fact_type,
+                required.accepted_input_count,
+                required.journey_activity
+            ),
+            (17, 1, 389)
+        );
+        assert_eq!(
+            revalidate(
+                &codec,
+                &bytes,
+                &before,
+                after,
+                trusted,
+                &STARTER_DISASSEMBLY_C26_BODY,
+                &proposal
+            ),
             Err(E::WrongScope)
         );
     }
@@ -302,13 +373,30 @@ fn complete_checked_caps_and_revision_overflow_never_propose_partial_credit() {
         let balance = pool(&before, rev, cube, soul);
         let original = balance.clone();
         assert_eq!(
-            plan(&codec, &bytes, &before, &balance, gate(&before, &balance), &STARTER_DISASSEMBLY_C26_BODY, roll(5)),
+            plan(
+                &codec,
+                &bytes,
+                &before,
+                &balance,
+                gate(&before, &balance),
+                &STARTER_DISASSEMBLY_C26_BODY,
+                roll(5)
+            ),
             Err(expected)
         );
         assert_eq!(balance, original);
     }
     let cap = pool(&before, 4, max - 5, max - 1);
-    let candidate = plan(&codec, &bytes, &before, &cap, gate(&before, &cap), &STARTER_DISASSEMBLY_C26_BODY, roll(5)).unwrap();
+    let candidate = plan(
+        &codec,
+        &bytes,
+        &before,
+        &cap,
+        gate(&before, &cap),
+        &STARTER_DISASSEMBLY_C26_BODY,
+        roll(5),
+    )
+    .unwrap();
     assert_eq!(candidate.materials_after().quantity(K::ColorlessCube), max);
     assert_eq!(candidate.materials_after().quantity(K::CommonSoul), max);
 }
@@ -323,47 +411,212 @@ fn wrong_context_source_locks_body_roll_and_account_observations_fail_closed() {
         TrustedNativeStarterDisassembly { town: 38, ..proof },
         TrustedNativeStarterDisassembly { area: 0, ..proof },
         TrustedNativeStarterDisassembly { npc: 10, ..proof },
-        TrustedNativeStarterDisassembly { entry_revision: 1, ..proof },
-        TrustedNativeStarterDisassembly { ready: false, ..proof },
-        TrustedNativeStarterDisassembly { no_active_run: false, ..proof },
-        TrustedNativeStarterDisassembly { area_report_confirmed: false, ..proof },
+        TrustedNativeStarterDisassembly {
+            entry_revision: 1,
+            ..proof
+        },
+        TrustedNativeStarterDisassembly {
+            ready: false,
+            ..proof
+        },
+        TrustedNativeStarterDisassembly {
+            no_active_run: false,
+            ..proof
+        },
+        TrustedNativeStarterDisassembly {
+            area_report_confirmed: false,
+            ..proof
+        },
     ] {
-        assert_eq!(plan(&codec, &bytes, &before, &balance, bad, &STARTER_DISASSEMBLY_C26_BODY, roll(9)), Err(E::WrongGate));
+        assert_eq!(
+            plan(
+                &codec,
+                &bytes,
+                &before,
+                &balance,
+                bad,
+                &STARTER_DISASSEMBLY_C26_BODY,
+                roll(9)
+            ),
+            Err(E::WrongGate)
+        );
     }
     for bad in [
-        TrustedNativeStarterDisassembly { source_unlocked: false, ..proof },
-        TrustedNativeStarterDisassembly { crystal_slot_unlocked: false, ..proof },
-        TrustedNativeStarterDisassembly { soul_slot_unlocked: false, ..proof },
+        TrustedNativeStarterDisassembly {
+            source_unlocked: false,
+            ..proof
+        },
+        TrustedNativeStarterDisassembly {
+            crystal_slot_unlocked: false,
+            ..proof
+        },
+        TrustedNativeStarterDisassembly {
+            soul_slot_unlocked: false,
+            ..proof
+        },
     ] {
-        assert_eq!(plan(&codec, &bytes, &before, &balance, bad, &STARTER_DISASSEMBLY_C26_BODY, roll(9)), Err(E::Locked));
+        assert_eq!(
+            plan(
+                &codec,
+                &bytes,
+                &before,
+                &balance,
+                bad,
+                &STARTER_DISASSEMBLY_C26_BODY,
+                roll(9)
+            ),
+            Err(E::Locked)
+        );
     }
     for wrong in [0, 4, 11, u32::MAX] {
-        assert_eq!(plan(&codec, &bytes, &before, &balance, proof, &STARTER_DISASSEMBLY_C26_BODY, roll(wrong)), Err(E::InvalidRoll));
+        assert_eq!(
+            plan(
+                &codec,
+                &bytes,
+                &before,
+                &balance,
+                proof,
+                &STARTER_DISASSEMBLY_C26_BODY,
+                roll(wrong)
+            ),
+            Err(E::InvalidRoll)
+        );
     }
     for at in [0, 1, 2, 3, 7, 8, 9] {
         let mut wrong = STARTER_DISASSEMBLY_C26_BODY;
         wrong[at] ^= 1;
-        assert_eq!(plan(&codec, &bytes, &before, &balance, proof, &wrong, roll(9)), Err(E::WrongRequest));
+        assert_eq!(
+            plan(&codec, &bytes, &before, &balance, proof, &wrong, roll(9)),
+            Err(E::WrongRequest)
+        );
     }
-    assert_eq!(plan(&codec, &bytes, &before, &balance, proof, &STARTER_DISASSEMBLY_C26_BODY[..9], roll(9)), Err(E::WrongRequest));
+    assert_eq!(
+        plan(
+            &codec,
+            &bytes,
+            &before,
+            &balance,
+            proof,
+            &STARTER_DISASSEMBLY_C26_BODY[..9],
+            roll(9)
+        ),
+        Err(E::WrongRequest)
+    );
     for wrong in [
-        NativePinnedLiveSelection { expected_role_revision: 26, ..proof.selection },
-        NativePinnedLiveSelection { owner: AccountId::new(2).unwrap(), ..proof.selection },
-        NativePinnedLiveSelection { character: CharacterId::new(101).unwrap(), ..proof.selection },
-        NativePinnedLiveSelection { realm: NativeRealmKey::new(nz(2)), ..proof.selection },
+        NativePinnedLiveSelection {
+            expected_role_revision: 26,
+            ..proof.selection
+        },
+        NativePinnedLiveSelection {
+            owner: AccountId::new(2).unwrap(),
+            ..proof.selection
+        },
+        NativePinnedLiveSelection {
+            character: CharacterId::new(101).unwrap(),
+            ..proof.selection
+        },
+        NativePinnedLiveSelection {
+            realm: NativeRealmKey::new(nz(2)),
+            ..proof.selection
+        },
     ] {
-        assert_eq!(plan(&codec, &bytes, &before, &balance, TrustedNativeStarterDisassembly { selection: wrong, ..proof }, &STARTER_DISASSEMBLY_C26_BODY, roll(9)), Err(E::WrongScope));
+        assert_eq!(
+            plan(
+                &codec,
+                &bytes,
+                &before,
+                &balance,
+                TrustedNativeStarterDisassembly {
+                    selection: wrong,
+                    ..proof
+                },
+                &STARTER_DISASSEMBLY_C26_BODY,
+                roll(9)
+            ),
+            Err(E::WrongScope)
+        );
     }
     let foreign = SharedMaterialBalances::restore_complete(
-        SharedMaterialScope { owner: AccountId::new(2).unwrap(), ..balance.scope() },
+        SharedMaterialScope {
+            owner: AccountId::new(2).unwrap(),
+            ..balance.scope()
+        },
         &balance.rows(),
-    ).unwrap();
-    assert_eq!(plan(&codec, &bytes, &before, &foreign, gate(&before, &foreign), &STARTER_DISASSEMBLY_C26_BODY, roll(9)), Err(E::WrongScope));
+    )
+    .unwrap();
+    assert_eq!(
+        plan(
+            &codec,
+            &bytes,
+            &before,
+            &foreign,
+            gate(&before, &foreign),
+            &STARTER_DISASSEMBLY_C26_BODY,
+            roll(9)
+        ),
+        Err(E::WrongScope)
+    );
     let next = pool(&before, 9, 1, 1);
-    assert_eq!(plan(&codec, &bytes, &before, &next, proof, &STARTER_DISASSEMBLY_C26_BODY, roll(9)), Err(E::WrongScope));
-    let candidate = plan(&codec, &bytes, &before, &balance, proof, &STARTER_DISASSEMBLY_C26_BODY, roll(9)).unwrap();
+    assert_eq!(
+        plan(
+            &codec,
+            &bytes,
+            &before,
+            &next,
+            proof,
+            &STARTER_DISASSEMBLY_C26_BODY,
+            roll(9)
+        ),
+        Err(E::WrongScope)
+    );
+    let candidate = plan(
+        &codec,
+        &bytes,
+        &before,
+        &balance,
+        proof,
+        &STARTER_DISASSEMBLY_C26_BODY,
+        roll(9),
+    )
+    .unwrap();
     let changed_same_revision = pool(&before, 8, 1, 0);
-    assert_eq!(revalidate(&codec, &bytes, &before, &changed_same_revision, proof, &STARTER_DISASSEMBLY_C26_BODY, &candidate), Err(E::StalePlan));
-    assert_eq!(revalidate(&codec, &bytes, &before, &balance, TrustedNativeStarterDisassembly { selection_generation: nz(7), ..proof }, &STARTER_DISASSEMBLY_C26_BODY, &candidate), Err(E::StalePlan));
-    assert!(plan(&codec, before.historical_bytes(), &before, &balance, proof, &STARTER_DISASSEMBLY_C26_BODY, roll(9)).is_err());
+    assert_eq!(
+        revalidate(
+            &codec,
+            &bytes,
+            &before,
+            &changed_same_revision,
+            proof,
+            &STARTER_DISASSEMBLY_C26_BODY,
+            &candidate
+        ),
+        Err(E::StalePlan)
+    );
+    assert_eq!(
+        revalidate(
+            &codec,
+            &bytes,
+            &before,
+            &balance,
+            TrustedNativeStarterDisassembly {
+                selection_generation: nz(7),
+                ..proof
+            },
+            &STARTER_DISASSEMBLY_C26_BODY,
+            &candidate
+        ),
+        Err(E::StalePlan)
+    );
+    assert!(
+        plan(
+            &codec,
+            before.historical_bytes(),
+            &before,
+            &balance,
+            proof,
+            &STARTER_DISASSEMBLY_C26_BODY,
+            roll(9)
+        )
+        .is_err()
+    );
 }
