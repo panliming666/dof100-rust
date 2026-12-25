@@ -115,3 +115,42 @@ fn wrong_request_echo_incomplete_rows_or_invalid_grants_are_not_valid_shapes() {
         );
     }
 }
+
+#[test]
+fn actual_c26_fixture_request_and_observed_reply_bounds_not_raw_reward_capture() {
+    // Original actual C# run51747056018/job159971075310 passed 16/16.
+    // Exact tested fixture at 47bb985d, blob e4cee389: Frame26(9).
+    // Actual ACK len28 and source echo were verified; two grants are
+    // 3037 quantity5..10 and 10158124 quantity1. The actual log serialized
+    // tuples as [{},{}], so the random quantity and raw body are unknown.
+    let request_bytes = [0, 255, 255, 11, 0, 0, 0, 1, 9, 0];
+    let request = NativeDisassemblyRequest::decode(26, &request_bytes).unwrap();
+    assert_eq!(request.raw(), &request_bytes);
+    assert_eq!(request.equipment_slots(), &[9]);
+    // Enumerate all source-consistent candidate quantities, not a
+    // reconstructed actual ACK. Original ordinary builder orders
+    // clear cubes before epic soul for this equipment.
+    for n in 5u8..=10 {
+        let candidate: [u8; 28] = [
+            1, 1, 9, 0, 0, 255, 255, 2, 0x6f, 1, 0xdd, 0x0b, 0, 0, n, 0, 0, 0, 0x76, 1,
+            0x2c, 0, 0x9b, 0, 1, 0, 0, 0,
+        ];
+        let reply = NativeDisassemblyReplyShape::decode(&request, &candidate).unwrap();
+        assert_eq!(reply.raw().len(), 28);
+        assert_eq!(
+            reply.grants_in_source_order(),
+            &[
+                NativeDisassemblyGrantRow {
+                    slot: 367,
+                    item: 3037,
+                    granted: u32::from(n),
+                },
+                NativeDisassemblyGrantRow {
+                    slot: 374,
+                    item: 10158124,
+                    granted: 1,
+                },
+            ]
+        );
+    }
+}
