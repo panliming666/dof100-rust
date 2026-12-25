@@ -41,6 +41,7 @@ use std::{num::NonZeroU64, path::Path};
 
 #[path = "pinned_native_job9_materials.rs"]
 mod materials;
+pub(super) use materials::read_materials;
 pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterialConfig};
 #[path = "pinned_native_job9_room_session.rs"]
 mod room_session;
