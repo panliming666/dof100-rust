@@ -37,11 +37,11 @@ pub enum NativeDgn3ExitFreeCardAttempt {
 /// Source card facts in the same observed published terminal entry. This
 /// describes existing state, not a request to select a card or grant loot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NativeDgn3ExitCardObservation {
+pub enum NativeDgn3ExitCardObservation<'a> {
     NoPublishedCard,
     Published {
-        card: NativeDgn3FreeCardObservation,
-        state: NativeDgn3FreeCardStateObservation,
+        card: &'a NativeDgn3FreeCardObservation,
+        state: &'a NativeDgn3FreeCardStateObservation,
         free_card_claimed: bool,
         free_card_index: Option<u8>,
         attempt: NativeDgn3ExitFreeCardAttempt,
@@ -57,8 +57,12 @@ pub enum NativeDgn3ExitUnpublishedReason {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeDgn3TerminalExitDisposition {
-    ObserveC46BeforeExit { entered: NonZeroU64 },
-    PreserveRunNotPublished { reason: NativeDgn3ExitUnpublishedReason },
+    ObserveC46BeforeExit {
+        entered: NonZeroU64,
+    },
+    PreserveRunNotPublished {
+        reason: NativeDgn3ExitUnpublishedReason,
+    },
     ObserveFreeCardExitOpportunity,
     ObserveContinuationWithDeferredCard,
     ObserveContinuationWithoutNewCard,
@@ -85,11 +89,13 @@ pub fn observe_native_dgn3_terminal_exit(
     ledger: QuestLedger<'_>,
     terminal: TerminalObservation,
     clear: NativeDgn3ExitClearObservation,
-    card: NativeDgn3ExitCardObservation,
+    card: NativeDgn3ExitCardObservation<'_>,
 ) -> Result<NativeDgn3TerminalExitDisposition, NativeDgn3TerminalExitError> {
     use NativeDgn3TerminalExitDisposition as D;
     use NativeDgn3TerminalExitError as E;
-    if ledger.accepted != [u32::from(QUEST)] || !ledger.completed.is_empty() || !ledger.ready
+    if ledger.accepted != [u32::from(QUEST)]
+        || !ledger.completed.is_empty()
+        || !ledger.ready
         || ledger.remaining != 0
     {
         return Err(E::UnsupportedLedger);
@@ -164,22 +170,33 @@ pub fn observe_native_dgn3_terminal_exit(
         NativeDgn3ExitFreeCardAttempt::OutcomeUnknown => return Err(E::OutcomeUnknown),
         _ => {}
     }
-    let phase = card.observe_state(state).map_err(E::Card)?;
+    let phase = card.observe_state(*state).map_err(E::Card)?;
     match (phase, free_card_claimed, free_card_index, attempt) {
-        (NativeDgn3FreeCardPhase::PendingAtClear, false, None,
-            NativeDgn3ExitFreeCardAttempt::NotAttempted) => Ok(D::ObserveFreeCardExitOpportunity),
-        (NativeDgn3FreeCardPhase::PendingAtClear, false, None,
-            NativeDgn3ExitFreeCardAttempt::ObservedDeferred) => {
+        (
+            NativeDgn3FreeCardPhase::PendingAtClear,
+            false,
+            None,
+            NativeDgn3ExitFreeCardAttempt::NotAttempted,
+        ) => Ok(D::ObserveFreeCardExitOpportunity),
+        (
+            NativeDgn3FreeCardPhase::PendingAtClear,
+            false,
+            None,
+            NativeDgn3ExitFreeCardAttempt::ObservedDeferred,
+        ) => {
             // C42 calls the free-card helper but does not require it to
             // succeed before the original return path continues (unlike C72).
             Ok(D::ObserveContinuationWithDeferredCard)
         }
-        (NativeDgn3FreeCardPhase::ObservedBagCommitted { .. }
+        (
+            NativeDgn3FreeCardPhase::ObservedBagCommitted { .. }
             | NativeDgn3FreeCardPhase::ObservedFullMailPending
             | NativeDgn3FreeCardPhase::ObservedMailDelivered,
-            true, Some(index), NativeDgn3ExitFreeCardAttempt::NotAttempted
-                | NativeDgn3ExitFreeCardAttempt::ObservedClaimed)
-                if index < 4 => Ok(D::ObserveContinuationWithoutNewCard),
+            true,
+            Some(index),
+            NativeDgn3ExitFreeCardAttempt::NotAttempted
+            | NativeDgn3ExitFreeCardAttempt::ObservedClaimed,
+        ) if index < 4 => Ok(D::ObserveContinuationWithoutNewCard),
         _ => Err(E::InconsistentObservation),
     }
 }

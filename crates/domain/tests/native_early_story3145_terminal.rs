@@ -296,8 +296,9 @@ mod exit {
         NativeRealmKey,
         native_dgn3_free_card::{
             NativeDgn3CardMailObservation, NativeDgn3CardObservationCompleteness,
-            NativeDgn3FreeCardObservation, NativeDgn3FreeCardScope, NativeDgn3FreeCardSourceObservation,
-            NativeDgn3FreeCardStateObservation, NativeDgn3FreeCardValue, NativeDgn3ObservedCardBagDelta,
+            NativeDgn3FreeCardObservation, NativeDgn3FreeCardScope,
+            NativeDgn3FreeCardSourceObservation, NativeDgn3FreeCardStateObservation,
+            NativeDgn3FreeCardValue, NativeDgn3ObservedCardBagDelta,
         },
         native_dgn3_terminal_exit::{
             NativeDgn3ExitCardObservation as Card, NativeDgn3ExitClearObservation as Clear,
@@ -368,11 +369,11 @@ mod exit {
         )
     }
 
-    fn pending_card(
-        card: NativeDgn3FreeCardObservation,
-        state: NativeDgn3FreeCardStateObservation,
+    fn pending_card<'a>(
+        card: &'a NativeDgn3FreeCardObservation,
+        state: &'a NativeDgn3FreeCardStateObservation,
         attempt: Attempt,
-    ) -> Card {
+    ) -> Card<'a> {
         Card::Published {
             card,
             state,
@@ -388,15 +389,26 @@ mod exit {
         let actual = current(&run, false);
         assert_eq!(
             observe_native_dgn3_terminal_exit(
-                realm(), &run, ledger(true), actual, Clear::NotAttempted, Card::NoPublishedCard,
+                realm(),
+                &run,
+                ledger(true),
+                actual,
+                Clear::NotAttempted,
+                Card::NoPublishedCard,
             ),
-            Ok(D::ObserveC46BeforeExit { entered: actual.entered })
+            Ok(D::ObserveC46BeforeExit {
+                entered: actual.entered
+            })
         );
         // Source synthetic fallback result only; the actual full oracle
         // completed C46 explicitly before C42, not this failed-save path.
         assert_eq!(
             observe_native_dgn3_terminal_exit(
-                realm(), &run, ledger(true), actual, Clear::ObservedNotPublished,
+                realm(),
+                &run,
+                ledger(true),
+                actual,
+                Clear::ObservedNotPublished,
                 Card::NoPublishedCard,
             ),
             Ok(D::PreserveRunNotPublished {
@@ -409,7 +421,11 @@ mod exit {
         };
         assert_eq!(
             observe_native_dgn3_terminal_exit(
-                realm(), &run, ledger(true), duplicate, Clear::NotAttempted,
+                realm(),
+                &run,
+                ledger(true),
+                duplicate,
+                Clear::NotAttempted,
                 Card::NoPublishedCard,
             ),
             Ok(D::PreserveRunNotPublished {
@@ -424,21 +440,34 @@ mod exit {
             };
             assert_eq!(
                 observe_native_dgn3_terminal_exit(
-                    realm(), &run, ledger(true), actual, status, Card::NoPublishedCard,
+                    realm(),
+                    &run,
+                    ledger(true),
+                    actual,
+                    status,
+                    Card::NoPublishedCard,
                 ),
                 Err(expected)
             );
         }
         assert_eq!(
             observe_native_dgn3_terminal_exit(
-                realm(), &run, ledger(true), actual, Clear::ObservedPublished,
+                realm(),
+                &run,
+                ledger(true),
+                actual,
+                Clear::ObservedPublished,
                 Card::NoPublishedCard,
             ),
             Err(E::InconsistentObservation)
         );
         assert_eq!(
             observe_native_dgn3_terminal_exit(
-                realm(), &run, ledger(true), terminal(&run), Clear::NotAttempted,
+                realm(),
+                &run,
+                ledger(true),
+                terminal(&run),
+                Clear::NotAttempted,
                 Card::NoPublishedCard,
             ),
             Err(E::Terminal(TerminalError::NotStarted))
@@ -452,15 +481,23 @@ mod exit {
         let (card, state) = pending(&run, actual);
         assert_eq!(
             observe_native_dgn3_terminal_exit(
-                realm(), &run, ledger(true), actual, Clear::NotAttempted,
-                pending_card(card, state, Attempt::NotAttempted),
+                realm(),
+                &run,
+                ledger(true),
+                actual,
+                Clear::NotAttempted,
+                pending_card(&card, &state, Attempt::NotAttempted),
             ),
             Ok(D::ObserveFreeCardExitOpportunity)
         );
         assert_eq!(
             observe_native_dgn3_terminal_exit(
-                realm(), &run, ledger(true), actual, Clear::ObservedPublished,
-                pending_card(card, state, Attempt::NotAttempted),
+                realm(),
+                &run,
+                ledger(true),
+                actual,
+                Clear::ObservedPublished,
+                pending_card(&card, &state, Attempt::NotAttempted),
             ),
             Ok(D::ObserveFreeCardExitOpportunity)
         );
@@ -468,8 +505,12 @@ mod exit {
         // unlike C72; retain a descriptive deferred state, not a reward.
         assert_eq!(
             observe_native_dgn3_terminal_exit(
-                realm(), &run, ledger(true), actual, Clear::NotAttempted,
-                pending_card(card, state, Attempt::ObservedDeferred),
+                realm(),
+                &run,
+                ledger(true),
+                actual,
+                Clear::NotAttempted,
+                pending_card(&card, &state, Attempt::ObservedDeferred),
             ),
             Ok(D::ObserveContinuationWithDeferredCard)
         );
@@ -490,10 +531,17 @@ mod exit {
         for attempt in [Attempt::NotAttempted, Attempt::ObservedClaimed] {
             assert_eq!(
                 observe_native_dgn3_terminal_exit(
-                    realm(), &run, ledger(true), actual, Clear::NotAttempted,
+                    realm(),
+                    &run,
+                    ledger(true),
+                    actual,
+                    Clear::NotAttempted,
                     Card::Published {
-                        card, state: saved, free_card_claimed: true,
-                        free_card_index: Some(1), attempt,
+                        card: &card,
+                        state: &saved,
+                        free_card_claimed: true,
+                        free_card_index: Some(1),
+                        attempt,
                     },
                 ),
                 Ok(D::ObserveContinuationWithoutNewCard)
@@ -501,8 +549,12 @@ mod exit {
         }
         assert_eq!(
             observe_native_dgn3_terminal_exit(
-                realm(), &run, ledger(true), actual, Clear::NotAttempted,
-                pending_card(card, saved, Attempt::ObservedDeferred),
+                realm(),
+                &run,
+                ledger(true),
+                actual,
+                Clear::NotAttempted,
+                pending_card(&card, &saved, Attempt::ObservedDeferred),
             ),
             Err(E::InconsistentObservation)
         );
@@ -513,35 +565,50 @@ mod exit {
         let run = finish_observation();
         let actual = current(&run, true);
         let (card, state) = pending(&run, actual);
-        let current_card = pending_card(card, state, Attempt::NotAttempted);
+        let current_card = pending_card(&card, &state, Attempt::NotAttempted);
         let invalid = [
             (
-                TerminalObservation { last_story_clear_entry: None, ..actual },
+                TerminalObservation {
+                    last_story_clear_entry: None,
+                    ..actual
+                },
                 Clear::NotAttempted,
                 current_card,
                 E::InconsistentObservation,
             ),
             (
-                actual, Clear::ObservedNotPublished, current_card,
+                actual,
+                Clear::ObservedNotPublished,
+                current_card,
                 E::InconsistentObservation,
             ),
             (actual, Clear::NotAttempted, Card::Unknown, E::Unknown),
             (
-                actual, Clear::NotAttempted, Card::NoPublishedCard,
+                actual,
+                Clear::NotAttempted,
+                Card::NoPublishedCard,
                 E::InconsistentObservation,
             ),
             (
-                actual, Clear::NotAttempted, pending_card(card, state, Attempt::Unknown),
+                actual,
+                Clear::NotAttempted,
+                pending_card(&card, &state, Attempt::Unknown),
                 E::Unknown,
             ),
             (
-                actual, Clear::NotAttempted, pending_card(card, state, Attempt::OutcomeUnknown),
+                actual,
+                Clear::NotAttempted,
+                pending_card(&card, &state, Attempt::OutcomeUnknown),
                 E::OutcomeUnknown,
             ),
             (
-                actual, Clear::NotAttempted,
+                actual,
+                Clear::NotAttempted,
                 Card::Published {
-                    card, state, free_card_claimed: true, free_card_index: Some(0),
+                    card: &card,
+                    state: &state,
+                    free_card_claimed: true,
+                    free_card_index: Some(0),
                     attempt: Attempt::NotAttempted,
                 },
                 E::InconsistentObservation,
@@ -549,30 +616,43 @@ mod exit {
         ];
         for (actual, clear, card, error) in invalid {
             assert_eq!(
-                observe_native_dgn3_terminal_exit(
-                    realm(), &run, ledger(true), actual, clear, card,
-                ),
+                observe_native_dgn3_terminal_exit(realm(), &run, ledger(true), actual, clear, card,),
                 Err(error)
             );
         }
         assert_eq!(
             observe_native_dgn3_terminal_exit(
-                NativeRealmKey::new(NonZeroU64::new(2).unwrap()), &run,
-                ledger(true), actual, Clear::NotAttempted, current_card,
+                NativeRealmKey::new(NonZeroU64::new(2).unwrap()),
+                &run,
+                ledger(true),
+                actual,
+                Clear::NotAttempted,
+                current_card,
             ),
             Err(E::WrongCardScope)
         );
         assert_eq!(
             observe_native_dgn3_terminal_exit(
-                realm(), &run, ledger(false), actual, Clear::NotAttempted, current_card,
+                realm(),
+                &run,
+                ledger(false),
+                actual,
+                Clear::NotAttempted,
+                current_card,
             ),
             Err(E::UnsupportedLedger)
         );
         assert_eq!(
             observe_native_dgn3_terminal_exit(
-                realm(), &run, ledger(true),
-                TerminalObservation { original_end_confirmed: false, ..actual },
-                Clear::NotAttempted, current_card,
+                realm(),
+                &run,
+                ledger(true),
+                TerminalObservation {
+                    original_end_confirmed: false,
+                    ..actual
+                },
+                Clear::NotAttempted,
+                current_card,
             ),
             Err(E::Terminal(TerminalError::NotTerminal))
         );
