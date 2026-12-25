@@ -791,3 +791,7 @@ impl<'a> Reader<'a> {
         ))
     }
 }
+
+// Internal canonical NPL1 projection helpers, reused only by the closed NPT1 extension.
+#[path = "native_pinned_job9_tutorial_codec.rs"]
+pub mod native_pinned_job9_tutorial_codec;
