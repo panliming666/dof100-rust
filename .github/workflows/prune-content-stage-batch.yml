@@ -1,0 +1,46 @@
+name: 清理已合入 Rust 阶段与原版功能分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-content-stage-batch.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "6cf04077c97a4018c6945c0e2a19b7d94e861193"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "6cf04077c97a4018c6945c0e2a19b7d94e861193"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 8362f6d0145e3fc02851270fcef9c14808a3ae1d'
+          test "$(git ls-remote origin refs/heads/feature/native-hunt-batch-projection | cut -f1)" = "8362f6d0145e3fc02851270fcef9c14808a3ae1d"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 85e8271a5a51d8a8624dfaedda0220716a1cb217'
+          test "$(git ls-remote origin refs/heads/feature/native-quest-object-wallet | cut -f1)" = "85e8271a5a51d8a8624dfaedda0220716a1cb217"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent d4160c0cffe4d9e50f3eece1442a5194a0f03e25'
+          test "$(git ls-remote origin refs/heads/feature/native-skill-panel19-wire | cut -f1)" = "d4160c0cffe4d9e50f3eece1442a5194a0f03e25"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 56aad5ea2edac7e7fed568218c7f11d692ba475e'
+          test "$(git ls-remote origin refs/heads/feature/native-job9-load-replay | cut -f1)" = "56aad5ea2edac7e7fed568218c7f11d692ba475e"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 295f211c8f5614723f19f7523ccf46f7f4483e88'
+          test "$(git ls-remote origin refs/heads/feature/native-entry-quest-view-wire | cut -f1)" = "295f211c8f5614723f19f7523ccf46f7f4483e88"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 7824700e32a7a26d73efc5329219d76e13b0f817'
+          test "$(git ls-remote origin refs/heads/feature/native-legacy-pc-claims-wire | cut -f1)" = "7824700e32a7a26d73efc5329219d76e13b0f817"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 5d11606de9ba6a94ac59fe71b47c276881cf019e'
+          test "$(git ls-remote origin refs/heads/feature/content-stage-policy | cut -f1)" = "5d11606de9ba6a94ac59fe71b47c276881cf019e"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 30397cc7ca65c3ecced26c3947ad98f8ceb8d82d'
+          test "$(git ls-remote origin refs/heads/feature/content-stage-host-config | cut -f1)" = "30397cc7ca65c3ecced26c3947ad98f8ceb8d82d"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent ef8b2ec97a2e59b68c95e7bb5fc2e646c7c91322'
+          test "$(git ls-remote origin refs/heads/feature/native-stage-manifest | cut -f1)" = "ef8b2ec97a2e59b68c95e7bb5fc2e646c7c91322"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent da7211084500aca6a141b37bbebc5e66af471cf9'
+          test "$(git ls-remote origin refs/heads/feature/seria-stage-admission | cut -f1)" = "da7211084500aca6a141b37bbebc5e66af471cf9"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent fbc201f88c78a90458d5d0499f6eb0243257aa73'
+          test "$(git ls-remote origin refs/heads/feature/memory-native-stage-tutorial | cut -f1)" = "fbc201f88c78a90458d5d0499f6eb0243257aa73"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent f9c3d23374316b2640580ce64210c2d31c6395c1'
+          test "$(git ls-remote origin refs/heads/feature/content-stage-source-evidence | cut -f1)" = "f9c3d23374316b2640580ce64210c2d31c6395c1"
+          git push --atomic --force-with-lease=refs/heads/feature/native-hunt-batch-projection:8362f6d0145e3fc02851270fcef9c14808a3ae1d --force-with-lease=refs/heads/feature/native-quest-object-wallet:85e8271a5a51d8a8624dfaedda0220716a1cb217 --force-with-lease=refs/heads/feature/native-skill-panel19-wire:d4160c0cffe4d9e50f3eece1442a5194a0f03e25 --force-with-lease=refs/heads/feature/native-job9-load-replay:56aad5ea2edac7e7fed568218c7f11d692ba475e --force-with-lease=refs/heads/feature/native-entry-quest-view-wire:295f211c8f5614723f19f7523ccf46f7f4483e88 --force-with-lease=refs/heads/feature/native-legacy-pc-claims-wire:7824700e32a7a26d73efc5329219d76e13b0f817 --force-with-lease=refs/heads/feature/content-stage-policy:5d11606de9ba6a94ac59fe71b47c276881cf019e --force-with-lease=refs/heads/feature/content-stage-host-config:30397cc7ca65c3ecced26c3947ad98f8ceb8d82d --force-with-lease=refs/heads/feature/native-stage-manifest:ef8b2ec97a2e59b68c95e7bb5fc2e646c7c91322 --force-with-lease=refs/heads/feature/seria-stage-admission:da7211084500aca6a141b37bbebc5e66af471cf9 --force-with-lease=refs/heads/feature/memory-native-stage-tutorial:fbc201f88c78a90458d5d0499f6eb0243257aa73 --force-with-lease=refs/heads/feature/content-stage-source-evidence:f9c3d23374316b2640580ce64210c2d31c6395c1 origin :refs/heads/feature/native-hunt-batch-projection :refs/heads/feature/native-quest-object-wallet :refs/heads/feature/native-skill-panel19-wire :refs/heads/feature/native-job9-load-replay :refs/heads/feature/native-entry-quest-view-wire :refs/heads/feature/native-legacy-pc-claims-wire :refs/heads/feature/content-stage-policy :refs/heads/feature/content-stage-host-config :refs/heads/feature/native-stage-manifest :refs/heads/feature/seria-stage-admission :refs/heads/feature/memory-native-stage-tutorial :refs/heads/feature/content-stage-source-evidence
+          test -z "$(git ls-remote origin refs/heads/feature/native-hunt-batch-projection refs/heads/feature/native-quest-object-wallet refs/heads/feature/native-skill-panel19-wire refs/heads/feature/native-job9-load-replay refs/heads/feature/native-entry-quest-view-wire refs/heads/feature/native-legacy-pc-claims-wire refs/heads/feature/content-stage-policy refs/heads/feature/content-stage-host-config refs/heads/feature/native-stage-manifest refs/heads/feature/seria-stage-admission refs/heads/feature/memory-native-stage-tutorial refs/heads/feature/content-stage-source-evidence)"
