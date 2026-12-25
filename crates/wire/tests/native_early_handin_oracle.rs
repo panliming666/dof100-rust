@@ -168,12 +168,28 @@ fn actual_c34_n37_and_n19_display_rank_is_not_stored_rank() {
     }
     // Captured DisplaySkills slots; stored id174 remains rank1, display is6.
     let rows = [
-        (0, 118, 1), (1, 119, 1), (2, 120, 1), (3, 121, 1),
-        (4, 122, 1), (5, 123, 1), (6, 169, 1), (7, 46, 1),
-        (8, 5, 1), (9, 8, 1), (10, 108, 1), (11, 190, 1),
-        (102, 172, 1), (103, 173, 1), (104, 187, 1), (105, 196, 1),
-        (106, 170, 1), (107, 33, 1), (108, 174, 6), (109, 197, 1),
-        (110, 511, 1), (111, 501, 1),
+        (0, 118, 1),
+        (1, 119, 1),
+        (2, 120, 1),
+        (3, 121, 1),
+        (4, 122, 1),
+        (5, 123, 1),
+        (6, 169, 1),
+        (7, 46, 1),
+        (8, 5, 1),
+        (9, 8, 1),
+        (10, 108, 1),
+        (11, 190, 1),
+        (102, 172, 1),
+        (103, 173, 1),
+        (104, 187, 1),
+        (105, 196, 1),
+        (106, 170, 1),
+        (107, 33, 1),
+        (108, 174, 6),
+        (109, 197, 1),
+        (110, 511, 1),
+        (111, 501, 1),
     ]
     .map(|(slot, skill, rank)| NativeSkillPanel19Row { slot, skill, rank });
     let facts = OrdinarySkillPanel19Facts {
@@ -193,7 +209,12 @@ fn actual_c34_n37_and_n19_display_rank_is_not_stored_rank() {
         "18011a06086b102118011a07086c10ae0118061a07086d10c50118011a07086e10ff0318011a07086f10f5031801",
     ));
     assert_eq!(body.len(), 396);
-    assert_eq!(PreparedOrdinarySkillPanel19::new(Some(facts)).unwrap().body(), body);
+    assert_eq!(
+        PreparedOrdinarySkillPanel19::new(Some(facts))
+            .unwrap()
+            .body(),
+        body
+    );
     let mut wrong = rows;
     wrong[18].rank = 1;
     assert_ne!(
@@ -235,12 +256,8 @@ fn actual_free_card71_tile2_and_ordinary_return_shape() {
         observed_no_paid_card_owner: true,
     };
     let raw = hex("01ffff0000ffff000000ff0000ffff0000ffff0000ffff0000ffff0000ffff0000");
-    let observed = NativeFreeCard71ReplyShape::decode(
-        Some(card),
-        NATIVE_FREE_CARD71_REPLY_KEY,
-        &raw,
-    )
-    .unwrap();
+    let observed =
+        NativeFreeCard71ReplyShape::decode(Some(card), NATIVE_FREE_CARD71_REPLY_KEY, &raw).unwrap();
     assert_eq!(observed.card_index(), 2);
     let returned = ObservedSoloStoryReturn42 {
         returned_owner_id: 1,
@@ -283,8 +300,14 @@ fn actual_account_adventure1337_and_explicit_independent_variation() {
         capsule: 0,
     };
     for (xp, capture) in [
-        (2892, "01002800000001000000000000004c0b0000000000000065cd1d000000000000000000000000000000000000000000000000"),
-        (3077, "0100280000000100000000000000050c0000000000000065cd1d000000000000000000000000000000000000000000000000"),
+        (
+            2892,
+            "01002800000001000000000000004c0b0000000000000065cd1d000000000000000000000000000000000000000000000000",
+        ),
+        (
+            3077,
+            "0100280000000100000000000000050c0000000000000065cd1d000000000000000000000000000000000000000000000000",
+        ),
     ] {
         observed.experience = xp;
         let prepared = PreparedAdventureProgress1337::new(scope, Some(observed)).unwrap();
@@ -305,7 +328,9 @@ fn actual_account_adventure1337_and_explicit_independent_variation() {
     let body = PreparedAdventureProgress1337::new(other, Some(varied)).unwrap();
     assert_eq!(
         body.body().as_slice(),
-        hex("0201280000000200000000000000080706050403020118171615141312112827262524232221000000000000000000000000")
+        hex(
+            "0201280000000200000000000000080706050403020118171615141312112827262524232221000000000000000000000000"
+        )
     );
     assert_eq!(
         PreparedAdventureProgress1337::new(scope, None),
@@ -316,13 +341,16 @@ fn actual_account_adventure1337_and_explicit_independent_variation() {
         Err(WireError::InvalidBodyValue)
     );
     assert_eq!(
-        PreparedAdventureProgress1337::new(scope, Some(ObservedAdventureProgress1337 {
-            scope: AdventureProgress1337Scope {
-                account_revision: 8,
-                ..scope
-            },
-            ..observed
-        })),
+        PreparedAdventureProgress1337::new(
+            scope,
+            Some(ObservedAdventureProgress1337 {
+                scope: AdventureProgress1337Scope {
+                    account_revision: 8,
+                    ..scope
+                },
+                ..observed
+            })
+        ),
         Err(WireError::InvalidBodyValue)
     );
 }

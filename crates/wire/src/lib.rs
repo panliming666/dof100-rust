@@ -494,6 +494,6 @@ pub use native_story_clear46_data::{
 
 mod native_adventure_progress1337;
 pub use native_adventure_progress1337::{
-    AdventureProgress1337Scope, NATIVE_ADVENTURE_PROGRESS1337_KEY,
-    ObservedAdventureProgress1337, PreparedAdventureProgress1337,
+    AdventureProgress1337Scope, NATIVE_ADVENTURE_PROGRESS1337_KEY, ObservedAdventureProgress1337,
+    PreparedAdventureProgress1337,
 };
