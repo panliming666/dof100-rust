@@ -460,7 +460,6 @@ impl MysqlPinnedJob9StageRepository {
         let story_entry_codec = if matches!(
             config.namespace,
             PinnedSkillNamespace::StoryEntry14 | PinnedSkillNamespace::Material15
-                | PinnedSkillNamespace::Disassembly16
         ) {
             Some(
                 NativePinnedJob9StoryEntryCodec::new(config.generation, config.profile.id())
