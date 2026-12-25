@@ -23,7 +23,6 @@ use dof100_domain::{
 };
 use dof100_storage::{
     native_live_roster::{NativeLiveRosterRow, NativeLiveRosterSnapshot},
-    native_shared_document::{NativeSharedDocumentError, NativeSharedDocumentRevision},
     native_pinned_birth_codec::{NativePinnedBirthCodec, NativePinnedBirthCodecError},
     native_pinned_live_codec::NativePinnedLiveSelection,
     native_pinned_skill_codec::{
@@ -31,6 +30,7 @@ use dof100_storage::{
         PendingNativePinnedSkillStarterMove, PendingNativePinnedSkillTutorial,
         ValidatedNativePinnedSkillPayload,
     },
+    native_shared_document::{NativeSharedDocumentError, NativeSharedDocumentRevision},
 };
 use mysql::{
     Conn, IsolationLevel, LocalInfileHandler, Opts, OptsBuilder, Transaction, TxOpts,
@@ -63,16 +63,41 @@ enum PinnedSkillNamespace {
     Shared10,
 }
 impl PinnedSkillNamespace {
-    fn db(self)->&'static str { match self { Self::Skill9=>DB, Self::Shared10=>SHARED_DB } }
-    fn user(self)->&'static str { match self { Self::Skill9=>USER, Self::Shared10=>SHARED_USER } }
-    fn auth_user(self)->&'static str { match self { Self::Skill9=>AUTH_USER, Self::Shared10=>SHARED_AUTH_USER } }
-    fn schema_version(self)->u32 { match self { Self::Skill9=>SCHEMA_VERSION, Self::Shared10=>SHARED_SCHEMA_VERSION } }
-    fn name_mode(self)->u8 { match self { Self::Skill9=>PINNED_NAME_MODE, Self::Shared10=>SHARED_NAME_MODE } }
+    fn db(self) -> &'static str {
+        match self {
+            Self::Skill9 => DB,
+            Self::Shared10 => SHARED_DB,
+        }
+    }
+    fn user(self) -> &'static str {
+        match self {
+            Self::Skill9 => USER,
+            Self::Shared10 => SHARED_USER,
+        }
+    }
+    fn auth_user(self) -> &'static str {
+        match self {
+            Self::Skill9 => AUTH_USER,
+            Self::Shared10 => SHARED_AUTH_USER,
+        }
+    }
+    fn schema_version(self) -> u32 {
+        match self {
+            Self::Skill9 => SCHEMA_VERSION,
+            Self::Shared10 => SHARED_SCHEMA_VERSION,
+        }
+    }
+    fn name_mode(self) -> u8 {
+        match self {
+            Self::Skill9 => PINNED_NAME_MODE,
+            Self::Shared10 => SHARED_NAME_MODE,
+        }
+    }
 }
-#[path="pinned_native_shared_document.rs"]
+#[path = "pinned_native_shared_document.rs"]
 mod shared_document;
-pub use shared_document::{MysqlPinnedSharedDocumentObservation,MysqlPinnedSharedDocumentReceipt};
 use shared_document::SharedDocumentSnapshot;
+pub use shared_document::{MysqlPinnedSharedDocumentObservation, MysqlPinnedSharedDocumentReceipt};
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
 type SqlRole = (
@@ -146,18 +171,26 @@ impl SyntheticMysqlPinnedSkillConfig {
         realm: NativeRealmKey,
         profile_id: &str,
     ) -> Result<Self, MysqlPinnedSkillError> {
-        Self::new_in_namespace(PinnedSkillNamespace::Skill9,socket_dir,password,generation,marker,realm,profile_id)
+        Self::new_in_namespace(
+            PinnedSkillNamespace::Skill9,
+            socket_dir,
+            password,
+            generation,
+            marker,
+            realm,
+            profile_id,
+        )
     }
 
     fn new_in_namespace(
-        namespace:PinnedSkillNamespace,
-        socket_dir:&Path,
-        password:String,
-        generation:NonZeroU64,
-        marker:[u8;16],
-        realm:NativeRealmKey,
-        profile_id:&str,
-    )->Result<Self,MysqlPinnedSkillError> {
+        namespace: PinnedSkillNamespace,
+        socket_dir: &Path,
+        password: String,
+        generation: NonZeroU64,
+        marker: [u8; 16],
+        realm: NativeRealmKey,
+        profile_id: &str,
+    ) -> Result<Self, MysqlPinnedSkillError> {
         use MysqlPinnedSkillError as E;
         if password.is_empty() || password.len() > 256 || marker == [0; 16] {
             return Err(E::Unavailable);
@@ -193,14 +226,28 @@ impl SyntheticMysqlPinnedSkillConfig {
 /// Only explicitly provisioned fresh schema10. No arbitrary DSN, namespace,
 /// old database, automatic migration or legacy import.
 pub struct SyntheticMysqlPinnedSharedConfig {
-    inner:SyntheticMysqlPinnedSkillConfig,
+    inner: SyntheticMysqlPinnedSkillConfig,
 }
 impl SyntheticMysqlPinnedSharedConfig {
-    pub fn new(socket_dir:&Path,password:String,generation:NonZeroU64,marker:[u8;16],realm:NativeRealmKey,profile_id:&str)
-        ->Result<Self,MysqlPinnedSkillError> {
-        Ok(Self{inner:SyntheticMysqlPinnedSkillConfig::new_in_namespace(
-            PinnedSkillNamespace::Shared10,socket_dir,password,generation,marker,realm,profile_id
-        )?})
+    pub fn new(
+        socket_dir: &Path,
+        password: String,
+        generation: NonZeroU64,
+        marker: [u8; 16],
+        realm: NativeRealmKey,
+        profile_id: &str,
+    ) -> Result<Self, MysqlPinnedSkillError> {
+        Ok(Self {
+            inner: SyntheticMysqlPinnedSkillConfig::new_in_namespace(
+                PinnedSkillNamespace::Shared10,
+                socket_dir,
+                password,
+                generation,
+                marker,
+                realm,
+                profile_id,
+            )?,
+        })
     }
 }
 
@@ -638,8 +685,10 @@ impl MysqlPinnedSkillSelectionList<'_> {
         &self.snapshot
     }
     /// None is the original schema9 read-only proof without shared authority.
-    pub fn shared_document_revision(&self)->Option<NativeSharedDocumentRevision> {
-        self.shared_document.as_ref().map(SharedDocumentSnapshot::revision)
+    pub fn shared_document_revision(&self) -> Option<NativeSharedDocumentRevision> {
+        self.shared_document
+            .as_ref()
+            .map(SharedDocumentSnapshot::revision)
     }
 }
 
@@ -651,7 +700,7 @@ pub struct MysqlPinnedSkillSelectionAdmission<'a> {
     role: ValidatedNativePinnedSkillPayload,
     account: MysqlPinnedSkillAccountObservation,
     roster_index: u16,
-    shared_document:Option<SharedDocumentSnapshot>,
+    shared_document: Option<SharedDocumentSnapshot>,
 }
 impl MysqlPinnedSkillSelectionAdmission<'_> {
     pub fn role(&self) -> &ValidatedNativePinnedSkillPayload {
@@ -663,8 +712,10 @@ impl MysqlPinnedSkillSelectionAdmission<'_> {
     pub fn roster_index(&self) -> u16 {
         self.roster_index
     }
-    pub fn shared_document_revision(&self)->Option<NativeSharedDocumentRevision> {
-        self.shared_document.as_ref().map(SharedDocumentSnapshot::revision)
+    pub fn shared_document_revision(&self) -> Option<NativeSharedDocumentRevision> {
+        self.shared_document
+            .as_ref()
+            .map(SharedDocumentSnapshot::revision)
     }
     pub fn belongs_to(&self, list: &MysqlPinnedSkillSelectionList<'_>) -> bool {
         std::ptr::eq(self.repository, list.repository)
@@ -693,11 +744,13 @@ impl MysqlPinnedSkillRepository {
         Self::open_config(config)
     }
 
-    pub fn open_shared(config:SyntheticMysqlPinnedSharedConfig)->Result<Self,MysqlPinnedSkillError> {
+    pub fn open_shared(
+        config: SyntheticMysqlPinnedSharedConfig,
+    ) -> Result<Self, MysqlPinnedSkillError> {
         Self::open_config(config.inner)
     }
 
-    fn open_config(config:SyntheticMysqlPinnedSkillConfig)->Result<Self,MysqlPinnedSkillError>{
+    fn open_config(config: SyntheticMysqlPinnedSkillConfig) -> Result<Self, MysqlPinnedSkillError> {
         let store = Self {
             birth_codec: NativePinnedBirthCodec::new(config.generation, config.profile.id())
                 .map_err(MysqlPinnedSkillError::BirthCodec)?,
@@ -744,12 +797,14 @@ impl MysqlPinnedSkillRepository {
         {
             return Err(E::Unavailable);
         }
-        if self.config.namespace==PinnedSkillNamespace::Shared10 {
+        if self.config.namespace == PinnedSkillNamespace::Shared10 {
             let doc_table:u64=conn.exec_first_opt(
                 "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME='pinned_skill_documents' AND ENGINE='InnoDB'",
                 (self.config.namespace.db(),)
             ).map_err(|_|E::Unavailable)?.ok_or(E::Unavailable)?.map_err(|_|E::Unavailable)?;
-            if doc_table!=1 { return Err(E::Unavailable); }
+            if doc_table != 1 {
+                return Err(E::Unavailable);
+            }
         }
         let mode: (u8, Vec<u8>, Vec<u8>) = conn
             .exec_first_opt(
@@ -994,7 +1049,7 @@ impl MysqlPinnedSkillRepository {
                 return Err(MysqlPinnedSkillError::StaleRole);
             }
             let snapshot = current.live_roster(before.realm, authorized_caller)?;
-            let shared_document=self.require_shared_document_if_configured(tx,before.realm)?;
+            let shared_document = self.require_shared_document_if_configured(tx, before.realm)?;
             Ok(MysqlPinnedSkillSelectionList {
                 repository: self,
                 token: Arc::new(()),
@@ -1035,7 +1090,8 @@ impl MysqlPinnedSkillRepository {
                 return Ok(Err(E::Storage(MysqlPinnedSkillError::UnknownWallet)));
             }
             let snapshot = current.live_roster(issued.account.realm, authorized_caller)?;
-            let shared_document=self.require_shared_document_if_configured(tx,issued.account.realm)?;
+            let shared_document =
+                self.require_shared_document_if_configured(tx, issued.account.realm)?;
             if account != issued.account
                 || snapshot != issued.snapshot
                 || current.caller_roles != issued.roles
@@ -1078,7 +1134,7 @@ impl MysqlPinnedSkillRepository {
         self.transaction(|tx| {
             let state = self.lock_realm(tx, request.realm, caller)?;
             // Explicit synthetic schema10 bootstrap constraint only; schema9 unchanged.
-            self.require_shared_document_if_configured(tx,request.realm)?;
+            self.require_shared_document_if_configured(tx, request.realm)?;
             plan_native_pinned_birth_candidate(&state.view, caller, request, trusted_utc_seconds)
                 .map_err(MysqlPinnedSkillError::Candidate)
         })
