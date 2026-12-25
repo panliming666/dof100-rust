@@ -34,3 +34,5 @@
 补充暗夜使者 job6：原成长 d7c77aef 仅raw0+有效branch1..4；技能表 ed772037 各branch0..5为7/8/9/10/9/**0**，即使 awakening-profiles 2a27044d 残留branch5 stage1/2，原成长缺行故拒绝。1..4的真实三阶段50/75/100。原branch3 fire growth **0.05** 是当前首个非整数十分位源斜率；仅这项保持原 C# `(base+growth*n)*10.0` 的binary64计算顺序与Math.Round midpoint-to-even，不能将源斜率先四舍五入或假定精确十进制半点。独立源数据测试全100级（例如Lv6真half-even2、Lv30浮点14.500000000000002→15），非C#实际抓包/执行测试。保留244旧golden、新20共264；不接真实人物、状态、登录、网络或DB。
 
 补充男魔法师 job8：原成长 d7c77aef 含raw0+有效branch1..5；技能表 ed772037 的branch0..5 行数9/7/7/7/5/10均非空，觉醒profiles2a27044d各五分支三阶段50/75/100。原branch1/5成长行确实相同而branch4独立四维5.5/5.2/3.5/3.8；保留264旧golden、新25共289，全raw和100级数值范围扩大job8；原暗夜branch3 IEEE火抗半点测试不变。未接真实角色、状态、网络、登录或数据库。
+
+补充黑暗武士 job9：原成长 d7c77aef 仅canonical branch0一行，初始技能 ed772037 仅branch0的22行，觉醒profiles2a27044d 只有branch0的stage1/2/3（50/75/100）。严格canonical grow 0x10/20/30按同一原始base成长，不增加分支或觉醒成长；`CharStore.NormalizeCareer` 1ee7c34 的low1归0是上游存储规范化，此纯数值API未经规范化的raw01/11/21/31不自行猜或接受。保留289旧golden、新3原源码数值，共292；全255非零grow×100级边界同时保留原火抗IEEE。无真实觉醒资格、角色、登录、网络或DB。
