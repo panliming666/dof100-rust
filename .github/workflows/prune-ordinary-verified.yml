@@ -1,0 +1,36 @@
+name: 清理已验证合入普通玩法分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-ordinary-verified.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "41b2a21fd8a607816fb6194c47feb7d903b89597"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "41b2a21fd8a607816fb6194c47feb7d903b89597"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 9ca32ba9e9239fac3f04d55cbbe9d73a68c4fd92'
+          test "$(git ls-remote origin refs/heads/feature/native-early-quest561 | cut -f1)" = "9ca32ba9e9239fac3f04d55cbbe9d73a68c4fd92"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent fce5d106e149e98855d24dcad4bd3b150fd32466'
+          test "$(git ls-remote origin refs/heads/feature/native-story-terminal31-wire | cut -f1)" = "fce5d106e149e98855d24dcad4bd3b150fd32466"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 312947498953a191efb9586078693fe5122da2c3'
+          test "$(git ls-remote origin refs/heads/feature/native-dgn3-free-card-observation | cut -f1)" = "312947498953a191efb9586078693fe5122da2c3"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 8a02b2178417555ebeafd61781de92f0f2b6ecce'
+          test "$(git ls-remote origin refs/heads/feature/native-starter-auto-repair | cut -f1)" = "8a02b2178417555ebeafd61781de92f0f2b6ecce"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 52c781b8a52aaaad1fb6fea11a2d8dda742cb650'
+          test "$(git ls-remote origin refs/heads/feature/native-magic-extractor-preflight | cut -f1)" = "52c781b8a52aaaad1fb6fea11a2d8dda742cb650"
+          git push --atomic --force-with-lease=refs/heads/feature/native-early-quest561:9ca32ba9e9239fac3f04d55cbbe9d73a68c4fd92 --force-with-lease=refs/heads/feature/native-story-terminal31-wire:fce5d106e149e98855d24dcad4bd3b150fd32466 --force-with-lease=refs/heads/feature/native-dgn3-free-card-observation:312947498953a191efb9586078693fe5122da2c3 --force-with-lease=refs/heads/feature/native-starter-auto-repair:8a02b2178417555ebeafd61781de92f0f2b6ecce --force-with-lease=refs/heads/feature/native-magic-extractor-preflight:52c781b8a52aaaad1fb6fea11a2d8dda742cb650 origin :refs/heads/feature/native-early-quest561 :refs/heads/feature/native-story-terminal31-wire :refs/heads/feature/native-dgn3-free-card-observation :refs/heads/feature/native-starter-auto-repair :refs/heads/feature/native-magic-extractor-preflight
+          test -z "$(git ls-remote origin refs/heads/feature/native-early-quest561)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-story-terminal31-wire)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-dgn3-free-card-observation)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-starter-auto-repair)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-magic-extractor-preflight)"
