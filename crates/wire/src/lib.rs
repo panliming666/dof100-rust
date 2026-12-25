@@ -382,13 +382,13 @@ pub use native_legacy_pc_claims::{
 
 mod quest_finish34;
 pub use quest_finish34::{
-    QUEST_FINISH34_REPLY_KEY, ObservedOrdinaryQuestFinish34, PreparedOrdinaryQuestFinish34Body,
+    ObservedOrdinaryQuestFinish34, PreparedOrdinaryQuestFinish34Body, QUEST_FINISH34_REPLY_KEY,
     QuestFinish34Refusal, QuestFinish34Request,
 };
 
 mod town_area36;
 pub use town_area36::{
-    TOWN_AREA36, TOWN_AREA36_NO_SELECTION_REPLY_KEY, PreparedTownArea36NoSelectionRefusal,
+    PreparedTownArea36NoSelectionRefusal, TOWN_AREA36, TOWN_AREA36_NO_SELECTION_REPLY_KEY,
     TownArea36Request, TownArea36SelectionObservation,
 };
 

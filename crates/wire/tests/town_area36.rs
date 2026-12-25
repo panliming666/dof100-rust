@@ -1,5 +1,5 @@
 use dof100_wire::{
-    TOWN_AREA36, TOWN_AREA36_NO_SELECTION_REPLY_KEY, PreparedTownArea36NoSelectionRefusal,
+    PreparedTownArea36NoSelectionRefusal, TOWN_AREA36, TOWN_AREA36_NO_SELECTION_REPLY_KEY,
     TownArea36Request, TownArea36SelectionObservation, WireError,
 };
 

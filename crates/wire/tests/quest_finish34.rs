@@ -1,5 +1,5 @@
 use dof100_wire::{
-    QUEST_FINISH34_REPLY_KEY, ObservedOrdinaryQuestFinish34, PreparedOrdinaryQuestFinish34Body,
+    ObservedOrdinaryQuestFinish34, PreparedOrdinaryQuestFinish34Body, QUEST_FINISH34_REPLY_KEY,
     QuestFinish34Refusal, QuestFinish34Request, WireError,
 };
 
