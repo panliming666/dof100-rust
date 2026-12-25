@@ -76,13 +76,13 @@ const QUEST_AUTH_USER: &str = "dof100_rust_pinned_quest_test@localhost";
 const QUEST_SCHEMA_VERSION: u32 = 13;
 const QUEST_NAME_MODE: u8 = 9;
 const STORY_ENTRY_DB: &str = "dof100_rust_pinned_story_entry_test";
-const STORY_ENTRY_USER: &str = "dof100_rust_pinned_story_entry_test";
-const STORY_ENTRY_AUTH_USER: &str = "dof100_rust_pinned_story_entry_test@localhost";
+const STORY_ENTRY_USER: &str = "dof100_rust_story_entry_test";
+const STORY_ENTRY_AUTH_USER: &str = "dof100_rust_story_entry_test@localhost";
 const STORY_ENTRY_SCHEMA_VERSION: u32 = 14;
 const STORY_ENTRY_NAME_MODE: u8 = 10;
 const MATERIAL_DB: &str = "dof100_rust_pinned_material_test";
-const MATERIAL_USER: &str = "dof100_rust_pinned_material_test";
-const MATERIAL_AUTH_USER: &str = "dof100_rust_pinned_material_test@localhost";
+const MATERIAL_USER: &str = "dof100_rust_material_test";
+const MATERIAL_AUTH_USER: &str = "dof100_rust_material_test@localhost";
 const MATERIAL_SCHEMA_VERSION: u32 = 15;
 const MATERIAL_NAME_MODE: u8 = 11;
 
