@@ -379,3 +379,9 @@ pub use native_legacy_pc_claims::{
     LegacyPcClaimScope, ObservedLegacyPcClaims, OrdinaryLegacyPcClaimFacts,
     PreparedLegacyPcClaimStatus,
 };
+
+mod quest_finish34;
+pub use quest_finish34::{
+    QUEST_FINISH34_REPLY_KEY, ObservedOrdinaryQuestFinish34, PreparedOrdinaryQuestFinish34Body,
+    QuestFinish34Refusal, QuestFinish34Request,
+};
