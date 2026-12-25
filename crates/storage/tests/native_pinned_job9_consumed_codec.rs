@@ -1,19 +1,19 @@
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
     content_stage::ContentStage,
-    native_disassembly_activity::{
-        ActivitySnapshotCompleteness, DisassemblyActivityObservation, DisassemblyActivityStamp,
-        OriginalActivitySwitch, ClosedDisassemblyActivityWitness, prove_closed_disassembly_activities,
-    },
     native_birth_item_ledger::BirthEquipmentPosition as Position,
+    native_disassembly_activity::{
+        ActivitySnapshotCompleteness, ClosedDisassemblyActivityWitness,
+        DisassemblyActivityObservation, DisassemblyActivityStamp, OriginalActivitySwitch,
+        prove_closed_disassembly_activities,
+    },
     native_encoded_name::{
         NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
     },
     native_job9_tutorial_xp::{NativeJob9TutorialScope, TrustedJob9TutorialDeath},
     native_pinned_roster::NativePinnedRosterRequest,
     native_shared_materials::{
-        SharedMaterialBalances, SharedMaterialKind as K, SharedMaterialRow,
-        SharedMaterialScope,
+        SharedMaterialBalances, SharedMaterialKind as K, SharedMaterialRow, SharedMaterialScope,
     },
     native_starter_equipment::StarterWearSlot,
     native_starter_move::{StarterMoveRequest, StarterMoveTarget},
@@ -23,11 +23,12 @@ use dof100_storage::{
     memory_native_birth::{
         MemoryNativeBirthRepository, SyntheticBirthAccount, SyntheticBirthRealm, SyntheticCeraSeed,
     },
-    native_pinned_job9_consumed_codec::{NativePinnedJob9ConsumedCodec, NativePinnedJob9ConsumedError as E},
+    native_pinned_job9_consumed_codec::{
+        NativePinnedJob9ConsumedCodec, NativePinnedJob9ConsumedError as E,
+    },
     native_pinned_job9_starter_disassembly::{
-        STARTER_DISASSEMBLY_C26_BODY,
-        TrustedNativeStarterDisassembly, TrustedStarterDisassemblyRoll,
-        plan_native_job9_starter_disassembly as plan,
+        STARTER_DISASSEMBLY_C26_BODY, TrustedNativeStarterDisassembly,
+        TrustedStarterDisassemblyRoll, plan_native_job9_starter_disassembly as plan,
     },
     native_pinned_job9_town_move_codec::{
         NativePinnedJob9TownMoveCodec, TrustedNativeJob9TownMove, ValidatedNativePinnedJob9TownMove,
@@ -251,7 +252,6 @@ fn roll(qty: u32) -> TrustedStarterDisassemblyRoll {
     }
 }
 
-
 fn closed(
     realm: NativeRealmKey,
     revision: u64,
@@ -262,8 +262,14 @@ fn closed(
         revision,
     };
     let switches = [
-        OriginalActivitySwitch { id: 2520, enabled: false },
-        OriginalActivitySwitch { id: 389, enabled: false },
+        OriginalActivitySwitch {
+            id: 2520,
+            enabled: false,
+        },
+        OriginalActivitySwitch {
+            id: 389,
+            enabled: false,
+        },
     ];
     let actual = DisassemblyActivityObservation {
         stamp,
@@ -271,7 +277,10 @@ fn closed(
         master_enabled: true,
         switches: &switches,
     };
-    (prove_closed_disassembly_activities(actual, stamp).unwrap(), stamp)
+    (
+        prove_closed_disassembly_activities(actual, stamp).unwrap(),
+        stamp,
+    )
 }
 
 fn repair_crc(bytes: &mut [u8]) {
@@ -294,7 +303,16 @@ fn canonical_five_current_items_and_historical_receipt_without_pool_mirror() {
     let (activity, stamp) = closed(before.identity().realm, 18);
     for qty in 5..=10 {
         let balance = pool(&before, 8, 10, 3);
-        let proposal = plan(&move_codec, &bytes, &before, &balance, gate(&before, &balance), &STARTER_DISASSEMBLY_C26_BODY, roll(qty)).unwrap();
+        let proposal = plan(
+            &move_codec,
+            &bytes,
+            &before,
+            &balance,
+            gate(&before, &balance),
+            &STARTER_DISASSEMBLY_C26_BODY,
+            roll(qty),
+        )
+        .unwrap();
         let prepared = codec.prepare(&proposal, &activity, stamp).unwrap();
         let current = prepared.current();
         assert_eq!(current.identity(), before.identity());
@@ -304,22 +322,49 @@ fn canonical_five_current_items_and_historical_receipt_without_pool_mirror() {
         assert_eq!(current.consumed(), proposal.role_after().consumed());
         assert_eq!(current.remaining(), proposal.role_after().remaining());
         assert_eq!(current.remaining().len(), 5);
-        assert!(current.remaining().iter().all(|row| row.local_id != current.consumed().local_id && matches!(row.position, Position::Worn(_))));
-        assert_eq!(current.next_instance(), before.live_starter().next_instance());
+        assert!(
+            current
+                .remaining()
+                .iter()
+                .all(|row| row.local_id != current.consumed().local_id
+                    && matches!(row.position, Position::Worn(_)))
+        );
+        assert_eq!(
+            current.next_instance(),
+            before.live_starter().next_instance()
+        );
         let receipt = current.receipt_evidence();
         assert_eq!(receipt.material_before, balance.scope());
         assert_eq!(receipt.material_after, proposal.materials_after().scope());
         assert_eq!(receipt.earned, *proposal.earned());
         assert_eq!(receipt.activity, stamp);
         assert_eq!(prepared.bytes().len(), bytes.len() + 72 + 4);
-        assert_eq!(codec.decode(prepared.bytes(), before.identity(), 26).unwrap(), *current);
-        assert!(codec.decode(prepared.bytes(), before.identity(), 25).is_err());
+        assert_eq!(
+            codec
+                .decode(prepared.bytes(), before.identity(), 26)
+                .unwrap(),
+            *current
+        );
+        assert!(
+            codec
+                .decode(prepared.bytes(), before.identity(), 25)
+                .is_err()
+        );
 
         // Same event/delta at the same independent account revision but
         // different synthetic valid prior pools: role evidence contains no
         // account quantities at all. Actual commit must compare full pools.
         let other_balance = pool(&before, 8, 200, 40);
-        let other_proposal = plan(&move_codec, &bytes, &before, &other_balance, gate(&before, &other_balance), &STARTER_DISASSEMBLY_C26_BODY, roll(qty)).unwrap();
+        let other_proposal = plan(
+            &move_codec,
+            &bytes,
+            &before,
+            &other_balance,
+            gate(&before, &other_balance),
+            &STARTER_DISASSEMBLY_C26_BODY,
+            roll(qty),
+        )
+        .unwrap();
         assert_ne!(proposal.materials_after(), other_proposal.materials_after());
         let other_prepared = codec.prepare(&other_proposal, &activity, stamp).unwrap();
         assert_eq!(other_prepared.bytes(), prepared.bytes());
@@ -332,20 +377,43 @@ fn wrong_activity_and_wrong_identity_or_generation_cannot_prepare_or_decode() {
     let move_codec = NativePinnedJob9TownMoveCodec::new(nz(1), PROFILE).unwrap();
     let codec = NativePinnedJob9ConsumedCodec::new(nz(1), PROFILE).unwrap();
     let balance = pool(&before, 8, 0, 0);
-    let proposal = plan(&move_codec, &bytes, &before, &balance, gate(&before, &balance), &STARTER_DISASSEMBLY_C26_BODY, roll(9)).unwrap();
+    let proposal = plan(
+        &move_codec,
+        &bytes,
+        &before,
+        &balance,
+        gate(&before, &balance),
+        &STARTER_DISASSEMBLY_C26_BODY,
+        roll(9),
+    )
+    .unwrap();
     let (activity, stamp) = closed(before.identity().realm, 18);
     assert_eq!(
-        codec.prepare(&proposal, &activity, DisassemblyActivityStamp { revision: 19, ..stamp }),
+        codec.prepare(
+            &proposal,
+            &activity,
+            DisassemblyActivityStamp {
+                revision: 19,
+                ..stamp
+            }
+        ),
         Err(E::WrongActivity)
     );
     let (foreign, foreign_stamp) = closed(NativeRealmKey::new(nz(2)), 18);
-    assert_eq!(codec.prepare(&proposal, &foreign, foreign_stamp), Err(E::WrongActivity));
+    assert_eq!(
+        codec.prepare(&proposal, &foreign, foreign_stamp),
+        Err(E::WrongActivity)
+    );
     let prepared = codec.prepare(&proposal, &activity, stamp).unwrap();
     let mut identity = before.identity().clone();
     identity.id = CharacterId::new(101).unwrap();
     assert!(codec.decode(prepared.bytes(), &identity, 26).is_err());
     let other = NativePinnedJob9ConsumedCodec::new(nz(2), PROFILE).unwrap();
-    assert!(other.decode(prepared.bytes(), before.identity(), 26).is_err());
+    assert!(
+        other
+            .decode(prepared.bytes(), before.identity(), 26)
+            .is_err()
+    );
     assert!(codec.decode(&bytes, before.identity(), 26).is_err());
 }
 
@@ -355,7 +423,16 @@ fn malformed_event_fields_and_nested_predecessor_fail_even_with_repaired_crc() {
     let move_codec = NativePinnedJob9TownMoveCodec::new(nz(1), PROFILE).unwrap();
     let codec = NativePinnedJob9ConsumedCodec::new(nz(1), PROFILE).unwrap();
     let balance = pool(&before, 8, 0, 0);
-    let proposal = plan(&move_codec, &bytes, &before, &balance, gate(&before, &balance), &STARTER_DISASSEMBLY_C26_BODY, roll(9)).unwrap();
+    let proposal = plan(
+        &move_codec,
+        &bytes,
+        &before,
+        &balance,
+        gate(&before, &balance),
+        &STARTER_DISASSEMBLY_C26_BODY,
+        roll(9),
+    )
+    .unwrap();
     let (activity, stamp) = closed(before.identity().realm, 18);
     let prepared = codec.prepare(&proposal, &activity, stamp).unwrap();
     let current = prepared.bytes();
@@ -363,17 +440,30 @@ fn malformed_event_fields_and_nested_predecessor_fail_even_with_repaired_crc() {
         let mut altered = current.to_vec();
         altered[at] ^= 1;
         repair_crc(&mut altered);
-        assert!(codec.decode(&altered, before.identity(), 26).is_err(), "offset {at}");
+        assert!(
+            codec.decode(&altered, before.identity(), 26).is_err(),
+            "offset {at}"
+        );
     }
     for invalid in [0, 4, 11, 255] {
         let mut altered = current.to_vec();
         altered[46] = invalid;
         repair_crc(&mut altered);
-        assert_eq!(codec.decode(&altered, before.identity(), 26), Err(E::InvalidReceipt));
+        assert_eq!(
+            codec.decode(&altered, before.identity(), 26),
+            Err(E::InvalidReceipt)
+        );
     }
     let mut activity_overflow = current.to_vec();
     activity_overflow[64..72].copy_from_slice(&u64::MAX.to_le_bytes());
     repair_crc(&mut activity_overflow);
-    assert_eq!(codec.decode(&activity_overflow, before.identity(), 26), Err(E::WrongActivity));
-    assert!(codec.decode(&current[..current.len() - 1], before.identity(), 26).is_err());
+    assert_eq!(
+        codec.decode(&activity_overflow, before.identity(), 26),
+        Err(E::WrongActivity)
+    );
+    assert!(
+        codec
+            .decode(&current[..current.len() - 1], before.identity(), 26)
+            .is_err()
+    );
 }
