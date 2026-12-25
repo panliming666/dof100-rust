@@ -180,7 +180,7 @@ impl MysqlPinnedJob9QuestRepository {
         match result{
             Ok(actual)=>{session.anchor.current=actual;session.history=history;session.projected=next;Ok(changed)}
             Err(E::CommitOutcomeUnknown)=>{session.uncertain=true;Err(E::Job9OutcomeUnknown)}
-            Err(error)=>{if attempted{if let Some((history,projection))=rolled_back{session.history=history;session.projected=projection;}}Err(error)}
+            Err(error)=>{if attempted && let Some((history,projection))=rolled_back{session.history=history;session.projected=projection;}Err(error)}
         }
     }
     /// Terminal ready is a separate role/world save after the complete
