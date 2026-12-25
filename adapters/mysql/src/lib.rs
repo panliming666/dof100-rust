@@ -76,3 +76,6 @@ pub mod pinned_native_skill;
 
 #[cfg(unix)]
 pub mod pinned_native_creation5;
+
+#[cfg(unix)]
+pub mod pinned_native_pending_entry;
