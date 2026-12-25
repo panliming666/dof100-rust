@@ -34,3 +34,4 @@ jobs:
           cargo test -p dof100-domain --test content_stage --locked --offline
           cargo test -p dof100-server --test content_stage_config --locked --offline
           cargo test -p dof100-domain --test native_stage_manifest --locked --offline
+          cargo test -p dof100-server --test seria21 --locked --offline

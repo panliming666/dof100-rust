@@ -20,6 +20,7 @@ impl From<SeriaTransactionError> for ErrorCode {
             SeriaTransactionError::Domain(error) => match error {
                 SeriaShopError::Inventory(error) => error.into(),
                 SeriaShopError::Purchase(error) => error.into(),
+                SeriaShopError::ContentStageDenied(_) => Self::EligibilityRequired,
                 SeriaShopError::InsufficientMaterial => Self::InsufficientItems,
                 SeriaShopError::NativeCapacity => Self::CapacityExceeded,
                 SeriaShopError::LockedSlot => Self::ItemLocked,

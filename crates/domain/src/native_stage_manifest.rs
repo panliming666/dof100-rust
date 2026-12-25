@@ -14,31 +14,12 @@ use std::collections::BTreeMap;
 /// current run, actor, map permission, payment or quest eligibility.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum StageContentKey {
-    Tutorial {
-        job: u8,
-        dungeon: u32,
-    },
-    Story {
-        quest: u16,
-        dungeon: u32,
-        maze: u8,
-    },
-    RaidFirstMap {
-        mode: RaidMode,
-        map: u32,
-    },
-    Hunt {
-        quest: u16,
-        dungeon: u32,
-    },
-    Clear {
-        quest: u16,
-        dungeon: u32,
-    },
-    ShopOffer {
-        shop: u32,
-        item: u32,
-    },
+    Tutorial { job: u8, dungeon: u32 },
+    Story { quest: u16, dungeon: u32, maze: u8 },
+    RaidFirstMap { mode: RaidMode, map: u32 },
+    Hunt { quest: u16, dungeon: u32 },
+    Clear { quest: u16, dungeon: u32 },
+    ShopOffer { shop: u32, item: u32 },
 }
 
 impl StageContentKey {
@@ -66,7 +47,9 @@ impl StageContentKey {
             }),
             Self::Clear { quest, dungeon } => native_clear_quests::definition(quest)
                 .is_some_and(|d| d.dungeons.iter().any(|&(id, _)| id == dungeon)),
-            Self::ShopOffer { shop, item } => shop == SERIA_SHOP && SeriaOffer::lookup(item).is_ok(),
+            Self::ShopOffer { shop, item } => {
+                shop == SERIA_SHOP && SeriaOffer::lookup(item).is_ok()
+            }
         }
     }
 }
@@ -206,8 +189,8 @@ impl StageManifest {
     ) -> StageDecision {
         // Verified here means the trusted explicit operator rule for a
         // catalog-verified current identity, not a verified historical release.
-        let requirement = configured_stage
-            .map_or(ContentRequirement::Unknown, ContentRequirement::Verified);
+        let requirement =
+            configured_stage.map_or(ContentRequirement::Unknown, ContentRequirement::Verified);
         StageDecision {
             source_known,
             configured_stage,

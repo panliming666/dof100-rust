@@ -56,7 +56,9 @@ fn explicit_empty_and_unsigned_varint_boundary_preserve_current_level() {
     assert_eq!(view.select_complete124(), &[255, 255, 0, 0]);
     assert_eq!(
         view.available_quest21(),
-        &[17, 0, 0, 0, 8, 21, 16, 100, 24, 100, 32, 1, 32, 128, 1, 32, 255, 255, 255, 255, 15]
+        &[
+            17, 0, 0, 0, 8, 21, 16, 100, 24, 100, 32, 1, 32, 128, 1, 32, 255, 255, 255, 255, 15
+        ]
     );
     let empty = PreparedOrdinaryEntryQuestView::new(Some(OrdinaryEntryQuestFacts {
         available_quest_ids: Some(&[]),
