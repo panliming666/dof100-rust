@@ -519,9 +519,11 @@ impl LockedRealm {
             rows.push(NativeLiveRosterRow { identity:identity.clone(),role_revision:current.revision(),
                 level:current.live_progression().level(),grow:identity.birth_career.branch(),worn });
         }
-        Ok(NativeLiveRosterSnapshot { realm,owner,profile:account.profile,
+        let snapshot=NativeLiveRosterSnapshot { realm,owner,profile:account.profile,
             world_revision:account.world_revision,roster_revision:account.roster_revision,
-            configured_slots:self.view.limit(),rows })
+            configured_slots:self.view.limit(),rows };
+        snapshot.validate().map_err(|e|E::Roster(e.into()))?;
+        Ok(snapshot)
     }
 
 }
