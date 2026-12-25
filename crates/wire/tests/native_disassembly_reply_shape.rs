@@ -132,8 +132,8 @@ fn actual_c26_fixture_request_and_observed_reply_bounds_not_raw_reward_capture()
     // clear cubes before epic soul for this equipment.
     for n in 5u8..=10 {
         let candidate: [u8; 28] = [
-            1, 1, 9, 0, 0, 255, 255, 2, 0x6f, 1, 0xdd, 0x0b, 0, 0, n, 0, 0, 0, 0x76, 1,
-            0x2c, 0, 0x9b, 0, 1, 0, 0, 0,
+            1, 1, 9, 0, 0, 255, 255, 2, 0x6f, 1, 0xdd, 0x0b, 0, 0, n, 0, 0, 0, 0x76, 1, 0x2c, 0,
+            0x9b, 0, 1, 0, 0, 0,
         ];
         let reply = NativeDisassemblyReplyShape::decode(&request, &candidate).unwrap();
         assert_eq!(reply.raw().len(), 28);
