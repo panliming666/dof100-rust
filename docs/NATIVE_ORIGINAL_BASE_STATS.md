@@ -22,3 +22,5 @@
 补充女鬼剑士 job11 canonical branch1..5：固定同一原角色成长表 `CharacterStats.Pvf.cs` d7c77aef；`initial-job-skills.json` blob ed772037e0d71df76f68483c576096b0c4b3df98 的 job11 branch0..5 实际行数8/7/7/12/10/6，`awakening-profiles.json`2a27044d 同五分支各stage1/2/3最低50/75/100。数值边界共用，成长仍分别读取两职业自己的原行，尤其女鬼剑branch4 (50,20,5.5,5.5,3.5,3.5,300,4,2) 不等于男鬼剑branch4。保留前89组golden，新增25组独立源码计算与全非零raw/100等级范围验证；不是实际觉醒获得或角色授权，不接其它非零分支、真实数据或消息。
 
 补充 job1/7（女/男格斗家）实际 source 各5个成长行（含raw0，转职低位仅1..4）。固定原表 `CharacterStats.Pvf.cs` d7c77aef，真实 `initial-job-skills.json` ed772037 的两职业branch0..4均非空，`awakening-profiles.json`2a27044d 每职业4×3项最低50/75/100。八条分支各自原成长，而不是把男女 HP/MP 增量视为一样。保留114组原golden，新40组独立源码计算，四职业完整非零raw/100等级边界，拒格斗branch5以及未证高位；不是实际觉醒取得或角色授权，无真实角色、消息、状态、网络、存储。
+
+补充男神枪手 job2 的原始raw0+五有效转职分支。固定源 `CharacterStats.Pvf.cs` d7c77aef，真实 `initial-job-skills.json` ed772037 对job2的branch0..5行数7/8/6/7/10/6，`awakening-profiles.json`2a27044d 各branch1..5三阶段50/75/100。分支4原四维成长4.7/4.3/4.7/4.3独立；保留154组原golden、新25组独立来源计算，所有有效数值阶段及错误raw范围验证。女神枪手非零分支仍未接入；不视为实得觉醒或角色授权，无真实交互/状态。
