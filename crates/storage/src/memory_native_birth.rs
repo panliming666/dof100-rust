@@ -35,6 +35,7 @@ pub use fresh_deletion::{
 #[path = "memory_native_pinned_birth.rs"]
 mod pinned;
 pub use pinned::{
+    MemoryNativePendingEntryError, NativePinnedMemoryPendingEntryConnection, NativePinnedMemoryPendingEntryReservation,
     MemoryNativeSelectionError, MemoryNativeSharedDocumentError, MemoryPinnedFreshDeletionReceipt,
     MemoryPinnedSkill179Receipt, MemoryPinnedStarterMoveReceipt, MemoryPinnedTutorialLevelReceipt,
     MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart, NativePinnedBirthAccountObservation,
@@ -431,6 +432,7 @@ impl RealmMode {
 /// There is no mode transition, generic role replacement or process-wide realm registry.
 pub struct MemoryNativeBirthRepository {
     realm: RwLock<RealmMode>,
+    pending_entry_leases: std::sync::Mutex<pinned::PendingEntryRegistry>,
 }
 impl MemoryNativeBirthRepository {
     pub fn new_synthetic(genesis: SyntheticBirthRealm) -> Result<Self, MemoryNativeBirthError> {
@@ -438,6 +440,7 @@ impl MemoryNativeBirthRepository {
         state.view()?;
         Ok(Self {
             realm: RwLock::new(RealmMode::Ascii(state)),
+            pending_entry_leases: Default::default(),
         })
     }
 
