@@ -200,20 +200,44 @@ fn admit_ready(
         role_revision: current.revision(),
         selection_generation: nz(1),
     };
-    let full = continuation.complete_first(
-        scope,
-        dof100_server::native_completed_quest342::EffectiveCompletionSnapshot {
-            scope, complete: true, current_player: true, effective_completed: &[], faction_answers: &[],
-        },
-        dof100_server::native_early_c31_parts::ObservedFirstC31Availability {
-            scope, current_player: true, complete_original_availability: true,
-            current_level: 2, available_ids: Some(&[3145]),
-        },
-    ).unwrap();
-    assert_eq!(full.kind(), dof100_server::native_early_c31_parts::EarlyC31PartKind::CompleteFirstAcceptance);
+    let full = continuation
+        .complete_first(
+            scope,
+            dof100_server::native_completed_quest342::EffectiveCompletionSnapshot {
+                scope,
+                complete: true,
+                current_player: true,
+                effective_completed: &[],
+                faction_answers: &[],
+            },
+            dof100_server::native_early_c31_parts::ObservedFirstC31Availability {
+                scope,
+                current_player: true,
+                complete_original_availability: true,
+                current_level: 2,
+                available_ids: Some(&[3145]),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        full.kind(),
+        dof100_server::native_early_c31_parts::EarlyC31PartKind::CompleteFirstAcceptance
+    );
     assert_eq!(full.parts()[..3], parts.parts()[..]);
-    assert_eq!((full.parts()[3].key().opcode, full.parts()[3].compressed(), full.parts()[3].body().len()), (342, true, 55));
-    assert_eq!(full.parts()[4].body(), &[0x09,0,0,0,0x08,0x15,0x10,0x02,0x18,0x02,0x20,0xc9,0x18]);
+    assert_eq!(
+        (
+            full.parts()[3].key().opcode,
+            full.parts()[3].compressed(),
+            full.parts()[3].body().len()
+        ),
+        (342, true, 55)
+    );
+    assert_eq!(
+        full.parts()[4].body(),
+        &[
+            0x09, 0, 0, 0, 0x08, 0x15, 0x10, 0x02, 0x18, 0x02, 0x20, 0xc9, 0x18
+        ]
+    );
     assert_eq!(repo.load_role(owner(who), role_id).unwrap(), *current);
     current.clone()
 }

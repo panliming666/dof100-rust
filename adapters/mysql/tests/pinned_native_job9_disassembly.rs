@@ -255,7 +255,7 @@ fn mysql_pinned_job9_disassembly_contract() {
     let before = repo.observe_role(a, id(100)).unwrap();
     let wallet_a = stage.observe_account(a).unwrap();
     let roll = TrustedStarterDisassemblyRoll {
-        colorless_quantity: 9,
+        colorless_quantity: 6,
     };
     assert!(
         repo.disassemble_starter(&selected, gate, &[0], roll)
@@ -286,9 +286,19 @@ fn mysql_pinned_job9_disassembly_contract() {
     );
     assert_eq!(repo.observe_role(a, id(100)).unwrap(), before);
     assert_eq!(stage.observe_account(a).unwrap(), wallet_a);
-    let done = repo
+    let receipt = repo
         .disassemble_starter(&selected, gate, &STARTER_DISASSEMBLY_C26_BODY, roll)
         .unwrap();
+    // Trusted synthetic server draw6, deliberately different from the
+    // C# observation9. The original ACK reports each grant, not the pool.
+    assert_eq!(
+        receipt.ack_body(),
+        &[
+            1, 1, 9, 0, 0, 255, 255, 2, 0x6f, 1, 0xdd, 0x0b, 0, 0, 6, 0, 0, 0, 0x71, 1, 0x93, 0x1d,
+            0x9a, 0, 1, 0, 0, 0,
+        ]
+    );
+    let done = receipt.current();
     assert_eq!(done.role_revision(), 26);
     assert_eq!(done.equipment().len(), 5);
     assert_eq!(
@@ -301,7 +311,7 @@ fn mysql_pinned_job9_disassembly_contract() {
     );
     assert_eq!(
         done.materials().quantity(SharedMaterialKind::ColorlessCube),
-        9
+        6
     );
     assert_eq!(done.materials().quantity(SharedMaterialKind::CommonSoul), 1);
     assert_eq!(
@@ -318,12 +328,12 @@ fn mysql_pinned_job9_disassembly_contract() {
         consumed.next_instance(),
         before.moved().unwrap().live_starter().next_instance()
     );
-    assert_eq!(repo.observe_role(a, id(100)).unwrap(), done);
+    assert_eq!(&repo.observe_role(a, id(100)).unwrap(), done);
     assert!(
         repo.disassemble_starter(&selected, gate, &STARTER_DISASSEMBLY_C26_BODY, roll)
             .is_err()
     );
-    assert_eq!(repo.observe_role(a, id(100)).unwrap(), done);
+    assert_eq!(&repo.observe_role(a, id(100)).unwrap(), done);
     let after = stage.observe_account(a).unwrap();
     assert_eq!(after.world_revision, wallet_a.world_revision + 1);
     assert_eq!(after.wallet, wallet_a.wallet);
@@ -372,6 +382,7 @@ fn mysql_pinned_job9_disassembly_contract() {
         done.materials()
     );
     println!("MYSQL84_V16_STARTER_MATERIAL_ATOMIC_PASS");
+    println!("MYSQL84_V16_STARTER_C26_COMMITTED_ACK_PASS");
 }
 
 #[test]
@@ -388,7 +399,7 @@ fn mysql_pinned_job9_disassembly_restart() {
     assert_eq!(done.materials(), sibling.materials());
     assert_eq!(
         done.materials().quantity(SharedMaterialKind::ColorlessCube),
-        9
+        6
     );
     assert_eq!(done.materials().quantity(SharedMaterialKind::CommonSoul), 1);
     assert_eq!(failed.role_revision(), 25);

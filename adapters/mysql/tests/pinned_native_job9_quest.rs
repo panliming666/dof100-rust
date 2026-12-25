@@ -13,7 +13,9 @@ use dof100_mysql_adapter::pinned_native_skill::{
 use dof100_server::{
     HostContentStageConfig,
     native_completed_quest342::EffectiveCompletionSnapshot,
-    native_early_c31_parts::{EarlyC31PartKind, ObservedFirstC31Availability, PreparedEarlyC31Parts},
+    native_early_c31_parts::{
+        EarlyC31PartKind, ObservedFirstC31Availability, PreparedEarlyC31Parts,
+    },
 };
 use dof100_storage::{
     native_pinned_job9_tutorial_codec::TrustedJob9TutorialLoad,
@@ -231,18 +233,34 @@ fn mysql_pinned_job9_quest_contract() {
         current_level: 2,
         available_ids: Some(&[3145]),
     };
-    let complete = continuation.complete_first(scope, completion, available).unwrap();
+    let complete = continuation
+        .complete_first(scope, completion, available)
+        .unwrap();
     check_complete_response(&complete);
-    assert!(continuation.complete_first(
-        scope,
-        completion,
-        ObservedFirstC31Availability { available_ids: None, ..available }
-    ).is_err());
-    assert!(continuation.complete_first(
-        dof100_domain::native_posttutorial_rewards::TownRewardScope { owner: owner(5), ..scope },
-        completion,
-        available
-    ).is_err());
+    assert!(
+        continuation
+            .complete_first(
+                scope,
+                completion,
+                ObservedFirstC31Availability {
+                    available_ids: None,
+                    ..available
+                }
+            )
+            .is_err()
+    );
+    assert!(
+        continuation
+            .complete_first(
+                dof100_domain::native_posttutorial_rewards::TownRewardScope {
+                    owner: owner(5),
+                    ..scope
+                },
+                completion,
+                available
+            )
+            .is_err()
+    );
     assert_eq!(repo.load_role(owner(1), id(100)).unwrap(), *accepted);
     assert!(first.changes_state());
     assert_eq!(
@@ -318,7 +336,12 @@ fn mysql_pinned_job9_quest_contract() {
     assert_eq!(repo.load_role(owner(5), id(101)).unwrap(), pre);
     assert!(pre.raw_accepted_quests().is_empty());
     let final_main = repo.load_role(owner(1), id(100)).unwrap();
-    assert_eq!(continuation.complete_first(scope, completion, available).err(), Some(E::StaleRole));
+    assert_eq!(
+        continuation
+            .complete_first(scope, completion, available)
+            .err(),
+        Some(E::StaleRole)
+    );
     assert_eq!(final_main.accepted_state(), accepted.accepted_state());
     assert_eq!(final_main.account().world_revision, 151);
     assert_eq!(
@@ -408,12 +431,43 @@ fn check_replay_response(prepared: &PreparedEarlyC31Parts) {
 fn check_complete_response(prepared: &PreparedEarlyC31Parts) {
     assert_eq!(prepared.kind(), EarlyC31PartKind::CompleteFirstAcceptance);
     let frames = prepared.parts();
-    let order: Vec<_> = frames.iter().map(|p| (p.key().class, p.key().opcode, p.compressed(), p.body().len())).collect();
-    assert_eq!(order, [(1,31,false,8),(0,345,false,20),(0,561,false,10),(0,342,true,55),(0,21,false,13)]);
+    let order: Vec<_> = frames
+        .iter()
+        .map(|p| {
+            (
+                p.key().class,
+                p.key().opcode,
+                p.compressed(),
+                p.body().len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (1, 31, false, 8),
+            (0, 345, false, 20),
+            (0, 561, false, 10),
+            (0, 342, true, 55),
+            (0, 21, false, 13)
+        ]
+    );
     assert_eq!(frames[0].body(), &[1, 0x49, 0x0c, 1, 0, 0, 0, 0]);
     assert_eq!(frames[1].body(), &[0; 20]);
     assert_eq!(frames[2].body(), &[1, 0, 0, 0, 0x49, 0x0c, 1, 0, 0, 0]);
-    let captured = frames[3].body().iter().map(|b| format!("{b:02X}")).collect::<String>();
-    assert_eq!(captured, "789CEDC1310100000C02202359CEFE2BB113E80200000000000000000000000000000000000000000000000000000000902F0703B700A6");
-    assert_eq!(frames[4].body(), &[0x09,0,0,0,0x08,0x15,0x10,0x02,0x18,0x02,0x20,0xc9,0x18]);
+    let captured = frames[3]
+        .body()
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<String>();
+    assert_eq!(
+        captured,
+        "789CEDC1310100000C02202359CEFE2BB113E80200000000000000000000000000000000000000000000000000000000902F0703B700A6"
+    );
+    assert_eq!(
+        frames[4].body(),
+        &[
+            0x09, 0, 0, 0, 0x08, 0x15, 0x10, 0x02, 0x18, 0x02, 0x20, 0xc9, 0x18
+        ]
+    );
 }

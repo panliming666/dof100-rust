@@ -22,8 +22,8 @@ use dof100_server::HostContentStageConfig;
 use dof100_storage::{
     native_pinned_job9_consumed_codec::ValidatedNativePinnedJob9Consumed,
     native_pinned_job9_starter_disassembly::{
-        TrustedNativeStarterDisassembly, TrustedStarterDisassemblyRoll,
-        plan_native_job9_starter_disassembly,
+        StarterDisassemblyMaterialDelta, TrustedNativeStarterDisassembly,
+        TrustedStarterDisassemblyRoll, plan_native_job9_starter_disassembly,
     },
     native_pinned_job9_town_move_codec::{
         TrustedNativeJob9TownMove, ValidatedNativePinnedJob9TownMove,
@@ -96,6 +96,48 @@ impl MysqlPinnedStarterMaterialCurrent {
             _ => None,
         }
     }
+}
+
+/// Original successful C26 body paired with the same actual committed
+/// result. No public constructor, no construction from a reopened role,
+/// and no network publication. The repository returns it only after COMMIT.
+#[derive(Debug)]
+pub struct MysqlPinnedStarterDisassemblyReceipt {
+    current: MysqlPinnedStarterMaterialCurrent,
+    ack_body: [u8; 28],
+}
+
+impl MysqlPinnedStarterDisassemblyReceipt {
+    pub fn current(&self) -> &MysqlPinnedStarterMaterialCurrent {
+        &self.current
+    }
+
+    /// Body of class1/op26 only. The original subsequent N13 inventory
+    /// notification is a separate publication and is not prepared here.
+    pub fn ack_body(&self) -> &[u8; 28] {
+        &self.ack_body
+    }
+}
+
+// The exact ordinary list0, one shoulder bag9, tool=FFFF success shape.
+// Source order comes from committed deltas, not sorted balance quantities.
+fn prepare_starter_ack(earned: [StarterDisassemblyMaterialDelta; 2]) -> Result<[u8; 28], E> {
+    if earned[0].kind != SharedMaterialKind::ColorlessCube
+        || !(5..=10).contains(&earned[0].quantity)
+        || earned[1].kind != SharedMaterialKind::CommonSoul
+        || earned[1].quantity != 1
+    {
+        return Err(E::InvalidRecord);
+    }
+    let mut body = [0u8; 28];
+    body[..8].copy_from_slice(&[1, 1, 9, 0, 0, 255, 255, 2]);
+    for (i, row) in earned.into_iter().enumerate() {
+        let offset = 8 + 10 * i;
+        body[offset..offset + 2].copy_from_slice(&row.kind.slot().to_le_bytes());
+        body[offset + 2..offset + 6].copy_from_slice(&row.kind.item().to_le_bytes());
+        body[offset + 6..offset + 10].copy_from_slice(&row.quantity.to_le_bytes());
+    }
+    Ok(body)
 }
 
 /// Repo-bound synthetic host selection. This is not authenticated C4 or an
@@ -273,7 +315,7 @@ impl MysqlPinnedJob9DisassemblyRepository {
         trusted: TrustedNativeStarterDisassembly,
         body: &[u8],
         roll: TrustedStarterDisassemblyRoll,
-    ) -> Result<MysqlPinnedStarterMaterialCurrent, E> {
+    ) -> Result<MysqlPinnedStarterDisassemblyReceipt, E> {
         self.inner.base.transaction(|tx| {
             let (stamp, before, current) = self.check_current(tx, selected, trusted.selection, trusted.selection_generation)?;
             let CurrentJob9Payload::Moved(role) = &current.row.role else { return Err(E::StaleRole); };
@@ -294,7 +336,21 @@ impl MysqlPinnedJob9DisassemblyRepository {
             let expected_role = CurrentJob9Payload::Consumed(Box::new(prepared.current().clone()));
             let committed = self.commit_role(tx, stamp, &before, &current, prepared.bytes(), &expected_role, a)?;
             if read_closed_activity(tx, self.inner.realm())? != activity { return Err(E::StaleRole); }
-            Ok(committed)
+            let evidence = committed.consumed().ok_or(E::InvalidRecord)?.receipt_evidence();
+            if evidence.earned != *plan.earned()
+                || evidence.material_before != b.scope()
+                || evidence.material_after != committed.materials.scope()
+                || evidence.earned.iter().any(|row| {
+                    committed.materials.quantity(row.kind).checked_sub(current.materials.quantity(row.kind))
+                        != Some(row.quantity)
+                })
+            {
+                return Err(E::InvalidRecord);
+            }
+            // This receipt remains local to the transaction until the
+            // actual database COMMIT succeeds; errors cannot return it.
+            let ack_body = prepare_starter_ack(evidence.earned)?;
+            Ok(MysqlPinnedStarterDisassemblyReceipt { current: committed, ack_body })
         })
     }
 
@@ -406,4 +462,54 @@ fn read_closed_activity(
         stamp,
     )
     .map_err(|_| E::StageUnsupportedScope)
+}
+
+#[cfg(test)]
+mod starter_ack_tests {
+    use super::*;
+
+    fn earned(colorless: u32) -> [StarterDisassemblyMaterialDelta; 2] {
+        [
+            StarterDisassemblyMaterialDelta {
+                kind: SharedMaterialKind::ColorlessCube,
+                quantity: colorless,
+            },
+            StarterDisassemblyMaterialDelta {
+                kind: SharedMaterialKind::CommonSoul,
+                quantity: 1,
+            },
+        ]
+    }
+
+    #[test]
+    fn exact_starter_ack_all_original_quantities_and_actual_oracle() {
+        // Actual C# oracle run51752406356/job159988107667: observed
+        // 9 is a single draw, not a constant reward.
+        let observed = [
+            1, 1, 9, 0, 0, 255, 255, 2, 0x6f, 1, 0xdd, 0x0b, 0, 0, 9, 0, 0, 0, 0x71, 1, 0x93, 0x1d,
+            0x9a, 0, 1, 0, 0, 0,
+        ];
+        assert_eq!(prepare_starter_ack(earned(9)).unwrap(), observed);
+        for quantity in 5u32..=10 {
+            let mut expected = observed;
+            expected[14..18].copy_from_slice(&quantity.to_le_bytes());
+            assert_eq!(prepare_starter_ack(earned(quantity)).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn rejects_non_source_grants_without_synthesizing_receipt() {
+        for quantity in [0, 4, 11, u32::MAX] {
+            assert!(prepare_starter_ack(earned(quantity)).is_err());
+        }
+        let mut wrong = earned(5);
+        wrong.swap(0, 1);
+        assert!(prepare_starter_ack(wrong).is_err());
+        wrong = earned(5);
+        wrong[1].quantity = 2;
+        assert!(prepare_starter_ack(wrong).is_err());
+        wrong = earned(5);
+        wrong[1].kind = SharedMaterialKind::EpicSoul;
+        assert!(prepare_starter_ack(wrong).is_err());
+    }
 }

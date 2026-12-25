@@ -1746,6 +1746,7 @@ jobs:
           test "$(grep -Fc 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_disassembly_contract.log")" = 1
           grep -F 'test mysql_pinned_job9_disassembly_contract ...' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_disassembly_contract.log" >/dev/null
           grep -F 'MYSQL84_V16_STARTER_MATERIAL_ATOMIC_PASS' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_disassembly_contract.log" >/dev/null
+          grep -F 'MYSQL84_V16_STARTER_C26_COMMITTED_ACK_PASS' "$RUNNER_TEMP/mysql-regression-mysql_pinned_job9_disassembly_contract.log" >/dev/null
           docker stop -t 30 "$cid" >/dev/null
           test "$(docker inspect --format '{{.State.Running}}' "$cid")" = false
           docker start "$cid" >/dev/null
