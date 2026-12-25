@@ -397,3 +397,9 @@ pub use native_tutorial_exit42::{
     NATIVE_TUTORIAL_EXIT42_REPLY_KEY, NativeTutorialExit42Request, ObservedOrdinaryTutorialExit42,
     PreparedOrdinaryTutorialExit42Body,
 };
+
+mod native_story_room45;
+pub use native_story_room45::{
+    NATIVE_STORY_ROOM45_REPLY_KEY, NativeStoryRoom45Request, NativeStoryRoom45Transition,
+    ObservedNativeStoryCellMove45, PreparedNativeStoryCellMove45Body,
+};
