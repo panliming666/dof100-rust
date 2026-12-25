@@ -73,3 +73,6 @@ pub mod pinned_native_progression;
 
 #[cfg(unix)]
 pub mod pinned_native_skill;
+
+#[cfg(unix)]
+pub mod pinned_native_creation5;

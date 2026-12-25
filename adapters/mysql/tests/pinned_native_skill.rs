@@ -11,6 +11,7 @@ use dof100_domain::{
     native_starter_move::{StarterMoveRequest, StarterMoveTarget},
     native_tutorial::{TutorialError, TutorialScope, ordinary_tutorial},
 };
+use dof100_mysql_adapter::pinned_native_creation5::{MysqlNativeCreation5Error as C5E, MysqlNativeCreation5Outcome as C5, MysqlNativeCreation5Service};
 use dof100_mysql_adapter::pinned_native_skill::{
     MysqlPinnedSkillError as E, MysqlPinnedSkillRepository, MysqlPinnedSkillTutorialSession,
     MysqlPinnedSkillTutorialStart, SyntheticMysqlPinnedSkillConfig,
@@ -105,6 +106,64 @@ fn birth(
             .unwrap(),
         *roster
     );
+    receipt.role().clone()
+}
+fn c5_body(name:&[u8],job:u8,branch:u32,extended:bool)->Vec<u8>{
+    let mut body=vec![job];
+    body.extend((name.len() as u32).to_le_bytes());
+    body.extend(name);
+    body.extend(vec![0;if extended {6}else{2}]);
+    body.extend([255,0]);
+    body.extend(branch.to_le_bytes());
+    body
+}
+fn expected_ack(index:u16,name:&[u8])->Vec<u8>{
+    let mut body=vec![1];
+    body.extend(index.to_le_bytes());
+    body.extend((name.len() as u32).to_le_bytes());
+    body.extend(name);
+    body
+}
+fn expected_n2(snapshot:&NativeLiveRosterSnapshot)->Vec<u8>{
+    let count=snapshot.rows.len() as u16;
+    let cap=u16::from(snapshot.configured_slots).max(count);
+    let mut bytes=vec![2,count as u8,5];
+    bytes.extend(cap.to_le_bytes());
+    bytes.extend(cap.to_le_bytes());
+    bytes.extend(count.to_le_bytes());
+    bytes.extend([0;4]);
+    bytes.extend(count.to_le_bytes());
+    for (index,row) in snapshot.rows.iter().enumerate(){
+        bytes.extend((index as u16).to_le_bytes());
+        bytes.extend((row.identity.name.raw().len() as u32).to_le_bytes());
+        bytes.extend(row.identity.name.raw());
+        bytes.extend([0,0,row.identity.birth_career.job(),row.grow,row.level,0,0,row.worn.len() as u8]);
+        for &(slot,template) in &row.worn {
+            bytes.push(slot);
+            bytes.extend(template.to_le_bytes());
+            bytes.extend([0;20]);
+        }
+        let mut tail=[0;68];tail[36]=4;tail[63]=1;bytes.extend(tail);
+    }
+    bytes.extend([1,0,0,0,0,0,0,0,0,0]);
+    bytes
+}
+fn birth_c5(store:&MysqlPinnedSkillRepository,who:u64,name:&[u8],job:u8,extended:bool)->ValidatedNativePinnedSkillPayload {
+    let svc=MysqlNativeCreation5Service::new(store);
+    let selected=svc.observe_trusted_character_list(realm(),PROFILE,owner(who)).unwrap();
+    let before=selected.account();
+    let C5::Committed(done)=svc.create(owner(who),&selected,&c5_body(name,job,1,extended),NOW).unwrap() else {panic!("real C5 commit");};
+    let receipt=done.receipt();
+    assert_eq!(receipt.account().world_revision,before.world_revision+1);
+    assert_eq!(receipt.account().roster_revision,before.roster_revision+1);
+    assert_eq!(receipt.account().wallet,before.wallet);
+    assert_eq!(receipt.role().identity().birth_career.branch(),0); // original 9/10 alias
+    assert_eq!(done.parts().ack().encode(),expected_ack(receipt.roster_index(),name));
+    assert_eq!(done.parts().roster().encode_body(),expected_n2(receipt.live_roster()));
+    assert_eq!(receipt.live_roster(),&roster(store,who));
+    assert_eq!(receipt.role().identity().name.raw(),name);
+    assert_eq!(store.load_role(realm(),PROFILE,owner(who),receipt.role().identity().id).unwrap(),*receipt.role());
+    assert_eq!(svc.create(owner(who),&selected,&c5_body(b"Stale",job,1,false),NOW).err(),Some(C5E::StaleSelection));
     receipt.role().clone()
 }
 fn start_request(
@@ -290,8 +349,24 @@ fn mysql_pinned_native_skill_contract() {
         store.observe_native_roster(realm(), PROFILE, owner(99)),
         Err(E::UnknownAccount)
     );
-    let one = birth(&store, 1, CJK, 9);
-    let two = birth(&store, 2, NON_BMP, 10);
+    let service=MysqlNativeCreation5Service::new(&store);
+    let selected=service.observe_trusted_character_list(realm(),PROFILE,owner(1)).unwrap();
+    let valid=c5_body(CJK,9,1,false);
+    assert_eq!(service.create(owner(2),&selected,&valid,NOW).err(),Some(C5E::WrongSelection));
+    let other=MysqlPinnedSkillRepository::open(config_for_current_fixture()).unwrap();
+    assert_eq!(MysqlNativeCreation5Service::new(&other).create(owner(1),&selected,&valid,NOW).err(),Some(C5E::WrongSelection));
+    for raw in [vec![],c5_body(b" ",9,0,false),c5_body(&[0x81],9,0,false),c5_body(CJK,9,2,false)] {
+        assert_eq!(service.create(owner(1),&selected,&raw,NOW),Ok(C5::Rejected20));
+        assert_eq!(roster(&store,1),empty);
+    }
+    assert!(matches!(service.create(owner(1),&selected,&valid,i64::MIN),Err(C5E::Storage(_))));
+    assert_eq!(roster(&store,1),empty);
+    let one = birth_c5(&store,1,CJK,9,false);
+    let two = birth_c5(&store,2,NON_BMP,10,true);
+    let duplicate_name=service.observe_trusted_character_list(realm(),PROFILE,owner(2)).unwrap();
+    let before_duplicate=roster(&store,2);
+    assert_eq!(service.create(owner(2),&duplicate_name,&valid,NOW),Ok(C5::Rejected20));
+    assert_eq!(roster(&store,2),before_duplicate);
     let blocked = birth(&store, 5, b"Blocked", 9);
     assert_eq!(
         (one.identity().id, two.identity().id, blocked.identity().id),
@@ -639,17 +714,26 @@ fn mysql_pinned_native_skill_contract() {
     // True independent SQL read concurrent with the actual creation commit:
     // its full projection may be entirely before or entirely after, never mixed.
     let start = Barrier::new(2);
-    let (observed, receipt) = thread::scope(|scope| {
+    let selected_new=service.observe_trusted_character_list(realm(),PROFILE,owner(1)).unwrap();
+    let (observed, committed) = thread::scope(|scope| {
         let reader = scope.spawn(|| {
             start.wait();
             roster(&store, 1)
         });
         start.wait();
-        let receipt = store.commit_birth(owner(1), &candidate, wallet).unwrap();
-        (reader.join().unwrap(), receipt)
+        let C5::Committed(committed)=service.create(owner(1),&selected_new,&c5_body(b"AfterSP",0,0,false),NOW).unwrap() else {panic!("real C5 commit");};
+        (reader.join().unwrap(), committed)
     });
+    let receipt=committed.receipt();
     let after_birth = roster(&store, 1);
     assert_eq!(receipt.live_roster(), &after_birth);
+    assert_eq!(committed.parts().ack().encode(),expected_ack(1,b"AfterSP"));
+    assert_eq!(committed.parts().roster().encode_body(),expected_n2(&after_birth));
+    let rows=committed.parts().roster().rows();
+    assert_eq!(committed.parts().roster().capacity(),50);
+    assert_eq!((rows[0].raw_name(),rows[0].job(),rows[0].grow(),rows[0].level(),rows[0].worn().len()),(CJK,9,0,2,5));
+    assert_eq!((rows[1].raw_name(),rows[1].level(),rows[1].worn().len()),(b"AfterSP".as_slice(),1,6));
+    assert_eq!(service.create(owner(1),&selected_new,&c5_body(b"Again",0,0,false),NOW).err(),Some(C5E::StaleSelection));
     assert!(observed == before_birth || observed == after_birth);
     assert_eq!(receipt.roster_index(), 1);
     assert_eq!(receipt.role().identity().id, id(103));
