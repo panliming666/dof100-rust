@@ -1,8 +1,8 @@
 //! Original job9 quest3145 bag placement candidate; no reward transaction.
 use crate::native_posttutorial_rewards::{
-    CompleteRewardBagObservation, FIRST_STORY_QUEST, ObservedRewardBagRow,
-    RewardCatalogCategory, TownRewardScope, assess_3145_reward_capacity,
-    job9_3145_equipment_metadata, job9_3145_quest_item_metadata, job9_reward_layout,
+    CompleteRewardBagObservation, FIRST_STORY_QUEST, ObservedRewardBagRow, RewardCatalogCategory,
+    TownRewardScope, assess_3145_reward_capacity, job9_3145_equipment_metadata,
+    job9_3145_quest_item_metadata, job9_reward_layout,
 };
 use std::collections::BTreeSet;
 
@@ -73,15 +73,8 @@ impl RewardPlacementPlan {
     }
 }
 
-fn first_empty(
-    rows: &[ObservedRewardBagRow],
-    locks: &[u16],
-    first: u16,
-    last: u16,
-) -> Option<u16> {
-    (first..=last).find(|slot| {
-        !rows.iter().any(|row| row.slot == *slot) && !locks.contains(slot)
-    })
+fn first_empty(rows: &[ObservedRewardBagRow], locks: &[u16], first: u16, last: u16) -> Option<u16> {
+    (first..=last).find(|slot| !rows.iter().any(|row| row.slot == *slot) && !locks.contains(slot))
 }
 
 /// Source PlaceInBag processes each fixed reward in order. Category4 first
@@ -107,16 +100,16 @@ pub fn plan_3145_reward_placement(
     }
     let clean: BTreeSet<u16> = metadata.clean_vacant_slots.iter().copied().collect();
     if clean.len() != metadata.clean_vacant_slots.len()
-        || clean.iter().any(|slot| {
-            *slot < 3 || bag.rows.iter().any(|row| row.slot == *slot)
-        })
+        || clean
+            .iter()
+            .any(|slot| *slot < 3 || bag.rows.iter().any(|row| row.slot == *slot))
     {
         return Err(E::InconsistentMetadata);
     }
     let layout =
         job9_reward_layout(FIRST_STORY_QUEST, bag.job, bag.growth).ok_or(E::UnsupportedSource)?;
-    let quest_item =
-        job9_3145_quest_item_metadata(bag.rules, bag.job, bag.growth).ok_or(E::UnsupportedSource)?;
+    let quest_item = job9_3145_quest_item_metadata(bag.rules, bag.job, bag.growth)
+        .ok_or(E::UnsupportedSource)?;
     let mut after = bag.rows.to_vec();
     let mut placements = Vec::with_capacity(layout.fixed.len());
     for reward in layout.fixed {

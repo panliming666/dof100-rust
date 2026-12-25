@@ -1,5 +1,6 @@
 use dof100_domain::{
-    AccountId, CharacterId, NativeRealmKey, native_3145_reward_placement::*,
+    AccountId, CharacterId, NativeRealmKey,
+    native_3145_reward_placement::*,
     native_posttutorial_rewards::{
         CompleteRewardBagObservation, CurrentRewardRules, FIRST_STORY_QUEST_ITEM,
         ObservedRewardBagRow, TownRewardScope,
@@ -23,7 +24,10 @@ fn row(slot: u16, item: u32, quantity: u64) -> ObservedRewardBagRow {
         quantity,
     }
 }
-fn bag<'a>(rows: &'a [ObservedRewardBagRow], locked: &'a [u16]) -> CompleteRewardBagObservation<'a> {
+fn bag<'a>(
+    rows: &'a [ObservedRewardBagRow],
+    locked: &'a [u16],
+) -> CompleteRewardBagObservation<'a> {
     CompleteRewardBagObservation {
         scope: scope(),
         rules: CurrentRewardRules::VerifiedCn100NoRelevantOverride,
@@ -162,12 +166,9 @@ fn full_or_locked_quest_stacks_and_expansion_use_source_slot_order() {
         expansion_stage: Some(1),
         ..bag(&full_gear, &[41])
     };
-    let plan = plan_3145_reward_placement(
-        expanded,
-        metadata(&[42, 43, 44, 45, 46, 47, 177]),
-        scope(),
-    )
-    .unwrap();
+    let plan =
+        plan_3145_reward_placement(expanded, metadata(&[42, 43, 44, 45, 46, 47, 177]), scope())
+            .unwrap();
     assert_eq!(plan.placements()[1].slot, 42);
     assert_eq!(plan.placements()[6].slot, 47);
 }
