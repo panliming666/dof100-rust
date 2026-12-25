@@ -538,3 +538,10 @@ pub mod native_aeterna_recipe_metadata;
 pub mod native_level100_nonweapon_metadata;
 pub mod native_skill_source_metadata;
 mod native_skill_source_metadata_data;
+
+pub mod native_awakening_source_metadata;
+mod native_awakening_source_metadata_data;
+pub mod native_epic_production_material_metadata;
+pub mod native_instant_emote_metadata;
+pub mod native_ordinary_hunt_route_metadata;
+pub mod native_stage_nonweapon_metadata;
