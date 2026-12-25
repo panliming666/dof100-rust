@@ -112,14 +112,8 @@ fn unknown_or_duplicate_authoritative_observation_is_not_an_empty_bag() {
             locked_slots: &[9, 9],
             ..known
         },
-        Observation {
-            job: 10,
-            ..known
-        },
-        Observation {
-            growth: 1,
-            ..known
-        },
+        Observation { job: 10, ..known },
+        Observation { growth: 1, ..known },
     ] {
         assert_eq!(assess_3145_equipment_headroom(invalid), None);
     }
