@@ -120,6 +120,8 @@ impl ValidatedNativePinnedJob9StoryCombat {
     pub fn complete_observation(&self) -> bool {
         self.transcript.complete_observation()
     }
+    /// Descriptive source observer used only to validate a later pure clear candidate.
+    pub(crate) fn terminal_source_observation(&self)->&dof100_domain::native_early_story3145_run::EarlyStoryRunObservation {self.transcript.run().run_observation()}
     pub fn observed_ground(
         &self,
     ) -> &[dof100_domain::native_dgn3_ground_ledger::NativeDgn3GroundRecord] {
