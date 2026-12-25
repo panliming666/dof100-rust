@@ -371,3 +371,4 @@ pub mod native_job9_tutorial_xp;
 pub mod native_stage_manifest;
 
 pub mod native_job9_untrained_growth;
+pub mod native_early_quest4873;
