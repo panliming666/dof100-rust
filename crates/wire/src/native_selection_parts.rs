@@ -97,21 +97,49 @@ const N397: [u8; 1366] = [
 /// Do not concatenate these fragments into a complete game entry sequence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeSelectionStaticPart {
-    N402, N397, N1372, N344Part0, N344Part1, N344Part2, N344Part3, N344Part4,
-    N1585, N362, N105, N345,
+    N402,
+    N397,
+    N1372,
+    N344Part0,
+    N344Part1,
+    N344Part2,
+    N344Part3,
+    N344Part4,
+    N1585,
+    N362,
+    N105,
+    N345,
 }
 impl NativeSelectionStaticPart {
     /// Relative order of only these static pieces, not consecutive messages.
     pub const SOURCE_ORDER: [Self; 12] = [
-        Self::N402, Self::N397, Self::N1372,
-        Self::N344Part0, Self::N344Part1, Self::N344Part2, Self::N344Part3, Self::N344Part4,
-        Self::N1585, Self::N362, Self::N105, Self::N345,
+        Self::N402,
+        Self::N397,
+        Self::N1372,
+        Self::N344Part0,
+        Self::N344Part1,
+        Self::N344Part2,
+        Self::N344Part3,
+        Self::N344Part4,
+        Self::N1585,
+        Self::N362,
+        Self::N105,
+        Self::N345,
     ];
     pub fn key(self) -> MessageKey {
         let opcode = match self {
-            Self::N402 => 402, Self::N397 => 397, Self::N1372 => 1372,
-            Self::N344Part0 | Self::N344Part1 | Self::N344Part2 | Self::N344Part3 | Self::N344Part4 => 344,
-            Self::N1585 => 1585, Self::N362 => 362, Self::N105 => 105, Self::N345 => 345,
+            Self::N402 => 402,
+            Self::N397 => 397,
+            Self::N1372 => 1372,
+            Self::N344Part0
+            | Self::N344Part1
+            | Self::N344Part2
+            | Self::N344Part3
+            | Self::N344Part4 => 344,
+            Self::N1585 => 1585,
+            Self::N362 => 362,
+            Self::N105 => 105,
+            Self::N345 => 345,
         };
         MessageKey { class: 0, opcode }
     }
@@ -121,19 +149,25 @@ impl NativeSelectionStaticPart {
             Self::N397 => &N397,
             Self::N1372 => &[0; 72],
             Self::N344Part0 => &[0; 11],
-            Self::N344Part1 => &[0,0,0,1,0,0,0,0,0,0,0],
-            Self::N344Part2 => &[0,0,0,2,0,0,0,0,0,0,0],
-            Self::N344Part3 => &[0,0,0,3,0,0,0,0,0,0,0],
-            Self::N344Part4 => &[0,0,0,4,0,0,0,0,0,0,0],
-            Self::N1585 => &[0,2,0,0,0,0,0,0,1,0,0,0,0,0],
+            Self::N344Part1 => &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+            Self::N344Part2 => &[0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0],
+            Self::N344Part3 => &[0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0],
+            Self::N344Part4 => &[0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0],
+            Self::N1585 => &[0, 2, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
             Self::N362 => &[0; 3],
             Self::N345 => &[0; 20],
         }
     }
 }
 
-pub const INFORM_NOTICES426_KEY: MessageKey = MessageKey { class: 0, opcode: 426 };
-pub const ACCOUNT_TUTORIAL715_KEY: MessageKey = MessageKey { class: 0, opcode: 715 };
+pub const INFORM_NOTICES426_KEY: MessageKey = MessageKey {
+    class: 0,
+    opcode: 426,
+};
+pub const ACCOUNT_TUTORIAL715_KEY: MessageKey = MessageKey {
+    class: 0,
+    opcode: 715,
+};
 
 /// A missing observation must not become a valid empty packet. The host
 /// must separately establish complete current authority and identity.
@@ -143,27 +177,41 @@ pub enum NativeSelectionListError {
     InvalidValue,
 }
 
-fn canonical_ids<const LIMIT: usize>(observed: Option<&[u8]>) -> Result<Vec<u8>, NativeSelectionListError> {
+fn canonical_ids<const LIMIT: usize>(
+    observed: Option<&[u8]>,
+) -> Result<Vec<u8>, NativeSelectionListError> {
     let values = observed.ok_or(NativeSelectionListError::Unobserved)?;
     let mut present = [false; LIMIT];
     for &id in values {
-        let at = present.get_mut(usize::from(id)).ok_or(NativeSelectionListError::InvalidValue)?;
+        let at = present
+            .get_mut(usize::from(id))
+            .ok_or(NativeSelectionListError::InvalidValue)?;
         *at = true;
     }
-    Ok(present.iter().enumerate().filter_map(|(id,&seen)| seen.then_some(id as u8)).collect())
+    Ok(present
+        .iter()
+        .enumerate()
+        .filter_map(|(id, &seen)| seen.then_some(id as u8))
+        .collect())
 }
 
 /// N426: current selected character's complete observed second-notice IDs,
 /// not a default, not account flags, and not a mutation or actual publication.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PreparedInformNotices426 { ids: Vec<u8> }
+pub struct PreparedInformNotices426 {
+    ids: Vec<u8>,
+}
 impl PreparedInformNotices426 {
     /// Observed IDs from the current complete selected-role state, after the
     /// original role subsystem's range filtering. Unknown is None, not [].
     pub fn new(observed: Option<&[u8]>) -> Result<Self, NativeSelectionListError> {
-        Ok(Self { ids: canonical_ids::<255>(observed)? })
+        Ok(Self {
+            ids: canonical_ids::<255>(observed)?,
+        })
     }
-    pub fn ids(&self) -> &[u8] { &self.ids }
+    pub fn ids(&self) -> &[u8] {
+        &self.ids
+    }
     pub fn encode_body(&self) -> Vec<u8> {
         let mut body = vec![self.ids.len() as u8];
         body.extend(&self.ids);
@@ -174,12 +222,18 @@ impl PreparedInformNotices426 {
 /// N715: complete observed flags of the selected role's *account*.
 /// Never derived from the selected role's tutorial-finished boolean.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PreparedAccountTutorial715 { flags: Vec<u8> }
+pub struct PreparedAccountTutorial715 {
+    flags: Vec<u8>,
+}
 impl PreparedAccountTutorial715 {
     pub fn new(observed: Option<&[u8]>) -> Result<Self, NativeSelectionListError> {
-        Ok(Self { flags: canonical_ids::<16>(observed)? })
+        Ok(Self {
+            flags: canonical_ids::<16>(observed)?,
+        })
     }
-    pub fn flags(&self) -> &[u8] { &self.flags }
+    pub fn flags(&self) -> &[u8] {
+        &self.flags
+    }
     pub fn encode_body(&self) -> Vec<u8> {
         let mut body = vec![self.flags.len() as u8];
         body.extend(&self.flags);
