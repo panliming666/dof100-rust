@@ -119,7 +119,10 @@ pub use shared_document::{MysqlPinnedSharedDocumentObservation, MysqlPinnedShare
 #[path = "pinned_native_entry_state.rs"]
 mod entry_state;
 use entry_state::{EntryRows, LockedEntryState};
-pub use entry_state::{MysqlPinnedCurrentEntryState, MysqlPinnedEntryPhaseAdmission};
+pub use entry_state::{
+    MysqlPinnedCurrentEntryState, MysqlPinnedEntryPhaseAdmission, MysqlPinnedPreparedEntrySubset,
+    MysqlPinnedPreparedEntrySubsetError,
+};
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
 type SqlRole = (
