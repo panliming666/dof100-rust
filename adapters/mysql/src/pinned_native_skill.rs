@@ -181,10 +181,10 @@ pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
     MysqlPinnedJob9CurrentRole, MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome,
     MysqlPinnedJob9QuestReceipt, MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection,
-    MysqlPinnedMaterialObservation,
     MysqlPinnedJob9StageRepository, MysqlPinnedJob9TutorialEventReceipt,
-    MysqlPinnedJob9TutorialSelection, MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
-    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
+    MysqlPinnedJob9TutorialSelection, MysqlPinnedMaterialObservation, MysqlPinnedStageObservation,
+    MysqlPinnedStageUpgradeReceipt, SyntheticMysqlPinnedMaterialConfig,
+    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
     SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9TutorialSession,
 };
 
