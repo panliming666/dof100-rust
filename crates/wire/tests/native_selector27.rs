@@ -14,9 +14,13 @@ fn ordinary_level_two_selector_source_exclusion_matches_observed_length() {
     // The original GriefSelectorAsync low-level branch returns exactly new byte[47].
     // These bytes are source-derived, not a captured client frame.
     let body = [0; 47];
-    let shape =
-        NativeSelector27ExcludedShape::decode(observed_ack(), Some(2), NATIVE_SELECTOR27_KEY, &body)
-            .unwrap();
+    let shape = NativeSelector27ExcludedShape::decode(
+        observed_ack(),
+        Some(2),
+        NATIVE_SELECTOR27_KEY,
+        &body,
+    )
+    .unwrap();
     assert_eq!(shape.raw(), &body);
     for level in [1, 89] {
         assert!(
