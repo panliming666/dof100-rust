@@ -1,0 +1,24 @@
+name: 清理已合入 Rust 入场租约分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-native-lease.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "8fc28fbd6c65ed0507e2863a077f15835307041f"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "8fc28fbd6c65ed0507e2863a077f15835307041f"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent aca726c43b0dad44995370a596f9f11f856ed4f5'
+          test "$(git ls-remote origin refs/heads/feature/native-pending-entry-lease | cut -f1)" = "aca726c43b0dad44995370a596f9f11f856ed4f5"
+          git push --atomic --force-with-lease=refs/heads/feature/native-pending-entry-lease:aca726c43b0dad44995370a596f9f11f856ed4f5 origin :refs/heads/feature/native-pending-entry-lease
+          test -z "$(git ls-remote origin refs/heads/feature/native-pending-entry-lease )"
