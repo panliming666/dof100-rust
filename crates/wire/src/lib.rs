@@ -440,3 +440,6 @@ mod native_disassembly_reply_shape;
 pub use native_disassembly_reply_shape::{
     NativeDisassemblyGrantRow, NativeDisassemblyReplyShape, NativeOwnMachineReplyFields,
 };
+
+mod native_login_layout;
+pub use native_login_layout::{NativeLogin1Layout, NativeLogin585Layout};
