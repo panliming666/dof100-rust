@@ -1,6 +1,8 @@
 use dof100_domain::native_entry_state::NativeEntryRoleState;
 use dof100_domain::{
     AccountId, NativeRealmKey,
+    content_stage::{ContentAdmission, ContentStage, ProgressionPolicy},
+    native_stage_manifest::{StageContentKey, StageManifest, StageRule},
     native_encoded_name::{
         NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
     },
@@ -15,6 +17,7 @@ use dof100_storage::{
     memory_native_birth::{
         MemoryNativeBirthRepository, SyntheticBirthAccount, SyntheticBirthRealm, SyntheticCeraSeed,
     },
+    native_job9_story_entry_stage::NativeStoryEntryStageError,
     native_pinned_job9_quest_codec::NativePinnedJob9QuestCodec,
     native_pinned_job9_tutorial_codec::{
         NativePinnedJob9TutorialCodec, NativePinnedJob9TutorialEvent as Event,
@@ -213,6 +216,90 @@ fn exact_closed_paid_entry_and_single_fatigue_proposal() {
     let plan = codec
         .plan_first(accepted.after_bytes(), before, observed, &body)
         .unwrap();
+    // No inferred release stages. This trusted, synthetic operator rule
+    // merely verifies policy behavior over the actual original DGN3 route.
+    let empty = StageManifest::default();
+    let configured = StageManifest::from_server_config(&[StageRule {
+        key: StageContentKey::Story {
+            quest: 3145,
+            dungeon: 3,
+            maze: 1,
+        },
+        required_stage: ContentStage::Level90,
+    }])
+    .unwrap();
+    let prior_bytes = accepted.after_bytes().to_vec();
+    for stage in [
+        ContentStage::Level86,
+        ContentStage::Level90,
+        ContentStage::Level95,
+        ContentStage::Level100,
+    ] {
+        let policy = ProgressionPolicy::new(stage);
+        let unannotated = codec.plan_first_with_stage(
+            accepted.after_bytes(),
+            before,
+            observed,
+            &body,
+            policy,
+            &empty,
+        );
+        let annotated = codec.plan_first_with_stage(
+            accepted.after_bytes(),
+            before,
+            observed,
+            &body,
+            policy,
+            &configured,
+        );
+        if stage == ContentStage::Level100 {
+            assert_eq!(unannotated.unwrap(), plan);
+        } else {
+            assert_eq!(
+                unannotated,
+                Err(NativeStoryEntryStageError::StageDenied(
+                    ContentAdmission::UnknownRequirement
+                ))
+            );
+        }
+        if stage == ContentStage::Level86 {
+            assert_eq!(
+                annotated,
+                Err(NativeStoryEntryStageError::StageDenied(
+                    ContentAdmission::StageLocked
+                ))
+            );
+        } else {
+            assert_eq!(annotated.unwrap(), plan);
+        }
+        for (bad_observed, bad_body) in [
+            (observed, &old_padded[..]),
+            (
+                TrustedNativeJob9StoryEntrance {
+                    selection: selection(&p),
+                    ..observed
+                },
+                &body[..],
+            ),
+        ] {
+            let original = codec
+                .plan_first(accepted.after_bytes(), before, bad_observed, bad_body)
+                .unwrap_err();
+            assert_eq!(
+                codec.plan_first_with_stage(
+                    accepted.after_bytes(),
+                    before,
+                    bad_observed,
+                    bad_body,
+                    policy,
+                    &empty,
+                ),
+                Err(NativeStoryEntryStageError::Original(original))
+            );
+        }
+    }
+    assert_eq!(accepted.after_bytes(), prior_bytes);
+    assert_eq!(before.revision(), 25);
     let now = plan.after();
     assert_eq!(now.revision(), 26);
     assert_eq!(now.quest(), before);
