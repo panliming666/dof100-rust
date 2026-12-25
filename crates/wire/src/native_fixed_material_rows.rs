@@ -46,13 +46,12 @@ impl PreparedFixedMaterialBagRows {
     ) -> Result<Self, WireError> {
         if scope.owner_id == 0
             || !(1..=u64::from(u16::MAX)).contains(&scope.role_id)
-            || pool.iter().zip(NATIVE_FIXED_MATERIAL_WIRE_SLOTS).any(
-                |(row, (slot, template))| {
-                    row.slot != slot
-                        || row.template != template
-                        || row.attributes != [0; 143]
-                },
-            )
+            || pool
+                .iter()
+                .zip(NATIVE_FIXED_MATERIAL_WIRE_SLOTS)
+                .any(|(row, (slot, template))| {
+                    row.slot != slot || row.template != template || row.attributes != [0; 143]
+                })
         {
             return Err(WireError::InvalidBodyValue);
         }
@@ -97,10 +96,7 @@ impl PreparedFixedMaterialBagRows {
     /// A positive new count uses its exact fixed row; known zero clears
     /// that slot through the existing N14 MAX/0 representation.
     /// This does not prove which revision is current or send any packet.
-    pub fn changed_deltas(
-        &self,
-        before: &Self,
-    ) -> Result<Vec<InventoryNotification>, WireError> {
+    pub fn changed_deltas(&self, before: &Self) -> Result<Vec<InventoryNotification>, WireError> {
         if before.scope.owner_id != self.scope.owner_id
             || before.scope.role_id != self.scope.role_id
             || before.scope.account_revision >= self.scope.account_revision
