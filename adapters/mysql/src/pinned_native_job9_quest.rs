@@ -497,6 +497,9 @@ impl MysqlPinnedJob9QuestRepository {
         ),
         E,
     > {
+        if self.inner.base.config.namespace == PinnedSkillNamespace::Combat17 && effects.is_none() {
+            return Err(E::StageUnsupportedScope);
+        }
         if effects.is_some() && !matches!(self.inner.base.config.namespace, PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17)
         {
             return Err(E::StageUnsupportedScope);

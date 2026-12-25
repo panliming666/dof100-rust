@@ -41,14 +41,14 @@ fn owner(n: u64) -> AccountId {
 fn id(n: u64) -> CharacterId {
     CharacterId::new(n).unwrap()
 }
-fn config(stage: Option<&str>) -> Result<SyntheticMysqlPinnedMaterialConfig, E> {
+fn config(stage: Option<&str>) -> Result<SyntheticMysqlPinnedCombatConfig, E> {
     let hex = std::env::var("DOF100_MYSQL_TEST_MARKER").expect("schema17 disposable marker");
     let mut marker = [0; 16];
     assert_eq!(hex.len(), 32);
     for (i, byte) in marker.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap();
     }
-    SyntheticMysqlPinnedMaterialConfig::new(
+    SyntheticMysqlPinnedCombatConfig::new(
         &PathBuf::from(std::env::var("DOF100_MYSQL_TEST_SOCKET_DIR").expect("isolated socket")),
         std::env::var("DOF100_MYSQL_TEST_PASSWORD").expect("isolated password"),
         nz(1),
@@ -266,6 +266,12 @@ fn paid_loaded<'a>(
 ) -> (MysqlPinnedJob9QuestCurrentRole, SyntheticSqlJob9StoryRoomSession<'a>) {
     let accepted = admit_ready(repo, who, role_id, tutorial_run);
     let selected = select(repo, who, &accepted);
+    assert_eq!(
+        repo.accept_c16(owner(who), &selected, observed(&accepted, story_run), &C16)
+            .err(),
+        Some(E::StageUnsupportedScope)
+    );
+    assert_eq!(repo.load_role(owner(who), role_id).unwrap(), accepted);
     let (paid, mut session) = repo.accept_c16_with_room_session(
         owner(who), &selected, observed(&accepted, story_run), &C16, CLOSED,
     ).unwrap();
