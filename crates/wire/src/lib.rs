@@ -432,3 +432,6 @@ mod native_fixed_material_rows;
 pub use native_fixed_material_rows::{
     FixedMaterialProjectionScope, NATIVE_FIXED_MATERIAL_WIRE_SLOTS, PreparedFixedMaterialBagRows,
 };
+
+mod native_disassembly_request;
+pub use native_disassembly_request::{NativeDisassemblyKind, NativeDisassemblyRequest};
