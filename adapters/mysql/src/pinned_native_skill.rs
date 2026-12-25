@@ -3,7 +3,7 @@ use crate::pinned_native_creation5::TrustedMysqlNativeCreation5Selection;
 use dof100_domain::{
     AccountId, CharacterId, NativeBirthCareer, NativeRealmKey, NativeRosterAccount,
     content_stage::{ContentStage, ContentStageError},
-    native_birth_item_ledger::BirthEquipmentPosition,
+    native_birth_item_ledger::{BirthEquipmentInstance, BirthEquipmentPosition},
     native_encoded_name::{
         NativeEncodedNameError, NativeEncodedRoleName, VerifiedNativeNameProfile,
     },
@@ -17,7 +17,7 @@ use dof100_domain::{
         NativePinnedRosterObservation, NativePinnedRosterRequest, NativePinnedRosterView,
     },
     native_skill179::{Skill179Plan, Skill179Request, Skill179Scene},
-    native_starter_move::{NativeStarterMoveState, StarterMoveReceipt, StarterMoveRequest},
+    native_starter_move::{StarterMoveReceipt, StarterMoveRequest},
     native_tutorial::{
         NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialReturn, TutorialRoute,
         TutorialScope,
@@ -85,6 +85,11 @@ const MATERIAL_USER: &str = "dof100_rust_material_test";
 const MATERIAL_AUTH_USER: &str = "dof100_rust_material_test@localhost";
 const MATERIAL_SCHEMA_VERSION: u32 = 15;
 const MATERIAL_NAME_MODE: u8 = 11;
+const DISASSEMBLY_DB: &str = "dof100_rust_pinned_disassembly_test";
+const DISASSEMBLY_USER: &str = "dof100_rust_disasm_test";
+const DISASSEMBLY_AUTH_USER: &str = "dof100_rust_disasm_test@localhost";
+const DISASSEMBLY_SCHEMA_VERSION: u32 = 16;
+const DISASSEMBLY_NAME_MODE: u8 = 12;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PinnedSkillNamespace {
@@ -95,6 +100,7 @@ enum PinnedSkillNamespace {
     Quest13,
     StoryEntry14,
     Material15,
+    Disassembly16,
 }
 impl PinnedSkillNamespace {
     fn db(self) -> &'static str {
@@ -106,6 +112,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_DB,
             Self::StoryEntry14 => STORY_ENTRY_DB,
             Self::Material15 => MATERIAL_DB,
+            Self::Disassembly16 => DISASSEMBLY_DB,
         }
     }
     fn user(self) -> &'static str {
@@ -117,6 +124,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_USER,
             Self::StoryEntry14 => STORY_ENTRY_USER,
             Self::Material15 => MATERIAL_USER,
+            Self::Disassembly16 => DISASSEMBLY_USER,
         }
     }
     fn auth_user(self) -> &'static str {
@@ -128,6 +136,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_AUTH_USER,
             Self::StoryEntry14 => STORY_ENTRY_AUTH_USER,
             Self::Material15 => MATERIAL_AUTH_USER,
+            Self::Disassembly16 => DISASSEMBLY_AUTH_USER,
         }
     }
     fn schema_version(self) -> u32 {
@@ -139,6 +148,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_SCHEMA_VERSION,
             Self::StoryEntry14 => STORY_ENTRY_SCHEMA_VERSION,
             Self::Material15 => MATERIAL_SCHEMA_VERSION,
+            Self::Disassembly16 => DISASSEMBLY_SCHEMA_VERSION,
         }
     }
     fn has_shared_document(self) -> bool {
@@ -147,7 +157,12 @@ impl PinnedSkillNamespace {
     fn has_entry_state(self) -> bool {
         matches!(
             self,
-            Self::Entry11 | Self::Stage12 | Self::Quest13 | Self::StoryEntry14 | Self::Material15
+            Self::Entry11
+                | Self::Stage12
+                | Self::Quest13
+                | Self::StoryEntry14
+                | Self::Material15
+                | Self::Disassembly16
         )
     }
     fn name_mode(self) -> u8 {
@@ -159,6 +174,7 @@ impl PinnedSkillNamespace {
             Self::Quest13 => QUEST_NAME_MODE,
             Self::StoryEntry14 => STORY_ENTRY_NAME_MODE,
             Self::Material15 => MATERIAL_NAME_MODE,
+            Self::Disassembly16 => DISASSEMBLY_NAME_MODE,
         }
     }
 }
@@ -177,17 +193,20 @@ pub use entry_state::{
 
 #[path = "pinned_native_job9_stage.rs"]
 mod job9_stage;
+pub use job9_stage::MysqlC31PreparedContinuation;
 pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
-    MysqlPinnedJob9CurrentRole, MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome,
-    MysqlPinnedJob9QuestReceipt, MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection,
-    MysqlPinnedJob9RoomObservation, MysqlPinnedJob9StageRepository,
-    MysqlPinnedJob9TutorialEventReceipt, MysqlPinnedJob9TutorialSelection,
-    MysqlPinnedMaterialObservation, MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
-    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
-    SyntheticMysqlPinnedStageConfig, SyntheticMysqlPinnedStoryEntryConfig,
-    SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
-    SyntheticSqlJob9TutorialSession,
+    MysqlPinnedJob9CurrentRole, MysqlPinnedJob9DisassemblyRepository,
+    MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
+    MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
+    MysqlPinnedJob9StageRepository, MysqlPinnedJob9TutorialEventReceipt,
+    MysqlPinnedJob9TutorialSelection, MysqlPinnedMaterialObservation, MysqlPinnedStageObservation,
+    MysqlPinnedStageUpgradeReceipt, MysqlPinnedStarterMaterialCurrent,
+    SyntheticMysqlPinnedDisassemblyConfig, SyntheticMysqlPinnedMaterialConfig,
+    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
+    SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9RoomHostObservation,
+    SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession,
+    SyntheticSqlStarterSelection,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
@@ -715,7 +734,7 @@ trait CurrentPinnedRole {
     fn identity(&self) -> &NativePinnedRosterMember;
     fn birth(&self) -> &ValidatedNativePinnedBirthPayload;
     fn revision(&self) -> u64;
-    fn live_starter(&self) -> &NativeStarterMoveState;
+    fn current_equipment_instances(&self) -> &[BirthEquipmentInstance];
     fn live_progression(&self) -> OriginalLevelXp;
     fn paid_story_entry(&self) -> Option<(dof100_domain::FatigueDay, NonZeroU64)> {
         None
@@ -731,8 +750,8 @@ impl CurrentPinnedRole for ValidatedNativePinnedSkillPayload {
     fn revision(&self) -> u64 {
         self.revision()
     }
-    fn live_starter(&self) -> &NativeStarterMoveState {
-        self.live_starter()
+    fn current_equipment_instances(&self) -> &[BirthEquipmentInstance] {
+        self.live_starter().instances()
     }
     fn live_progression(&self) -> OriginalLevelXp {
         self.live_progression()
@@ -798,7 +817,7 @@ impl<R: CurrentPinnedRole> LockedRealm<R> {
                 return Err(E::InvalidRecord);
             }
             let mut worn = Vec::new();
-            for instance in current.live_starter().instances() {
+            for instance in current.current_equipment_instances() {
                 match instance.position {
                     BirthEquipmentPosition::Worn(slot) => {
                         worn.push((
@@ -1055,6 +1074,7 @@ impl MysqlPinnedSkillRepository {
                             | PinnedSkillNamespace::Quest13
                             | PinnedSkillNamespace::StoryEntry14
                             | PinnedSkillNamespace::Material15
+                            | PinnedSkillNamespace::Disassembly16
                     ) {
                         E::CommitOutcomeUnknown
                     } else {
