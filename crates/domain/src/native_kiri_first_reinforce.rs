@@ -2,9 +2,7 @@
 //! verified C80 weapon fixture. No persistence, RNG, grant or packet.
 use crate::{
     CharacterId,
-    native_shared_materials::{
-        SharedMaterialBalances, SharedMaterialKind, SharedMaterialScope,
-    },
+    native_shared_materials::{SharedMaterialBalances, SharedMaterialKind, SharedMaterialScope},
 };
 use std::num::NonZeroU64;
 
@@ -202,7 +200,8 @@ pub fn plan_kiri_first_reinforce(
         return Err(E::IneligibleGear);
     }
     match gear.durability {
-        KiriFirstDurability::Explicit(KIRI_FIRST_DURABILITY) | KiriFirstDurability::KnownAbsent => {}
+        KiriFirstDurability::Explicit(KIRI_FIRST_DURABILITY) | KiriFirstDurability::KnownAbsent => {
+        }
         KiriFirstDurability::Explicit(_) => return Err(E::Damaged),
         KiriFirstDurability::Unknown => return Err(E::UnknownDurability),
     }
