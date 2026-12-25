@@ -1,4 +1,4 @@
-name: Rust 阶段角色事务及 SQL 待入场预检
+name: Rust 原版早期任务协议与基础规则专项预检
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -32,3 +32,8 @@ jobs:
           cargo fetch --locked --manifest-path adapters/mysql/Cargo.toml
           cargo test --locked --offline --manifest-path adapters/mysql/Cargo.toml
           cargo clippy --locked --offline --manifest-path adapters/mysql/Cargo.toml --all-targets -- -D warnings
+      - name: Test early native story and wire source contracts
+        run: |
+          set -euo pipefail
+          cargo test --locked -p dof100-domain --test native_early_story3145 --test native_early_quest_xp --test native_posttutorial_rewards
+          cargo test --locked -p dof100-wire --test quest_finish34 --test town_area36

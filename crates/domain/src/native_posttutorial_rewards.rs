@@ -1,0 +1,245 @@
+//! Source-backed fixed reward layout for the original post-tutorial job9 path.
+//!
+//! No live role, reward grant, XP policy, item placement or storage transition.
+//! The catalog reflects current CN100, not a historical stage assignment.
+
+use crate::{AccountId, CharacterId, NativeRealmKey};
+use std::num::NonZeroU64;
+
+pub const FIRST_STORY_QUEST: u32 = 3145;
+pub const FIRST_TOWN_QUEST: u32 = 4873;
+pub const TOWN_QUEST_BASE_GOLD: u32 = 101;
+
+/// Exactly the source reward catalog category, NOT a final bag tab or slot.
+/// Original PlaceInBag can choose a narrower range or use item overrides.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RewardCatalogCategory {
+    Equipment,
+    Category4,
+}
+
+impl RewardCatalogCategory {
+    pub const fn raw_id(self) -> u8 {
+        match self {
+            Self::Equipment => 1,
+            Self::Category4 => 4,
+        }
+    }
+
+    /// Original QuestRewards.CategoryRange only.
+    pub const fn catalog_range(self) -> (u16, u16) {
+        match self {
+            Self::Equipment => (9, 64),
+            Self::Category4 => (177, 232),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RewardAmount {
+    pub item: u32,
+    pub quantity: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FixedReward {
+    pub amount: RewardAmount,
+    /// Raw fixed-reward tuple job and growth filters (-1 is the source wildcard).
+    pub raw_job: i16,
+    pub raw_growth: i16,
+    pub category: RewardCatalogCategory,
+}
+
+const fn fixed(item: u32, raw_job: i16, category: RewardCatalogCategory) -> FixedReward {
+    FixedReward {
+        amount: RewardAmount { item, quantity: 1 },
+        raw_job,
+        raw_growth: -1,
+        category,
+    }
+}
+
+static JOB9_3145: [FixedReward; 7] = [
+    fixed(10165055, -1, RewardCatalogCategory::Category4),
+    fixed(101010438, 9, RewardCatalogCategory::Equipment),
+    fixed(400080187, 9, RewardCatalogCategory::Equipment),
+    fixed(400130184, 9, RewardCatalogCategory::Equipment),
+    fixed(400180184, 9, RewardCatalogCategory::Equipment),
+    fixed(400230182, 9, RewardCatalogCategory::Equipment),
+    fixed(400280189, 9, RewardCatalogCategory::Equipment),
+];
+
+/// Source gold field and its original interpretation for these two quests.
+/// Do not read a raw zero as a zero reward: Ign=0 selects the quest level.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BaseGold {
+    SourceMinusOne,
+    SourceZeroTable { quest_level_index: u8, amount: u32 },
+}
+
+impl BaseGold {
+    pub const fn raw_field(self) -> i32 {
+        match self {
+            Self::SourceMinusOne => -1,
+            Self::SourceZeroTable { .. } => 0,
+        }
+    }
+
+    pub const fn amount(self) -> u32 {
+        match self {
+            Self::SourceMinusOne => 0,
+            Self::SourceZeroTable { amount, .. } => amount,
+        }
+    }
+}
+
+/// Catalog result only. The items remain ordered just as the original
+/// fixed reward resolver filters the source list. No proposed final slot,
+/// instance ID, stack, attribute, lock, EXP grant, or actual quest completion.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RewardLayout {
+    pub quest: u32,
+    pub raw_quest_level: u8,
+    pub source_ign: u8,
+    pub raw_fixed_count: u16,
+    pub fixed: &'static [FixedReward],
+    pub selectable_count: u16,
+    pub base_gold: BaseGold,
+}
+
+pub fn job9_reward_layout(quest: u32, job: u8, growth: u8) -> Option<RewardLayout> {
+    // Although source rows have wildcards, only this current original career
+    // is checked here. Do not infer an award for other careers or quests.
+    if (job, growth) != (9, 0) {
+        return None;
+    }
+    match quest {
+        FIRST_STORY_QUEST => Some(RewardLayout {
+            quest,
+            raw_quest_level: 1,
+            source_ign: 0,
+            raw_fixed_count: 379,
+            fixed: &JOB9_3145,
+            selectable_count: 0,
+            base_gold: BaseGold::SourceMinusOne,
+        }),
+        FIRST_TOWN_QUEST => Some(RewardLayout {
+            quest,
+            raw_quest_level: 1,
+            source_ign: 0,
+            raw_fixed_count: 0,
+            fixed: &[],
+            selectable_count: 0,
+            base_gold: BaseGold::SourceZeroTable {
+                quest_level_index: 1,
+                amount: TOWN_QUEST_BASE_GOLD,
+            },
+        }),
+        _ => None,
+    }
+}
+
+/// Compare an independently source-resolved fixed list to the verified
+/// layout without accepting extra, missing, reordered, conflicting, or
+/// unknown items. This is a shape check, not proof of eligibility or capacity.
+pub fn validate_job9_reward_layout(
+    quest: u32,
+    job: u8,
+    growth: u8,
+    resolved: &[RewardAmount],
+) -> Option<RewardLayout> {
+    let layout = job9_reward_layout(quest, job, growth)?;
+    if layout.fixed.len() != resolved.len()
+        || !layout
+            .fixed
+            .iter()
+            .map(|row| row.amount)
+            .eq(resolved.iter().copied())
+    {
+        return None;
+    }
+    Some(layout)
+}
+
+/// Same immutable server-selected role/version scope for the descriptor
+/// and independently established original hand-in observation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TownRewardScope {
+    pub realm: NativeRealmKey,
+    pub owner: AccountId,
+    pub character: CharacterId,
+    pub role_revision: u64,
+    pub selection_generation: NonZeroU64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TownRewardSnapshot<'a> {
+    pub scope: TownRewardScope,
+    pub current_player: bool,
+    pub in_town: bool,
+    pub tutorial_finished: bool,
+    pub level: u8,
+    pub job: u8,
+    pub growth: u8,
+    pub accepted: &'a [u32],
+    pub completed: &'a [u32],
+    /// Persisted meeting readiness, not merely a C33 acknowledgement.
+    pub saved_meeting_ready: bool,
+    /// None means live character wallet is not proved. Never infer birth gold.
+    pub current_gold: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VerifiedTownHandIn {
+    pub scope: TownRewardScope,
+    pub quest: u32,
+    /// Real original character, prerequisite, step, meeting and hand-in
+    /// checks must already be established independently by the server.
+    /// No field is an authorization derived from a client request.
+    pub original_hand_in_validated: bool,
+}
+
+/// Checked absolute wallet arithmetic for the item-free 4873 reward only.
+/// This has no mutation, transaction, success receipt or task completion.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TownWalletCandidate {
+    pub scope: TownRewardScope,
+    pub quest: u32,
+    pub expected_gold: i32,
+    pub gold_after: i32,
+}
+
+pub fn plan_4873_wallet(
+    snapshot: TownRewardSnapshot<'_>,
+    proof: VerifiedTownHandIn,
+) -> Option<TownWalletCandidate> {
+    if proof.scope != snapshot.scope
+        || proof.quest != FIRST_TOWN_QUEST
+        || !proof.original_hand_in_validated
+        || !snapshot.current_player
+        || !snapshot.in_town
+        || !snapshot.tutorial_finished
+        || !(2..=100).contains(&snapshot.level)
+        || snapshot.accepted.contains(&FIRST_STORY_QUEST)
+        || !snapshot.completed.contains(&FIRST_STORY_QUEST)
+        || snapshot.accepted.iter().filter(|&&id| id == FIRST_TOWN_QUEST).count() != 1
+        || snapshot.completed.contains(&FIRST_TOWN_QUEST)
+        || !snapshot.saved_meeting_ready
+    {
+        return None;
+    }
+    let layout = validate_job9_reward_layout(
+        FIRST_TOWN_QUEST,
+        snapshot.job,
+        snapshot.growth,
+        &[],
+    )?;
+    let expected_gold = snapshot.current_gold.filter(|&gold| gold >= 0)?;
+    let gold_after = expected_gold.checked_add(i32::try_from(layout.base_gold.amount()).ok()?)?;
+    Some(TownWalletCandidate {
+        scope: snapshot.scope,
+        quest: FIRST_TOWN_QUEST,
+        expected_gold,
+        gold_after,
+    })
+}
