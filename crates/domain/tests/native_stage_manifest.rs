@@ -329,3 +329,95 @@ fn only_the_exact_current_ordinary_seria_shop_catalog_can_be_configured() {
         );
     }
 }
+
+#[test]
+fn exact_3145_route_and_six_rooms_are_configurable_not_historical_unlocks() {
+    let key = StageContentKey::Story {
+        quest: 3145,
+        dungeon: 3,
+        maze: 1,
+    };
+    assert!(key.is_source_known());
+    let empty = StageManifest::default();
+    let manifest = StageManifest::from_server_config(&[rule(key, Level90)]).unwrap();
+    for map in [76121, 76122, 76123, 76124, 76125, 76126] {
+        let room = StageRoomKey::Story {
+            quest: 3145,
+            dungeon: 3,
+            maze: 1,
+            map,
+        };
+        assert_eq!(room.source_route(), Some(key));
+        assert_eq!(
+            empty.admit_room(policy(Level90), room, true).admission,
+            UnknownRequirement
+        );
+        assert_eq!(
+            manifest.admit_room(policy(Level86), room, true).admission,
+            StageLocked
+        );
+        assert_eq!(
+            manifest.admit_room(policy(Level90), room, true).admission,
+            Allowed
+        );
+        assert_eq!(
+            manifest.admit_room(policy(Level100), room, false).admission,
+            OriginalDenied
+        );
+    }
+    for wrong in [
+        StageContentKey::Story {
+            quest: 3146,
+            dungeon: 3,
+            maze: 1,
+        },
+        StageContentKey::Story {
+            quest: 3145,
+            dungeon: 4,
+            maze: 1,
+        },
+        StageContentKey::Story {
+            quest: 3145,
+            dungeon: 3,
+            maze: 0,
+        },
+    ] {
+        assert!(!wrong.is_source_known());
+        assert_eq!(
+            StageManifest::from_server_config(&[rule(wrong, Level90)]),
+            Err(StageManifestError::UnknownSourceKey(wrong))
+        );
+    }
+    for wrong in [
+        StageRoomKey::Story {
+            quest: 3145,
+            dungeon: 3,
+            maze: 1,
+            map: 76127,
+        },
+        StageRoomKey::Story {
+            quest: 3145,
+            dungeon: 4,
+            maze: 1,
+            map: 76121,
+        },
+        StageRoomKey::Story {
+            quest: 3145,
+            dungeon: 3,
+            maze: 0,
+            map: 76121,
+        },
+        StageRoomKey::Story {
+            quest: 3146,
+            dungeon: 3,
+            maze: 1,
+            map: 76121,
+        },
+    ] {
+        assert_eq!(wrong.source_route(), None);
+        assert_eq!(
+            manifest.admit_room(policy(Level90), wrong, true).admission,
+            UnknownRequirement
+        );
+    }
+}

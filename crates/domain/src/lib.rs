@@ -412,3 +412,5 @@ pub mod native_npc_sale;
 pub mod native_dgn3_manual_card;
 
 pub mod native_expert_shared_recipe;
+
+pub mod native_shared_seria_stage;

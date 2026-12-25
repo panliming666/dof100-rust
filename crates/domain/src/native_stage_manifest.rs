@@ -4,7 +4,8 @@
 use crate::{
     SERIA_SHOP, SeriaOffer,
     content_stage::{ContentAdmission, ContentRequirement, ContentStage, ProgressionPolicy},
-    native_clear_quests, native_hunts, native_story, native_story_full_clear, native_tutorial,
+    native_clear_quests, native_early_story3145, native_hunts, native_story,
+    native_story_full_clear, native_tutorial,
     raid_admission::RaidMode,
 };
 use std::collections::BTreeMap;
@@ -36,6 +37,7 @@ impl StageContentKey {
             } => {
                 native_story::route(quest, dungeon, maze).is_some()
                     || native_story_full_clear::route(quest, dungeon, maze).is_some()
+                    || native_early_story3145::route(quest, dungeon, maze).is_some()
             }
             Self::RaidFirstMap { mode, map } => mode.first_maps().contains(&map),
             Self::Hunt { quest, dungeon } => native_hunts::definition(quest).is_some_and(|d| {
@@ -86,7 +88,8 @@ impl StageRoomKey {
                 let present = native_story::route(quest, dungeon, maze)
                     .is_some_and(|r| r.room(map).is_some())
                     || native_story_full_clear::route(quest, dungeon, maze)
-                        .is_some_and(|r| r.rooms.iter().any(|room| room.map == map));
+                        .is_some_and(|r| r.rooms.iter().any(|room| room.map == map))
+                    || native_early_story3145::room(quest, dungeon, maze, map).is_some();
                 present.then_some(StageContentKey::Story {
                     quest,
                     dungeon,
