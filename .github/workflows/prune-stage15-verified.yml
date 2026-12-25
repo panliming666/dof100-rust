@@ -1,0 +1,24 @@
+name: 清理已合入第15版账户材料分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-stage15-verified.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "90092ab79068b654e18bb7cb38d721a5a4decd32"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "90092ab79068b654e18bb7cb38d721a5a4decd32"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 70f4d69e6c23c7c131a362b6ced7ebc9075668c4'
+          test "$(git ls-remote origin refs/heads/feature/native-shared-material-mysql | cut -f1)" = "70f4d69e6c23c7c131a362b6ced7ebc9075668c4"
+          git push --atomic --force-with-lease=refs/heads/feature/native-shared-material-mysql:70f4d69e6c23c7c131a362b6ced7ebc9075668c4 origin :refs/heads/feature/native-shared-material-mysql
+          test -z "$(git ls-remote origin refs/heads/feature/native-shared-material-mysql)"
