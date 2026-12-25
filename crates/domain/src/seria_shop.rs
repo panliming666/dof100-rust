@@ -3,6 +3,8 @@
 use crate::{
     AccountId, Character, CharacterId, InventoryError, InventoryRules, ItemChange, ItemId,
     NativeBagError, Product, ProductCatalog, ProductId, PurchaseError, PurchaseLine,
+    content_stage::{ContentAdmission, ProgressionPolicy},
+    native_stage_manifest::{StageContentKey, StageManifest},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -206,6 +208,7 @@ pub enum SeriaShopError {
     LockedSlot,
     InsufficientMaterial,
     NativeCapacity,
+    ContentStageDenied(ContentAdmission),
     Inventory(InventoryError),
     Purchase(PurchaseError),
     Native(NativeBagError),
@@ -238,10 +241,47 @@ impl Character {
         item: u32,
         quantity: u32,
     ) -> Result<SeriaSlotPlan, SeriaShopError> {
+        // Legacy compatibility: this entry is the original CN100 policy only.
+        self.buy_seria_quantity_with_stage(
+            rules,
+            room,
+            view,
+            item,
+            quantity,
+            ProgressionPolicy::default(),
+            &StageManifest::default(),
+        )
+    }
+
+    /// Explicit stage-aware purchase. The caller owns a trusted server policy
+    /// and immutable configured manifest; never derive either from a request.
+    /// All original checks and the atomic role candidate remain shared.
+    #[allow(clippy::too_many_arguments)]
+    pub fn buy_seria_quantity_with_stage(
+        &mut self,
+        rules: &InventoryRules,
+        room: SeriaRoom,
+        view: &NativeBagView,
+        item: u32,
+        quantity: u32,
+        policy: ProgressionPolicy,
+        manifest: &StageManifest,
+    ) -> Result<SeriaSlotPlan, SeriaShopError> {
         if !room.ordinary() {
             return Err(SeriaShopError::WrongRoom);
         }
         let offer = SeriaOffer::lookup(item)?;
+        let admission = manifest.admit(
+            policy,
+            StageContentKey::ShopOffer {
+                shop: room.shop,
+                item,
+            },
+            true, // actual ordinary room and original offer were just verified
+        );
+        if admission.admission != ContentAdmission::Allowed {
+            return Err(SeriaShopError::ContentStageDenied(admission.admission));
+        }
         let count = u64::from(quantity);
         if quantity == 0 || quantity > u32::from(u16::MAX) || count > offer.stack_limit {
             return Err(SeriaShopError::InvalidQuantity);

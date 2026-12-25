@@ -1,0 +1,331 @@
+use dof100_domain::{
+    AccountId, CharacterId, SERIA_SHOP, SeriaOffer,
+    content_stage::{ContentAdmission, ContentStage, ProgressionPolicy},
+    native_stage_manifest::{
+        StageContentKey, StageManifest, StageManifestError, StageRoomKey, StageRule,
+    },
+    raid_admission::{
+        RaidAdmission, RaidAdmissionError, RaidCalendar, RaidKind, RaidMemberId, RaidMemberView,
+        RaidMode, RaidQuota,
+    },
+};
+
+use ContentAdmission::{Allowed, OriginalDenied, StageLocked, UnknownRequirement};
+use ContentStage::{Level86, Level90, Level95, Level100};
+
+const TUTORIAL: StageContentKey = StageContentKey::Tutorial {
+    job: 9,
+    dungeon: 10001,
+};
+const STORY: StageContentKey = StageContentKey::Story {
+    quest: 3581,
+    dungeon: 91,
+    maze: 0,
+};
+const FULL_STORY: StageContentKey = StageContentKey::Story {
+    quest: 3536,
+    dungeon: 89,
+    maze: 1,
+};
+const GUIDE: StageContentKey = StageContentKey::RaidFirstMap {
+    mode: RaidMode::SiroccoGuide,
+    map: 100000387,
+};
+const HUNT: StageContentKey = StageContentKey::Hunt {
+    quest: 3520,
+    dungeon: 80,
+};
+const CLEAR: StageContentKey = StageContentKey::Clear {
+    quest: 6400,
+    dungeon: 7601,
+};
+const UNKNOWN: StageContentKey = StageContentKey::Tutorial {
+    job: 9,
+    dungeon: 10002,
+};
+
+fn rule(key: StageContentKey, required_stage: ContentStage) -> StageRule {
+    StageRule {
+        key,
+        required_stage,
+    }
+}
+
+fn policy(stage: ContentStage) -> ProgressionPolicy {
+    ProgressionPolicy::new(stage)
+}
+
+#[test]
+fn actual_current_catalog_identity_is_mode_quest_and_route_specific() {
+    for key in [TUTORIAL, STORY, FULL_STORY, GUIDE, HUNT, CLEAR] {
+        assert!(key.is_source_known(), "{key:?}");
+    }
+    for wrong in [
+        UNKNOWN,
+        StageContentKey::Tutorial {
+            job: 16,
+            dungeon: 10001,
+        },
+        StageContentKey::Story {
+            quest: 3581,
+            dungeon: 91,
+            maze: 1,
+        },
+        StageContentKey::RaidFirstMap {
+            mode: RaidMode::SiroccoSquad,
+            map: 100000387,
+        },
+        StageContentKey::Hunt {
+            quest: 3520,
+            dungeon: 81,
+        },
+        StageContentKey::Hunt {
+            quest: 2942,
+            dungeon: 5097,
+        },
+        StageContentKey::Clear {
+            quest: 6400,
+            dungeon: 1,
+        },
+    ] {
+        assert!(!wrong.is_source_known(), "{wrong:?}");
+        assert_eq!(
+            StageManifest::from_server_config(&[rule(wrong, Level86)]),
+            Err(StageManifestError::UnknownSourceKey(wrong))
+        );
+    }
+}
+
+#[test]
+fn explicit_config_is_policy_not_inferred_historical_matching() {
+    let manifest = StageManifest::from_server_config(&[
+        rule(TUTORIAL, Level86),
+        rule(STORY, Level90),
+        rule(HUNT, Level95),
+        rule(CLEAR, Level100),
+    ])
+    .unwrap();
+    for (key, stage, minimum, expected) in [
+        (TUTORIAL, Level86, Level86, Allowed),
+        (STORY, Level86, Level90, StageLocked),
+        (STORY, Level90, Level90, Allowed),
+        (HUNT, Level90, Level95, StageLocked),
+        (HUNT, Level95, Level95, Allowed),
+        (CLEAR, Level95, Level100, StageLocked),
+        (CLEAR, Level100, Level100, Allowed),
+    ] {
+        let decision = manifest.admit(policy(stage), key, true);
+        assert!(decision.source_known);
+        assert_eq!(decision.configured_stage, Some(minimum));
+        assert_eq!(decision.admission, expected);
+    }
+    let absent = manifest.admit(policy(Level95), GUIDE, true);
+    assert!(absent.source_known);
+    assert_eq!(absent.configured_stage, None);
+    assert_eq!(absent.admission, UnknownRequirement);
+}
+
+#[test]
+fn stage_config_rejects_identical_duplicate_conflicting_duplicate_or_unknown_key() {
+    for repeated in [Level86, Level95] {
+        assert_eq!(
+            StageManifest::from_server_config(
+                &[rule(TUTORIAL, Level86), rule(TUTORIAL, repeated),]
+            ),
+            Err(StageManifestError::DuplicateKey(TUTORIAL))
+        );
+    }
+    assert_eq!(
+        StageManifest::from_server_config(&[rule(TUTORIAL, Level86), rule(UNKNOWN, Level86)]),
+        Err(StageManifestError::UnknownSourceKey(UNKNOWN))
+    );
+}
+
+#[test]
+fn default_100_is_exact_original_gate_passthrough_even_without_stage_annotations() {
+    let manifest = StageManifest::from_server_config(&[rule(TUTORIAL, Level86)]).unwrap();
+    for key in [TUTORIAL, STORY, FULL_STORY, GUIDE, HUNT, CLEAR, UNKNOWN] {
+        assert_eq!(
+            manifest
+                .admit(ProgressionPolicy::default(), key, true)
+                .admission,
+            Allowed
+        );
+        assert_eq!(
+            manifest
+                .admit(ProgressionPolicy::default(), key, false)
+                .admission,
+            OriginalDenied
+        );
+    }
+}
+
+#[test]
+fn every_earlier_stage_fails_closed_on_known_unconfigured_or_unknown_identity() {
+    let manifest = StageManifest::default();
+    for stage in [Level86, Level90, Level95] {
+        for key in [TUTORIAL, STORY, FULL_STORY, GUIDE, HUNT, CLEAR, UNKNOWN] {
+            let decision = manifest.admit(policy(stage), key, true);
+            assert_eq!(decision.source_known, key.is_source_known());
+            assert_eq!(decision.configured_stage, None);
+            assert_eq!(decision.admission, UnknownRequirement);
+            assert_eq!(
+                manifest.admit(policy(stage), key, false).admission,
+                OriginalDenied
+            );
+        }
+    }
+}
+
+#[test]
+fn map_scopes_require_exact_source_route_and_inherit_only_that_config() {
+    let manifest = StageManifest::from_server_config(&[
+        rule(TUTORIAL, Level86),
+        rule(STORY, Level90),
+        rule(FULL_STORY, Level95),
+    ])
+    .unwrap();
+    let tutorial_room = StageRoomKey::Tutorial {
+        job: 9,
+        dungeon: 10001,
+        map: 61013,
+    };
+    let train_room = StageRoomKey::Story {
+        quest: 3581,
+        dungeon: 91,
+        maze: 0,
+        map: 70078,
+    };
+    let full_room = StageRoomKey::Story {
+        quest: 3536,
+        dungeon: 89,
+        maze: 1,
+        map: 92318,
+    };
+    for (room, route, stage) in [
+        (tutorial_room, TUTORIAL, Level86),
+        (train_room, STORY, Level90),
+        (full_room, FULL_STORY, Level95),
+    ] {
+        assert_eq!(room.source_route(), Some(route));
+        let decision = manifest.admit_room(policy(stage), room, true);
+        assert!(decision.source_known);
+        assert_eq!(decision.configured_stage, Some(stage));
+        assert_eq!(decision.admission, Allowed);
+        assert_eq!(
+            manifest.admit_room(policy(stage), room, false).admission,
+            OriginalDenied
+        );
+    }
+    for bad in [
+        StageRoomKey::Tutorial {
+            job: 9,
+            dungeon: 10001,
+            map: 61020,
+        },
+        StageRoomKey::Story {
+            quest: 3581,
+            dungeon: 91,
+            maze: 2,
+            map: 70078,
+        },
+        StageRoomKey::Story {
+            quest: 3581,
+            dungeon: 91,
+            maze: 0,
+            map: 70171,
+        },
+    ] {
+        assert_eq!(bad.source_route(), None);
+        let decision = manifest.admit_room(policy(Level95), bad, true);
+        assert!(!decision.source_known);
+        assert_eq!(decision.configured_stage, None);
+        assert_eq!(decision.admission, UnknownRequirement);
+        // Default 100 still does not replace the real native room gate.
+        assert_eq!(
+            manifest.admit_room(policy(Level100), bad, false).admission,
+            OriginalDenied
+        );
+    }
+}
+
+#[test]
+fn configured_lower_stage_cannot_bypass_real_raid_level_gate() {
+    let manifest = StageManifest::from_server_config(&[rule(GUIDE, Level86)]).unwrap();
+    let calendar = RaidCalendar::from_unix_seconds(0);
+    let roster = [RaidMemberView {
+        member: RaidMemberId {
+            owner: AccountId::new(1).unwrap(),
+            character: CharacterId::new(2).unwrap(),
+        },
+        level: 86,
+        quota: RaidQuota::fresh(calendar),
+        bag: &[],
+    }];
+    let original = RaidAdmission::prepare(RaidKind::Sirocco, &roster, calendar);
+    assert!(matches!(original, Err(RaidAdmissionError::InvalidLevel)));
+    let decision = manifest.admit(policy(Level86), GUIDE, original.is_ok());
+    assert_eq!(decision.configured_stage, Some(Level86));
+    assert_eq!(decision.admission, OriginalDenied);
+}
+
+#[test]
+fn explicit_hunt_and_clear_rules_never_replace_verified_quest_or_combat_gate() {
+    let manifest =
+        StageManifest::from_server_config(&[rule(HUNT, Level86), rule(CLEAR, Level86)]).unwrap();
+    for key in [HUNT, CLEAR] {
+        assert_eq!(
+            manifest.admit(policy(Level86), key, false).admission,
+            OriginalDenied
+        );
+        assert_eq!(
+            manifest.admit(policy(Level86), key, true).admission,
+            Allowed
+        );
+    }
+}
+
+#[test]
+fn only_the_exact_current_ordinary_seria_shop_catalog_can_be_configured() {
+    for item in SeriaOffer::ITEMS {
+        let key = StageContentKey::ShopOffer {
+            shop: SERIA_SHOP,
+            item,
+        };
+        assert!(key.is_source_known());
+        let empty = StageManifest::default();
+        assert_eq!(
+            empty.admit(policy(Level86), key, true).admission,
+            UnknownRequirement
+        );
+        let configured = StageManifest::from_server_config(&[rule(key, Level90)]).unwrap();
+        assert_eq!(
+            configured.admit(policy(Level90), key, true).admission,
+            Allowed
+        );
+        assert_eq!(
+            configured.admit(policy(Level90), key, false).admission,
+            OriginalDenied
+        );
+    }
+    for key in [
+        StageContentKey::ShopOffer {
+            shop: 16,
+            item: 3033,
+        },
+        StageContentKey::ShopOffer {
+            shop: SERIA_SHOP,
+            item: 490711078,
+        },
+        StageContentKey::ShopOffer {
+            shop: SERIA_SHOP,
+            item: 0,
+        },
+    ] {
+        assert!(!key.is_source_known());
+        assert_eq!(
+            StageManifest::from_server_config(&[rule(key, Level86)]),
+            Err(StageManifestError::UnknownSourceKey(key))
+        );
+    }
+}

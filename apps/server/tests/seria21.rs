@@ -2,6 +2,8 @@ use dof100_domain::{
     AccountId, COLORLESS_SLOT, Character, CharacterId, ExpectedNativeSlot, Inventory,
     InventoryRules, ItemId, NativeBagState, NativeStack, NativeWearState, SeriaOffer, SeriaRoom,
     TITLE_ITEM,
+    content_stage::{ContentStage, ProgressionPolicy},
+    native_stage_manifest::{StageContentKey, StageManifest, StageRule},
 };
 use dof100_server::{
     CommittedSeria21, ErrorCode as E, Seria21Context, Seria21Phase, Seria21ProjectionError as P,
@@ -585,4 +587,189 @@ fn true_file_commit_reopen_and_write_failure_preserve_assets() {
     assert_eq!(buy(&reopen, &before, 1106, 2), Err(E::Conflict));
     drop(reopen);
     fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn stage_unknown_all_existing_offers_refuse_without_mutating_role() {
+    let store = MemoryCharacterRepository::default();
+    let before = store
+        .create(role(
+            100,
+            1,
+            1000,
+            vec![stack(COLORLESS_SLOT, 3037, 20)],
+            vec![],
+        ))
+        .unwrap();
+    let rules = rules();
+    let manifest = StageManifest::default();
+    for stage in [
+        ContentStage::Level86,
+        ContentStage::Level90,
+        ContentStage::Level95,
+    ] {
+        let svc =
+            Seria21Service::with_stage(&store, &rules, ProgressionPolicy::new(stage), &manifest);
+        for item in SeriaOffer::ITEMS {
+            assert_eq!(
+                svc.buy_trusted(
+                    before.state.owner(),
+                    ctx(&before),
+                    Seria21Request { item, quantity: 1 },
+                ),
+                Err(E::EligibilityRequired)
+            );
+            assert_eq!(read(&store, &before), before);
+        }
+    }
+}
+
+#[test]
+fn configured_operational_stage_never_overrides_original_purchase_checks() {
+    // Synthetic operator annotations prove typed behavior, not historic 90/95 catalogs.
+    let manifest = StageManifest::from_server_config(&[
+        StageRule {
+            key: StageContentKey::ShopOffer {
+                shop: 15,
+                item: 1106,
+            },
+            required_stage: ContentStage::Level90,
+        },
+        StageRule {
+            key: StageContentKey::ShopOffer {
+                shop: 15,
+                item: 3033,
+            },
+            required_stage: ContentStage::Level95,
+        },
+    ])
+    .unwrap();
+    let store = MemoryCharacterRepository::default();
+    let before = store
+        .create(role(
+            101,
+            1,
+            1000,
+            vec![stack(COLORLESS_SLOT, 3037, 20)],
+            vec![COLORLESS_SLOT],
+        ))
+        .unwrap();
+    let rules = rules();
+    let req = Seria21Request {
+        item: 1106,
+        quantity: 1,
+    };
+    let early = Seria21Service::with_stage(
+        &store,
+        &rules,
+        ProgressionPolicy::new(ContentStage::Level86),
+        &manifest,
+    );
+    assert_eq!(
+        early.buy_trusted(owner(1), ctx(&before), req),
+        Err(E::EligibilityRequired)
+    );
+    let allowed = Seria21Service::with_stage(
+        &store,
+        &rules,
+        ProgressionPolicy::new(ContentStage::Level90),
+        &manifest,
+    );
+    assert_eq!(
+        allowed.buy_trusted(owner(2), ctx(&before), req),
+        Err(E::CharacterUnavailable)
+    );
+    assert_eq!(
+        allowed.buy_trusted(
+            owner(1),
+            Seria21Context {
+                phase: Seria21Phase::Other,
+                ..ctx(&before)
+            },
+            req,
+        ),
+        Err(E::EligibilityRequired)
+    );
+    assert_eq!(
+        allowed.buy_trusted(
+            owner(1),
+            ctx(&before),
+            Seria21Request { quantity: 0, ..req },
+        ),
+        Err(E::InvalidCommand)
+    );
+    let cube = Seria21Request {
+        item: 3033,
+        quantity: 1,
+    };
+    assert_eq!(
+        allowed.buy_trusted(owner(1), ctx(&before), cube),
+        Err(E::EligibilityRequired)
+    );
+    assert_eq!(read(&store, &before), before);
+
+    let receipt = allowed.buy_trusted(owner(1), ctx(&before), req).unwrap();
+    assert_eq!(
+        (
+            receipt.character().revision,
+            receipt.character().state.gold()
+        ),
+        (1, 900)
+    );
+    assert_eq!(receipt.plan().gained.quantity, 1);
+    assert_eq!(read(&store, &before), *receipt.character());
+    assert_eq!(
+        allowed.buy_trusted(owner(1), ctx(&before), req),
+        Err(E::Conflict)
+    );
+
+    let later = Seria21Service::with_stage(
+        &store,
+        &rules,
+        ProgressionPolicy::new(ContentStage::Level95),
+        &manifest,
+    );
+    assert_eq!(
+        later.buy_trusted(owner(1), ctx(receipt.character()), cube),
+        Err(E::ItemLocked)
+    );
+    assert_eq!(read(&store, &before), *receipt.character());
+}
+
+#[test]
+fn explicit_cn100_is_identical_to_historical_cn100_service() {
+    let legacy_store = MemoryCharacterRepository::default();
+    let staged_store = MemoryCharacterRepository::default();
+    let original = role(102, 1, 1000, vec![stack(COLORLESS_SLOT, 3037, 20)], vec![]);
+    let legacy_before = legacy_store.create(original.clone()).unwrap();
+    let staged_before = staged_store.create(original).unwrap();
+    let manifest = StageManifest::default();
+    let rules = rules();
+    let staged = Seria21Service::with_stage(
+        &staged_store,
+        &rules,
+        ProgressionPolicy::default(),
+        &manifest,
+    );
+    let legacy = buy(&legacy_store, &legacy_before, 3033, 2).unwrap();
+    let explicit = staged
+        .buy_trusted(
+            owner(1),
+            ctx(&staged_before),
+            Seria21Request {
+                item: 3033,
+                quantity: 2,
+            },
+        )
+        .unwrap();
+    assert_eq!(legacy, explicit);
+    assert_eq!(
+        read(&legacy_store, &legacy_before),
+        read(&staged_store, &staged_before)
+    );
+    assert_eq!(explicit.plan().colorless_spent, 10);
+    assert_eq!(
+        explicit.character().state.inventory().quantity(item(3037)),
+        10
+    );
 }

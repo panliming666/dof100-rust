@@ -3,7 +3,8 @@
 use crate::ErrorCode;
 use dof100_domain::{
     AccountId, ExpectedNativeSlot, InventoryRules, NativeBagError, NativeBagState,
-    NativeSlotIdentity, SeriaRoom, SeriaShopError, SeriaSlotPlan,
+    NativeSlotIdentity, SeriaRoom, SeriaShopError, SeriaSlotPlan, content_stage::ProgressionPolicy,
+    native_stage_manifest::StageManifest,
 };
 use dof100_storage::{
     CharacterRepository, CharacterVersion, SeriaTransactionError, VersionedCharacter,
@@ -155,6 +156,40 @@ impl<'a, R: CharacterRepository> Seria21Service<'a, R> {
         context: Seria21Context,
         request: Seria21Request,
     ) -> Result<CommittedSeria21, ErrorCode> {
+        // Historical CN100 trusted entry; not a lower-stage runtime adapter.
+        self.buy_with_stage(
+            caller,
+            context,
+            request,
+            ProgressionPolicy::default(),
+            &StageManifest::default(),
+        )
+    }
+
+    /// Trusted service construction only. The policy and validated manifest
+    /// are immutable for the lifetime of the service. The caller must obtain
+    /// the authoritative realm stage independently; this is not host admission.
+    pub fn with_stage(
+        store: &'a R,
+        rules: &'a InventoryRules,
+        policy: ProgressionPolicy,
+        manifest: &'a StageManifest,
+    ) -> StagedSeria21Service<'a, R> {
+        StagedSeria21Service {
+            service: Self::new(store, rules),
+            policy,
+            manifest,
+        }
+    }
+
+    fn buy_with_stage(
+        &self,
+        caller: AccountId,
+        context: Seria21Context,
+        request: Seria21Request,
+        policy: ProgressionPolicy,
+        manifest: &StageManifest,
+    ) -> Result<CommittedSeria21, ErrorCode> {
         let expected = context
             .selected
             .filter(|v| v.owner == caller && context.current_player)
@@ -184,12 +219,14 @@ impl<'a, R: CharacterRepository> Seria21Service<'a, R> {
             })?;
         let mut replacement = current.state.clone();
         let plan = replacement
-            .buy_seria_quantity(
+            .buy_seria_quantity_with_stage(
                 self.rules,
                 context.room,
                 &view,
                 request.item,
                 request.quantity,
+                policy,
+                manifest,
             )
             .map_err(|e| ErrorCode::from(SeriaTransactionError::Domain(e)))?;
         let bag = replacement.native_bag().ok_or(ErrorCode::Unavailable)?;
@@ -238,5 +275,25 @@ impl<'a, R: CharacterRepository> Seria21Service<'a, R> {
             before_version: expected,
             bag_changes,
         })
+    }
+}
+
+/// Stage-bound typed C21 service for a trusted caller. No request or context
+/// field selects a stage, and this type exposes no legacy purchase method.
+pub struct StagedSeria21Service<'a, R> {
+    service: Seria21Service<'a, R>,
+    policy: ProgressionPolicy,
+    manifest: &'a StageManifest,
+}
+
+impl<R: CharacterRepository> StagedSeria21Service<'_, R> {
+    pub fn buy_trusted(
+        &self,
+        caller: AccountId,
+        context: Seria21Context,
+        request: Seria21Request,
+    ) -> Result<CommittedSeria21, ErrorCode> {
+        self.service
+            .buy_with_stage(caller, context, request, self.policy, self.manifest)
     }
 }
