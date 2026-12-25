@@ -6,8 +6,8 @@ use dof100_domain::{
 };
 use dof100_storage::{
     memory_native_birth::{
-        MemoryNativeBirthRepository, MemoryTutorialError, MemoryTutorialStart, SyntheticBirthAccount,
-        SyntheticBirthRealm, SyntheticCeraSeed,
+        MemoryNativeBirthRepository, MemoryTutorialError, MemoryTutorialStart,
+        SyntheticBirthAccount, SyntheticBirthRealm, SyntheticCeraSeed,
     },
     memory_native_stage_tutorial::{MemoryTutorialStageError, MemoryTutorialStageGateway},
 };
@@ -106,11 +106,8 @@ fn all_earlier_stages_without_explicit_rule_refuse_without_a_session_or_write() 
         ContentStage::Level90,
         ContentStage::Level95,
     ] {
-        let gateway = MemoryTutorialStageGateway::new(
-            &repository,
-            ProgressionPolicy::new(stage),
-            &manifest,
-        );
+        let gateway =
+            MemoryTutorialStageGateway::new(&repository, ProgressionPolicy::new(stage), &manifest);
         assert_eq!(
             gateway.start(owner(1), request).err(),
             Some(MemoryTutorialStageError::StageDenied(
@@ -118,8 +115,14 @@ fn all_earlier_stages_without_explicit_rule_refuse_without_a_session_or_write() 
             ))
         );
         assert_eq!(repository.load_role(realm(), owner(1), id).unwrap(), role);
-        assert_eq!(repository.observe_account(realm(), owner(1)).unwrap(), account);
-        assert_eq!(repository.observe_account(realm(), owner(2)).unwrap(), other);
+        assert_eq!(
+            repository.observe_account(realm(), owner(1)).unwrap(),
+            account
+        );
+        assert_eq!(
+            repository.observe_account(realm(), owner(2)).unwrap(),
+            other
+        );
     }
 }
 
@@ -149,11 +152,8 @@ fn explicit_current_source_rule_only_admits_at_or_after_configured_stage() {
         ))
     );
     for stage in [ContentStage::Level90, ContentStage::Level95] {
-        let gateway = MemoryTutorialStageGateway::new(
-            &repository,
-            ProgressionPolicy::new(stage),
-            &manifest,
-        );
+        let gateway =
+            MemoryTutorialStageGateway::new(&repository, ProgressionPolicy::new(stage), &manifest);
         let legacy = repository.start_tutorial(owner(1), request).unwrap();
         let granted = gateway.start(owner(1), request).unwrap();
         assert_eq!(granted.route(), legacy.route());
@@ -162,8 +162,14 @@ fn explicit_current_source_rule_only_admits_at_or_after_configured_stage() {
         assert_eq!(granted.route().job, 9);
     }
     assert_eq!(repository.load_role(realm(), owner(1), id).unwrap(), role);
-    assert_eq!(repository.observe_account(realm(), owner(1)).unwrap(), account);
-    assert_eq!(repository.observe_account(realm(), owner(2)).unwrap(), other);
+    assert_eq!(
+        repository.observe_account(realm(), owner(1)).unwrap(),
+        account
+    );
+    assert_eq!(
+        repository.observe_account(realm(), owner(2)).unwrap(),
+        other
+    );
 }
 
 #[test]
@@ -196,7 +202,9 @@ fn owner_version_and_true_original_route_errors_take_precedence_over_stage() {
     );
     assert_eq!(
         gateway.start(owner(1), stale).err(),
-        Some(MemoryTutorialStageError::Original(MemoryTutorialError::StaleRole))
+        Some(MemoryTutorialStageError::Original(
+            MemoryTutorialError::StaleRole
+        ))
     );
     let outside_owner = repository.start_tutorial(owner(2), request).err().unwrap();
     assert_eq!(
@@ -210,8 +218,14 @@ fn owner_version_and_true_original_route_errors_take_precedence_over_stage() {
         ))
     );
     assert_eq!(repository.load_role(realm(), owner(1), id).unwrap(), role);
-    assert_eq!(repository.observe_account(realm(), owner(1)).unwrap(), account);
-    assert_eq!(repository.observe_account(realm(), owner(2)).unwrap(), other);
+    assert_eq!(
+        repository.observe_account(realm(), owner(1)).unwrap(),
+        account
+    );
+    assert_eq!(
+        repository.observe_account(realm(), owner(2)).unwrap(),
+        other
+    );
 }
 
 #[test]
@@ -221,11 +235,8 @@ fn default_100_preserves_actual_original_start_results_and_no_write() {
     let account = repository.observe_account(realm(), owner(1)).unwrap();
     let other = repository.observe_account(realm(), owner(2)).unwrap();
     let manifest = StageManifest::default();
-    let gateway = MemoryTutorialStageGateway::new(
-        &repository,
-        ProgressionPolicy::default(),
-        &manifest,
-    );
+    let gateway =
+        MemoryTutorialStageGateway::new(&repository, ProgressionPolicy::default(), &manifest);
     let good = start(id, role.revision(), 10001);
     let original = repository.start_tutorial(owner(1), good).unwrap();
     let staged = gateway.start(owner(1), good).unwrap();
@@ -243,6 +254,12 @@ fn default_100_preserves_actual_original_start_results_and_no_write() {
         );
     }
     assert_eq!(repository.load_role(realm(), owner(1), id).unwrap(), role);
-    assert_eq!(repository.observe_account(realm(), owner(1)).unwrap(), account);
-    assert_eq!(repository.observe_account(realm(), owner(2)).unwrap(), other);
+    assert_eq!(
+        repository.observe_account(realm(), owner(1)).unwrap(),
+        account
+    );
+    assert_eq!(
+        repository.observe_account(realm(), owner(2)).unwrap(),
+        other
+    );
 }
