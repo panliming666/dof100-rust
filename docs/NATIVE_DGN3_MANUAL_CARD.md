@@ -1,0 +1,3 @@
+# 原版普通剧情 C71 手动免费牌观察候选
+
+实际原 C# GameServer.AutomaticCards.cs 9e1a61fe：SelectSettlementCardAsync 先检查本轮 Dungeon/settlement published/layout current；单字节 tile0..3 或两字节 kind0/1+tile0..3；无效/非开启 error20，合法但不可用22。ClaimFreeCardAsync 对已选同一tile返回成功但不再发奖，异tile拒绝；首次绑定实际同入场card:<UtcTicks> receipt与冻结C46 free item/gold，真实保存或满包邮件预约成功后才写选牌owner。实际 C42 trace job160065171839 观察 free item400290164 gold975 tile2，仅C42调用同一个源函数，不是实际手动C71的抓包。测试的手动选牌和邮件分支是合成源条件，不能假称实测。纯手动观察复用已存在 NativeDgn3FreeCardObservation 的完整当前pending/receipt/bag/mail一致性，显式 unknown/outcomeunknown 无成功或重试；同tile replay没有新reward候选，异tile源拒绝，已知不足4000金币的paid仅源拒且无付费计划。没有协议解析（独立wire工作）、存档、角色/账户资产变化、真实授权、网络或实际发奖。内部观察版本用于防 stale，不代表原C#版本字段，也不能靠数字证明提交。

@@ -129,6 +129,9 @@ impl ValidatedAdventureAccount {
     pub fn scope(&self) -> AdventureChallengeScope {
         self.scope
     }
+    pub fn rules_generation(&self) -> NonZeroU64 {
+        self.generation
+    }
     pub fn progress(&self) -> &ObservedAdventureProgressFields {
         &self.progress
     }

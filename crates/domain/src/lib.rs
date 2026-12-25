@@ -408,3 +408,7 @@ pub mod native_early_handin;
 pub mod native_kiri_current_assets;
 pub mod native_kiri_first_reinforce;
 pub mod native_npc_sale;
+
+pub mod native_dgn3_manual_card;
+
+pub mod native_expert_shared_recipe;

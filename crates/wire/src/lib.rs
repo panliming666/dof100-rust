@@ -505,3 +505,13 @@ pub use native_adventure_progress1337::{
     AdventureProgress1337Scope, NATIVE_ADVENTURE_PROGRESS1337_KEY, ObservedAdventureProgress1337,
     PreparedAdventureProgress1337,
 };
+
+mod native_free_card71_request;
+pub use native_free_card71_request::{NATIVE_FREE_CARD71_REQUEST_OPCODE, NativeFreeCard71Request};
+
+mod native_ordinary_repair_reply_shape;
+pub use native_ordinary_repair_reply_shape::{
+    NATIVE_ORDINARY_REPAIR_ACK23_KEY, NATIVE_ORDINARY_REPAIR_FAIL17_BODY,
+    NativeOrdinaryRepairReplyFacts, NativeOrdinaryRepairReplyShape,
+    NativeOrdinaryRepairReplyTarget,
+};
