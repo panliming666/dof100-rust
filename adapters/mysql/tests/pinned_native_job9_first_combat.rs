@@ -1,8 +1,8 @@
 //! Actual isolated schema17 first original synthetic death, not auth or raw C39.
 #![cfg(unix)]
-use dof100_domain::native_early_story3145_run::{CombatObservation, LoadObservation};
-use dof100_domain::native_dgn3_starter_wear::NativeDgn3WearDraw;
 use dof100_domain::native_birth_item_ledger::BirthEquipmentPosition;
+use dof100_domain::native_dgn3_starter_wear::NativeDgn3WearDraw;
+use dof100_domain::native_early_story3145_run::{CombatObservation, LoadObservation};
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey, native_encoded_name::VERIFIED_NATIVE_NAME_PROFILE_ID,
     native_job9_tutorial_xp::TrustedJob9TutorialDeath, native_tutorial::ordinary_tutorial,
@@ -11,16 +11,17 @@ use dof100_mysql_adapter::pinned_native_skill::{
     MysqlPinnedJob9CreationOutcome as C5, MysqlPinnedJob9QuestCurrentRole,
     MysqlPinnedJob9QuestOutcome as Q, MysqlPinnedJob9QuestRepository as Repo,
     MysqlPinnedJob9QuestSelection, MysqlPinnedSkillError as E, SyntheticMysqlPinnedCombatConfig,
-    SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9TutorialSession,
-    SyntheticSqlJob9FirstCombatHostObservation, SyntheticSqlJob9StoryRoomSession,
+    SyntheticSqlJob9FirstCombatHostObservation, SyntheticSqlJob9RoomHostObservation,
+    SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession,
 };
 use dof100_server::{
-    HostContentStageConfig,
-    native_job9_story_room_session_plan::NativeJob9StoryRoomEffects,
+    HostContentStageConfig, native_job9_story_room_session_plan::NativeJob9StoryRoomEffects,
 };
 use dof100_storage::{
     native_job9_story_run_xp_candidate::NativeJob9StoryDeathFacts,
-    native_pinned_job9_first_combat_codec::{NativeJob9FirstCombatFacts, NativeJob9FirstCombatPhase as Phase},
+    native_pinned_job9_first_combat_codec::{
+        NativeJob9FirstCombatFacts, NativeJob9FirstCombatPhase as Phase,
+    },
     native_pinned_job9_story_entry_codec::TrustedNativeJob9StoryEntrance,
     native_pinned_job9_tutorial_codec::TrustedJob9TutorialLoad,
     native_pinned_live_codec::NativePinnedLiveSelection,
@@ -238,12 +239,18 @@ const CLOSED_COMBAT: NativeJob9FirstCombatFacts = NativeJob9FirstCombatFacts {
 };
 const MISS: [u64; 9] = [986, 60, 50, 850, 830, 830, 830, 830, 830];
 const WEAR: NativeDgn3WearDraw = NativeDgn3WearDraw {
-    weapon: 0, armor: 0, armor_part: Some(15),
+    weapon: 0,
+    armor: 0,
+    armor_part: Some(15),
 };
 const NO_WEAR: NativeDgn3WearDraw = NativeDgn3WearDraw {
-    weapon: 1, armor: 1, armor_part: None,
+    weapon: 1,
+    armor: 1,
+    armor_part: None,
 };
-fn combat_host(session: &SyntheticSqlJob9StoryRoomSession<'_>) -> SyntheticSqlJob9FirstCombatHostObservation {
+fn combat_host(
+    session: &SyntheticSqlJob9StoryRoomSession<'_>,
+) -> SyntheticSqlJob9FirstCombatHostObservation {
     SyntheticSqlJob9FirstCombatHostObservation {
         room: host(session.epoch().day, session.observation_revision(), CLOSED),
         facts: CLOSED_COMBAT,
@@ -263,7 +270,10 @@ fn paid_loaded<'a>(
     role_id: CharacterId,
     tutorial_run: u64,
     story_run: u64,
-) -> (MysqlPinnedJob9QuestCurrentRole, SyntheticSqlJob9StoryRoomSession<'a>) {
+) -> (
+    MysqlPinnedJob9QuestCurrentRole,
+    SyntheticSqlJob9StoryRoomSession<'a>,
+) {
     let accepted = admit_ready(repo, who, role_id, tutorial_run);
     let selected = select(repo, who, &accepted);
     assert_eq!(
@@ -272,9 +282,15 @@ fn paid_loaded<'a>(
         Some(E::StageUnsupportedScope)
     );
     assert_eq!(repo.load_role(owner(who), role_id).unwrap(), accepted);
-    let (paid, mut session) = repo.accept_c16_with_room_session(
-        owner(who), &selected, observed(&accepted, story_run), &C16, CLOSED,
-    ).unwrap();
+    let (paid, mut session) = repo
+        .accept_c16_with_room_session(
+            owner(who),
+            &selected,
+            observed(&accepted, story_run),
+            &C16,
+            CLOSED,
+        )
+        .unwrap();
     assert_eq!(paid.revision(), 26);
     assert_eq!(paid.entry_state().role().fatigue().remaining(), 155);
     assert_eq!(paid.live_progression().total_exp(), 1248);
@@ -283,20 +299,27 @@ fn paid_loaded<'a>(
         original_load_confirmed: true,
     };
     let room_host = host(session.epoch().day, 0, CLOSED);
-    let loaded = repo.observe_synthetic_story_c37(
-        owner(who), &mut session, room_host, load
-    ).unwrap();
+    let loaded = repo
+        .observe_synthetic_story_c37(owner(who), &mut session, room_host, load)
+        .unwrap();
     assert!(loaded.loaded());
     assert_eq!(session.observation_revision(), 1);
     assert_eq!(repo.load_role(owner(who), role_id).unwrap(), paid);
     (paid, session)
 }
-fn assert_preserved(old: &MysqlPinnedJob9QuestCurrentRole, new: &MysqlPinnedJob9QuestCurrentRole, world_delta: u64) {
+fn assert_preserved(
+    old: &MysqlPinnedJob9QuestCurrentRole,
+    new: &MysqlPinnedJob9QuestCurrentRole,
+    world_delta: u64,
+) {
     let mut account = old.account().clone();
     account.world_revision += world_delta;
     assert_eq!(new.account(), &account);
     assert_eq!(new.entry_state(), old.entry_state());
-    assert_eq!(new.shared_document_revision(), old.shared_document_revision());
+    assert_eq!(
+        new.shared_document_revision(),
+        old.shared_document_revision()
+    );
     assert_eq!(new.stage(), old.stage());
     assert_eq!(new.stage_revision(), old.stage_revision());
     assert_eq!(new.current_skills(), old.current_skills());
@@ -318,31 +341,75 @@ fn mysql_pinned_job9_first_combat_contract() {
     let original_event = event(&session);
     let good_host = combat_host(&session);
     let unknown = SyntheticSqlJob9FirstCombatHostObservation {
-        facts: NativeJob9FirstCombatFacts { adventure_refresh_due: None, ..CLOSED_COMBAT },
+        facts: NativeJob9FirstCombatFacts {
+            adventure_refresh_due: None,
+            ..CLOSED_COMBAT
+        },
         ..good_host
     };
-    assert!(repo.observe_synthetic_first_story_xp(
-        owner(1), &mut session, unknown, original_event, &MISS
-    ).is_err());
-    let wrong_event = CombatObservation { placement: 403, ..original_event };
-    assert!(repo.observe_synthetic_first_story_xp(
-        owner(1), &mut session, good_host, wrong_event, &MISS
-    ).is_err());
-    assert_eq!(repo.observe_synthetic_first_story_xp(
-        owner(5), &mut session, good_host, original_event, &MISS
-    ).err(), Some(E::WrongRepository));
+    assert!(
+        repo.observe_synthetic_first_story_xp(
+            owner(1),
+            &mut session,
+            unknown,
+            original_event,
+            &MISS
+        )
+        .is_err()
+    );
+    let wrong_event = CombatObservation {
+        placement: 403,
+        ..original_event
+    };
+    assert!(
+        repo.observe_synthetic_first_story_xp(
+            owner(1),
+            &mut session,
+            good_host,
+            wrong_event,
+            &MISS
+        )
+        .is_err()
+    );
+    assert_eq!(
+        repo.observe_synthetic_first_story_xp(
+            owner(5),
+            &mut session,
+            good_host,
+            original_event,
+            &MISS
+        )
+        .err(),
+        Some(E::WrongRepository)
+    );
     let other = open();
-    assert_eq!(other.observe_synthetic_first_story_xp(
-        owner(1), &mut session, good_host, original_event, &MISS
-    ).err(), Some(E::WrongRepository));
-    assert!(repo.observe_synthetic_first_story_wear(
-        owner(1), &mut session, good_host, WEAR
-    ).is_err());
+    assert_eq!(
+        other
+            .observe_synthetic_first_story_xp(
+                owner(1),
+                &mut session,
+                good_host,
+                original_event,
+                &MISS
+            )
+            .err(),
+        Some(E::WrongRepository)
+    );
+    assert!(
+        repo.observe_synthetic_first_story_wear(owner(1), &mut session, good_host, WEAR)
+            .is_err()
+    );
     assert_eq!(repo.load_role(owner(1), id(100)).unwrap(), paid);
     assert_eq!(session.observation_revision(), 1);
-    let xp = repo.observe_synthetic_first_story_xp(
-        owner(1), &mut session, good_host, original_event, &[0; 14],
-    ).unwrap();
+    let xp = repo
+        .observe_synthetic_first_story_xp(
+            owner(1),
+            &mut session,
+            good_host,
+            original_event,
+            &[0; 14],
+        )
+        .unwrap();
     assert!(xp.changes_state());
     assert_eq!(xp.progression().unwrap().applied_character_exp, 208);
     assert_eq!(xp.staged_ground().len(), 9);
@@ -351,85 +418,158 @@ fn mysql_pinned_job9_first_combat_contract() {
     assert_eq!(xp.current().live_progression().total_exp(), 1456);
     assert_eq!(xp.current().live_progression().level(), 2);
     assert_eq!(xp.current().live_starter(), paid.live_starter());
-    assert_eq!(xp.current().first_combat_state().unwrap().phase(), Phase::XpCommitted);
+    assert_eq!(
+        xp.current().first_combat_state().unwrap().phase(),
+        Phase::XpCommitted
+    );
     assert_eq!(repo.load_role(owner(1), id(100)).unwrap(), *xp.current());
     assert_preserved(&paid, xp.current(), 1);
     assert_eq!(session.observation_revision(), 2);
     assert_eq!(repo.observe_account_materials(owner(1)).unwrap(), materials);
     let current_host = combat_host(&session);
-    assert!(repo.observe_synthetic_first_story_xp(
-        owner(1), &mut session, good_host, original_event, &[]
-    ).is_err());
-    assert!(repo.observe_synthetic_first_story_xp(
-        owner(1), &mut session, current_host, original_event, &MISS
-    ).is_err());
-    let repeat = repo.observe_synthetic_first_story_xp(
-        owner(1), &mut session, current_host, original_event, &[],
-    ).unwrap();
+    assert!(
+        repo.observe_synthetic_first_story_xp(
+            owner(1),
+            &mut session,
+            good_host,
+            original_event,
+            &[]
+        )
+        .is_err()
+    );
+    assert!(
+        repo.observe_synthetic_first_story_xp(
+            owner(1),
+            &mut session,
+            current_host,
+            original_event,
+            &MISS
+        )
+        .is_err()
+    );
+    let repeat = repo
+        .observe_synthetic_first_story_xp(owner(1), &mut session, current_host, original_event, &[])
+        .unwrap();
     assert!(!repeat.changes_state());
     assert!(repeat.progression().is_none());
     assert!(repeat.staged_ground().is_empty());
     assert_eq!(repeat.current(), xp.current());
 
-    let wear = repo.observe_synthetic_first_story_wear(
-        owner(1), &mut session, current_host, WEAR,
-    ).unwrap();
+    let wear = repo
+        .observe_synthetic_first_story_wear(owner(1), &mut session, current_host, WEAR)
+        .unwrap();
     assert!(wear.changes_state());
     assert_eq!(wear.current().revision(), 28);
-    assert_eq!(wear.current().first_combat_state().unwrap().phase(), Phase::WearCommitted);
+    assert_eq!(
+        wear.current().first_combat_state().unwrap().phase(),
+        Phase::WearCommitted
+    );
     assert_eq!(wear.current().live_starter().scope().revision, 1);
-    for (old, new) in paid.live_starter().instances().iter().zip(wear.current().live_starter().instances()) {
-        let BirthEquipmentPosition::Worn(slot) = old.position else { panic!("closed original six"); };
-        assert_eq!(*new, dof100_domain::native_birth_item_ledger::BirthEquipmentInstance {
-            current_durability: old.current_durability - u16::from(matches!(slot.internal_slot(),11|15)),
-            ..*old
-        });
+    for (old, new) in paid
+        .live_starter()
+        .instances()
+        .iter()
+        .zip(wear.current().live_starter().instances())
+    {
+        let BirthEquipmentPosition::Worn(slot) = old.position else {
+            panic!("closed original six");
+        };
+        assert_eq!(
+            *new,
+            dof100_domain::native_birth_item_ledger::BirthEquipmentInstance {
+                current_durability: old.current_durability
+                    - u16::from(matches!(slot.internal_slot(), 11 | 15)),
+                ..*old
+            }
+        );
     }
-    assert_eq!(wear.current().live_progression(), xp.current().live_progression());
+    assert_eq!(
+        wear.current().live_progression(),
+        xp.current().live_progression()
+    );
     assert_preserved(xp.current(), wear.current(), 1);
     assert_eq!(repo.load_role(owner(1), id(100)).unwrap(), *wear.current());
     assert_eq!(repo.observe_account_materials(owner(1)).unwrap(), materials);
     let current_host = combat_host(&session);
-    assert!(repo.observe_synthetic_first_story_wear(owner(1), &mut session, current_host, WEAR).is_err());
-    let repeat = repo.observe_synthetic_first_story_xp(owner(1), &mut session, current_host, original_event, &[]).unwrap();
+    assert!(
+        repo.observe_synthetic_first_story_wear(owner(1), &mut session, current_host, WEAR)
+            .is_err()
+    );
+    let repeat = repo
+        .observe_synthetic_first_story_xp(owner(1), &mut session, current_host, original_event, &[])
+        .unwrap();
     assert_eq!(repeat.current(), wear.current());
     assert!(!repeat.changes_state());
 
     create(&repo, 5, NON_BMP, id(101));
-    assert_eq!(repo.observe_synthetic_first_story_xp(owner(1), &mut session, current_host, original_event, &[]).err(), Some(E::StaleRole));
+    assert_eq!(
+        repo.observe_synthetic_first_story_xp(
+            owner(1),
+            &mut session,
+            current_host,
+            original_event,
+            &[]
+        )
+        .err(),
+        Some(E::StaleRole)
+    );
     let (paid5, mut session5) = paid_loaded(&repo, 5, id(101), 8, 91);
     let materials5 = repo.observe_account_materials(owner(5)).unwrap();
     let event5 = event(&session5);
     let host5 = combat_host(&session5);
-    let xp5 = repo.observe_synthetic_first_story_xp(owner(5), &mut session5, host5, event5, &MISS).unwrap();
+    let xp5 = repo
+        .observe_synthetic_first_story_xp(owner(5), &mut session5, host5, event5, &MISS)
+        .unwrap();
     assert!(xp5.staged_ground().is_empty());
     assert_eq!(xp5.current().live_progression().total_exp(), 1456);
     assert_preserved(&paid5, xp5.current(), 1);
     let host5 = combat_host(&session5);
-    let wear5 = repo.observe_synthetic_first_story_wear(owner(5), &mut session5, host5, NO_WEAR).unwrap();
+    let wear5 = repo
+        .observe_synthetic_first_story_wear(owner(5), &mut session5, host5, NO_WEAR)
+        .unwrap();
     assert!(!wear5.changes_state());
     assert_eq!(wear5.current(), xp5.current());
     assert_eq!(wear5.current().revision(), 27);
     assert_eq!(wear5.current().live_starter().scope().revision, 0);
-    assert_eq!(repo.observe_account_materials(owner(5)).unwrap(), materials5);
+    assert_eq!(
+        repo.observe_account_materials(owner(5)).unwrap(),
+        materials5
+    );
     let host5 = combat_host(&session5);
-    assert!(repo.observe_synthetic_first_story_wear(owner(5), &mut session5, host5, WEAR).is_err());
+    assert!(
+        repo.observe_synthetic_first_story_wear(owner(5), &mut session5, host5, WEAR)
+            .is_err()
+    );
 
     create(&repo, 6, b"WearRollback", id(102));
     let (paid6, mut session6) = paid_loaded(&repo, 6, id(102), 9, 92);
     let materials6 = repo.observe_account_materials(owner(6)).unwrap();
     let event6 = event(&session6);
     let host6 = combat_host(&session6);
-    let xp6 = repo.observe_synthetic_first_story_xp(owner(6), &mut session6, host6, event6, &MISS).unwrap();
+    let xp6 = repo
+        .observe_synthetic_first_story_xp(owner(6), &mut session6, host6, event6, &MISS)
+        .unwrap();
     assert_preserved(&paid6, xp6.current(), 1);
     assert_eq!(xp6.current().live_progression().total_exp(), 1456);
     let host6 = combat_host(&session6);
     // Actual trigger rejects realm publication after the wear role update.
-    assert_eq!(repo.observe_synthetic_first_story_wear(owner(6), &mut session6, host6, WEAR).err(), Some(E::Unavailable));
+    assert_eq!(
+        repo.observe_synthetic_first_story_wear(owner(6), &mut session6, host6, WEAR)
+            .err(),
+        Some(E::Unavailable)
+    );
     assert_eq!(repo.load_role(owner(6), id(102)).unwrap(), *xp6.current());
-    assert_eq!(repo.observe_account_materials(owner(6)).unwrap(), materials6);
-    assert!(repo.observe_synthetic_first_story_wear(owner(6), &mut session6, host6, WEAR).is_err());
-    let repeat6 = repo.observe_synthetic_first_story_xp(owner(6), &mut session6, host6, event6, &[]).unwrap();
+    assert_eq!(
+        repo.observe_account_materials(owner(6)).unwrap(),
+        materials6
+    );
+    assert!(
+        repo.observe_synthetic_first_story_wear(owner(6), &mut session6, host6, WEAR)
+            .is_err()
+    );
+    let repeat6 = repo
+        .observe_synthetic_first_story_xp(owner(6), &mut session6, host6, event6, &[])
+        .unwrap();
     assert_eq!(repeat6.current(), xp6.current());
     assert!(!repeat6.changes_state());
     create(&repo, 7, b"ExpRollback", id(103));
@@ -437,13 +577,23 @@ fn mysql_pinned_job9_first_combat_contract() {
     let materials7 = repo.observe_account_materials(owner(7)).unwrap();
     let event7 = event(&session7);
     let host7 = combat_host(&session7);
-    assert_eq!(repo.observe_synthetic_first_story_xp(owner(7), &mut session7, host7, event7, &[0; 14]).err(), Some(E::Unavailable));
+    assert_eq!(
+        repo.observe_synthetic_first_story_xp(owner(7), &mut session7, host7, event7, &[0; 14])
+            .err(),
+        Some(E::Unavailable)
+    );
     // Real rollback before world commit; the private observer still has no
     // published death/ground or XP and the role remains exact paid NPQ2.
     assert_eq!(repo.load_role(owner(7), id(103)).unwrap(), paid7);
     assert_eq!(session7.observation_revision(), 1);
-    assert_eq!(repo.observe_account_materials(owner(7)).unwrap(), materials7);
-    assert!(repo.observe_synthetic_first_story_wear(owner(7), &mut session7, host7, WEAR).is_err());
+    assert_eq!(
+        repo.observe_account_materials(owner(7)).unwrap(),
+        materials7
+    );
+    assert!(
+        repo.observe_synthetic_first_story_wear(owner(7), &mut session7, host7, WEAR)
+            .is_err()
+    );
     println!("MYSQL84_V17_PINNED_JOB9_FIRST_COMBAT_CONTRACT_PASS");
 }
 #[test]
@@ -464,15 +614,38 @@ fn mysql_pinned_job9_first_combat_restart() {
         assert_eq!(current.raw_accepted_quests(), &[3145]);
         let combat = current.first_combat_state().unwrap();
         assert_eq!(combat.phase(), phase);
-        assert_eq!(combat.paid_witness().quest().live_progression().total_exp(), 1248);
-        for (old, new) in combat.paid_witness().quest().live_starter().instances().iter().zip(current.live_starter().instances()) {
-            let BirthEquipmentPosition::Worn(slot) = old.position else { panic!("source wear"); };
-            let expected = old.current_durability - u16::from(who==1 && matches!(slot.internal_slot(), 11 | 15));
+        assert_eq!(
+            combat.paid_witness().quest().live_progression().total_exp(),
+            1248
+        );
+        for (old, new) in combat
+            .paid_witness()
+            .quest()
+            .live_starter()
+            .instances()
+            .iter()
+            .zip(current.live_starter().instances())
+        {
+            let BirthEquipmentPosition::Worn(slot) = old.position else {
+                panic!("source wear");
+            };
+            let expected = old.current_durability
+                - u16::from(who == 1 && matches!(slot.internal_slot(), 11 | 15));
             assert_eq!(new.current_durability, expected);
         }
-        assert_eq!(repo.observe_account_materials(owner(who)).unwrap().scope().revision, 0);
+        assert_eq!(
+            repo.observe_account_materials(owner(who))
+                .unwrap()
+                .scope()
+                .revision,
+            0
+        );
         let list = repo.observe_trusted_creation_list(owner(who)).unwrap();
-        assert_eq!(repo.observe_quest_selection(owner(who), &list, 0, selection(&current)).err(), Some(E::StageUnsupportedScope));
+        assert_eq!(
+            repo.observe_quest_selection(owner(who), &list, 0, selection(&current))
+                .err(),
+            Some(E::StageUnsupportedScope)
+        );
     }
     let paid = repo.load_role(owner(7), id(103)).unwrap();
     assert_eq!(paid.revision(), 26);
@@ -481,6 +654,10 @@ fn mysql_pinned_job9_first_combat_restart() {
     assert!(paid.story_entry_state().is_some());
     assert_eq!(paid.entry_state().role().fatigue().remaining(), 155);
     let list = repo.observe_trusted_creation_list(owner(7)).unwrap();
-    assert_eq!(repo.observe_quest_selection(owner(7), &list, 0, selection(&paid)).err(), Some(E::StageUnsupportedScope));
+    assert_eq!(
+        repo.observe_quest_selection(owner(7), &list, 0, selection(&paid))
+            .err(),
+        Some(E::StageUnsupportedScope)
+    );
     println!("MYSQL84_V17_PINNED_JOB9_FIRST_COMBAT_RESTART_PASS");
 }

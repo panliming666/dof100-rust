@@ -157,7 +157,12 @@ impl PinnedSkillNamespace {
     fn has_entry_state(self) -> bool {
         matches!(
             self,
-            Self::Entry11 | Self::Stage12 | Self::Quest13 | Self::StoryEntry14 | Self::Material15 | Self::Combat17
+            Self::Entry11
+                | Self::Stage12
+                | Self::Quest13
+                | Self::StoryEntry14
+                | Self::Material15
+                | Self::Combat17
         )
     }
     fn name_mode(self) -> u8 {
@@ -190,17 +195,16 @@ pub use entry_state::{
 mod job9_stage;
 pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
-    MysqlPinnedJob9CurrentRole, MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome,
-    MysqlPinnedJob9QuestReceipt, MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection,
-    MysqlPinnedJob9RoomObservation, MysqlPinnedJob9StageRepository,
-    MysqlPinnedJob9FirstXpReceipt, MysqlPinnedJob9FirstWearReceipt,
-    SyntheticMysqlPinnedCombatConfig, SyntheticSqlJob9FirstCombatHostObservation,
-    MysqlPinnedJob9TutorialEventReceipt, MysqlPinnedJob9TutorialSelection,
-    MysqlPinnedMaterialObservation, MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
+    MysqlPinnedJob9CurrentRole, MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
+    MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
+    MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
+    MysqlPinnedJob9StageRepository, MysqlPinnedJob9TutorialEventReceipt,
+    MysqlPinnedJob9TutorialSelection, MysqlPinnedMaterialObservation, MysqlPinnedStageObservation,
+    MysqlPinnedStageUpgradeReceipt, SyntheticMysqlPinnedCombatConfig,
     SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
     SyntheticMysqlPinnedStageConfig, SyntheticMysqlPinnedStoryEntryConfig,
-    SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
-    SyntheticSqlJob9TutorialSession,
+    SyntheticSqlJob9FirstCombatHostObservation, SyntheticSqlJob9RoomHostObservation,
+    SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
@@ -271,7 +275,9 @@ pub enum MysqlPinnedSkillError {
     Job9OutcomeUnknown,
     Job9CreationProjection,
     Job9QuestCodec(dof100_storage::native_pinned_job9_quest_codec::NativePinnedJob9QuestCodecError),
-    Job9FirstCombat(dof100_storage::native_pinned_job9_first_combat_codec::NativePinnedJob9FirstCombatError),
+    Job9FirstCombat(
+        dof100_storage::native_pinned_job9_first_combat_codec::NativePinnedJob9FirstCombatError,
+    ),
     Job9GroundRoll(dof100_domain::native_dgn3_ground_roll::NativeDgn3GroundError),
     Job9GroundLedger(dof100_domain::native_dgn3_ground_ledger::NativeDgn3GroundLedgerError),
     Job9StoryRoomPlan(

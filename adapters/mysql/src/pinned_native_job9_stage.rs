@@ -28,7 +28,10 @@ use dof100_server::{
 use dof100_storage::{
     native_live_roster::NativeLiveRosterSnapshot,
     native_pinned_birth_codec::ValidatedNativePinnedBirthPayload,
-    native_pinned_job9_first_combat_codec::{NativePinnedJob9FirstCombatCodec, NativeJob9FirstCombatPhase, ValidatedNativePinnedJob9FirstCombatPayload},
+    native_pinned_job9_first_combat_codec::{
+        NativeJob9FirstCombatPhase, NativePinnedJob9FirstCombatCodec,
+        ValidatedNativePinnedJob9FirstCombatPayload,
+    },
     native_pinned_job9_quest_codec::{
         NativePinnedJob9QuestCodec, ValidatedNativePinnedJob9QuestPayload,
     },
@@ -125,13 +128,13 @@ impl CurrentPinnedRole for CurrentJob9Payload {
 #[path = "pinned_native_job9_quest.rs"]
 mod quest;
 pub use quest::{
+    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
     MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
-    MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterialConfig,
-    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStoryEntryConfig,
+    MysqlPinnedMaterialObservation, SyntheticMysqlPinnedCombatConfig,
+    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
+    SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9FirstCombatHostObservation,
     SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
-    MysqlPinnedJob9FirstXpReceipt, MysqlPinnedJob9FirstWearReceipt,
-    SyntheticMysqlPinnedCombatConfig, SyntheticSqlJob9FirstCombatHostObservation,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -448,7 +451,9 @@ impl MysqlPinnedJob9StageRepository {
             .map_err(E::Job9Codec)?;
         let story_entry_codec = if matches!(
             config.namespace,
-            PinnedSkillNamespace::StoryEntry14 | PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17
+            PinnedSkillNamespace::StoryEntry14
+                | PinnedSkillNamespace::Material15
+                | PinnedSkillNamespace::Combat17
         ) {
             Some(
                 NativePinnedJob9StoryEntryCodec::new(config.generation, config.profile.id())
@@ -458,8 +463,13 @@ impl MysqlPinnedJob9StageRepository {
             None
         };
         let first_combat_codec = if config.namespace == PinnedSkillNamespace::Combat17 {
-            Some(NativePinnedJob9FirstCombatCodec::new(config.generation, config.profile.id()).map_err(E::Job9FirstCombat)?)
-        } else { None };
+            Some(
+                NativePinnedJob9FirstCombatCodec::new(config.generation, config.profile.id())
+                    .map_err(E::Job9FirstCombat)?,
+            )
+        } else {
+            None
+        };
         let store = Self {
             base: MysqlPinnedSkillRepository::open_config(config)?,
             codec,
@@ -487,15 +497,22 @@ impl MysqlPinnedJob9StageRepository {
     fn decode_role(&self, row: SqlRole) -> Result<CurrentJob9Payload, E> {
         let (identity, birth, revision, bytes) = self.base.decode_role_parts(row)?;
         let role = if bytes.starts_with(b"NPD1") {
-            let codec = self.first_combat_codec.as_ref().ok_or(E::StageUnsupportedScope)?;
-            let paid = codec.inspect_historical_paid_witness(&bytes, &identity).map_err(E::Job9FirstCombat)?;
+            let codec = self
+                .first_combat_codec
+                .as_ref()
+                .ok_or(E::StageUnsupportedScope)?;
+            let paid = codec
+                .inspect_historical_paid_witness(&bytes, &identity)
+                .map_err(E::Job9FirstCombat)?;
             // This is the *expected* physical entry state. The full locked
             // scanner separately validates the actual NER2 row for every role
             // via paid_story_entry(), never exposing role data first.
             let entry = dof100_domain::native_entry_state::NativeEntryRoleState::validate_first_story_entry(
                 paid.quest().birth().profile(), paid.day(), 156, 155, paid.run(),
             ).map_err(|_| E::EntryStateInvalid)?;
-            let current = codec.decode(&bytes, &identity, revision, &entry).map_err(E::Job9FirstCombat)?;
+            let current = codec
+                .decode(&bytes, &identity, revision, &entry)
+                .map_err(E::Job9FirstCombat)?;
             if current.phase() == NativeJob9FirstCombatPhase::Paid {
                 return Err(E::InvalidRecord);
             }
@@ -847,7 +864,8 @@ impl MysqlPinnedJob9StageRepository {
             .as_ref()
             .ok_or(E::EntryStateInvalid)?
             .current(id)?;
-        if matches!(&role, CurrentJob9Payload::Combat(p) if p.paid_entry_witness() != entry.role()) {
+        if matches!(&role, CurrentJob9Payload::Combat(p) if p.paid_entry_witness() != entry.role())
+        {
             return Err(E::EntryStateInvalid);
         }
         let document = self.present_document(tx, stage.stage)?;

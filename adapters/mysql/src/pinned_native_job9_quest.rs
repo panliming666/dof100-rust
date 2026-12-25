@@ -45,9 +45,9 @@ pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterial
 #[path = "pinned_native_job9_room_session.rs"]
 mod room_session;
 pub use room_session::{
-    MysqlPinnedJob9RoomObservation, SyntheticSqlJob9RoomHostObservation,
-    SyntheticSqlJob9StoryRoomSession, MysqlPinnedJob9FirstXpReceipt, MysqlPinnedJob9FirstWearReceipt,
+    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt, MysqlPinnedJob9RoomObservation,
     SyntheticMysqlPinnedCombatConfig, SyntheticSqlJob9FirstCombatHostObservation,
+    SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
 };
 
 pub struct SyntheticMysqlPinnedQuestConfig {
@@ -190,13 +190,17 @@ impl MysqlPinnedJob9QuestCurrentRole {
     pub fn accepted_state(&self) -> Option<&ValidatedNativePinnedJob9QuestPayload> {
         match &self.row.role {
             CurrentJob9Payload::Accepted(p) => Some(p),
-            CurrentJob9Payload::Tutorial(_) | CurrentJob9Payload::StoryEntry(_) | CurrentJob9Payload::Combat(_) => None,
+            CurrentJob9Payload::Tutorial(_)
+            | CurrentJob9Payload::StoryEntry(_)
+            | CurrentJob9Payload::Combat(_) => None,
         }
     }
     pub fn tutorial_state(&self) -> Option<&ValidatedNativePinnedJob9TutorialPayload> {
         match &self.row.role {
             CurrentJob9Payload::Tutorial(p) => Some(p),
-            CurrentJob9Payload::Accepted(_) | CurrentJob9Payload::StoryEntry(_) | CurrentJob9Payload::Combat(_) => None,
+            CurrentJob9Payload::Accepted(_)
+            | CurrentJob9Payload::StoryEntry(_)
+            | CurrentJob9Payload::Combat(_) => None,
         }
     }
     pub fn story_entry_state(&self) -> Option<&ValidatedNativePinnedJob9StoryEntryPayload> {
@@ -205,8 +209,11 @@ impl MysqlPinnedJob9QuestCurrentRole {
             _ => None,
         }
     }
-    pub fn first_combat_state(&self) -> Option<&dof100_storage::native_pinned_job9_first_combat_codec::ValidatedNativePinnedJob9FirstCombatPayload> {
-        match &self.row.role { CurrentJob9Payload::Combat(p) => Some(p), _ => None }
+    pub fn first_combat_state(&self) -> Option<&dof100_storage::native_pinned_job9_first_combat_codec::ValidatedNativePinnedJob9FirstCombatPayload>{
+        match &self.row.role {
+            CurrentJob9Payload::Combat(p) => Some(p),
+            _ => None,
+        }
     }
     pub fn account(&self) -> &MysqlPinnedSkillAccountObservation {
         &self.row.account
@@ -388,7 +395,10 @@ impl MysqlPinnedJob9QuestRepository {
             let current =
                 self.inner
                     .read_current_any(tx, caller, member.identity.id, stage, &state)?;
-            if matches!(&current.role, CurrentJob9Payload::StoryEntry(_) | CurrentJob9Payload::Combat(_)) {
+            if matches!(
+                &current.role,
+                CurrentJob9Payload::StoryEntry(_) | CurrentJob9Payload::Combat(_)
+            ) {
                 return Err(E::StageUnsupportedScope);
             }
             if let CurrentJob9Payload::Tutorial(role) = &current.role
@@ -500,7 +510,11 @@ impl MysqlPinnedJob9QuestRepository {
         if self.inner.base.config.namespace == PinnedSkillNamespace::Combat17 && effects.is_none() {
             return Err(E::StageUnsupportedScope);
         }
-        if effects.is_some() && !matches!(self.inner.base.config.namespace, PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17)
+        if effects.is_some()
+            && !matches!(
+                self.inner.base.config.namespace,
+                PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17
+            )
         {
             return Err(E::StageUnsupportedScope);
         }

@@ -632,13 +632,18 @@ impl NativePinnedJob9FirstCombatCodec {
         {
             return Err(E::InvalidPayload);
         }
-        let n = u32::from_le_bytes(bytes[34..38].try_into().map_err(|_| E::InvalidPayload)?) as usize;
+        let n =
+            u32::from_le_bytes(bytes[34..38].try_into().map_err(|_| E::InvalidPayload)?) as usize;
         let end = HEADER.checked_add(n).ok_or(E::InvalidPayload)?;
         if end.checked_add(4).ok_or(E::InvalidPayload)? > bytes.len() {
             return Err(E::InvalidPayload);
         }
         self.paid
-            .decode(bytes.get(HEADER..end).ok_or(E::InvalidPayload)?, identity, 26)
+            .decode(
+                bytes.get(HEADER..end).ok_or(E::InvalidPayload)?,
+                identity,
+                26,
+            )
             .map_err(E::Paid)
     }
 
