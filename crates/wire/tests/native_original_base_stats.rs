@@ -441,14 +441,7 @@ fn unsupported_careers_or_levels_do_not_fallback_or_clamp() {
             Err(NativeBaseStatsError::UnsupportedCareer)
         );
     }
-    for job in (1..=15).filter(|job| ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].contains(job))
-    {
-        for grow in 1..=255 {
-            assert_eq!(
-                NativeOriginalBaseStats::new(job, 1, grow),
-                Err(NativeBaseStatsError::UnsupportedCareer)
-            );
-        }
+    for job in 0..=15 {
         for level in [0, 101, 255] {
             assert_eq!(
                 NativeOriginalBaseStats::new(job, level, 0),
@@ -622,6 +615,7 @@ fn original_job0_growth_has_five_branch_rows_and_no_separate_awakened_base_growt
 
 #[test]
 fn only_verified_numeric_stage_and_branch_ranges_are_accepted() {
+    let mut accepted_nonzero = 0;
     for (job, last_branch) in [
         (0, 5),
         (1, 4),
@@ -638,6 +632,7 @@ fn only_verified_numeric_stage_and_branch_ranges_are_accepted() {
         (12, 4),
         (13, 4),
         (14, 4),
+        (15, 4),
     ] {
         for raw in 1..=255 {
             let (branch, stage) = (raw & 15, raw >> 4);
@@ -656,7 +651,9 @@ fn only_verified_numeric_stage_and_branch_ranges_are_accepted() {
                 if level < min_level {
                     assert_eq!(result, Err(NativeBaseStatsError::InvalidAwakeningLevel));
                 } else {
+                    assert!(result.is_ok());
                     assert_eq!(result, NativeOriginalBaseStats::new(job, level, branch));
+                    accepted_nonzero += 1;
                 }
             }
         }
@@ -669,6 +666,10 @@ fn only_verified_numeric_stage_and_branch_ranges_are_accepted() {
             }
         }
     }
+    // 61 nonzero unawakened branches (100 levels each) plus 63
+    // original awakening profiles per stage (50..100, 75..100, 100).
+    // Together with the 1600 raw0 values: 12614 numeric combinations.
+    assert_eq!(accepted_nonzero, 11_014);
 }
 
 // Same independent source arithmetic, original female swordman base
@@ -2612,6 +2613,150 @@ fn original_female_priest_growth_preserves_four_source_branches_and_distinct_loa
     for raw in [5, 0x15, 0x25, 0x35] {
         assert_eq!(
             NativeOriginalBaseStats::new(14, 100, raw),
+            Err(NativeBaseStatsError::UnsupportedCareer)
+        );
+    }
+}
+
+// All four original gunblader advanced branches, independently computed
+// from actual source rows. This closes the 16-career static table only.
+const JOB15_BRANCH_GOLDENS: [(u8, u8, &str); 20] = [
+    (
+        1,
+        1,
+        "ec2c0000e02e000046004600320032000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000d0dd06000000f401342100002823401f7017301120a107006400000000000000",
+    ),
+    (
+        1,
+        2,
+        "e02e0000a82f00007d007d0055005500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000088e9060000000d02342100002823401f8417301120a107006400000000000000",
+    ),
+    (
+        1,
+        50,
+        "a08c000028550000cd0acd0ae506e5060000000000000000000000000000000000000000000000000000000000000000000000000000000000000000081c09000000bd06342100002823401f441b301120a107006400000000000000",
+    ),
+    (
+        1,
+        75,
+        "74bd0000b06800002c102c10500a500a000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000410a0000002e09342100002823401f381d301120a107006400000000000000",
+    ),
+    (
+        1,
+        100,
+        "48ee0000387c00008b158b15bb0dbb0d0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f8650b0000009f0b342100002823401f2c1f301120a107006400000000000000",
+    ),
+    (
+        2,
+        1,
+        "ec2c0000e02e000046004600320032000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000d0dd06000000f401342100002823401f7017301120a107006400000000000000",
+    ),
+    (
+        2,
+        2,
+        "e02e0000a82f0000780078005a005a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000088e9060000000d02342100002823401f8417301120a107006400000000000000",
+    ),
+    (
+        2,
+        50,
+        "a08c000028550000d809d809da07da070000000000000000000000000000000000000000000000000000000000000000000000000000000000000000081c09000000bd06342100002823401f441b301120a107006400000000000000",
+    ),
+    (
+        2,
+        75,
+        "74bd0000b0680000ba0eba0ec20bc20b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000410a0000002e09342100002823401f381d301120a107006400000000000000",
+    ),
+    (
+        2,
+        100,
+        "48ee0000387c00009c139c13aa0faa0f0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f8650b0000009f0b342100002823401f2c1f301120a107006400000000000000",
+    ),
+    (
+        3,
+        1,
+        "ec2c0000e02e000046004600320032000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000d0dd06000000f401342100002823401f7017301120a107006400000000000000",
+    ),
+    (
+        3,
+        2,
+        "e02e0000a82f00007a00780055005d00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000088e9060000000d02342100002823401f8417301120a107006400000000000000",
+    ),
+    (
+        3,
+        50,
+        "a08c0000285500003a0ad809e5066d080000000000000000000000000000000000000000000000000000000000000000000000000000000000000000081c09000000bd06342100002823401f441b301120a107006400000000000000",
+    ),
+    (
+        3,
+        75,
+        "74bd0000b06800004e0fba0e500aa00c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000410a0000002e09342100002823401f381d301120a107006400000000000000",
+    ),
+    (
+        3,
+        100,
+        "48ee0000387c000062149c13bb0dd3100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f8650b0000009f0b342100002823401f2c1f301120a107006400000000000000",
+    ),
+    (
+        4,
+        1,
+        "ec2c0000e02e000046004600320032000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000d0dd06000000f401342100002823401f7017301120a107006400000000000000",
+    ),
+    (
+        4,
+        2,
+        "952e0000f82f0000690069006900690000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005ce8060000002602342100002823401f7a17301120a107006400000000000000",
+    ),
+    (
+        4,
+        50,
+        "457e000078640000f906f906b90ab90a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000009ce208000000860b342100002823401f5a19301120a107006400000000000000",
+    ),
+    (
+        4,
+        75,
+        "c6a70000d07f0000640a640a18101810000000000000000000000000000000000000000000000000000000000000000000000000000000000000000048ea090000006810342100002823401f541a301120a107006400000000000000",
+    ),
+    (
+        4,
+        100,
+        "47d10000289b0000cf0dcf0d771577150000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f4f10a0000004a15342100002823401f4e1b301120a107006400000000000000",
+    ),
+];
+
+#[test]
+fn original_gunblader_growth_preserves_four_source_branches_and_distinct_load() {
+    for (branch, level, expected) in JOB15_BRANCH_GOLDENS {
+        let stage0 = NativeOriginalBaseStats::new(15, level, branch).unwrap();
+        assert_eq!(stage0.body().as_slice(), hex(expected));
+        for (stage, minimum) in [(1, 50), (2, 75), (3, 100)] {
+            let raw = (stage << 4) | branch;
+            if level >= minimum {
+                assert_eq!(
+                    NativeOriginalBaseStats::new(15, level, raw),
+                    Ok(stage0.clone())
+                );
+            } else {
+                assert_eq!(
+                    NativeOriginalBaseStats::new(15, level, raw),
+                    Err(NativeBaseStatsError::InvalidAwakeningLevel)
+                );
+            }
+        }
+    }
+    let third = NativeOriginalBaseStats::new(15, 100, 0x33).unwrap();
+    assert_eq!(
+        [8, 10, 12, 14].map(|offset| u16_at(third.body(), offset)),
+        [5218, 5020, 3515, 4307]
+    );
+    let fourth = NativeOriginalBaseStats::new(15, 100, 0x34).unwrap();
+    assert_eq!(
+        (u32_at(fourth.body(), 0), u32_at(fourth.body(), 4)),
+        (53_575, 39_720)
+    );
+    assert_eq!(u32_at(fourth.body(), 60), 717_300);
+    for raw in [5, 0x15, 0x25, 0x35] {
+        assert_eq!(
+            NativeOriginalBaseStats::new(15, 100, raw),
             Err(NativeBaseStatsError::UnsupportedCareer)
         );
     }
