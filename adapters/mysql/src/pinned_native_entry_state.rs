@@ -12,7 +12,6 @@ use dof100_domain::{
     native_fresh_role::NativeFreshRoleProfile,
     native_pinned_roster::NativePinnedRosterMember,
 };
-use dof100_storage::native_pinned_skill_codec::ValidatedNativePinnedSkillPayload;
 use mysql::{Transaction, prelude::Queryable};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -273,6 +272,11 @@ impl LockedEntryState {
             .all(|(id, row)| other.roles.get(id) == Some(row))
     }
 }
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct AdminEntryState {
+    accounts: BTreeMap<AccountId, AccountEntryRecord>,
+    roles: BTreeMap<CharacterId, RoleEntryRecord>,
+}
 type RawRoleRow = (AccountId, u64, Vec<u8>);
 pub(super) struct EntryRows {
     accounts: BTreeMap<AccountId, AccountEntryRecord>,
@@ -334,10 +338,10 @@ impl EntryRows {
     }
     pub(super) fn validate_role(
         &mut self,
-        role: &ValidatedNativePinnedSkillPayload,
-        caller: AccountId,
+        identity: &NativePinnedRosterMember,
+        birth: &NativeFreshRoleProfile,
+        caller: Option<AccountId>,
     ) -> Result<(), E> {
-        let identity = role.identity();
         let (owner, revision, bytes) = self
             .unvalidated
             .remove(&identity.id)
@@ -345,8 +349,8 @@ impl EntryRows {
         if owner != identity.owner {
             return Err(E::EntryStateInvalid);
         }
-        let state = RoleEntryRecord::decode(identity, role.birth().profile(), revision, bytes)?;
-        if owner == caller && self.caller_validated.insert(identity.id, state).is_some() {
+        let state = RoleEntryRecord::decode(identity, birth, revision, bytes)?;
+        if caller.is_none_or(|caller| owner == caller) && self.caller_validated.insert(identity.id, state).is_some() {
             return Err(E::EntryStateInvalid);
         }
         Ok(())
@@ -359,6 +363,12 @@ impl EntryRows {
             account: self.accounts.remove(&caller).ok_or(E::EntryStateInvalid)?,
             roles: self.caller_validated,
         })
+    }
+    pub(super) fn finish_admin(self) -> Result<AdminEntryState, E> {
+        if !self.unvalidated.is_empty() {
+            return Err(E::EntryStateInvalid);
+        }
+        Ok(AdminEntryState { accounts: self.accounts, roles: self.caller_validated })
     }
 }
 

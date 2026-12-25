@@ -1,4 +1,4 @@
-name: Rust SQL待入场独占预检
+name: Rust 阶段角色事务及 SQL 待入场预检
 on:
   push:
     branches: ['ci/rust-next-format']
