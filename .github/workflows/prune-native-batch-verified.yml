@@ -1,0 +1,63 @@
+name: 清理已验证合入原版功能分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-native-batch-verified.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "6dba06398e27997d45230fed061e0784f6f83614"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "6dba06398e27997d45230fed061e0784f6f83614"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent cc9e5e69ad01fbe527761bced91214a49c503fdd'
+          test "$(git ls-remote origin refs/heads/feature/native-dgn3-starter-wear | cut -f1)" = "cc9e5e69ad01fbe527761bced91214a49c503fdd"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 5b11f869b69edfa09ddbaa82355244324c4f7f6a'
+          test "$(git ls-remote origin refs/heads/feature/native-dgn3-ground-ledger | cut -f1)" = "5b11f869b69edfa09ddbaa82355244324c4f7f6a"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent f41f56cbee1cbedde204835dc993b7bf89287de1'
+          test "$(git ls-remote origin refs/heads/feature/native-job9-town-starter-move | cut -f1)" = "f41f56cbee1cbedde204835dc993b7bf89287de1"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent c40eccfc097ee0bbed996a8ed6f86d8eb8b3800b'
+          test "$(git ls-remote origin refs/heads/feature/native-shared-npc-materials | cut -f1)" = "c40eccfc097ee0bbed996a8ed6f86d8eb8b3800b"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 0fd084bfb53372b867b0d211d573121a0bbc29f3'
+          test "$(git ls-remote origin refs/heads/feature/native-shared-npc-wire-proof | cut -f1)" = "0fd084bfb53372b867b0d211d573121a0bbc29f3"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 856ecc9e68f90a4c51242363713526bca8282cc3'
+          test "$(git ls-remote origin refs/heads/feature/native-job9-tutorial-wear-scope | cut -f1)" = "856ecc9e68f90a4c51242363713526bca8282cc3"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 37a378552b29350883f5935e26f5f85efacbbc1b'
+          test "$(git ls-remote origin refs/heads/feature/native-ground-pickup-wire | cut -f1)" = "37a378552b29350883f5935e26f5f85efacbbc1b"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 7e951713e85ab0c4660a8cc42cb807f5f5e21838'
+          test "$(git ls-remote origin refs/heads/feature/native-ground-death-shape | cut -f1)" = "7e951713e85ab0c4660a8cc42cb807f5f5e21838"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent dbe812c5b2a7a5939c56e9587b3f9dbf628cc3f8'
+          test "$(git ls-remote origin refs/heads/feature/native-shared-resume3763 | cut -f1)" = "dbe812c5b2a7a5939c56e9587b3f9dbf628cc3f8"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 8be0e27e750131fa6391adafce82fcf2fa3a1c5c'
+          test "$(git ls-remote origin refs/heads/feature/native-job9-town-move-quest | cut -f1)" = "8be0e27e750131fa6391adafce82fcf2fa3a1c5c"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent c2e5988487cb8aa3079fc9342cabc17081a12340'
+          test "$(git ls-remote origin refs/heads/feature/native-dgn3-ground-roll | cut -f1)" = "c2e5988487cb8aa3079fc9342cabc17081a12340"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 5eafc11dc144ee3b9ab25793733270f6c0056884'
+          test "$(git ls-remote origin refs/heads/feature/native-starter-c26-actual-wire-proof | cut -f1)" = "5eafc11dc144ee3b9ab25793733270f6c0056884"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent c10747887cece8ca2daa156e1f006640d1c23645'
+          test "$(git ls-remote origin refs/heads/feature/native-memory-account-pending-lease | cut -f1)" = "c10747887cece8ca2daa156e1f006640d1c23645"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent da5cd1eeac407f7a4c6d53455eae9e3e373c2ba8'
+          test "$(git ls-remote origin refs/heads/feature/sql-pending-account-exclusivity | cut -f1)" = "da5cd1eeac407f7a4c6d53455eae9e3e373c2ba8"
+          git push --atomic --force-with-lease=refs/heads/feature/native-dgn3-starter-wear:cc9e5e69ad01fbe527761bced91214a49c503fdd --force-with-lease=refs/heads/feature/native-dgn3-ground-ledger:5b11f869b69edfa09ddbaa82355244324c4f7f6a --force-with-lease=refs/heads/feature/native-job9-town-starter-move:f41f56cbee1cbedde204835dc993b7bf89287de1 --force-with-lease=refs/heads/feature/native-shared-npc-materials:c40eccfc097ee0bbed996a8ed6f86d8eb8b3800b --force-with-lease=refs/heads/feature/native-shared-npc-wire-proof:0fd084bfb53372b867b0d211d573121a0bbc29f3 --force-with-lease=refs/heads/feature/native-job9-tutorial-wear-scope:856ecc9e68f90a4c51242363713526bca8282cc3 --force-with-lease=refs/heads/feature/native-ground-pickup-wire:37a378552b29350883f5935e26f5f85efacbbc1b --force-with-lease=refs/heads/feature/native-ground-death-shape:7e951713e85ab0c4660a8cc42cb807f5f5e21838 --force-with-lease=refs/heads/feature/native-shared-resume3763:dbe812c5b2a7a5939c56e9587b3f9dbf628cc3f8 --force-with-lease=refs/heads/feature/native-job9-town-move-quest:8be0e27e750131fa6391adafce82fcf2fa3a1c5c --force-with-lease=refs/heads/feature/native-dgn3-ground-roll:c2e5988487cb8aa3079fc9342cabc17081a12340 --force-with-lease=refs/heads/feature/native-starter-c26-actual-wire-proof:5eafc11dc144ee3b9ab25793733270f6c0056884 --force-with-lease=refs/heads/feature/native-memory-account-pending-lease:c10747887cece8ca2daa156e1f006640d1c23645 --force-with-lease=refs/heads/feature/sql-pending-account-exclusivity:da5cd1eeac407f7a4c6d53455eae9e3e373c2ba8 origin :refs/heads/feature/native-dgn3-starter-wear :refs/heads/feature/native-dgn3-ground-ledger :refs/heads/feature/native-job9-town-starter-move :refs/heads/feature/native-shared-npc-materials :refs/heads/feature/native-shared-npc-wire-proof :refs/heads/feature/native-job9-tutorial-wear-scope :refs/heads/feature/native-ground-pickup-wire :refs/heads/feature/native-ground-death-shape :refs/heads/feature/native-shared-resume3763 :refs/heads/feature/native-job9-town-move-quest :refs/heads/feature/native-dgn3-ground-roll :refs/heads/feature/native-starter-c26-actual-wire-proof :refs/heads/feature/native-memory-account-pending-lease :refs/heads/feature/sql-pending-account-exclusivity
+          test -z "$(git ls-remote origin refs/heads/feature/native-dgn3-starter-wear)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-dgn3-ground-ledger)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-job9-town-starter-move)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-shared-npc-materials)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-shared-npc-wire-proof)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-job9-tutorial-wear-scope)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-ground-pickup-wire)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-ground-death-shape)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-shared-resume3763)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-job9-town-move-quest)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-dgn3-ground-roll)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-starter-c26-actual-wire-proof)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-memory-account-pending-lease)"
+          test -z "$(git ls-remote origin refs/heads/feature/sql-pending-account-exclusivity)"
