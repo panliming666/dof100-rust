@@ -347,7 +347,10 @@ fn check_first_response(prepared: &PreparedEarlyC31Parts) {
     let frames = prepared.parts();
     assert_eq!(frames.len(), 3);
     assert_eq!(
-        frames.iter().map(|f| (f.key().class, f.key().opcode)).collect::<Vec<_>>(),
+        frames
+            .iter()
+            .map(|f| (f.key().class, f.key().opcode))
+            .collect::<Vec<_>>(),
         [(1, 31), (0, 345), (0, 561)]
     );
     assert_eq!(frames[0].body(), &[1, 0x49, 0x0c, 1, 0, 0, 0, 0]);

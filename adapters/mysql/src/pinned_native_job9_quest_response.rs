@@ -13,7 +13,13 @@ impl MysqlPinnedJob9QuestRepository {
         caller: AccountId,
         selected: &MysqlPinnedJob9QuestSelection<'_>,
         body: &[u8],
-    ) -> Result<(MysqlPinnedJob9QuestOutcome, Result<PreparedEarlyC31Parts, E>), E> {
+    ) -> Result<
+        (
+            MysqlPinnedJob9QuestOutcome,
+            Result<PreparedEarlyC31Parts, E>,
+        ),
+        E,
+    > {
         let outcome = self.accept_c31(caller, selected, body)?;
         let prepared = self.prepare_c31_current_parts(caller, selected, body, &outcome);
         Ok((outcome, prepared))
@@ -67,8 +73,7 @@ impl MysqlPinnedJob9QuestRepository {
                 if !known {
                     return Err(E::InvalidRecord);
                 }
-                PreparedEarlyC31Parts::from_observed_known_rejection()
-                    .map_err(|_| E::InvalidRecord)
+                PreparedEarlyC31Parts::from_observed_known_rejection().map_err(|_| E::InvalidRecord)
             }
         }
     }

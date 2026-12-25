@@ -176,12 +176,19 @@ fn admit_ready(
         dof100_server::native_early_c31_parts::EarlyC31PartKind::IncompleteFirstAcceptance
     );
     assert_eq!(
-        parts.parts().iter().map(|f| (f.key().class, f.key().opcode)).collect::<Vec<_>>(),
+        parts
+            .parts()
+            .iter()
+            .map(|f| (f.key().class, f.key().opcode))
+            .collect::<Vec<_>>(),
         [(1, 31), (0, 345), (0, 561)]
     );
     assert_eq!(parts.parts()[0].body(), &[1, 0x49, 0x0c, 1, 0, 0, 0, 0]);
     assert_eq!(parts.parts()[1].body(), &[0; 20]);
-    assert_eq!(parts.parts()[2].body(), &[1, 0, 0, 0, 0x49, 0x0c, 1, 0, 0, 0]);
+    assert_eq!(
+        parts.parts()[2].body(),
+        &[1, 0, 0, 0, 0x49, 0x0c, 1, 0, 0, 0]
+    );
     r.current().clone()
 }
 fn observed(role: &MysqlPinnedJob9QuestCurrentRole, run: u64) -> TrustedNativeJob9StoryEntrance {
