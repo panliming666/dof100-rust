@@ -799,13 +799,7 @@ fn mysql_pinned_native_entry_state_contract() {
     let (first, second) = std::thread::scope(|scope| {
         let a = scope.spawn(|| {
             barrier.wait();
-            account_host.reserve_pending_entry(
-                owner(1),
-                &mut one,
-                &final_list,
-                &final_first,
-                NOW,
-            )
+            account_host.reserve_pending_entry(owner(1), &mut one, &final_list, &final_first, NOW)
         });
         let b = scope.spawn(|| {
             barrier.wait();
@@ -820,27 +814,21 @@ fn mysql_pinned_native_entry_state_contract() {
         (a.join().unwrap(), b.join().unwrap())
     });
     let (winner, loser, reservation, winner_proof, loser_proof) = match (first, second) {
-        (Ok(receipt), Err(LE::BusyAccount)) => (
-            &mut one,
-            &mut two,
-            receipt,
-            &final_first,
-            &final_prepared,
-        ),
-        (Err(LE::BusyAccount), Ok(receipt)) => (
-            &mut two,
-            &mut one,
-            receipt,
-            &final_prepared,
-            &final_first,
-        ),
+        (Ok(receipt), Err(LE::BusyAccount)) => {
+            (&mut one, &mut two, receipt, &final_first, &final_prepared)
+        }
+        (Err(LE::BusyAccount), Ok(receipt)) => {
+            (&mut two, &mut one, receipt, &final_prepared, &final_first)
+        }
         _ => panic!("same account must not reserve two distinct roles"),
     };
-    assert!(reservation.same_reservation(
-        &account_host
-            .reserve_pending_entry(owner(1), winner, &final_list, winner_proof, NOW)
-            .unwrap()
-    ));
+    assert!(
+        reservation.same_reservation(
+            &account_host
+                .reserve_pending_entry(owner(1), winner, &final_list, winner_proof, NOW)
+                .unwrap()
+        )
+    );
     assert_eq!(
         account_host
             .reserve_pending_entry(owner(1), loser, &final_list, winner_proof, NOW)
@@ -875,11 +863,13 @@ fn mysql_pinned_native_entry_state_contract() {
     account_host
         .close_pending_entry_connection(owner(1), winner)
         .unwrap();
-    assert!(next_account_role.same_reservation(
-        &account_host
-            .reserve_pending_entry(owner(1), loser, &final_list, loser_proof, NOW)
-            .unwrap()
-    ));
+    assert!(
+        next_account_role.same_reservation(
+            &account_host
+                .reserve_pending_entry(owner(1), loser, &final_list, loser_proof, NOW)
+                .unwrap()
+        )
+    );
     account_host
         .close_pending_entry_connection(owner(1), loser)
         .unwrap();
