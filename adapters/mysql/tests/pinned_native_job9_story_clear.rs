@@ -45,14 +45,14 @@ fn owner(n: u64) -> AccountId {
 fn id(n: u64) -> CharacterId {
     CharacterId::new(n).unwrap()
 }
-fn config(stage: Option<&str>) -> Result<SyntheticMysqlPinnedFullCombatConfig, E> {
+fn config(stage: Option<&str>) -> Result<SyntheticMysqlPinnedStoryClearConfig, E> {
     let hex = std::env::var("DOF100_MYSQL_TEST_MARKER").expect("schema20 disposable marker");
     let mut marker = [0; 16];
     assert_eq!(hex.len(), 32);
     for (i, byte) in marker.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap();
     }
-    SyntheticMysqlPinnedFullCombatConfig::new(
+    SyntheticMysqlPinnedStoryClearConfig::new(
         &PathBuf::from(std::env::var("DOF100_MYSQL_TEST_SOCKET_DIR").expect("isolated socket")),
         std::env::var("DOF100_MYSQL_TEST_PASSWORD").expect("isolated password"),
         nz(1),
@@ -523,16 +523,16 @@ fn mysql_pinned_job9_story_clear_contract(){
     let day=paid.entry_state().role().fatigue().day().unwrap();
     let ready=full(&repo,1,&paid,&mut session,true,true);assert_eq!(ready.payload().revision(),56);
     let materials=repo.observe_account_materials(owner(1)).unwrap();
-    let observed=observed_clear(&ready,&session,400290164,400150177,975);
+    let first_clear=observed_clear(&ready,&session,400290164,400150177,975);
     let h=host_for(&session,day).room;
-    let mut bad=observed;bad.effects.activity_or_recommended_side_effects_possible=None;
+    let mut bad=first_clear;bad.effects.activity_or_recommended_side_effects_possible=None;
     assert!(repo.observe_full_story_clear(owner(1),&mut session,h,Some(bad)).is_err());
-    bad=observed;bad.round.observed_free_item=100270550;
+    bad=first_clear;bad.round.observed_free_item=100270550;
     assert!(repo.observe_full_story_clear(owner(1),&mut session,h,Some(bad)).is_err());
-    bad=observed;bad.facts.adventure_level=Some(2);
+    bad=first_clear;bad.facts.adventure_level=Some(2);
     assert!(repo.observe_full_story_clear(owner(1),&mut session,h,Some(bad)).is_err());
     assert_eq!(repo.load_full_combat_role(owner(1),id(100)).unwrap(),ready);
-    let MysqlPinnedStoryClearObservation::Committed(receipt)=repo.observe_full_story_clear(owner(1),&mut session,h,Some(observed)).unwrap() else{panic!("actual clear result");};
+    let MysqlPinnedStoryClearObservation::Committed(receipt)=repo.observe_full_story_clear(owner(1),&mut session,h,Some(first_clear)).unwrap() else{panic!("actual clear result");};
     let actual=receipt.current;
     assert_eq!(actual.payload().revision(),57);assert_eq!(actual.payload().live_progression().total_exp(),7972);
     assert_eq!(actual.payload().live_progression().natural_points().sp,120);
@@ -547,12 +547,12 @@ fn mysql_pinned_job9_story_clear_contract(){
     assert_eq!(actual.account().canonical_bytes(),&from_hex(ACCOUNT1));
     assert_eq!(receipt.before_progress.progress().experience,1981);
     assert_eq!(receipt.after_progress.progress().experience,2391);
-    assert_eq!(receipt.observed_frozen_round,observed.round);
+    assert_eq!(receipt.observed_frozen_round,first_clear.round);
     assert_eq!(actual.entry_state(),ready.entry_state());
     assert_eq!(repo.observe_account_materials(owner(1)).unwrap(),materials);
     let replay_host=host_for(&session,day).room;
     assert!(matches!(repo.observe_full_story_clear(owner(1),&mut session,replay_host,None).unwrap(),MysqlPinnedStoryClearObservation::ReplayNoNewResult));
-    assert!(repo.observe_full_story_clear(owner(1),&mut session,replay_host,Some(observed)).is_err());
+    assert!(repo.observe_full_story_clear(owner(1),&mut session,replay_host,Some(first_clear)).is_err());
     assert_eq!(repo.load_story_clear_role(owner(1),id(100)).unwrap(),actual);
     create(&repo,5,NON_BMP,id(101));let(paid5,mut s5)=paid_loaded(&repo,5,id(101),8,639_337_942_332_072_450);
     let ready5=full(&repo,5,&paid5,&mut s5,false,true);assert_eq!(ready5.payload().revision(),55);
