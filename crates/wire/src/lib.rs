@@ -342,3 +342,9 @@ pub use native_selection4::{
     NATIVE_SELECTION4_NO_PERK_BYTES, NATIVE_SELECTION4_REPLY_KEY, NativeSelection4Refusal,
     NativeSelection4Request, OrdinarySelection4Facts, PreparedOrdinarySelection4Body,
 };
+
+mod native_selection_parts;
+pub use native_selection_parts::{
+    ACCOUNT_TUTORIAL715_KEY, INFORM_NOTICES426_KEY, NativeSelectionListError,
+    NativeSelectionStaticPart, PreparedAccountTutorial715, PreparedInformNotices426,
+};

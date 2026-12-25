@@ -1,4 +1,5 @@
 //! Independent schema9 pinned-profile native skill fixture, never the legacy character adapter or a real account service.
+use crate::pinned_native_creation5::TrustedMysqlNativeCreation5Selection;
 use dof100_domain::{
     AccountId, CharacterId, NativeBirthCareer, NativeRealmKey, NativeRosterAccount,
     native_birth_item_ledger::BirthEquipmentPosition,
@@ -551,6 +552,53 @@ impl LockedRealm {
     }
 }
 
+/// Read-only admission errors, not C4 success/failure packets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MysqlPinnedSkillSelectionError {
+    WrongSelection,
+    WrongChannel,
+    StaleSelection,
+    InvalidIndex,
+    Storage(MysqlPinnedSkillError),
+}
+
+/// Issued only by this actual repository after an already-authorized host
+/// list observation. Public descriptive rows cannot mint or restore it.
+pub struct MysqlPinnedSkillSelectionList<'a> {
+    repository: &'a MysqlPinnedSkillRepository,
+    token: Arc<()>,
+    account: MysqlPinnedSkillAccountObservation,
+    snapshot: NativeLiveRosterSnapshot,
+    roles: BTreeMap<CharacterId, ValidatedNativePinnedSkillPayload>,
+}
+impl MysqlPinnedSkillSelectionList<'_> {
+    pub fn account(&self)->&MysqlPinnedSkillAccountObservation { &self.account }
+    pub fn snapshot(&self)->&NativeLiveRosterSnapshot { &self.snapshot }
+}
+
+/// Actual scoped current row read, not an online registration, a selected
+/// game session, a Town transition or permission to send any C4 ACK.
+pub struct MysqlPinnedSkillSelectionAdmission<'a> {
+    repository: &'a MysqlPinnedSkillRepository,
+    token: Arc<()>,
+    role: ValidatedNativePinnedSkillPayload,
+    account: MysqlPinnedSkillAccountObservation,
+    roster_index: u16,
+}
+impl MysqlPinnedSkillSelectionAdmission<'_> {
+    pub fn role(&self)->&ValidatedNativePinnedSkillPayload { &self.role }
+    pub fn account(&self)->&MysqlPinnedSkillAccountObservation { &self.account }
+    pub fn roster_index(&self)->u16 { self.roster_index }
+    pub fn belongs_to(&self,list:&MysqlPinnedSkillSelectionList<'_>)->bool {
+        std::ptr::eq(self.repository,list.repository)
+            && Arc::ptr_eq(&self.token,&list.token)
+            && self.account==list.account
+            && list.snapshot.rows.get(usize::from(self.roster_index))
+                .is_some_and(|row| &row.identity==self.role.identity() && row.role_revision==self.role.revision())
+            && list.roles.get(&self.role.identity().id)==Some(&self.role)
+    }
+}
+
 pub struct MysqlPinnedSkillRepository {
     config: SyntheticMysqlPinnedSkillConfig,
     birth_codec: NativePinnedBirthCodec,
@@ -818,6 +866,61 @@ impl MysqlPinnedSkillRepository {
             self.lock_realm(tx, realm, caller)?
                 .live_roster(realm, caller)
         })
+    }
+
+    /// Restrict this prerequisite to trusted host ordinary-channel type 22.
+    /// A current C5/list-boundary selection from this concrete repository
+    /// is required; neither raw N2 nor arbitrary public account data suffice.
+    pub fn issue_ordinary_selection_list<'a>(
+        &'a self, authorized_caller: AccountId,
+        host_selection: &TrustedMysqlNativeCreation5Selection<'a>,
+        trusted_host_channel_type: u8,
+    )->Result<MysqlPinnedSkillSelectionList<'a>,MysqlPinnedSkillSelectionError> {
+        use MysqlPinnedSkillSelectionError as E;
+        if !host_selection.belongs_to(self) || host_selection.account().owner!=authorized_caller {
+            return Err(E::WrongSelection);
+        }
+        if trusted_host_channel_type!=22 { return Err(E::WrongChannel); }
+        let before=host_selection.account();
+        self.transaction(|tx| {
+            let current=self.lock_realm(tx,before.realm,authorized_caller)?;
+            let account=current.observe(before.realm,authorized_caller)?;
+            if account.wallet.is_none() { return Err(MysqlPinnedSkillError::UnknownWallet); }
+            if &account!=before { return Err(MysqlPinnedSkillError::StaleRole); }
+            let snapshot=current.live_roster(before.realm,authorized_caller)?;
+            Ok(MysqlPinnedSkillSelectionList { repository:self,token:Arc::new(()),account,snapshot,roles:current.caller_roles })
+        }).map_err(|e| if e==MysqlPinnedSkillError::StaleRole { E::StaleSelection } else { E::Storage(e) })
+    }
+
+    /// Resolve the original display index using the exact complete list that
+    /// was actually issued in this process. Re-read every current scoped
+    /// row beneath the realm/account lock, with no state mutation.
+    pub fn observe_selection_admission<'a>(
+        &'a self, authorized_caller:AccountId,
+        issued:&MysqlPinnedSkillSelectionList<'a>, roster_index:u16,
+    )->Result<MysqlPinnedSkillSelectionAdmission<'a>,MysqlPinnedSkillSelectionError> {
+        use MysqlPinnedSkillSelectionError as E;
+        if !std::ptr::eq(self,issued.repository) || issued.account.owner!=authorized_caller {
+            return Err(E::WrongSelection);
+        }
+        // The nested result distinguishes valid readonly rejection from
+        // repository/transaction errors without substituting a fake ACK.
+        self.transaction(|tx| {
+            let current=self.lock_realm(tx,issued.account.realm,authorized_caller)?;
+            let account=current.observe(issued.account.realm,authorized_caller)?;
+            if account.wallet.is_none() { return Ok(Err(E::Storage(MysqlPinnedSkillError::UnknownWallet))); }
+            let snapshot=current.live_roster(issued.account.realm,authorized_caller)?;
+            if account!=issued.account || snapshot!=issued.snapshot || current.caller_roles!=issued.roles {
+                return Ok(Err(E::StaleSelection));
+            }
+            let Some(row)=snapshot.rows.get(usize::from(roster_index)) else { return Ok(Err(E::InvalidIndex)); };
+            let role=current.caller_roles.get(&row.identity.id).ok_or(MysqlPinnedSkillError::InvalidRecord)?;
+            if role.identity()!=&row.identity || role.revision()!=row.role_revision || row.identity.owner!=authorized_caller {
+                return Err(MysqlPinnedSkillError::InvalidRecord);
+            }
+            Ok(Ok(MysqlPinnedSkillSelectionAdmission {repository:self,token:Arc::clone(&issued.token),
+                role:role.clone(),account,roster_index}))
+        }).map_err(E::Storage)?
     }
 
     pub fn plan_birth(

@@ -26,6 +26,10 @@ impl TrustedNativeCreation5Selection<'_> {
     pub fn account(&self) -> &NativePinnedBirthAccountObservation {
         &self.account
     }
+
+    pub(crate) fn belongs_to(&self, repository: &MemoryNativeBirthRepository) -> bool {
+        std::ptr::eq(self.repository, repository)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
