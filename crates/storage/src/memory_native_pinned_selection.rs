@@ -1,10 +1,14 @@
 //! Read-only ordinary C4 admission against the actual closed native Memory realm.
 //! No selected/online mutation, permission to enter Town, C4 ACK, or shared document authority.
 use super::super::{MemoryNativeBirthError, MemoryNativeBirthRepository};
-use super::{NativePinnedBirthAccountObservation, NativePinnedCommittedRoleRecord, check_profile};
+use super::{
+    NativePinnedBirthAccountObservation, NativePinnedCommittedRoleRecord, check_profile,
+    MemoryNativeSharedDocumentError, NativePinnedMemorySharedDocumentObservation,
+};
+use crate::native_shared_document::NativeSharedDocumentRevision;
 use crate::native_live_roster::NativeLiveRosterSnapshot;
 use dof100_domain::{AccountId, NativeRealmKey};
-use std::sync::Arc;
+use std::{num::NonZeroU64, sync::Arc};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum MemoryNativeSelectionError {
@@ -16,6 +20,7 @@ pub enum MemoryNativeSelectionError {
     StaleList,
     IndexOutOfRange,
     InvalidRoster,
+    SharedDocument(MemoryNativeSharedDocumentError),
 }
 
 /// Actual complete owner list captured under one lock, only from a trusted host selection.
@@ -25,6 +30,7 @@ pub struct NativePinnedMemorySelectionList<'a> {
     token: Arc<()>,
     account: NativePinnedBirthAccountObservation,
     snapshot: NativeLiveRosterSnapshot,
+    document_revision: NativeSharedDocumentRevision,
     rows: Vec<NativePinnedCommittedRoleRecord>,
 }
 
@@ -36,17 +42,22 @@ impl NativePinnedMemorySelectionList<'_> {
     pub fn snapshot(&self) -> &NativeLiveRosterSnapshot {
         &self.snapshot
     }
+
+    pub fn document_revision(&self) -> NativeSharedDocumentRevision {
+        self.document_revision
+    }
 }
 
 /// Verified read-only pending admission, not a selected or online role.
-/// Original shared mail/event/dungeon authority, online exclusivity, reconciliation, and the
-/// complete initial notification batch have not been implemented for this native realm.
+/// At most the actual pristine shared document may be confirmed; online exclusivity,
+/// reconciliation and complete initial notification batch remain unsupported.
 pub struct NativePinnedMemorySelectionAdmission<'a> {
     repository: &'a MemoryNativeBirthRepository,
     token: Arc<()>,
     role: NativePinnedCommittedRoleRecord,
     account: NativePinnedBirthAccountObservation,
     roster_index: u16,
+    confirmed_document_revision: Option<NonZeroU64>,
 }
 
 impl NativePinnedMemorySelectionAdmission<'_> {
@@ -60,6 +71,11 @@ impl NativePinnedMemorySelectionAdmission<'_> {
 
     pub fn roster_index(&self) -> u16 {
         self.roster_index
+    }
+
+    /// Document-only readiness, never selected/online/Town or a C4 success.
+    pub fn confirmed_document_revision(&self) -> Option<NonZeroU64> {
+        self.confirmed_document_revision
     }
 
     pub fn belongs_to(&self, list: &NativePinnedMemorySelectionList<'_>) -> bool {
@@ -94,6 +110,7 @@ impl MemoryNativeBirthRepository {
             return Err(E::UnknownWallet);
         }
         let snapshot = current.project_live_roster(&account).map_err(E::Store)?;
+        let document_revision = current.shared_document.ok_or(E::SharedDocument(MemoryNativeSharedDocumentError::MissingAuthority))?.revision();
         let rows = account
             .roster()
             .iter()
@@ -111,6 +128,7 @@ impl MemoryNativeBirthRepository {
             token: Arc::new(()),
             account,
             snapshot,
+            document_revision,
             rows,
         })
     }
@@ -123,6 +141,28 @@ impl MemoryNativeBirthRepository {
         caller: AccountId,
         issued: &NativePinnedMemorySelectionList<'a>,
         index: u16,
+    ) -> Result<NativePinnedMemorySelectionAdmission<'a>, MemoryNativeSelectionError> {
+        self.observe_selection_admission_inner(caller, issued, index, None)
+    }
+
+    /// Distinct pending gate with actual same-lock persisted shared-document proof. The earlier
+    /// no-document path remains available only for read-only diagnostics, not readiness.
+    pub fn observe_document_confirmed_selection_admission<'a>(
+        &'a self,
+        caller: AccountId,
+        issued: &NativePinnedMemorySelectionList<'a>,
+        index: u16,
+        document: &NativePinnedMemorySharedDocumentObservation<'a>,
+    ) -> Result<NativePinnedMemorySelectionAdmission<'a>, MemoryNativeSelectionError> {
+        self.observe_selection_admission_inner(caller, issued, index, Some(document))
+    }
+
+    fn observe_selection_admission_inner<'a>(
+        &'a self,
+        caller: AccountId,
+        issued: &NativePinnedMemorySelectionList<'a>,
+        index: u16,
+        document: Option<&NativePinnedMemorySharedDocumentObservation<'a>>,
     ) -> Result<NativePinnedMemorySelectionAdmission<'a>, MemoryNativeSelectionError> {
         use MemoryNativeSelectionError as E;
         if !std::ptr::eq(self, issued.repository) {
@@ -151,6 +191,19 @@ impl MemoryNativeBirthRepository {
         if account.wallet().is_none() {
             return Err(E::UnknownWallet);
         }
+        let confirmed_document_revision = if let Some(observed) = document {
+            let state = current.shared_document.ok_or(E::SharedDocument(MemoryNativeSharedDocumentError::MissingAuthority))?;
+            observed.verify_current(self, caller, &account, state).map_err(E::SharedDocument)?;
+            let NativeSharedDocumentRevision::Present(revision) = state.revision() else {
+                return Err(E::SharedDocument(MemoryNativeSharedDocumentError::NotSaved));
+            };
+            if issued.document_revision != state.revision() {
+                return Err(E::SharedDocument(MemoryNativeSharedDocumentError::Stale));
+            }
+            Some(revision)
+        } else {
+            None
+        };
         let snapshot = current.project_live_roster(&account).map_err(E::Store)?;
         if snapshot != issued.snapshot {
             return Err(E::StaleList);
@@ -176,6 +229,7 @@ impl MemoryNativeBirthRepository {
             role,
             account,
             roster_index: index,
+            confirmed_document_revision,
         })
     }
 }
