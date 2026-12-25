@@ -377,3 +377,5 @@ pub use native_shared_material_view::{PreparedSharedMaterialView, SharedMaterial
 pub mod native_job9_story_room_session_plan;
 
 pub mod native_early_quest561;
+
+pub mod native_early_c31_parts;
