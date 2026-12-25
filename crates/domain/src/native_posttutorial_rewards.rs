@@ -403,3 +403,172 @@ pub fn job9_3145_equipment_metadata(
         .copied()
         .find(|row| row.template == template)
 }
+
+/// This metadata applies to the exact current original CN100
+/// classification/placement rules observed without a relevant MOD override.
+/// Establish the scope independently in a trusted server, never from a
+/// client's request or an assumed absence of configuration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CurrentRewardRules {
+    Unknown,
+    VerifiedCn100NoRelevantOverride,
+}
+
+pub const FIRST_STORY_QUEST_ITEM: u32 = 10165055;
+
+/// Actual C# 3145 quest-item metadata for the closed observed source scope.
+/// The cap is the current IMPLEMENTATION fallback int.MaxValue, not a claim
+/// about an uninspected original PVF stack-limit field.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct QuestItemRewardMetadata {
+    pub template: u32,
+    pub category_first: u16,
+    pub category_last: u16,
+    pub current_stack_capacity: u32,
+    pub separate_copies: bool,
+    pub worn_slot: i16,
+    pub rarity: i16,
+    pub required_level: u8,
+    pub max_durability: u16,
+}
+
+impl QuestItemRewardMetadata {
+    /// Original ordinary category tab: 32 slots plus each verified expansion.
+    pub fn available_range(self, expansion_stage: u8) -> Option<(u16, u16)> {
+        if expansion_stage > 3 {
+            return None;
+        }
+        let end = self.category_first + 31 + 8 * u16::from(expansion_stage);
+        Some((self.category_first, end.min(self.category_last)))
+    }
+}
+
+pub fn job9_3145_quest_item_metadata(
+    rules: CurrentRewardRules,
+    job: u8,
+    growth: u8,
+) -> Option<QuestItemRewardMetadata> {
+    if rules != CurrentRewardRules::VerifiedCn100NoRelevantOverride {
+        return None;
+    }
+    let layout = job9_reward_layout(FIRST_STORY_QUEST, job, growth)?;
+    if !layout.fixed.iter().any(|row| {
+        row.amount.item == FIRST_STORY_QUEST_ITEM
+            && row.amount.quantity == 1
+            && row.category == RewardCatalogCategory::Category4
+    }) {
+        return None;
+    }
+    Some(QuestItemRewardMetadata {
+        template: FIRST_STORY_QUEST_ITEM,
+        category_first: 177,
+        category_last: 232,
+        current_stack_capacity: i32::MAX as u32,
+        separate_copies: false,
+        worn_slot: -1,
+        rarity: -1,
+        required_level: 0,
+        max_durability: 0,
+    })
+}
+
+/// One already validated effective main-bag observation. No instance is
+/// allocated or replaced. The original persisted role remains authoritative.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedRewardBagRow {
+    pub slot: u16,
+    pub item: u32,
+    pub quantity: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CompleteRewardBagObservation<'a> {
+    pub scope: TownRewardScope,
+    pub rules: CurrentRewardRules,
+    pub job: u8,
+    pub growth: u8,
+    pub expansion_stage: Option<u8>,
+    /// Complete effective current main bag, after original expiry visibility
+    /// and any fixed-slot normalization. No inferred or fabricated rows.
+    pub complete_main_bag: bool,
+    /// Complete same-role, same-version LockedForCraft projection.
+    pub complete_bag_locks: bool,
+    pub rows: &'a [ObservedRewardBagRow],
+    pub locked_slots: &'a [u16],
+}
+
+/// A shape/capacity check, not a final item plan. A matching stack may be
+/// used by the original planner, but this does not select one or allocate a
+/// new slot. Other quest, actual metadata, instance, state and transaction
+/// checks remain outside this candidate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RewardCapacityShape {
+    pub scope: TownRewardScope,
+    pub equipment: EquipmentHeadroom,
+    pub quest_item_first: u16,
+    pub quest_item_last: u16,
+    pub quest_item_unlocked_empty: u16,
+    pub quest_item_merge_available: bool,
+}
+
+impl RewardCapacityShape {
+    pub const fn fits_capacity_only(self) -> bool {
+        self.equipment.fits_six_equipment()
+            && (self.quest_item_merge_available || self.quest_item_unlocked_empty > 0)
+    }
+}
+
+/// Assess the two disjoint reward tabs using the actual observed current
+/// source classification. An eligible 10165055 same-item stack in the
+/// current category range can accept one only when unlocked and below the
+/// current generic cap. Otherwise a new unlocked empty position is needed.
+/// All six gear copies separately require six empty unlocked positions.
+/// No concrete result slot, instance ID, field rewrite, or grant is produced.
+pub fn assess_3145_reward_capacity(
+    observation: CompleteRewardBagObservation<'_>,
+) -> Option<RewardCapacityShape> {
+    let metadata =
+        job9_3145_quest_item_metadata(observation.rules, observation.job, observation.growth)?;
+    let stage = observation.expansion_stage?;
+    let (quest_item_first, quest_item_last) = metadata.available_range(stage)?;
+
+    // Closed effective bag subset. Never treat malformed history as empty.
+    if observation.rows.iter().any(|row| {
+        (row.slot < 3 && !(row.slot == 1 && row.item == 1))
+            || row.item == 0
+            || row.item == u32::MAX
+            || row.quantity == 0
+            || row.quantity > i32::MAX as u64
+    }) {
+        return None;
+    }
+    let occupied: Vec<u16> = observation.rows.iter().map(|row| row.slot).collect();
+    let equipment = assess_3145_equipment_headroom(EquipmentHeadroomObservation {
+        job: observation.job,
+        growth: observation.growth,
+        expansion_stage: Some(stage),
+        complete_main_bag: observation.complete_main_bag,
+        complete_bag_locks: observation.complete_bag_locks,
+        occupied_slots: &occupied,
+        locked_slots: observation.locked_slots,
+    })?;
+    let quest_item_unlocked_empty = (quest_item_first..=quest_item_last)
+        .filter(|slot| {
+            !occupied.contains(slot) && !observation.locked_slots.contains(slot)
+        })
+        .count();
+    let quest_item_merge_available = observation.rows.iter().any(|row| {
+        row.item == metadata.template
+            && row.quantity < u64::from(metadata.current_stack_capacity)
+            && (quest_item_first..=quest_item_last).contains(&row.slot)
+            && !observation.locked_slots.contains(&row.slot)
+    });
+    Some(RewardCapacityShape {
+        scope: observation.scope,
+        equipment,
+        quest_item_first,
+        quest_item_last,
+        quest_item_unlocked_empty: u16::try_from(quest_item_unlocked_empty).ok()?,
+        quest_item_merge_available,
+    })
+}
