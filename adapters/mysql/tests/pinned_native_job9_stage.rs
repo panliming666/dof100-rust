@@ -198,7 +198,32 @@ fn mysql_pinned_job9_stage_contract() {
         store.observe_account(owner(1)).unwrap(),
         *selected.account()
     );
+    // A different owner's real creation changes the realm version even
+    // when this owner's wallet and roster were untouched.
+    let stale_other_owner = peer.observe_trusted_creation_list(owner(2)).unwrap();
+    let stale_stage = store.observe_stage().unwrap();
     let a = birth(&store, 1, CJK);
+    let other_before = peer.observe_account(owner(2)).unwrap();
+    assert_eq!(
+        other_before.roster_revision,
+        stale_other_owner.account().roster_revision
+    );
+    assert_eq!(other_before.wallet, stale_other_owner.account().wallet);
+    assert_eq!(
+        other_before.world_revision,
+        stale_other_owner.account().world_revision + 1
+    );
+    assert_eq!(
+        peer.create(owner(2), &stale_other_owner, &body(b"StaleCreate", 9), NOW)
+            .err(),
+        Some(E::StaleRole)
+    );
+    assert_eq!(peer.observe_account(owner(2)).unwrap(), other_before);
+    assert_eq!(
+        store.upgrade_stage(&stale_stage, stage(Some("86"))).err(),
+        Some(E::StaleRole)
+    );
+    assert_eq!(store.observe_stage().unwrap().world_revision(), 101);
     let b = birth(&store, 2, NON_BMP);
     let c = birth(&store, 5, b"Rollback9");
     assert_eq!(
@@ -280,6 +305,12 @@ fn mysql_pinned_job9_stage_contract() {
             .is_err()
     );
     assert_eq!(store.load_role(owner(1), id(100)).unwrap(), complete);
+    // Hold a still-fresh selection for another owner before independent
+    // realm writes, to prove that a role revision alone is insufficient.
+    let stale_host5 = store.observe_trusted_creation_list(owner(5)).unwrap();
+    let stale_pick5 = store
+        .observe_tutorial_selection(owner(5), &stale_host5, 0)
+        .unwrap();
     // Independent repository handles cannot both start the same actual role.
     let host1 = store.observe_trusted_creation_list(owner(2)).unwrap();
     let host2 = peer.observe_trusted_creation_list(owner(2)).unwrap();
@@ -329,6 +360,36 @@ fn mysql_pinned_job9_stage_contract() {
         active.load_role(owner(2), id(101)).unwrap(),
         *partial_result.current()
     );
+    // The old completed session has a locally valid terminal actor/revision,
+    // but another actual owner has since advanced the world. No old receipt
+    // may be treated as current even for a purely idempotent event or C475.
+    let current_one = store.load_role(owner(1), id(100)).unwrap();
+    assert_eq!(current_one.role(), complete.role());
+    assert_eq!(
+        current_one.account().world_revision,
+        complete.account().world_revision + 4
+    );
+    let old_terminal = death(&session, 61013, 401);
+    assert_eq!(
+        store
+            .observe_synthetic_death(&mut session, old_terminal)
+            .err(),
+        Some(E::StaleRole)
+    );
+    assert_eq!(
+        store.observe_c475_after_complete(&session).err(),
+        Some(E::StaleRole)
+    );
+    assert_eq!(store.load_role(owner(1), id(100)).unwrap(), current_one);
+    let before_five = store.load_role(owner(5), id(102)).unwrap();
+    assert_eq!(before_five.role(), stale_pick5.current().role());
+    assert_eq!(
+        store
+            .start_synthetic_tutorial(owner(5), &stale_pick5, nz(10))
+            .err(),
+        Some(E::StaleRole)
+    );
+    assert_eq!(store.load_role(owner(5), id(102)).unwrap(), before_five);
     // Real SQL trigger after role UPDATE rejects the world CAS at kill13.
     let mut rollback = start(&store, 5, 10);
     let mut count = 0;
@@ -362,6 +423,8 @@ fn mysql_pinned_job9_stage_contract() {
     assert_eq!(count, 12);
     assert_eq!(store.observe_stage().unwrap().world_revision(), 150);
     let observed = store.observe_stage().unwrap();
+    let pre_upgrade_creation = store.observe_trusted_creation_list(owner(1)).unwrap();
+    let pre_upgrade_role = store.load_role(owner(5), id(102)).unwrap();
     let same = store.upgrade_stage(&observed, stage(Some("86"))).unwrap();
     assert!(!same.changes_state());
     assert_eq!((same.stage_revision(), same.world_revision()), (0, 150));
@@ -423,7 +486,46 @@ fn mysql_pinned_job9_stage_contract() {
         store.observe_account(owner(1)).err(),
         Some(E::StageMismatch)
     );
+    // A successful stage CAS invalidates actual pre-upgrade creation and
+    // run anchors, even when the old event itself has valid actor/local rev.
+    assert_eq!(
+        store
+            .create(
+                owner(1),
+                &pre_upgrade_creation,
+                &body(b"StaleStage", 9),
+                NOW
+            )
+            .err(),
+        Some(E::StageMismatch)
+    );
+    let pending_death = death(&rollback, 61012, 402);
+    assert_eq!(
+        store
+            .observe_synthetic_death(&mut rollback, pending_death)
+            .err(),
+        Some(E::StageMismatch)
+    );
     let ninety = open(12001, Some("90"));
+    let still_current = ninety.load_role(owner(5), id(102)).unwrap();
+    assert_eq!(still_current.role(), pre_upgrade_role.role());
+    assert_eq!(still_current.entry_state(), pre_upgrade_role.entry_state());
+    assert_eq!(
+        still_current.account().world_revision,
+        pre_upgrade_role.account().world_revision + 1
+    );
+    assert_eq!(
+        ninety
+            .create(
+                owner(1),
+                &pre_upgrade_creation,
+                &body(b"StaleStage", 9),
+                NOW
+            )
+            .err(),
+        Some(E::WrongRepository)
+    );
+    assert_eq!(ninety.load_role(owner(5), id(102)).unwrap(), still_current);
     let observed = ninety.observe_stage().unwrap();
     assert_eq!(
         ninety.upgrade_stage(&observed, stage(Some("86"))).err(),
