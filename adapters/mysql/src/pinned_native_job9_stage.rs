@@ -10,6 +10,7 @@ use super::{
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey, NativeRosterError,
     content_stage::{ContentStage, ProgressionPolicy},
+    native_birth_item_ledger::BirthEquipmentInstance,
     native_job9_tutorial_xp::{
         NativeJob9TutorialCompletion, NativeJob9TutorialScope, TrustedJob9TutorialDeath,
     },
@@ -18,7 +19,6 @@ use dof100_domain::{
         NativePinnedBirthCandidateError, plan_native_pinned_birth_candidate,
     },
     native_pinned_roster::{NativePinnedRosterError, NativePinnedRosterMember},
-    native_starter_move::NativeStarterMoveState,
 };
 use dof100_server::{
     HostContentStageConfig, NativeCreation5PreparationError, NativeCreation5ReceiptFacts,
@@ -28,11 +28,17 @@ use dof100_server::{
 use dof100_storage::{
     native_live_roster::NativeLiveRosterSnapshot,
     native_pinned_birth_codec::ValidatedNativePinnedBirthPayload,
+    native_pinned_job9_consumed_codec::{
+        NativePinnedJob9ConsumedCodec, ValidatedNativePinnedJob9Consumed,
+    },
     native_pinned_job9_quest_codec::{
         NativePinnedJob9QuestCodec, ValidatedNativePinnedJob9QuestPayload,
     },
     native_pinned_job9_story_entry_codec::{
         NativePinnedJob9StoryEntryCodec, ValidatedNativePinnedJob9StoryEntryPayload,
+    },
+    native_pinned_job9_town_move_codec::{
+        NativePinnedJob9TownMoveCodec, ValidatedNativePinnedJob9TownMove,
     },
     native_pinned_job9_tutorial_codec::{
         NativePinnedJob9TutorialCodec, NativePinnedJob9TutorialEvent as Event,
@@ -54,8 +60,8 @@ impl CurrentPinnedRole for Payload {
     fn revision(&self) -> u64 {
         self.revision()
     }
-    fn live_starter(&self) -> &NativeStarterMoveState {
-        self.live_starter()
+    fn current_equipment_instances(&self) -> &[BirthEquipmentInstance] {
+        self.live_starter().instances()
     }
     fn live_progression(&self) -> OriginalLevelXp {
         self.live_progression()
@@ -69,6 +75,8 @@ enum CurrentJob9Payload {
     Tutorial(Box<Payload>),
     Accepted(Box<ValidatedNativePinnedJob9QuestPayload>),
     StoryEntry(Box<ValidatedNativePinnedJob9StoryEntryPayload>),
+    Moved(Box<ValidatedNativePinnedJob9TownMove>),
+    Consumed(Box<ValidatedNativePinnedJob9Consumed>),
 }
 impl CurrentPinnedRole for CurrentJob9Payload {
     fn identity(&self) -> &NativePinnedRosterMember {
@@ -76,6 +84,8 @@ impl CurrentPinnedRole for CurrentJob9Payload {
             Self::Tutorial(p) => p.identity(),
             Self::Accepted(p) => p.identity(),
             Self::StoryEntry(p) => p.quest().identity(),
+            Self::Moved(p) => p.identity(),
+            Self::Consumed(p) => p.identity(),
         }
     }
     fn birth(&self) -> &ValidatedNativePinnedBirthPayload {
@@ -83,6 +93,8 @@ impl CurrentPinnedRole for CurrentJob9Payload {
             Self::Tutorial(p) => p.birth(),
             Self::Accepted(p) => p.birth(),
             Self::StoryEntry(p) => p.quest().birth(),
+            Self::Moved(p) => p.historical_terminal().birth(),
+            Self::Consumed(p) => p.historical_move().historical_terminal().birth(),
         }
     }
     fn revision(&self) -> u64 {
@@ -90,13 +102,17 @@ impl CurrentPinnedRole for CurrentJob9Payload {
             Self::Tutorial(p) => p.revision(),
             Self::Accepted(p) => p.revision(),
             Self::StoryEntry(p) => p.revision(),
+            Self::Moved(p) => p.revision(),
+            Self::Consumed(p) => p.revision(),
         }
     }
-    fn live_starter(&self) -> &NativeStarterMoveState {
+    fn current_equipment_instances(&self) -> &[BirthEquipmentInstance] {
         match self {
-            Self::Tutorial(p) => p.live_starter(),
-            Self::Accepted(p) => p.live_starter(),
-            Self::StoryEntry(p) => p.quest().live_starter(),
+            Self::Tutorial(p) => p.live_starter().instances(),
+            Self::Accepted(p) => p.live_starter().instances(),
+            Self::StoryEntry(p) => p.quest().live_starter().instances(),
+            Self::Moved(p) => p.live_starter().instances(),
+            Self::Consumed(p) => p.remaining(),
         }
     }
     fn live_progression(&self) -> OriginalLevelXp {
@@ -104,6 +120,8 @@ impl CurrentPinnedRole for CurrentJob9Payload {
             Self::Tutorial(p) => p.live_progression(),
             Self::Accepted(p) => p.live_progression(),
             Self::StoryEntry(p) => p.quest().live_progression(),
+            Self::Moved(p) => p.historical_terminal().live_progression(),
+            Self::Consumed(p) => p.historical_move().historical_terminal().live_progression(),
         }
     }
     fn paid_story_entry(&self) -> Option<(dof100_domain::FatigueDay, NonZeroU64)> {
@@ -114,8 +132,16 @@ impl CurrentPinnedRole for CurrentJob9Payload {
     }
 }
 
+#[path = "pinned_native_job9_disassembly.rs"]
+mod disassembly;
+pub use disassembly::{
+    MysqlPinnedJob9DisassemblyRepository, MysqlPinnedStarterMaterialCurrent,
+    SyntheticMysqlPinnedDisassemblyConfig, SyntheticSqlStarterSelection,
+};
+
 #[path = "pinned_native_job9_quest.rs"]
 mod quest;
+pub use quest::MysqlC31PreparedContinuation;
 pub use quest::{
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
     MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
@@ -148,6 +174,7 @@ impl MysqlPinnedSkillRepository {
                 | PinnedSkillNamespace::Quest13
                 | PinnedSkillNamespace::StoryEntry14
                 | PinnedSkillNamespace::Material15
+                | PinnedSkillNamespace::Disassembly16
         ) {
             return if expected.is_none() {
                 Ok(None)
@@ -169,6 +196,7 @@ impl MysqlPinnedSkillRepository {
             PinnedSkillNamespace::Quest13
                 | PinnedSkillNamespace::StoryEntry14
                 | PinnedSkillNamespace::Material15
+                | PinnedSkillNamespace::Disassembly16
         ) && (stage != ContentStage::Level100 || revision != 0)
         {
             return Err(E::StageUnsupportedScope);
@@ -213,6 +241,7 @@ pub struct MysqlPinnedJob9StageRepository {
     codec: NativePinnedJob9TutorialCodec,
     quest_codec: Option<NativePinnedJob9QuestCodec>,
     story_entry_codec: Option<NativePinnedJob9StoryEntryCodec>,
+    disassembly_codecs: Option<(NativePinnedJob9TownMoveCodec, NativePinnedJob9ConsumedCodec)>,
 }
 
 /// Repo-bound actual stage observation. Only trusted host/operator code can
@@ -327,8 +356,8 @@ impl MysqlPinnedJob9CurrentRole {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Job9CurrentRow {
-    role: CurrentJob9Payload,
+struct Job9CurrentRow<R = CurrentJob9Payload> {
+    role: R,
     account: MysqlPinnedSkillAccountObservation,
     entry: MysqlPinnedCurrentEntryState,
     stage: StageStamp,
@@ -444,11 +473,22 @@ impl MysqlPinnedJob9StageRepository {
         } else {
             None
         };
+        let disassembly_codecs = if config.namespace == PinnedSkillNamespace::Disassembly16 {
+            Some((
+                NativePinnedJob9TownMoveCodec::new(config.generation, config.profile.id())
+                    .map_err(|_| E::InvalidRecord)?,
+                NativePinnedJob9ConsumedCodec::new(config.generation, config.profile.id())
+                    .map_err(|_| E::InvalidRecord)?,
+            ))
+        } else {
+            None
+        };
         let store = Self {
             base: MysqlPinnedSkillRepository::open_config(config)?,
             codec,
             quest_codec,
             story_entry_codec,
+            disassembly_codecs,
         };
         // Actual locked full scan, including authentic current role XP/entry
         // state and explicit pristine-or-present shared document.
@@ -469,7 +509,29 @@ impl MysqlPinnedJob9StageRepository {
 
     fn decode_role(&self, row: SqlRole) -> Result<CurrentJob9Payload, E> {
         let (identity, birth, revision, bytes) = self.base.decode_role_parts(row)?;
-        let role = if bytes.starts_with(b"NPQ2") {
+        let role = if bytes.starts_with(b"NTW1") {
+            let codecs = self
+                .disassembly_codecs
+                .as_ref()
+                .ok_or(E::StageUnsupportedScope)?;
+            CurrentJob9Payload::Moved(Box::new(
+                codecs
+                    .0
+                    .decode(&bytes, &identity, revision)
+                    .map_err(|_| E::InvalidRecord)?,
+            ))
+        } else if bytes.starts_with(b"NTD1") {
+            let codecs = self
+                .disassembly_codecs
+                .as_ref()
+                .ok_or(E::StageUnsupportedScope)?;
+            CurrentJob9Payload::Consumed(Box::new(
+                codecs
+                    .1
+                    .decode(&bytes, &identity, revision)
+                    .map_err(|_| E::InvalidRecord)?,
+            ))
+        } else if bytes.starts_with(b"NPQ2") {
             let codec = self
                 .story_entry_codec
                 .as_ref()

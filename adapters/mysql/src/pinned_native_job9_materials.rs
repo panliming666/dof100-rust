@@ -145,7 +145,7 @@ impl MysqlPinnedJob9QuestRepository {
 /// account request the same caller-account row lock. No second writer or
 /// lock order is introduced. Full startup observation only reads under the
 /// realm lock, on the existing transaction. Missing or invalid data fails.
-pub(super) fn read_materials(
+pub(in super::super) fn read_materials(
     tx: &mut Transaction<'_>,
     state: &LockedRealm<CurrentJob9Payload>,
     realm: NativeRealmKey,

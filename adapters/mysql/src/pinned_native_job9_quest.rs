@@ -41,6 +41,7 @@ use std::{num::NonZeroU64, path::Path};
 
 #[path = "pinned_native_job9_materials.rs"]
 mod materials;
+pub(super) use materials::read_materials;
 pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterialConfig};
 #[path = "pinned_native_job9_room_session.rs"]
 mod room_session;
@@ -129,73 +130,115 @@ impl MysqlPinnedJob9QuestSelection<'_> {
     }
 }
 
+// The old public fixed-six interface cannot represent a consumed role.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum LegacyJob9Payload {
+    Tutorial(Box<ValidatedNativePinnedJob9TutorialPayload>),
+    Accepted(Box<ValidatedNativePinnedJob9QuestPayload>),
+    StoryEntry(Box<ValidatedNativePinnedJob9StoryEntryPayload>),
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MysqlPinnedJob9QuestCurrentRole {
-    row: Job9CurrentRow,
+    row: Job9CurrentRow<LegacyJob9Payload>,
 }
 impl MysqlPinnedJob9QuestCurrentRole {
+    fn from_current(row: Job9CurrentRow) -> Result<Self, E> {
+        let role = match row.role {
+            CurrentJob9Payload::Tutorial(p) => LegacyJob9Payload::Tutorial(p),
+            CurrentJob9Payload::Accepted(p) => LegacyJob9Payload::Accepted(p),
+            CurrentJob9Payload::StoryEntry(p) => LegacyJob9Payload::StoryEntry(p),
+            _ => return Err(E::StageUnsupportedScope),
+        };
+        Ok(Self {
+            row: Job9CurrentRow {
+                role,
+                account: row.account,
+                entry: row.entry,
+                stage: row.stage,
+                document: row.document,
+                bytes: row.bytes,
+            },
+        })
+    }
     pub fn identity(&self) -> &NativePinnedRosterMember {
-        self.row.role.identity()
+        match &self.row.role {
+            LegacyJob9Payload::Tutorial(p) => p.identity(),
+            LegacyJob9Payload::Accepted(p) => p.identity(),
+            LegacyJob9Payload::StoryEntry(p) => p.quest().identity(),
+        }
     }
     pub fn revision(&self) -> u64 {
-        self.row.role.revision()
+        match &self.row.role {
+            LegacyJob9Payload::Tutorial(p) => p.revision(),
+            LegacyJob9Payload::Accepted(p) => p.revision(),
+            LegacyJob9Payload::StoryEntry(p) => p.revision(),
+        }
     }
     pub fn live_progression(&self) -> OriginalLevelXp {
-        self.row.role.live_progression()
+        match &self.row.role {
+            LegacyJob9Payload::Tutorial(p) => p.live_progression(),
+            LegacyJob9Payload::Accepted(p) => p.live_progression(),
+            LegacyJob9Payload::StoryEntry(p) => p.quest().live_progression(),
+        }
     }
     pub fn live_starter(&self) -> &NativeStarterMoveState {
-        self.row.role.live_starter()
+        match &self.row.role {
+            LegacyJob9Payload::Tutorial(p) => p.live_starter(),
+            LegacyJob9Payload::Accepted(p) => p.live_starter(),
+            LegacyJob9Payload::StoryEntry(p) => p.quest().live_starter(),
+        }
     }
     pub fn live_gold(&self) -> u32 {
         match &self.row.role {
-            CurrentJob9Payload::Tutorial(_) => 0,
-            CurrentJob9Payload::Accepted(p) => p.live_gold(),
-            CurrentJob9Payload::StoryEntry(p) => p.quest().live_gold(),
+            LegacyJob9Payload::Tutorial(_) => 0,
+            LegacyJob9Payload::Accepted(p) => p.live_gold(),
+            LegacyJob9Payload::StoryEntry(p) => p.quest().live_gold(),
         }
     }
     pub fn current_skills(&self) -> &[InitialSkill] {
         match &self.row.role {
-            CurrentJob9Payload::Tutorial(p) => p.current_skills(),
-            CurrentJob9Payload::Accepted(p) => p.current_skills(),
-            CurrentJob9Payload::StoryEntry(p) => p.quest().current_skills(),
+            LegacyJob9Payload::Tutorial(p) => p.current_skills(),
+            LegacyJob9Payload::Accepted(p) => p.current_skills(),
+            LegacyJob9Payload::StoryEntry(p) => p.quest().current_skills(),
         }
     }
     pub fn current_skill_paid_sp(&self) -> u16 {
         match &self.row.role {
-            CurrentJob9Payload::Tutorial(p) => p.current_skill_paid_sp(),
-            CurrentJob9Payload::Accepted(p) => p.current_skill_paid_sp(),
-            CurrentJob9Payload::StoryEntry(p) => p.quest().current_skill_paid_sp(),
+            LegacyJob9Payload::Tutorial(p) => p.current_skill_paid_sp(),
+            LegacyJob9Payload::Accepted(p) => p.current_skill_paid_sp(),
+            LegacyJob9Payload::StoryEntry(p) => p.quest().current_skill_paid_sp(),
         }
     }
     pub fn raw_accepted_quests(&self) -> &[u32] {
         match &self.row.role {
-            CurrentJob9Payload::Tutorial(p) => p.raw_accepted_quests(),
-            CurrentJob9Payload::Accepted(p) => p.raw_accepted_quests(),
-            CurrentJob9Payload::StoryEntry(p) => p.quest().raw_accepted_quests(),
+            LegacyJob9Payload::Tutorial(p) => p.raw_accepted_quests(),
+            LegacyJob9Payload::Accepted(p) => p.raw_accepted_quests(),
+            LegacyJob9Payload::StoryEntry(p) => p.quest().raw_accepted_quests(),
         }
     }
     pub fn raw_completed_quests(&self) -> &[u32] {
         match &self.row.role {
-            CurrentJob9Payload::Tutorial(p) => p.raw_completed_quests(),
-            CurrentJob9Payload::Accepted(p) => p.raw_completed_quests(),
-            CurrentJob9Payload::StoryEntry(p) => p.quest().raw_completed_quests(),
+            LegacyJob9Payload::Tutorial(p) => p.raw_completed_quests(),
+            LegacyJob9Payload::Accepted(p) => p.raw_completed_quests(),
+            LegacyJob9Payload::StoryEntry(p) => p.quest().raw_completed_quests(),
         }
     }
     pub fn accepted_state(&self) -> Option<&ValidatedNativePinnedJob9QuestPayload> {
         match &self.row.role {
-            CurrentJob9Payload::Accepted(p) => Some(p),
-            CurrentJob9Payload::Tutorial(_) | CurrentJob9Payload::StoryEntry(_) => None,
+            LegacyJob9Payload::Accepted(p) => Some(p),
+            LegacyJob9Payload::Tutorial(_) | LegacyJob9Payload::StoryEntry(_) => None,
         }
     }
     pub fn tutorial_state(&self) -> Option<&ValidatedNativePinnedJob9TutorialPayload> {
         match &self.row.role {
-            CurrentJob9Payload::Tutorial(p) => Some(p),
-            CurrentJob9Payload::Accepted(_) | CurrentJob9Payload::StoryEntry(_) => None,
+            LegacyJob9Payload::Tutorial(p) => Some(p),
+            LegacyJob9Payload::Accepted(_) | LegacyJob9Payload::StoryEntry(_) => None,
         }
     }
     pub fn story_entry_state(&self) -> Option<&ValidatedNativePinnedJob9StoryEntryPayload> {
         match &self.row.role {
-            CurrentJob9Payload::StoryEntry(p) => Some(p),
+            LegacyJob9Payload::StoryEntry(p) => Some(p),
             _ => None,
         }
     }
@@ -343,9 +386,9 @@ impl MysqlPinnedJob9QuestRepository {
             let (stage, state) = self
                 .inner
                 .lock_stage(tx, Some(caller), ContentStage::Level100)?;
-            Ok(MysqlPinnedJob9QuestCurrentRole {
-                row: self.inner.read_current_any(tx, caller, id, stage, &state)?,
-            })
+            MysqlPinnedJob9QuestCurrentRole::from_current(
+                self.inner.read_current_any(tx, caller, id, stage, &state)?,
+            )
         })
     }
 
@@ -379,7 +422,10 @@ impl MysqlPinnedJob9QuestRepository {
             let current =
                 self.inner
                     .read_current_any(tx, caller, member.identity.id, stage, &state)?;
-            if matches!(&current.role, CurrentJob9Payload::StoryEntry(_)) {
+            if !matches!(
+                &current.role,
+                CurrentJob9Payload::Tutorial(_) | CurrentJob9Payload::Accepted(_)
+            ) {
                 return Err(E::StageUnsupportedScope);
             }
             if let CurrentJob9Payload::Tutorial(role) = &current.role
@@ -424,11 +470,11 @@ impl MysqlPinnedJob9QuestRepository {
                     let selection=NativePinnedLiveSelection{realm:role.identity().realm,owner:role.identity().owner,character:role.identity().id,expected_role_revision:role.revision()};
                     codec.verify_replay(&current.bytes,role,selection,quest).map_err(E::Job9QuestCodec)?;
                     return Ok(MysqlPinnedJob9QuestOutcome::Replay(Box::new(MysqlPinnedJob9QuestReceipt{
-                        current:MysqlPinnedJob9QuestCurrentRole{row:current},changed:false,
+                        current:MysqlPinnedJob9QuestCurrentRole::from_current(current)?,changed:false,
                     })));
                 }
                 CurrentJob9Payload::Tutorial(role)=>role,
-                CurrentJob9Payload::StoryEntry(_)=>return Err(E::StageUnsupportedScope),
+                _=>return Err(E::StageUnsupportedScope),
             };
             let selection=role_selection(role);
             let pending=codec.plan_first(&current.bytes,role,selection,quest).map_err(E::Job9QuestCodec)?;
@@ -454,7 +500,7 @@ impl MysqlPinnedJob9QuestRepository {
                 || before.caller_roles.iter().any(|(id,role)|*id!=selection.character&&after.caller_roles.get(id)!=Some(role))
             {return Err(E::InvalidRecord);}
             Ok(MysqlPinnedJob9QuestOutcome::Committed(Box::new(MysqlPinnedJob9QuestReceipt{
-                current:MysqlPinnedJob9QuestCurrentRole{row:actual},changed:true,
+                current:MysqlPinnedJob9QuestCurrentRole::from_current(actual)?,changed:true,
             })))
         })
     }
@@ -542,10 +588,11 @@ impl MysqlPinnedJob9QuestRepository {
                 if materials!=old_materials{return Err(E::InvalidRecord);}
                 Some(room_session::verify_committed_candidate(&actual,materials,staged,effects)?)
             }else{None};
-            Ok((MysqlPinnedJob9QuestCurrentRole{row:actual},session))
+            Ok((MysqlPinnedJob9QuestCurrentRole::from_current(actual)?,session))
         })
     }
 }
 
 #[path = "pinned_native_job9_quest_response.rs"]
 mod c31_response;
+pub use c31_response::MysqlC31PreparedContinuation;
