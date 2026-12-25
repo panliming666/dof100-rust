@@ -160,6 +160,11 @@ impl NativeJob9StoryRunXpCandidate {
     pub fn projected_xp(&self) -> OriginalLevelXp {
         self.projected_xp
     }
+    /// Descriptive current run view, not session authority or a restoration.
+    pub fn run_observation(&self) -> &EarlyStoryRunObservation {
+        &self.run
+    }
+
     pub fn visit(&self) -> RoomVisit {
         self.run.visit()
     }
