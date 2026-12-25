@@ -470,3 +470,8 @@ mod native_story_terminal31;
 pub use native_story_terminal31::{
     NATIVE_STORY_TERMINAL31_KEY, NativeStoryTerminal31Shape, ObservedNativeStoryTerminal31,
 };
+
+mod native_experience37_shape;
+pub use native_experience37_shape::{
+    NATIVE_EXPERIENCE37_KEY, NativeExperience37Shape, ObservedNativeExperience37,
+};
