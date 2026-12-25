@@ -197,16 +197,18 @@ fn mysql_pinned_job9_material_restart() {
     let repo = open();
     let a = owner(1);
     let b = owner(5);
-    for (who, roster_revision, cera, wallet_revision, size) in [
-        (a, 12, 0, 7, 2),
-        (b, 51, i32::MAX, 10, 1),
-    ] {
+    for (who, roster_revision, cera, wallet_revision, size) in
+        [(a, 12, 0, 7, 2), (b, 51, i32::MAX, 10, 1)]
+    {
         let account = repo.observe_account(who).unwrap();
         assert_eq!(account.world_revision, 103);
         assert_eq!(account.roster_revision, roster_revision);
         assert_eq!(account.roster.len(), size);
         let wallet = account.wallet.unwrap();
-        assert_eq!((wallet.amount(), wallet.revision()), (cera, wallet_revision));
+        assert_eq!(
+            (wallet.amount(), wallet.revision()),
+            (cera, wallet_revision)
+        );
         let materials = repo.observe_account_materials(who).unwrap();
         assert_eq!(
             materials.scope(),
