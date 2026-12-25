@@ -1,5 +1,6 @@
+// Independent original four-template fixture; keep production sort helpers private.
+const NATIVE_SORT_MERGE_MATERIALS: [u32; 4] = [2680313, 2680314, 2680328, 2680329];
 use dof100_domain::native_personal_cargo_layout::*;
-use dof100_domain::native_material_sort::NATIVE_SORT_MERGE_MATERIALS;
 use std::collections::BTreeMap;
 
 use SyntheticCargoPosition as P;
@@ -22,15 +23,31 @@ fn totals(positions: &[P]) -> BTreeMap<u32, u64> {
 fn original_personal_sort_quantity_and_stable_source_order_comparison() {
     let item = 2680313;
     // Source test quantity vectors: 6+24 ->30; a cap1000 remainder vector.
-    let initial = [P::ExplicitEmpty, row(item, 6), P::ExplicitEmpty, row(item, 24)];
+    let initial = [
+        P::ExplicitEmpty,
+        row(item, 6),
+        P::ExplicitEmpty,
+        row(item, 24),
+    ];
     let comparison = compare_synthetic_personal_cargo(&initial, 0).unwrap();
     assert_eq!(comparison.before, initial);
-    assert_eq!(comparison.ordered, [row(item, 30), P::ExplicitEmpty, P::ExplicitEmpty, P::ExplicitEmpty]);
+    assert_eq!(
+        comparison.ordered,
+        [
+            row(item, 30),
+            P::ExplicitEmpty,
+            P::ExplicitEmpty,
+            P::ExplicitEmpty
+        ]
+    );
     assert!(comparison.has_difference);
     assert_eq!(totals(&comparison.before), totals(&comparison.ordered));
     let partial = [row(item, 998), row(item, 5), P::ExplicitEmpty];
     let comparison = compare_synthetic_personal_cargo(&partial, 0).unwrap();
-    assert_eq!(comparison.ordered, [row(item, 1000), row(item, 3), P::ExplicitEmpty]);
+    assert_eq!(
+        comparison.ordered,
+        [row(item, 1000), row(item, 3), P::ExplicitEmpty]
+    );
     assert_eq!(totals(&comparison.before), totals(&comparison.ordered));
 }
 
@@ -48,7 +65,11 @@ fn only_four_templates_multiple_groups_holes_and_no_difference() {
         .flat_map(|template| [row(template, 1000), row(template, 1)])
         .collect();
     assert_eq!(&comparison.ordered[..8], expected.as_slice());
-    assert!(comparison.ordered[8..].iter().all(|p| *p == P::ExplicitEmpty));
+    assert!(
+        comparison.ordered[8..]
+            .iter()
+            .all(|p| *p == P::ExplicitEmpty)
+    );
     let again = compare_synthetic_personal_cargo(&comparison.ordered, 0).unwrap();
     assert!(!again.has_difference);
     assert_eq!(again.before, again.ordered);
