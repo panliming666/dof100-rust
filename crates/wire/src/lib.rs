@@ -366,3 +366,9 @@ pub use native_skill_panel19::{
     NATIVE_SKILL_PANEL19_KEY, NativeSkillPanel19Row, OrdinarySkillPanel19Facts,
     PreparedOrdinarySkillPanel19,
 };
+
+mod native_entry_quest_view;
+pub use native_entry_quest_view::{
+    NATIVE_AVAILABLE_QUEST21_KEY, NATIVE_SELECT_COMPLETE124_KEY, NATIVE_STORY_DIGEST1370_KEY,
+    OrdinaryEntryQuestFacts, PreparedOrdinaryEntryQuestView,
+};
