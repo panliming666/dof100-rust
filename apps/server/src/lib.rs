@@ -354,3 +354,6 @@ pub use native_creation5_parts::{
     NativeCreation5ReplyParts, NativeCreation5RequestScope, NativeCreation5WalletFacts,
     parse_native_creation5_request, project_native_creation5_parts,
 };
+
+mod native_selection4;
+pub use native_selection4::{IssuedNativeSelection4List, NativeSelection4Error, NativeSelection4Service};
