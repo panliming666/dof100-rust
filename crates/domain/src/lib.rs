@@ -391,3 +391,4 @@ pub mod native_job9_tutorial_wear_scope;
 pub mod native_shared_collection;
 pub mod native_shared_npc_materials;
 pub mod native_shared_resume3763;
+pub mod native_dgn3_ground_pickup;
