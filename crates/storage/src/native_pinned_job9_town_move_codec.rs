@@ -120,7 +120,8 @@ impl NativePinnedJob9TownMoveCodec {
         use NativePinnedJob9TownMoveError as E;
         Ok(Self {
             generation,
-            tutorial: NativePinnedJob9TutorialCodec::new(generation, profile_id).map_err(E::Tutorial)?,
+            tutorial: NativePinnedJob9TutorialCodec::new(generation, profile_id)
+                .map_err(E::Tutorial)?,
         })
     }
 
@@ -128,7 +129,10 @@ impl NativePinnedJob9TownMoveCodec {
         &self,
         bytes: &[u8],
         identity: &NativePinnedRosterMember,
-    ) -> Result<(ValidatedNativePinnedJob9TownMove, StarterMoveRequest), NativePinnedJob9TownMoveError> {
+    ) -> Result<
+        (ValidatedNativePinnedJob9TownMove, StarterMoveRequest),
+        NativePinnedJob9TownMoveError,
+    > {
         use NativePinnedJob9TownMoveError as E;
         let historical = self
             .tutorial
@@ -187,7 +191,10 @@ impl NativePinnedJob9TownMoveCodec {
         ))
     }
 
-    fn encode(&self, value: &ValidatedNativePinnedJob9TownMove) -> Result<Vec<u8>, NativePinnedJob9TownMoveError> {
+    fn encode(
+        &self,
+        value: &ValidatedNativePinnedJob9TownMove,
+    ) -> Result<Vec<u8>, NativePinnedJob9TownMoveError> {
         use NativePinnedJob9TownMoveError as E;
         let len = u32::try_from(value.historical_bytes.len()).map_err(|_| E::InvalidPayload)?;
         let mut out = Vec::with_capacity(HEADER + value.historical_bytes.len() + 4);
@@ -286,7 +293,8 @@ impl NativePinnedJob9TownMoveCodec {
         }
         let len = usize::try_from(read_u32(bytes, 20)?).map_err(|_| E::InvalidPayload)?;
         let end = HEADER.checked_add(len).ok_or(E::InvalidPayload)?;
-        if end.checked_add(4) != Some(bytes.len()) || read_u32(bytes, end)? != crc32(&bytes[..end]) {
+        if end.checked_add(4) != Some(bytes.len()) || read_u32(bytes, end)? != crc32(&bytes[..end])
+        {
             return Err(E::InvalidPayload);
         }
         let (value, request) = self.derive(&bytes[HEADER..end], identity)?;
@@ -303,13 +311,25 @@ impl NativePinnedJob9TownMoveCodec {
 }
 
 fn read_u32(bytes: &[u8], at: usize) -> Result<u32, NativePinnedJob9TownMoveError> {
-    let end = at.checked_add(4).ok_or(NativePinnedJob9TownMoveError::InvalidPayload)?;
-    let raw = bytes.get(at..end).ok_or(NativePinnedJob9TownMoveError::InvalidPayload)?;
-    Ok(u32::from_le_bytes(raw.try_into().map_err(|_| NativePinnedJob9TownMoveError::InvalidPayload)?))
+    let end = at
+        .checked_add(4)
+        .ok_or(NativePinnedJob9TownMoveError::InvalidPayload)?;
+    let raw = bytes
+        .get(at..end)
+        .ok_or(NativePinnedJob9TownMoveError::InvalidPayload)?;
+    Ok(u32::from_le_bytes(raw.try_into().map_err(|_| {
+        NativePinnedJob9TownMoveError::InvalidPayload
+    })?))
 }
 
 fn read_u64(bytes: &[u8], at: usize) -> Result<u64, NativePinnedJob9TownMoveError> {
-    let end = at.checked_add(8).ok_or(NativePinnedJob9TownMoveError::InvalidPayload)?;
-    let raw = bytes.get(at..end).ok_or(NativePinnedJob9TownMoveError::InvalidPayload)?;
-    Ok(u64::from_le_bytes(raw.try_into().map_err(|_| NativePinnedJob9TownMoveError::InvalidPayload)?))
+    let end = at
+        .checked_add(8)
+        .ok_or(NativePinnedJob9TownMoveError::InvalidPayload)?;
+    let raw = bytes
+        .get(at..end)
+        .ok_or(NativePinnedJob9TownMoveError::InvalidPayload)?;
+    Ok(u64::from_le_bytes(raw.try_into().map_err(|_| {
+        NativePinnedJob9TownMoveError::InvalidPayload
+    })?))
 }

@@ -15,7 +15,8 @@ use dof100_storage::{
         MemoryNativeBirthRepository, SyntheticBirthAccount, SyntheticBirthRealm, SyntheticCeraSeed,
     },
     native_pinned_job9_town_move_codec::{
-        NativePinnedJob9TownMoveCodec, NativePinnedJob9TownMoveError as E, TrustedNativeJob9TownMove,
+        NativePinnedJob9TownMoveCodec, NativePinnedJob9TownMoveError as E,
+        TrustedNativeJob9TownMove,
     },
     native_pinned_job9_tutorial_codec::{
         NativePinnedJob9TutorialCodec, NativePinnedJob9TutorialEvent as Event,
@@ -187,7 +188,9 @@ fn derived_current_only_one_verified_shoulder_move() {
     let proof = trusted(&historical);
     assert_eq!(r.item.get(), 400180181);
     let pending = codec.plan(&bytes, &historical, proof, r).unwrap();
-    codec.revalidate(&bytes, &historical, proof, r, &pending).unwrap();
+    codec
+        .revalidate(&bytes, &historical, proof, r, &pending)
+        .unwrap();
     assert_eq!(historical, before);
     let after = pending.after();
     assert_eq!(after.identity(), historical.identity());
@@ -195,7 +198,10 @@ fn derived_current_only_one_verified_shoulder_move() {
     assert_eq!(after.historical_terminal(), &historical);
     assert_eq!(after.historical_bytes(), bytes.as_slice());
     assert_eq!(after.live_starter().scope().revision, 1);
-    assert_eq!(after.live_starter().next_instance(), historical.live_starter().next_instance());
+    assert_eq!(
+        after.live_starter().next_instance(),
+        historical.live_starter().next_instance()
+    );
     assert_eq!(after.movement().to, Position::Bag(9));
     assert_eq!(after.movement().local_id, r.local_id);
     for (before, after) in historical
@@ -212,11 +218,21 @@ fn derived_current_only_one_verified_shoulder_move() {
         assert_eq!(*after, expected);
     }
     assert_eq!(
-        codec.decode(pending.after_bytes(), historical.identity(), 25).unwrap(),
+        codec
+            .decode(pending.after_bytes(), historical.identity(), 25)
+            .unwrap(),
         *after
     );
-    assert!(codec.decode(pending.after_bytes(), historical.identity(), 24).is_err());
-    assert!(codec.plan(pending.after_bytes(), &historical, proof, r).is_err());
+    assert!(
+        codec
+            .decode(pending.after_bytes(), historical.identity(), 24)
+            .is_err()
+    );
+    assert!(
+        codec
+            .plan(pending.after_bytes(), &historical, proof, r)
+            .is_err()
+    );
 }
 
 #[test]
@@ -227,36 +243,89 @@ fn incorrect_town_role_request_and_selection_generation_are_rejected_without_cha
     let r = request(&historical);
     let gate = trusted(&historical);
     for bad in [
-        TrustedNativeJob9TownMove { ready: false, ..gate },
-        TrustedNativeJob9TownMove { no_active_run: false, ..gate },
+        TrustedNativeJob9TownMove {
+            ready: false,
+            ..gate
+        },
+        TrustedNativeJob9TownMove {
+            no_active_run: false,
+            ..gate
+        },
         TrustedNativeJob9TownMove { town: 39, ..gate },
         TrustedNativeJob9TownMove { area: 1, ..gate },
-        TrustedNativeJob9TownMove { entry_revision: 1, ..gate },
+        TrustedNativeJob9TownMove {
+            entry_revision: 1,
+            ..gate
+        },
     ] {
         assert_eq!(codec.plan(&bytes, &historical, bad, r), Err(E::WrongGate));
     }
     for bad in [
-        NativePinnedLiveSelection { realm: NativeRealmKey::new(nz(2)), ..gate.selection },
-        NativePinnedLiveSelection { owner: AccountId::new(2).unwrap(), ..gate.selection },
-        NativePinnedLiveSelection { character: CharacterId::new(101).unwrap(), ..gate.selection },
-        NativePinnedLiveSelection { expected_role_revision: 25, ..gate.selection },
+        NativePinnedLiveSelection {
+            realm: NativeRealmKey::new(nz(2)),
+            ..gate.selection
+        },
+        NativePinnedLiveSelection {
+            owner: AccountId::new(2).unwrap(),
+            ..gate.selection
+        },
+        NativePinnedLiveSelection {
+            character: CharacterId::new(101).unwrap(),
+            ..gate.selection
+        },
+        NativePinnedLiveSelection {
+            expected_role_revision: 25,
+            ..gate.selection
+        },
     ] {
         assert_eq!(
-            codec.plan(&bytes, &historical, TrustedNativeJob9TownMove { selection: bad, ..gate }, r),
+            codec.plan(
+                &bytes,
+                &historical,
+                TrustedNativeJob9TownMove {
+                    selection: bad,
+                    ..gate
+                },
+                r
+            ),
             Err(E::WrongScope)
         );
     }
     for bad in [
-        StarterMoveRequest { local_id: nz(99), ..r },
-        StarterMoveRequest { item: ItemId::new(101010912).unwrap(), ..r },
-        StarterMoveRequest { source: Position::Worn(StarterWearSlot::Coat), ..r },
-        StarterMoveRequest { target: StarterMoveTarget::EmptyBag(10), ..r },
+        StarterMoveRequest {
+            local_id: nz(99),
+            ..r
+        },
+        StarterMoveRequest {
+            item: ItemId::new(101010912).unwrap(),
+            ..r
+        },
+        StarterMoveRequest {
+            source: Position::Worn(StarterWearSlot::Coat),
+            ..r
+        },
+        StarterMoveRequest {
+            target: StarterMoveTarget::EmptyBag(10),
+            ..r
+        },
     ] {
-        assert_eq!(codec.plan(&bytes, &historical, gate, bad), Err(E::WrongRequest));
+        assert_eq!(
+            codec.plan(&bytes, &historical, gate, bad),
+            Err(E::WrongRequest)
+        );
     }
     let pending = codec.plan(&bytes, &historical, gate, r).unwrap();
     assert_eq!(
-        codec.revalidate(&bytes, &historical, TrustedNativeJob9TownMove { selection_generation: nz(5), ..gate }, r, &pending),
+        codec.revalidate(
+            &bytes,
+            &historical,
+            TrustedNativeJob9TownMove {
+                selection_generation: nz(5),
+                ..gate
+            },
+            r,
+            &pending
+        ),
         Err(E::WrongRequest)
     );
     assert_eq!(historical, before);
@@ -266,17 +335,35 @@ fn incorrect_town_role_request_and_selection_generation_are_rejected_without_cha
 fn byte_tamper_remains_invalid_even_with_repaired_crc() {
     let (bytes, historical) = terminal();
     let codec = NativePinnedJob9TownMoveCodec::new(nz(1), PROFILE).unwrap();
-    let pending = codec.plan(&bytes, &historical, trusted(&historical), request(&historical)).unwrap();
+    let pending = codec
+        .plan(
+            &bytes,
+            &historical,
+            trusted(&historical),
+            request(&historical),
+        )
+        .unwrap();
     let current = pending.after_bytes();
     for at in [0, 4, 12, 20, 24, 32, 36, 37, 39, 40] {
         let mut altered = current.to_vec();
         altered[at] ^= 1;
         repair_crc(&mut altered);
-        assert!(codec.decode(&altered, historical.identity(), 25).is_err(), "offset {at}");
+        assert!(
+            codec.decode(&altered, historical.identity(), 25).is_err(),
+            "offset {at}"
+        );
     }
-    assert!(codec.decode(&current[..current.len() - 1], historical.identity(), 25).is_err());
+    assert!(
+        codec
+            .decode(&current[..current.len() - 1], historical.identity(), 25)
+            .is_err()
+    );
     let other_generation = NativePinnedJob9TownMoveCodec::new(nz(2), PROFILE).unwrap();
-    assert!(other_generation.decode(current, historical.identity(), 25).is_err());
+    assert!(
+        other_generation
+            .decode(current, historical.identity(), 25)
+            .is_err()
+    );
     let mut wrong_identity = historical.identity().clone();
     wrong_identity.id = CharacterId::new(101).unwrap();
     assert!(codec.decode(current, &wrong_identity, 25).is_err());

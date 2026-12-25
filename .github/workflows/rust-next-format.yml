@@ -1,4 +1,4 @@
-name: Rust NPC共享进度及原版初装移动并行专项
+name: Rust 原版掉落耐久与初装移动并行专项
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -8,6 +8,60 @@ concurrency:
   group: rust-next-format
   cancel-in-progress: true
 jobs:
+  dgn3-wear:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install validated toolchain
+        id: toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Check package formatting
+        run: cargo +1.100.1 fmt -p dof100-domain --check
+      - name: Run independent source contract tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_dgn3_starter_wear
+      - name: Strict lint
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
+  dgn3-ground:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install validated toolchain
+        id: toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Check package formatting
+        run: cargo +1.100.1 fmt -p dof100-domain --check
+      - name: Run independent source contract tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_dgn3_ground_roll
+      - name: Strict lint
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
+  town-starter-storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install validated toolchain
+        id: toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Check package formatting
+        run: cargo +1.100.1 fmt -p dof100-storage --check
+      - name: Run independent source contract tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-storage --test native_pinned_job9_town_move_codec
+      - name: Strict lint
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-storage --all-targets -- -D warnings
   npc-domain:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -44,21 +98,3 @@ jobs:
       - name: Strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-wire --all-targets -- -D warnings
-  town-starter-storage:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Install validated toolchain
-        id: toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-storage --check
-      - name: Run independent source contract tests
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-storage --test native_pinned_job9_town_move_codec
-      - name: Strict lint
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-storage --all-targets -- -D warnings

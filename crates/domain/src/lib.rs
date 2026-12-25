@@ -261,6 +261,9 @@ pub mod battle_pass;
 mod battle_pass_catalog;
 
 // Independently verified native raid domain policy (no storage or wire).
+pub mod native_dgn3_ground_roll;
+pub mod native_dgn3_starter_wear;
+pub mod native_shared_npc_materials;
 pub mod raid_admission;
 
 mod account_cargo;
@@ -385,4 +388,3 @@ pub mod native_early_quest_catch_up;
 
 pub mod native_dgn3_xp;
 pub mod native_shared_collection;
-pub mod native_shared_npc_materials;
