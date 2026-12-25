@@ -424,3 +424,5 @@ pub mod native_ordinary_quest_destinations;
 pub mod native_early_quest_offer_stage;
 
 pub mod native_monthly_cash_limit;
+
+pub mod native_early_accept3145_stage;
