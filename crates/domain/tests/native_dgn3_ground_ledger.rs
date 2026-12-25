@@ -431,6 +431,106 @@ mod pickup {
     }
 
     #[test]
+    fn prior_world_material_pickup_observation_is_not_the_current_bag_count_or_slot() {
+        use dof100_domain::{ItemId, NativeBagState, NativeStack};
+
+        let (run, ledger) = rows();
+        let ledger_before = ledger.clone();
+        // Original DGN3 world roll source explicitly contains material3030;
+        // this is not the separate C# map16408 item3221 cargo oracle.
+        let source = ledger
+            .all_rows()
+            .iter()
+            .copied()
+            .find(|row| row.item().item() == 3030)
+            .unwrap();
+        assert_eq!(source.item().kind(), NativeDgn3GroundKind::StoryMaterial);
+        assert_eq!(source.item().count(), 1);
+        let req = request(&run, &ledger, source.key());
+        let first = observe_native_dgn3_pickup(&ledger, &run, req, Lifecycle::Unpicked).unwrap();
+        assert_eq!(first.record(), source);
+        assert_eq!(first.decision(), Decision::FirstOrdinaryBagIntent);
+        // An independently supplied *historical descriptive* recipient slot.
+        // Neither first nor replay grants anything or establishes present bag state.
+        let prior = NativeDgn3PreviouslyObservedPickup {
+            identity: first.source(),
+            record: source,
+            kind: PriorKind::OrdinaryBag { saved_slot: 121 },
+        };
+        let replay = observe_native_dgn3_pickup(
+            &ledger,
+            &run,
+            req,
+            Lifecycle::PreviouslyObservedPicked(prior),
+        )
+        .unwrap();
+        assert_eq!(
+            replay.decision(),
+            Decision::ObservedOrdinaryBagReplay { saved_slot: 121 }
+        );
+        assert_eq!(replay.record().item().count(), 1);
+
+        fn stack(slot: u16, item: u64, quantity: u64) -> NativeStack {
+            NativeStack {
+                slot,
+                item: ItemId::new(item).unwrap(),
+                quantity,
+            }
+        }
+        fn bag(rows: Vec<NativeStack>, locks: &[u16]) -> NativeBagState {
+            NativeBagState::restore(0, rows, locks.iter().copied(), [], NonZeroU64::MIN).unwrap()
+        }
+        // These are separate legal synthetic current-material observations,
+        // not actual results of a drop, movement, or return-to-town operation.
+        let present = bag(vec![stack(121, 3030, 37)], &[]);
+        let split = bag(vec![stack(121, 3030, 3), stack(124, 3030, 34)], &[]);
+        let moved = bag(vec![stack(124, 3030, 37)], &[]);
+        let changed_template = bag(vec![stack(121, 3028, 9), stack(124, 3030, 37)], &[]);
+        let now_locked = bag(vec![stack(121, 3030, 37)], &[121]);
+        for observed in [&present, &split, &moved, &changed_template, &now_locked] {
+            let unchanged = (*observed).clone();
+            // Every observation still has a total of 37 ordinary material.
+            // The exact slot count and lock, not this aggregate or old drop
+            // count, are needed for a future legal cargo source check.
+            assert_eq!(
+                observed
+                    .stacks()
+                    .iter()
+                    .filter(|row| row.item.get() == 3030)
+                    .map(|row| row.quantity)
+                    .sum::<u64>(),
+                37
+            );
+            assert_eq!(observed, &unchanged);
+        }
+        assert_eq!(present.slot_identity(121).unwrap().quantity, 37);
+        assert_eq!(split.slot_identity(121).unwrap().quantity, 3);
+        assert_eq!(split.slot_identity(124).unwrap().quantity, 34);
+        assert!(moved.slot_identity(121).is_none());
+        assert_eq!(moved.slot_identity(124).unwrap().quantity, 37);
+        assert_eq!(
+            changed_template.slot_identity(121).unwrap().item.get(),
+            3028
+        );
+        assert_eq!(now_locked.slot_identity(121).unwrap().quantity, 37);
+        assert!(now_locked.locked_slots().any(|slot| slot == 121));
+        // Same old observation remains only a historical description; it
+        // cannot be used to decide a deposit, resync, actual current ownership,
+        // or an actual new pickup. All source and bag evidence is immutable.
+        assert_eq!(
+            observe_native_dgn3_pickup(
+                &ledger,
+                &run,
+                req,
+                Lifecycle::PreviouslyObservedPicked(prior),
+            )
+            .unwrap(),
+            replay
+        );
+        assert_eq!(ledger, ledger_before);
+    }
+
+    #[test]
     fn pickup_prior_record_kind_and_scope_must_match() {
         let (run, ledger) = rows();
         let req = request(&run, &ledger, 202000);
