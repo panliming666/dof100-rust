@@ -151,11 +151,9 @@ impl<'a> NativeCreation5Service<'a> {
         };
         let allocation = candidate.allocation();
         // Prove the reply is representable before publication. Do not expose this proposal.
-        let accepted = NativeCreation5Accepted::new(
-            allocation.roster_index(),
-            allocation.member().name.raw(),
-        )
-        .map_err(|_| E::InvalidCommittedReceipt)?;
+        let accepted =
+            NativeCreation5Accepted::new(allocation.roster_index(), allocation.member().name.raw())
+                .map_err(|_| E::InvalidCommittedReceipt)?;
         let receipt = self
             .repository
             .commit_pinned_birth(authorized_caller, &candidate, before.wallet())
