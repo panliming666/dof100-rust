@@ -3,7 +3,7 @@ use crate::pinned_native_creation5::TrustedMysqlNativeCreation5Selection;
 use dof100_domain::{
     AccountId, CharacterId, NativeBirthCareer, NativeRealmKey, NativeRosterAccount,
     content_stage::{ContentStage, ContentStageError},
-    native_birth_item_ledger::BirthEquipmentPosition,
+    native_birth_item_ledger::{BirthEquipmentInstance, BirthEquipmentPosition},
     native_encoded_name::{
         NativeEncodedNameError, NativeEncodedRoleName, VerifiedNativeNameProfile,
     },
@@ -715,7 +715,7 @@ trait CurrentPinnedRole {
     fn identity(&self) -> &NativePinnedRosterMember;
     fn birth(&self) -> &ValidatedNativePinnedBirthPayload;
     fn revision(&self) -> u64;
-    fn live_starter(&self) -> &NativeStarterMoveState;
+    fn current_equipment_instances(&self) -> &[BirthEquipmentInstance];
     fn live_progression(&self) -> OriginalLevelXp;
     fn paid_story_entry(&self) -> Option<(dof100_domain::FatigueDay, NonZeroU64)> {
         None
@@ -731,8 +731,8 @@ impl CurrentPinnedRole for ValidatedNativePinnedSkillPayload {
     fn revision(&self) -> u64 {
         self.revision()
     }
-    fn live_starter(&self) -> &NativeStarterMoveState {
-        self.live_starter()
+    fn current_equipment_instances(&self) -> &[BirthEquipmentInstance] {
+        self.live_starter().instances()
     }
     fn live_progression(&self) -> OriginalLevelXp {
         self.live_progression()
@@ -798,7 +798,7 @@ impl<R: CurrentPinnedRole> LockedRealm<R> {
                 return Err(E::InvalidRecord);
             }
             let mut worn = Vec::new();
-            for instance in current.live_starter().instances() {
+            for instance in current.current_equipment_instances() {
                 match instance.position {
                     BirthEquipmentPosition::Worn(slot) => {
                         worn.push((
