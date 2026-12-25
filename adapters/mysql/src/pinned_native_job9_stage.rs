@@ -118,7 +118,8 @@ impl CurrentPinnedRole for CurrentJob9Payload {
 mod quest;
 pub use quest::{
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
-    MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, SyntheticMysqlPinnedQuestConfig,
+    MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedMaterialObservation,
+    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
     SyntheticMysqlPinnedStoryEntryConfig,
 };
 
@@ -145,6 +146,7 @@ impl MysqlPinnedSkillRepository {
             PinnedSkillNamespace::Stage12
                 | PinnedSkillNamespace::Quest13
                 | PinnedSkillNamespace::StoryEntry14
+                | PinnedSkillNamespace::Material15
         ) {
             return if expected.is_none() {
                 Ok(None)
@@ -163,7 +165,9 @@ impl MysqlPinnedSkillRepository {
         }
         if matches!(
             self.config.namespace,
-            PinnedSkillNamespace::Quest13 | PinnedSkillNamespace::StoryEntry14
+            PinnedSkillNamespace::Quest13
+                | PinnedSkillNamespace::StoryEntry14
+                | PinnedSkillNamespace::Material15
         ) && (stage != ContentStage::Level100 || revision != 0)
         {
             return Err(E::StageUnsupportedScope);
@@ -428,7 +432,10 @@ impl MysqlPinnedJob9StageRepository {
     ) -> Result<Self, E> {
         let codec = NativePinnedJob9TutorialCodec::new(config.generation, config.profile.id())
             .map_err(E::Job9Codec)?;
-        let story_entry_codec = if config.namespace == PinnedSkillNamespace::StoryEntry14 {
+        let story_entry_codec = if matches!(
+            config.namespace,
+            PinnedSkillNamespace::StoryEntry14 | PinnedSkillNamespace::Material15
+        ) {
             Some(
                 NativePinnedJob9StoryEntryCodec::new(config.generation, config.profile.id())
                     .map_err(E::Job9StoryEntryCodec)?,
