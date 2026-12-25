@@ -75,7 +75,7 @@ struct RealmGuard {
 
 impl MysqlPinnedSkillRepository {
     fn check_shared_namespace(&self, realm: NativeRealmKey) -> Result<(), E> {
-        if self.config.namespace != PinnedSkillNamespace::Shared10 {
+        if !self.config.namespace.has_shared_document() {
             return Err(E::SharedDocumentWrongNamespace);
         }
         if realm != self.config.realm {
