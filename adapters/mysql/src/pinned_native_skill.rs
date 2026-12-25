@@ -2,10 +2,12 @@
 use crate::pinned_native_creation5::TrustedMysqlNativeCreation5Selection;
 use dof100_domain::{
     AccountId, CharacterId, NativeBirthCareer, NativeRealmKey, NativeRosterAccount,
+    content_stage::{ContentStage, ContentStageError},
     native_birth_item_ledger::BirthEquipmentPosition,
     native_encoded_name::{
         NativeEncodedNameError, NativeEncodedRoleName, VerifiedNativeNameProfile,
     },
+    native_level_progression::OriginalLevelXp,
     native_pinned_birth_candidate::{
         NativePinnedBirthCandidate, NativePinnedBirthCandidateError,
         plan_native_pinned_birth_candidate,
@@ -15,7 +17,7 @@ use dof100_domain::{
         NativePinnedRosterObservation, NativePinnedRosterRequest, NativePinnedRosterView,
     },
     native_skill179::{Skill179Plan, Skill179Request, Skill179Scene},
-    native_starter_move::{StarterMoveReceipt, StarterMoveRequest},
+    native_starter_move::{NativeStarterMoveState, StarterMoveReceipt, StarterMoveRequest},
     native_tutorial::{
         NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialReturn, TutorialRoute,
         TutorialScope,
@@ -23,7 +25,9 @@ use dof100_domain::{
 };
 use dof100_storage::{
     native_live_roster::{NativeLiveRosterRow, NativeLiveRosterSnapshot},
-    native_pinned_birth_codec::{NativePinnedBirthCodec, NativePinnedBirthCodecError},
+    native_pinned_birth_codec::{
+        NativePinnedBirthCodec, NativePinnedBirthCodecError, ValidatedNativePinnedBirthPayload,
+    },
     native_pinned_live_codec::NativePinnedLiveSelection,
     native_pinned_skill_codec::{
         NativePinnedSkillCodec, NativePinnedSkillCodecError, NativePinnedSkillTransitionError,
@@ -61,12 +65,18 @@ const ENTRY_USER: &str = "dof100_rust_pinned_entry_test";
 const ENTRY_AUTH_USER: &str = "dof100_rust_pinned_entry_test@localhost";
 const ENTRY_SCHEMA_VERSION: u32 = 11;
 const ENTRY_NAME_MODE: u8 = 7;
+const STAGE_DB: &str = "dof100_rust_pinned_stage_test";
+const STAGE_USER: &str = "dof100_rust_pinned_stage_test";
+const STAGE_AUTH_USER: &str = "dof100_rust_pinned_stage_test@localhost";
+const STAGE_SCHEMA_VERSION: u32 = 12;
+const STAGE_NAME_MODE: u8 = 8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PinnedSkillNamespace {
     Skill9,
     Shared10,
     Entry11,
+    Stage12,
 }
 impl PinnedSkillNamespace {
     fn db(self) -> &'static str {
@@ -74,6 +84,7 @@ impl PinnedSkillNamespace {
             Self::Skill9 => DB,
             Self::Shared10 => SHARED_DB,
             Self::Entry11 => ENTRY_DB,
+            Self::Stage12 => STAGE_DB,
         }
     }
     fn user(self) -> &'static str {
@@ -81,6 +92,7 @@ impl PinnedSkillNamespace {
             Self::Skill9 => USER,
             Self::Shared10 => SHARED_USER,
             Self::Entry11 => ENTRY_USER,
+            Self::Stage12 => STAGE_USER,
         }
     }
     fn auth_user(self) -> &'static str {
@@ -88,6 +100,7 @@ impl PinnedSkillNamespace {
             Self::Skill9 => AUTH_USER,
             Self::Shared10 => SHARED_AUTH_USER,
             Self::Entry11 => ENTRY_AUTH_USER,
+            Self::Stage12 => STAGE_AUTH_USER,
         }
     }
     fn schema_version(self) -> u32 {
@@ -95,19 +108,21 @@ impl PinnedSkillNamespace {
             Self::Skill9 => SCHEMA_VERSION,
             Self::Shared10 => SHARED_SCHEMA_VERSION,
             Self::Entry11 => ENTRY_SCHEMA_VERSION,
+            Self::Stage12 => STAGE_SCHEMA_VERSION,
         }
     }
     fn has_shared_document(self) -> bool {
         self != Self::Skill9
     }
     fn has_entry_state(self) -> bool {
-        self == Self::Entry11
+        matches!(self, Self::Entry11 | Self::Stage12)
     }
     fn name_mode(self) -> u8 {
         match self {
             Self::Skill9 => PINNED_NAME_MODE,
             Self::Shared10 => SHARED_NAME_MODE,
             Self::Entry11 => ENTRY_NAME_MODE,
+            Self::Stage12 => STAGE_NAME_MODE,
         }
     }
 }
@@ -118,10 +133,20 @@ pub use shared_document::{MysqlPinnedSharedDocumentObservation, MysqlPinnedShare
 
 #[path = "pinned_native_entry_state.rs"]
 mod entry_state;
-use entry_state::{EntryRows, LockedEntryState};
+use entry_state::{AdminEntryState, EntryRows, LockedEntryState};
 pub use entry_state::{
     MysqlPinnedCurrentEntryState, MysqlPinnedEntryPhaseAdmission, MysqlPinnedPreparedEntrySubset,
     MysqlPinnedPreparedEntrySubsetError,
+};
+
+#[path = "pinned_native_job9_stage.rs"]
+mod job9_stage;
+pub use job9_stage::{
+    MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
+    MysqlPinnedJob9CurrentRole, MysqlPinnedJob9StageRepository,
+    MysqlPinnedJob9TutorialEventReceipt, MysqlPinnedJob9TutorialSelection,
+    MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt, SyntheticMysqlPinnedStageConfig,
+    SyntheticSqlJob9TutorialSession,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
@@ -178,6 +203,19 @@ pub enum MysqlPinnedSkillError {
     EntryStateUnsupported,
     EntryStateWrongNamespace,
     EntryStateClock,
+    StageMismatch,
+    StageInvalid,
+    StagePolicy(ContentStageError),
+    StageUnsupportedScope,
+    Job9Codec(
+        dof100_storage::native_pinned_job9_tutorial_codec::NativePinnedJob9TutorialCodecError,
+    ),
+    Job9Transition(
+        dof100_storage::native_pinned_job9_tutorial_codec::NativePinnedJob9TutorialTransitionError,
+    ),
+    Job9WrongSession,
+    Job9OutcomeUnknown,
+    Job9CreationProjection,
 }
 
 pub struct SyntheticMysqlPinnedSkillConfig {
@@ -188,6 +226,7 @@ pub struct SyntheticMysqlPinnedSkillConfig {
     marker: [u8; 16],
     realm: NativeRealmKey,
     profile: VerifiedNativeNameProfile,
+    requested_stage: Option<ContentStage>,
 }
 impl SyntheticMysqlPinnedSkillConfig {
     /// No host/port, arbitrary database, SQL or authentication input beyond
@@ -249,6 +288,7 @@ impl SyntheticMysqlPinnedSkillConfig {
             marker,
             realm,
             profile,
+            requested_stage: None,
         })
     }
 }
@@ -623,17 +663,43 @@ impl MysqlPinnedSkill179Receipt {
     }
 }
 
-struct LockedRealm {
+trait CurrentPinnedRole {
+    fn identity(&self) -> &NativePinnedRosterMember;
+    fn birth(&self) -> &ValidatedNativePinnedBirthPayload;
+    fn revision(&self) -> u64;
+    fn live_starter(&self) -> &NativeStarterMoveState;
+    fn live_progression(&self) -> OriginalLevelXp;
+}
+impl CurrentPinnedRole for ValidatedNativePinnedSkillPayload {
+    fn identity(&self) -> &NativePinnedRosterMember {
+        self.identity()
+    }
+    fn birth(&self) -> &ValidatedNativePinnedBirthPayload {
+        self.birth()
+    }
+    fn revision(&self) -> u64 {
+        self.revision()
+    }
+    fn live_starter(&self) -> &NativeStarterMoveState {
+        self.live_starter()
+    }
+    fn live_progression(&self) -> OriginalLevelXp {
+        self.live_progression()
+    }
+}
+
+struct LockedRealm<R = ValidatedNativePinnedSkillPayload> {
     view: NativePinnedRosterView,
     // Only this caller's full validated current rows; no unrelated role data
     // can escape through the projection.
-    caller_roles: BTreeMap<CharacterId, ValidatedNativePinnedSkillPayload>,
+    caller_roles: BTreeMap<CharacterId, R>,
     entry: Option<LockedEntryState>,
+    admin_entry: Option<AdminEntryState>,
     revision: u64,
     next_id: u32,
     accounts: BTreeMap<AccountId, (u64, Option<MysqlPinnedSkillWalletObservation>)>,
 }
-impl LockedRealm {
+impl<R: CurrentPinnedRole> LockedRealm<R> {
     fn observe(
         &self,
         realm: NativeRealmKey,
@@ -931,16 +997,30 @@ impl MysqlPinnedSkillRepository {
                 Ok(receipt)
             }
             Err(error) => {
-                tx.rollback().map_err(|_| E::Unavailable)?;
+                tx.rollback().map_err(|_| {
+                    if self.config.namespace == PinnedSkillNamespace::Stage12 {
+                        E::CommitOutcomeUnknown
+                    } else {
+                        E::Unavailable
+                    }
+                })?;
                 Err(error)
             }
         }
     }
 
-    fn decode_role(
+    fn decode_role_parts(
         &self,
         row: SqlRole,
-    ) -> Result<ValidatedNativePinnedSkillPayload, MysqlPinnedSkillError> {
+    ) -> Result<
+        (
+            NativePinnedRosterMember,
+            ValidatedNativePinnedBirthPayload,
+            u64,
+            Vec<u8>,
+        ),
+        MysqlPinnedSkillError,
+    > {
         use MysqlPinnedSkillError as E;
         let (realm, id, owner, slot, raw, key, job, branch, revision, birth_payload, live_payload) =
             row;
@@ -968,9 +1048,23 @@ impl MysqlPinnedSkillRepository {
             .birth_codec
             .decode(&birth_payload.ok_or(E::InvalidRecord)?, &identity, 0)
             .map_err(E::BirthCodec)?;
+        Ok((
+            identity,
+            birth,
+            revision,
+            live_payload.ok_or(E::InvalidRecord)?,
+        ))
+    }
+
+    fn decode_role(
+        &self,
+        row: SqlRole,
+    ) -> Result<ValidatedNativePinnedSkillPayload, MysqlPinnedSkillError> {
+        use MysqlPinnedSkillError as E;
+        let (identity, birth, revision, bytes) = self.decode_role_parts(row)?;
         let live = self
             .live_codec
-            .decode(&live_payload.ok_or(E::InvalidRecord)?, &identity, revision)
+            .decode(&bytes, &identity, revision)
             .map_err(E::LiveCodec)?;
         if live.birth() != &birth {
             return Err(E::InvalidRecord);
@@ -984,6 +1078,18 @@ impl MysqlPinnedSkillRepository {
         realm: NativeRealmKey,
         caller: AccountId,
     ) -> Result<LockedRealm, MysqlPinnedSkillError> {
+        self.lock_realm_using(tx, realm, Some(caller), |row| self.decode_role(row))
+    }
+
+    // The same locked authority validates every actual role with its explicit
+    // namespace codec. No-caller is private administrative/startup validation.
+    fn lock_realm_using<R: CurrentPinnedRole>(
+        &self,
+        tx: &mut Transaction<'_>,
+        realm: NativeRealmKey,
+        caller: Option<AccountId>,
+        decode: impl Fn(SqlRole) -> Result<R, MysqlPinnedSkillError>,
+    ) -> Result<LockedRealm<R>, MysqlPinnedSkillError> {
         use MysqlPinnedSkillError as E;
         if realm != self.config.realm {
             return Err(E::WrongRealm);
@@ -994,10 +1100,14 @@ impl MysqlPinnedSkillRepository {
         ).map_err(|_| E::Unavailable)?.ok_or(E::InvalidRecord)?.map_err(|_| E::InvalidRecord)?;
         self.verify_mode((mode, profile_id, hash))?;
         // Existing account row and wallet are locked before loading the complete roster.
-        let locked: SqlAccount = tx.exec_first_opt(
-            "SELECT owner_id,roster_revision,cera_amount,wallet_revision FROM pinned_skill_accounts WHERE realm_id=? AND owner_id=? FOR UPDATE",
-            (realm.get(), caller.get())
-        ).map_err(|_| E::Unavailable)?.ok_or(E::UnknownAccount)?.map_err(|_| E::InvalidRecord)?;
+        let locked: Option<SqlAccount> = if let Some(caller) = caller {
+            Some(tx.exec_first_opt(
+                "SELECT owner_id,roster_revision,cera_amount,wallet_revision FROM pinned_skill_accounts WHERE realm_id=? AND owner_id=? FOR UPDATE",
+                (realm.get(), caller.get())
+            ).map_err(|_| E::Unavailable)?.ok_or(E::UnknownAccount)?.map_err(|_| E::InvalidRecord)?)
+        } else {
+            None
+        };
         let rows = tx.exec_iter(
             "SELECT owner_id,roster_revision,cera_amount,wallet_revision FROM pinned_skill_accounts WHERE realm_id=? ORDER BY owner_id",
             (realm.get(),)
@@ -1025,17 +1135,19 @@ impl MysqlPinnedSkillRepository {
                 return Err(E::InvalidRecord);
             }
         }
-        let live = accounts.get(&caller).ok_or(E::UnknownAccount)?;
-        let live_wallet = live.1;
-        if locked
-            != (
-                caller.get(),
-                live.0,
-                live_wallet.map(|w| w.amount),
-                live_wallet.map(|w| w.revision),
-            )
-        {
-            return Err(E::InvalidRecord);
+        if let Some(caller) = caller {
+            let live = accounts.get(&caller).ok_or(E::UnknownAccount)?;
+            let live_wallet = live.1;
+            if locked
+                != Some((
+                    caller.get(),
+                    live.0,
+                    live_wallet.map(|w| w.amount),
+                    live_wallet.map(|w| w.revision),
+                ))
+            {
+                return Err(E::InvalidRecord);
+            }
         }
         let mut entry_rows = if self.config.namespace.has_entry_state() {
             Some(EntryRows::read_locked(tx, realm, accounts.keys().copied())?)
@@ -1050,17 +1162,23 @@ impl MysqlPinnedSkillRepository {
         {
             let row: SqlRole = mysql::from_row_opt(next.map_err(|_| E::Unavailable)?)
                 .map_err(|_| E::InvalidRecord)?;
-            let decoded = self.decode_role(row)?;
+            let decoded = decode(row)?;
             let identity = decoded.identity().clone();
             if let Some(rows) = entry_rows.as_mut() {
-                rows.validate_role(&decoded, caller)?;
+                rows.validate_role(&identity, decoded.birth().profile(), caller)?;
             }
-            if identity.owner == caller && caller_roles.insert(identity.id, decoded).is_some() {
+            if caller.is_none_or(|owner| identity.owner == owner)
+                && caller_roles.insert(identity.id, decoded).is_some()
+            {
                 return Err(E::InvalidRecord);
             }
             members.push(identity);
         }
-        let entry = entry_rows.map(|rows| rows.finish(caller)).transpose()?;
+        let (entry, admin_entry) = match (entry_rows, caller) {
+            (Some(rows), Some(caller)) => (Some(rows.finish(caller)?), None),
+            (Some(rows), None) => (None, Some(rows.finish_admin()?)),
+            (None, _) => (None, None),
+        };
         let view = NativePinnedRosterView::new_trusted(NativePinnedRosterObservation {
             completeness: NativePinnedRosterCompleteness::CompleteClosedPinnedSyntheticRealm,
             profile_id: self.config.profile.id().to_owned(),
@@ -1079,6 +1197,7 @@ impl MysqlPinnedSkillRepository {
             view,
             caller_roles,
             entry,
+            admin_entry,
             revision,
             next_id,
             accounts,
