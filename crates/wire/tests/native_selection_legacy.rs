@@ -142,7 +142,10 @@ fn unknown_and_other_scope_are_not_legacy_defaults() {
             ..f
         },
         OrdinarySelection4Facts { role_id: 0, ..f },
-        OrdinarySelection4Facts { role_id: 65536, ..f },
+        OrdinarySelection4Facts {
+            role_id: 65536,
+            ..f
+        },
         OrdinarySelection4Facts {
             created_utc_seconds: 0,
             ..f
