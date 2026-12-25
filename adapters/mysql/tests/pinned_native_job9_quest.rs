@@ -10,7 +10,10 @@ use dof100_mysql_adapter::pinned_native_skill::{
     MysqlPinnedJob9QuestSelection, MysqlPinnedSkillError as E, SyntheticMysqlPinnedQuestConfig,
     SyntheticSqlJob9TutorialSession,
 };
-use dof100_server::HostContentStageConfig;
+use dof100_server::{
+    HostContentStageConfig,
+    native_early_c31_parts::{EarlyC31PartKind, PreparedEarlyC31Parts},
+};
 use dof100_storage::{
     native_pinned_job9_tutorial_codec::TrustedJob9TutorialLoad,
     native_pinned_live_codec::NativePinnedLiveSelection,
@@ -172,13 +175,20 @@ fn mysql_pinned_job9_quest_contract() {
     assert_baseline(&terminal);
     let selected = select(&repo, 1, &terminal);
     assert_eq!(
-        repo.accept_c31(owner(5), &selected, &c31(3145)).err(),
+        repo.accept_c31_with_prepared_parts(owner(5), &selected, &c31(3145))
+            .err(),
         Some(E::WrongRepository)
     );
-    assert_eq!(
-        repo.accept_c31(owner(1), &selected, &c31(4873)).unwrap(),
-        Q::RejectedKnown
-    );
+    let (rejected, prepared) = repo
+        .accept_c31_with_prepared_parts(owner(1), &selected, &c31(4873))
+        .unwrap();
+    assert_eq!(rejected, Q::RejectedKnown);
+    let prepared = prepared.unwrap();
+    assert_eq!(prepared.kind(), EarlyC31PartKind::KnownRejection);
+    assert_eq!(prepared.parts().len(), 1);
+    assert_eq!(prepared.parts()[0].key().class, 1);
+    assert_eq!(prepared.parts()[0].key().opcode, 31);
+    assert_eq!(prepared.parts()[0].body(), &[0, 20, 0]);
     assert_eq!(
         repo.accept_c31(owner(1), &selected, &[31, 0, 73]).unwrap(),
         Q::RejectedKnown
@@ -188,9 +198,13 @@ fn mysql_pinned_job9_quest_contract() {
         Some(E::StageUnsupportedScope)
     );
     assert_eq!(repo.load_role(owner(1), id(100)).unwrap(), terminal);
-    let Q::Committed(first) = repo.accept_c31(owner(1), &selected, &c31(3145)).unwrap() else {
+    let (outcome, prepared) = repo
+        .accept_c31_with_prepared_parts(owner(1), &selected, &c31(3145))
+        .unwrap();
+    let Q::Committed(first) = outcome else {
         panic!("actual first C31");
     };
+    check_first_response(&prepared.unwrap());
     let accepted = first.current();
     assert!(first.changes_state());
     assert_eq!(
@@ -222,13 +236,18 @@ fn mysql_pinned_job9_quest_contract() {
     );
     // Old current scope cannot be replay authority; fresh same role is no-op.
     assert_eq!(
-        repo.accept_c31(owner(1), &selected, &c31(3145)).err(),
+        repo.accept_c31_with_prepared_parts(owner(1), &selected, &c31(3145))
+            .err(),
         Some(E::StaleRole)
     );
     let fresh = select(&repo, 1, accepted);
-    let Q::Replay(replayed) = repo.accept_c31(owner(1), &fresh, &c31(3145)).unwrap() else {
+    let (outcome, prepared) = repo
+        .accept_c31_with_prepared_parts(owner(1), &fresh, &c31(3145))
+        .unwrap();
+    let Q::Replay(replayed) = outcome else {
         panic!("actual no-op C31");
     };
+    check_replay_response(&prepared.unwrap());
     assert!(!replayed.changes_state());
     assert_eq!(replayed.current(), accepted);
     assert_eq!(
@@ -254,7 +273,8 @@ fn mysql_pinned_job9_quest_contract() {
     assert_eq!((pre.revision(), pre.account().world_revision), (24, 151));
     let selected5 = select(&repo, 5, &pre);
     assert_eq!(
-        repo.accept_c31(owner(5), &selected5, &c31(3145)).err(),
+        repo.accept_c31_with_prepared_parts(owner(5), &selected5, &c31(3145))
+            .err(),
         Some(E::Unavailable)
     );
     assert_eq!(repo.load_role(owner(5), id(101)).unwrap(), pre);
@@ -294,9 +314,13 @@ fn mysql_pinned_job9_quest_restart() {
     assert_eq!(accepted.account().roster_revision, 11);
     assert_baseline(&accepted);
     let selected = select(&repo, 1, &accepted);
-    let Q::Replay(replay) = repo.accept_c31(owner(1), &selected, &c31(3145)).unwrap() else {
+    let (outcome, prepared) = repo
+        .accept_c31_with_prepared_parts(owner(1), &selected, &c31(3145))
+        .unwrap();
+    let Q::Replay(replay) = outcome else {
         panic!("actual current re-observation");
     };
+    check_replay_response(&prepared.unwrap());
     assert!(!replay.changes_state());
     assert_eq!(replay.current(), &accepted);
     let rolled = repo.load_role(owner(5), id(101)).unwrap();
@@ -316,4 +340,25 @@ fn mysql_pinned_job9_quest_restart() {
         Some(E::RoleNotFound)
     );
     println!("MYSQL84_V13_PINNED_JOB9_QUEST_RESTART_PASS");
+}
+
+fn check_first_response(prepared: &PreparedEarlyC31Parts) {
+    assert_eq!(prepared.kind(), EarlyC31PartKind::IncompleteFirstAcceptance);
+    let frames = prepared.parts();
+    assert_eq!(frames.len(), 3);
+    assert_eq!(
+        frames.iter().map(|f| (f.key().class, f.key().opcode)).collect::<Vec<_>>(),
+        [(1, 31), (0, 345), (0, 561)]
+    );
+    assert_eq!(frames[0].body(), &[1, 0x49, 0x0c, 1, 0, 0, 0, 0]);
+    assert_eq!(frames[1].body(), &[0; 20]);
+    assert_eq!(frames[2].body(), &[1, 0, 0, 0, 0x49, 0x0c, 1, 0, 0, 0]);
+}
+
+fn check_replay_response(prepared: &PreparedEarlyC31Parts) {
+    assert_eq!(prepared.kind(), EarlyC31PartKind::ActiveReplayAckOnly);
+    assert_eq!(prepared.parts().len(), 1);
+    let frame = &prepared.parts()[0];
+    assert_eq!((frame.key().class, frame.key().opcode), (1, 31));
+    assert_eq!(frame.body(), &[1, 0x49, 0x0c, 1, 0, 0, 0, 0]);
 }
