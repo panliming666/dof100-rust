@@ -2,6 +2,8 @@
 #![cfg(unix)]
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
+    native_birth_item_ledger::BirthEquipmentPosition,
+    native_starter_move::{StarterMoveRequest,StarterMoveTarget},
     native_encoded_name::{
         NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
     },
@@ -14,10 +16,12 @@ use dof100_mysql_adapter::pinned_native_skill::{
     MysqlPinnedSkillTutorialStart, SyntheticMysqlPinnedSkillConfig,
     SyntheticSqlPinnedTownObservation,
 };
+use dof100_storage::native_live_roster::{NativeLiveRosterSnapshot, NativeLiveRosterRow};
+use dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection;
 use dof100_storage::native_pinned_skill_codec::{
     NativePinnedSkillTransitionError as T, ValidatedNativePinnedSkillPayload,
 };
-use std::{num::NonZeroU64, path::PathBuf};
+use std::{num::NonZeroU64,path::PathBuf,sync::Barrier,thread};
 
 const PROFILE: &str = VERIFIED_NATIVE_NAME_PROFILE_ID;
 const NOW: i64 = 1766613600;
@@ -88,6 +92,11 @@ fn birth(
     let receipt = store
         .commit_birth(owner(who), &pending, before.wallet)
         .unwrap();
+    let roster=receipt.live_roster();
+    assert_eq!(roster.rows[usize::from(receipt.roster_index())].identity,*receipt.role().identity());
+    assert_eq!(roster.world_revision,receipt.account().world_revision);
+    assert_eq!(roster.roster_revision,receipt.account().roster_revision);
+    assert_eq!(store.observe_native_roster(realm(),PROFILE,owner(who)).unwrap(),*roster);
     receipt.role().clone()
 }
 fn start_request(
@@ -185,7 +194,6 @@ fn assert_lv2(role: &ValidatedNativePinnedSkillPayload) {
     );
     assert_eq!(role.birth().profile().created_utc_seconds(), NOW);
     assert!(role.raw_accepted_quests().is_empty() && role.raw_completed_quests().is_empty());
-    assert_eq!(role.live_starter().scope().revision, 0);
     assert_eq!(role.live_starter().next_instance().get(), 7);
 }
 fn assert_skill(role: &ValidatedNativePinnedSkillPayload, rank: u8, revision: u64) {
@@ -216,10 +224,43 @@ fn assert_skill(role: &ValidatedNativePinnedSkillPayload, rank: u8, revision: u6
     assert_eq!(state.skills(), role.current_skills());
 }
 
+fn roster(store:&MysqlPinnedSkillRepository,who:u64)->NativeLiveRosterSnapshot {
+    let view=store.observe_native_roster(realm(),PROFILE,owner(who)).unwrap();
+    assert_eq!(view.realm,realm());
+    assert_eq!(view.owner,owner(who));
+    assert_eq!(view.profile.id(),PROFILE);
+    assert_eq!(view.configured_slots,50);
+    assert!(usize::from(view.configured_slots)>view.rows.len());
+    assert!(view.rows.windows(2).all(|rows|rows[0].identity.slot<rows[1].identity.slot));
+    assert!(view.rows.iter().all(|row|row.identity.owner==owner(who)));
+    view
+}
+
+fn assert_row(row:&NativeLiveRosterRow, role:&ValidatedNativePinnedSkillPayload, keep_weapon:bool) {
+    assert_eq!(&row.identity,role.identity());
+    assert_eq!(row.role_revision,role.revision());
+    assert_eq!(row.level,role.live_progression().level());
+    assert_eq!(row.grow,role.identity().birth_career.branch());
+    // Explicit original actor mapping, independent of adapter's conversion.
+    let mut expected=Vec::new();
+    for (i,actor) in [12,15,14,18,16,17].into_iter().enumerate() {
+        if i==0 && !keep_weapon { continue; }
+        expected.push((actor,u32::try_from(role.birth().items().instances()[i].item.get()).unwrap()));
+    }
+    expected.sort_unstable_by_key(|row|row.0);
+    assert_eq!(row.worn,expected);
+}
+
 #[test]
 #[ignore = "requires fresh isolated schema9 realm 9001"]
 fn mysql_pinned_native_skill_contract() {
     let store = store();
+    let empty=roster(&store,1);
+    assert!(empty.rows.is_empty());
+    assert_eq!(empty.world_revision,100);
+    assert_eq!(empty.roster_revision,10);
+    assert_eq!(store.observe_native_roster(realm(),"unverified",owner(1)),Err(E::ProfileMismatch));
+    assert_eq!(store.observe_native_roster(realm(),PROFILE,owner(99)),Err(E::UnknownAccount));
     let one = birth(&store, 1, CJK, 9);
     let two = birth(&store, 2, NON_BMP, 10);
     let blocked = birth(&store, 5, b"Blocked", 9);
@@ -245,6 +286,8 @@ fn mysql_pinned_native_skill_contract() {
     assert!(one.live_skill179().is_none());
     let before = store.observe_account(realm(), PROFILE, owner(1)).unwrap();
     assert_eq!(before.world_revision, 103);
+    let old=roster(&store,1); assert_eq!(old.rows.len(),1); assert_row(&old.rows[0],&one,true);
+    let other=roster(&store,2); assert_eq!(other.rows.len(),1); assert_row(&other.rows[0],&two,true);
     let mut session = store
         .start_pinned_tutorial(owner(1), start_request(&one, 1))
         .unwrap();
@@ -367,6 +410,10 @@ fn mysql_pinned_native_skill_contract() {
         .unwrap();
     let learned = receipt.role().clone();
     assert_skill(&learned, 1, 1);
+    assert_eq!(learned.live_starter().scope().revision,0);
+    let learned_roster=roster(&store,1);assert_row(&learned_roster.rows[0],&learned,true);
+    assert_eq!(learned_roster.rows[0].level,2);
+    assert_eq!(learned_roster.world_revision,106);
     assert_eq!(learned.revision(), 3);
     assert_eq!(receipt.change().paid_sp_after, 10);
     assert_eq!(receipt.change().available_sp_after, 20);
@@ -441,6 +488,8 @@ fn mysql_pinned_native_skill_contract() {
         )
         .unwrap();
     assert_skill(refund.role(), 0, 2);
+    assert_eq!(refund.role().live_starter().scope().revision,0);
+    assert_row(&roster(&store,2).rows[0],refund.role(),true);
     assert_eq!(refund.role().revision(), 4);
     assert_eq!(refund.change().paid_sp_after, 0);
     assert_eq!(refund.change().available_sp_after, 30);
@@ -466,6 +515,8 @@ fn mysql_pinned_native_skill_contract() {
         .unwrap();
     let before5 = xp5.role().clone();
     let account5 = store.observe_account(realm(), PROFILE, owner(5)).unwrap();
+    let rollback_roster=roster(&store,5);
+    assert_row(&rollback_roster.rows[0],&before5,true);
     assert_eq!(account5.world_revision, 112);
     let selected5 = store
         .select_skill179_role(owner(5), &s5, town(&before5))
@@ -492,6 +543,7 @@ fn mysql_pinned_native_skill_contract() {
         store.observe_account(realm(), PROFILE, owner(5)).unwrap(),
         account5
     );
+    assert_eq!(roster(&store,5),rollback_roster);
     // Known rollback did not advance the in-process anchor.
     assert_eq!(
         store
@@ -500,14 +552,58 @@ fn mysql_pinned_native_skill_contract() {
             .role(),
         &before5
     );
-    let next = birth(&store, 1, b"AfterSP", 0);
-    assert_eq!(next.identity().id, id(103));
+    // Actual older live role: move the weapon into the bag, then create a
+    // second same-account role. Birth receipt must show both CURRENT rows.
+    let item=learned.live_starter().instances()[0];
+    let move_request=StarterMoveRequest{scope:learned.live_starter().scope(),local_id:item.local_id,item:item.item,
+        source:item.position,target:StarterMoveTarget::EmptyBag(3)};
+    let selected_move=NativePinnedLiveSelection{realm:realm(),owner:owner(1),character:id(100),expected_role_revision:learned.revision()};
+    let proposal=store.plan_starter_move(owner(1),PROFILE,selected_move,move_request).unwrap();
+    let moved=store.commit_starter_move(owner(1),PROFILE,&proposal).unwrap();
+    assert_eq!(moved.role().live_starter().instances()[0].position,BirthEquipmentPosition::Bag(3));
+    assert_eq!((moved.role().revision(),moved.role().live_starter().scope().revision),(4,1));
+    let before_birth=roster(&store,1);
+    assert_eq!(before_birth.world_revision,113);
+    assert_eq!(before_birth.roster_revision,11);
+    assert_eq!(before_birth.rows.len(),1);
+    assert_row(&before_birth.rows[0],moved.role(),false);
+    let wallet=store.observe_account(realm(),PROFILE,owner(1)).unwrap().wallet;
+    let candidate=store.plan_birth(owner(1),&birth_request(&store,1,b"AfterSP",0),NOW).unwrap();
+    assert_eq!(store.commit_birth(owner(1),&candidate,None).err(),Some(E::WalletMismatch));
+    assert_eq!(roster(&store,1),before_birth);
+    // True independent SQL read concurrent with the actual creation commit:
+    // its full projection may be entirely before or entirely after, never mixed.
+    let start=Barrier::new(2);
+    let (observed,receipt)=thread::scope(|scope| {
+        let reader=scope.spawn(|| {
+            start.wait();
+            roster(&store,1)
+        });
+        start.wait();
+        let receipt=store.commit_birth(owner(1),&candidate,wallet).unwrap();
+        (reader.join().unwrap(),receipt)
+    });
+    let after_birth=roster(&store,1);
+    assert_eq!(receipt.live_roster(),&after_birth);
+    assert!(observed==before_birth || observed==after_birth);
+    assert_eq!(receipt.roster_index(),1);
+    assert_eq!(receipt.role().identity().id,id(103));
+    assert_eq!(after_birth.rows.len(),2);
+    assert_eq!(after_birth.world_revision,114);
+    assert_eq!(after_birth.roster_revision,12);
+    assert_row(&after_birth.rows[0],moved.role(),false);
+    assert_row(&after_birth.rows[1],receipt.role(),true);
+    assert_eq!((after_birth.rows[0].identity.slot,after_birth.rows[1].identity.slot),(0,1));
+    assert_eq!((after_birth.rows[0].identity.id,after_birth.rows[1].identity.id),(id(100),id(103)));
+    assert!(store.commit_birth(owner(1),&candidate,wallet).is_err());
+    assert_eq!(roster(&store,1),after_birth);
+    assert_eq!(roster(&store,2).rows.len(),1);
     assert_eq!(
         store
             .observe_account(realm(), PROFILE, owner(1))
             .unwrap()
             .world_revision,
-        113
+        114
     );
     println!("MYSQL84_V9_PINNED_NATIVE_SKILL_CONTRACT_PASS");
 }
@@ -548,8 +644,18 @@ fn mysql_pinned_native_skill_restart() {
     assert_skill(&blocked, 0, 0);
     assert_eq!(
         (one.revision(), two.revision(), blocked.revision()),
-        (3, 4, 2)
+        (4, 4, 2)
     );
+    assert_eq!((one.live_starter().scope().revision,two.live_starter().scope().revision,blocked.live_starter().scope().revision),(1,0,0));
+    assert_eq!(one.live_starter().instances()[0].position,BirthEquipmentPosition::Bag(3));
+    let owner1=roster(&store,1);
+    assert_eq!(owner1.rows.len(),2);
+    assert_eq!(owner1.world_revision,114);
+    assert_eq!(owner1.roster_revision,12);
+    assert_row(&owner1.rows[0],&one,false);
+    assert_row(&owner1.rows[1],&next,true);
+    assert_row(&roster(&store,2).rows[0],&two,true);
+    assert_row(&roster(&store,5).rows[0],&blocked,true);
     assert_eq!(next.revision(), 0);
     assert!(!next.tutorial_finished());
     assert_eq!(next.live_progression().total_exp(), 0);
@@ -569,7 +675,7 @@ fn mysql_pinned_native_skill_restart() {
         let account = store.observe_account(realm(), PROFILE, owner(who)).unwrap();
         assert_eq!(
             (account.world_revision, account.roster_revision),
-            (113, roster_rev)
+            (114, roster_rev)
         );
         assert_eq!(
             (

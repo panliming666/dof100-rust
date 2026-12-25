@@ -1,6 +1,7 @@
 //! Independent schema9 pinned-profile native skill fixture, never the legacy character adapter or a real account service.
 use dof100_domain::{
     AccountId, CharacterId, NativeBirthCareer, NativeRealmKey, NativeRosterAccount,
+    native_birth_item_ledger::BirthEquipmentPosition,
     native_encoded_name::{
         NativeEncodedNameError, NativeEncodedRoleName, VerifiedNativeNameProfile,
     },
@@ -20,6 +21,7 @@ use dof100_domain::{
     },
 };
 use dof100_storage::{
+    native_live_roster::{NativeLiveRosterRow,NativeLiveRosterSnapshot},
     native_pinned_birth_codec::{NativePinnedBirthCodec, NativePinnedBirthCodecError},
     native_pinned_live_codec::NativePinnedLiveSelection,
     native_pinned_skill_codec::{
@@ -211,11 +213,14 @@ pub struct MysqlPinnedSkillAccountObservation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MysqlPinnedSkillBirthReceipt {
     role: ValidatedNativePinnedSkillPayload,
+    live_roster: NativeLiveRosterSnapshot,
     account: MysqlPinnedSkillAccountObservation,
     roster_index: u16,
     next_id: u32,
 }
 impl MysqlPinnedSkillBirthReceipt {
+    /// Complete current owner roster read in the same actual creation transaction.
+    pub fn live_roster(&self) -> &NativeLiveRosterSnapshot { &self.live_roster }
     pub fn role(&self) -> &ValidatedNativePinnedSkillPayload {
         &self.role
     }
@@ -451,6 +456,9 @@ impl MysqlPinnedSkill179Receipt {
 
 struct LockedRealm {
     view: NativePinnedRosterView,
+    // Only this caller's full validated current rows; no unrelated role data
+    // can escape through the projection.
+    caller_roles: BTreeMap<CharacterId,ValidatedNativePinnedSkillPayload>,
     revision: u64,
     next_id: u32,
     accounts: BTreeMap<AccountId, (u64, Option<MysqlPinnedSkillWalletObservation>)>,
@@ -481,6 +489,43 @@ impl LockedRealm {
             roster,
         })
     }
+    fn live_roster(
+        &self,
+        realm: NativeRealmKey,
+        owner: AccountId,
+    )->Result<NativeLiveRosterSnapshot,MysqlPinnedSkillError> {
+        use MysqlPinnedSkillError as E;
+        let account=self.observe(realm,owner)?;
+        if account.roster.len()!=self.caller_roles.len() { return Err(E::InvalidRecord); }
+        let mut rows=Vec::with_capacity(account.roster.len());
+        // Existing native view supplies authoritative slot order (not ID order).
+        for identity in &account.roster {
+            let current=self.caller_roles.get(&identity.id).ok_or(E::InvalidRecord)?;
+            if current.identity()!=identity || identity.owner!=owner || identity.realm!=realm {
+                return Err(E::InvalidRecord);
+            }
+            let mut worn=Vec::new();
+            for instance in current.live_starter().instances() {
+                match instance.position {
+                    BirthEquipmentPosition::Worn(slot) => {
+                        worn.push((slot.actor_slot(),u32::try_from(instance.item.get()).map_err(|_|E::InvalidRecord)?));
+                    }
+                    BirthEquipmentPosition::Bag(_) => {}
+                    BirthEquipmentPosition::WornTitle => return Err(E::InvalidRecord),
+                }
+            }
+            worn.sort_unstable_by_key(|&(slot,_)|slot);
+            if worn.windows(2).any(|pair|pair[0].0==pair[1].0) { return Err(E::InvalidRecord); }
+            rows.push(NativeLiveRosterRow { identity:identity.clone(),role_revision:current.revision(),
+                level:current.live_progression().level(),grow:identity.birth_career.branch(),worn });
+        }
+        let snapshot=NativeLiveRosterSnapshot { realm,owner,profile:account.profile,
+            world_revision:account.world_revision,roster_revision:account.roster_revision,
+            configured_slots:self.view.limit(),rows };
+        snapshot.validate().map_err(|e|E::Roster(e.into()))?;
+        Ok(snapshot)
+    }
+
 }
 
 pub struct MysqlPinnedSkillRepository {
@@ -690,13 +735,19 @@ impl MysqlPinnedSkillRepository {
             return Err(E::InvalidRecord);
         }
         let mut members = Vec::new();
+        let mut caller_roles = BTreeMap::new();
         for next in tx
             .exec_iter(ALL_ROLES, (realm.get(),))
             .map_err(|_| E::Unavailable)?
         {
             let row: SqlRole = mysql::from_row_opt(next.map_err(|_| E::Unavailable)?)
                 .map_err(|_| E::InvalidRecord)?;
-            members.push(self.decode_role(row)?.identity().clone());
+            let decoded = self.decode_role(row)?;
+            let identity = decoded.identity().clone();
+            if identity.owner==caller && caller_roles.insert(identity.id,decoded).is_some() {
+                return Err(E::InvalidRecord);
+            }
+            members.push(identity);
         }
         let view = NativePinnedRosterView::new_trusted(NativePinnedRosterObservation {
             completeness: NativePinnedRosterCompleteness::CompleteClosedPinnedSyntheticRealm,
@@ -714,6 +765,7 @@ impl MysqlPinnedSkillRepository {
         .map_err(E::Roster)?;
         Ok(LockedRealm {
             view,
+            caller_roles,
             revision,
             next_id,
             accounts,
@@ -728,6 +780,14 @@ impl MysqlPinnedSkillRepository {
     ) -> Result<MysqlPinnedSkillAccountObservation, MysqlPinnedSkillError> {
         self.check_profile(profile_id)?;
         self.transaction(|tx| self.lock_realm(tx, realm, caller)?.observe(realm, caller))
+    }
+
+    /// One actual serialized realm/account observation of all current live
+    /// rows. No per-role follow-up, write, or network packet is performed.
+    pub fn observe_native_roster(&self,realm:NativeRealmKey,profile_id:&str,caller:AccountId)
+        -> Result<NativeLiveRosterSnapshot,MysqlPinnedSkillError> {
+        self.check_profile(profile_id)?;
+        self.transaction(|tx| self.lock_realm(tx,realm,caller)?.live_roster(realm,caller))
     }
 
     pub fn plan_birth(
@@ -784,7 +844,8 @@ impl MysqlPinnedSkillRepository {
             if tx.affected_rows() != 1 { return Err(E::InvalidRecord); }
             let locked = self.lock_realm(tx, identity.realm, caller)?;
             let account = locked.observe(identity.realm, caller)?;
-            let role = self.read_on(tx, identity.realm, caller, identity.id)?;
+            let role = locked.caller_roles.get(&identity.id).ok_or(E::InvalidRecord)?.clone();
+            let live_roster = locked.live_roster(identity.realm,caller)?;
             if role.identity() != identity || &role != prepared.payload()
                 || account.roster != allocation.ordered_account_roster()
                 || account.roster.get(usize::from(allocation.roster_index())) != Some(identity)
@@ -795,7 +856,10 @@ impl MysqlPinnedSkillRepository {
             {
                 return Err(E::InvalidRecord);
             }
-            Ok(MysqlPinnedSkillBirthReceipt { role, account, roster_index: allocation.roster_index(), next_id: locked.next_id })
+            if live_roster.rows.get(usize::from(allocation.roster_index())).map(|row|&row.identity)!=Some(identity) {
+                return Err(E::InvalidRecord);
+            }
+            Ok(MysqlPinnedSkillBirthReceipt { role, account, live_roster, roster_index: allocation.roster_index(), next_id: locked.next_id })
         })
     }
 
