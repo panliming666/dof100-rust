@@ -19,7 +19,11 @@ use dof100_domain::{
     native_pinned_birth_candidate::NativePinnedBirthCandidateError,
     native_pinned_roster::NativePinnedRosterError,
 };
-use std::{collections::BTreeMap, sync::RwLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU64,
+    sync::RwLock,
+};
 
 #[path = "memory_native_fresh_deletion.rs"]
 mod fresh_deletion;
@@ -49,10 +53,10 @@ pub use starter_move::{
 #[path = "memory_native_tutorial.rs"]
 mod tutorial;
 pub use tutorial::{
-    MemorySkill179Error, MemorySkill179Receipt, MemoryTutorialError, MemoryTutorialLevelError,
-    MemoryTutorialLevelReceipt, MemoryTutorialReceipt, MemoryTutorialStart,
-    NativeMemorySkill179Selection, NativeMemoryTutorialSession,
-    SyntheticPostTutorialTownObservation,
+    MemoryFixedGoldError, MemoryFixedGoldReceipt, MemorySkill179Error, MemorySkill179Receipt,
+    MemoryTutorialError, MemoryTutorialLevelError, MemoryTutorialLevelReceipt,
+    MemoryTutorialReceipt, MemoryTutorialStart, NativeMemorySkill179Selection,
+    NativeMemoryTutorialSession, SyntheticPostTutorialTownObservation,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +185,8 @@ pub struct NativeCommittedRoleRecord {
     items: NativeBirthItemLedger,
     live_starter: NativeStarterMoveState,
     live_progression: OriginalLevelXp,
+    live_gold: u32,
+    fixed_gold_receipts: BTreeSet<(NonZeroU64, u16)>,
     // None explicitly means the unchanged original Lv1 skill profile.
     // Some is the sole complete live skill ledger from actual Lv2 onward.
     live_skill179: Option<NativeSkill179State>,
@@ -205,6 +211,14 @@ impl NativeCommittedRoleRecord {
     /// Sole current starter asset authority, read-only outside this repository.
     pub fn live_starter(&self) -> &NativeStarterMoveState {
         &self.live_starter
+    }
+    /// Sole actual role gold balance, separate from account Cera and immutable birth history.
+    pub fn live_gold(&self) -> u32 {
+        self.live_gold
+    }
+    /// Actual committed run-local fixed pickup identity, not an award authorization.
+    pub fn fixed_tutorial_gold_received(&self, run: NonZeroU64, key: u16) -> bool {
+        self.fixed_gold_receipts.contains(&(run, key))
     }
     /// Sole current level/EXP; the birth profile remains immutable history.
     pub fn live_progression(&self) -> OriginalLevelXp {
@@ -496,6 +510,9 @@ impl MemoryNativeBirthRepository {
             items: candidate.items().clone(),
             live_starter,
             live_progression: candidate.profile().progression(),
+            live_gold: u32::try_from(candidate.profile().gold())
+                .map_err(|_| E::AllocationMismatch)?,
+            fixed_gold_receipts: BTreeSet::new(),
             live_skill179: None,
             native_quests: NativeLiveQuestLedger::fresh(),
             tutorial_finished: false,
