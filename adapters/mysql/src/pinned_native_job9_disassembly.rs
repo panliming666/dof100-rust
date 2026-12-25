@@ -22,8 +22,8 @@ use dof100_server::HostContentStageConfig;
 use dof100_storage::{
     native_pinned_job9_consumed_codec::ValidatedNativePinnedJob9Consumed,
     native_pinned_job9_starter_disassembly::{
-        StarterDisassemblyMaterialDelta, TrustedNativeStarterDisassembly, TrustedStarterDisassemblyRoll,
-        plan_native_job9_starter_disassembly,
+        StarterDisassemblyMaterialDelta, TrustedNativeStarterDisassembly,
+        TrustedStarterDisassemblyRoll, plan_native_job9_starter_disassembly,
     },
     native_pinned_job9_town_move_codec::{
         TrustedNativeJob9TownMove, ValidatedNativePinnedJob9TownMove,
@@ -486,8 +486,8 @@ mod starter_ack_tests {
         // Actual C# oracle run51752406356/job159988107667: observed
         // 9 is a single draw, not a constant reward.
         let observed = [
-            1, 1, 9, 0, 0, 255, 255, 2, 0x6f, 1, 0xdd, 0x0b, 0, 0, 9, 0, 0, 0,
-            0x71, 1, 0x93, 0x1d, 0x9a, 0, 1, 0, 0, 0,
+            1, 1, 9, 0, 0, 255, 255, 2, 0x6f, 1, 0xdd, 0x0b, 0, 0, 9, 0, 0, 0, 0x71, 1, 0x93, 0x1d,
+            0x9a, 0, 1, 0, 0, 0,
         ];
         assert_eq!(prepare_starter_ack(earned(9)).unwrap(), observed);
         for quantity in 5u32..=10 {
