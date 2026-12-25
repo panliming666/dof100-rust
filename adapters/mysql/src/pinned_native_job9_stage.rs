@@ -28,6 +28,10 @@ use dof100_server::{
 use dof100_storage::{
     native_live_roster::NativeLiveRosterSnapshot,
     native_pinned_birth_codec::ValidatedNativePinnedBirthPayload,
+    native_pinned_job9_first_combat_codec::{
+        NativeJob9FirstCombatPhase, NativePinnedJob9FirstCombatCodec,
+        ValidatedNativePinnedJob9FirstCombatPayload,
+    },
     native_pinned_job9_consumed_codec::{
         NativePinnedJob9ConsumedCodec, ValidatedNativePinnedJob9Consumed,
     },
@@ -77,6 +81,7 @@ enum CurrentJob9Payload {
     StoryEntry(Box<ValidatedNativePinnedJob9StoryEntryPayload>),
     Moved(Box<ValidatedNativePinnedJob9TownMove>),
     Consumed(Box<ValidatedNativePinnedJob9Consumed>),
+    Combat(Box<ValidatedNativePinnedJob9FirstCombatPayload>),
 }
 impl CurrentPinnedRole for CurrentJob9Payload {
     fn identity(&self) -> &NativePinnedRosterMember {
@@ -86,6 +91,7 @@ impl CurrentPinnedRole for CurrentJob9Payload {
             Self::StoryEntry(p) => p.quest().identity(),
             Self::Moved(p) => p.identity(),
             Self::Consumed(p) => p.identity(),
+            Self::Combat(p) => p.identity(),
         }
     }
     fn birth(&self) -> &ValidatedNativePinnedBirthPayload {
@@ -95,6 +101,7 @@ impl CurrentPinnedRole for CurrentJob9Payload {
             Self::StoryEntry(p) => p.quest().birth(),
             Self::Moved(p) => p.historical_terminal().birth(),
             Self::Consumed(p) => p.historical_move().historical_terminal().birth(),
+            Self::Combat(p) => p.paid_witness().quest().birth(),
         }
     }
     fn revision(&self) -> u64 {
@@ -104,6 +111,7 @@ impl CurrentPinnedRole for CurrentJob9Payload {
             Self::StoryEntry(p) => p.revision(),
             Self::Moved(p) => p.revision(),
             Self::Consumed(p) => p.revision(),
+            Self::Combat(p) => p.revision(),
         }
     }
     fn current_equipment_instances(&self) -> &[BirthEquipmentInstance] {
@@ -113,6 +121,7 @@ impl CurrentPinnedRole for CurrentJob9Payload {
             Self::StoryEntry(p) => p.quest().live_starter().instances(),
             Self::Moved(p) => p.live_starter().instances(),
             Self::Consumed(p) => p.remaining(),
+            Self::Combat(p) => p.live_starter().instances(),
         }
     }
     fn live_progression(&self) -> OriginalLevelXp {
@@ -122,11 +131,13 @@ impl CurrentPinnedRole for CurrentJob9Payload {
             Self::StoryEntry(p) => p.quest().live_progression(),
             Self::Moved(p) => p.historical_terminal().live_progression(),
             Self::Consumed(p) => p.historical_move().historical_terminal().live_progression(),
+            Self::Combat(p) => p.live_progression(),
         }
     }
     fn paid_story_entry(&self) -> Option<(dof100_domain::FatigueDay, NonZeroU64)> {
         match self {
             Self::StoryEntry(p) => Some((p.day(), p.run())),
+            Self::Combat(p) => Some((p.paid_witness().day(), p.paid_witness().run())),
             _ => None,
         }
     }
@@ -143,9 +154,12 @@ pub use disassembly::{
 mod quest;
 pub use quest::MysqlC31PreparedContinuation;
 pub use quest::{
+    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
+    SyntheticSqlJob9FirstCombatHostObservation,
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
     MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
-    MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterialConfig,
+    MysqlPinnedMaterialObservation, SyntheticMysqlPinnedCombatConfig,
+    SyntheticMysqlPinnedMaterialConfig,
     SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStoryEntryConfig,
     SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
 };
@@ -175,6 +189,7 @@ impl MysqlPinnedSkillRepository {
                 | PinnedSkillNamespace::StoryEntry14
                 | PinnedSkillNamespace::Material15
                 | PinnedSkillNamespace::Disassembly16
+                | PinnedSkillNamespace::Combat17
         ) {
             return if expected.is_none() {
                 Ok(None)
@@ -197,6 +212,7 @@ impl MysqlPinnedSkillRepository {
                 | PinnedSkillNamespace::StoryEntry14
                 | PinnedSkillNamespace::Material15
                 | PinnedSkillNamespace::Disassembly16
+                | PinnedSkillNamespace::Combat17
         ) && (stage != ContentStage::Level100 || revision != 0)
         {
             return Err(E::StageUnsupportedScope);
@@ -242,6 +258,7 @@ pub struct MysqlPinnedJob9StageRepository {
     quest_codec: Option<NativePinnedJob9QuestCodec>,
     story_entry_codec: Option<NativePinnedJob9StoryEntryCodec>,
     disassembly_codecs: Option<(NativePinnedJob9TownMoveCodec, NativePinnedJob9ConsumedCodec)>,
+    first_combat_codec: Option<NativePinnedJob9FirstCombatCodec>,
 }
 
 /// Repo-bound actual stage observation. Only trusted host/operator code can
@@ -464,7 +481,7 @@ impl MysqlPinnedJob9StageRepository {
             .map_err(E::Job9Codec)?;
         let story_entry_codec = if matches!(
             config.namespace,
-            PinnedSkillNamespace::StoryEntry14 | PinnedSkillNamespace::Material15
+            PinnedSkillNamespace::StoryEntry14 | PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17
         ) {
             Some(
                 NativePinnedJob9StoryEntryCodec::new(config.generation, config.profile.id())
@@ -483,12 +500,21 @@ impl MysqlPinnedJob9StageRepository {
         } else {
             None
         };
+        let first_combat_codec = if config.namespace == PinnedSkillNamespace::Combat17 {
+            Some(
+                NativePinnedJob9FirstCombatCodec::new(config.generation, config.profile.id())
+                    .map_err(E::Job9FirstCombat)?,
+            )
+        } else {
+            None
+        };
         let store = Self {
             base: MysqlPinnedSkillRepository::open_config(config)?,
             codec,
             quest_codec,
             story_entry_codec,
             disassembly_codecs,
+            first_combat_codec,
         };
         // Actual locked full scan, including authentic current role XP/entry
         // state and explicit pristine-or-present shared document.
@@ -509,7 +535,28 @@ impl MysqlPinnedJob9StageRepository {
 
     fn decode_role(&self, row: SqlRole) -> Result<CurrentJob9Payload, E> {
         let (identity, birth, revision, bytes) = self.base.decode_role_parts(row)?;
-        let role = if bytes.starts_with(b"NTW1") {
+        let role = if bytes.starts_with(b"NPD1") {
+            let codec = self
+                .first_combat_codec
+                .as_ref()
+                .ok_or(E::StageUnsupportedScope)?;
+            let paid = codec
+                .inspect_historical_paid_witness(&bytes, &identity)
+                .map_err(E::Job9FirstCombat)?;
+            // This is the *expected* physical entry state. The full locked
+            // scanner separately validates the actual NER2 row for every role
+            // via paid_story_entry(), never exposing role data first.
+            let entry = dof100_domain::native_entry_state::NativeEntryRoleState::validate_first_story_entry(
+                paid.quest().birth().profile(), paid.day(), 156, 155, paid.run(),
+            ).map_err(|_| E::EntryStateInvalid)?;
+            let current = codec
+                .decode(&bytes, &identity, revision, &entry)
+                .map_err(E::Job9FirstCombat)?;
+            if current.phase() == NativeJob9FirstCombatPhase::Paid {
+                return Err(E::InvalidRecord);
+            }
+            CurrentJob9Payload::Combat(Box::new(current))
+        } else if bytes.starts_with(b"NTW1") {
             let codecs = self
                 .disassembly_codecs
                 .as_ref()
@@ -878,6 +925,10 @@ impl MysqlPinnedJob9StageRepository {
             .as_ref()
             .ok_or(E::EntryStateInvalid)?
             .current(id)?;
+        if matches!(&role, CurrentJob9Payload::Combat(p) if p.paid_entry_witness() != entry.role())
+        {
+            return Err(E::EntryStateInvalid);
+        }
         let document = self.present_document(tx, stage.stage)?;
         Ok(Job9CurrentRow {
             role,

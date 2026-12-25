@@ -46,6 +46,8 @@ pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterial
 #[path = "pinned_native_job9_room_session.rs"]
 mod room_session;
 pub use room_session::{
+    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
+    SyntheticMysqlPinnedCombatConfig, SyntheticSqlJob9FirstCombatHostObservation,
     MysqlPinnedJob9RoomObservation, SyntheticSqlJob9RoomHostObservation,
     SyntheticSqlJob9StoryRoomSession,
 };
@@ -133,6 +135,7 @@ impl MysqlPinnedJob9QuestSelection<'_> {
 // The old public fixed-six interface cannot represent a consumed role.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum LegacyJob9Payload {
+    Combat(Box<dof100_storage::native_pinned_job9_first_combat_codec::ValidatedNativePinnedJob9FirstCombatPayload>),
     Tutorial(Box<ValidatedNativePinnedJob9TutorialPayload>),
     Accepted(Box<ValidatedNativePinnedJob9QuestPayload>),
     StoryEntry(Box<ValidatedNativePinnedJob9StoryEntryPayload>),
@@ -148,6 +151,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             CurrentJob9Payload::Tutorial(p) => LegacyJob9Payload::Tutorial(p),
             CurrentJob9Payload::Accepted(p) => LegacyJob9Payload::Accepted(p),
             CurrentJob9Payload::StoryEntry(p) => LegacyJob9Payload::StoryEntry(p),
+            CurrentJob9Payload::Combat(p) => LegacyJob9Payload::Combat(p),
             _ => return Err(E::StageUnsupportedScope),
         };
         Ok(Self {
@@ -166,6 +170,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             LegacyJob9Payload::Tutorial(p) => p.identity(),
             LegacyJob9Payload::Accepted(p) => p.identity(),
             LegacyJob9Payload::StoryEntry(p) => p.quest().identity(),
+            LegacyJob9Payload::Combat(p) => p.identity(),
         }
     }
     pub fn revision(&self) -> u64 {
@@ -173,6 +178,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             LegacyJob9Payload::Tutorial(p) => p.revision(),
             LegacyJob9Payload::Accepted(p) => p.revision(),
             LegacyJob9Payload::StoryEntry(p) => p.revision(),
+            LegacyJob9Payload::Combat(p) => p.revision(),
         }
     }
     pub fn live_progression(&self) -> OriginalLevelXp {
@@ -180,6 +186,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             LegacyJob9Payload::Tutorial(p) => p.live_progression(),
             LegacyJob9Payload::Accepted(p) => p.live_progression(),
             LegacyJob9Payload::StoryEntry(p) => p.quest().live_progression(),
+            LegacyJob9Payload::Combat(p) => p.live_progression(),
         }
     }
     pub fn live_starter(&self) -> &NativeStarterMoveState {
@@ -187,6 +194,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             LegacyJob9Payload::Tutorial(p) => p.live_starter(),
             LegacyJob9Payload::Accepted(p) => p.live_starter(),
             LegacyJob9Payload::StoryEntry(p) => p.quest().live_starter(),
+            LegacyJob9Payload::Combat(p) => p.live_starter(),
         }
     }
     pub fn live_gold(&self) -> u32 {
@@ -194,6 +202,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             LegacyJob9Payload::Tutorial(_) => 0,
             LegacyJob9Payload::Accepted(p) => p.live_gold(),
             LegacyJob9Payload::StoryEntry(p) => p.quest().live_gold(),
+            LegacyJob9Payload::Combat(p) => p.live_gold(),
         }
     }
     pub fn current_skills(&self) -> &[InitialSkill] {
@@ -201,6 +210,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             LegacyJob9Payload::Tutorial(p) => p.current_skills(),
             LegacyJob9Payload::Accepted(p) => p.current_skills(),
             LegacyJob9Payload::StoryEntry(p) => p.quest().current_skills(),
+            LegacyJob9Payload::Combat(p) => p.current_skills(),
         }
     }
     pub fn current_skill_paid_sp(&self) -> u16 {
@@ -208,6 +218,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             LegacyJob9Payload::Tutorial(p) => p.current_skill_paid_sp(),
             LegacyJob9Payload::Accepted(p) => p.current_skill_paid_sp(),
             LegacyJob9Payload::StoryEntry(p) => p.quest().current_skill_paid_sp(),
+            LegacyJob9Payload::Combat(p) => p.current_skill_paid_sp(),
         }
     }
     pub fn raw_accepted_quests(&self) -> &[u32] {
@@ -215,6 +226,7 @@ impl MysqlPinnedJob9QuestCurrentRole {
             LegacyJob9Payload::Tutorial(p) => p.raw_accepted_quests(),
             LegacyJob9Payload::Accepted(p) => p.raw_accepted_quests(),
             LegacyJob9Payload::StoryEntry(p) => p.quest().raw_accepted_quests(),
+            LegacyJob9Payload::Combat(p) => p.raw_accepted_quests(),
         }
     }
     pub fn raw_completed_quests(&self) -> &[u32] {
@@ -222,23 +234,30 @@ impl MysqlPinnedJob9QuestCurrentRole {
             LegacyJob9Payload::Tutorial(p) => p.raw_completed_quests(),
             LegacyJob9Payload::Accepted(p) => p.raw_completed_quests(),
             LegacyJob9Payload::StoryEntry(p) => p.quest().raw_completed_quests(),
+            LegacyJob9Payload::Combat(p) => p.raw_completed_quests(),
         }
     }
     pub fn accepted_state(&self) -> Option<&ValidatedNativePinnedJob9QuestPayload> {
         match &self.row.role {
             LegacyJob9Payload::Accepted(p) => Some(p),
-            LegacyJob9Payload::Tutorial(_) | LegacyJob9Payload::StoryEntry(_) => None,
+            LegacyJob9Payload::Tutorial(_) | LegacyJob9Payload::StoryEntry(_) | LegacyJob9Payload::Combat(_) => None,
         }
     }
     pub fn tutorial_state(&self) -> Option<&ValidatedNativePinnedJob9TutorialPayload> {
         match &self.row.role {
             LegacyJob9Payload::Tutorial(p) => Some(p),
-            LegacyJob9Payload::Accepted(_) | LegacyJob9Payload::StoryEntry(_) => None,
+            LegacyJob9Payload::Accepted(_) | LegacyJob9Payload::StoryEntry(_) | LegacyJob9Payload::Combat(_) => None,
         }
     }
     pub fn story_entry_state(&self) -> Option<&ValidatedNativePinnedJob9StoryEntryPayload> {
         match &self.row.role {
             LegacyJob9Payload::StoryEntry(p) => Some(p),
+            _ => None,
+        }
+    }
+    pub fn first_combat_state(&self) -> Option<&dof100_storage::native_pinned_job9_first_combat_codec::ValidatedNativePinnedJob9FirstCombatPayload>{
+        match &self.row.role {
+            LegacyJob9Payload::Combat(p) => Some(p),
             _ => None,
         }
     }
@@ -534,7 +553,14 @@ impl MysqlPinnedJob9QuestRepository {
         ),
         E,
     > {
-        if effects.is_some() && self.inner.base.config.namespace != PinnedSkillNamespace::Material15
+        if self.inner.base.config.namespace == PinnedSkillNamespace::Combat17 && effects.is_none() {
+            return Err(E::StageUnsupportedScope);
+        }
+        if effects.is_some()
+            && !matches!(
+                self.inner.base.config.namespace,
+                PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17
+            )
         {
             return Err(E::StageUnsupportedScope);
         }
