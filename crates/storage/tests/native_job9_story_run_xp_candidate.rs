@@ -151,7 +151,8 @@ fn candidate_with_bytes() -> (NativeJob9StoryRunXpCandidate, Vec<u8>) {
         area: 2,
         party_size: 1,
     };
-    let body = [16, 0, 3, 0, 0];
+    let mut body = [0; 25];
+    body[..4].copy_from_slice(&3u32.to_le_bytes());
     let plan = codec
         .plan_first(accepted.after_bytes(), before, observed, &body)
         .unwrap();
