@@ -135,10 +135,10 @@ impl CurrentPinnedRole for CurrentJob9Payload {
 #[path = "pinned_native_job9_disassembly.rs"]
 mod disassembly;
 pub use disassembly::{
-    MysqlPinnedJob9SeriaMaterialRepository, SyntheticMysqlPinnedSeriaMaterialConfig,
+    MysqlPinnedJob9DisassemblyRepository, MysqlPinnedJob9SeriaMaterialRepository,
+    MysqlPinnedStarterMaterialCurrent, SyntheticMysqlPinnedDisassemblyConfig,
+    SyntheticMysqlPinnedSeriaMaterialConfig, SyntheticSqlStarterSelection,
     TrustedSyntheticSeriaMaterialExchange,
-    MysqlPinnedJob9DisassemblyRepository, MysqlPinnedStarterMaterialCurrent,
-    SyntheticMysqlPinnedDisassemblyConfig, SyntheticSqlStarterSelection,
 };
 
 #[path = "pinned_native_job9_quest.rs"]
@@ -477,7 +477,10 @@ impl MysqlPinnedJob9StageRepository {
         } else {
             None
         };
-        let disassembly_codecs = if matches!(config.namespace, PinnedSkillNamespace::Disassembly16 | PinnedSkillNamespace::SeriaMaterial18) {
+        let disassembly_codecs = if matches!(
+            config.namespace,
+            PinnedSkillNamespace::Disassembly16 | PinnedSkillNamespace::SeriaMaterial18
+        ) {
             Some((
                 NativePinnedJob9TownMoveCodec::new(config.generation, config.profile.id())
                     .map_err(|_| E::InvalidRecord)?,
