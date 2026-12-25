@@ -67,3 +67,6 @@ pub mod pinned_native_birth;
 
 #[cfg(unix)]
 pub mod pinned_native_live;
+
+#[cfg(unix)]
+pub mod pinned_native_progression;

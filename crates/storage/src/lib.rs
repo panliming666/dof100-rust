@@ -202,3 +202,6 @@ pub mod native_birth_codec;
 pub mod native_pinned_birth_codec;
 
 pub mod native_pinned_live_codec;
+
+/// Closed fixed-level pinned state codec; the original NPL1 remains unchanged.
+pub mod native_pinned_progression_codec;
