@@ -27,7 +27,10 @@ fn owner(n: u64) -> AccountId {
 fn id(n: u64) -> CharacterId {
     CharacterId::new(n).unwrap()
 }
-fn config(stage: Option<&str>, wrong_marker: bool) -> Result<SyntheticMysqlPinnedMaterialConfig, E> {
+fn config(
+    stage: Option<&str>,
+    wrong_marker: bool,
+) -> Result<SyntheticMysqlPinnedMaterialConfig, E> {
     let hex = std::env::var("DOF100_MYSQL_TEST_MARKER").expect("schema15 disposable marker");
     let mut marker = [0; 16];
     assert_eq!(hex.len(), 32);
@@ -75,7 +78,10 @@ fn create(repo: &Repo, who: AccountId, name: &[u8], expected: CharacterId, slot:
 #[test]
 #[ignore = "requires isolated schema15 original account material fixture"]
 fn mysql_pinned_job9_material_contract() {
-    assert_eq!(config(Some("86"), false).err(), Some(E::StageUnsupportedScope));
+    assert_eq!(
+        config(Some("86"), false).err(),
+        Some(E::StageUnsupportedScope)
+    );
     assert!(Repo::open_materials(config(None, true).unwrap()).is_err());
     let repo = open();
     let genesis = repo.observe_shared_document().unwrap();
@@ -101,7 +107,10 @@ fn mysql_pinned_job9_material_contract() {
         assert!(repo.observe_account(who).unwrap().roster.is_empty());
     }
     assert_ne!(pool.scope(), outsider.scope());
-    assert_eq!(repo.observe_account_materials(owner(9)), Err(E::UnknownAccount));
+    assert_eq!(
+        repo.observe_account_materials(owner(9)),
+        Err(E::UnknownAccount)
+    );
 
     let wallet_a = repo.observe_account(a).unwrap().wallet.unwrap();
     let wallet_b = repo.observe_account(b).unwrap().wallet.unwrap();
@@ -119,17 +128,33 @@ fn mysql_pinned_job9_material_contract() {
     let first = repo.load_role(a, id(100)).unwrap();
     let second = repo.load_role(a, id(102)).unwrap();
     let other = repo.load_role(b, id(101)).unwrap();
-    for (who, role_id, expected) in [(a, id(100), &pool), (a, id(102), &pool), (b, id(101), &outsider)] {
+    for (who, role_id, expected) in [
+        (a, id(100), &pool),
+        (a, id(102), &pool),
+        (b, id(101), &outsider),
+    ] {
         let row = repo.observe_role_materials(who, role_id).unwrap();
         assert_eq!(row.role(), role_id);
         assert_eq!(row.role_revision(), 0);
         assert_eq!(row.balances(), expected);
         assert_eq!(repo.observe_account_materials(who).unwrap(), *expected);
     }
-    assert_eq!(repo.observe_role_materials(a, id(101)), Err(E::RoleNotFound));
-    assert_eq!(repo.observe_role_materials(b, id(100)), Err(E::RoleNotFound));
-    assert_eq!(repo.observe_role_materials(a, id(999)), Err(E::RoleNotFound));
-    assert_eq!(repo.observe_role_materials(owner(9), id(100)), Err(E::UnknownAccount));
+    assert_eq!(
+        repo.observe_role_materials(a, id(101)),
+        Err(E::RoleNotFound)
+    );
+    assert_eq!(
+        repo.observe_role_materials(b, id(100)),
+        Err(E::RoleNotFound)
+    );
+    assert_eq!(
+        repo.observe_role_materials(a, id(999)),
+        Err(E::RoleNotFound)
+    );
+    assert_eq!(
+        repo.observe_role_materials(owner(9), id(100)),
+        Err(E::UnknownAccount)
+    );
     assert_eq!(repo.observe_account(a).unwrap(), account_a);
     assert_eq!(repo.observe_account(b).unwrap(), account_b);
     assert_eq!(repo.load_role(a, id(100)).unwrap(), first);
@@ -140,12 +165,90 @@ fn mysql_pinned_job9_material_contract() {
     let restarted = open();
     assert_eq!(restarted.observe_account_materials(a).unwrap(), pool);
     assert_eq!(restarted.observe_account_materials(b).unwrap(), outsider);
-    assert_eq!(restarted.observe_role_materials(a, id(100)).unwrap().balances(), &pool);
-    assert_eq!(restarted.observe_role_materials(a, id(102)).unwrap().balances(), &pool);
+    assert_eq!(
+        restarted
+            .observe_role_materials(a, id(100))
+            .unwrap()
+            .balances(),
+        &pool
+    );
+    assert_eq!(
+        restarted
+            .observe_role_materials(a, id(102))
+            .unwrap()
+            .balances(),
+        &pool
+    );
     assert_eq!(restarted.observe_account(a).unwrap(), account_a);
     assert_eq!(restarted.observe_account(b).unwrap(), account_b);
     assert_eq!(restarted.load_role(a, id(100)).unwrap(), first);
     assert_eq!(restarted.load_role(a, id(102)).unwrap(), second);
     assert_eq!(restarted.load_role(b, id(101)).unwrap(), other);
-    println!("MATERIAL15_ACCOUNT_AUTHORITY: 2 accounts, 3 actual C5 roles, complete 12-slot same-account scopes, restart unchanged");
+    println!(
+        "MATERIAL15_ACCOUNT_AUTHORITY: 2 accounts, 3 actual C5 roles, complete 12-slot same-account scopes, restart unchanged"
+    );
+}
+
+// Runner must stop and restart the same disposable mysqld/data directory
+// after the contract test, and invoke only this exact test in a new process.
+#[test]
+#[ignore = "requires completed schema15 fixture and restarted isolated mysqld"]
+fn mysql_pinned_job9_material_restart() {
+    let repo = open();
+    let a = owner(1);
+    let b = owner(5);
+    for (who, roster_revision, cera, wallet_revision, size) in [
+        (a, 12, 0, 7, 2),
+        (b, 51, i32::MAX, 10, 1),
+    ] {
+        let account = repo.observe_account(who).unwrap();
+        assert_eq!(account.world_revision, 103);
+        assert_eq!(account.roster_revision, roster_revision);
+        assert_eq!(account.roster.len(), size);
+        let wallet = account.wallet.unwrap();
+        assert_eq!((wallet.amount(), wallet.revision()), (cera, wallet_revision));
+        let materials = repo.observe_account_materials(who).unwrap();
+        assert_eq!(
+            materials.scope(),
+            SharedMaterialScope {
+                realm: realm(),
+                owner: who,
+                revision: 0,
+            }
+        );
+        assert_eq!(
+            materials.rows().map(|row| (row.item, row.quantity)),
+            SharedMaterialKind::ALL.map(|kind| (kind.item(), 0))
+        );
+        assert_eq!(repo.observe_account(who).unwrap(), account);
+    }
+    for (who, role_id, raw, slot) in [
+        (a, id(100), &b"First"[..], 0),
+        (a, id(102), &b"Second"[..], 1),
+        (b, id(101), &b"Other"[..], 0),
+    ] {
+        let role = repo.load_role(who, role_id).unwrap();
+        assert_eq!(role.identity().id, role_id);
+        assert_eq!(role.identity().name.raw(), raw);
+        assert_eq!(role.identity().slot, slot);
+        assert_eq!(role.revision(), 0);
+        assert_eq!(role.live_progression().level(), 1);
+        assert_eq!(role.live_progression().total_exp(), 0);
+        assert_eq!(role.live_gold(), 0);
+        assert!(role.raw_accepted_quests().is_empty());
+        assert!(role.raw_completed_quests().is_empty());
+        assert_eq!(role.live_starter().instances().len(), 6);
+        let materials = repo.observe_role_materials(who, role_id).unwrap();
+        assert_eq!(materials.role_revision(), role.revision());
+        assert_eq!(
+            materials.balances(),
+            &repo.observe_account_materials(who).unwrap()
+        );
+        assert_eq!(repo.load_role(who, role_id).unwrap(), role);
+    }
+    assert_eq!(
+        repo.observe_role_materials(a, id(101)),
+        Err(E::RoleNotFound)
+    );
+    println!("MYSQL84_V15_PINNED_ACCOUNT_MATERIAL_RESTART_PASS");
 }
