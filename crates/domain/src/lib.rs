@@ -444,3 +444,8 @@ pub mod native_job10_free_skill_metadata;
 pub mod native_weekly_cash_limit;
 
 pub mod native_pet_artifact_metadata;
+
+pub mod native_job6_free_skill_metadata;
+pub mod native_santorini_catalog;
+
+pub mod native_pet_form_metadata;
