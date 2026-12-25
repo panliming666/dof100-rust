@@ -1,0 +1,28 @@
+name: 清理已合入 Rust 角色创建和技能事务分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-native-creation-skill.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "9ab88677a38bde00ff90e18adcedc6f92f017612"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "9ab88677a38bde00ff90e18adcedc6f92f017612"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent e5e94727de61b324dd8a0becd3a61247f4fba3ff'
+          test "$(git ls-remote origin refs/heads/feature/native-pinned-skill-codec | cut -f1)" = "e5e94727de61b324dd8a0becd3a61247f4fba3ff"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent c8bc32b0030983eabf7b6221bf48652a97a38e24'
+          test "$(git ls-remote origin refs/heads/feature/mysql-pinned-native-skill | cut -f1)" = "c8bc32b0030983eabf7b6221bf48652a97a38e24"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent a432a69e11d84351aeb2e3f640a3cdf1b351d84d'
+          test "$(git ls-remote origin refs/heads/feature/native-creation5-bridge | cut -f1)" = "a432a69e11d84351aeb2e3f640a3cdf1b351d84d"
+          git push --atomic --force-with-lease=refs/heads/feature/native-pinned-skill-codec:e5e94727de61b324dd8a0becd3a61247f4fba3ff --force-with-lease=refs/heads/feature/mysql-pinned-native-skill:c8bc32b0030983eabf7b6221bf48652a97a38e24 --force-with-lease=refs/heads/feature/native-creation5-bridge:a432a69e11d84351aeb2e3f640a3cdf1b351d84d origin :refs/heads/feature/native-pinned-skill-codec :refs/heads/feature/mysql-pinned-native-skill :refs/heads/feature/native-creation5-bridge
+          test -z "$(git ls-remote origin refs/heads/feature/native-pinned-skill-codec refs/heads/feature/mysql-pinned-native-skill refs/heads/feature/native-creation5-bridge)"
