@@ -222,3 +222,7 @@ pub mod native_pinned_job9_post_tutorial;
 
 /// Closed original job9 3145 current accepted state (not a standalone store).
 pub mod native_pinned_job9_quest_codec;
+
+pub mod native_pinned_job9_story_entry_codec;
+
+pub mod native_job9_story_run_xp_candidate;

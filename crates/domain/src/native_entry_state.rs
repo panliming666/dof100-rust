@@ -3,6 +3,7 @@
 use crate::{
     DEFAULT_FATIGUE_LIMIT, FatigueDay, FatigueState, native_fresh_role::NativeFreshRoleProfile,
 };
+use std::num::NonZeroU64;
 
 // Same representable synthetic creation clock range as NativeFreshRoleProfile; no arbitrary epoch.
 const MAX_UTC_SECONDS: i64 = 253402271999;
@@ -85,6 +86,46 @@ impl NativeEntryRoleState {
         })
     }
 
+    /// Exact one-point first ordinary story admission for a known fresh same-day role.
+    /// The run ID is an independent trusted host fact; this only plans data,
+    /// never authorizes entry or makes a durable payment.
+    pub fn plan_first_story_entry(
+        &self,
+        day: FatigueDay,
+        run: NonZeroU64,
+    ) -> Result<Self, NativeEntryStateError> {
+        use NativeEntryStateError as E;
+        if day != self.birth_day
+            || self.fatigue.day() != Some(day)
+            || self.refresh_count != 0
+            || self.fatigue.limit() != DEFAULT_FATIGUE_LIMIT
+            || self.fatigue.remaining() != DEFAULT_FATIGUE_LIMIT
+            || self.fatigue.consumed_entries().next().is_some()
+        {
+            return Err(E::UnsupportedClosedRole);
+        }
+        let mut next = self.clone();
+        next.fatigue
+            .admit(day, run)
+            .map_err(|_| E::UnsupportedClosedRole)?;
+        Ok(next)
+    }
+
+    /// Validate the same closed first debit, not an arbitrary balance restore.
+    pub fn validate_first_story_entry(
+        birth: &NativeFreshRoleProfile,
+        day: FatigueDay,
+        limit: u16,
+        remaining: u16,
+        run: NonZeroU64,
+    ) -> Result<Self, NativeEntryStateError> {
+        let state = Self::from_birth(birth).plan_first_story_entry(day, run)?;
+        if state.fatigue.limit() != limit || state.fatigue.remaining() != remaining {
+            return Err(NativeEntryStateError::UnsupportedClosedRole);
+        }
+        Ok(state)
+    }
+
     /// Same original day normalization as the established generic fatigue ledger.
     /// No entry cost/bonus/new items or actual write. Existing current role must authorize
     /// the new state in its repository, and the original C4 pre-ACK state must be retained.
@@ -95,6 +136,11 @@ impl NativeEntryRoleState {
         use NativeEntryStateError as E;
         if !supported_day(trusted_day) {
             return Err(E::InvalidDay);
+        }
+        if self.fatigue.consumed_entries().next().is_some()
+            && self.fatigue.day() != Some(trusted_day)
+        {
+            return Err(E::UnsupportedClosedRole);
         }
         let mut next = self.clone();
         if next.fatigue.refresh(trusted_day) {

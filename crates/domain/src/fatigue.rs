@@ -146,7 +146,7 @@ impl FatigueState {
         changed
     }
 
-    fn admit(&mut self, day: FatigueDay, entry: NonZeroU64) -> Result<(), FatigueError> {
+    pub(crate) fn admit(&mut self, day: FatigueDay, entry: NonZeroU64) -> Result<(), FatigueError> {
         if self.consumed_entries.contains(&entry) {
             return Err(FatigueError::DuplicateEntry);
         }

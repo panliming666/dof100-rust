@@ -31,6 +31,9 @@ use dof100_storage::{
     native_pinned_job9_quest_codec::{
         NativePinnedJob9QuestCodec, ValidatedNativePinnedJob9QuestPayload,
     },
+    native_pinned_job9_story_entry_codec::{
+        NativePinnedJob9StoryEntryCodec, ValidatedNativePinnedJob9StoryEntryPayload,
+    },
     native_pinned_job9_tutorial_codec::{
         NativePinnedJob9TutorialCodec, NativePinnedJob9TutorialEvent as Event,
         TrustedJob9TutorialLoad, ValidatedNativePinnedJob9TutorialPayload as Payload,
@@ -65,36 +68,48 @@ impl CurrentPinnedRole for Payload {
 enum CurrentJob9Payload {
     Tutorial(Box<Payload>),
     Accepted(Box<ValidatedNativePinnedJob9QuestPayload>),
+    StoryEntry(Box<ValidatedNativePinnedJob9StoryEntryPayload>),
 }
 impl CurrentPinnedRole for CurrentJob9Payload {
     fn identity(&self) -> &NativePinnedRosterMember {
         match self {
             Self::Tutorial(p) => p.identity(),
             Self::Accepted(p) => p.identity(),
+            Self::StoryEntry(p) => p.quest().identity(),
         }
     }
     fn birth(&self) -> &ValidatedNativePinnedBirthPayload {
         match self {
             Self::Tutorial(p) => p.birth(),
             Self::Accepted(p) => p.birth(),
+            Self::StoryEntry(p) => p.quest().birth(),
         }
     }
     fn revision(&self) -> u64 {
         match self {
             Self::Tutorial(p) => p.revision(),
             Self::Accepted(p) => p.revision(),
+            Self::StoryEntry(p) => p.revision(),
         }
     }
     fn live_starter(&self) -> &NativeStarterMoveState {
         match self {
             Self::Tutorial(p) => p.live_starter(),
             Self::Accepted(p) => p.live_starter(),
+            Self::StoryEntry(p) => p.quest().live_starter(),
         }
     }
     fn live_progression(&self) -> OriginalLevelXp {
         match self {
             Self::Tutorial(p) => p.live_progression(),
             Self::Accepted(p) => p.live_progression(),
+            Self::StoryEntry(p) => p.quest().live_progression(),
+        }
+    }
+    fn paid_story_entry(&self) -> Option<(dof100_domain::FatigueDay, NonZeroU64)> {
+        match self {
+            Self::StoryEntry(p) => Some((p.day(), p.run())),
+            _ => None,
         }
     }
 }
@@ -104,6 +119,7 @@ mod quest;
 pub use quest::{
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
     MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, SyntheticMysqlPinnedQuestConfig,
+    SyntheticMysqlPinnedStoryEntryConfig,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,7 +142,9 @@ impl MysqlPinnedSkillRepository {
         }
         if !matches!(
             self.config.namespace,
-            PinnedSkillNamespace::Stage12 | PinnedSkillNamespace::Quest13
+            PinnedSkillNamespace::Stage12
+                | PinnedSkillNamespace::Quest13
+                | PinnedSkillNamespace::StoryEntry14
         ) {
             return if expected.is_none() {
                 Ok(None)
@@ -143,8 +161,10 @@ impl MysqlPinnedSkillRepository {
         if stage != expected {
             return Err(E::StageMismatch);
         }
-        if self.config.namespace == PinnedSkillNamespace::Quest13
-            && (stage != ContentStage::Level100 || revision != 0)
+        if matches!(
+            self.config.namespace,
+            PinnedSkillNamespace::Quest13 | PinnedSkillNamespace::StoryEntry14
+        ) && (stage != ContentStage::Level100 || revision != 0)
         {
             return Err(E::StageUnsupportedScope);
         }
@@ -187,6 +207,7 @@ pub struct MysqlPinnedJob9StageRepository {
     base: MysqlPinnedSkillRepository,
     codec: NativePinnedJob9TutorialCodec,
     quest_codec: Option<NativePinnedJob9QuestCodec>,
+    story_entry_codec: Option<NativePinnedJob9StoryEntryCodec>,
 }
 
 /// Repo-bound actual stage observation. Only trusted host/operator code can
@@ -407,10 +428,19 @@ impl MysqlPinnedJob9StageRepository {
     ) -> Result<Self, E> {
         let codec = NativePinnedJob9TutorialCodec::new(config.generation, config.profile.id())
             .map_err(E::Job9Codec)?;
+        let story_entry_codec = if config.namespace == PinnedSkillNamespace::StoryEntry14 {
+            Some(
+                NativePinnedJob9StoryEntryCodec::new(config.generation, config.profile.id())
+                    .map_err(E::Job9StoryEntryCodec)?,
+            )
+        } else {
+            None
+        };
         let store = Self {
             base: MysqlPinnedSkillRepository::open_config(config)?,
             codec,
             quest_codec,
+            story_entry_codec,
         };
         // Actual locked full scan, including authentic current role XP/entry
         // state and explicit pristine-or-present shared document.
@@ -431,7 +461,17 @@ impl MysqlPinnedJob9StageRepository {
 
     fn decode_role(&self, row: SqlRole) -> Result<CurrentJob9Payload, E> {
         let (identity, birth, revision, bytes) = self.base.decode_role_parts(row)?;
-        let role = if bytes.starts_with(b"NPQ1") {
+        let role = if bytes.starts_with(b"NPQ2") {
+            let codec = self
+                .story_entry_codec
+                .as_ref()
+                .ok_or(E::StageUnsupportedScope)?;
+            CurrentJob9Payload::StoryEntry(Box::new(
+                codec
+                    .decode(&bytes, &identity, revision)
+                    .map_err(E::Job9StoryEntryCodec)?,
+            ))
+        } else if bytes.starts_with(b"NPQ1") {
             let codec = self.quest_codec.as_ref().ok_or(E::StageUnsupportedScope)?;
             CurrentJob9Payload::Accepted(Box::new(
                 codec

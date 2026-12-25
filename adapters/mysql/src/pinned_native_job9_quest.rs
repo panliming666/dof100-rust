@@ -27,6 +27,9 @@ use dof100_storage::{
     native_pinned_job9_quest_codec::{
         NativePinnedJob9QuestCodec, ValidatedNativePinnedJob9QuestPayload,
     },
+    native_pinned_job9_story_entry_codec::{
+        TrustedNativeJob9StoryEntrance, ValidatedNativePinnedJob9StoryEntryPayload,
+    },
     native_pinned_job9_tutorial_codec::{
         TrustedJob9TutorialLoad, ValidatedNativePinnedJob9TutorialPayload,
     },
@@ -55,6 +58,37 @@ impl SyntheticMysqlPinnedQuestConfig {
         }
         let mut inner = SyntheticMysqlPinnedSkillConfig::new_in_namespace(
             PinnedSkillNamespace::Quest13,
+            socket_dir,
+            password,
+            generation,
+            marker,
+            realm,
+            profile_id,
+        )?;
+        inner.requested_stage = Some(requested.requested());
+        Ok(Self { inner })
+    }
+}
+
+/// Separate fresh schema14, same private role store. No migration from schema13.
+pub struct SyntheticMysqlPinnedStoryEntryConfig {
+    inner: SyntheticMysqlPinnedSkillConfig,
+}
+impl SyntheticMysqlPinnedStoryEntryConfig {
+    pub fn new(
+        socket_dir: &Path,
+        password: String,
+        generation: NonZeroU64,
+        marker: [u8; 16],
+        realm: NativeRealmKey,
+        profile_id: &str,
+        requested: HostContentStageConfig,
+    ) -> Result<Self, E> {
+        if requested.requested() != ContentStage::Level100 {
+            return Err(E::StageUnsupportedScope);
+        }
+        let mut inner = SyntheticMysqlPinnedSkillConfig::new_in_namespace(
+            PinnedSkillNamespace::StoryEntry14,
             socket_dir,
             password,
             generation,
@@ -106,42 +140,53 @@ impl MysqlPinnedJob9QuestCurrentRole {
         match &self.row.role {
             CurrentJob9Payload::Tutorial(_) => 0,
             CurrentJob9Payload::Accepted(p) => p.live_gold(),
+            CurrentJob9Payload::StoryEntry(p) => p.quest().live_gold(),
         }
     }
     pub fn current_skills(&self) -> &[InitialSkill] {
         match &self.row.role {
             CurrentJob9Payload::Tutorial(p) => p.current_skills(),
             CurrentJob9Payload::Accepted(p) => p.current_skills(),
+            CurrentJob9Payload::StoryEntry(p) => p.quest().current_skills(),
         }
     }
     pub fn current_skill_paid_sp(&self) -> u16 {
         match &self.row.role {
             CurrentJob9Payload::Tutorial(p) => p.current_skill_paid_sp(),
             CurrentJob9Payload::Accepted(p) => p.current_skill_paid_sp(),
+            CurrentJob9Payload::StoryEntry(p) => p.quest().current_skill_paid_sp(),
         }
     }
     pub fn raw_accepted_quests(&self) -> &[u32] {
         match &self.row.role {
             CurrentJob9Payload::Tutorial(p) => p.raw_accepted_quests(),
             CurrentJob9Payload::Accepted(p) => p.raw_accepted_quests(),
+            CurrentJob9Payload::StoryEntry(p) => p.quest().raw_accepted_quests(),
         }
     }
     pub fn raw_completed_quests(&self) -> &[u32] {
         match &self.row.role {
             CurrentJob9Payload::Tutorial(p) => p.raw_completed_quests(),
             CurrentJob9Payload::Accepted(p) => p.raw_completed_quests(),
+            CurrentJob9Payload::StoryEntry(p) => p.quest().raw_completed_quests(),
         }
     }
     pub fn accepted_state(&self) -> Option<&ValidatedNativePinnedJob9QuestPayload> {
         match &self.row.role {
             CurrentJob9Payload::Accepted(p) => Some(p),
-            CurrentJob9Payload::Tutorial(_) => None,
+            CurrentJob9Payload::Tutorial(_) | CurrentJob9Payload::StoryEntry(_) => None,
         }
     }
     pub fn tutorial_state(&self) -> Option<&ValidatedNativePinnedJob9TutorialPayload> {
         match &self.row.role {
             CurrentJob9Payload::Tutorial(p) => Some(p),
-            CurrentJob9Payload::Accepted(_) => None,
+            CurrentJob9Payload::Accepted(_) | CurrentJob9Payload::StoryEntry(_) => None,
+        }
+    }
+    pub fn story_entry_state(&self) -> Option<&ValidatedNativePinnedJob9StoryEntryPayload> {
+        match &self.row.role {
+            CurrentJob9Payload::StoryEntry(p) => Some(p),
+            _ => None,
         }
     }
     pub fn account(&self) -> &MysqlPinnedSkillAccountObservation {
@@ -185,6 +230,14 @@ pub enum MysqlPinnedJob9QuestOutcome {
 }
 
 impl MysqlPinnedJob9QuestRepository {
+    pub fn open_story_entry(config: SyntheticMysqlPinnedStoryEntryConfig) -> Result<Self, E> {
+        let codec =
+            NativePinnedJob9QuestCodec::new(config.inner.generation, config.inner.profile.id())
+                .map_err(E::Job9QuestCodec)?;
+        Ok(Self {
+            inner: MysqlPinnedJob9StageRepository::open_inner(config.inner, Some(codec))?,
+        })
+    }
     pub fn open(config: SyntheticMysqlPinnedQuestConfig) -> Result<Self, E> {
         let codec =
             NativePinnedJob9QuestCodec::new(config.inner.generation, config.inner.profile.id())
@@ -316,6 +369,9 @@ impl MysqlPinnedJob9QuestRepository {
             let current =
                 self.inner
                     .read_current_any(tx, caller, member.identity.id, stage, &state)?;
+            if matches!(&current.role, CurrentJob9Payload::StoryEntry(_)) {
+                return Err(E::StageUnsupportedScope);
+            }
             if let CurrentJob9Payload::Tutorial(role) = &current.role
                 && (!role.tutorial_finished() || role.revision() != 24)
             {
@@ -362,6 +418,7 @@ impl MysqlPinnedJob9QuestRepository {
                     })));
                 }
                 CurrentJob9Payload::Tutorial(role)=>role,
+                CurrentJob9Payload::StoryEntry(_)=>return Err(E::StageUnsupportedScope),
             };
             let selection=role_selection(role);
             let pending=codec.plan_first(&current.bytes,role,selection,quest).map_err(E::Job9QuestCodec)?;
@@ -389,6 +446,60 @@ impl MysqlPinnedJob9QuestRepository {
             Ok(MysqlPinnedJob9QuestOutcome::Committed(Box::new(MysqlPinnedJob9QuestReceipt{
                 current:MysqlPinnedJob9QuestCurrentRole{row:actual},changed:true,
             })))
+        })
+    }
+    /// First exact paid story admission, no ACK/map-load or combat. The caller
+    /// supplies an independently trusted synthetic host observation (not
+    /// network authentication); it is bound to the actual current selected
+    /// fixture and fresh closed role under the same realm lock.
+    pub fn accept_c16(
+        &self,
+        caller: AccountId,
+        selected: &MysqlPinnedJob9QuestSelection<'_>,
+        observed: TrustedNativeJob9StoryEntrance,
+        body: &[u8],
+    ) -> Result<MysqlPinnedJob9QuestCurrentRole, E> {
+        if !std::ptr::eq(self, selected.repository) || selected.current.account.owner != caller {
+            return Err(E::WrongRepository);
+        }
+        let codec = self
+            .inner
+            .story_entry_codec
+            .as_ref()
+            .ok_or(E::StageUnsupportedScope)?;
+        self.inner.base.transaction(|tx|{
+            let (stage,before)=self.inner.lock_stage(tx,Some(caller),ContentStage::Level100)?;
+            let current=self.inner.read_current_any(tx,caller,selected.current.role.identity().id,stage,&before)?;
+            if current!=selected.current{return Err(E::StaleRole);}
+            let CurrentJob9Payload::Accepted(role)=&current.role else{return Err(E::StageUnsupportedScope);};
+            let plan=codec.plan_first(&current.bytes,role,observed,body).map_err(E::Job9StoryEntryCodec)?;
+            let entry=current.entry.role_record();
+            let paid=entry.plan_paid(role.identity(),role.birth().profile(),observed.day,observed.run)?;
+            let world=before.revision.checked_add(1).ok_or(E::InvalidRecord)?;
+            tx.exec_drop(
+                "UPDATE pinned_skill_roles SET role_revision=?,live_payload=?,entry_revision=?,entry_payload=? WHERE realm_id=? AND owner_id=? AND role_id=? AND role_revision=? AND live_payload=? AND entry_revision=? AND entry_payload=?",
+                (plan.after().revision(),plan.after_bytes(),paid.revision(),paid.bytes(),self.inner.realm().get(),caller.get(),role.identity().id.get(),role.revision(),plan.before_bytes(),entry.revision(),entry.bytes())
+            ).map_err(|_|E::Unavailable)?;
+            if tx.affected_rows()!=1{return Err(E::InvalidRecord);}
+            tx.exec_drop(
+                "UPDATE pinned_skill_realms SET world_revision=? WHERE realm_id=? AND world_revision=? AND next_id=? AND content_stage=? AND stage_revision=?",
+                (world,self.inner.realm().get(),before.revision,before.next_id,stage.stage.max_level(),stage.revision)
+            ).map_err(|_|E::Unavailable)?;
+            if tx.affected_rows()!=1{return Err(E::InvalidRecord);}
+            let (stamp,after)=self.inner.lock_stage(tx,Some(caller),ContentStage::Level100)?;
+            let actual=self.inner.read_current_any(tx,caller,role.identity().id,stamp,&after)?;
+            let CurrentJob9Payload::StoryEntry(applied)=&actual.role else{return Err(E::InvalidRecord);};
+            let mut expected_account=current.account.clone();expected_account.world_revision=world;
+            let old_entries=before.entry.as_ref().ok_or(E::EntryStateInvalid)?;
+            let new_entries=after.entry.as_ref().ok_or(E::EntryStateInvalid)?;
+            if stamp!=stage||applied.as_ref()!=plan.after()||actual.bytes!=plan.after_bytes()
+                ||actual.account!=expected_account||actual.entry.role_record()!=&paid||actual.document!=current.document
+                ||before.next_id!=after.next_id||before.accounts!=after.accounts
+                ||!old_entries.same_except_paid_role(new_entries,role.identity().id,&paid)
+                ||before.caller_roles.len()!=after.caller_roles.len()
+                ||before.caller_roles.iter().any(|(id,row)|*id!=role.identity().id&&after.caller_roles.get(id)!=Some(row))
+            {return Err(E::InvalidRecord);}
+            Ok(MysqlPinnedJob9QuestCurrentRole{row:actual})
         })
     }
 }
