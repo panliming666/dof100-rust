@@ -205,3 +205,5 @@ pub mod native_pinned_live_codec;
 
 /// Closed fixed-level pinned state codec; the original NPL1 remains unchanged.
 pub mod native_pinned_progression_codec;
+
+pub use native_pinned_progression_codec::native_pinned_skill_codec;

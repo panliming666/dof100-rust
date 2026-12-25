@@ -869,3 +869,7 @@ impl<'a> Reader<'a> {
         )?))
     }
 }
+
+// Private parent helpers are shared only with this closed, versioned extension.
+#[path = "native_pinned_skill_codec.rs"]
+pub mod native_pinned_skill_codec;
