@@ -421,3 +421,9 @@ mod native_story_death39;
 pub use native_story_death39::{
     NATIVE_STORY_DEATH39_BYTES, NativeStoryDeath39Request, has_native_quest_object39_shape,
 };
+
+mod native_story_result46;
+pub use native_story_result46::{
+    NATIVE_STORY_PLAY_RESULT34_KEY, NativeStoryResult46Request, NativeStoryResultScope46,
+    ObservedNativeStoryResult46, PreparedNativeStoryPlayResult34,
+};
