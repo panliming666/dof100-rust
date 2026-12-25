@@ -106,3 +106,31 @@ fn complete_empty_list_has_no_successful_query() {
     );
     assert_eq!(project_hunt_c33(&snapshot, version(7), 3520), Ok(None));
 }
+
+// Source-derived fixtures, not captures from a client or a live quest.
+// Original epic-quests-meta.json f082f9c5 and EpicQuests.HuntRemainingWire.
+#[test]
+fn source_3203_unequal_three_objective_wire_projection() {
+    check(3203, &[0, 0, 0], [0x83, 0x0c, 4, 0x0c, 0x1c, 0]);
+    check(3203, &[1, 6, 2], [0x83, 0x0c, 3, 0, 0x14, 0]);
+    check(3203, &[4, 0, 7], [0x83, 0x0c, 0, 0x0c, 0, 0]);
+    check(3203, &[5, 0, 8], [0x83, 0x0c, 0, 0x0c, 0, 0]);
+    check(3203, &[4, 6, 7], [0x83, 0x0c, 0, 0, 0, 0]);
+}
+
+#[test]
+fn source_3577_passive_objective_wire_projection() {
+    check(3577, &[0, 0, 0], [0xf9, 0x0d, 3, 0x0c, 0x24, 0]);
+    check(3577, &[1, 6, 2], [0xf9, 0x0d, 2, 0, 0x1c, 0]);
+    check(3577, &[3, 6, 0], [0xf9, 0x0d, 0, 0, 0x24, 0]);
+    check(3577, &[3, 7, 10], [0xf9, 0x0d, 0, 0, 0, 0]);
+}
+
+#[test]
+fn source_13056_large_count_and_boss_wire_projection() {
+    check(13056, &[0, 0], [0, 0x33, 0x96, 6, 0, 0]);
+    check(13056, &[149, 2], [0, 0x33, 1, 2, 0, 0]);
+    check(13056, &[150, 0], [0, 0x33, 0, 6, 0, 0]);
+    check(13056, &[151, 0], [0, 0x33, 0, 6, 0, 0]);
+    check(13056, &[150, 3], [0, 0x33, 0, 0, 0, 0]);
+}
