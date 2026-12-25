@@ -39,6 +39,10 @@ use dof100_storage::{
 use mysql::prelude::Queryable;
 use std::{num::NonZeroU64, path::Path};
 
+#[path = "pinned_native_job9_materials.rs"]
+mod materials;
+pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterialConfig};
+
 pub struct SyntheticMysqlPinnedQuestConfig {
     inner: SyntheticMysqlPinnedSkillConfig,
 }
