@@ -39,7 +39,7 @@ fn strict_four_stage_configuration_and_monotonic_upgrade() {
     }
 }
 
-fn ContentStageDefault() -> S {
+fn content_stage_default() -> S {
     assert_eq!(S::default(), S::Level100);
     ProgressionPolicy::default().stage()
 }
