@@ -40,9 +40,7 @@ fn actual_3145_zero_request_and_source_derived_solo_play_result() {
     assert_eq!(request.raw(), &body);
     assert_eq!(request.encode(), body);
     let prepared = PreparedNativeStoryPlayResult34::new(request, Some(observed())).unwrap();
-    let golden = [
-        0, 0x2d, 0x02, 0, 0, 0, 0, 1, 1, 1, 0, 0x2d, 0x02, 0, 0, 0,
-    ];
+    let golden = [0, 0x2d, 0x02, 0, 0, 0, 0, 1, 1, 1, 0, 0x2d, 0x02, 0, 0, 0];
     assert_eq!(prepared.body(), &golden);
     assert_eq!(prepared.encode_body(), golden);
     assert_eq!(NATIVE_STORY_PLAY_RESULT34_KEY.class, 0);
