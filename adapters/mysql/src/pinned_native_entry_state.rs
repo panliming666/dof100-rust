@@ -350,7 +350,9 @@ impl EntryRows {
             return Err(E::EntryStateInvalid);
         }
         let state = RoleEntryRecord::decode(identity, birth, revision, bytes)?;
-        if caller.is_none_or(|caller| owner == caller) && self.caller_validated.insert(identity.id, state).is_some() {
+        if caller.is_none_or(|caller| owner == caller)
+            && self.caller_validated.insert(identity.id, state).is_some()
+        {
             return Err(E::EntryStateInvalid);
         }
         Ok(())
@@ -368,7 +370,10 @@ impl EntryRows {
         if !self.unvalidated.is_empty() {
             return Err(E::EntryStateInvalid);
         }
-        Ok(AdminEntryState { accounts: self.accounts, roles: self.caller_validated })
+        Ok(AdminEntryState {
+            accounts: self.accounts,
+            roles: self.caller_validated,
+        })
     }
 }
 

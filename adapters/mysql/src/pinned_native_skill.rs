@@ -2,11 +2,12 @@
 use crate::pinned_native_creation5::TrustedMysqlNativeCreation5Selection;
 use dof100_domain::{
     AccountId, CharacterId, NativeBirthCareer, NativeRealmKey, NativeRosterAccount,
-    native_birth_item_ledger::BirthEquipmentPosition,
     content_stage::{ContentStage, ContentStageError},
+    native_birth_item_ledger::BirthEquipmentPosition,
     native_encoded_name::{
         NativeEncodedNameError, NativeEncodedRoleName, VerifiedNativeNameProfile,
     },
+    native_level_progression::OriginalLevelXp,
     native_pinned_birth_candidate::{
         NativePinnedBirthCandidate, NativePinnedBirthCandidateError,
         plan_native_pinned_birth_candidate,
@@ -17,7 +18,6 @@ use dof100_domain::{
     },
     native_skill179::{Skill179Plan, Skill179Request, Skill179Scene},
     native_starter_move::{NativeStarterMoveState, StarterMoveReceipt, StarterMoveRequest},
-    native_level_progression::OriginalLevelXp,
     native_tutorial::{
         NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialReturn, TutorialRoute,
         TutorialScope,
@@ -25,7 +25,9 @@ use dof100_domain::{
 };
 use dof100_storage::{
     native_live_roster::{NativeLiveRosterRow, NativeLiveRosterSnapshot},
-    native_pinned_birth_codec::{NativePinnedBirthCodec, NativePinnedBirthCodecError, ValidatedNativePinnedBirthPayload},
+    native_pinned_birth_codec::{
+        NativePinnedBirthCodec, NativePinnedBirthCodecError, ValidatedNativePinnedBirthPayload,
+    },
     native_pinned_live_codec::NativePinnedLiveSelection,
     native_pinned_skill_codec::{
         NativePinnedSkillCodec, NativePinnedSkillCodecError, NativePinnedSkillTransitionError,
@@ -131,7 +133,7 @@ pub use shared_document::{MysqlPinnedSharedDocumentObservation, MysqlPinnedShare
 
 #[path = "pinned_native_entry_state.rs"]
 mod entry_state;
-use entry_state::{EntryRows, LockedEntryState, AdminEntryState};
+use entry_state::{AdminEntryState, EntryRows, LockedEntryState};
 pub use entry_state::{
     MysqlPinnedCurrentEntryState, MysqlPinnedEntryPhaseAdmission, MysqlPinnedPreparedEntrySubset,
     MysqlPinnedPreparedEntrySubsetError,
@@ -140,12 +142,11 @@ pub use entry_state::{
 #[path = "pinned_native_job9_stage.rs"]
 mod job9_stage;
 pub use job9_stage::{
-    MysqlPinnedJob9StageRepository, SyntheticMysqlPinnedStageConfig,
-    MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
-    MysqlPinnedJob9CreationSelection, MysqlPinnedJob9CreationOutcome,
-    MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9TutorialSelection,
-    SyntheticSqlJob9TutorialSession, MysqlPinnedJob9TutorialEventReceipt,
-    MysqlPinnedJob9CurrentRole,
+    MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
+    MysqlPinnedJob9CurrentRole, MysqlPinnedJob9StageRepository,
+    MysqlPinnedJob9TutorialEventReceipt, MysqlPinnedJob9TutorialSelection,
+    MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt, SyntheticMysqlPinnedStageConfig,
+    SyntheticSqlJob9TutorialSession,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
@@ -206,8 +207,12 @@ pub enum MysqlPinnedSkillError {
     StageInvalid,
     StagePolicy(ContentStageError),
     StageUnsupportedScope,
-    Job9Codec(dof100_storage::native_pinned_job9_tutorial_codec::NativePinnedJob9TutorialCodecError),
-    Job9Transition(dof100_storage::native_pinned_job9_tutorial_codec::NativePinnedJob9TutorialTransitionError),
+    Job9Codec(
+        dof100_storage::native_pinned_job9_tutorial_codec::NativePinnedJob9TutorialCodecError,
+    ),
+    Job9Transition(
+        dof100_storage::native_pinned_job9_tutorial_codec::NativePinnedJob9TutorialTransitionError,
+    ),
     Job9WrongSession,
     Job9OutcomeUnknown,
     Job9CreationProjection,
@@ -666,11 +671,21 @@ trait CurrentPinnedRole {
     fn live_progression(&self) -> OriginalLevelXp;
 }
 impl CurrentPinnedRole for ValidatedNativePinnedSkillPayload {
-    fn identity(&self) -> &NativePinnedRosterMember { self.identity() }
-    fn birth(&self) -> &ValidatedNativePinnedBirthPayload { self.birth() }
-    fn revision(&self) -> u64 { self.revision() }
-    fn live_starter(&self) -> &NativeStarterMoveState { self.live_starter() }
-    fn live_progression(&self) -> OriginalLevelXp { self.live_progression() }
+    fn identity(&self) -> &NativePinnedRosterMember {
+        self.identity()
+    }
+    fn birth(&self) -> &ValidatedNativePinnedBirthPayload {
+        self.birth()
+    }
+    fn revision(&self) -> u64 {
+        self.revision()
+    }
+    fn live_starter(&self) -> &NativeStarterMoveState {
+        self.live_starter()
+    }
+    fn live_progression(&self) -> OriginalLevelXp {
+        self.live_progression()
+    }
 }
 
 struct LockedRealm<R = ValidatedNativePinnedSkillPayload> {
@@ -997,7 +1012,15 @@ impl MysqlPinnedSkillRepository {
     fn decode_role_parts(
         &self,
         row: SqlRole,
-    ) -> Result<(NativePinnedRosterMember, ValidatedNativePinnedBirthPayload, u64, Vec<u8>), MysqlPinnedSkillError> {
+    ) -> Result<
+        (
+            NativePinnedRosterMember,
+            ValidatedNativePinnedBirthPayload,
+            u64,
+            Vec<u8>,
+        ),
+        MysqlPinnedSkillError,
+    > {
         use MysqlPinnedSkillError as E;
         let (realm, id, owner, slot, raw, key, job, branch, revision, birth_payload, live_payload) =
             row;
@@ -1025,7 +1048,12 @@ impl MysqlPinnedSkillRepository {
             .birth_codec
             .decode(&birth_payload.ok_or(E::InvalidRecord)?, &identity, 0)
             .map_err(E::BirthCodec)?;
-        Ok((identity, birth, revision, live_payload.ok_or(E::InvalidRecord)?))
+        Ok((
+            identity,
+            birth,
+            revision,
+            live_payload.ok_or(E::InvalidRecord)?,
+        ))
     }
 
     fn decode_role(
@@ -1034,7 +1062,10 @@ impl MysqlPinnedSkillRepository {
     ) -> Result<ValidatedNativePinnedSkillPayload, MysqlPinnedSkillError> {
         use MysqlPinnedSkillError as E;
         let (identity, birth, revision, bytes) = self.decode_role_parts(row)?;
-        let live = self.live_codec.decode(&bytes, &identity, revision).map_err(E::LiveCodec)?;
+        let live = self
+            .live_codec
+            .decode(&bytes, &identity, revision)
+            .map_err(E::LiveCodec)?;
         if live.birth() != &birth {
             return Err(E::InvalidRecord);
         }
@@ -1107,9 +1138,14 @@ impl MysqlPinnedSkillRepository {
         if let Some(caller) = caller {
             let live = accounts.get(&caller).ok_or(E::UnknownAccount)?;
             let live_wallet = live.1;
-            if locked != Some((
-                caller.get(), live.0, live_wallet.map(|w| w.amount), live_wallet.map(|w| w.revision),
-            )) {
+            if locked
+                != Some((
+                    caller.get(),
+                    live.0,
+                    live_wallet.map(|w| w.amount),
+                    live_wallet.map(|w| w.revision),
+                ))
+            {
                 return Err(E::InvalidRecord);
             }
         }

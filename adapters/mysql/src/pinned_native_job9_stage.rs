@@ -3,15 +3,20 @@ use super::{
     CurrentPinnedRole, LockedRealm, MysqlPinnedCurrentEntryState,
     MysqlPinnedSharedDocumentObservation, MysqlPinnedSharedDocumentReceipt,
     MysqlPinnedSkillAccountObservation, MysqlPinnedSkillError as E, MysqlPinnedSkillRepository,
-    MysqlPinnedSkillWalletObservation, ONE_ROLE_LOCKED, PinnedSkillNamespace, SharedDocumentSnapshot,
-    SqlRole, SyntheticMysqlPinnedSkillConfig, entry_state::RoleEntryRecord, ordinal_key,
+    MysqlPinnedSkillWalletObservation, ONE_ROLE_LOCKED, PinnedSkillNamespace,
+    SharedDocumentSnapshot, SqlRole, SyntheticMysqlPinnedSkillConfig, entry_state::RoleEntryRecord,
+    ordinal_key,
 };
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey, NativeRosterError,
     content_stage::{ContentStage, ProgressionPolicy},
-    native_job9_tutorial_xp::{NativeJob9TutorialCompletion, NativeJob9TutorialScope, TrustedJob9TutorialDeath},
+    native_job9_tutorial_xp::{
+        NativeJob9TutorialCompletion, NativeJob9TutorialScope, TrustedJob9TutorialDeath,
+    },
     native_level_progression::{LevelProgressionPlan, OriginalLevelXp},
-    native_pinned_birth_candidate::{NativePinnedBirthCandidateError, plan_native_pinned_birth_candidate},
+    native_pinned_birth_candidate::{
+        NativePinnedBirthCandidateError, plan_native_pinned_birth_candidate,
+    },
     native_pinned_roster::{NativePinnedRosterError, NativePinnedRosterMember},
     native_starter_move::NativeStarterMoveState,
 };
@@ -34,11 +39,21 @@ use mysql::{Transaction, params, prelude::Queryable};
 use std::{num::NonZeroU64, path::Path};
 
 impl CurrentPinnedRole for Payload {
-    fn identity(&self) -> &NativePinnedRosterMember { self.identity() }
-    fn birth(&self) -> &ValidatedNativePinnedBirthPayload { self.birth() }
-    fn revision(&self) -> u64 { self.revision() }
-    fn live_starter(&self) -> &NativeStarterMoveState { self.live_starter() }
-    fn live_progression(&self) -> OriginalLevelXp { self.live_progression() }
+    fn identity(&self) -> &NativePinnedRosterMember {
+        self.identity()
+    }
+    fn birth(&self) -> &ValidatedNativePinnedBirthPayload {
+        self.birth()
+    }
+    fn revision(&self) -> u64 {
+        self.revision()
+    }
+    fn live_starter(&self) -> &NativeStarterMoveState {
+        self.live_starter()
+    }
+    fn live_progression(&self) -> OriginalLevelXp {
+        self.live_progression()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,7 +75,11 @@ impl MysqlPinnedSkillRepository {
             return Err(E::WrongRealm);
         }
         if self.config.namespace != PinnedSkillNamespace::Stage12 {
-            return if expected.is_none() { Ok(None) } else { Err(E::StageMismatch) };
+            return if expected.is_none() {
+                Ok(None)
+            } else {
+                Err(E::StageMismatch)
+            };
         }
         let expected = expected.ok_or(E::StageInvalid)?;
         let (raw, revision): (u8, u64) = tx.exec_first_opt(
@@ -91,7 +110,13 @@ impl SyntheticMysqlPinnedStageConfig {
         requested: HostContentStageConfig,
     ) -> Result<Self, E> {
         let mut inner = SyntheticMysqlPinnedSkillConfig::new_in_namespace(
-            PinnedSkillNamespace::Stage12, socket_dir, password, generation, marker, realm, profile_id,
+            PinnedSkillNamespace::Stage12,
+            socket_dir,
+            password,
+            generation,
+            marker,
+            realm,
+            profile_id,
         )?;
         inner.requested_stage = Some(requested.requested());
         Ok(Self { inner })
@@ -114,9 +139,15 @@ pub struct MysqlPinnedStageObservation<'a> {
     next_id: u32,
 }
 impl MysqlPinnedStageObservation<'_> {
-    pub fn stage(&self) -> ContentStage { self.stage.stage }
-    pub fn stage_revision(&self) -> u64 { self.stage.revision }
-    pub fn world_revision(&self) -> u64 { self.world }
+    pub fn stage(&self) -> ContentStage {
+        self.stage.stage
+    }
+    pub fn stage_revision(&self) -> u64 {
+        self.stage.revision
+    }
+    pub fn world_revision(&self) -> u64 {
+        self.world
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,10 +157,18 @@ pub struct MysqlPinnedStageUpgradeReceipt {
     changed: bool,
 }
 impl MysqlPinnedStageUpgradeReceipt {
-    pub fn stage(&self) -> ContentStage { self.stage.stage }
-    pub fn stage_revision(&self) -> u64 { self.stage.revision }
-    pub fn world_revision(&self) -> u64 { self.world }
-    pub fn changes_state(&self) -> bool { self.changed }
+    pub fn stage(&self) -> ContentStage {
+        self.stage.stage
+    }
+    pub fn stage_revision(&self) -> u64 {
+        self.stage.revision
+    }
+    pub fn world_revision(&self) -> u64 {
+        self.world
+    }
+    pub fn changes_state(&self) -> bool {
+        self.changed
+    }
 }
 
 /// Actual full owner snapshot issued at the synthetic C5 boundary, not authentication.
@@ -142,7 +181,9 @@ pub struct MysqlPinnedJob9CreationSelection<'a> {
     roles: std::collections::BTreeMap<CharacterId, Payload>,
 }
 impl MysqlPinnedJob9CreationSelection<'_> {
-    pub fn account(&self) -> &MysqlPinnedSkillAccountObservation { &self.account }
+    pub fn account(&self) -> &MysqlPinnedSkillAccountObservation {
+        &self.account
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -152,9 +193,15 @@ pub struct MysqlPinnedJob9BirthReceipt {
     parts: NativeCreation5ReplyParts,
 }
 impl MysqlPinnedJob9BirthReceipt {
-    pub fn current(&self) -> &MysqlPinnedJob9CurrentRole { &self.current }
-    pub fn live_roster(&self) -> &NativeLiveRosterSnapshot { &self.roster }
-    pub fn parts(&self) -> &NativeCreation5ReplyParts { &self.parts }
+    pub fn current(&self) -> &MysqlPinnedJob9CurrentRole {
+        &self.current
+    }
+    pub fn live_roster(&self) -> &NativeLiveRosterSnapshot {
+        &self.roster
+    }
+    pub fn parts(&self) -> &NativeCreation5ReplyParts {
+        &self.parts
+    }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MysqlPinnedJob9CreationOutcome {
@@ -174,12 +221,24 @@ pub struct MysqlPinnedJob9CurrentRole {
     bytes: Vec<u8>,
 }
 impl MysqlPinnedJob9CurrentRole {
-    pub fn role(&self) -> &Payload { &self.role }
-    pub fn account(&self) -> &MysqlPinnedSkillAccountObservation { &self.account }
-    pub fn entry_state(&self) -> &MysqlPinnedCurrentEntryState { &self.entry }
-    pub fn stage(&self) -> ContentStage { self.stage.stage }
-    pub fn stage_revision(&self) -> u64 { self.stage.revision }
-    pub fn shared_document_revision(&self) -> NativeSharedDocumentRevision { self.document.revision() }
+    pub fn role(&self) -> &Payload {
+        &self.role
+    }
+    pub fn account(&self) -> &MysqlPinnedSkillAccountObservation {
+        &self.account
+    }
+    pub fn entry_state(&self) -> &MysqlPinnedCurrentEntryState {
+        &self.entry
+    }
+    pub fn stage(&self) -> ContentStage {
+        self.stage.stage
+    }
+    pub fn stage_revision(&self) -> u64 {
+        self.stage.revision
+    }
+    pub fn shared_document_revision(&self) -> NativeSharedDocumentRevision {
+        self.document.revision()
+    }
 }
 
 /// Pending synthetic fixture host selection, not C4 success or real login.
@@ -188,7 +247,9 @@ pub struct MysqlPinnedJob9TutorialSelection<'a> {
     current: MysqlPinnedJob9CurrentRole,
 }
 impl MysqlPinnedJob9TutorialSelection<'_> {
-    pub fn current(&self) -> &MysqlPinnedJob9CurrentRole { &self.current }
+    pub fn current(&self) -> &MysqlPinnedJob9CurrentRole {
+        &self.current
+    }
 }
 
 /// The isolated test host owns this non-cloneable live run anchor. It is
@@ -201,10 +262,18 @@ pub struct SyntheticSqlJob9TutorialSession<'a> {
     outcome_unknown: bool,
 }
 impl SyntheticSqlJob9TutorialSession<'_> {
-    pub fn scope(&self) -> NativeJob9TutorialScope { self.scope }
-    pub fn role_revision(&self) -> u64 { self.current.role.revision() }
+    pub fn scope(&self) -> NativeJob9TutorialScope {
+        self.scope
+    }
+    pub fn role_revision(&self) -> u64 {
+        self.current.role.revision()
+    }
     pub fn local_revision(&self) -> u64 {
-        self.current.role.ledger().expect("actual started session").revision()
+        self.current
+            .role
+            .ledger()
+            .expect("actual started session")
+            .revision()
     }
 }
 
@@ -218,37 +287,56 @@ pub struct MysqlPinnedJob9TutorialEventReceipt {
     completion: Option<NativeJob9TutorialCompletion>,
 }
 impl MysqlPinnedJob9TutorialEventReceipt {
-    pub fn current(&self) -> &MysqlPinnedJob9CurrentRole { &self.current }
-    pub fn changes_state(&self) -> bool { self.changed }
-    pub fn progression(&self) -> Option<LevelProgressionPlan> { self.progression }
-    pub fn completion(&self) -> Option<NativeJob9TutorialCompletion> { self.completion }
+    pub fn current(&self) -> &MysqlPinnedJob9CurrentRole {
+        &self.current
+    }
+    pub fn changes_state(&self) -> bool {
+        self.changed
+    }
+    pub fn progression(&self) -> Option<LevelProgressionPlan> {
+        self.progression
+    }
+    pub fn completion(&self) -> Option<NativeJob9TutorialCompletion> {
+        self.completion
+    }
 }
 
 fn creation_scope(account: &MysqlPinnedSkillAccountObservation) -> NativeCreation5RequestScope {
     NativeCreation5RequestScope {
-        realm: account.realm, owner: account.owner, profile: account.profile,
-        world_revision: account.world_revision, roster_revision: account.roster_revision,
+        realm: account.realm,
+        owner: account.owner,
+        profile: account.profile,
+        world_revision: account.world_revision,
+        roster_revision: account.roster_revision,
     }
 }
 fn wallet_facts(wallet: MysqlPinnedSkillWalletObservation) -> NativeCreation5WalletFacts {
     NativeCreation5WalletFacts {
-        realm: wallet.realm(), owner: wallet.owner(), profile: wallet.profile(),
-        amount: wallet.amount(), revision: wallet.revision(),
+        realm: wallet.realm(),
+        owner: wallet.owner(),
+        profile: wallet.profile(),
+        amount: wallet.amount(),
+        revision: wallet.revision(),
     }
 }
 fn role_selection(role: &Payload) -> NativePinnedLiveSelection {
     NativePinnedLiveSelection {
-        realm: role.identity().realm, owner: role.identity().owner,
-        character: role.identity().id, expected_role_revision: role.revision(),
+        realm: role.identity().realm,
+        owner: role.identity().owner,
+        character: role.identity().id,
+        expected_role_revision: role.revision(),
     }
 }
 
 impl MysqlPinnedJob9StageRepository {
     pub fn open(config: SyntheticMysqlPinnedStageConfig) -> Result<Self, E> {
-        let codec = NativePinnedJob9TutorialCodec::new(
-            config.inner.generation, config.inner.profile.id(),
-        ).map_err(E::Job9Codec)?;
-        let store = Self { base: MysqlPinnedSkillRepository::open_config(config.inner)?, codec };
+        let codec =
+            NativePinnedJob9TutorialCodec::new(config.inner.generation, config.inner.profile.id())
+                .map_err(E::Job9Codec)?;
+        let store = Self {
+            base: MysqlPinnedSkillRepository::open_config(config.inner)?,
+            codec,
+        };
         // Actual locked full scan, including authentic current role XP/entry
         // state and explicit pristine-or-present shared document.
         store.observe_stage()?;
@@ -256,15 +344,25 @@ impl MysqlPinnedJob9StageRepository {
     }
 
     fn requested(&self) -> ContentStage {
-        self.base.config.requested_stage.expect("explicit Stage12 configuration")
+        self.base
+            .config
+            .requested_stage
+            .expect("explicit Stage12 configuration")
     }
 
-    fn realm(&self) -> NativeRealmKey { self.base.config.realm }
+    fn realm(&self) -> NativeRealmKey {
+        self.base.config.realm
+    }
 
     fn decode_role(&self, row: SqlRole) -> Result<Payload, E> {
         let (identity, birth, revision, bytes) = self.base.decode_role_parts(row)?;
-        let role = self.codec.decode(&bytes, &identity, revision).map_err(E::Job9Codec)?;
-        if role.birth() != &birth { return Err(E::InvalidRecord); }
+        let role = self
+            .codec
+            .decode(&bytes, &identity, revision)
+            .map_err(E::Job9Codec)?;
+        if role.birth() != &birth {
+            return Err(E::InvalidRecord);
+        }
         Ok(role)
     }
 
@@ -274,29 +372,49 @@ impl MysqlPinnedJob9StageRepository {
         caller: Option<AccountId>,
         expected_stage: ContentStage,
     ) -> Result<(StageStamp, LockedRealm<Payload>), E> {
-        let stamp = self.base.verify_stage_locked(tx, self.realm(), Some(expected_stage))?
+        let stamp = self
+            .base
+            .verify_stage_locked(tx, self.realm(), Some(expected_stage))?
             .ok_or(E::StageInvalid)?;
         let policy = ProgressionPolicy::new(stamp.stage);
-        let locked = self.base.lock_realm_using(tx, self.realm(), caller, |row| {
-            let role = self.decode_role(row)?;
-            policy.validate_existing(role.live_progression()).map_err(E::StagePolicy)?;
-            Ok(role)
-        })?;
+        let locked = self
+            .base
+            .lock_realm_using(tx, self.realm(), caller, |row| {
+                let role = self.decode_role(row)?;
+                policy
+                    .validate_existing(role.live_progression())
+                    .map_err(E::StagePolicy)?;
+                Ok(role)
+            })?;
         Ok((stamp, locked))
     }
 
-    fn document(&self, tx: &mut Transaction<'_>, requested: ContentStage) -> Result<SharedDocumentSnapshot, E> {
-        Ok(self.base.read_shared_locked_at_stage(tx, self.realm(), Some(requested))?.1)
+    fn document(
+        &self,
+        tx: &mut Transaction<'_>,
+        requested: ContentStage,
+    ) -> Result<SharedDocumentSnapshot, E> {
+        Ok(self
+            .base
+            .read_shared_locked_at_stage(tx, self.realm(), Some(requested))?
+            .1)
     }
 
-    fn present_document(&self, tx: &mut Transaction<'_>, requested: ContentStage) -> Result<SharedDocumentSnapshot, E> {
+    fn present_document(
+        &self,
+        tx: &mut Transaction<'_>,
+        requested: ContentStage,
+    ) -> Result<SharedDocumentSnapshot, E> {
         let current = self.document(tx, requested)?;
-        if current == SharedDocumentSnapshot::FreshAbsent { return Err(E::SharedDocumentUninitialized); }
+        if current == SharedDocumentSnapshot::FreshAbsent {
+            return Err(E::SharedDocumentUninitialized);
+        }
         Ok(current)
     }
 
     pub fn observe_shared_document(&self) -> Result<MysqlPinnedSharedDocumentObservation<'_>, E> {
-        self.base.observe_shared_document(self.realm(), self.base.config.profile.id())
+        self.base
+            .observe_shared_document(self.realm(), self.base.config.profile.id())
     }
 
     pub fn commit_shared_genesis<'a>(
@@ -311,7 +429,10 @@ impl MysqlPinnedJob9StageRepository {
             let (stage, locked) = self.lock_stage(tx, None, self.requested())?;
             self.document(tx, stage.stage)?;
             Ok(MysqlPinnedStageObservation {
-                repository: self, stage, world: locked.revision, next_id: locked.next_id,
+                repository: self,
+                stage,
+                world: locked.revision,
+                next_id: locked.next_id,
             })
         })
     }
@@ -357,7 +478,10 @@ impl MysqlPinnedJob9StageRepository {
         })
     }
 
-    pub fn observe_account(&self, caller: AccountId) -> Result<MysqlPinnedSkillAccountObservation, E> {
+    pub fn observe_account(
+        &self,
+        caller: AccountId,
+    ) -> Result<MysqlPinnedSkillAccountObservation, E> {
         self.base.transaction(|tx| {
             let (_, state) = self.lock_stage(tx, Some(caller), self.requested())?;
             state.observe(self.realm(), caller)
@@ -371,15 +495,24 @@ impl MysqlPinnedJob9StageRepository {
         })
     }
 
-    pub fn observe_trusted_creation_list(&self, caller: AccountId) -> Result<MysqlPinnedJob9CreationSelection<'_>, E> {
+    pub fn observe_trusted_creation_list(
+        &self,
+        caller: AccountId,
+    ) -> Result<MysqlPinnedJob9CreationSelection<'_>, E> {
         self.base.transaction(|tx| {
             let (stage, state) = self.lock_stage(tx, Some(caller), self.requested())?;
             let account = state.observe(self.realm(), caller)?;
-            if account.wallet.is_none() { return Err(E::UnknownWallet); }
+            if account.wallet.is_none() {
+                return Err(E::UnknownWallet);
+            }
             let document = self.present_document(tx, stage.stage)?;
             Ok(MysqlPinnedJob9CreationSelection {
-                repository: self, account, stage, document,
-                entry: state.entry.ok_or(E::EntryStateInvalid)?, roles: state.caller_roles,
+                repository: self,
+                account,
+                stage,
+                document,
+                entry: state.entry.ok_or(E::EntryStateInvalid)?,
+                roles: state.caller_roles,
             })
         })
     }
@@ -395,10 +528,14 @@ impl MysqlPinnedJob9StageRepository {
         }
         let (stage, state) = self.lock_stage(tx, Some(caller), self.requested())?;
         let document = self.present_document(tx, stage.stage)?;
-        if stage != selected.stage || state.observe(self.realm(), caller)? != selected.account
-            || state.entry.as_ref() != Some(&selected.entry) || state.caller_roles != selected.roles
+        if stage != selected.stage
+            || state.observe(self.realm(), caller)? != selected.account
+            || state.entry.as_ref() != Some(&selected.entry)
+            || state.caller_roles != selected.roles
             || document != selected.document
-        { return Err(E::StaleRole); }
+        {
+            return Err(E::StaleRole);
+        }
         Ok((stage, state, document))
     }
 
@@ -485,49 +622,87 @@ impl MysqlPinnedJob9StageRepository {
     }
 
     fn read_current(
-        &self, tx: &mut Transaction<'_>, caller: AccountId, id: CharacterId,
-        stage: StageStamp, state: &LockedRealm<Payload>,
-    ) -> Result<MysqlPinnedJob9CurrentRole,E> {
-        let row:SqlRole=tx.exec_first_opt(ONE_ROLE_LOCKED,(self.realm().get(),id.get(),caller.get()))
-            .map_err(|_| E::Unavailable)?.ok_or(E::RoleNotFound)?.map_err(|_| E::InvalidRecord)?;
+        &self,
+        tx: &mut Transaction<'_>,
+        caller: AccountId,
+        id: CharacterId,
+        stage: StageStamp,
+        state: &LockedRealm<Payload>,
+    ) -> Result<MysqlPinnedJob9CurrentRole, E> {
+        let row: SqlRole = tx
+            .exec_first_opt(
+                ONE_ROLE_LOCKED,
+                (self.realm().get(), id.get(), caller.get()),
+            )
+            .map_err(|_| E::Unavailable)?
+            .ok_or(E::RoleNotFound)?
+            .map_err(|_| E::InvalidRecord)?;
         let bytes = row.10.clone().ok_or(E::InvalidRecord)?;
         let role = self.decode_role(row)?;
-        if role.identity().owner!=caller || role.identity().id!=id || state.caller_roles.get(&id)!=Some(&role) {
+        if role.identity().owner != caller
+            || role.identity().id != id
+            || state.caller_roles.get(&id) != Some(&role)
+        {
             return Err(E::InvalidRecord);
         }
-        let account=state.observe(self.realm(),caller)?;
-        if account.wallet.is_none(){return Err(E::UnknownWallet);}
-        let entry=state.entry.as_ref().ok_or(E::EntryStateInvalid)?.current(id)?;
-        let document=self.present_document(tx,stage.stage)?;
-        Ok(MysqlPinnedJob9CurrentRole{role,account,entry,stage,document,bytes})
+        let account = state.observe(self.realm(), caller)?;
+        if account.wallet.is_none() {
+            return Err(E::UnknownWallet);
+        }
+        let entry = state
+            .entry
+            .as_ref()
+            .ok_or(E::EntryStateInvalid)?
+            .current(id)?;
+        let document = self.present_document(tx, stage.stage)?;
+        Ok(MysqlPinnedJob9CurrentRole {
+            role,
+            account,
+            entry,
+            stage,
+            document,
+            bytes,
+        })
     }
 
-    pub fn load_role(&self, caller: AccountId, id: CharacterId) -> Result<MysqlPinnedJob9CurrentRole,E> {
-        self.base.transaction(|tx|{
-            let (stage,state)=self.lock_stage(tx,Some(caller),self.requested())?;
-            self.read_current(tx,caller,id,stage,&state)
+    pub fn load_role(
+        &self,
+        caller: AccountId,
+        id: CharacterId,
+    ) -> Result<MysqlPinnedJob9CurrentRole, E> {
+        self.base.transaction(|tx| {
+            let (stage, state) = self.lock_stage(tx, Some(caller), self.requested())?;
+            self.read_current(tx, caller, id, stage, &state)
         })
     }
 
     pub fn observe_tutorial_selection<'a>(
-        &'a self, caller: AccountId, selected: &MysqlPinnedJob9CreationSelection<'a>, index:u16,
-    )->Result<MysqlPinnedJob9TutorialSelection<'a>,E>{
-        self.base.transaction(|tx|{
-            let (stage,state,_)=self.check_creation(tx,caller,selected)?;
-            let roster=state.live_roster(self.realm(),caller)?;
-            let row=roster.rows.get(usize::from(index)).ok_or(E::RoleNotFound)?;
-            let current=self.read_current(tx,caller,row.identity.id,stage,&state)?;
-            Ok(MysqlPinnedJob9TutorialSelection{repository:self,current})
+        &'a self,
+        caller: AccountId,
+        selected: &MysqlPinnedJob9CreationSelection<'a>,
+        index: u16,
+    ) -> Result<MysqlPinnedJob9TutorialSelection<'a>, E> {
+        self.base.transaction(|tx| {
+            let (stage, state, _) = self.check_creation(tx, caller, selected)?;
+            let roster = state.live_roster(self.realm(), caller)?;
+            let row = roster.rows.get(usize::from(index)).ok_or(E::RoleNotFound)?;
+            let current = self.read_current(tx, caller, row.identity.id, stage, &state)?;
+            Ok(MysqlPinnedJob9TutorialSelection {
+                repository: self,
+                current,
+            })
         })
     }
 
     // The same actual role/world transaction is used for start, load and
     // observed death. No caller-supplied XP, no role clone replacement.
     fn commit_event(
-        &self, anchor:&MysqlPinnedJob9CurrentRole, event:Event,
-    )->Result<MysqlPinnedJob9TutorialEventReceipt,E>{
-        let caller=anchor.account.owner;
-        let selection=role_selection(&anchor.role);
+        &self,
+        anchor: &MysqlPinnedJob9CurrentRole,
+        event: Event,
+    ) -> Result<MysqlPinnedJob9TutorialEventReceipt, E> {
+        let caller = anchor.account.owner;
+        let selection = role_selection(&anchor.role);
         self.base.transaction(|tx|{
             let (stage,before)=self.lock_stage(tx,Some(caller),self.requested())?;
             let current=self.read_current(tx,caller,selection.character,stage,&before)?;
@@ -571,55 +746,113 @@ impl MysqlPinnedJob9StageRepository {
     /// Start only from the currently authorized isolated fixture role. No
     /// restart/session reissue is available from persisted partial data.
     pub fn start_synthetic_tutorial<'a>(
-        &'a self, caller:AccountId, selected:&MysqlPinnedJob9TutorialSelection<'a>, run:NonZeroU64,
-    )->Result<(SyntheticSqlJob9TutorialSession<'a>,MysqlPinnedJob9TutorialEventReceipt),E>{
-        if !std::ptr::eq(self,selected.repository)||selected.current.account.owner!=caller{return Err(E::Job9WrongSession);}
-        let scope=NativeJob9TutorialScope{realm:self.realm(),owner:caller,character:selected.current.role.identity().id,run};
-        let receipt=self.commit_event(&selected.current,Event::Start(scope))?;
-        let session=SyntheticSqlJob9TutorialSession{repository:self,scope,current:receipt.current.clone(),outcome_unknown:false};
-        Ok((session,receipt))
+        &'a self,
+        caller: AccountId,
+        selected: &MysqlPinnedJob9TutorialSelection<'a>,
+        run: NonZeroU64,
+    ) -> Result<
+        (
+            SyntheticSqlJob9TutorialSession<'a>,
+            MysqlPinnedJob9TutorialEventReceipt,
+        ),
+        E,
+    > {
+        if !std::ptr::eq(self, selected.repository) || selected.current.account.owner != caller {
+            return Err(E::Job9WrongSession);
+        }
+        let scope = NativeJob9TutorialScope {
+            realm: self.realm(),
+            owner: caller,
+            character: selected.current.role.identity().id,
+            run,
+        };
+        let receipt = self.commit_event(&selected.current, Event::Start(scope))?;
+        let session = SyntheticSqlJob9TutorialSession {
+            repository: self,
+            scope,
+            current: receipt.current.clone(),
+            outcome_unknown: false,
+        };
+        Ok((session, receipt))
     }
 
     fn advance_synthetic(
-        &self, session:&mut SyntheticSqlJob9TutorialSession<'_>, event:Event,
-    )->Result<MysqlPinnedJob9TutorialEventReceipt,E>{
-        if !std::ptr::eq(self,session.repository)||session.outcome_unknown{return Err(E::Job9WrongSession);}
-        let result=self.commit_event(&session.current,event);
+        &self,
+        session: &mut SyntheticSqlJob9TutorialSession<'_>,
+        event: Event,
+    ) -> Result<MysqlPinnedJob9TutorialEventReceipt, E> {
+        if !std::ptr::eq(self, session.repository) || session.outcome_unknown {
+            return Err(E::Job9WrongSession);
+        }
+        let result = self.commit_event(&session.current, event);
         match result {
-            Ok(receipt)=>{session.current=receipt.current.clone();Ok(receipt)}
-            Err(E::CommitOutcomeUnknown)=>{session.outcome_unknown=true;Err(E::Job9OutcomeUnknown)}
-            Err(error)=>Err(error),
+            Ok(receipt) => {
+                session.current = receipt.current.clone();
+                Ok(receipt)
+            }
+            Err(E::CommitOutcomeUnknown) => {
+                session.outcome_unknown = true;
+                Err(E::Job9OutcomeUnknown)
+            }
+            Err(error) => Err(error),
         }
     }
 
     /// Explicit trusted *fixture* observation only; not raw C37 or network dispatch.
     pub fn observe_synthetic_loaded(
-        &self, session:&mut SyntheticSqlJob9TutorialSession<'_>, observation:TrustedJob9TutorialLoad,
-    )->Result<MysqlPinnedJob9TutorialEventReceipt,E>{
-        if observation.scope!=session.scope{return Err(E::Job9WrongSession);}
-        self.advance_synthetic(session,Event::Loaded(observation))
+        &self,
+        session: &mut SyntheticSqlJob9TutorialSession<'_>,
+        observation: TrustedJob9TutorialLoad,
+    ) -> Result<MysqlPinnedJob9TutorialEventReceipt, E> {
+        if observation.scope != session.scope {
+            return Err(E::Job9WrongSession);
+        }
+        self.advance_synthetic(session, Event::Loaded(observation))
     }
 
     /// Explicit trusted *fixture* death fact, no raw C39, damage calculation
     /// or externally supplied XP. This adapter has no production combat authority.
     pub fn observe_synthetic_death(
-        &self, session:&mut SyntheticSqlJob9TutorialSession<'_>, observation:TrustedJob9TutorialDeath,
-    )->Result<MysqlPinnedJob9TutorialEventReceipt,E>{
-        if observation.scope!=session.scope{return Err(E::Job9WrongSession);}
-        self.advance_synthetic(session,Event::Death(observation))
+        &self,
+        session: &mut SyntheticSqlJob9TutorialSession<'_>,
+        observation: TrustedJob9TutorialDeath,
+    ) -> Result<MysqlPinnedJob9TutorialEventReceipt, E> {
+        if observation.scope != session.scope {
+            return Err(E::Job9WrongSession);
+        }
+        self.advance_synthetic(session, Event::Death(observation))
     }
 
     /// Complete source route already has 1248 XP. Actual current reread and
     /// pure zero-delta C475 plan only, no SQL write or return/ACK.
     pub fn observe_c475_after_complete(
-        &self, session:&SyntheticSqlJob9TutorialSession<'_>,
-    )->Result<LevelProgressionPlan,E>{
-        if !std::ptr::eq(self,session.repository)||session.outcome_unknown{return Err(E::Job9WrongSession);}
-        self.base.transaction(|tx|{
-            let (stage,state)=self.lock_stage(tx,Some(session.scope.owner),self.requested())?;
-            let current=self.read_current(tx,session.scope.owner,session.scope.character,stage,&state)?;
-            if current!=session.current{return Err(E::StaleRole);}
-            self.codec.plan_c475_after_complete(&current.role,role_selection(&current.role),session.scope,session.local_revision()).map_err(E::Job9Transition)
+        &self,
+        session: &SyntheticSqlJob9TutorialSession<'_>,
+    ) -> Result<LevelProgressionPlan, E> {
+        if !std::ptr::eq(self, session.repository) || session.outcome_unknown {
+            return Err(E::Job9WrongSession);
+        }
+        self.base.transaction(|tx| {
+            let (stage, state) =
+                self.lock_stage(tx, Some(session.scope.owner), self.requested())?;
+            let current = self.read_current(
+                tx,
+                session.scope.owner,
+                session.scope.character,
+                stage,
+                &state,
+            )?;
+            if current != session.current {
+                return Err(E::StaleRole);
+            }
+            self.codec
+                .plan_c475_after_complete(
+                    &current.role,
+                    role_selection(&current.role),
+                    session.scope,
+                    session.local_revision(),
+                )
+                .map_err(E::Job9Transition)
         })
     }
 }
