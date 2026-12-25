@@ -177,6 +177,7 @@ pub use entry_state::{
 
 #[path = "pinned_native_job9_stage.rs"]
 mod job9_stage;
+pub use job9_stage::MysqlC31PreparedContinuation;
 pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
     MysqlPinnedJob9CurrentRole, MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome,

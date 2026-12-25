@@ -116,6 +116,7 @@ impl CurrentPinnedRole for CurrentJob9Payload {
 
 #[path = "pinned_native_job9_quest.rs"]
 mod quest;
+pub use quest::MysqlC31PreparedContinuation;
 pub use quest::{
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
     MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,

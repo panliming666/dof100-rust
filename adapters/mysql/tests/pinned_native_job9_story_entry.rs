@@ -165,12 +165,13 @@ fn admit_ready(
     assert_baseline(&terminal);
     let h = select(repo, who, &terminal);
     let (outcome, parts) = repo
-        .accept_c31_with_prepared_parts(owner(who), &h, &c31(3145))
+        .accept_c31_for_complete_preparation(owner(who), &h, &c31(3145))
         .unwrap();
     let Q::Committed(r) = outcome else {
         panic!("actual C31")
     };
-    let parts = parts.unwrap();
+    let continuation = parts.unwrap();
+    let parts = continuation.parts();
     assert_eq!(
         parts.kind(),
         dof100_server::native_early_c31_parts::EarlyC31PartKind::IncompleteFirstAcceptance
@@ -189,7 +190,32 @@ fn admit_ready(
         parts.parts()[2].body(),
         &[1, 0, 0, 0, 0x49, 0x0c, 1, 0, 0, 0]
     );
-    r.current().clone()
+    let current = r.current();
+    // Independently supplied fixture oracle facts, not global quest
+    // availability or a verified player selection.
+    let scope = dof100_domain::native_posttutorial_rewards::TownRewardScope {
+        realm: current.identity().realm,
+        owner: current.identity().owner,
+        character: current.identity().id,
+        role_revision: current.revision(),
+        selection_generation: nz(1),
+    };
+    let full = continuation.complete_first(
+        scope,
+        dof100_server::native_completed_quest342::EffectiveCompletionSnapshot {
+            scope, complete: true, current_player: true, effective_completed: &[], faction_answers: &[],
+        },
+        dof100_server::native_early_c31_parts::ObservedFirstC31Availability {
+            scope, current_player: true, complete_original_availability: true,
+            current_level: 2, available_ids: Some(&[3145]),
+        },
+    ).unwrap();
+    assert_eq!(full.kind(), dof100_server::native_early_c31_parts::EarlyC31PartKind::CompleteFirstAcceptance);
+    assert_eq!(full.parts()[..3], parts.parts()[..]);
+    assert_eq!((full.parts()[3].key().opcode, full.parts()[3].compressed(), full.parts()[3].body().len()), (342, true, 55));
+    assert_eq!(full.parts()[4].body(), &[0x09,0,0,0,0x08,0x15,0x10,0x02,0x18,0x02,0x20,0xc9,0x18]);
+    assert_eq!(repo.load_role(owner(who), role_id).unwrap(), *current);
+    current.clone()
 }
 fn observed(role: &MysqlPinnedJob9QuestCurrentRole, run: u64) -> TrustedNativeJob9StoryEntrance {
     TrustedNativeJob9StoryEntrance {
