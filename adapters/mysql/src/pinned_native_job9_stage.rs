@@ -33,6 +33,7 @@ use dof100_storage::{
         TrustedJob9TutorialLoad, ValidatedNativePinnedJob9TutorialPayload as Payload,
     },
     native_pinned_live_codec::NativePinnedLiveSelection,
+    native_pinned_job9_quest_codec::{NativePinnedJob9QuestCodec, ValidatedNativePinnedJob9QuestPayload},
     native_shared_document::NativeSharedDocumentRevision,
 };
 use mysql::{Transaction, params, prelude::Queryable};
@@ -56,6 +57,29 @@ impl CurrentPinnedRole for Payload {
     }
 }
 
+// One private typed role decoder in both domains. NPQ1 is admitted only
+// under the explicit Quest13 namespace, never under historical Stage12.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum CurrentJob9Payload {
+    Tutorial(Box<Payload>),
+    Accepted(Box<ValidatedNativePinnedJob9QuestPayload>),
+}
+impl CurrentPinnedRole for CurrentJob9Payload {
+    fn identity(&self)->&NativePinnedRosterMember{match self{Self::Tutorial(p)=>p.identity(),Self::Accepted(p)=>p.identity()}}
+    fn birth(&self)->&ValidatedNativePinnedBirthPayload{match self{Self::Tutorial(p)=>p.birth(),Self::Accepted(p)=>p.birth()}}
+    fn revision(&self)->u64{match self{Self::Tutorial(p)=>p.revision(),Self::Accepted(p)=>p.revision()}}
+    fn live_starter(&self)->&NativeStarterMoveState{match self{Self::Tutorial(p)=>p.live_starter(),Self::Accepted(p)=>p.live_starter()}}
+    fn live_progression(&self)->OriginalLevelXp{match self{Self::Tutorial(p)=>p.live_progression(),Self::Accepted(p)=>p.live_progression()}}
+}
+
+#[path="pinned_native_job9_quest.rs"]
+mod quest;
+pub use quest::{
+    MysqlPinnedJob9QuestRepository, SyntheticMysqlPinnedQuestConfig,
+    MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestSelection,
+    MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
+};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct StageStamp {
     stage: ContentStage,
@@ -74,7 +98,7 @@ impl MysqlPinnedSkillRepository {
         if realm != self.config.realm {
             return Err(E::WrongRealm);
         }
-        if self.config.namespace != PinnedSkillNamespace::Stage12 {
+        if !matches!(self.config.namespace, PinnedSkillNamespace::Stage12 | PinnedSkillNamespace::Quest13) {
             return if expected.is_none() {
                 Ok(None)
             } else {
@@ -89,6 +113,11 @@ impl MysqlPinnedSkillRepository {
         let stage = ContentStage::try_from(raw).map_err(E::StagePolicy)?;
         if stage != expected {
             return Err(E::StageMismatch);
+        }
+        if self.config.namespace==PinnedSkillNamespace::Quest13
+            && (stage!=ContentStage::Level100||revision!=0)
+        {
+            return Err(E::StageUnsupportedScope);
         }
         Ok(Some(StageStamp { stage, revision }))
     }
@@ -128,6 +157,7 @@ impl SyntheticMysqlPinnedStageConfig {
 pub struct MysqlPinnedJob9StageRepository {
     base: MysqlPinnedSkillRepository,
     codec: NativePinnedJob9TutorialCodec,
+    quest_codec: Option<NativePinnedJob9QuestCodec>,
 }
 
 /// Repo-bound actual stage observation. Only trusted host/operator code can
@@ -178,7 +208,7 @@ pub struct MysqlPinnedJob9CreationSelection<'a> {
     stage: StageStamp,
     document: SharedDocumentSnapshot,
     entry: super::LockedEntryState,
-    roles: std::collections::BTreeMap<CharacterId, Payload>,
+    roles: std::collections::BTreeMap<CharacterId, CurrentJob9Payload>,
 }
 impl MysqlPinnedJob9CreationSelection<'_> {
     pub fn account(&self) -> &MysqlPinnedSkillAccountObservation {
@@ -239,6 +269,16 @@ impl MysqlPinnedJob9CurrentRole {
     pub fn shared_document_revision(&self) -> NativeSharedDocumentRevision {
         self.document.revision()
     }
+}
+
+#[derive(Clone,Debug,Eq,PartialEq)]
+struct Job9CurrentRow{
+    role:CurrentJob9Payload,
+    account:MysqlPinnedSkillAccountObservation,
+    entry:MysqlPinnedCurrentEntryState,
+    stage:StageStamp,
+    document:SharedDocumentSnapshot,
+    bytes:Vec<u8>,
 }
 
 /// Pending synthetic fixture host selection, not C4 success or real login.
@@ -330,13 +370,11 @@ fn role_selection(role: &Payload) -> NativePinnedLiveSelection {
 
 impl MysqlPinnedJob9StageRepository {
     pub fn open(config: SyntheticMysqlPinnedStageConfig) -> Result<Self, E> {
-        let codec =
-            NativePinnedJob9TutorialCodec::new(config.inner.generation, config.inner.profile.id())
-                .map_err(E::Job9Codec)?;
-        let store = Self {
-            base: MysqlPinnedSkillRepository::open_config(config.inner)?,
-            codec,
-        };
+        Self::open_inner(config.inner, None)
+    }
+    fn open_inner(config:SyntheticMysqlPinnedSkillConfig,quest_codec:Option<NativePinnedJob9QuestCodec>)->Result<Self,E>{
+        let codec=NativePinnedJob9TutorialCodec::new(config.generation,config.profile.id()).map_err(E::Job9Codec)?;
+        let store=Self{base:MysqlPinnedSkillRepository::open_config(config)?,codec,quest_codec};
         // Actual locked full scan, including authentic current role XP/entry
         // state and explicit pristine-or-present shared document.
         store.observe_stage()?;
@@ -354,15 +392,15 @@ impl MysqlPinnedJob9StageRepository {
         self.base.config.realm
     }
 
-    fn decode_role(&self, row: SqlRole) -> Result<Payload, E> {
-        let (identity, birth, revision, bytes) = self.base.decode_role_parts(row)?;
-        let role = self
-            .codec
-            .decode(&bytes, &identity, revision)
-            .map_err(E::Job9Codec)?;
-        if role.birth() != &birth {
-            return Err(E::InvalidRecord);
-        }
+    fn decode_role(&self, row:SqlRole)->Result<CurrentJob9Payload,E>{
+        let (identity,birth,revision,bytes)=self.base.decode_role_parts(row)?;
+        let role=if bytes.starts_with(b"NPQ1"){
+            let codec=self.quest_codec.as_ref().ok_or(E::StageUnsupportedScope)?;
+            CurrentJob9Payload::Accepted(Box::new(codec.decode(&bytes,&identity,revision).map_err(E::Job9QuestCodec)?))
+        }else{
+            CurrentJob9Payload::Tutorial(Box::new(self.codec.decode(&bytes,&identity,revision).map_err(E::Job9Codec)?))
+        };
+        if role.birth()!=&birth{return Err(E::InvalidRecord);}
         Ok(role)
     }
 
@@ -371,7 +409,7 @@ impl MysqlPinnedJob9StageRepository {
         tx: &mut Transaction<'_>,
         caller: Option<AccountId>,
         expected_stage: ContentStage,
-    ) -> Result<(StageStamp, LockedRealm<Payload>), E> {
+    ) -> Result<(StageStamp, LockedRealm<CurrentJob9Payload>), E> {
         let stamp = self
             .base
             .verify_stage_locked(tx, self.realm(), Some(expected_stage))?
@@ -522,7 +560,7 @@ impl MysqlPinnedJob9StageRepository {
         tx: &mut Transaction<'_>,
         caller: AccountId,
         selected: &MysqlPinnedJob9CreationSelection<'_>,
-    ) -> Result<(StageStamp, LockedRealm<Payload>, SharedDocumentSnapshot), E> {
+    ) -> Result<(StageStamp, LockedRealm<CurrentJob9Payload>, SharedDocumentSnapshot), E> {
         if !std::ptr::eq(self, selected.repository) || selected.account.owner != caller {
             return Err(E::WrongRepository);
         }
@@ -622,13 +660,18 @@ impl MysqlPinnedJob9StageRepository {
     }
 
     fn read_current(
-        &self,
-        tx: &mut Transaction<'_>,
-        caller: AccountId,
-        id: CharacterId,
-        stage: StageStamp,
-        state: &LockedRealm<Payload>,
-    ) -> Result<MysqlPinnedJob9CurrentRole, E> {
+        &self, tx:&mut Transaction<'_>, caller:AccountId, id:CharacterId,
+        stage:StageStamp,state:&LockedRealm<CurrentJob9Payload>,
+    )->Result<MysqlPinnedJob9CurrentRole,E>{
+        let row=self.read_current_any(tx,caller,id,stage,state)?;
+        let CurrentJob9Payload::Tutorial(role)=row.role else{return Err(E::StaleRole);};
+        Ok(MysqlPinnedJob9CurrentRole{role:*role,account:row.account,entry:row.entry,stage:row.stage,document:row.document,bytes:row.bytes})
+    }
+
+    fn read_current_any(
+        &self, tx:&mut Transaction<'_>, caller:AccountId,id:CharacterId,
+        stage:StageStamp,state:&LockedRealm<CurrentJob9Payload>,
+    )->Result<Job9CurrentRow,E>{
         let row: SqlRole = tx
             .exec_first_opt(
                 ONE_ROLE_LOCKED,
@@ -655,14 +698,7 @@ impl MysqlPinnedJob9StageRepository {
             .ok_or(E::EntryStateInvalid)?
             .current(id)?;
         let document = self.present_document(tx, stage.stage)?;
-        Ok(MysqlPinnedJob9CurrentRole {
-            role,
-            account,
-            entry,
-            stage,
-            document,
-            bytes,
-        })
+        Ok(Job9CurrentRow { role,account,entry,stage,document,bytes })
     }
 
     pub fn load_role(

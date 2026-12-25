@@ -95,3 +95,41 @@ ItemCats 推断最终槽位、属性或可堆叠性。3145 的 raw Gold=-1 → �
 
 专项：`cargo test -p dof100-domain --test native_posttutorial_capacity`，
 覆盖0..3扩格、恰六/缺一、已占且已锁的并集、快捷栏/未扩格不计、旧/未知/重复输入。
+
+## 六件新装备的原始 metadata（非实际发放）
+
+当前 C# `89c2ae96840ac2fd2b6a8e8f2e356e137809f520`，现有源码同一公开仓
+资源原始数据独立解码、校验：
+
+| 资源 | blob | 原 gzip B → JSON B | CRC32 | 总记录 |
+|---|---|---:|---|---:|
+| wear-sale.json.gz | 92734eb0c0187bc4fc62ca05dbca5252f5edd2ae | 289926 → 1699163 | 80208c62 | 82014 |
+| equipment-meta.json.gz | 232d3b002d535c121039b42a251a81a2069b78b1 | 656605 → 4326620 | e6c73900 | 217751 |
+| equipment-repair.json | e6ef26aedf248f5636f71d56974bfbac132f304e | 1484552 JSON | — | 59415 |
+
+原件 `EquipmentMetadata.cs` `8e7b6bd04b4fb751b7eb116276b9d17953d064cc` 从
+wear-sale 的[0]/[1] 得 worn slot/sale price，从 equipment-meta 的[0]/[1] 得
+rarity/Lv；`RepairCatalog.cs` `c2801673cdd6217a756427ea8071c2b63b0426a1`
+从原[price,grade,max] 得修理属性，未知 max 返回0而非猜值。
+`CharStore.Bag.cs` `b4ca7e527c8e0766fa1117c7499dab8945ea894f` 的
+`WriteReceivedItems` 真实新物品最大耐久>0时只在新槽初始化为原上限；同模板已有槽
+不能重写现耐久。其 rarity7 神话创建分支对这些 rarity1 装备不适用。
+
+| Item | 原内部穿戴位 | 稀有度 | 等级要求 | 卖价 | 修理原价 | grade | 耐久上限／新物品初始 |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 101010438 | 11 | 1 | 5 | 720 | 4000 | 5 | 45 |
+| 400080187 | 13 | 1 | 5 | 648 | 3600 | 5 | 40 |
+| 400130184 | 15 | 1 | 5 | 576 | 3200 | 5 | 34 |
+| 400180184 | 12 | 1 | 5 | 504 | 2800 | 5 | 32 |
+| 400230182 | 14 | 1 | 5 | 432 | 2400 | 5 | 26 |
+| 400280189 | 16 | 1 | 5 | 432 | 2400 | 5 | 26 |
+
+`job9_3145_equipment_metadata` 只返回六个真实同版固定装备模板的纯描述。
+复用原内部装备位枚举，但不把这些奖励误当初始 Lv1 装备、不分配实例或最终背包/穿戴
+位置，不创建任何属性包、不改变现装备耐久或实际角色资产。10165055 在上述三表无行，
+原 ItemCats4 仍不能证明实际 `CategoryRange`/stack capacity 的所有优先覆盖；
+`ModCatalog.cs` `39e7f2b87c326bf19d7b9e8cdf71d8c7962cfb08` 还有实际安装作品
+规则，因此仍待同版实际原始判据，不用邻号、旧版本或缺失记录推断。
+
+专项 `cargo test -p dof100-domain --test native_posttutorial_equipment_metadata`，
+只验证真实六个键、原穿戴位、耐久/修理/卖价及未证输入拒绝。

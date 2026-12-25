@@ -28,6 +28,7 @@ jobs:
           cargo fmt --all --check --manifest-path adapters/mysql/Cargo.toml || status=1
           exit "$status"
       - name: Test standalone MySQL adapter without live database
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
           set -euo pipefail
           cargo fetch --locked --manifest-path adapters/mysql/Cargo.toml
@@ -37,6 +38,6 @@ jobs:
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
           set -euo pipefail
-          cargo test --locked -p dof100-domain --test native_early_story3145 --test native_early_quest_xp --test native_posttutorial_rewards --test native_early_quest4873 --test native_early_quest_catch_up --test native_posttutorial_capacity
-          cargo test --locked -p dof100-wire --test quest_finish34 --test town_area36 --test native_tutorial_exit42 --test native_story_room45
-          cargo test --locked -p dof100-storage --test native_pinned_job9_post_tutorial
+          cargo test --locked -p dof100-domain --test native_early_story3145 --test native_early_quest_xp --test native_posttutorial_rewards --test native_early_quest4873 --test native_early_quest_catch_up --test native_posttutorial_capacity --test native_early_accept3145 --test native_dgn3_xp --test native_early_story3145_run --test native_posttutorial_equipment_metadata
+          cargo test --locked -p dof100-wire --test quest_finish34 --test town_area36 --test native_tutorial_exit42 --test native_story_room45 --test native_story_load37 --test native_story_entry16 --test native_story_death39
+          cargo test --locked -p dof100-storage --test native_pinned_job9_post_tutorial --test native_pinned_job9_quest_codec

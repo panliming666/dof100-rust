@@ -70,6 +70,11 @@ const STAGE_USER: &str = "dof100_rust_pinned_stage_test";
 const STAGE_AUTH_USER: &str = "dof100_rust_pinned_stage_test@localhost";
 const STAGE_SCHEMA_VERSION: u32 = 12;
 const STAGE_NAME_MODE: u8 = 8;
+const QUEST_DB: &str = "dof100_rust_pinned_quest_test";
+const QUEST_USER: &str = "dof100_rust_pinned_quest_test";
+const QUEST_AUTH_USER: &str = "dof100_rust_pinned_quest_test@localhost";
+const QUEST_SCHEMA_VERSION: u32 = 13;
+const QUEST_NAME_MODE: u8 = 9;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PinnedSkillNamespace {
@@ -77,6 +82,7 @@ enum PinnedSkillNamespace {
     Shared10,
     Entry11,
     Stage12,
+    Quest13,
 }
 impl PinnedSkillNamespace {
     fn db(self) -> &'static str {
@@ -85,6 +91,7 @@ impl PinnedSkillNamespace {
             Self::Shared10 => SHARED_DB,
             Self::Entry11 => ENTRY_DB,
             Self::Stage12 => STAGE_DB,
+            Self::Quest13 => QUEST_DB,
         }
     }
     fn user(self) -> &'static str {
@@ -93,6 +100,7 @@ impl PinnedSkillNamespace {
             Self::Shared10 => SHARED_USER,
             Self::Entry11 => ENTRY_USER,
             Self::Stage12 => STAGE_USER,
+            Self::Quest13 => QUEST_USER,
         }
     }
     fn auth_user(self) -> &'static str {
@@ -101,6 +109,7 @@ impl PinnedSkillNamespace {
             Self::Shared10 => SHARED_AUTH_USER,
             Self::Entry11 => ENTRY_AUTH_USER,
             Self::Stage12 => STAGE_AUTH_USER,
+            Self::Quest13 => QUEST_AUTH_USER,
         }
     }
     fn schema_version(self) -> u32 {
@@ -109,13 +118,14 @@ impl PinnedSkillNamespace {
             Self::Shared10 => SHARED_SCHEMA_VERSION,
             Self::Entry11 => ENTRY_SCHEMA_VERSION,
             Self::Stage12 => STAGE_SCHEMA_VERSION,
+            Self::Quest13 => QUEST_SCHEMA_VERSION,
         }
     }
     fn has_shared_document(self) -> bool {
         self != Self::Skill9
     }
     fn has_entry_state(self) -> bool {
-        matches!(self, Self::Entry11 | Self::Stage12)
+        matches!(self, Self::Entry11 | Self::Stage12 | Self::Quest13)
     }
     fn name_mode(self) -> u8 {
         match self {
@@ -123,6 +133,7 @@ impl PinnedSkillNamespace {
             Self::Shared10 => SHARED_NAME_MODE,
             Self::Entry11 => ENTRY_NAME_MODE,
             Self::Stage12 => STAGE_NAME_MODE,
+            Self::Quest13 => QUEST_NAME_MODE,
         }
     }
 }
@@ -147,6 +158,9 @@ pub use job9_stage::{
     MysqlPinnedJob9TutorialEventReceipt, MysqlPinnedJob9TutorialSelection,
     MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt, SyntheticMysqlPinnedStageConfig,
     SyntheticSqlJob9TutorialSession,
+    MysqlPinnedJob9QuestRepository, SyntheticMysqlPinnedQuestConfig,
+    MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestSelection,
+    MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
@@ -216,6 +230,7 @@ pub enum MysqlPinnedSkillError {
     Job9WrongSession,
     Job9OutcomeUnknown,
     Job9CreationProjection,
+    Job9QuestCodec(dof100_storage::native_pinned_job9_quest_codec::NativePinnedJob9QuestCodecError),
 }
 
 pub struct SyntheticMysqlPinnedSkillConfig {
@@ -998,7 +1013,7 @@ impl MysqlPinnedSkillRepository {
             }
             Err(error) => {
                 tx.rollback().map_err(|_| {
-                    if self.config.namespace == PinnedSkillNamespace::Stage12 {
+                    if matches!(self.config.namespace, PinnedSkillNamespace::Stage12 | PinnedSkillNamespace::Quest13) {
                         E::CommitOutcomeUnknown
                     } else {
                         E::Unavailable
