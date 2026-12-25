@@ -404,3 +404,4 @@ pub mod native_shared_resume3763;
 pub mod native_early_handin;
 pub mod native_kiri_first_reinforce;
 pub mod native_npc_sale;
+pub mod native_adventure_gain_gold;
