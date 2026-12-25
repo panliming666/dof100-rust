@@ -1,0 +1,44 @@
+name: 清理已合入原版早期主线功能
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-early-story-verified.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "1a9c5f7f72fb048039dfad491014915db682ce07"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "1a9c5f7f72fb048039dfad491014915db682ce07"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 8e9300234b562547184840ee8fc3549207bf0f05'
+          test "$(git ls-remote origin refs/heads/feature/native-quest-finish34-wire | cut -f1)" = "8e9300234b562547184840ee8fc3549207bf0f05"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent c352c8d455db26d370c81003446a981d2eb46ec7'
+          test "$(git ls-remote origin refs/heads/feature/native-town-area36-wire | cut -f1)" = "c352c8d455db26d370c81003446a981d2eb46ec7"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 2d981ffd84730a8f92f9a97ad848f5b570e83e15'
+          test "$(git ls-remote origin refs/heads/feature/native-tutorial-exit42-wire | cut -f1)" = "2d981ffd84730a8f92f9a97ad848f5b570e83e15"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 8b1663fbf8d99fb0928aa4652ee674c8a8a11a5e'
+          test "$(git ls-remote origin refs/heads/feature/native-story-room45-wire | cut -f1)" = "8b1663fbf8d99fb0928aa4652ee674c8a8a11a5e"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 5d96f20d5d7e98c2ba0c4f6b9da87d7862c8b602'
+          test "$(git ls-remote origin refs/heads/feature/native-early-story3145 | cut -f1)" = "5d96f20d5d7e98c2ba0c4f6b9da87d7862c8b602"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent d91e9f2fb9596f0bcb51bf5235e1c19aedf2fa20'
+          test "$(git ls-remote origin refs/heads/feature/native-early-quest4873 | cut -f1)" = "d91e9f2fb9596f0bcb51bf5235e1c19aedf2fa20"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 3751277eff54e7ae054b95020f9fa3ae7c73f0be'
+          test "$(git ls-remote origin refs/heads/feature/native-early-quest-xp | cut -f1)" = "3751277eff54e7ae054b95020f9fa3ae7c73f0be"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 786ced87eed5346dbd5a7822fa026d40362947aa'
+          test "$(git ls-remote origin refs/heads/feature/native-early-quest-catch-up | cut -f1)" = "786ced87eed5346dbd5a7822fa026d40362947aa"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 80943e34aa52d636f74d246c2adf3dab0e0bcc16'
+          test "$(git ls-remote origin refs/heads/feature/native-posttutorial-reward-layout | cut -f1)" = "80943e34aa52d636f74d246c2adf3dab0e0bcc16"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 25547c0d2412e708cca0f835dc0ed5a5d65dcfb1'
+          test "$(git ls-remote origin refs/heads/feature/native-posttutorial-capacity | cut -f1)" = "25547c0d2412e708cca0f835dc0ed5a5d65dcfb1"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 117b68c75a9f3258b9ae46a5de30aaccd34e28ee'
+          test "$(git ls-remote origin refs/heads/feature/native-job9-post-tutorial-observation | cut -f1)" = "117b68c75a9f3258b9ae46a5de30aaccd34e28ee"
+          git push --atomic --force-with-lease=refs/heads/feature/native-quest-finish34-wire:8e9300234b562547184840ee8fc3549207bf0f05 --force-with-lease=refs/heads/feature/native-town-area36-wire:c352c8d455db26d370c81003446a981d2eb46ec7 --force-with-lease=refs/heads/feature/native-tutorial-exit42-wire:2d981ffd84730a8f92f9a97ad848f5b570e83e15 --force-with-lease=refs/heads/feature/native-story-room45-wire:8b1663fbf8d99fb0928aa4652ee674c8a8a11a5e --force-with-lease=refs/heads/feature/native-early-story3145:5d96f20d5d7e98c2ba0c4f6b9da87d7862c8b602 --force-with-lease=refs/heads/feature/native-early-quest4873:d91e9f2fb9596f0bcb51bf5235e1c19aedf2fa20 --force-with-lease=refs/heads/feature/native-early-quest-xp:3751277eff54e7ae054b95020f9fa3ae7c73f0be --force-with-lease=refs/heads/feature/native-early-quest-catch-up:786ced87eed5346dbd5a7822fa026d40362947aa --force-with-lease=refs/heads/feature/native-posttutorial-reward-layout:80943e34aa52d636f74d246c2adf3dab0e0bcc16 --force-with-lease=refs/heads/feature/native-posttutorial-capacity:25547c0d2412e708cca0f835dc0ed5a5d65dcfb1 --force-with-lease=refs/heads/feature/native-job9-post-tutorial-observation:117b68c75a9f3258b9ae46a5de30aaccd34e28ee origin :refs/heads/feature/native-quest-finish34-wire :refs/heads/feature/native-town-area36-wire :refs/heads/feature/native-tutorial-exit42-wire :refs/heads/feature/native-story-room45-wire :refs/heads/feature/native-early-story3145 :refs/heads/feature/native-early-quest4873 :refs/heads/feature/native-early-quest-xp :refs/heads/feature/native-early-quest-catch-up :refs/heads/feature/native-posttutorial-reward-layout :refs/heads/feature/native-posttutorial-capacity :refs/heads/feature/native-job9-post-tutorial-observation
+          test -z "$(git ls-remote origin refs/heads/feature/native-quest-finish34-wire refs/heads/feature/native-town-area36-wire refs/heads/feature/native-tutorial-exit42-wire refs/heads/feature/native-story-room45-wire refs/heads/feature/native-early-story3145 refs/heads/feature/native-early-quest4873 refs/heads/feature/native-early-quest-xp refs/heads/feature/native-early-quest-catch-up refs/heads/feature/native-posttutorial-reward-layout refs/heads/feature/native-posttutorial-capacity refs/heads/feature/native-job9-post-tutorial-observation)"
