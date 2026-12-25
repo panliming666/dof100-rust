@@ -189,11 +189,20 @@ impl NativeFixedTutorialGold {
     /// Prepare the existing pure one-shot plan on a staged planning state.
     /// Keep this state untouched until the real storage caller succeeds; a
     /// failed write or rejected CAS cannot consume a published candidate.
-    pub fn staged_pickup(&self, run:&NativeTutorialRun, scope:TutorialScope, key:u16, trusted_gold:u64)
-        -> Result<(Self, FixedGoldPickupPlan), FixedGoldError> {
-        let mut staged=Self{origin:self.origin,published:self.published,planned:self.planned};
-        let plan=staged.plan_pickup(run,scope,key,trusted_gold)?;
-        Ok((staged,plan))
+    pub fn staged_pickup(
+        &self,
+        run: &NativeTutorialRun,
+        scope: TutorialScope,
+        key: u16,
+        trusted_gold: u64,
+    ) -> Result<(Self, FixedGoldPickupPlan), FixedGoldError> {
+        let mut staged = Self {
+            origin: self.origin,
+            published: self.published,
+            planned: self.planned,
+        };
+        let plan = staged.plan_pickup(run, scope, key, trusted_gold)?;
+        Ok((staged, plan))
     }
 
     /// Pure one-shot pickup plan on a trusted current gold observation. No

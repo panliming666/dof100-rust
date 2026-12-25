@@ -184,7 +184,9 @@ impl MemoryNativeBirthRepository {
         .map_err(E::Domain)?;
         let fixed_gold = if run.route().dungeon == 7115 {
             Some(NativeFixedTutorialGold::for_run(&run).map_err(E::FixedGold)?)
-        } else { None };
+        } else {
+            None
+        };
         Ok(NativeMemoryTutorialSession {
             repository: self,
             before: before.clone(),
