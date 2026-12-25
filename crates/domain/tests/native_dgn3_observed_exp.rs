@@ -1,5 +1,6 @@
 use dof100_domain::{
     AccountId, CharacterId,
+    content_stage::{ContentStage, ProgressionPolicy},
     native_dgn3_xp::{
         NativeDgn3ClearXpFacts, NativeDgn3KillXpFacts, NativeDgn3RoleXpFacts,
         observe_native_dgn3_clear_xp, observe_native_dgn3_kill_xp,
@@ -7,7 +8,7 @@ use dof100_domain::{
     native_early_story3145::{
         ActorObservation, CurrentRoomObservation, DUNGEON, MAZE, QUEST, TARGET_MAP, room,
     },
-    native_level_progression::OriginalLevelXp,
+    native_level_progression::{OriginalLevelXp, experience_for_level},
     native_story::{RoomPhase, StoryEntry},
 };
 use std::num::NonZeroU64;
@@ -173,4 +174,132 @@ fn actual_c46_trace_matches_source_under_explicit_legacy_reward_hypothesis() {
             .after,
         after
     );
+}
+
+const NUMERIC_STAGES: [ContentStage; 4] = [
+    ContentStage::Level86,
+    ContentStage::Level90,
+    ContentStage::Level95,
+    ContentStage::Level100,
+];
+
+fn source_clear_candidate(before: OriginalLevelXp) -> (u64, u32) {
+    let candidate = observe_native_dgn3_clear_xp(
+        observed_room(TARGET_MAP),
+        observed_actor(TARGET_MAP, 429),
+        NativeDgn3ClearXpFacts {
+            role: assumed_role(before),
+            settlement_started: Some(true),
+            settlement_published: Some(false),
+            story_end_confirmed: Some(true),
+            adventure_level: Some(1),
+            reward_grade: Some(true),
+            black_diamond: Some(false),
+            summer_clear_elixir: Some(false),
+            assault_potion_active: Some(false),
+            joann_bonus: Some(false),
+        },
+    )
+    .unwrap();
+    (
+        u64::from(candidate.after_known_modifiers_exp),
+        candidate.after_opal_basis,
+    )
+}
+
+fn source_kill_amount(map: u32, placement: u16, before: OriginalLevelXp) -> u64 {
+    let candidate = observe_native_dgn3_kill_xp(
+        observed_room(map),
+        observed_actor(map, placement),
+        NativeDgn3KillXpFacts {
+            role: assumed_role(before),
+            first_death_observed: Some(true),
+            settlement_started: Some(false),
+            settlement_published: Some(false),
+            growth_contract_active: Some(false),
+        },
+    )
+    .unwrap();
+    u64::from(candidate.after_known_modifiers_exp)
+}
+
+#[test]
+fn numeric_stage_policies_preserve_all_actual_low_level_kill_and_clear_observations() {
+    // Current CN100 experience table only. This does not establish DGN3's
+    // historical availability in any earlier stage or modify an entry gate.
+    for stage in NUMERIC_STAGES {
+        let policy = ProgressionPolicy::new(stage);
+        let mut current = OriginalLevelXp::restore(2, 1248).unwrap();
+        for (map, placement, before_level, after_level, before_exp, after_exp) in ACTUAL {
+            assert_eq!(
+                current,
+                OriginalLevelXp::restore(before_level, before_exp).unwrap()
+            );
+            let amount = source_kill_amount(map, placement, current);
+            assert_eq!(amount, after_exp - before_exp);
+            let plan = policy.plan_verified_amount(current, amount).unwrap();
+            assert_eq!(plan.original, current.plan_verified_amount(amount));
+            assert_eq!(plan.discarded_at_stage_cap, 0);
+            current = plan.original.after;
+            assert_eq!(
+                current,
+                OriginalLevelXp::restore(after_level, after_exp).unwrap()
+            );
+        }
+        assert_eq!(current.total_exp(), 6604);
+        let (amount, independent_basis) = source_clear_candidate(current);
+        assert_eq!((amount, independent_basis), (1368, 1140));
+        let plan = policy.plan_verified_amount(current, amount).unwrap();
+        assert_eq!(plan.original, current.plan_verified_amount(amount));
+        assert_eq!(plan.discarded_at_stage_cap, 0);
+        assert_eq!(
+            plan.original.after,
+            OriginalLevelXp::restore(5, 7972).unwrap()
+        );
+    }
+}
+
+#[test]
+fn prospective_kill_and_clear_amounts_obey_only_numeric_caps_at_synthetic_edges() {
+    // Synthetic cap-edge states, not observed high-level DGN3 participation.
+    // The source formula still sees current CN100 level and produces a
+    // descriptive amount; only the separate numeric policy limits character XP.
+    for stage in NUMERIC_STAGES {
+        let policy = ProgressionPolicy::new(stage);
+        let threshold = experience_for_level(stage.max_level()).unwrap();
+        let before = OriginalLevelXp::restore(stage.max_level() - 1, threshold - 1).unwrap();
+        let cap = OriginalLevelXp::restore(stage.max_level(), threshold).unwrap();
+        let kill = source_kill_amount(76121, 402, before);
+        let (clear, basis) = source_clear_candidate(before);
+        assert_eq!((kill, clear, basis), (8, 1368, 1140));
+        for amount in [kill, clear] {
+            let plan = policy.plan_verified_amount(before, amount).unwrap();
+            if stage == ContentStage::Level100 {
+                assert_eq!(plan.original, before.plan_verified_amount(amount));
+                assert_eq!(plan.original.after.total_exp(), threshold - 1 + amount);
+                assert_eq!(plan.discarded_at_stage_cap, 0);
+            } else {
+                assert_eq!(plan.original.after, cap);
+                assert_eq!(plan.original.applied_character_exp, 1);
+                assert_eq!(plan.discarded_at_stage_cap, amount - 1);
+            }
+        }
+        let capped_kill = source_kill_amount(76121, 402, cap);
+        let (capped_clear, unchanged_basis) = source_clear_candidate(cap);
+        assert_eq!(capped_kill, 8);
+        assert_eq!(unchanged_basis, basis);
+        assert_eq!(
+            capped_clear,
+            if stage == ContentStage::Level100 { 0 } else { 1368 }
+        );
+        for amount in [capped_kill, capped_clear] {
+            let plan = policy.plan_verified_amount(cap, amount).unwrap();
+            assert_eq!(plan.original.after, cap);
+            assert_eq!(plan.original.applied_character_exp, 0);
+            assert_eq!(
+                plan.discarded_at_stage_cap,
+                if stage == ContentStage::Level100 { 0 } else { amount }
+            );
+        }
+    }
 }
