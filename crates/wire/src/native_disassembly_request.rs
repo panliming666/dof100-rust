@@ -68,7 +68,11 @@ impl<'a> NativeDisassemblyRequest<'a> {
             seen |= bit;
             slots.push(slot);
         }
-        Ok(Self { raw: body, kind, slots })
+        Ok(Self {
+            raw: body,
+            kind,
+            slots,
+        })
     }
 
     pub fn kind(&self) -> NativeDisassemblyKind {
