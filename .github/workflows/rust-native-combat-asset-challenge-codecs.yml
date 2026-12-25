@@ -1,0 +1,37 @@
+name: Rust 原版角色资产、战斗及账号挑战编解码专项
+on:
+  push:
+    branches: ['ci/rust-native-combat-asset-challenge-codecs']
+permissions:
+  contents: read
+jobs:
+  source-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ['1.85.0', '1.100.1']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        id: tools
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt --component clippy
+      - name: Check formatting
+        if: matrix.toolchain == '1.100.1'
+        run: cargo +1.100.1 fmt --all --check
+      - name: Exact three independent codecs
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cargo +${{ matrix.toolchain }} test --locked -p dof100-storage --test native_current_role_assets_codec | tee "$RUNNER_TEMP/nca.log"
+          test "$(grep -Fc 'test result: ok. 6 passed; 0 failed;' "$RUNNER_TEMP/nca.log")" = 1
+          cargo +${{ matrix.toolchain }} test --locked -p dof100-storage --test native_pinned_job9_story_combat_codec | tee "$RUNNER_TEMP/npd.log"
+          test "$(grep -Fc 'test result: ok. 2 passed; 0 failed;' "$RUNNER_TEMP/npd.log")" = 1
+          cargo +${{ matrix.toolchain }} test --locked -p dof100-storage --test native_adventure_challenge_codec | tee "$RUNNER_TEMP/nac.log"
+          test "$(grep -Fc 'test result: ok. 8 passed; 0 failed;' "$RUNNER_TEMP/nac.log")" = 1
+      - name: Strict storage lint
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.toolchain == '1.100.1' }}
+        run: cargo +1.100.1 clippy --locked -p dof100-storage --all-targets -- -D warnings
