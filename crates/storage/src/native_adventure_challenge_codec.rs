@@ -2,8 +2,7 @@
 //! This is not an account repository, authorization, or an actual write.
 use crate::native_birth_codec::crc32;
 use dof100_domain::native_adventure_gain_gold::{
-    AdventureChallengeScope, CompleteChallengeObservation, GainGoldPlan,
-    ObservedChallengeLedger,
+    AdventureChallengeScope, CompleteChallengeObservation, GainGoldPlan, ObservedChallengeLedger,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -128,8 +127,8 @@ impl NativeAdventureChallengeCodec {
         out.nested(&ledger.gathering_teams)?;
         out.i32(ledger.gathering_week)?;
         out.i32(ledger.gathering_streak)?;
-        let length = u32::try_from(out.bytes.len() - HEADER)
-            .map_err(|_| ChallengeCodecError::Oversized)?;
+        let length =
+            u32::try_from(out.bytes.len() - HEADER).map_err(|_| ChallengeCodecError::Oversized)?;
         out.bytes[LENGTH_OFFSET..HEADER].copy_from_slice(&length.to_le_bytes());
         let crc = crc32(&out.bytes);
         out.bytes.extend_from_slice(&crc.to_le_bytes());
@@ -222,15 +221,21 @@ impl NativeAdventureChallengeCodec {
             return Ok(ChallengeFieldPreparation::Unchanged(before.scope));
         }
         let next_scope = AdventureChallengeScope {
-            revision: before.scope.revision.checked_add(1).ok_or(E::RevisionOverflow)?,
+            revision: before
+                .scope
+                .revision
+                .checked_add(1)
+                .ok_or(E::RevisionOverflow)?,
             ..before.scope
         };
         let bytes = self.encode_field(next_scope, plan.after())?;
         let after = self.decode(&bytes, next_scope)?;
-        Ok(ChallengeFieldPreparation::Changed(Box::new(PreparedChallengeUpdate {
-            before: before.clone(),
-            after,
-        })))
+        Ok(ChallengeFieldPreparation::Changed(Box::new(
+            PreparedChallengeUpdate {
+                before: before.clone(),
+                after,
+            },
+        )))
     }
 }
 
@@ -240,7 +245,11 @@ struct Writer {
 
 impl Writer {
     fn put(&mut self, value: &[u8]) -> Result<(), ChallengeCodecError> {
-        let length = self.bytes.len().checked_add(value.len()).ok_or(ChallengeCodecError::Oversized)?;
+        let length = self
+            .bytes
+            .len()
+            .checked_add(value.len())
+            .ok_or(ChallengeCodecError::Oversized)?;
         if length > MAX_NATIVE_CHALLENGE_BYTES - CRC_BYTES {
             return Err(ChallengeCodecError::Oversized);
         }

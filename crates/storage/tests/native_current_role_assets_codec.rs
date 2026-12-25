@@ -53,8 +53,16 @@ fn gear() -> NativeCurrentGearInstance {
         attributes: NativeCurrentGearAttributes {
             durability: Value::Recorded(0),
             unsealed: Value::Recorded(vec![
-                NativeCurrentSealRoll { id: 1, w1: 2, w2: 3 },
-                NativeCurrentSealRoll { id: 4, w1: 5, w2: 6 },
+                NativeCurrentSealRoll {
+                    id: 1,
+                    w1: 2,
+                    w2: 3,
+                },
+                NativeCurrentSealRoll {
+                    id: 4,
+                    w1: 5,
+                    w2: 6,
+                },
             ]),
             craft: Value::Recorded(NativePlainEquipmentCraft {
                 item: 101040585,
@@ -192,7 +200,10 @@ fn scopes_generation_version_crc_and_trailing_data_fail_closed() {
     wrong = scope();
     wrong.owner = AccountId::new(9).unwrap();
     assert_eq!(c.decode(&bytes, wrong), Err(E::ScopeMismatch));
-    assert_eq!(Codec::new(nz(3)).decode(&bytes, scope()), Err(E::RulesMismatch));
+    assert_eq!(
+        Codec::new(nz(3)).decode(&bytes, scope()),
+        Err(E::RulesMismatch)
+    );
     assert_eq!(c.decode(&bytes[..HEADER], scope()), Err(E::Truncated));
     let mut changed = bytes.clone();
     changed[54] ^= 1;
@@ -236,7 +247,9 @@ fn bad_counts_are_rejected_before_allocating_and_tags_have_exact_forms() {
         recalc(&mut changed);
         assert_eq!(c.decode(&changed, scope()), Err(E::InvalidTag));
     }
-    let lock_bytes = c.encode(&assets(&[], &[], &[lock(Position::Bag(9))])).unwrap();
+    let lock_bytes = c
+        .encode(&assets(&[], &[], &[lock(Position::Bag(9))]))
+        .unwrap();
     let mut changed = lock_bytes;
     changed[HEADER + 3] = 8;
     recalc(&mut changed);
@@ -246,12 +259,16 @@ fn bad_counts_are_rejected_before_allocating_and_tags_have_exact_forms() {
 #[test]
 fn recomputed_crc_cannot_hide_shared_rows_duplicates_or_noncanonical_order() {
     let c = codec();
-    let bytes = c.encode(&assets(&[stack(121), stack(122)], &[], &[])).unwrap();
+    let bytes = c
+        .encode(&assets(&[stack(121), stack(122)], &[], &[]))
+        .unwrap();
     let mut changed = bytes.clone();
-    changed[HEADER + STACK_BYTES..HEADER + STACK_BYTES + 2]
-        .copy_from_slice(&121_u16.to_le_bytes());
+    changed[HEADER + STACK_BYTES..HEADER + STACK_BYTES + 2].copy_from_slice(&121_u16.to_le_bytes());
     recalc(&mut changed);
-    assert_eq!(c.decode(&changed, scope()), Err(E::Domain(D::DuplicatePosition)));
+    assert_eq!(
+        c.decode(&changed, scope()),
+        Err(E::Domain(D::DuplicatePosition))
+    );
     let mut changed = bytes.clone();
     let first = changed[HEADER..HEADER + STACK_BYTES].to_vec();
     changed.copy_within(HEADER + STACK_BYTES..HEADER + 2 * STACK_BYTES, HEADER);
@@ -262,11 +279,17 @@ fn recomputed_crc_cannot_hide_shared_rows_duplicates_or_noncanonical_order() {
         let mut changed = bytes.clone();
         changed[HEADER + 2..HEADER + 6].copy_from_slice(&kind.item().to_le_bytes());
         recalc(&mut changed);
-        assert_eq!(c.decode(&changed, scope()), Err(E::Domain(D::SharedMaterialForbidden)));
+        assert_eq!(
+            c.decode(&changed, scope()),
+            Err(E::Domain(D::SharedMaterialForbidden))
+        );
         let mut changed = bytes.clone();
         changed[HEADER..HEADER + 2].copy_from_slice(&kind.slot().to_le_bytes());
         recalc(&mut changed);
-        assert_eq!(c.decode(&changed, scope()), Err(E::Domain(D::SharedMaterialForbidden)));
+        assert_eq!(
+            c.decode(&changed, scope()),
+            Err(E::Domain(D::SharedMaterialForbidden))
+        );
     }
 }
 
@@ -277,17 +300,26 @@ fn gear_row_mutations_with_valid_crc_still_obey_identity_and_attribute_invariant
     let mut changed = bytes.clone();
     changed[HEADER..HEADER + 8].copy_from_slice(&9_u64.to_le_bytes());
     recalc(&mut changed);
-    assert_eq!(c.decode(&changed, scope()), Err(E::Domain(D::InvalidNextIdentity)));
+    assert_eq!(
+        c.decode(&changed, scope()),
+        Err(E::Domain(D::InvalidNextIdentity))
+    );
     let mut changed = bytes.clone();
     changed[HEADER + 12] = 2;
     recalc(&mut changed);
-    assert_eq!(c.decode(&changed, scope()), Err(E::Domain(D::InvalidQuantity)));
+    assert_eq!(
+        c.decode(&changed, scope()),
+        Err(E::Domain(D::InvalidQuantity))
+    );
     // Base16, known metadata7, durability tag2 then raw u16.
     let durability = HEADER + 16 + 7 + 1;
     let mut changed = bytes.clone();
     changed[durability..durability + 2].copy_from_slice(&49_u16.to_le_bytes());
     recalc(&mut changed);
-    assert_eq!(c.decode(&changed, scope()), Err(E::Domain(D::InvalidDurability)));
+    assert_eq!(
+        c.decode(&changed, scope()),
+        Err(E::Domain(D::InvalidDurability))
+    );
     let unsealed_count = durability + 3;
     let mut changed = bytes.clone();
     changed[unsealed_count] = 255;
@@ -297,5 +329,8 @@ fn gear_row_mutations_with_valid_crc_still_obey_identity_and_attribute_invariant
     let mut changed = bytes.clone();
     changed[craft_item..craft_item + 4].copy_from_slice(&400330062_u32.to_le_bytes());
     recalc(&mut changed);
-    assert_eq!(c.decode(&changed, scope()), Err(E::Domain(D::InvalidAttribute)));
+    assert_eq!(
+        c.decode(&changed, scope()),
+        Err(E::Domain(D::InvalidAttribute))
+    );
 }

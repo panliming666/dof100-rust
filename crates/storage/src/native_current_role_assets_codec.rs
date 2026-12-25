@@ -2,11 +2,11 @@
 //! Not a role import, acquisition, mutation or transaction authority.
 use crate::native_birth_codec::crc32;
 use dof100_domain::native_current_role_assets::{
-    NativeAssetPosition, NativeAssetScope, NativeCurrentAssetError,
-    NativeCurrentAssetObservation, NativeCurrentGearAttributes, NativeCurrentGearInstance,
-    NativeCurrentGearMetadata, NativeCurrentRoleAssets, NativeCurrentSealRoll,
-    NativeCurrentSlotLock, NativeCurrentStack, NativeCurrentStackMetadata,
-    NativeObservedValue, NativePlainEquipmentCraft, NativeRecordPresence, NativeStackTab,
+    NativeAssetPosition, NativeAssetScope, NativeCurrentAssetError, NativeCurrentAssetObservation,
+    NativeCurrentGearAttributes, NativeCurrentGearInstance, NativeCurrentGearMetadata,
+    NativeCurrentRoleAssets, NativeCurrentSealRoll, NativeCurrentSlotLock, NativeCurrentStack,
+    NativeCurrentStackMetadata, NativeObservedValue, NativePlainEquipmentCraft,
+    NativeRecordPresence, NativeStackTab,
 };
 use std::num::NonZeroU64;
 
@@ -137,7 +137,11 @@ impl NativeCurrentRoleAssetsCodec {
         let gold = r.u32()?;
         let bag_expansion = r.byte()?;
         let next_instance = NonZeroU64::new(r.u64()?).ok_or(E::InvalidValue)?;
-        let counts = (usize::from(r.u16()?), usize::from(r.u16()?), usize::from(r.u16()?));
+        let counts = (
+            usize::from(r.u16()?),
+            usize::from(r.u16()?),
+            usize::from(r.u16()?),
+        );
         // Never allocate using unchecked untrusted record counts.
         validate_counts(counts)?;
         let mut stacks = Vec::with_capacity(counts.0);
@@ -194,7 +198,11 @@ fn scope_fields(scope: NativeAssetScope) -> [u64; 5] {
 }
 
 fn validate_counts((stacks, gear, locks): (usize, usize, usize)) -> Result<(), E> {
-    if stacks > MAX_STACKS || gear > MAX_GEAR || stacks + gear > MAX_POSITIONS || locks > MAX_POSITIONS {
+    if stacks > MAX_STACKS
+        || gear > MAX_GEAR
+        || stacks + gear > MAX_POSITIONS
+        || locks > MAX_POSITIONS
+    {
         return Err(E::InvalidCount);
     }
     Ok(())
@@ -323,15 +331,21 @@ impl<'a> Reader<'a> {
     }
 
     fn u16(&mut self) -> Result<u16, E> {
-        Ok(u16::from_le_bytes(self.take(2)?.try_into().map_err(|_| E::Truncated)?))
+        Ok(u16::from_le_bytes(
+            self.take(2)?.try_into().map_err(|_| E::Truncated)?,
+        ))
     }
 
     fn u32(&mut self) -> Result<u32, E> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().map_err(|_| E::Truncated)?))
+        Ok(u32::from_le_bytes(
+            self.take(4)?.try_into().map_err(|_| E::Truncated)?,
+        ))
     }
 
     fn u64(&mut self) -> Result<u64, E> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().map_err(|_| E::Truncated)?))
+        Ok(u64::from_le_bytes(
+            self.take(8)?.try_into().map_err(|_| E::Truncated)?,
+        ))
     }
 
     fn boolean(&mut self) -> Result<bool, E> {
@@ -347,7 +361,9 @@ impl<'a> Reader<'a> {
         let slot = self.u16()?;
         match tag {
             0 => Ok(NativeAssetPosition::Bag(slot)),
-            1 => Ok(NativeAssetPosition::Worn(u8::try_from(slot).map_err(|_| E::InvalidValue)?)),
+            1 => Ok(NativeAssetPosition::Worn(
+                u8::try_from(slot).map_err(|_| E::InvalidValue)?,
+            )),
             _ => Err(E::InvalidTag),
         }
     }
