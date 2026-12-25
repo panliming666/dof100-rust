@@ -245,7 +245,10 @@ fn ordinary_position(position: NativeAssetPosition, expansion: u8) -> bool {
     }
 }
 
-fn validate_nonshared(item: u32, position: NativeAssetPosition) -> Result<(), NativeCurrentAssetError> {
+fn validate_nonshared(
+    item: u32,
+    position: NativeAssetPosition,
+) -> Result<(), NativeCurrentAssetError> {
     use NativeCurrentAssetError as E;
     if item == 0 || item == u32::MAX || item == 1 {
         return Err(E::InvalidItem);
@@ -382,7 +385,8 @@ impl NativeCurrentRoleAssets {
         }
         let mut lock_positions = BTreeSet::new();
         for lock in observed.locks {
-            if matches!(lock.position, NativeAssetPosition::Bag(slot) if SharedMaterialKind::from_slot(slot).is_some()) {
+            if matches!(lock.position, NativeAssetPosition::Bag(slot) if SharedMaterialKind::from_slot(slot).is_some())
+            {
                 return Err(E::SharedMaterialForbidden);
             }
             if !ordinary_position(lock.position, expansion)

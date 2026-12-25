@@ -3,11 +3,11 @@ use dof100_domain::{
     native_birth_item_ledger::{BirthEquipmentPosition, NativeBirthItemLedger},
     native_current_role_assets::{
         NativeAssetPosition as Position, NativeAssetScope, NativeCurrentAssetError as E,
-        NativeCurrentAssetObservation, NativeCurrentGearAttributes,
-        NativeCurrentGearInstance, NativeCurrentGearMetadata, NativeCurrentRoleAssets,
+        NativeCurrentAssetObservation, NativeCurrentGearAttributes, NativeCurrentGearInstance,
+        NativeCurrentGearMetadata, NativeCurrentRoleAssets, NativeCurrentSealRoll,
         NativeCurrentSlotLock, NativeCurrentStack, NativeCurrentStackMetadata,
         NativeObservedValue as Value, NativePlainEquipmentCraft, NativeRecordPresence as Presence,
-        NativeStackTab, NativeCurrentSealRoll,
+        NativeStackTab,
     },
     native_fresh_role::plan_native_fresh_role,
     native_shared_materials::SharedMaterialKind,
@@ -139,7 +139,8 @@ fn exact_known_six_starter_rows_and_separate_descriptive_new_copy_share_one_curr
     second_stack.quantity = 5;
     let stacks = [second_stack.clone(), known.clone()];
     let locks = [lock(Position::Bag(10)), lock(Position::Worn(11))];
-    let before = NativeCurrentRoleAssets::from_observation(&observe(&stacks, &gear, &locks)).unwrap();
+    let before =
+        NativeCurrentRoleAssets::from_observation(&observe(&stacks, &gear, &locks)).unwrap();
     assert_eq!(before.scope(), scope());
     assert_eq!(before.gold(), 1_000_000);
     assert_eq!(before.stacks(), &[known, second_stack]);
@@ -176,10 +177,16 @@ fn unknown_metadata_and_raw_record_absence_remain_distinct_and_never_certify_a_c
     assert!(!actual.all_closed_fields_known());
     let mut o = observe(&stacks, &gears, &[]);
     o.complete_main_and_worn = false;
-    assert_eq!(NativeCurrentRoleAssets::from_observation(&o), Err(E::IncompleteObservation));
+    assert_eq!(
+        NativeCurrentRoleAssets::from_observation(&o),
+        Err(E::IncompleteObservation)
+    );
     o.complete_main_and_worn = true;
     o.complete_position_locks = false;
-    assert_eq!(NativeCurrentRoleAssets::from_observation(&o), Err(E::IncompleteObservation));
+    assert_eq!(
+        NativeCurrentRoleAssets::from_observation(&o),
+        Err(E::IncompleteObservation)
+    );
 }
 
 #[test]
@@ -204,7 +211,11 @@ fn all_twelve_shared_kinds_and_slots_are_excluded_from_role_assets_and_locks() {
             Err(E::SharedMaterialForbidden)
         );
         assert_eq!(
-            NativeCurrentRoleAssets::from_observation(&observe(&[], &[], &[lock(Position::Bag(kind.slot()))])),
+            NativeCurrentRoleAssets::from_observation(&observe(
+                &[],
+                &[],
+                &[lock(Position::Bag(kind.slot()))]
+            )),
             Err(E::SharedMaterialForbidden)
         );
     }
@@ -273,11 +284,17 @@ fn real_native_tab_expansion_canonical_worn_and_known_attribute_bounds() {
     row.slot = 153;
     let stacks = [row.clone()];
     let mut o = observe(&stacks, &[], &[]);
-    assert_eq!(NativeCurrentRoleAssets::from_observation(&o), Err(E::InvalidPosition));
+    assert_eq!(
+        NativeCurrentRoleAssets::from_observation(&o),
+        Err(E::InvalidPosition)
+    );
     o.bag_expansion = 8;
     assert!(NativeCurrentRoleAssets::from_observation(&o).is_ok());
     o.bag_expansion = 1;
-    assert_eq!(NativeCurrentRoleAssets::from_observation(&o), Err(E::InvalidExpansion));
+    assert_eq!(
+        NativeCurrentRoleAssets::from_observation(&o),
+        Err(E::InvalidExpansion)
+    );
     let mut gear = gear_fixture();
     gear.position = Position::Worn(25);
     assert_eq!(
@@ -298,8 +315,16 @@ fn real_native_tab_expansion_canonical_worn_and_known_attribute_bounds() {
         reinforce11: 0,
         reinforce12: 0,
     });
-    gear.attributes.unsealed = Value::Recorded(vec![NativeCurrentSealRoll { id: 1, w1: 2, w2: 3 }]);
-    assert!(NativeCurrentRoleAssets::from_observation(&observe(&[], &[gear.clone()], &[])).unwrap().all_closed_fields_known());
+    gear.attributes.unsealed = Value::Recorded(vec![NativeCurrentSealRoll {
+        id: 1,
+        w1: 2,
+        w2: 3,
+    }]);
+    assert!(
+        NativeCurrentRoleAssets::from_observation(&observe(&[], &[gear.clone()], &[]))
+            .unwrap()
+            .all_closed_fields_known()
+    );
     gear.attributes.unsealed = Value::Recorded(vec![]);
     assert_eq!(
         NativeCurrentRoleAssets::from_observation(&observe(&[], &[gear], &[])),
@@ -311,9 +336,15 @@ fn real_native_tab_expansion_canonical_worn_and_known_attribute_bounds() {
 fn explicit_gold_and_complete_lock_sources_are_required_and_revisions_are_independent() {
     let mut o = observe(&[], &[], &[]);
     o.gold = None;
-    assert_eq!(NativeCurrentRoleAssets::from_observation(&o), Err(E::InvalidGold));
+    assert_eq!(
+        NativeCurrentRoleAssets::from_observation(&o),
+        Err(E::InvalidGold)
+    );
     o.gold = Some(i32::MAX as u64 + 1);
-    assert_eq!(NativeCurrentRoleAssets::from_observation(&o), Err(E::InvalidGold));
+    assert_eq!(
+        NativeCurrentRoleAssets::from_observation(&o),
+        Err(E::InvalidGold)
+    );
     o.gold = Some(0);
     let zero = NativeCurrentRoleAssets::from_observation(&o).unwrap();
     assert_eq!(zero.gold(), 0);
