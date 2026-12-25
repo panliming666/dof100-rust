@@ -177,8 +177,15 @@ impl MemoryNativeBirthRepository {
             return Err(E::WrongOwner);
         }
         // Preserve pre-lock scope/error order of the read-only admission.
-        issued.account.roster().get(usize::from(index)).ok_or(E::IndexOutOfRange)?;
-        let guard = self.realm.read().map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        issued
+            .account
+            .roster()
+            .get(usize::from(index))
+            .ok_or(E::IndexOutOfRange)?;
+        let guard = self
+            .realm
+            .read()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
         self.observe_selection_admission_locked(caller, issued, index, document, &guard)
     }
 
@@ -199,7 +206,11 @@ impl MemoryNativeBirthRepository {
         if caller != issued.account.owner() {
             return Err(E::WrongOwner);
         }
-        let member = issued.account.roster().get(usize::from(index)).ok_or(E::IndexOutOfRange)?;
+        let member = issued
+            .account
+            .roster()
+            .get(usize::from(index))
+            .ok_or(E::IndexOutOfRange)?;
         let (profile, current) = guard.pinned().map_err(E::Store)?;
         check_profile(profile, issued.account.profile().id()).map_err(E::Store)?;
         let account = current
@@ -261,4 +272,7 @@ impl MemoryNativeBirthRepository {
 #[path = "memory_native_pending_entry_lease.rs"]
 mod lease;
 pub(in super::super) use lease::PendingEntryRegistry;
-pub use lease::{MemoryNativePendingEntryError, NativePinnedMemoryPendingEntryConnection, NativePinnedMemoryPendingEntryReservation};
+pub use lease::{
+    MemoryNativePendingEntryError, NativePinnedMemoryPendingEntryConnection,
+    NativePinnedMemoryPendingEntryReservation,
+};
