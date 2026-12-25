@@ -557,3 +557,8 @@ pub mod native_high_nonweapon_metadata;
 pub mod native_pet_artifact_layout;
 pub mod native_special_dungeon_route_metadata;
 pub mod native_special_skill_source_metadata;
+
+pub mod native_medal_metadata;
+pub mod native_personal_cargo_layout;
+pub mod native_sirocco_raid_route_metadata;
+pub mod native_town_aeterna_source_metadata;
