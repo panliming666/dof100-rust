@@ -221,9 +221,9 @@ pub use job9_stage::MysqlC31PreparedContinuation;
 pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
     MysqlPinnedJob9CurrentRole, MysqlPinnedJob9DisassemblyRepository,
-    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt, MysqlPinnedJob9QuestCurrentRole,
-    MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt, MysqlPinnedJob9QuestRepository,
-    MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
+    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
+    MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
+    MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
     MysqlPinnedJob9SeriaMaterialRepository, MysqlPinnedJob9StageRepository,
     MysqlPinnedJob9TutorialEventReceipt, MysqlPinnedJob9TutorialSelection,
     MysqlPinnedMaterialObservation, MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
@@ -232,8 +232,8 @@ pub use job9_stage::{
     SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedSeriaMaterialConfig,
     SyntheticMysqlPinnedStageConfig, SyntheticMysqlPinnedStoryEntryConfig,
     SyntheticSqlJob9FirstCombatHostObservation, SyntheticSqlJob9RoomHostObservation,
-    SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession, SyntheticSqlStarterSelection,
-    TrustedSyntheticSeriaMaterialExchange,
+    SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession,
+    SyntheticSqlStarterSelection, TrustedSyntheticSeriaMaterialExchange,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
