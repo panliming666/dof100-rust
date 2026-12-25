@@ -66,9 +66,7 @@ fn clear_observed() -> ObservedOrdinaryStoryClear46Data {
     }
 }
 
-#[test]
-fn actual_c46_six_independent_data_projections_match_in_source_order() {
-    let observed = clear_observed();
+fn prepared_clear_parts(observed: ObservedOrdinaryStoryClear46Data) -> [(MessageKey, Vec<u8>); 6] {
     let clear = PreparedOrdinaryStoryClear46Data::new(
         NativeStoryResult46Request::decode(&[0; 16]).unwrap(),
         Some(observed),
@@ -105,14 +103,19 @@ fn actual_c46_six_independent_data_projections_match_in_source_order() {
     )
     .unwrap();
     // Test comparison array only; never a runnable C46 response aggregate.
-    let prepared = [
+    [
         (NATIVE_STORY_PLAY_RESULT34_KEY, clear.play34().to_vec()),
         (NATIVE_EXPERIENCE37_KEY, experience.body().to_vec()),
         (NATIVE_STORY_CLEAR_REWARD35_KEY, clear.reward35().to_vec()),
         (ACTIVE_QUEST561_KEY, active.encode()),
         (NATIVE_STORY_CLEAR_FATIGUE36_KEY, clear.fatigue36().to_vec()),
         (NATIVE_ADVENTURE_PROGRESS1337_KEY, adventure.body().to_vec()),
-    ];
+    ]
+}
+
+#[test]
+fn actual_c46_six_independent_data_projections_match_in_source_order() {
+    let prepared = prepared_clear_parts(clear_observed());
     let actual = [
         (
             MessageKey {
@@ -166,23 +169,23 @@ fn actual_c46_six_independent_data_projections_match_in_source_order() {
     assert_eq!(prepared, actual);
 }
 
-#[test]
-fn actual_c42_first_three_data_projections_match_same_frozen_free_card() {
+fn prepared_exit_parts(
+    source: ObservedOrdinaryStoryClear46Data,
+    observed_gold: u32,
+    durability: u8,
+    observed_tile: u8,
+) -> [(MessageKey, Vec<u8>); 3] {
     // Original C42 uses the same frozen free card from C46, not the paid
     // card or a second draw. Durability is independently actual observed.
-    let source = clear_observed();
     let mut attributes = [0; 143];
-    attributes[1] = 40;
+    attributes[1] = durability;
     let item = InventoryNotification::BagDelta(InventoryRow153 {
         slot: 9,
         template: source.round.free_item,
         quantity: 1,
         attributes,
     });
-    // Actual post-credit total 975; do not derive a general wallet from
-    // the frozen amount (original this particular role had zero before).
-    let observed_gold = 975;
-    assert_eq!(source.round.free_gold, observed_gold);
+    // The caller supplies the actual observed current wallet total.
     let gold = GoldWallet14::new(observed_gold).unwrap();
     let scope = NativeFreeCard71RunScope {
         role: source.result.before,
@@ -197,7 +200,7 @@ fn actual_c42_first_three_data_projections_match_same_frozen_free_card() {
                 before: scope.role,
                 after_card: scope.role,
                 same_current_ordinary_solo_run: true,
-                card_index: 2,
+                card_index: observed_tile,
                 member_slot: 0,
                 settlement_published: true,
                 free_claimed_before: false,
@@ -210,11 +213,16 @@ fn actual_c42_first_three_data_projections_match_same_frozen_free_card() {
     )
     .unwrap();
     // Only the first three ordinary data frames, not full C42 return.
-    let prepared = [
+    [
         (item.key(), item.encode().unwrap()),
         (GOLD_WALLET14_KEY, gold.encode().to_vec()),
         (NATIVE_FREE_CARD71_REPLY_KEY, card.body().to_vec()),
-    ];
+    ]
+}
+
+#[test]
+fn actual_c42_first_three_data_projections_match_same_frozen_free_card() {
+    let prepared = prepared_exit_parts(clear_observed(), 975, 40, 2);
     let actual = [
         (
             MessageKey {
@@ -240,6 +248,108 @@ fn actual_c42_first_three_data_projections_match_same_frozen_free_card() {
                 opcode: 71,
             },
             hex("01ffff0000ffff000000ff0000ffff0000ffff0000ffff0000ffff0000ffff0000"),
+        ),
+    ];
+    assert_eq!(prepared, actual);
+}
+
+// Alternate original C# run51785993545/job160096122994 (158 PASS).
+// All changed fields below come from that run's actual original captures.
+fn alternate_clear_observed() -> ObservedOrdinaryStoryClear46Data {
+    let mut observed = clear_observed();
+    observed.result.observed_elapsed_ms = 667;
+    observed.round.free_item = 102040219;
+    observed.round.paid_item = 100330482;
+    observed.round.free_gold = 1142;
+    observed
+}
+
+#[test]
+fn actual_alternate_c46_draw_six_parts_match_new_original_bytes() {
+    let prepared = prepared_clear_parts(alternate_clear_observed());
+    let actual = [
+        (
+            MessageKey {
+                class: 0,
+                opcode: 34,
+            },
+            hex("009b0200000000010101009b02000000"),
+        ),
+        (
+            MessageKey {
+                class: 0,
+                opcode: 37,
+            },
+            hex(
+                "05241f00000000000000000000780078000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            ),
+        ),
+        (
+            MessageKey {
+                class: 0,
+                opcode: 35,
+            },
+            hex(
+                "5805000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000200000000760400009b02150601000000000000020000000000000000f2ebfa0501000000000000a00f0000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            ),
+        ),
+        (
+            MessageKey {
+                class: 0,
+                opcode: 561,
+            },
+            hex("01000000490c00000000"),
+        ),
+        (
+            MessageKey {
+                class: 0,
+                opcode: 36,
+            },
+            hex("01009c00000000000000"),
+        ),
+        (
+            MessageKey {
+                class: 0,
+                opcode: 1337,
+            },
+            hex(
+                "010028000000010000000000000057090000000000000065cd1d000000000000000000000000000000000000000000000000",
+            ),
+        ),
+    ];
+    assert_eq!(prepared, actual);
+}
+
+#[test]
+fn actual_alternate_c42_item_durability_gold_tile_match_new_original_bytes() {
+    // Observed post-credit total1142, durability48, free tile1 change.
+    // Account TeamProgress remains2391; receipt XP is not inferred from gold.
+    let prepared = prepared_exit_parts(alternate_clear_observed(), 1142, 48, 1);
+    let actual = [
+        (
+            MessageKey {
+                class: 0,
+                opcode: 14,
+            },
+            hex(
+                "00010009009b021506010000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            ),
+        ),
+        (
+            MessageKey {
+                class: 0,
+                opcode: 14,
+            },
+            hex(
+                "000100000000000000760400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            ),
+        ),
+        (
+            MessageKey {
+                class: 1,
+                opcode: 71,
+            },
+            hex("01ffff000000ff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000"),
         ),
     ];
     assert_eq!(prepared, actual);
