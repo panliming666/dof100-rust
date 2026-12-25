@@ -1,0 +1,5 @@
+# 原版耳环任务2636混合材料进度只读观察
+
+源 C# 原版 QuestCatalog 74291da6、quest-catalog f83c616e：辅助649 Lv60 prev674、魔法石650 Lv65 prev675、耳环2636 Lv90 prev2635。原始 QST past-quest-texts 831b9408 与 quest-collection-drops 50134411：2636 固定顺序 gold500000、3034×1000、3033×1000、3035×1000、3036×1000、10158964×5。QuestCollectionDrops.cs 69f7b112 Remaining 使用每个缺失 pair 一位，不是剩余数量和；item0=金币，普通背包 Held 排除 LockedInBag；原 CharStore.Bag.cs b4ca7e52 → LockedForCraft (CharStore.Disassembly.cs f3eaa475) 检查三种原锁映射。账号固定晶块源 CharStore.AccountFixedMaterials.cs43910df8 仅唯一账户数量，角色物理数据不得重复。Rust 已知 shared-only 七任务不含2636；本模块仅同时读取独立既有 canonical role assets/common account materials，各自 scope/version、完整已知状态和原有资格，炼石只从普通有效未锁背包计数。未知、重复锁、错scope或旧版本拒；附逐目标非负差额纯观察，原线值mask范围0..63。无任务扣料、完成、栏位开启、奖励、账户状态写入、真实客户端或权限路径。
+
+前置原 QST/epic-quests-meta f082f9c5：674/675 三目标各1、2635 两目标各1；现原版 EpicQuests 1d730f8b 使用独立9bit字段，业务和与wire不同，Rust已覆盖。专项再核实 0x40201、0x201、单一剩余0x200和非法负数。现行源码这些范围不会产生signed32负数；用户看到的负数仍需原版同版本实际客户端 N561/C33 和真实角色目标状态，不能声称已修复界面问题。
