@@ -224,3 +224,5 @@ pub mod native_pinned_job9_post_tutorial;
 pub mod native_pinned_job9_quest_codec;
 
 pub mod native_pinned_job9_story_entry_codec;
+
+pub mod native_job9_story_run_xp_candidate;
