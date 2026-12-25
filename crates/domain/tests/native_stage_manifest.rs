@@ -421,3 +421,86 @@ fn exact_3145_route_and_six_rooms_are_configurable_not_historical_unlocks() {
         );
     }
 }
+
+#[test]
+fn production_recipe_source_keys_are_exact_current_31_recipes() {
+    // Independent expected current product20 IDs, not historical unlock claims.
+    let exact = [
+        5057, 5058, 5059, 5060, 5061, 5062, 5063, 5064, 5065, 5066, 5067, 5068, 5069, 5070, 5071,
+        5072, 5073, 5074, 5075, 5076, 5077, 5078, 5079, 5080, 5081, 5082, 5083, 5084, 5085, 5101,
+        5102,
+    ];
+    let known: Vec<_> = (0..=5200)
+        .filter(|&recipe| StageContentKey::ProductionRecipe { recipe }.is_source_known())
+        .collect();
+    assert_eq!(known, exact);
+    for recipe in exact {
+        let key = StageContentKey::ProductionRecipe { recipe };
+        assert!(key.is_source_known());
+        for stage in [Level86, Level90, Level95] {
+            let decision = StageManifest::default().admit(policy(stage), key, true);
+            assert!(decision.source_known);
+            assert_eq!(decision.configured_stage, None);
+            assert_eq!(decision.admission, UnknownRequirement);
+        }
+        assert_eq!(
+            StageManifest::default()
+                .admit(ProgressionPolicy::default(), key, true)
+                .admission,
+            Allowed
+        );
+    }
+    // Unknown recipe, output item IDs and unrelated shop identity may not
+    // be configured as a production recipe.
+    for recipe in [0, 5056, 5086, 5100, 5103, 3241, 3240, 3033, u32::MAX] {
+        let key = StageContentKey::ProductionRecipe { recipe };
+        assert!(!key.is_source_known());
+        assert_eq!(
+            StageManifest::from_server_config(&[rule(key, Level86)]),
+            Err(StageManifestError::UnknownSourceKey(key))
+        );
+        assert_eq!(
+            StageManifest::default()
+                .admit(policy(Level95), key, true)
+                .admission,
+            UnknownRequirement
+        );
+        // On 100, the original caller must reject an invalid recipe.
+        // The stage policy alone must not replace that original gate.
+        assert_eq!(
+            StageManifest::default()
+                .admit(ProgressionPolicy::default(), key, false)
+                .admission,
+            OriginalDenied
+        );
+    }
+}
+
+#[test]
+fn explicit_production_policy_restricts_each_recipe_without_replacing_original_gate() {
+    let first = StageContentKey::ProductionRecipe { recipe: 5101 };
+    let second = StageContentKey::ProductionRecipe { recipe: 5102 };
+    let unconfigured = StageContentKey::ProductionRecipe { recipe: 5057 };
+    let manifest =
+        StageManifest::from_server_config(&[rule(first, Level86), rule(second, Level95)]).unwrap();
+    for (key, stage, expected) in [
+        (first, Level86, Allowed),
+        (second, Level86, StageLocked),
+        (second, Level90, StageLocked),
+        (second, Level95, Allowed),
+        (unconfigured, Level95, UnknownRequirement),
+        (first, Level100, Allowed),
+        (second, Level100, Allowed),
+        (unconfigured, Level100, Allowed),
+    ] {
+        assert_eq!(manifest.admit(policy(stage), key, true).admission, expected);
+        assert_eq!(
+            manifest.admit(policy(stage), key, false).admission,
+            OriginalDenied
+        );
+    }
+    assert_eq!(
+        StageManifest::from_server_config(&[rule(first, Level86), rule(first, Level95)]),
+        Err(StageManifestError::DuplicateKey(first))
+    );
+}

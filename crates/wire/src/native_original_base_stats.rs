@@ -1,5 +1,5 @@
-//! Source-derived ordinary base-stat block, strictly for the two original
-//! branchless careers. No equipment, crafting, durability or server damage
+//! Source-derived ordinary base-stat block, strictly for the verified
+//! original raw-grow0 careers. No equipment, crafting, durability or server damage
 //! calculation is part of this value. It is not a complete message.
 
 pub const NATIVE_BASE_STATS_BYTES: usize = 92;
@@ -15,10 +15,10 @@ pub struct NativeOriginalBaseStats {
     body: [u8; NATIVE_BASE_STATS_BYTES],
 }
 
-// All original job9/job10 branch0 base and growth numbers have at most one
+// All supported original branch0 base and growth numbers have at most one
 // decimal place. Represent exact tenths here rather than rounding binary
 // floating point. C# Math.Round(value*10) returns these same integral
-// values throughout Lv1..100; no half-ties occur for these two rows.
+// values throughout Lv1..100; no half-ties occur for these rows.
 #[derive(Clone, Copy)]
 struct Career {
     hp: (i32, i32),
@@ -31,8 +31,26 @@ struct Career {
     dark: i32,
     light: i32,
     move_speed: i32,
+    attack_speed: i32,
+    cast_speed: i32,
     jump: i32,
 }
+
+const JOB0: Career = Career {
+    hp: (1800, 450),
+    mp: (1400, 250),
+    strength_vitality: (75, 48),
+    intelligence_spirit: (45, 42),
+    load: (480_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 15),
+    dark: 200,
+    light: -200,
+    move_speed: 8500,
+    attack_speed: 8500,
+    cast_speed: 7000,
+    jump: 4300,
+};
 
 const JOB9: Career = Career {
     hp: (1800, 450),
@@ -45,6 +63,8 @@ const JOB9: Career = Career {
     dark: 200,
     light: -200,
     move_speed: 8500,
+    attack_speed: 10_000,
+    cast_speed: 10_000,
     jump: 4300,
 };
 
@@ -59,7 +79,25 @@ const JOB10: Career = Career {
     dark: 0,
     light: 0,
     move_speed: 8200,
+    attack_speed: 10_000,
+    cast_speed: 10_000,
     jump: 3500,
+};
+
+const JOB11: Career = Career {
+    hp: (1700, 400),
+    mp: (1500, 300),
+    strength_vitality: (70, 46),
+    intelligence_spirit: (50, 44),
+    load: (450_000, 2900),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 15),
+    dark: 200,
+    light: -200,
+    move_speed: 9000,
+    attack_speed: 9000,
+    cast_speed: 8000,
+    jump: 4400,
 };
 
 fn put_u32(body: &mut [u8], offset: usize, value: i32) {
@@ -86,8 +124,10 @@ impl NativeOriginalBaseStats {
             return Err(NativeBaseStatsError::InvalidLevel);
         }
         let career = match (job, raw_grow) {
+            (0, 0) => JOB0,
             (9, 0) => JOB9,
             (10, 0) => JOB10,
+            (11, 0) => JOB11,
             _ => return Err(NativeBaseStatsError::UnsupportedCareer),
         };
         let n = i32::from(level) - 1;
@@ -109,8 +149,8 @@ impl NativeOriginalBaseStats {
         // HpRegen at 64 is zero; MpRegen is the original scaled value.
         put_u16(&mut body, 66, scaled(career.mp_regen));
         put_u32(&mut body, 68, career.move_speed);
-        put_u16(&mut body, 72, 10_000);
-        put_u16(&mut body, 74, 10_000);
+        put_u16(&mut body, 72, career.attack_speed);
+        put_u16(&mut body, 74, career.cast_speed);
         put_u16(&mut body, 76, scaled(career.hit_recovery));
         put_u16(&mut body, 78, career.jump);
         put_u32(&mut body, 80, 500_000);
