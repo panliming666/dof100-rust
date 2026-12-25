@@ -36,3 +36,5 @@
 补充男魔法师 job8：原成长 d7c77aef 含raw0+有效branch1..5；技能表 ed772037 的branch0..5 行数9/7/7/7/5/10均非空，觉醒profiles2a27044d各五分支三阶段50/75/100。原branch1/5成长行确实相同而branch4独立四维5.5/5.2/3.5/3.8；保留264旧golden、新25共289，全raw和100级数值范围扩大job8；原暗夜branch3 IEEE火抗半点测试不变。未接真实角色、状态、网络、登录或数据库。
 
 补充黑暗武士 job9：原成长 d7c77aef 仅canonical branch0一行，初始技能 ed772037 仅branch0的22行，觉醒profiles2a27044d 只有branch0的stage1/2/3（50/75/100）。严格canonical grow 0x10/20/30按同一原始base成长，不增加分支或觉醒成长；`CharStore.NormalizeCareer` 1ee7c34 的low1归0是上游存储规范化，此纯数值API未经规范化的raw01/11/21/31不自行猜或接受。保留289旧golden、新3原源码数值，共292；全255非零grow×100级边界同时保留原火抗IEEE。无真实觉醒资格、角色、登录、网络或DB。
+
+补充缔造者 job10：原成长 d7c77aef 仅canonical branch0一行（初始hp120/mp200，成长35/35，原base独立于黑暗武士）；原技能表 ed772037 仅branch0的10行，觉醒profiles2a27044d仅branch0三阶段50/75/100。严格0x10/20/30同一本职业成长，无额外觉醒数值；低1别名仅原上游 `NormalizeCareer` 规范化，本纯API不接受raw01/11/21/31。保留292旧golden、新3独立源数值，共295；扩job10全非零raw×100级集合，原暗夜IEEE不变，非真实角色觉醒证明，无实际状态、登录、网络、DB。

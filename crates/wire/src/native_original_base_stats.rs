@@ -1029,9 +1029,10 @@ fn verified_branch_stats(job: u8, level: u8, raw_grow: u8) -> Result<Career, Nat
         (8, 3) => JOB8_BRANCH3,
         (8, 4) => JOB8_BRANCH4,
         (8, 5) => JOB8_BRANCH5,
-        // Original job9 has one canonical branch (0). High-nibble
-        // awakening changes the numeric envelope, not the growth row.
+        // Original job9/job10 each have one canonical branch (0).
+        // High-nibble awakening changes the numeric envelope, not growth.
         (9, 0) => JOB9,
+        (10, 0) => JOB10,
         _ => return Err(NativeBaseStatsError::UnsupportedCareer),
     };
     let minimum = match raw_grow >> 4 {
@@ -1077,6 +1078,7 @@ impl NativeOriginalBaseStats {
             (9, 0) => JOB9,
             (9, _) => verified_branch_stats(job, level, raw_grow)?,
             (10, 0) => JOB10,
+            (10, _) => verified_branch_stats(job, level, raw_grow)?,
             (11, 0) => JOB11,
             (11, _) => verified_branch_stats(job, level, raw_grow)?,
             (12, 0) => JOB12,
