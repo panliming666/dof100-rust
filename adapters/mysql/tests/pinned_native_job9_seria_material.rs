@@ -14,15 +14,17 @@ use dof100_mysql_adapter::pinned_native_skill::{
     MysqlPinnedJob9CreationOutcome as C5, MysqlPinnedJob9DisassemblyRepository as StarterRepo,
     MysqlPinnedJob9SeriaMaterialRepository as Repo, MysqlPinnedJob9StageRepository as Stage,
     MysqlPinnedSkillError as E, SyntheticMysqlPinnedSeriaMaterialConfig,
-    SyntheticSqlJob9TutorialSession, SyntheticSqlStarterSelection, TrustedSyntheticSeriaMaterialExchange,
+    SyntheticSqlJob9TutorialSession, SyntheticSqlStarterSelection,
+    TrustedSyntheticSeriaMaterialExchange,
 };
 use dof100_server::HostContentStageConfig;
 use dof100_storage::{
-    native_pinned_job9_tutorial_codec::TrustedJob9TutorialLoad,
-    native_pinned_job9_town_move_codec::TrustedNativeJob9TownMove,
     native_pinned_job9_starter_disassembly::{
-        STARTER_DISASSEMBLY_C26_BODY, TrustedNativeStarterDisassembly, TrustedStarterDisassemblyRoll,
+        STARTER_DISASSEMBLY_C26_BODY, TrustedNativeStarterDisassembly,
+        TrustedStarterDisassemblyRoll,
     },
+    native_pinned_job9_town_move_codec::TrustedNativeJob9TownMove,
+    native_pinned_job9_tutorial_codec::TrustedJob9TutorialLoad,
     native_pinned_live_codec::NativePinnedLiveSelection,
 };
 use std::{ffi::OsStr, num::NonZeroU64, path::PathBuf, sync::Barrier};
@@ -132,7 +134,6 @@ fn finish(repo: &Stage, who: u64, run: u64, index: u16) -> SyntheticSqlJob9Tutor
     session
 }
 
-
 fn select(
     repo: &StarterRepo,
     owner: AccountId,
@@ -237,24 +238,64 @@ fn exchange_body(item: u32, quantity: u32) -> [u8; 17] {
     body
 }
 
-fn seria_selection(repo: &Repo, who: AccountId, role: CharacterId, revision: u64, index: u16, generation: u64) -> SyntheticSqlStarterSelection<'_> {
-    let host = repo.starter_fixture().stage_fixture().observe_trusted_creation_list(who).unwrap();
-    repo.observe_seria_selection(who, &host, index, selection(who, role, revision), nz(generation)).unwrap()
+fn seria_selection(
+    repo: &Repo,
+    who: AccountId,
+    role: CharacterId,
+    revision: u64,
+    index: u16,
+    generation: u64,
+) -> SyntheticSqlStarterSelection<'_> {
+    let host = repo
+        .starter_fixture()
+        .stage_fixture()
+        .observe_trusted_creation_list(who)
+        .unwrap();
+    repo.observe_seria_selection(
+        who,
+        &host,
+        index,
+        selection(who, role, revision),
+        nz(generation),
+    )
+    .unwrap()
 }
 
-fn seria_gate(repo: &Repo, who: AccountId, role: CharacterId, revision: u64, generation: u64) -> TrustedSyntheticSeriaMaterialExchange {
+fn seria_gate(
+    repo: &Repo,
+    who: AccountId,
+    role: CharacterId,
+    revision: u64,
+    generation: u64,
+) -> TrustedSyntheticSeriaMaterialExchange {
     TrustedSyntheticSeriaMaterialExchange {
-        selection: selection(who, role, revision), selection_generation: nz(generation),
-        material_scope: repo.starter_fixture().observe_role(who, role).unwrap().materials().scope(),
-        town: 38, area: 1, ready: true, no_active_run: true, area_report_confirmed: true,
-        normal_channel: true, no_special_party: true, source_unlocked: true, target_unlocked: true,
+        selection: selection(who, role, revision),
+        selection_generation: nz(generation),
+        material_scope: repo
+            .starter_fixture()
+            .observe_role(who, role)
+            .unwrap()
+            .materials()
+            .scope(),
+        town: 38,
+        area: 1,
+        ready: true,
+        no_active_run: true,
+        area_report_confirmed: true,
+        normal_channel: true,
+        no_special_party: true,
+        source_unlocked: true,
+        target_unlocked: true,
     }
 }
 
 #[test]
 #[ignore = "requires dedicated schema18 ordinary shared material fixture"]
 fn mysql_pinned_job9_seria_material_contract() {
-    assert_eq!(config(Some("86"), false).err(), Some(E::StageUnsupportedScope));
+    assert_eq!(
+        config(Some("86"), false).err(),
+        Some(E::StageUnsupportedScope)
+    );
     assert!(Repo::open(config(None, true).unwrap()).is_err());
     let repo = open();
     let starter = repo.starter_fixture();
@@ -268,13 +309,27 @@ fn mysql_pinned_job9_seria_material_contract() {
     let _completed = finish(stage, 1, 7, 0);
     move_once(starter, a, id(100), 1);
     let selected = select(starter, a, id(100), 25, 2);
-    let earned = starter.disassemble_starter(
-        &selected, trusted(starter, a, id(100), 2), &STARTER_DISASSEMBLY_C26_BODY,
-        TrustedStarterDisassemblyRoll { colorless_quantity: 10 }
-    ).unwrap();
+    let earned = starter
+        .disassemble_starter(
+            &selected,
+            trusted(starter, a, id(100), 2),
+            &STARTER_DISASSEMBLY_C26_BODY,
+            TrustedStarterDisassemblyRoll {
+                colorless_quantity: 10,
+            },
+        )
+        .unwrap();
     let origin = earned.current();
-    assert_eq!(origin.materials().quantity(SharedMaterialKind::ColorlessCube), 10);
-    assert_eq!(origin.materials().quantity(SharedMaterialKind::CommonSoul), 1);
+    assert_eq!(
+        origin
+            .materials()
+            .quantity(SharedMaterialKind::ColorlessCube),
+        10
+    );
+    assert_eq!(
+        origin.materials().quantity(SharedMaterialKind::CommonSoul),
+        1
+    );
     assert_eq!(origin.materials().scope().revision, 1);
 
     let first = seria_selection(&repo, a, id(100), 26, 0, 3);
@@ -284,27 +339,52 @@ fn mysql_pinned_job9_seria_material_contract() {
     // Wrong scope, unsupported request and locked target cannot write.
     let mut wrong = gate;
     wrong.area = 0;
-    assert!(repo.exchange_c21(&first, wrong, &exchange_body(3033, 1)).is_err());
+    assert!(
+        repo.exchange_c21(&first, wrong, &exchange_body(3033, 1))
+            .is_err()
+    );
     wrong = gate;
     wrong.source_unlocked = false;
-    assert!(repo.exchange_c21(&first, wrong, &exchange_body(3033, 1)).is_err());
+    assert!(
+        repo.exchange_c21(&first, wrong, &exchange_body(3033, 1))
+            .is_err()
+    );
     wrong = gate;
     wrong.target_unlocked = false;
-    assert!(repo.exchange_c21(&first, wrong, &exchange_body(3033, 1)).is_err());
+    assert!(
+        repo.exchange_c21(&first, wrong, &exchange_body(3033, 1))
+            .is_err()
+    );
     wrong = gate;
     wrong.selection.owner = b;
-    assert!(repo.exchange_c21(&first, wrong, &exchange_body(3033, 1)).is_err());
+    assert!(
+        repo.exchange_c21(&first, wrong, &exchange_body(3033, 1))
+            .is_err()
+    );
     wrong = gate;
     wrong.material_scope.owner = b;
-    assert!(repo.exchange_c21(&first, wrong, &exchange_body(3033, 1)).is_err());
-    assert!(repo.exchange_c21(&first, gate, &exchange_body(3037, 1)).is_err());
-    assert!(repo.exchange_c21(&first, gate, &exchange_body(3033, 0)).is_err());
+    assert!(
+        repo.exchange_c21(&first, wrong, &exchange_body(3033, 1))
+            .is_err()
+    );
+    assert!(
+        repo.exchange_c21(&first, gate, &exchange_body(3037, 1))
+            .is_err()
+    );
+    assert!(
+        repo.exchange_c21(&first, gate, &exchange_body(3033, 0))
+            .is_err()
+    );
     assert!(repo.exchange_c21(&first, gate, &[0]).is_err());
     assert_eq!(starter.observe_role(a, id(100)).unwrap(), before);
     assert_eq!(stage.observe_account(a).unwrap(), account);
 
     // The fixture-only world write fault happens AFTER the account update.
-    assert_eq!(repo.exchange_c21(&first, gate, &exchange_body(3036, 1)).err(), Some(E::Unavailable));
+    assert_eq!(
+        repo.exchange_c21(&first, gate, &exchange_body(3036, 1))
+            .err(),
+        Some(E::Unavailable)
+    );
     assert_eq!(starter.observe_role(a, id(100)).unwrap(), before);
     assert_eq!(stage.observe_account(a).unwrap(), account);
 
@@ -328,11 +408,26 @@ fn mysql_pinned_job9_seria_material_contract() {
     assert_eq!(stored.equipment(), before.equipment());
     assert_eq!(stored.consumed(), before.consumed());
     assert_eq!(stored.materials().scope().revision, 2);
-    assert_eq!(stored.materials().quantity(SharedMaterialKind::ColorlessCube), 5);
-    assert_eq!(stored.materials().quantity(SharedMaterialKind::Cube3033)+stored.materials().quantity(SharedMaterialKind::Cube3034), 1);
-    assert_eq!(stage.observe_account(a).unwrap().world_revision, account.world_revision + 1);
+    assert_eq!(
+        stored
+            .materials()
+            .quantity(SharedMaterialKind::ColorlessCube),
+        5
+    );
+    assert_eq!(
+        stored.materials().quantity(SharedMaterialKind::Cube3033)
+            + stored.materials().quantity(SharedMaterialKind::Cube3034),
+        1
+    );
+    assert_eq!(
+        stage.observe_account(a).unwrap().world_revision,
+        account.world_revision + 1
+    );
     assert_eq!(stage.observe_account(a).unwrap().wallet, account.wallet);
-    assert!(repo.exchange_c21(&first, gate, &exchange_body(3033, 1)).is_err());
+    assert!(
+        repo.exchange_c21(&first, gate, &exchange_body(3033, 1))
+            .is_err()
+    );
     assert_eq!(starter.observe_role(a, id(100)).unwrap(), stored);
 
     // Sequential sibling has its own full tutorial and actual scoped role.
@@ -346,21 +441,48 @@ fn mysql_pinned_job9_seria_material_contract() {
     let second = seria_selection(&repo, a, id(102), 24, 1, 4);
     let gate_b = seria_gate(&repo, a, id(102), 24, 4);
     let b_before = stage.observe_account(a).unwrap();
-    let exhausted = repo.exchange_c21(&second, gate_b, &exchange_body(3035, 1)).unwrap();
+    let exhausted = repo
+        .exchange_c21(&second, gate_b, &exchange_body(3035, 1))
+        .unwrap();
     assert_eq!(exhausted.role_revision(), 24);
     assert_eq!(exhausted.equipment(), sibling_before.equipment());
     assert_eq!(exhausted.materials().scope().revision, 3);
-    assert_eq!(exhausted.materials().quantity(SharedMaterialKind::ColorlessCube), 0);
-    assert_eq!(exhausted.materials().quantity(SharedMaterialKind::Cube3035), 1);
-    assert_eq!(exhausted.materials().quantity(SharedMaterialKind::CommonSoul), 1);
-    assert_eq!(starter.observe_role(a, id(100)).unwrap().materials(), exhausted.materials());
-    assert_eq!(stage.observe_account(a).unwrap().world_revision, b_before.world_revision + 1);
+    assert_eq!(
+        exhausted
+            .materials()
+            .quantity(SharedMaterialKind::ColorlessCube),
+        0
+    );
+    assert_eq!(
+        exhausted.materials().quantity(SharedMaterialKind::Cube3035),
+        1
+    );
+    assert_eq!(
+        exhausted
+            .materials()
+            .quantity(SharedMaterialKind::CommonSoul),
+        1
+    );
+    assert_eq!(
+        starter.observe_role(a, id(100)).unwrap().materials(),
+        exhausted.materials()
+    );
+    assert_eq!(
+        stage.observe_account(a).unwrap().world_revision,
+        b_before.world_revision + 1
+    );
     assert_eq!(stage.observe_account(a).unwrap().wallet, b_before.wallet);
     // Fresh selection cannot consume empty actual pool; old snapshot fails too.
     let empty = seria_selection(&repo, a, id(102), 24, 1, 5);
     let empty_gate = seria_gate(&repo, a, id(102), 24, 5);
-    assert!(repo.exchange_c21(&empty, empty_gate, &exchange_body(3033, 1)).is_err());
-    assert!(repo.exchange_c21(&second, gate_b, &exchange_body(3035, 1)).is_err());
+    assert!(
+        repo.exchange_c21(&empty, empty_gate, &exchange_body(3033, 1))
+            .is_err()
+    );
+    assert!(
+        repo.exchange_c21(&second, gate_b, &exchange_body(3035, 1))
+            .is_err()
+    );
     assert_eq!(starter.observe_role(a, id(102)).unwrap(), exhausted);
     let outsider = starter.observe_role(b, id(101)).unwrap();
     assert!(outsider.materials().rows().iter().all(|r| r.quantity == 0));
@@ -379,19 +501,28 @@ fn mysql_pinned_job9_seria_material_restart() {
     let sibling = starter.observe_role(a, id(102)).unwrap();
     let outsider = starter.observe_role(b, id(101)).unwrap();
     assert_eq!((first.role_revision(), first.equipment().len()), (26, 5));
-    assert_eq!((sibling.role_revision(), sibling.equipment().len()), (24, 6));
+    assert_eq!(
+        (sibling.role_revision(), sibling.equipment().len()),
+        (24, 6)
+    );
     assert_eq!(first.materials(), sibling.materials());
     let pool = first.materials();
     assert_eq!(pool.scope().revision, 3);
     assert_eq!(pool.quantity(SharedMaterialKind::ColorlessCube), 0);
-    assert_eq!(pool.quantity(SharedMaterialKind::Cube3033)+pool.quantity(SharedMaterialKind::Cube3034), 1);
+    assert_eq!(
+        pool.quantity(SharedMaterialKind::Cube3033) + pool.quantity(SharedMaterialKind::Cube3034),
+        1
+    );
     assert_eq!(pool.quantity(SharedMaterialKind::Cube3035), 1);
     assert_eq!(pool.quantity(SharedMaterialKind::Cube3036), 0);
     assert_eq!(pool.quantity(SharedMaterialKind::CommonSoul), 1);
     assert!(outsider.materials().rows().iter().all(|r| r.quantity == 0));
     let empty = seria_selection(&repo, a, id(102), 24, 1, 6);
     let gate = seria_gate(&repo, a, id(102), 24, 6);
-    assert!(repo.exchange_c21(&empty, gate, &exchange_body(3033, 1)).is_err());
+    assert!(
+        repo.exchange_c21(&empty, gate, &exchange_body(3033, 1))
+            .is_err()
+    );
     assert_eq!(starter.observe_role(a, id(102)).unwrap(), sibling);
     println!("MYSQL84_V18_SHARED_SERIA_RESTART_PASS");
 }
