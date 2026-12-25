@@ -406,3 +406,8 @@ pub use native_story_room45::{
 
 mod native_disassembly_request;
 pub use native_disassembly_request::{NativeDisassemblyKind, NativeDisassemblyRequest};
+
+mod native_disassembly_reply_shape;
+pub use native_disassembly_reply_shape::{
+    NativeDisassemblyGrantRow, NativeDisassemblyReplyShape, NativeOwnMachineReplyFields,
+};
