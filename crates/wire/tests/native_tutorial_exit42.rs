@@ -81,14 +81,8 @@ fn unknown_wrong_role_route_phase_and_unconfirmed_return_refuse_preparation() {
             returned_role_id: 2,
             ..f
         },
-        ObservedOrdinaryTutorialExit42 {
-            job: 10,
-            ..f
-        },
-        ObservedOrdinaryTutorialExit42 {
-            dungeon: 7115,
-            ..f
-        },
+        ObservedOrdinaryTutorialExit42 { job: 10, ..f },
+        ObservedOrdinaryTutorialExit42 { dungeon: 7115, ..f },
         ObservedOrdinaryTutorialExit42 {
             before_dungeon_phase: false,
             ..f
@@ -109,22 +103,10 @@ fn unknown_wrong_role_route_phase_and_unconfirmed_return_refuse_preparation() {
             actual_return_confirmed: false,
             ..f
         },
-        ObservedOrdinaryTutorialExit42 {
-            area: 1,
-            ..f
-        },
-        ObservedOrdinaryTutorialExit42 {
-            x: 450,
-            ..f
-        },
-        ObservedOrdinaryTutorialExit42 {
-            y: 234,
-            ..f
-        },
-        ObservedOrdinaryTutorialExit42 {
-            direction: 4,
-            ..f
-        },
+        ObservedOrdinaryTutorialExit42 { area: 1, ..f },
+        ObservedOrdinaryTutorialExit42 { x: 450, ..f },
+        ObservedOrdinaryTutorialExit42 { y: 234, ..f },
+        ObservedOrdinaryTutorialExit42 { direction: 4, ..f },
     ] {
         assert_eq!(
             PreparedOrdinaryTutorialExit42Body::new(request, Some(bad)),

@@ -62,3 +62,36 @@ ItemCats 推断最终槽位、属性或可堆叠性。3145 的 raw Gold=-1 → �
 验证：`cargo test -p dof100-domain --test native_posttutorial_rewards`，
 覆盖七项原始有序布局、Gold负一/零表索引、未知道具/职业、外角色/旧选择、未具资格、
 未提供钱包、重复完成及 i32 边界；不需要数据库、网络或客户端。
+
+## 3145 六件装备的必要容量下界
+
+独立源码核对（同一 C# 基线）：
+
+- `CharStore.Bag.cs` `b4ca7e527c8e0766fa1117c7499dab8945ea894f`：
+  `PlaceInBag(gear:true)` 使用 9..40+GetExpansionExtraSlots，独立实例每件占一个
+  真实空位置，已有占用和 `LockedForCraft`（包括空锁）都不能使用。不将快捷栏空位
+  当成六件装备空位。
+- `CharStore.cs` `a18d884c9a224753b3c6bc0590763603508033bf`：
+  原扩格为 stage×8，stage0..3。完整原始角色金钱字段 `GetGold/WithGold`
+  是角色金钱而非账号点券。
+- `TryAddQuestItems`（`CharStore.QuestCompletion.cs` 同上述 blob）：
+  Gear=`QuestRewards.IsEquipment(id)||EquipmentMetadata.WornSlot(id)>=0`。
+  因六件已证 cat1，真实原规则必须提供至少六个装备空位；原第七物品
+  10165055 的 ItemCats4 仍不能独立证明最终 CategoryRange/gear/stack 语义，
+  因为原 CharStore.CategoryRange 先检查实际 PVF/配置覆盖和特殊项目。保留待证。
+- `WriteReceivedItems` 仅新位置清除历史元数据、按已知 `RepairCatalog.MaxDurability`
+  创建耐久、特殊 rarity7 生成数据并完整反读保存库存。这里不提议任何实例/最终槽、
+  物品耐久/属性或未证明的 PVF 内容。
+- 真实 `PlanAndCommitQuest` 先验证完整成本/奖励及钱包上限，然后准备完整背包、
+  钱包、任务、经验及角色级别，由 `CommitWithPassFact(...CommitQuestAndAdventure)`
+  提交。普通低等级非特殊任务通过 `CommitQuestAndAdventure`
+  （`CharStore.Adventure.cs` `0401b34151fa296c4ea684fe28107cf349c3e588`）
+  调用原角色提交，而不是把装备或钱包独自写入另一个状态。
+
+`assess_3145_equipment_headroom` 仅接受可信完整主包占用和锁投影、明确扩格0..3
+与 job9/branch0；重复位置或未知投影拒绝。按装备位置的已占/已锁并集统计真实空位，
+检查六件必要容量，不分配任何具体槽。六件空位足够仍**不能证明七项全部可发**，
+也不能替代原资格、真实钱包、完整背包或实际事务；第七项及正式放置仍待原 C# oracle。
+
+专项：`cargo test -p dof100-domain --test native_posttutorial_capacity`，
+覆盖0..3扩格、恰六/缺一、已占且已锁的并集、快捷栏/未扩格不计、旧/未知/重复输入。

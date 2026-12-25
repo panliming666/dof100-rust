@@ -11,7 +11,9 @@ pub struct NativeEarlyCatchUpDefinition {
     pub successor_floor: u8,
 }
 
-pub const fn native_early_catch_up_definition(finished: u16) -> Option<NativeEarlyCatchUpDefinition> {
+pub const fn native_early_catch_up_definition(
+    finished: u16,
+) -> Option<NativeEarlyCatchUpDefinition> {
     let (potential_successor, successor_floor) = match finished {
         3145 => (4873, 1),
         4873 => (3146, 3),
@@ -83,16 +85,14 @@ pub fn observe_no_native_early_catch_up(
 ) -> Result<NativeEarlyCatchUpNoIncrease, NativeEarlyCatchUpError> {
     use NativeEarlyCatchUpError as E;
     let definition = native_early_catch_up_definition(finished).ok_or(E::UnknownQuest)?;
-    let (Some(job), Some(grow), Some(ordinary), Some(progression), Some(accepted), Some(completed)) =
-        (
-            facts.job,
-            facts.raw_grow,
-            facts.ordinary_campaign,
-            facts.progression_after_base,
-            facts.accepted,
-            facts.completed,
-        )
-    else {
+    let (Some(job), Some(grow), Some(ordinary), Some(progression), Some(accepted), Some(completed)) = (
+        facts.job,
+        facts.raw_grow,
+        facts.ordinary_campaign,
+        facts.progression_after_base,
+        facts.accepted,
+        facts.completed,
+    ) else {
         return Err(E::UnknownObservation);
     };
     if !ordinary || (job, grow) != (9, 0) {

@@ -60,7 +60,10 @@ fn validate(snapshot: QuestSnapshot<'_>, expected: QuestScope) -> Result<(), Que
     if snapshot.scope != expected {
         return Err(E::WrongScope);
     }
-    if !snapshot.selected || !snapshot.ordinary_eligible || !(MIN_LEVEL..=100).contains(&snapshot.level) {
+    if !snapshot.selected
+        || !snapshot.ordinary_eligible
+        || !(MIN_LEVEL..=100).contains(&snapshot.level)
+    {
         return Err(E::IneligibleCharacter);
     }
     let accepted = snapshot.accepted.contains(&QUEST);
@@ -114,8 +117,10 @@ pub fn meeting(
     if !snapshot.accepted.contains(&QUEST) {
         return Err(QuestError::NotAccepted);
     }
-    if !observed.town_phase || observed.town != DESTINATION_TOWN
-        || observed.area != DESTINATION_AREA || observed.destination_npc != DESTINATION_NPC
+    if !observed.town_phase
+        || observed.town != DESTINATION_TOWN
+        || observed.area != DESTINATION_AREA
+        || observed.destination_npc != DESTINATION_NPC
     {
         return Err(QuestError::WrongDestination);
     }
