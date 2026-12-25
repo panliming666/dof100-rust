@@ -1,10 +1,9 @@
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
     native_dgn3_free_card::{
-        NativeDgn3CardMailObservation as Mail,
-        NativeDgn3CardObservationCompleteness as Complete, NativeDgn3FreeCardObservation,
-        NativeDgn3FreeCardObservationError as E, NativeDgn3FreeCardPhase as P,
-        NativeDgn3FreeCardScope, NativeDgn3FreeCardSourceObservation,
+        NativeDgn3CardMailObservation as Mail, NativeDgn3CardObservationCompleteness as Complete,
+        NativeDgn3FreeCardObservation, NativeDgn3FreeCardObservationError as E,
+        NativeDgn3FreeCardPhase as P, NativeDgn3FreeCardScope, NativeDgn3FreeCardSourceObservation,
         NativeDgn3FreeCardStateObservation, NativeDgn3FreeCardValue,
         NativeDgn3ObservedCardBagDelta,
     },
@@ -86,10 +85,7 @@ fn actual_c46_pending_and_c42_bag_shape_are_distinct() {
     let observed = NativeDgn3FreeCardObservation::observe_pending(source, pending).unwrap();
     assert_eq!(observed.source(), source);
     assert_eq!(observed.observe_state(pending), Ok(P::PendingAtClear));
-    assert_ne!(
-        source.scope.entry.stamp.get(),
-        source.scope.entry_utc_ticks
-    );
+    assert_ne!(source.scope.entry.stamp.get(), source.scope.entry_utc_ticks);
     let saved = NativeDgn3FreeCardStateObservation {
         bag_delta: Some(NativeDgn3ObservedCardBagDelta {
             slot: 9,
@@ -131,7 +127,10 @@ fn full_mail_source_queue_and_document_are_separate_observations() {
         pending_mail_item: Some(source.reward.item),
         ..saved
     };
-    assert_eq!(observed.observe_state(reserved), Ok(P::ObservedFullMailPending));
+    assert_eq!(
+        observed.observe_state(reserved),
+        Ok(P::ObservedFullMailPending)
+    );
     let persisted_mail = NativeDgn3FreeCardStateObservation {
         mail_observation: mail(source),
         ..reserved
@@ -158,7 +157,10 @@ fn full_mail_source_queue_and_document_are_separate_observations() {
         }),
         ..delivered
     };
-    assert_eq!(observed.observe_state(duplicate_bag), Err(E::InconsistentState));
+    assert_eq!(
+        observed.observe_state(duplicate_bag),
+        Err(E::InconsistentState)
+    );
     assert_eq!(
         observed.observe_state(NativeDgn3FreeCardStateObservation {
             mail_observation: Mail::MatchingMailObserved {
@@ -213,7 +215,10 @@ fn invalid_scope_receipt_and_unknown_outcome_fail_closed() {
         story_clear_entry: Some(source.scope.entry.stamp.get()),
         ..pending
     };
-    assert_eq!(observed.observe_state(wrong_entry), Err(E::InconsistentState));
+    assert_eq!(
+        observed.observe_state(wrong_entry),
+        Err(E::InconsistentState)
+    );
     for (completeness, error) in [
         (Complete::Unknown, E::Unknown),
         (Complete::OutcomeUnknown, E::OutcomeUnknown),
@@ -242,7 +247,10 @@ fn invalid_scope_receipt_and_unknown_outcome_fail_closed() {
         }),
         ..pending
     };
-    assert_eq!(observed.observe_state(wrong_card), Err(E::InconsistentState));
+    assert_eq!(
+        observed.observe_state(wrong_card),
+        Err(E::InconsistentState)
+    );
 }
 
 #[test]

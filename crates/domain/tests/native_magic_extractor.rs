@@ -39,7 +39,10 @@ fn row(slot: u16, item: u32, id: u64) -> Row {
 }
 
 fn rows(tool_slot: u16) -> [Row; 2] {
-    [row(9, SOURCE_SHOULDER, 1), row(tool_slot, MAGIC_EXTRACTOR, 2)]
+    [
+        row(9, SOURCE_SHOULDER, 1),
+        row(tool_slot, MAGIC_EXTRACTOR, 2),
+    ]
 }
 
 fn observation(rows: &[Row], stage: Option<u8>) -> Observation<'_> {
@@ -99,19 +102,25 @@ fn source_shortcuts_and_unlocked_consumable_tab_boundaries_no_wrong_slot10() {
             assert_eq!(position(slot, Some(stage)).unwrap(), expected);
             if expected {
                 let bag = rows(slot);
-                assert!(
-                    preflight(observation(&bag, Some(stage)), scope(), &request(slot)).is_ok()
-                );
+                assert!(preflight(observation(&bag, Some(stage)), scope(), &request(slot)).is_ok());
             }
         }
         let old_misplaced = rows(10);
         assert_eq!(
-            preflight(observation(&old_misplaced, Some(stage)), scope(), &request(10)),
+            preflight(
+                observation(&old_misplaced, Some(stage)),
+                scope(),
+                &request(10)
+            ),
             Err(E::IllegalToolPosition)
         );
         let locked_end = rows(end + 1);
         assert_eq!(
-            preflight(observation(&locked_end, Some(stage)), scope(), &request(end + 1)),
+            preflight(
+                observation(&locked_end, Some(stage)),
+                scope(),
+                &request(end + 1)
+            ),
             Err(E::IllegalToolPosition)
         );
     }
@@ -124,46 +133,120 @@ fn complete_owned_bag_locks_and_profession_are_required() {
     let bag = rows(3);
     let actual = observation(&bag, Some(0));
     for unknown in [
-        Observation { complete_bag: false, ..actual },
-        Observation { complete_locks: false, ..actual },
-        Observation { original_rules_verified: false, ..actual },
-        Observation { profession: Profession { verified_current: false, ..actual.profession }, ..actual },
-        Observation { expansion_stage: None, ..actual },
-    ] {
-        assert_eq!(preflight(unknown, scope(), &request(3)), Err(E::UnknownState));
-    }
-    for profession in [
-        Profession { job: 0, ..actual.profession },
-        Profession { job: 2, ..actual.profession },
-        Profession { rank: 0, ..actual.profession },
-        Profession { character_level: 0, ..actual.profession },
-        Profession { rank: 12, ..actual.profession },
+        Observation {
+            complete_bag: false,
+            ..actual
+        },
+        Observation {
+            complete_locks: false,
+            ..actual
+        },
+        Observation {
+            original_rules_verified: false,
+            ..actual
+        },
+        Observation {
+            profession: Profession {
+                verified_current: false,
+                ..actual.profession
+            },
+            ..actual
+        },
+        Observation {
+            expansion_stage: None,
+            ..actual
+        },
     ] {
         assert_eq!(
-            preflight(Observation { profession, ..actual }, scope(), &request(3)),
+            preflight(unknown, scope(), &request(3)),
+            Err(E::UnknownState)
+        );
+    }
+    for profession in [
+        Profession {
+            job: 0,
+            ..actual.profession
+        },
+        Profession {
+            job: 2,
+            ..actual.profession
+        },
+        Profession {
+            rank: 0,
+            ..actual.profession
+        },
+        Profession {
+            character_level: 0,
+            ..actual.profession
+        },
+        Profession {
+            rank: 12,
+            ..actual.profession
+        },
+    ] {
+        assert_eq!(
+            preflight(
+                Observation {
+                    profession,
+                    ..actual
+                },
+                scope(),
+                &request(3)
+            ),
             Err(E::WrongProfession)
         );
     }
     for gate in [
         Observation { town: 38, ..actual },
         Observation { area: 0, ..actual },
-        Observation { ready: false, ..actual },
-        Observation { no_active_run: false, ..actual },
-        Observation { confirmed_area_report: false, ..actual },
+        Observation {
+            ready: false,
+            ..actual
+        },
+        Observation {
+            no_active_run: false,
+            ..actual
+        },
+        Observation {
+            confirmed_area_report: false,
+            ..actual
+        },
     ] {
         assert_eq!(preflight(gate, scope(), &request(3)), Err(E::WrongGate));
     }
     for wrong in [
-        Scope { realm: NativeRealmKey::new(nz(2)), ..scope() },
-        Scope { owner: AccountId::new(2).unwrap(), ..scope() },
-        Scope { role: CharacterId::new(2).unwrap(), ..scope() },
-        Scope { role_revision: 15, ..scope() },
+        Scope {
+            realm: NativeRealmKey::new(nz(2)),
+            ..scope()
+        },
+        Scope {
+            owner: AccountId::new(2).unwrap(),
+            ..scope()
+        },
+        Scope {
+            role: CharacterId::new(2).unwrap(),
+            ..scope()
+        },
+        Scope {
+            role_revision: 15,
+            ..scope()
+        },
     ] {
         assert_eq!(preflight(actual, wrong, &request(3)), Err(E::WrongScope));
     }
-    let lower = Scope { stage: ContentStage::Level95, ..scope() };
+    let lower = Scope {
+        stage: ContentStage::Level95,
+        ..scope()
+    };
     assert_eq!(
-        preflight(Observation { scope: lower, ..actual }, lower, &request(3)),
+        preflight(
+            Observation {
+                scope: lower,
+                ..actual
+            },
+            lower,
+            &request(3)
+        ),
         Err(E::UnsupportedStage)
     );
 }
@@ -174,33 +257,92 @@ fn wrong_inputs_unknown_metadata_and_malformed_exact_request_do_not_prepare() {
     let template = observation(&base, Some(0));
     let mut unknown_gear = base;
     unknown_gear[0].item = 100050921;
-    assert_eq!(preflight(observation(&unknown_gear, Some(0)), scope(), &request(3)), Err(E::UnsupportedGear));
+    assert_eq!(
+        preflight(observation(&unknown_gear, Some(0)), scope(), &request(3)),
+        Err(E::UnsupportedGear)
+    );
     let mut unknown_tool = base;
     unknown_tool[1].item = 2600483;
-    assert_eq!(preflight(observation(&unknown_tool, Some(0)), scope(), &request(3)), Err(E::UnsupportedTool));
+    assert_eq!(
+        preflight(observation(&unknown_tool, Some(0)), scope(), &request(3)),
+        Err(E::UnsupportedTool)
+    );
     for index in 0..2 {
         let mut locked = base;
         locked[index].locked = true;
-        assert_eq!(preflight(observation(&locked, Some(0)), scope(), &request(3)), Err(E::Locked));
+        assert_eq!(
+            preflight(observation(&locked, Some(0)), scope(), &request(3)),
+            Err(E::Locked)
+        );
         let mut unknown = base;
         unknown[index].metadata_complete = false;
-        assert_eq!(preflight(observation(&unknown, Some(0)), scope(), &request(3)), Err(E::UnknownState));
+        assert_eq!(
+            preflight(observation(&unknown, Some(0)), scope(), &request(3)),
+            Err(E::UnknownState)
+        );
         let mut missing_id = base;
         missing_id[index].local_instance = None;
-        assert_eq!(preflight(observation(&missing_id, Some(0)), scope(), &request(3)), Err(E::InvalidInstance));
+        assert_eq!(
+            preflight(observation(&missing_id, Some(0)), scope(), &request(3)),
+            Err(E::InvalidInstance)
+        );
     }
     for bad in [
-        Row { fused: true, ..base[0] },
-        Row { no_disassembly: true, ..base[0] },
-        Row { rental: true, ..base[0] },
-        Row { count: 2, ..base[0] },
+        Row {
+            fused: true,
+            ..base[0]
+        },
+        Row {
+            no_disassembly: true,
+            ..base[0]
+        },
+        Row {
+            rental: true,
+            ..base[0]
+        },
+        Row {
+            count: 2,
+            ..base[0]
+        },
     ] {
-        assert_eq!(preflight(observation(&[bad, base[1]], Some(0)), scope(), &request(3)), Err(E::UnsupportedGear));
+        assert_eq!(
+            preflight(observation(&[bad, base[1]], Some(0)), scope(), &request(3)),
+            Err(E::UnsupportedGear)
+        );
     }
-    assert_eq!(preflight(observation(&[base[0]], Some(0)), scope(), &request(3)), Err(E::MissingTool));
-    assert_eq!(preflight(observation(&[base[1]], Some(0)), scope(), &request(3)), Err(E::MissingGear));
-    assert_eq!(preflight(observation(&[base[0], base[1], row(3, MAGIC_EXTRACTOR, 3)], Some(0)), scope(), &request(3)), Err(E::InvalidBag));
-    assert_eq!(preflight(observation(&[base[0], Row { local_instance: base[0].local_instance, ..base[1] }], Some(0)), scope(), &request(3)), Err(E::InvalidBag));
+    assert_eq!(
+        preflight(observation(&[base[0]], Some(0)), scope(), &request(3)),
+        Err(E::MissingTool)
+    );
+    assert_eq!(
+        preflight(observation(&[base[1]], Some(0)), scope(), &request(3)),
+        Err(E::MissingGear)
+    );
+    assert_eq!(
+        preflight(
+            observation(&[base[0], base[1], row(3, MAGIC_EXTRACTOR, 3)], Some(0)),
+            scope(),
+            &request(3)
+        ),
+        Err(E::InvalidBag)
+    );
+    assert_eq!(
+        preflight(
+            observation(
+                &[
+                    base[0],
+                    Row {
+                        local_instance: base[0].local_instance,
+                        ..base[1]
+                    }
+                ],
+                Some(0)
+            ),
+            scope(),
+            &request(3)
+        ),
+        Err(E::InvalidBag)
+    );
     for bad in [
         request(u16::MAX),
         request(9),
@@ -211,5 +353,8 @@ fn wrong_inputs_unknown_metadata_and_malformed_exact_request_do_not_prepare() {
     ] {
         assert_eq!(preflight(template, scope(), &bad), Err(E::InvalidRequest));
     }
-    assert_eq!(preflight(template, scope(), &request(3)[..9]), Err(E::InvalidRequest));
+    assert_eq!(
+        preflight(template, scope(), &request(3)[..9]),
+        Err(E::InvalidRequest)
+    );
 }

@@ -163,9 +163,7 @@ impl NativeDgn3FreeCardObservation {
         let mail_observed = match actual.mail_observation {
             NativeDgn3CardMailObservation::NoneObserved => false,
             NativeDgn3CardMailObservation::MatchingMailObserved { scope, item, count }
-                if scope == self.source.scope
-                    && item == self.source.reward.item
-                    && count == 1 =>
+                if scope == self.source.scope && item == self.source.reward.item && count == 1 =>
             {
                 true
             }
