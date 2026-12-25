@@ -76,8 +76,8 @@ const QUEST_AUTH_USER: &str = "dof100_rust_pinned_quest_test@localhost";
 const QUEST_SCHEMA_VERSION: u32 = 13;
 const QUEST_NAME_MODE: u8 = 9;
 const STORY_ENTRY_DB: &str = "dof100_rust_pinned_story_entry_test";
-const STORY_ENTRY_USER: &str = "dof100_rust_pinned_story_entry_test";
-const STORY_ENTRY_AUTH_USER: &str = "dof100_rust_pinned_story_entry_test@localhost";
+const STORY_ENTRY_USER: &str = "dof100_rust_story_entry_test";
+const STORY_ENTRY_AUTH_USER: &str = "dof100_rust_story_entry_test@localhost";
 const STORY_ENTRY_SCHEMA_VERSION: u32 = 14;
 const STORY_ENTRY_NAME_MODE: u8 = 10;
 
