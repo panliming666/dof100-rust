@@ -1,6 +1,8 @@
 //! Closed ordinary entry data for the source-proven native fresh realm only.
 //! Pure typed descriptions and plans, not actual role/account authority, perks, C4 ACK or Town.
-use crate::{DEFAULT_FATIGUE_LIMIT, FatigueDay, FatigueState, native_fresh_role::NativeFreshRoleProfile};
+use crate::{
+    DEFAULT_FATIGUE_LIMIT, FatigueDay, FatigueState, native_fresh_role::NativeFreshRoleProfile,
+};
 
 // Same representable synthetic creation clock range as NativeFreshRoleProfile; no arbitrary epoch.
 const MAX_UTC_SECONDS: i64 = 253402271999;
@@ -14,7 +16,8 @@ pub enum NativeEntryStateError {
 }
 
 fn supported_day(day: FatigueDay) -> bool {
-    (FatigueDay::from_unix_seconds(0)..=FatigueDay::from_unix_seconds(MAX_UTC_SECONDS)).contains(&day)
+    (FatigueDay::from_unix_seconds(0)..=FatigueDay::from_unix_seconds(MAX_UTC_SECONDS))
+        .contains(&day)
 }
 
 /// Description of one role's sole current base-fatigue ledger in this limited ordinary scope.
@@ -85,14 +88,20 @@ impl NativeEntryRoleState {
     /// Same original day normalization as the established generic fatigue ledger.
     /// No entry cost/bonus/new items or actual write. Existing current role must authorize
     /// the new state in its repository, and the original C4 pre-ACK state must be retained.
-    pub fn plan_daily_refresh(&self, trusted_day: FatigueDay) -> Result<Self, NativeEntryStateError> {
+    pub fn plan_daily_refresh(
+        &self,
+        trusted_day: FatigueDay,
+    ) -> Result<Self, NativeEntryStateError> {
         use NativeEntryStateError as E;
         if !supported_day(trusted_day) {
             return Err(E::InvalidDay);
         }
         let mut next = self.clone();
         if next.fatigue.refresh(trusted_day) {
-            next.refresh_count = self.refresh_count.checked_add(1).ok_or(E::InvalidRevision)?;
+            next.refresh_count = self
+                .refresh_count
+                .checked_add(1)
+                .ok_or(E::InvalidRevision)?;
         }
         Ok(next)
     }
