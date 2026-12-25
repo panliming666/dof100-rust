@@ -546,3 +546,6 @@ impl MysqlPinnedJob9QuestRepository {
         })
     }
 }
+
+#[path = "pinned_native_job9_quest_response.rs"]
+mod c31_response;
