@@ -1,7 +1,7 @@
 -- Explicit independent native birth fixture schema v14, NOT a v1-v13 upgrade
 -- or original C# storage. Use only a fresh isolated MySQL 8.4 Unix socket.
 CREATE DATABASE dof100_rust_pinned_story_entry_test;
-CREATE USER 'dof100_rust_pinned_story_entry_test'@'localhost' IDENTIFIED BY '__PASSWORD_HEX__';
+CREATE USER 'dof100_rust_story_entry_test'@'localhost' IDENTIFIED BY '__PASSWORD_HEX__';
 USE dof100_rust_pinned_story_entry_test;
 CREATE TABLE pinned_skill_schema (
     singleton TINYINT UNSIGNED PRIMARY KEY,
@@ -105,8 +105,8 @@ BEGIN
     END IF;
 END//
 DELIMITER ;
-GRANT SELECT ON dof100_rust_pinned_story_entry_test.pinned_skill_schema TO 'dof100_rust_pinned_story_entry_test'@'localhost';
-GRANT SELECT,UPDATE (next_id,world_revision,shared_document_state) ON dof100_rust_pinned_story_entry_test.pinned_skill_realms TO 'dof100_rust_pinned_story_entry_test'@'localhost';
-GRANT SELECT,UPDATE (roster_revision) ON dof100_rust_pinned_story_entry_test.pinned_skill_accounts TO 'dof100_rust_pinned_story_entry_test'@'localhost';
-GRANT SELECT,INSERT,UPDATE (role_revision,live_payload,entry_revision,entry_payload) ON dof100_rust_pinned_story_entry_test.pinned_skill_roles TO 'dof100_rust_pinned_story_entry_test'@'localhost';
-GRANT SELECT,INSERT,UPDATE (revision,payload) ON dof100_rust_pinned_story_entry_test.pinned_skill_documents TO 'dof100_rust_pinned_story_entry_test'@'localhost';
+GRANT SELECT ON dof100_rust_pinned_story_entry_test.pinned_skill_schema TO 'dof100_rust_story_entry_test'@'localhost';
+GRANT SELECT,UPDATE (next_id,world_revision,shared_document_state) ON dof100_rust_pinned_story_entry_test.pinned_skill_realms TO 'dof100_rust_story_entry_test'@'localhost';
+GRANT SELECT,UPDATE (roster_revision) ON dof100_rust_pinned_story_entry_test.pinned_skill_accounts TO 'dof100_rust_story_entry_test'@'localhost';
+GRANT SELECT,INSERT,UPDATE (role_revision,live_payload,entry_revision,entry_payload) ON dof100_rust_pinned_story_entry_test.pinned_skill_roles TO 'dof100_rust_story_entry_test'@'localhost';
+GRANT SELECT,INSERT,UPDATE (revision,payload) ON dof100_rust_pinned_story_entry_test.pinned_skill_documents TO 'dof100_rust_story_entry_test'@'localhost';
