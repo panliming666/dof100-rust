@@ -24,6 +24,13 @@ use dof100_domain::{
 };
 use std::sync::RwLock;
 
+#[path = "memory_native_pinned_shared_document.rs"]
+mod shared_document;
+pub(super) use shared_document::MemorySharedDocumentState;
+pub use shared_document::{
+    MemoryNativeSharedDocumentError, NativePinnedMemorySharedDocumentObservation,
+};
+
 #[path = "memory_native_pinned_selection.rs"]
 mod selection;
 pub use selection::{
@@ -349,7 +356,9 @@ impl MemoryNativeBirthRepository {
     /// Fresh empty synthetic realm in the approved profile only; no import, mode change or real login.
     pub fn new_pinned_synthetic(genesis: SyntheticBirthRealm, profile_id: &str) -> Result<Self, E> {
         let profile = VerifiedNativeNameProfile::require(profile_id).map_err(E::PinnedProfile)?;
-        let state = RealmState::<NativePinnedCommittedRoleRecord>::genesis(genesis)?;
+        let mut state = RealmState::<NativePinnedCommittedRoleRecord>::genesis(genesis)?;
+        // This constructor is a genuine new empty closed realm; no legacy/import path exists.
+        state.shared_document = Some(MemorySharedDocumentState::FreshAbsent);
         state.pinned_view(profile)?;
         Ok(Self {
             realm: RwLock::new(RealmMode::Pinned { profile, state }),

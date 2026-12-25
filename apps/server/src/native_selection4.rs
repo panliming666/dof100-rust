@@ -3,7 +3,7 @@ use crate::TrustedNativeCreation5Selection;
 use dof100_domain::AccountId;
 use dof100_storage::memory_native_birth::{
     MemoryNativeBirthRepository, MemoryNativeSelectionError, NativePinnedMemorySelectionAdmission,
-    NativePinnedMemorySelectionList,
+    NativePinnedMemorySelectionList, NativePinnedMemorySharedDocumentObservation,
 };
 use dof100_wire::{NativeRoster2, NativeRoster2Row, NativeSelection4Request};
 
@@ -96,6 +96,27 @@ impl<'a> NativeSelection4Service<'a> {
             .map_err(|_| NativeSelection4Error::InvalidRequest)?;
         self.repository
             .observe_selection_admission(caller, &issued.list, request.roster_index())
+            .map_err(NativeSelection4Error::Storage)
+    }
+
+    /// The actual same-repository saved pristine document is checked with the full list and
+    /// role under one lock. Still pending; no selected/online/Town or C4 ACK.
+    pub fn observe_document_confirmed_pending_admission(
+        &self,
+        caller: AccountId,
+        issued: &IssuedNativeSelection4List<'a>,
+        body: &[u8],
+        document: &NativePinnedMemorySharedDocumentObservation<'a>,
+    ) -> Result<NativePinnedMemorySelectionAdmission<'a>, NativeSelection4Error> {
+        let request = NativeSelection4Request::decode(body)
+            .map_err(|_| NativeSelection4Error::InvalidRequest)?;
+        self.repository
+            .observe_document_confirmed_selection_admission(
+                caller,
+                &issued.list,
+                request.roster_index(),
+                document,
+            )
             .map_err(NativeSelection4Error::Storage)
     }
 }

@@ -35,14 +35,15 @@ pub use fresh_deletion::{
 #[path = "memory_native_pinned_birth.rs"]
 mod pinned;
 pub use pinned::{
-    MemoryNativeSelectionError, MemoryPinnedFreshDeletionReceipt, MemoryPinnedSkill179Receipt,
-    MemoryPinnedStarterMoveReceipt, MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt,
-    MemoryPinnedTutorialStart, NativePinnedBirthAccountObservation, NativePinnedBirthReceipt,
-    NativePinnedCeraObservation, NativePinnedCommittedRoleRecord,
+    MemoryNativeSelectionError, MemoryNativeSharedDocumentError, MemoryPinnedFreshDeletionReceipt,
+    MemoryPinnedSkill179Receipt, MemoryPinnedStarterMoveReceipt, MemoryPinnedTutorialLevelReceipt,
+    MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart, NativePinnedBirthAccountObservation,
+    NativePinnedBirthReceipt, NativePinnedCeraObservation, NativePinnedCommittedRoleRecord,
     NativePinnedFreshDeletionSelection, NativePinnedMemorySelectionAdmission,
-    NativePinnedMemorySelectionList, NativePinnedMemorySkill179Selection,
-    NativePinnedMemoryStarterSelection, NativePinnedMemoryTutorialSession,
-    PinnedFreshRoleDeletionRequest, SyntheticPinnedPostTutorialTownObservation,
+    NativePinnedMemorySelectionList, NativePinnedMemorySharedDocumentObservation,
+    NativePinnedMemorySkill179Selection, NativePinnedMemoryStarterSelection,
+    NativePinnedMemoryTutorialSession, PinnedFreshRoleDeletionRequest,
+    SyntheticPinnedPostTutorialTownObservation,
 };
 
 #[path = "memory_native_starter_move.rs"]
@@ -281,6 +282,8 @@ struct RealmState<R> {
     configured_max: i32,
     accounts: BTreeMap<AccountId, SyntheticBirthAccount>,
     roles: BTreeMap<CharacterId, R>,
+    // None = unsupported in this mode, never a fresh missing document.
+    shared_document: Option<pinned::MemorySharedDocumentState>,
 }
 impl RealmState<NativeCommittedRoleRecord> {
     fn view(&self) -> Result<NativeRealmRosterView, MemoryNativeBirthError> {
@@ -352,6 +355,7 @@ impl<R: Clone> RealmState<R> {
             configured_max: genesis.configured_max,
             accounts,
             roles: BTreeMap::new(),
+            shared_document: None,
         })
     }
 

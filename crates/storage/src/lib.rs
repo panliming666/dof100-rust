@@ -209,3 +209,5 @@ pub mod native_pinned_progression_codec;
 pub use native_pinned_progression_codec::native_pinned_skill_codec;
 
 pub mod native_live_roster;
+
+pub mod native_shared_document;
