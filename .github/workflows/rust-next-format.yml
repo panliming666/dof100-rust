@@ -28,3 +28,9 @@ jobs:
           cargo test -p dof100-server --test native_hunt_projection --locked --offline
           cargo test -p dof100-domain --test native_quest_object_contract --locked --offline
           cargo test -p dof100-wire --test native_skill_panel19 --locked --offline
+          cargo test -p dof100-domain --test native_job9_tutorial_xp --locked --offline
+          cargo test -p dof100-wire --test native_entry_quest_view --locked --offline
+          cargo test -p dof100-wire --test native_legacy_pc_claims --locked --offline
+          cargo test -p dof100-domain --test content_stage --locked --offline
+          cargo test -p dof100-server --test content_stage_config --locked --offline
+          cargo test -p dof100-domain --test native_stage_manifest --locked --offline

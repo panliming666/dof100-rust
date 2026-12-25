@@ -364,6 +364,8 @@ pub mod black_crow_reset;
 pub mod native_fixed_tutorial_gold;
 pub mod native_skill179;
 
+pub mod content_stage;
 pub mod native_entry_state;
 pub mod native_hunt_batch;
 pub mod native_job9_tutorial_xp;
+pub mod native_stage_manifest;

@@ -1308,8 +1308,10 @@ impl MysqlPinnedSkillRepository {
             }
             let entry=locked.entry.as_ref().map(|state|state.current(identity.id)).transpose()?;
             if entry.as_ref().map(MysqlPinnedCurrentEntryState::role_record)!=expected_entry.as_ref(){ return Err(E::InvalidRecord); }
-            if let (Some(before),Some(after))=(&current.entry,&locked.entry){
-                if !before.same_account(after)||!before.roles_preserved_in(after){ return Err(E::InvalidRecord); }
+            if let (Some(before), Some(after)) = (&current.entry, &locked.entry)
+                && (!before.same_account(after) || !before.roles_preserved_in(after))
+            {
+                return Err(E::InvalidRecord);
             }
             Ok(MysqlPinnedSkillBirthReceipt { role, account, live_roster, entry, roster_index: allocation.roster_index(), next_id: locked.next_id })
         })

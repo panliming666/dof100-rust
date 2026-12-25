@@ -237,6 +237,8 @@ impl NativeJob9TutorialXpLedger {
     }
 
     /// Observed actual load at the exact next room/coordinates (no skipping or invented path).
+    /// An exact current-room observation at the current revision is a C37 readiness replay:
+    /// no new room, experience, revision, or terminal marker, even after the last death.
     /// This narrow oracle traversal is not a general C45 navigation implementation.
     pub fn plan_loaded(
         &self,
@@ -250,6 +252,13 @@ impl NativeJob9TutorialXpLedger {
         use NativeJob9TutorialXpError as E;
         self.verify_scope(scope, expected_revision)?;
         self.validate(actual_xp)?;
+        if let Some(room) = self.loaded_room().filter(|room| room.map == map) {
+            return if (room.x, room.y) == (x, y) {
+                Ok(self.clone())
+            } else {
+                Err(E::WrongRoom)
+            };
+        }
         if self.is_complete() {
             return Err(E::AlreadyComplete);
         }
