@@ -182,42 +182,110 @@ fn rejects_unknown_or_unsupported_current_growth_context() {
     let skills = rows();
     let xp = OriginalLevelXp::level_one();
     let known = facts(xp, &skills, NaturalPoints { sp: 0, tp: 0 });
-    let project = |facts| {
-        project_native_job9_untrained_growth(&birth, facts, ProgressionPolicy::default())
-    };
+    let project =
+        |facts| project_native_job9_untrained_growth(&birth, facts, ProgressionPolicy::default());
     for unknown in [
         Facts { job: None, ..known },
-        Facts { raw_grow: None, ..known },
-        Facts { progression: None, ..known },
-        Facts { skills: None, ..known },
-        Facts { sp_spent: None, ..known },
-        Facts { tp_spent: None, ..known },
-        Facts { sp_bonus: None, ..known },
-        Facts { tp_bonus: None, ..known },
-        Facts { profession_absent: None, ..known },
-        Facts { contract_absent: None, ..known },
-        Facts { accepted_quests: None, ..known },
-        Facts { completed_quests: None, ..known },
-        Facts { available_points: None, ..known },
+        Facts {
+            raw_grow: None,
+            ..known
+        },
+        Facts {
+            progression: None,
+            ..known
+        },
+        Facts {
+            skills: None,
+            ..known
+        },
+        Facts {
+            sp_spent: None,
+            ..known
+        },
+        Facts {
+            tp_spent: None,
+            ..known
+        },
+        Facts {
+            sp_bonus: None,
+            ..known
+        },
+        Facts {
+            tp_bonus: None,
+            ..known
+        },
+        Facts {
+            profession_absent: None,
+            ..known
+        },
+        Facts {
+            contract_absent: None,
+            ..known
+        },
+        Facts {
+            accepted_quests: None,
+            ..known
+        },
+        Facts {
+            completed_quests: None,
+            ..known
+        },
+        Facts {
+            available_points: None,
+            ..known
+        },
     ] {
         assert_eq!(project(unknown), Err(E::UnknownObservation));
     }
     for unsupported in [
-        Facts { sp_spent: Some(1), ..known },
-        Facts { tp_spent: Some(1), ..known },
-        Facts { sp_bonus: Some(1), ..known },
-        Facts { tp_bonus: Some(1), ..known },
-        Facts { profession_absent: Some(false), ..known },
-        Facts { contract_absent: Some(false), ..known },
-        Facts { accepted_quests: Some(&[6413]), ..known },
-        Facts { completed_quests: Some(&[6413]), ..known },
+        Facts {
+            sp_spent: Some(1),
+            ..known
+        },
+        Facts {
+            tp_spent: Some(1),
+            ..known
+        },
+        Facts {
+            sp_bonus: Some(1),
+            ..known
+        },
+        Facts {
+            tp_bonus: Some(1),
+            ..known
+        },
+        Facts {
+            profession_absent: Some(false),
+            ..known
+        },
+        Facts {
+            contract_absent: Some(false),
+            ..known
+        },
+        Facts {
+            accepted_quests: Some(&[6413]),
+            ..known
+        },
+        Facts {
+            completed_quests: Some(&[6413]),
+            ..known
+        },
     ] {
         assert_eq!(project(unsupported), Err(E::UnsupportedSkillContext));
     }
     for wrong in [
-        Facts { job: Some(10), ..known },
-        Facts { raw_grow: Some(1), ..known },
-        Facts { raw_grow: Some(16), ..known },
+        Facts {
+            job: Some(10),
+            ..known
+        },
+        Facts {
+            raw_grow: Some(1),
+            ..known
+        },
+        Facts {
+            raw_grow: Some(16),
+            ..known
+        },
     ] {
         assert_eq!(project(wrong), Err(E::WrongCareer));
     }

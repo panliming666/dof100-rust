@@ -84,9 +84,12 @@ pub fn project_native_job9_untrained_growth(
     {
         return Err(E::WrongCareer);
     }
-    let (Some(sp_spent), Some(tp_spent), Some(sp_bonus), Some(tp_bonus)) =
-        (facts.sp_spent, facts.tp_spent, facts.sp_bonus, facts.tp_bonus)
-    else {
+    let (Some(sp_spent), Some(tp_spent), Some(sp_bonus), Some(tp_bonus)) = (
+        facts.sp_spent,
+        facts.tp_spent,
+        facts.sp_bonus,
+        facts.tp_bonus,
+    ) else {
         return Err(E::UnknownObservation);
     };
     let (Some(profession_absent), Some(contract_absent), Some(accepted), Some(completed)) = (
