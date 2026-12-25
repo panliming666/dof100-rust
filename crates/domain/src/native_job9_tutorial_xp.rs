@@ -97,13 +97,26 @@ pub struct NativeJob9TutorialXpLedger {
 fn verified_rooms() -> Result<&'static [TutorialRoom], NativeJob9TutorialXpError> {
     use NativeJob9TutorialXpError as E;
     let route = ordinary_tutorial(9).ok_or(E::InvalidLedger)?;
-    if route.dungeon != 10001 || route.boss_map != 61013 || !route.boss_actors.is_empty()
+    if route.dungeon != 10001
+        || route.boss_map != 61013
+        || !route.boss_actors.is_empty()
         || route.rooms.len() != ROOM_COUNT
-        || route.rooms.iter().zip([0, 2, 2, 3, 4, 4, 1]).enumerate().any(|(i, (room, count))| {
-            room.map != 61007 + i as u32 || room.x != i as u8 || room.y != 0
-                || room.enemies.len() != count
-                || room.enemies.iter().enumerate().any(|(j, &actor)| actor != 401 + j as u16)
-        })
+        || route
+            .rooms
+            .iter()
+            .zip([0, 2, 2, 3, 4, 4, 1])
+            .enumerate()
+            .any(|(i, (room, count))| {
+                room.map != 61007 + i as u32
+                    || room.x != i as u8
+                    || room.y != 0
+                    || room.enemies.len() != count
+                    || room
+                        .enemies
+                        .iter()
+                        .enumerate()
+                        .any(|(j, &actor)| actor != 401 + j as u16)
+            })
     {
         return Err(E::InvalidLedger);
     }
@@ -111,11 +124,15 @@ fn verified_rooms() -> Result<&'static [TutorialRoom], NativeJob9TutorialXpError
 }
 
 fn check_birth(birth: &NativeFreshRoleProfile) -> Result<(), NativeJob9TutorialXpError> {
-    if birth.career().job() != 9 || birth.career().branch() != 0
-        || birth.career().level() != 1 || birth.career().awakening_stage() != 0
+    if birth.career().job() != 9
+        || birth.career().branch() != 0
+        || birth.career().level() != 1
+        || birth.career().awakening_stage() != 0
         || birth.progression() != OriginalLevelXp::level_one()
-        || birth.sp_spent() != 0 || birth.tutorial_finished()
-        || !birth.raw_accepted_quests().is_empty() || !birth.raw_completed_quests().is_empty()
+        || birth.sp_spent() != 0
+        || birth.tutorial_finished()
+        || !birth.raw_accepted_quests().is_empty()
+        || !birth.raw_completed_quests().is_empty()
     {
         return Err(NativeJob9TutorialXpError::WrongCareer);
     }
@@ -147,7 +164,12 @@ impl NativeJob9TutorialXpLedger {
         if actual_xp != OriginalLevelXp::level_one() {
             return Err(E::InconsistentExperience);
         }
-        Ok(Self { scope, room: None, killed: 0, revision: 0 })
+        Ok(Self {
+            scope,
+            room: None,
+            killed: 0,
+            revision: 0,
+        })
     }
 
     pub fn scope(&self) -> NativeJob9TutorialScope {
@@ -158,7 +180,8 @@ impl NativeJob9TutorialXpLedger {
     }
     pub fn loaded_room(&self) -> Option<TutorialRoom> {
         let rooms = verified_rooms().ok()?;
-        self.room.and_then(|idx| rooms.get(usize::from(idx)).copied())
+        self.room
+            .and_then(|idx| rooms.get(usize::from(idx)).copied())
     }
     pub fn credited_count(&self) -> u32 {
         self.killed.count_ones()
@@ -170,7 +193,11 @@ impl NativeJob9TutorialXpLedger {
         self.room == Some(6) && self.killed == ALL_KILLS
     }
 
-    fn verify_scope(&self, scope: NativeJob9TutorialScope, revision: u64) -> Result<(), NativeJob9TutorialXpError> {
+    fn verify_scope(
+        &self,
+        scope: NativeJob9TutorialScope,
+        revision: u64,
+    ) -> Result<(), NativeJob9TutorialXpError> {
         use NativeJob9TutorialXpError as E;
         if self.scope != scope {
             return Err(E::WrongScope);
@@ -190,7 +217,8 @@ impl NativeJob9TutorialXpLedger {
             let start = before_room(rooms, i);
             let prior = prefix_mask(start);
             let through = prefix_mask(start + room.enemies.len());
-            if self.killed & prior != prior || self.killed & !through != 0
+            if self.killed & prior != prior
+                || self.killed & !through != 0
                 || self.revision != u64::from(index) + 1 + u64::from(self.credited_count())
             {
                 return Err(E::InvalidLedger);
@@ -265,11 +293,18 @@ impl NativeJob9TutorialXpLedger {
         if room.map != evidence.map {
             return Err(E::WrongRoom);
         }
-        let actor_index = room.enemies.iter().position(|&actor| actor == evidence.actor)
+        let actor_index = room
+            .enemies
+            .iter()
+            .position(|&actor| actor == evidence.actor)
             .ok_or(E::UnknownActor)?;
         let bit = 1_u16 << (before_room(rooms, i) + actor_index);
         if self.killed & bit != 0 {
-            return Ok(NativeJob9TutorialDeathPlan { next: self.clone(), progression: None, completion: None });
+            return Ok(NativeJob9TutorialDeathPlan {
+                next: self.clone(),
+                progression: None,
+                completion: None,
+            });
         }
         if self.is_complete() {
             return Err(E::AlreadyComplete);
@@ -284,7 +319,11 @@ impl NativeJob9TutorialXpLedger {
         } else {
             None
         };
-        Ok(NativeJob9TutorialDeathPlan { next, progression: Some(progression), completion })
+        Ok(NativeJob9TutorialDeathPlan {
+            next,
+            progression: Some(progression),
+            completion,
+        })
     }
 
     pub fn completion_candidate(
@@ -295,7 +334,10 @@ impl NativeJob9TutorialXpLedger {
         if !self.is_complete() {
             return Err(NativeJob9TutorialXpError::NotComplete);
         }
-        Ok(NativeJob9TutorialCompletion { scope: self.scope, revision: self.revision })
+        Ok(NativeJob9TutorialCompletion {
+            scope: self.scope,
+            revision: self.revision,
+        })
     }
 
     /// Original floor only after the complete supported route: no user-driven mid-run grant.
@@ -308,8 +350,13 @@ impl NativeJob9TutorialXpLedger {
     ) -> Result<LevelProgressionPlan, NativeJob9TutorialXpError> {
         self.verify_scope(scope, expected_revision)?;
         self.completion_candidate(actual_xp)?;
-        let floor = experience_for_level(2).map_err(|_| NativeJob9TutorialXpError::InvalidLedger)?;
-        let remaining = if actual_xp.level() < 2 { floor.saturating_sub(actual_xp.total_exp()) } else { 0 };
+        let floor =
+            experience_for_level(2).map_err(|_| NativeJob9TutorialXpError::InvalidLedger)?;
+        let remaining = if actual_xp.level() < 2 {
+            floor.saturating_sub(actual_xp.total_exp())
+        } else {
+            0
+        };
         Ok(actual_xp.plan_verified_amount(remaining))
     }
 
@@ -342,7 +389,13 @@ impl NativeJob9TutorialXpLedger {
         if bytes.len() != NATIVE_JOB9_TUTORIAL_LEDGER_BYTES || &bytes[..4] != MAGIC {
             return Err(E::InvalidLedger);
         }
-        let initial = Self { scope: expected_scope, room: None, killed: 0, revision: 0 }.encode_canonical();
+        let initial = Self {
+            scope: expected_scope,
+            room: None,
+            killed: 0,
+            revision: 0,
+        }
+        .encode_canonical();
         if bytes[4..36] != initial[4..36] {
             return Err(E::WrongScope);
         }
