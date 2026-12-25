@@ -501,3 +501,5 @@ pub mod native_basic_mood_display;
 pub mod native_palace_177_route_metadata;
 pub mod native_regular_potion_metadata;
 pub mod native_weapon_grade_109;
+
+pub mod native_dark_courtyard_route_metadata;
