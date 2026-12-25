@@ -222,18 +222,18 @@ pub fn plan_4873_wallet(
         || !(2..=100).contains(&snapshot.level)
         || snapshot.accepted.contains(&FIRST_STORY_QUEST)
         || !snapshot.completed.contains(&FIRST_STORY_QUEST)
-        || snapshot.accepted.iter().filter(|&&id| id == FIRST_TOWN_QUEST).count() != 1
+        || snapshot
+            .accepted
+            .iter()
+            .filter(|&&id| id == FIRST_TOWN_QUEST)
+            .count()
+            != 1
         || snapshot.completed.contains(&FIRST_TOWN_QUEST)
         || !snapshot.saved_meeting_ready
     {
         return None;
     }
-    let layout = validate_job9_reward_layout(
-        FIRST_TOWN_QUEST,
-        snapshot.job,
-        snapshot.growth,
-        &[],
-    )?;
+    let layout = validate_job9_reward_layout(FIRST_TOWN_QUEST, snapshot.job, snapshot.growth, &[])?;
     let expected_gold = snapshot.current_gold.filter(|&gold| gold >= 0)?;
     let gold_after = expected_gold.checked_add(i32::try_from(layout.base_gold.amount()).ok()?)?;
     Some(TownWalletCandidate {
