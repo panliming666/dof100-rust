@@ -207,7 +207,9 @@ pub fn preflight_native_npc_sale(
         }
         let (unit_price, gear) = match (slot, row.item) {
             (NATIVE_SALE_GEAR_SLOT, NATIVE_SALE_GEAR) => (NATIVE_SALE_GEAR_PRICE, true),
-            (NATIVE_SALE_MATERIAL_SLOT, NATIVE_SALE_MATERIAL) => (NATIVE_SALE_MATERIAL_PRICE, false),
+            (NATIVE_SALE_MATERIAL_SLOT, NATIVE_SALE_MATERIAL) => {
+                (NATIVE_SALE_MATERIAL_PRICE, false)
+            }
             _ => return Err(E::UnsupportedRow),
         };
         if quantity > row.count || (gear && (quantity != 1 || row.count != 1)) {
