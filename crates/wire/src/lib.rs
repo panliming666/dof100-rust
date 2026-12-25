@@ -348,3 +348,9 @@ pub use native_selection_parts::{
     ACCOUNT_TUTORIAL715_KEY, INFORM_NOTICES426_KEY, NativeSelectionListError,
     NativeSelectionStaticPart, PreparedAccountTutorial715, PreparedInformNotices426,
 };
+
+mod native_selection_legacy;
+pub use native_selection_legacy::{
+    LEGACY_PREMIUM1755_BYTES, LEGACY_PREMIUM1755_KEY, NATIVE_SELECTION4_LEGACY_BYTES,
+    PreparedLegacyPremium1755, PreparedOrdinaryLegacySelection4Body,
+};
