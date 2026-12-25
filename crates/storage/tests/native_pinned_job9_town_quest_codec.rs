@@ -182,12 +182,16 @@ fn repair_crc(bytes: &mut [u8]) {
     bytes[end..].copy_from_slice(&crc.to_le_bytes());
 }
 
-
 fn moved() -> (Vec<u8>, ValidatedNativePinnedJob9TownMove) {
     let (bytes, historical) = terminal();
     let codec = NativePinnedJob9TownMoveCodec::new(nz(1), PROFILE).unwrap();
     let proposal = codec
-        .plan(&bytes, &historical, trusted(&historical), request(&historical))
+        .plan(
+            &bytes,
+            &historical,
+            trusted(&historical),
+            request(&historical),
+        )
         .unwrap();
     (proposal.after_bytes().to_vec(), proposal.after().clone())
 }
@@ -217,7 +221,9 @@ fn original_first_acceptance_keeps_moved_shoulder_and_uses_current_revision() {
     let codec = NativePinnedJob9TownQuestCodec::new(nz(1), PROFILE).unwrap();
     let gate = quest_gate(&before);
     let candidate = codec.plan_first(&bytes, &before, gate, 3145).unwrap();
-    codec.revalidate_first(&bytes, &before, gate, 3145, &candidate).unwrap();
+    codec
+        .revalidate_first(&bytes, &before, gate, 3145, &candidate)
+        .unwrap();
     let after = candidate.after();
     assert_eq!(before, original);
     assert_eq!(before.revision(), 25);
@@ -228,26 +234,55 @@ fn original_first_acceptance_keeps_moved_shoulder_and_uses_current_revision() {
     assert_eq!(after.live_starter(), before.live_starter());
     assert_eq!(after.live_starter().scope().revision, 1);
     assert_eq!(after.live_starter().instances().len(), 6);
-    let shoulder = after.live_starter().instances().iter().find(|row| row.item.get() == 400180181).unwrap();
+    let shoulder = after
+        .live_starter()
+        .instances()
+        .iter()
+        .find(|row| row.item.get() == 400180181)
+        .unwrap();
     assert_eq!(shoulder.position, Position::Bag(9));
     assert_eq!(shoulder.current_durability, 32);
-    assert_eq!(after.live_progression(), before.historical_terminal().live_progression());
+    assert_eq!(
+        after.live_progression(),
+        before.historical_terminal().live_progression()
+    );
     assert_eq!(after.live_progression().total_exp(), 1248);
-    assert_eq!(after.current_skills(), before.historical_terminal().current_skills());
+    assert_eq!(
+        after.current_skills(),
+        before.historical_terminal().current_skills()
+    );
     assert_eq!(after.current_skill_paid_sp(), 0);
     assert_eq!(after.live_gold(), 0);
     assert_eq!(after.raw_accepted_quests(), [3145]);
     assert!(after.raw_completed_quests().is_empty());
     assert!(!after.quest_ready());
     assert_eq!(
-        codec.decode(candidate.after_bytes(), before.identity(), 26).unwrap(),
+        codec
+            .decode(candidate.after_bytes(), before.identity(), 26)
+            .unwrap(),
         *after
     );
-    assert!(codec.decode(candidate.after_bytes(), before.identity(), 25).is_err());
-    assert!(codec.decode(candidate.after_bytes(), before.identity(), 24).is_err());
-    assert!(codec.decode(before.historical_bytes(), before.identity(), 26).is_err());
+    assert!(
+        codec
+            .decode(candidate.after_bytes(), before.identity(), 25)
+            .is_err()
+    );
+    assert!(
+        codec
+            .decode(candidate.after_bytes(), before.identity(), 24)
+            .is_err()
+    );
+    assert!(
+        codec
+            .decode(before.historical_bytes(), before.identity(), 26)
+            .is_err()
+    );
     assert!(codec.decode(&bytes, before.identity(), 26).is_err());
-    assert!(codec.plan_first(candidate.after_bytes(), &before, gate, 3145).is_err());
+    assert!(
+        codec
+            .plan_first(candidate.after_bytes(), &before, gate, 3145)
+            .is_err()
+    );
 }
 
 #[test]
@@ -257,40 +292,101 @@ fn actual_current_replay_is_noop_and_stale_or_wrong_scope_rejected() {
     let gate = quest_gate(&before);
     let candidate = codec.plan_first(&bytes, &before, gate, 3145).unwrap();
     let after = candidate.after();
-    assert_eq!(codec.plan_first(&bytes, &before, gate, 4873), Err(E::UnsupportedQuest));
+    assert_eq!(
+        codec.plan_first(&bytes, &before, gate, 4873),
+        Err(E::UnsupportedQuest)
+    );
     for bad in [
-        TrustedNativeJob9TownQuest { ready: false, ..gate },
-        TrustedNativeJob9TownQuest { original_eligible: false, ..gate },
-        TrustedNativeJob9TownQuest { no_active_run: false, ..gate },
+        TrustedNativeJob9TownQuest {
+            ready: false,
+            ..gate
+        },
+        TrustedNativeJob9TownQuest {
+            original_eligible: false,
+            ..gate
+        },
+        TrustedNativeJob9TownQuest {
+            no_active_run: false,
+            ..gate
+        },
         TrustedNativeJob9TownQuest { town: 39, ..gate },
         TrustedNativeJob9TownQuest { area: 1, ..gate },
-        TrustedNativeJob9TownQuest { entry_revision: 1, ..gate },
-    ] {
-        assert_eq!(codec.plan_first(&bytes, &before, bad, 3145), Err(E::WrongGate));
-    }
-    for bad in [
-        NativePinnedLiveSelection { expected_role_revision: 24, ..gate.selection },
-        NativePinnedLiveSelection { expected_role_revision: 26, ..gate.selection },
-        NativePinnedLiveSelection { owner: AccountId::new(2).unwrap(), ..gate.selection },
-        NativePinnedLiveSelection { character: CharacterId::new(101).unwrap(), ..gate.selection },
-        NativePinnedLiveSelection { realm: NativeRealmKey::new(nz(2)), ..gate.selection },
+        TrustedNativeJob9TownQuest {
+            entry_revision: 1,
+            ..gate
+        },
     ] {
         assert_eq!(
-            codec.plan_first(&bytes, &before, TrustedNativeJob9TownQuest { selection: bad, ..gate }, 3145),
+            codec.plan_first(&bytes, &before, bad, 3145),
+            Err(E::WrongGate)
+        );
+    }
+    for bad in [
+        NativePinnedLiveSelection {
+            expected_role_revision: 24,
+            ..gate.selection
+        },
+        NativePinnedLiveSelection {
+            expected_role_revision: 26,
+            ..gate.selection
+        },
+        NativePinnedLiveSelection {
+            owner: AccountId::new(2).unwrap(),
+            ..gate.selection
+        },
+        NativePinnedLiveSelection {
+            character: CharacterId::new(101).unwrap(),
+            ..gate.selection
+        },
+        NativePinnedLiveSelection {
+            realm: NativeRealmKey::new(nz(2)),
+            ..gate.selection
+        },
+    ] {
+        assert_eq!(
+            codec.plan_first(
+                &bytes,
+                &before,
+                TrustedNativeJob9TownQuest {
+                    selection: bad,
+                    ..gate
+                },
+                3145
+            ),
             Err(E::WrongScope)
         );
     }
     assert_eq!(
-        codec.revalidate_first(&bytes, &before, TrustedNativeJob9TownQuest { selection_generation: nz(6), ..gate }, 3145, &candidate),
+        codec.revalidate_first(
+            &bytes,
+            &before,
+            TrustedNativeJob9TownQuest {
+                selection_generation: nz(6),
+                ..gate
+            },
+            3145,
+            &candidate
+        ),
         Err(E::WrongScope)
     );
     let current = TrustedNativeJob9TownQuest {
-        selection: NativePinnedLiveSelection { expected_role_revision: 26, ..gate.selection },
+        selection: NativePinnedLiveSelection {
+            expected_role_revision: 26,
+            ..gate.selection
+        },
         ..gate
     };
-    assert_eq!(codec.verify_replay(candidate.after_bytes(), after, gate, 3145), Err(E::WrongScope));
-    codec.verify_replay(candidate.after_bytes(), after, current, 3145).unwrap();
-    assert_eq!(codec.verify_replay(candidate.after_bytes(), after, current, 4873), Err(E::UnsupportedQuest));
+    assert_eq!(
+        codec.verify_replay(candidate.after_bytes(), after, gate, 3145),
+        Err(E::WrongScope)
+    );
+    codec
+        .verify_replay(candidate.after_bytes(), after, current, 3145)
+        .unwrap();
+    assert_eq!(
+        codec.verify_replay(candidate.after_bytes(), after, current, 4873),
+        Err(E::UnsupportedQuest)
+    );
     assert_eq!(after.revision(), 26);
     assert_eq!(after.quest_revision(), 1);
     assert_eq!(after.live_starter(), before.live_starter());
@@ -300,15 +396,24 @@ fn actual_current_replay_is_noop_and_stale_or_wrong_scope_rejected() {
 fn canonical_moved_predecessor_is_required_even_with_repaired_crc() {
     let (bytes, before) = moved();
     let codec = NativePinnedJob9TownQuestCodec::new(nz(1), PROFILE).unwrap();
-    let candidate = codec.plan_first(&bytes, &before, quest_gate(&before), 3145).unwrap();
+    let candidate = codec
+        .plan_first(&bytes, &before, quest_gate(&before), 3145)
+        .unwrap();
     let current = candidate.after_bytes();
     for at in [0, 4, 12, 20, 28, 32, 34, 36] {
         let mut altered = current.to_vec();
         altered[at] ^= 1;
         repair_crc(&mut altered);
-        assert!(codec.decode(&altered, before.identity(), 26).is_err(), "offset {at}");
+        assert!(
+            codec.decode(&altered, before.identity(), 26).is_err(),
+            "offset {at}"
+        );
     }
-    assert!(codec.decode(&current[..current.len() - 1], before.identity(), 26).is_err());
+    assert!(
+        codec
+            .decode(&current[..current.len() - 1], before.identity(), 26)
+            .is_err()
+    );
     let mut identity = before.identity().clone();
     identity.id = CharacterId::new(101).unwrap();
     assert!(codec.decode(current, &identity, 26).is_err());
