@@ -1,6 +1,4 @@
-use dof100_domain::{
-    AccountId, CharacterId, NativeRealmKey, native_posttutorial_rewards::*,
-};
+use dof100_domain::{AccountId, CharacterId, NativeRealmKey, native_posttutorial_rewards::*};
 use std::num::NonZeroU64;
 
 const EXPECTED: [u32; 7] = [
@@ -28,8 +26,15 @@ fn fixed_layout_matches_the_actual_filtered_job9_resource() {
         );
         assert_eq!(row.raw_job, if i == 0 { -1 } else { 9 });
         assert_eq!(row.raw_growth, -1);
-        let expected = if i == 0 { (4, (177, 232)) } else { (1, (9, 64)) };
-        assert_eq!((row.category.raw_id(), row.category.catalog_range()), expected);
+        let expected = if i == 0 {
+            (4, (177, 232))
+        } else {
+            (1, (9, 64))
+        };
+        assert_eq!(
+            (row.category.raw_id(), row.category.catalog_range()),
+            expected
+        );
     }
     let town = job9_reward_layout(FIRST_TOWN_QUEST, 9, 0).unwrap();
     assert_eq!(
@@ -46,7 +51,10 @@ fn fixed_layout_matches_the_actual_filtered_job9_resource() {
             amount: 101
         }
     );
-    assert_eq!((town.base_gold.raw_field(), town.base_gold.amount()), (0, 101));
+    assert_eq!(
+        (town.base_gold.raw_field(), town.base_gold.amount()),
+        (0, 101)
+    );
 }
 
 #[test]
@@ -150,8 +158,14 @@ fn wallet_rejects_foreign_or_stale_role_scope() {
         role,
         revision,
         selection,
-        VerifiedTownHandIn { quest: FIRST_STORY_QUEST, ..p },
-        VerifiedTownHandIn { original_hand_in_validated: false, ..p },
+        VerifiedTownHandIn {
+            quest: FIRST_STORY_QUEST,
+            ..p
+        },
+        VerifiedTownHandIn {
+            original_hand_in_validated: false,
+            ..p
+        },
     ] {
         assert_eq!(plan_4873_wallet(s, proof), None);
     }
@@ -161,20 +175,47 @@ fn wallet_rejects_foreign_or_stale_role_scope() {
 fn unknown_wallet_missing_real_quest_state_or_replay_refuse() {
     let (s, p) = fixture();
     for snapshot in [
-        TownRewardSnapshot { current_gold: None, ..s },
-        TownRewardSnapshot { current_player: false, ..s },
-        TownRewardSnapshot { in_town: false, ..s },
-        TownRewardSnapshot { tutorial_finished: false, ..s },
-        TownRewardSnapshot { saved_meeting_ready: false, ..s },
+        TownRewardSnapshot {
+            current_gold: None,
+            ..s
+        },
+        TownRewardSnapshot {
+            current_player: false,
+            ..s
+        },
+        TownRewardSnapshot {
+            in_town: false,
+            ..s
+        },
+        TownRewardSnapshot {
+            tutorial_finished: false,
+            ..s
+        },
+        TownRewardSnapshot {
+            saved_meeting_ready: false,
+            ..s
+        },
         TownRewardSnapshot { level: 1, ..s },
         TownRewardSnapshot { level: 101, ..s },
         TownRewardSnapshot { job: 10, ..s },
         TownRewardSnapshot { growth: 1, ..s },
         TownRewardSnapshot { accepted: &[], ..s },
-        TownRewardSnapshot { accepted: &[3145, 4873], ..s },
-        TownRewardSnapshot { accepted: &[4873, 4873], ..s },
-        TownRewardSnapshot { completed: &[], ..s },
-        TownRewardSnapshot { completed: &[3145, 4873], ..s },
+        TownRewardSnapshot {
+            accepted: &[3145, 4873],
+            ..s
+        },
+        TownRewardSnapshot {
+            accepted: &[4873, 4873],
+            ..s
+        },
+        TownRewardSnapshot {
+            completed: &[],
+            ..s
+        },
+        TownRewardSnapshot {
+            completed: &[3145, 4873],
+            ..s
+        },
     ] {
         assert_eq!(plan_4873_wallet(snapshot, p), None);
     }

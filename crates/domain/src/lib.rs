@@ -371,7 +371,7 @@ pub mod native_hunt_batch;
 pub mod native_job9_tutorial_xp;
 pub mod native_stage_manifest;
 
-pub mod native_job9_untrained_growth;
 pub mod native_early_story3145;
+pub mod native_job9_untrained_growth;
 
 pub mod native_early_quest_xp;

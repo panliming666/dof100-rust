@@ -66,7 +66,8 @@ fn original_source_pre_modifier_and_independent_bonus_calculation() {
             }
         }
         for level in 95..100 {
-            let observation = observe_native_early_quest_xp(quest, facts(level, true, true)).unwrap();
+            let observation =
+                observe_native_early_quest_xp(quest, facts(level, true, true)).unwrap();
             assert_eq!(observation.pre_modifier_exp, base);
             assert_eq!(observation.quest_drug_increase, 0);
             assert_eq!(observation.growth_contract_increase, contract);
@@ -98,20 +99,44 @@ fn unknown_modifiers_or_career_fail_closed_even_if_bonus_would_not_apply() {
         let observe = |facts| observe_native_early_quest_xp(4873, facts);
         for missing in [
             Facts { job: None, ..known },
-            Facts { raw_grow: None, ..known },
-            Facts { progression: None, ..known },
-            Facts { quest_drug_active: None, ..known },
-            Facts { growth_contract_active: None, ..known },
+            Facts {
+                raw_grow: None,
+                ..known
+            },
+            Facts {
+                progression: None,
+                ..known
+            },
+            Facts {
+                quest_drug_active: None,
+                ..known
+            },
+            Facts {
+                growth_contract_active: None,
+                ..known
+            },
         ] {
             assert_eq!(observe(missing), Err(E::UnknownObservation));
         }
         for unsupported in [
-            Facts { job: Some(10), ..known },
-            Facts { raw_grow: Some(1), ..known },
-            Facts { raw_grow: Some(16), ..known },
+            Facts {
+                job: Some(10),
+                ..known
+            },
+            Facts {
+                raw_grow: Some(1),
+                ..known
+            },
+            Facts {
+                raw_grow: Some(16),
+                ..known
+            },
         ] {
             assert_eq!(observe(unsupported), Err(E::UnsupportedCareer));
         }
-        assert_eq!(observe_native_early_quest_xp(3146, known), Err(E::UnknownQuest));
+        assert_eq!(
+            observe_native_early_quest_xp(3146, known),
+            Err(E::UnknownQuest)
+        );
     }
 }
