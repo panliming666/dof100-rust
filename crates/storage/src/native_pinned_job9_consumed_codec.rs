@@ -151,7 +151,10 @@ impl NativePinnedJob9ConsumedCodec {
         {
             return Err(E::WrongActivity);
         }
-        let prior = self.moved.decode(prior_bytes, identity, 25).map_err(E::Move)?;
+        let prior = self
+            .moved
+            .decode(prior_bytes, identity, 25)
+            .map_err(E::Move)?;
         let live = prior.live_starter();
         let consumed = live
             .instances()
@@ -180,7 +183,10 @@ impl NativePinnedJob9ConsumedCodec {
             .collect::<Vec<_>>()
             .try_into()
             .map_err(|_| E::InvalidReceipt)?;
-        if remaining.iter().any(|row| !matches!(row.position, Position::Worn(_))) {
+        if remaining
+            .iter()
+            .any(|row| !matches!(row.position, Position::Worn(_)))
+        {
             return Err(E::InvalidReceipt);
         }
         Ok(ValidatedNativePinnedJob9Consumed {
@@ -214,7 +220,10 @@ impl NativePinnedJob9ConsumedCodec {
         })
     }
 
-    fn encode(&self, current: &ValidatedNativePinnedJob9Consumed) -> Result<Vec<u8>, NativePinnedJob9ConsumedError> {
+    fn encode(
+        &self,
+        current: &ValidatedNativePinnedJob9Consumed,
+    ) -> Result<Vec<u8>, NativePinnedJob9ConsumedError> {
         use NativePinnedJob9ConsumedError as E;
         let len = u32::try_from(current.prior_bytes.len()).map_err(|_| E::InvalidPayload)?;
         let mut out = Vec::with_capacity(HEADER + current.prior_bytes.len() + 4);
@@ -300,7 +309,8 @@ impl NativePinnedJob9ConsumedCodec {
         {
             return Err(E::InvalidPayload);
         }
-        let len = usize::try_from(u32::from_le_bytes(read(bytes, 28)?)).map_err(|_| E::InvalidPayload)?;
+        let len =
+            usize::try_from(u32::from_le_bytes(read(bytes, 28)?)).map_err(|_| E::InvalidPayload)?;
         let end = HEADER.checked_add(len).ok_or(E::InvalidPayload)?;
         if end.checked_add(4) != Some(bytes.len())
             || u32::from_le_bytes(read(bytes, end)?) != crc32(&bytes[..end])
@@ -331,5 +341,9 @@ impl NativePinnedJob9ConsumedCodec {
 fn read<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N], NativePinnedJob9ConsumedError> {
     use NativePinnedJob9ConsumedError as E;
     let end = at.checked_add(N).ok_or(E::InvalidPayload)?;
-    bytes.get(at..end).ok_or(E::InvalidPayload)?.try_into().map_err(|_| E::InvalidPayload)
+    bytes
+        .get(at..end)
+        .ok_or(E::InvalidPayload)?
+        .try_into()
+        .map_err(|_| E::InvalidPayload)
 }
