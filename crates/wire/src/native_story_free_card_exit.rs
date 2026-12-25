@@ -1,4 +1,4 @@
-//! Read-only ordinary story3145 solo free-card-on-exit observations.
+//! Ordinary story3145 solo free-card-on-exit observation and data projection.
 //! C71 owner broadcast is class1, even on C42. No grant, save or return authority.
 use crate::{MessageKey, NativeStoryResultScope46, NativeTutorialExit42Request, WireError};
 
@@ -26,6 +26,85 @@ pub struct ObservedSoloStoryFreeCardExit {
     pub observed_no_paid_card_owner: bool,
 }
 
+fn validate_free_card_observation(observed: ObservedSoloStoryFreeCardExit) -> Result<(), WireError> {
+    let scope = observed.before;
+    if scope != observed.after_card
+        || scope.owner_id == 0
+        || !(1..=u64::from(u16::MAX)).contains(&scope.role_id)
+        || (scope.active_quest, scope.dungeon, scope.map) != (3145, 3, 76126)
+        || !observed.same_current_ordinary_solo_run
+        || observed.card_index >= 4
+        || observed.member_slot != 0
+        || !observed.settlement_published
+        || observed.free_claimed_before
+        || !observed.free_claimed_after
+        || !observed.observed_no_paid_card_owner
+    {
+        return Err(WireError::InvalidBodyValue);
+    }
+    Ok(())
+}
+
+/// Descriptive current ordinary run scope, including the original frozen
+/// entry ticks which identify its free-card receipt. Not an actual receipt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeFreeCard71RunScope {
+    pub role: NativeStoryResultScope46,
+    pub entry_utc_ticks: u64,
+}
+
+/// Explicit independently observed current source facts after bag commit.
+/// Missing, unknown, pending/mail and already published outcomes do not
+/// support this narrowly prepared new free-owner notification.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedCommittedFreeCard71Data {
+    pub run: NativeFreeCard71RunScope,
+    pub exit: ObservedSoloStoryFreeCardExit,
+    pub confirmed_bag_commit: bool,
+    pub first_viewer_publication: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PreparedNativeFreeCard71 {
+    body: [u8; 33],
+}
+
+impl PreparedNativeFreeCard71 {
+    /// Prepare only the source first-visible free owner row for the same
+    /// observed solo run. Does not draw, award, commit or publish a card.
+    pub fn new(
+        expected: NativeFreeCard71RunScope,
+        observed: Option<ObservedCommittedFreeCard71Data>,
+    ) -> Result<Self, WireError> {
+        let observed = observed.ok_or(WireError::InvalidBodyValue)?;
+        if expected != observed.run
+            || expected.role != observed.exit.before
+            || expected.entry_utc_ticks == 0
+            || expected.entry_utc_ticks > 3_155_378_975_999_999_999
+            || !observed.confirmed_bag_commit
+            || !observed.first_viewer_publication
+        {
+            return Err(WireError::InvalidBodyValue);
+        }
+        validate_free_card_observation(observed.exit)?;
+        let mut body = [0; 33];
+        body[0] = 1;
+        for (index, row) in body[1..].chunks_exact_mut(4).enumerate() {
+            row[0] = if index == usize::from(observed.exit.card_index) {
+                0
+            } else {
+                255
+            };
+            row[1] = 255;
+        }
+        Ok(Self { body })
+    }
+
+    pub fn body(&self) -> &[u8; 33] {
+        &self.body
+    }
+}
+
 /// Only the observed newly revealed free-owner row, no paid-card payload.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NativeFreeCard71ReplyShape<'a> {
@@ -43,21 +122,7 @@ impl<'a> NativeFreeCard71ReplyShape<'a> {
             return Err(WireError::UnsupportedMessage);
         }
         let observed = observed.ok_or(WireError::InvalidBodyValue)?;
-        let scope = observed.before;
-        if scope != observed.after_card
-            || scope.owner_id == 0
-            || !(1..=u64::from(u16::MAX)).contains(&scope.role_id)
-            || (scope.active_quest, scope.dungeon, scope.map) != (3145, 3, 76126)
-            || !observed.same_current_ordinary_solo_run
-            || observed.card_index >= 4
-            || observed.member_slot != 0
-            || !observed.settlement_published
-            || observed.free_claimed_before
-            || !observed.free_claimed_after
-            || !observed.observed_no_paid_card_owner
-        {
-            return Err(WireError::InvalidBodyValue);
-        }
+        validate_free_card_observation(observed)?;
         if body.len() != 33 {
             return Err(WireError::InvalidBodyLength);
         }
