@@ -12,19 +12,20 @@ use dof100_domain::{
         NativePinnedRosterCompleteness, NativePinnedRosterError, NativePinnedRosterMember,
         NativePinnedRosterObservation, NativePinnedRosterRequest, NativePinnedRosterView,
     },
+    native_skill179::{Skill179Plan, Skill179Request, Skill179Scene},
     native_starter_move::{StarterMoveReceipt, StarterMoveRequest},
-    native_skill179::{Skill179Plan,Skill179Request,Skill179Scene},
     native_tutorial::{
-        NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialReturn, TutorialRoute, TutorialScope,
+        NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialReturn, TutorialRoute,
+        TutorialScope,
     },
 };
 use dof100_storage::{
     native_pinned_birth_codec::{NativePinnedBirthCodec, NativePinnedBirthCodecError},
     native_pinned_live_codec::NativePinnedLiveSelection,
     native_pinned_skill_codec::{
-        NativePinnedSkillCodec, NativePinnedSkillCodecError,
-        NativePinnedSkillTransitionError, PendingNativePinnedSkillStarterMove,
-        PendingNativePinnedSkillTutorial, ValidatedNativePinnedSkillPayload,
+        NativePinnedSkillCodec, NativePinnedSkillCodecError, NativePinnedSkillTransitionError,
+        PendingNativePinnedSkillStarterMove, PendingNativePinnedSkillTutorial,
+        ValidatedNativePinnedSkillPayload,
     },
 };
 use mysql::{
@@ -406,7 +407,7 @@ pub struct SyntheticSqlPinnedTownObservation {
 
 impl SyntheticSqlPinnedTownObservation {
     fn is_supported(self) -> bool {
-        (self.town,self.area,self.x,self.y,self.direction)==(38,0,1677,222,5)
+        (self.town, self.area, self.x, self.y, self.direction) == (38, 0, 1677, 222, 5)
     }
 }
 
@@ -425,7 +426,9 @@ pub struct MysqlPinnedSkill179Selection<'a> {
     before_bytes: Vec<u8>,
 }
 impl MysqlPinnedSkill179Selection<'_> {
-    pub fn role(&self)->&ValidatedNativePinnedSkillPayload { &self.before }
+    pub fn role(&self) -> &ValidatedNativePinnedSkillPayload {
+        &self.before
+    }
 }
 
 /// Actual SQL-only commit receipt, never a native network ACK.
@@ -435,9 +438,15 @@ pub struct MysqlPinnedSkill179Receipt {
     change: Skill179Plan,
 }
 impl MysqlPinnedSkill179Receipt {
-    pub fn role(&self)->&ValidatedNativePinnedSkillPayload { &self.role }
-    pub fn account(&self)->&MysqlPinnedSkillAccountObservation { &self.account }
-    pub fn change(&self)->Skill179Plan { self.change }
+    pub fn role(&self) -> &ValidatedNativePinnedSkillPayload {
+        &self.role
+    }
+    pub fn account(&self) -> &MysqlPinnedSkillAccountObservation {
+        &self.account
+    }
+    pub fn change(&self) -> Skill179Plan {
+        self.change
+    }
 }
 
 struct LockedRealm {
@@ -480,9 +489,7 @@ pub struct MysqlPinnedSkillRepository {
     live_codec: NativePinnedSkillCodec,
 }
 impl MysqlPinnedSkillRepository {
-    pub fn open(
-        config: SyntheticMysqlPinnedSkillConfig,
-    ) -> Result<Self, MysqlPinnedSkillError> {
+    pub fn open(config: SyntheticMysqlPinnedSkillConfig) -> Result<Self, MysqlPinnedSkillError> {
         let store = Self {
             birth_codec: NativePinnedBirthCodec::new(config.generation, config.profile.id())
                 .map_err(MysqlPinnedSkillError::BirthCodec)?,
@@ -804,9 +811,7 @@ impl MysqlPinnedSkillRepository {
         use MysqlPinnedSkillError as E;
         self.check_profile(profile_id)?;
         if caller != selection.owner {
-            return Err(E::Transition(
-                NativePinnedSkillTransitionError::WrongScope,
-            ));
+            return Err(E::Transition(NativePinnedSkillTransitionError::WrongScope));
         }
         self.transaction(|tx| {
             let current = self.lock_realm(tx, selection.realm, caller)?;
@@ -840,9 +845,7 @@ impl MysqlPinnedSkillRepository {
         let pending = &proposal.pending;
         let selection = pending.selection();
         if caller != selection.owner {
-            return Err(E::Transition(
-                NativePinnedSkillTransitionError::WrongScope,
-            ));
+            return Err(E::Transition(NativePinnedSkillTransitionError::WrongScope));
         }
         self.transaction(|tx| {
             let current = self.lock_realm(tx, selection.realm, caller)?;
@@ -959,9 +962,7 @@ impl MysqlPinnedSkillRepository {
         }
         let selection = session.selection;
         if selection.realm != realm || selection.owner != caller {
-            return Err(E::Transition(
-                NativePinnedSkillTransitionError::WrongScope,
-            ));
+            return Err(E::Transition(NativePinnedSkillTransitionError::WrongScope));
         }
         let candidate = session.settled.ok_or(E::NotSettled)?;
         session
@@ -1041,9 +1042,7 @@ impl MysqlPinnedSkillRepository {
             return Err(E::WrongTutorialReceipt);
         }
         if realm != session.selection.realm || caller != session.selection.owner {
-            return Err(E::Transition(
-                NativePinnedSkillTransitionError::WrongScope,
-            ));
+            return Err(E::Transition(NativePinnedSkillTransitionError::WrongScope));
         }
         let candidate = session.settled.ok_or(E::NotSettled)?;
         session
@@ -1115,66 +1114,120 @@ impl MysqlPinnedSkillRepository {
         session: &mut MysqlPinnedSkillTutorialSession<'a>,
         tutorial: &MysqlPinnedSkillTutorialReceipt<'a>,
         level2: &MysqlPinnedSkillLevel2Receipt<'a>,
-    ) -> Result<TutorialReturn,MysqlPinnedSkillError> {
+    ) -> Result<TutorialReturn, MysqlPinnedSkillError> {
         use MysqlPinnedSkillError as E;
-        if !std::ptr::eq(self,session.repository)
-            || !std::ptr::eq(self,tutorial.repository)
-            || !std::ptr::eq(self,level2.repository) { return Err(E::WrongRepository); }
-        if session.returned.is_some() || !tutorial.belongs_to(session)
-            || !Arc::ptr_eq(&session.token,&level2.token)
+        if !std::ptr::eq(self, session.repository)
+            || !std::ptr::eq(self, tutorial.repository)
+            || !std::ptr::eq(self, level2.repository)
+        {
+            return Err(E::WrongRepository);
+        }
+        if session.returned.is_some()
+            || !tutorial.belongs_to(session)
+            || !Arc::ptr_eq(&session.token, &level2.token)
             || session.settled != Some(level2.candidate)
-            || session.scope()!=level2.settled_scope
-            || tutorial.role.revision()!=level2.previous_role_revision
-            || tutorial.role.identity()!=level2.role.identity()
-        { return Err(E::WrongTutorialReceipt); }
-        let selection=session.selection;
-        if caller!=selection.owner { return Err(E::Transition(NativePinnedSkillTransitionError::WrongScope)); }
-        let candidate=session.settled.ok_or(E::NotSettled)?;
-        session.run.verify_settled_candidate(session.origin,candidate).map_err(E::Tutorial)?;
-        let anchor=self.transaction(|tx| {
-            let current=self.lock_realm(tx,selection.realm,caller)?;
-            let account=current.observe(selection.realm,caller)?;
-            let (role,bytes)=self.read_locked_on(tx,selection.realm,caller,selection.character)?;
-            if account.wallet.is_none() { return Err(E::UnknownWallet); }
-            if account!=level2.account || role!=level2.role || bytes!=level2.after_bytes { return Err(E::StaleRole); }
-            if !role.tutorial_finished() || role.live_progression().level()!=2
-                || role.live_progression().total_exp()!=1000 || role.live_skill179().is_none()
-            { return Err(E::InvalidRecord); }
-            Ok(SkillReturnAnchor{role,account,bytes})
+            || session.scope() != level2.settled_scope
+            || tutorial.role.revision() != level2.previous_role_revision
+            || tutorial.role.identity() != level2.role.identity()
+        {
+            return Err(E::WrongTutorialReceipt);
+        }
+        let selection = session.selection;
+        if caller != selection.owner {
+            return Err(E::Transition(NativePinnedSkillTransitionError::WrongScope));
+        }
+        let candidate = session.settled.ok_or(E::NotSettled)?;
+        session
+            .run
+            .verify_settled_candidate(session.origin, candidate)
+            .map_err(E::Tutorial)?;
+        let anchor = self.transaction(|tx| {
+            let current = self.lock_realm(tx, selection.realm, caller)?;
+            let account = current.observe(selection.realm, caller)?;
+            let (role, bytes) =
+                self.read_locked_on(tx, selection.realm, caller, selection.character)?;
+            if account.wallet.is_none() {
+                return Err(E::UnknownWallet);
+            }
+            if account != level2.account || role != level2.role || bytes != level2.after_bytes {
+                return Err(E::StaleRole);
+            }
+            if !role.tutorial_finished()
+                || role.live_progression().level() != 2
+                || role.live_progression().total_exp() != 1000
+                || role.live_skill179().is_none()
+            {
+                return Err(E::InvalidRecord);
+            }
+            Ok(SkillReturnAnchor {
+                role,
+                account,
+                bytes,
+            })
         })?;
-        session.returned=Some(anchor);
-        Ok(TutorialReturn{town:38,area:0,x:1677,y:222,direction:5})
+        session.returned = Some(anchor);
+        Ok(TutorialReturn {
+            town: 38,
+            area: 0,
+            x: 1677,
+            y: 222,
+            direction: 5,
+        })
     }
 
     /// Require the actual in-process return anchor plus independent trusted
     /// host evidence of the current selected role in the original Town.
     pub fn select_skill179_role<'a>(
         &'a self,
-        caller:AccountId,
-        session:&MysqlPinnedSkillTutorialSession<'a>,
-        town:SyntheticSqlPinnedTownObservation,
-    )->Result<MysqlPinnedSkill179Selection<'a>,MysqlPinnedSkillError> {
+        caller: AccountId,
+        session: &MysqlPinnedSkillTutorialSession<'a>,
+        town: SyntheticSqlPinnedTownObservation,
+    ) -> Result<MysqlPinnedSkill179Selection<'a>, MysqlPinnedSkillError> {
         use MysqlPinnedSkillError as E;
         self.check_profile(town.profile_id)?;
-        if !std::ptr::eq(self,session.repository) { return Err(E::WrongRepository); }
-        let anchor=session.returned.as_ref().ok_or(E::MissingReturn)?;
-        let identity=anchor.role.identity();
-        if caller!=identity.owner || town.owner!=caller || town.realm!=identity.realm
-            || town.character!=identity.id
-        { return Err(E::Transition(NativePinnedSkillTransitionError::WrongScope)); }
-        if !town.is_supported() { return Err(E::WrongTown); }
-        if town.role_revision!=anchor.role.revision() { return Err(E::StaleRole); }
+        if !std::ptr::eq(self, session.repository) {
+            return Err(E::WrongRepository);
+        }
+        let anchor = session.returned.as_ref().ok_or(E::MissingReturn)?;
+        let identity = anchor.role.identity();
+        if caller != identity.owner
+            || town.owner != caller
+            || town.realm != identity.realm
+            || town.character != identity.id
+        {
+            return Err(E::Transition(NativePinnedSkillTransitionError::WrongScope));
+        }
+        if !town.is_supported() {
+            return Err(E::WrongTown);
+        }
+        if town.role_revision != anchor.role.revision() {
+            return Err(E::StaleRole);
+        }
         self.transaction(|tx| {
-            let current=self.lock_realm(tx,town.realm,caller)?;
-            let account=current.observe(town.realm,caller)?;
-            let (role,bytes)=self.read_locked_on(tx,town.realm,caller,town.character)?;
-            if account.wallet.is_none() { return Err(E::UnknownWallet); }
-            if account!=anchor.account || role!=anchor.role || bytes!=anchor.bytes { return Err(E::StaleRole); }
-            if !role.tutorial_finished() || role.live_progression().level()!=2
-                || role.live_progression().total_exp()!=1000 || role.live_skill179().is_none()
-            { return Err(E::InvalidRecord); }
-            Ok(MysqlPinnedSkill179Selection{repository:self,token:Arc::clone(&session.token),
-                town,before:role,account,before_bytes:bytes})
+            let current = self.lock_realm(tx, town.realm, caller)?;
+            let account = current.observe(town.realm, caller)?;
+            let (role, bytes) = self.read_locked_on(tx, town.realm, caller, town.character)?;
+            if account.wallet.is_none() {
+                return Err(E::UnknownWallet);
+            }
+            if account != anchor.account || role != anchor.role || bytes != anchor.bytes {
+                return Err(E::StaleRole);
+            }
+            if !role.tutorial_finished()
+                || role.live_progression().level() != 2
+                || role.live_progression().total_exp() != 1000
+                || role.live_skill179().is_none()
+            {
+                return Err(E::InvalidRecord);
+            }
+            Ok(MysqlPinnedSkill179Selection {
+                repository: self,
+                token: Arc::clone(&session.token),
+                town,
+                before: role,
+                account,
+                before_bytes: bytes,
+            })
         })
     }
 
@@ -1182,28 +1235,48 @@ impl MysqlPinnedSkillRepository {
     /// boundary. The in-process anchor advances only after a known COMMIT.
     pub fn commit_skill179<'a>(
         &'a self,
-        caller:AccountId,
-        session:&mut MysqlPinnedSkillTutorialSession<'a>,
-        selected:&MysqlPinnedSkill179Selection<'a>,
-        town:SyntheticSqlPinnedTownObservation,
-        request:Skill179Request,
-    )->Result<MysqlPinnedSkill179Receipt,MysqlPinnedSkillError>{
+        caller: AccountId,
+        session: &mut MysqlPinnedSkillTutorialSession<'a>,
+        selected: &MysqlPinnedSkill179Selection<'a>,
+        town: SyntheticSqlPinnedTownObservation,
+        request: Skill179Request,
+    ) -> Result<MysqlPinnedSkill179Receipt, MysqlPinnedSkillError> {
         use MysqlPinnedSkillError as E;
         self.check_profile(town.profile_id)?;
-        if !std::ptr::eq(self,session.repository) || !std::ptr::eq(self,selected.repository) {
+        if !std::ptr::eq(self, session.repository) || !std::ptr::eq(self, selected.repository) {
             return Err(E::WrongRepository);
         }
-        if !Arc::ptr_eq(&session.token,&selected.token) { return Err(E::WrongTutorialReceipt); }
-        let anchor=session.returned.as_ref().ok_or(E::MissingReturn)?;
-        let identity=anchor.role.identity();
-        if caller!=identity.owner || town.owner!=caller || town.realm!=identity.realm
-            || town.character!=identity.id || request.scope.owner!=caller || request.scope.character!=identity.id
-        { return Err(E::Transition(NativePinnedSkillTransitionError::WrongScope)); }
-        if !town.is_supported() || request.scene!=Skill179Scene::Town { return Err(E::WrongTown); }
-        if town!=selected.town || town.role_revision!=anchor.role.revision()
-            || selected.before!=anchor.role || selected.account!=anchor.account || selected.before_bytes!=anchor.bytes
-        { return Err(E::StaleRole); }
-        let selection=NativePinnedLiveSelection{realm:town.realm,owner:caller,character:town.character,expected_role_revision:town.role_revision};
+        if !Arc::ptr_eq(&session.token, &selected.token) {
+            return Err(E::WrongTutorialReceipt);
+        }
+        let anchor = session.returned.as_ref().ok_or(E::MissingReturn)?;
+        let identity = anchor.role.identity();
+        if caller != identity.owner
+            || town.owner != caller
+            || town.realm != identity.realm
+            || town.character != identity.id
+            || request.scope.owner != caller
+            || request.scope.character != identity.id
+        {
+            return Err(E::Transition(NativePinnedSkillTransitionError::WrongScope));
+        }
+        if !town.is_supported() || request.scene != Skill179Scene::Town {
+            return Err(E::WrongTown);
+        }
+        if town != selected.town
+            || town.role_revision != anchor.role.revision()
+            || selected.before != anchor.role
+            || selected.account != anchor.account
+            || selected.before_bytes != anchor.bytes
+        {
+            return Err(E::StaleRole);
+        }
+        let selection = NativePinnedLiveSelection {
+            realm: town.realm,
+            owner: caller,
+            character: town.character,
+            expected_role_revision: town.role_revision,
+        };
         let (receipt,next_anchor)=self.transaction(|tx| {
             let current=self.lock_realm(tx,town.realm,caller)?;
             let before_account=current.observe(town.realm,caller)?;
@@ -1244,7 +1317,7 @@ impl MysqlPinnedSkillRepository {
         })?;
         // The tuple was prepared before COMMIT, and only an actual successful
         // COMMIT reaches here. No fallible operation follows publication.
-        session.returned=Some(next_anchor);
+        session.returned = Some(next_anchor);
         Ok(receipt)
     }
 
@@ -1254,8 +1327,7 @@ impl MysqlPinnedSkillRepository {
         realm: NativeRealmKey,
         caller: AccountId,
         id: CharacterId,
-    ) -> Result<(ValidatedNativePinnedSkillPayload, Vec<u8>), MysqlPinnedSkillError>
-    {
+    ) -> Result<(ValidatedNativePinnedSkillPayload, Vec<u8>), MysqlPinnedSkillError> {
         use MysqlPinnedSkillError as E;
         if realm != self.config.realm {
             return Err(E::WrongRealm);
@@ -1328,9 +1400,7 @@ fn ordinal_key(name: &NativeEncodedRoleName) -> Vec<u8> {
         .collect()
 }
 
-fn profile_hash(
-    profile: VerifiedNativeNameProfile,
-) -> Result<[u8; 32], MysqlPinnedSkillError> {
+fn profile_hash(profile: VerifiedNativeNameProfile) -> Result<[u8; 32], MysqlPinnedSkillError> {
     use MysqlPinnedSkillError as E;
     let (_, hash) = profile.id().rsplit_once(':').ok_or(E::ProfileMismatch)?;
     if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
