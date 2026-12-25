@@ -427,3 +427,8 @@ pub use native_story_result46::{
     NATIVE_STORY_PLAY_RESULT34_KEY, NativeStoryResult46Request, NativeStoryResultScope46,
     ObservedNativeStoryResult46, PreparedNativeStoryPlayResult34,
 };
+
+mod native_fixed_material_rows;
+pub use native_fixed_material_rows::{
+    FixedMaterialProjectionScope, NATIVE_FIXED_MATERIAL_WIRE_SLOTS, PreparedFixedMaterialBagRows,
+};
