@@ -360,3 +360,9 @@ pub use native_town_self::{
     NATIVE_AREA_USERS_SELF24_BYTES, NATIVE_AREA_USERS_SELF24_KEY, NATIVE_USER_AREA23_BYTES,
     NATIVE_USER_AREA23_KEY, OrdinaryTownSelfFacts, PreparedOrdinaryTownSelf,
 };
+
+mod native_skill_panel19;
+pub use native_skill_panel19::{
+    NATIVE_SKILL_PANEL19_KEY, NativeSkillPanel19Row, OrdinarySkillPanel19Facts,
+    PreparedOrdinarySkillPanel19,
+};

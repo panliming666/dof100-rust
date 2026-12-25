@@ -1,0 +1,30 @@
+name: Rust 狩猎、任务对象及技能面板快速验证
+on:
+  push:
+    branches: ['ci/rust-next-format']
+permissions:
+  contents: read
+concurrency:
+  group: rust-next-format
+  cancel-in-progress: true
+jobs:
+  next-slices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Use validated toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+          rustup override set 1.100.1
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Targeted original-source regression tests
+        run: |
+          set -euo pipefail
+          cargo test -p dof100-domain --test native_hunt_batch_contract --locked --offline
+          cargo test -p dof100-server --test native_hunt_projection --locked --offline
+          cargo test -p dof100-domain --test native_quest_object_contract --locked --offline
+          cargo test -p dof100-wire --test native_skill_panel19 --locked --offline
