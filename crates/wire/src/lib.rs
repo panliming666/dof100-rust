@@ -451,3 +451,8 @@ mod native_ground_death_shape;
 pub use native_ground_death_shape::{
     GROUND_DEATH38_KEY, GROUND_DEATH38_SCENE_ROW_BYTES, GroundDeath38Row, GroundDeath38Shape,
 };
+
+mod native_story_terminal31;
+pub use native_story_terminal31::{
+    NATIVE_STORY_TERMINAL31_KEY, NativeStoryTerminal31Shape, ObservedNativeStoryTerminal31,
+};
