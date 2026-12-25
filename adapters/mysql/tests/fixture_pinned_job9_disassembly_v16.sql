@@ -132,3 +132,15 @@ GRANT SELECT,UPDATE (next_id,world_revision,shared_document_state) ON dof100_rus
 GRANT SELECT,UPDATE (roster_revision,material_revision,material_3037,material_10100115) ON dof100_rust_pinned_disassembly_test.pinned_skill_accounts TO 'dof100_rust_disasm_test'@'localhost';
 GRANT SELECT,INSERT,UPDATE (role_revision,live_payload,entry_revision,entry_payload) ON dof100_rust_pinned_disassembly_test.pinned_skill_roles TO 'dof100_rust_disasm_test'@'localhost';
 GRANT SELECT,INSERT,UPDATE (revision,payload) ON dof100_rust_pinned_disassembly_test.pinned_skill_documents TO 'dof100_rust_disasm_test'@'localhost';
+
+-- Test-only deterministic SQL fault after the account update, before role publication.
+-- This never runs against a live database and the application has no TRIGGER grant.
+DELIMITER $$
+CREATE TRIGGER reject_second_owner_disassembly BEFORE UPDATE ON pinned_skill_roles
+FOR EACH ROW
+BEGIN
+    IF NEW.owner_id=5 AND NEW.role_revision=26 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated role write fault';
+    END IF;
+END$$
+DELIMITER ;
