@@ -246,6 +246,7 @@ impl RoleEntryRecord {
             bytes,
         })
     }
+    pub(super) fn state(&self) -> &NativeEntryRoleState { &self.state }
     pub(super) fn revision(&self) -> u64 {
         self.revision
     }
