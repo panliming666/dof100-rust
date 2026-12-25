@@ -26,11 +26,19 @@ fn complete_source_catalog_has_two_exact_successor_edges() {
     let first = native_early_catch_up_definition(3145).unwrap();
     let next = native_early_catch_up_definition(4873).unwrap();
     assert_eq!(
-        (first.finished, first.potential_successor, first.successor_floor),
+        (
+            first.finished,
+            first.potential_successor,
+            first.successor_floor
+        ),
         (3145, 4873, 1)
     );
     assert_eq!(
-        (next.finished, next.potential_successor, next.successor_floor),
+        (
+            next.finished,
+            next.potential_successor,
+            next.successor_floor
+        ),
         (4873, 3146, 3)
     );
     assert_eq!(native_early_catch_up_definition(3146), None);
@@ -74,10 +82,7 @@ fn no_increase_when_actual_post_base_level_already_meets_sole_source_floor() {
 fn possible_positive_catch_up_remains_unresolved_not_an_award() {
     for level in [1, 2] {
         assert_eq!(
-            observe_no_native_early_catch_up(
-                4873,
-                facts(xp_at_level(level), &[], &[3145, 4873]),
-            ),
+            observe_no_native_early_catch_up(4873, facts(xp_at_level(level), &[], &[3145, 4873]),),
             Err(E::SuccessorEligibilityUnresolved)
         );
     }
@@ -89,31 +94,79 @@ fn rejects_unknown_or_incomplete_and_other_role_contexts() {
     let observe = |facts| observe_no_native_early_catch_up(4873, facts);
     for missing in [
         Facts { job: None, ..known },
-        Facts { raw_grow: None, ..known },
-        Facts { ordinary_campaign: None, ..known },
-        Facts { progression_after_base: None, ..known },
-        Facts { accepted: None, ..known },
-        Facts { completed: None, ..known },
+        Facts {
+            raw_grow: None,
+            ..known
+        },
+        Facts {
+            ordinary_campaign: None,
+            ..known
+        },
+        Facts {
+            progression_after_base: None,
+            ..known
+        },
+        Facts {
+            accepted: None,
+            ..known
+        },
+        Facts {
+            completed: None,
+            ..known
+        },
     ] {
         assert_eq!(observe(missing), Err(E::UnknownObservation));
     }
     for unsupported in [
-        Facts { job: Some(10), ..known },
-        Facts { raw_grow: Some(1), ..known },
-        Facts { ordinary_campaign: Some(false), ..known },
+        Facts {
+            job: Some(10),
+            ..known
+        },
+        Facts {
+            raw_grow: Some(1),
+            ..known
+        },
+        Facts {
+            ordinary_campaign: Some(false),
+            ..known
+        },
     ] {
         assert_eq!(observe(unsupported), Err(E::UnsupportedScope));
     }
     for malformed in [
-        Facts { completed: Some(&[]), ..known },
-        Facts { completed: Some(&[4873]), ..known },
-        Facts { completed: Some(&[3145, 3145]), ..known },
-        Facts { completed: Some(&[3145, 4873, 3146]), ..known },
-        Facts { accepted: Some(&[4873]), ..known },
-        Facts { accepted: Some(&[3146, 3146]), ..known },
-        Facts { accepted: Some(&[10100]), ..known },
+        Facts {
+            completed: Some(&[]),
+            ..known
+        },
+        Facts {
+            completed: Some(&[4873]),
+            ..known
+        },
+        Facts {
+            completed: Some(&[3145, 3145]),
+            ..known
+        },
+        Facts {
+            completed: Some(&[3145, 4873, 3146]),
+            ..known
+        },
+        Facts {
+            accepted: Some(&[4873]),
+            ..known
+        },
+        Facts {
+            accepted: Some(&[3146, 3146]),
+            ..known
+        },
+        Facts {
+            accepted: Some(&[10100]),
+            ..known
+        },
     ] {
         assert_eq!(observe(malformed), Err(E::UnsupportedLedger));
     }
-    assert_eq!(observe_no_native_early_catch_up(3146, known), Err(E::UnknownQuest));
+    assert_eq!(
+        observe_no_native_early_catch_up(3146, known),
+        Err(E::UnknownQuest)
+    );
 }
