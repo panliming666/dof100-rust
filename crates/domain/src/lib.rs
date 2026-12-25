@@ -292,6 +292,7 @@ pub mod native_posttutorial_rewards;
 pub mod native_quest_object;
 pub mod native_quest_steps;
 pub mod native_shared_materials;
+pub mod native_expert_shared_recipe;
 
 pub mod native_collection_quests;
 
