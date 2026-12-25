@@ -33,6 +33,13 @@ use dof100_storage::{
 use mysql::{Transaction, prelude::Queryable};
 use std::{num::NonZeroU64, path::Path};
 
+#[path = "pinned_native_job9_seria_material.rs"]
+mod seria_material;
+pub use seria_material::{
+    MysqlPinnedJob9SeriaMaterialRepository, SyntheticMysqlPinnedSeriaMaterialConfig,
+    TrustedSyntheticSeriaMaterialExchange,
+};
+
 pub struct SyntheticMysqlPinnedDisassemblyConfig {
     inner: SyntheticMysqlPinnedSkillConfig,
 }
