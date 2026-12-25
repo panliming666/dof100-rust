@@ -402,3 +402,4 @@ pub mod native_shared_npc_materials;
 pub mod native_shared_resume3763;
 
 pub mod native_npc_sale;
+pub mod native_early_handin;
