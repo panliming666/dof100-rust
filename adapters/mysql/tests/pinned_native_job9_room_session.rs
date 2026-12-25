@@ -185,7 +185,7 @@ fn observed(role: &MysqlPinnedJob9QuestCurrentRole, run: u64) -> TrustedNativeJo
         party_size: 1,
     }
 }
-const C16: [u8; 5] = [16, 0, 3, 0, 0];
+const C16: [u8; 25] = [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const CLOSED: NativeJob9StoryRoomEffects = NativeJob9StoryRoomEffects {
     selected_current_owner: Some(true),
     ordinary_story: Some(true),
@@ -235,6 +235,27 @@ fn mysql_pinned_job9_room_session_contract() {
     );
     let selected = select(&repo, 1, &accepted);
     let mats = repo.observe_account_materials(owner(1)).unwrap();
+    let mut old_padded = [0; 25];
+    old_padded[..5].copy_from_slice(&[16, 0, 3, 0, 0]);
+    let mut unknown_tail = C16;
+    unknown_tail[24] = 1;
+    for wrong in [&[16, 0, 3, 0, 0][..], &old_padded, &C16[..24], &unknown_tail] {
+        assert_eq!(
+            repo.accept_c16_with_room_session(
+                owner(1),
+                &selected,
+                observed(&accepted, 90),
+                wrong,
+                CLOSED,
+            )
+            .err(),
+            Some(E::Job9StoryEntryCodec(
+                dof100_storage::native_pinned_job9_story_entry_codec::NativePinnedJob9StoryEntryError::WrongRequest
+            ))
+        );
+        assert_eq!(repo.load_role(owner(1), id(100)).unwrap(), accepted);
+        assert_eq!(repo.observe_account_materials(owner(1)).unwrap(), mats);
+    }
     let effect_unknown = NativeJob9StoryRoomEffects {
         auto_repair_contract_active: None,
         ..CLOSED
