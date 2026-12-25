@@ -1,6 +1,8 @@
 //! Read-only original GroundDeath N38 result layout.
 //! A parsed row is not a death, current ground instance or reward receipt.
-use crate::{CheckedFrame, Direction, MAX_FRAME_LENGTH, MessageKey, SERVER_HEADER_LENGTH, WireError};
+use crate::{
+    CheckedFrame, Direction, MAX_FRAME_LENGTH, MessageKey, SERVER_HEADER_LENGTH, WireError,
+};
 
 pub const GROUND_DEATH38_KEY: MessageKey = MessageKey {
     class: 0,
@@ -103,7 +105,11 @@ impl<'a> GroundDeath38Shape<'a> {
                 reported_owner: u16::from_le_bytes([bytes[row_end + 2], bytes[row_end + 3]]),
             });
         }
-        Ok(Self { raw: body, actor, rows })
+        Ok(Self {
+            raw: body,
+            actor,
+            rows,
+        })
     }
 
     pub fn reported_actor(&self) -> u16 {
