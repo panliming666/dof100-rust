@@ -95,6 +95,16 @@ const COMBAT_USER: &str = "dof100_rust_combat_test";
 const COMBAT_AUTH_USER: &str = "dof100_rust_combat_test@localhost";
 const COMBAT_SCHEMA_VERSION: u32 = 17;
 const COMBAT_NAME_MODE: u8 = 13;
+const SERIA_MATERIAL_DB: &str = "dof100_rust_pinned_seria_mat_test";
+const SERIA_MATERIAL_USER: &str = "dof100_rust_seria_mat_test";
+const SERIA_MATERIAL_AUTH_USER: &str = "dof100_rust_seria_mat_test@localhost";
+const SERIA_MATERIAL_SCHEMA_VERSION: u32 = 18;
+const SERIA_MATERIAL_NAME_MODE: u8 = 14;
+const FULL_COMBAT_DB: &str = "dof100_rust_pinned_full_combat_test";
+const FULL_COMBAT_USER: &str = "dof100_rust_full_combat_test";
+const FULL_COMBAT_AUTH_USER: &str = "dof100_rust_full_combat_test@localhost";
+const FULL_COMBAT_SCHEMA_VERSION: u32 = 19;
+const FULL_COMBAT_NAME_MODE: u8 = 15;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PinnedSkillNamespace {
@@ -107,6 +117,8 @@ enum PinnedSkillNamespace {
     Material15,
     Disassembly16,
     Combat17,
+    SeriaMaterial18,
+    FullCombat19,
 }
 impl PinnedSkillNamespace {
     fn db(self) -> &'static str {
@@ -120,6 +132,8 @@ impl PinnedSkillNamespace {
             Self::Material15 => MATERIAL_DB,
             Self::Disassembly16 => DISASSEMBLY_DB,
             Self::Combat17 => COMBAT_DB,
+            Self::SeriaMaterial18 => SERIA_MATERIAL_DB,
+            Self::FullCombat19 => FULL_COMBAT_DB,
         }
     }
     fn user(self) -> &'static str {
@@ -133,6 +147,8 @@ impl PinnedSkillNamespace {
             Self::Material15 => MATERIAL_USER,
             Self::Disassembly16 => DISASSEMBLY_USER,
             Self::Combat17 => COMBAT_USER,
+            Self::SeriaMaterial18 => SERIA_MATERIAL_USER,
+            Self::FullCombat19 => FULL_COMBAT_USER,
         }
     }
     fn auth_user(self) -> &'static str {
@@ -146,6 +162,8 @@ impl PinnedSkillNamespace {
             Self::Material15 => MATERIAL_AUTH_USER,
             Self::Disassembly16 => DISASSEMBLY_AUTH_USER,
             Self::Combat17 => COMBAT_AUTH_USER,
+            Self::SeriaMaterial18 => SERIA_MATERIAL_AUTH_USER,
+            Self::FullCombat19 => FULL_COMBAT_AUTH_USER,
         }
     }
     fn schema_version(self) -> u32 {
@@ -159,6 +177,8 @@ impl PinnedSkillNamespace {
             Self::Material15 => MATERIAL_SCHEMA_VERSION,
             Self::Disassembly16 => DISASSEMBLY_SCHEMA_VERSION,
             Self::Combat17 => COMBAT_SCHEMA_VERSION,
+            Self::SeriaMaterial18 => SERIA_MATERIAL_SCHEMA_VERSION,
+            Self::FullCombat19 => FULL_COMBAT_SCHEMA_VERSION,
         }
     }
     fn has_shared_document(self) -> bool {
@@ -174,6 +194,8 @@ impl PinnedSkillNamespace {
                 | Self::Material15
                 | Self::Disassembly16
                 | Self::Combat17
+                | Self::SeriaMaterial18
+                | Self::FullCombat19
         )
     }
     fn name_mode(self) -> u8 {
@@ -187,6 +209,8 @@ impl PinnedSkillNamespace {
             Self::Material15 => MATERIAL_NAME_MODE,
             Self::Disassembly16 => DISASSEMBLY_NAME_MODE,
             Self::Combat17 => COMBAT_NAME_MODE,
+            Self::SeriaMaterial18 => SERIA_MATERIAL_NAME_MODE,
+            Self::FullCombat19 => FULL_COMBAT_NAME_MODE,
         }
     }
 }
@@ -221,6 +245,14 @@ pub use job9_stage::{
     SyntheticSqlJob9FirstCombatHostObservation, SyntheticSqlJob9RoomHostObservation,
     SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession,
     SyntheticSqlStarterSelection,
+};
+pub use job9_stage::{
+    MysqlPinnedJob9FullCombatCurrentRole, SyntheticMysqlPinnedFullCombatConfig,
+    SyntheticSqlJob9FullCombatSession,
+};
+pub use job9_stage::{
+    MysqlPinnedJob9SeriaMaterialRepository, SyntheticMysqlPinnedSeriaMaterialConfig,
+    TrustedSyntheticSeriaMaterialExchange,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
@@ -296,6 +328,9 @@ pub enum MysqlPinnedSkillError {
     ),
     Job9GroundRoll(dof100_domain::native_dgn3_ground_roll::NativeDgn3GroundError),
     Job9GroundLedger(dof100_domain::native_dgn3_ground_ledger::NativeDgn3GroundLedgerError),
+    Job9FullCombat(
+        dof100_storage::native_pinned_job9_story_combat_codec::NativePinnedJob9StoryCombatError,
+    ),
     Job9StoryRoomPlan(
         dof100_server::native_job9_story_room_session_plan::NativeJob9StoryRoomPlanError,
     ),
@@ -753,7 +788,7 @@ trait CurrentPinnedRole {
     fn identity(&self) -> &NativePinnedRosterMember;
     fn birth(&self) -> &ValidatedNativePinnedBirthPayload;
     fn revision(&self) -> u64;
-    fn current_equipment_instances(&self) -> &[BirthEquipmentInstance];
+    fn current_worn_rows(&self) -> Result<Vec<(u8, u32)>, MysqlPinnedSkillError>;
     fn live_progression(&self) -> OriginalLevelXp;
     fn paid_story_entry(&self) -> Option<(dof100_domain::FatigueDay, NonZeroU64)> {
         None
@@ -769,12 +804,30 @@ impl CurrentPinnedRole for ValidatedNativePinnedSkillPayload {
     fn revision(&self) -> u64 {
         self.revision()
     }
-    fn current_equipment_instances(&self) -> &[BirthEquipmentInstance] {
-        self.live_starter().instances()
+    fn current_worn_rows(&self) -> Result<Vec<(u8, u32)>, MysqlPinnedSkillError> {
+        starter_worn_rows(self.live_starter().instances())
     }
     fn live_progression(&self) -> OriginalLevelXp {
         self.live_progression()
     }
+}
+
+fn starter_worn_rows(
+    instances: &[BirthEquipmentInstance],
+) -> Result<Vec<(u8, u32)>, MysqlPinnedSkillError> {
+    let mut worn = Vec::new();
+    for instance in instances {
+        match instance.position {
+            BirthEquipmentPosition::Worn(slot) => worn.push((
+                slot.actor_slot(),
+                u32::try_from(instance.item.get())
+                    .map_err(|_| MysqlPinnedSkillError::InvalidRecord)?,
+            )),
+            BirthEquipmentPosition::Bag(_) => {}
+            BirthEquipmentPosition::WornTitle => return Err(MysqlPinnedSkillError::InvalidRecord),
+        }
+    }
+    Ok(worn)
 }
 
 struct LockedRealm<R = ValidatedNativePinnedSkillPayload> {
@@ -835,19 +888,7 @@ impl<R: CurrentPinnedRole> LockedRealm<R> {
             {
                 return Err(E::InvalidRecord);
             }
-            let mut worn = Vec::new();
-            for instance in current.current_equipment_instances() {
-                match instance.position {
-                    BirthEquipmentPosition::Worn(slot) => {
-                        worn.push((
-                            slot.actor_slot(),
-                            u32::try_from(instance.item.get()).map_err(|_| E::InvalidRecord)?,
-                        ));
-                    }
-                    BirthEquipmentPosition::Bag(_) => {}
-                    BirthEquipmentPosition::WornTitle => return Err(E::InvalidRecord),
-                }
-            }
+            let mut worn = current.current_worn_rows()?;
             worn.sort_unstable_by_key(|&(slot, _)| slot);
             if worn.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                 return Err(E::InvalidRecord);
@@ -1095,6 +1136,8 @@ impl MysqlPinnedSkillRepository {
                             | PinnedSkillNamespace::Material15
                             | PinnedSkillNamespace::Disassembly16
                             | PinnedSkillNamespace::Combat17
+                            | PinnedSkillNamespace::SeriaMaterial18
+                            | PinnedSkillNamespace::FullCombat19
                     ) {
                         E::CommitOutcomeUnknown
                     } else {
