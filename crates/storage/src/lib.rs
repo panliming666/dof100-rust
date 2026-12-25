@@ -240,3 +240,4 @@ pub mod native_adventure_account_codec;
 pub mod native_pinned_job9_story_clear_codec;
 
 pub mod native_adventure_account_progress;
+pub mod native_pinned_first_combat_repair_view;
