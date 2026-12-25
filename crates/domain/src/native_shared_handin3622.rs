@@ -4,7 +4,9 @@
 use crate::{
     native_level_progression::{LevelProgressionPlan, OriginalLevelXp},
     native_quest_steps::missing_child_entries,
-    native_shared_materials::{SharedMaterialActorScope, SharedMaterialBalances, SharedMaterialError, SharedMaterialKind},
+    native_shared_materials::{
+        SharedMaterialActorScope, SharedMaterialBalances, SharedMaterialError, SharedMaterialKind,
+    },
     native_shared_npc_materials::{self as npc, NpcLedgerObservation, NpcMaterialError},
 };
 use std::collections::BTreeSet;
@@ -120,7 +122,10 @@ pub fn plan(
     if !observation.complete_raw_ledger
         || !valid_list(ledger.raw_accepted)
         || !valid_list(ledger.raw_completed)
-        || ledger.raw_accepted.iter().any(|id| ledger.raw_completed.contains(id))
+        || ledger
+            .raw_accepted
+            .iter()
+            .any(|id| ledger.raw_completed.contains(id))
     {
         return Err(E::InvalidLedger);
     }
@@ -130,9 +135,7 @@ pub fn plan(
     if ledger.raw_completed.contains(&QUEST) {
         return Ok(HandInProposal::AlreadyCompleted);
     }
-    if !observation.original_hand_in_confirmed
-        || !ledger.raw_accepted.contains(&QUEST)
-    {
+    if !observation.original_hand_in_confirmed || !ledger.raw_accepted.contains(&QUEST) {
         return Err(E::Ineligible);
     }
     // Narrow source-normal reward context, not a claim that the original
@@ -152,33 +155,51 @@ pub fn plan(
     }
     let report = npc::inspect(balances, expected, ledger, QUEST).map_err(E::Native)?;
     if !report.objective_ready {
-        return Ok(HandInProposal::ObjectiveIncomplete { remaining: report.remaining });
+        return Ok(HandInProposal::ObjectiveIncomplete {
+            remaining: report.remaining,
+        });
     }
-    let progression = observation.progression.plan_verified_amount(BASE_ORDINARY_EXP);
+    let progression = observation
+        .progression
+        .plan_verified_amount(BASE_ORDINARY_EXP);
     // 3623 is the only direct successor and its minimum is 75. In this
     // branch it cannot raise the level floor. Any actual level transition
     // still belongs to the full skill/account progression owner.
     if progression.after.level() != progression.before.level() {
         return Err(E::LevelTransitionDeferred);
     }
-    let gold_after = observation.role_gold.checked_add(GOLD_REWARD)
-        .filter(|&gold| gold <= i32::MAX as u32).ok_or(E::Overflow)?;
+    let gold_after = observation
+        .role_gold
+        .checked_add(GOLD_REWARD)
+        .filter(|&gold| gold <= i32::MAX as u32)
+        .ok_or(E::Overflow)?;
     let mut rows = balances.rows();
-    let row = rows.iter_mut().find(|r| r.item == SharedMaterialKind::ColorlessCube.item()).ok_or(E::InvalidLedger)?;
-    row.quantity = row.quantity.checked_sub(u64::from(MATERIAL_COST)).ok_or(E::InvalidLedger)?;
+    let row = rows
+        .iter_mut()
+        .find(|r| r.item == SharedMaterialKind::ColorlessCube.item())
+        .ok_or(E::InvalidLedger)?;
+    row.quantity = row
+        .quantity
+        .checked_sub(u64::from(MATERIAL_COST))
+        .ok_or(E::InvalidLedger)?;
     let mut scope = balances.scope();
     scope.revision = scope.revision.checked_add(1).ok_or(E::Overflow)?;
     let after_pool = SharedMaterialBalances::restore_complete(scope, &rows).map_err(E::Shared)?;
-    let mut accepted: Vec<u16> = ledger.raw_accepted.iter().copied().filter(|&id| id != QUEST).collect();
+    let mut accepted: Vec<u16> = ledger
+        .raw_accepted
+        .iter()
+        .copied()
+        .filter(|&id| id != QUEST)
+        .collect();
     let mut completed = ledger.raw_completed.to_vec();
     completed.push(QUEST);
     let extras = missing_child_entries(&accepted, &completed);
     accepted.extend(extras);
     Ok(HandInProposal::Candidate(Box::new(HandInCandidate {
-        actor:expected,
-        before_pool:balances.clone(),
+        actor: expected,
+        before_pool: balances.clone(),
         after_pool,
-        gold_before:observation.role_gold,
+        gold_before: observation.role_gold,
         gold_after,
         progression,
         accepted,
