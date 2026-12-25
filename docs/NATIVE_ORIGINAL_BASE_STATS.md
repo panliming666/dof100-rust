@@ -18,3 +18,5 @@
 最后补齐同版原始 job6暗夜使者、job12守护者、job13魔枪士、job15枪剑士的 raw grow0。守护者真实火冰光暗四抗基础均5（十分位50），其它三行四抗为0；job6 力量/体力/智力/精神各自源成长50/40/50/40（十分位）。原48组golden完全保留，另加16组，合计16职业全部1600合法等级验证。raw grow 非0仍未证、严格拒绝；未接任何真实角色、存档或消息。
 
 补充同版男鬼剑士 job0 canonical branch1..5。真实 `CharacterStats.ComputeBase` 读取低4位选择分支成长，觉醒高4位不参与基础属性；`CharStore.Branch.cs` blob1ee7c34 与 `AwakeningProfiles.cs` blob69b03b3f、`awakening-profiles.json` blob2a27044d3a4052caf2a779ac3ae98c149afa40a5 证实五分支均有 stage1/2/3，最低等级50/75/100。本纯数值接口接收这些已证组合，拒绝低于对应数值包络、branch0未知觉醒组合、高位>3、branch>5；没有声称此角色实际取得觉醒或获准使用技能。源中 job9/10 的低1别名经上游另行归一，本切片不接收别名。现64组raw0 golden逐字保留，新增25组独立源golden，以及全部job0非零raw grow/1..100级边界对照。不读角色或完整消息、无入场/网络/状态写入。
+
+补充女鬼剑士 job11 canonical branch1..5：固定同一原角色成长表 `CharacterStats.Pvf.cs` d7c77aef；`initial-job-skills.json` blob ed772037e0d71df76f68483c576096b0c4b3df98 的 job11 branch0..5 实际行数8/7/7/12/10/6，`awakening-profiles.json`2a27044d 同五分支各stage1/2/3最低50/75/100。数值边界共用，成长仍分别读取两职业自己的原行，尤其女鬼剑branch4 (50,20,5.5,5.5,3.5,3.5,300,4,2) 不等于男鬼剑branch4。保留前89组golden，新增25组独立源码计算与全非零raw/100等级范围验证；不是实际觉醒获得或角色授权，不接其它非零分支、真实数据或消息。
