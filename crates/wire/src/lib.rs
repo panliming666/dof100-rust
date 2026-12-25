@@ -330,3 +330,6 @@ pub use battle_pass1767::{
     BATTLE_PASS1767_REPLY_KEY, BattlePass1767Intent, BattlePass1767Payload, BattlePass1767Reply,
     BattlePass1767Request,
 };
+
+mod native_creation5;
+pub use native_creation5::{NativeCreation5Accepted, NativeCreation5Reply, NativeCreation5Request};
