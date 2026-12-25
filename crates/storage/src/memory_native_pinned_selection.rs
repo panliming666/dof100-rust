@@ -2,11 +2,11 @@
 //! No selected/online mutation, permission to enter Town, C4 ACK, or shared document authority.
 use super::super::{MemoryNativeBirthError, MemoryNativeBirthRepository};
 use super::{
-    NativePinnedBirthAccountObservation, NativePinnedCommittedRoleRecord, check_profile,
-    MemoryNativeSharedDocumentError, NativePinnedMemorySharedDocumentObservation,
+    MemoryNativeSharedDocumentError, NativePinnedBirthAccountObservation,
+    NativePinnedCommittedRoleRecord, NativePinnedMemorySharedDocumentObservation, check_profile,
 };
-use crate::native_shared_document::NativeSharedDocumentRevision;
 use crate::native_live_roster::NativeLiveRosterSnapshot;
+use crate::native_shared_document::NativeSharedDocumentRevision;
 use dof100_domain::{AccountId, NativeRealmKey};
 use std::{num::NonZeroU64, sync::Arc};
 
@@ -110,7 +110,12 @@ impl MemoryNativeBirthRepository {
             return Err(E::UnknownWallet);
         }
         let snapshot = current.project_live_roster(&account).map_err(E::Store)?;
-        let document_revision = current.shared_document.ok_or(E::SharedDocument(MemoryNativeSharedDocumentError::MissingAuthority))?.revision();
+        let document_revision = current
+            .shared_document
+            .ok_or(E::SharedDocument(
+                MemoryNativeSharedDocumentError::MissingAuthority,
+            ))?
+            .revision();
         let rows = account
             .roster()
             .iter()
@@ -192,8 +197,12 @@ impl MemoryNativeBirthRepository {
             return Err(E::UnknownWallet);
         }
         let confirmed_document_revision = if let Some(observed) = document {
-            let state = current.shared_document.ok_or(E::SharedDocument(MemoryNativeSharedDocumentError::MissingAuthority))?;
-            observed.verify_current(self, caller, &account, state).map_err(E::SharedDocument)?;
+            let state = current.shared_document.ok_or(E::SharedDocument(
+                MemoryNativeSharedDocumentError::MissingAuthority,
+            ))?;
+            observed
+                .verify_current(self, caller, &account, state)
+                .map_err(E::SharedDocument)?;
             let NativeSharedDocumentRevision::Present(revision) = state.revision() else {
                 return Err(E::SharedDocument(MemoryNativeSharedDocumentError::NotSaved));
             };

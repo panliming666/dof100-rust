@@ -35,14 +35,15 @@ pub use fresh_deletion::{
 #[path = "memory_native_pinned_birth.rs"]
 mod pinned;
 pub use pinned::{
-    MemoryNativeSharedDocumentError, NativePinnedMemorySharedDocumentObservation, MemoryNativeSelectionError, MemoryPinnedFreshDeletionReceipt, MemoryPinnedSkill179Receipt,
-    MemoryPinnedStarterMoveReceipt, MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt,
-    MemoryPinnedTutorialStart, NativePinnedBirthAccountObservation, NativePinnedBirthReceipt,
-    NativePinnedCeraObservation, NativePinnedCommittedRoleRecord,
+    MemoryNativeSelectionError, MemoryNativeSharedDocumentError, MemoryPinnedFreshDeletionReceipt,
+    MemoryPinnedSkill179Receipt, MemoryPinnedStarterMoveReceipt, MemoryPinnedTutorialLevelReceipt,
+    MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart, NativePinnedBirthAccountObservation,
+    NativePinnedBirthReceipt, NativePinnedCeraObservation, NativePinnedCommittedRoleRecord,
     NativePinnedFreshDeletionSelection, NativePinnedMemorySelectionAdmission,
-    NativePinnedMemorySelectionList, NativePinnedMemorySkill179Selection,
-    NativePinnedMemoryStarterSelection, NativePinnedMemoryTutorialSession,
-    PinnedFreshRoleDeletionRequest, SyntheticPinnedPostTutorialTownObservation,
+    NativePinnedMemorySelectionList, NativePinnedMemorySharedDocumentObservation,
+    NativePinnedMemorySkill179Selection, NativePinnedMemoryStarterSelection,
+    NativePinnedMemoryTutorialSession, PinnedFreshRoleDeletionRequest,
+    SyntheticPinnedPostTutorialTownObservation,
 };
 
 #[path = "memory_native_starter_move.rs"]
