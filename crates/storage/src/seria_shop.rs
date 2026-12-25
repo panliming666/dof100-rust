@@ -3,7 +3,11 @@ use crate::{
     CharacterRepository, CharacterVersion, MemoryCharacterRepository, StoreError,
     VersionedCharacter,
 };
-use dof100_domain::{InventoryRules, NativeBagView, SeriaRoom, SeriaShopError, SeriaSlotPlan};
+use dof100_domain::{
+    InventoryRules, NativeBagView, SeriaRoom, SeriaShopError, SeriaSlotPlan,
+    content_stage::{ContentStage, ProgressionPolicy},
+    native_stage_manifest::StageManifest,
+};
 use std::{error::Error, fmt};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -47,6 +51,29 @@ pub trait CharacterSeriaRepository: CharacterRepository {
         item: u32,
         quantity: u32,
     ) -> Result<SeriaPurchaseReceipt, SeriaTransactionError> {
+        // Original CN100 only; lower-stage runtime must use the explicit entry.
+        self.buy_seria_native_with_stage(
+            expected,
+            rules,
+            room,
+            item,
+            quantity,
+            ProgressionPolicy::default(),
+            &StageManifest::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn buy_seria_native_with_stage(
+        &self,
+        expected: CharacterVersion,
+        rules: &InventoryRules,
+        room: SeriaRoom,
+        item: u32,
+        quantity: u32,
+        policy: ProgressionPolicy,
+        manifest: &StageManifest,
+    ) -> Result<SeriaPurchaseReceipt, SeriaTransactionError> {
         let mut snapshot = self.load(expected.owner, expected.id)?;
         if snapshot.revision != expected.revision {
             return Err(StoreError::RevisionConflict.into());
@@ -59,7 +86,7 @@ pub trait CharacterSeriaRepository: CharacterRepository {
             .map_err(SeriaShopError::Native)?;
         let slot_plan = snapshot
             .state
-            .buy_seria_quantity(rules, room, &view, item, quantity)?;
+            .buy_seria_quantity_with_stage(rules, room, &view, item, quantity, policy, manifest)?;
         let character = self.save(expected.revision, snapshot.state)?;
         Ok(SeriaPurchaseReceipt {
             character,
@@ -75,13 +102,45 @@ pub trait CharacterSeriaRepository: CharacterRepository {
         item: u32,
         quantity: u32,
     ) -> Result<SeriaPurchaseReceipt, SeriaTransactionError> {
+        // Dispatch through the stage-aware implementation so durable backends
+        // cannot accidentally fall back to an aggregate-only fixture.
+        self.buy_seria_quantity_with_stage(
+            expected,
+            rules,
+            room,
+            view,
+            item,
+            quantity,
+            ProgressionPolicy::default(),
+            &StageManifest::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn buy_seria_quantity_with_stage(
+        &self,
+        expected: CharacterVersion,
+        rules: &InventoryRules,
+        room: SeriaRoom,
+        view: &NativeBagView,
+        item: u32,
+        quantity: u32,
+        policy: ProgressionPolicy,
+        manifest: &StageManifest,
+    ) -> Result<SeriaPurchaseReceipt, SeriaTransactionError> {
         let mut snapshot = self.load(expected.owner, expected.id)?;
         if snapshot.revision != expected.revision || view.revision() != expected.revision {
             return Err(StoreError::RevisionConflict.into());
         }
+        // Earlier optional stages require the actual native bag even in a
+        // Memory/File adapter. Only historical CN100 fixtures allow a view
+        // constructed from the aggregate state alone.
+        if policy.stage() != ContentStage::Level100 && snapshot.state.native_bag().is_none() {
+            return Err(SeriaShopError::Native(dof100_domain::NativeBagError::MissingState).into());
+        }
         let slot_plan = snapshot
             .state
-            .buy_seria_quantity(rules, room, view, item, quantity)?;
+            .buy_seria_quantity_with_stage(rules, room, view, item, quantity, policy, manifest)?;
         let character = self.save(expected.revision, snapshot.state)?;
         Ok(SeriaPurchaseReceipt {
             character,

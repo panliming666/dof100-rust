@@ -4,6 +4,8 @@ use dof100_domain::{
     AccountId, Character, CharacterId, EquipmentInstance, FatigueDay, FatigueState, Inventory,
     InventoryRules, ItemId, NativeBagState, NativeBagView, NativeStack, NativeTitleInstance,
     NativeWearState, QuestCatalog, SeriaOffer, SeriaRoom, TITLE_ITEM,
+    content_stage::{ContentStage, ProgressionPolicy},
+    native_stage_manifest::{StageContentKey, StageManifest, StageRule},
 };
 use dof100_mysql_adapter::{MysqlCharacterRepository, SyntheticMysqlConfig};
 use dof100_server::{ErrorCode as E, SeriaShopContext, SeriaShopService};
@@ -63,6 +65,9 @@ fn stack(slot: u16, n: u32, quantity: u64) -> NativeStack {
     }
 }
 fn role(n: u64, lock_payment: bool, gold: u64) -> Character {
+    role_at_level(n, lock_payment, gold, 100)
+}
+fn role_at_level(n: u64, lock_payment: bool, gold: u64, level: u8) -> Character {
     let stacks = vec![
         stack(9, TITLE_ITEM, 1),
         stack(65, 1106, 7),
@@ -72,7 +77,7 @@ fn role(n: u64, lock_payment: bool, gold: u64) -> Character {
         id(n),
         owner(301),
         format!("synthetic shop {n}"),
-        100,
+        level,
         gold,
         Inventory::from_counts(&rules(), stacks.iter().map(|s| (s.item, s.quantity))).unwrap(),
     )
@@ -349,6 +354,189 @@ fn mysql84_v1_seria_native_atomic_contract() {
         assert_eq!(buy(&store, &rules, &row, item, count), Err(E::Unavailable));
         assert_eq!(read(&other, &row), row);
     }
+
+    // Stage tests deliberately use the same synthetic, isolated v1 warehouse
+    // fixture. These temporary annotations are operator policy, not history.
+    let stage_row = store.create(role_at_level(9200, false, 1000, 1)).unwrap();
+    let stage_view = stage_row
+        .state
+        .native_bag()
+        .unwrap()
+        .view(&stage_row.state, stage_row.revision)
+        .unwrap();
+    let empty = StageManifest::default();
+    for stage in [
+        ContentStage::Level86,
+        ContentStage::Level90,
+        ContentStage::Level95,
+    ] {
+        let low =
+            SeriaShopService::with_stage(&store, &rules, ProgressionPolicy::new(stage), &empty);
+        for item in SeriaOffer::ITEMS {
+            assert_eq!(
+                low.buy_native_trusted(who, version(&stage_row), ctx(&stage_row), item, 1),
+                Err(E::EligibilityRequired)
+            );
+            assert_eq!(
+                low.buy_trusted(
+                    who,
+                    version(&stage_row),
+                    ctx(&stage_row),
+                    &stage_view,
+                    item,
+                    1
+                ),
+                Err(E::EligibilityRequired)
+            );
+        }
+        assert_eq!(read(&other, &stage_row), stage_row);
+    }
+
+    let manifest = StageManifest::from_server_config(&[
+        StageRule {
+            key: StageContentKey::ShopOffer {
+                shop: 15,
+                item: 1106,
+            },
+            required_stage: ContentStage::Level90,
+        },
+        StageRule {
+            key: StageContentKey::ShopOffer {
+                shop: 15,
+                item: 3033,
+            },
+            required_stage: ContentStage::Level95,
+        },
+    ])
+    .unwrap();
+    let early = SeriaShopService::with_stage(
+        &store,
+        &rules,
+        ProgressionPolicy::new(ContentStage::Level86),
+        &manifest,
+    );
+    assert_eq!(
+        early.buy_native_trusted(who, version(&stage_row), ctx(&stage_row), 1106, 1),
+        Err(E::EligibilityRequired)
+    );
+    let allowed = SeriaShopService::with_stage(
+        &store,
+        &rules,
+        ProgressionPolicy::new(ContentStage::Level90),
+        &manifest,
+    );
+    assert_eq!(
+        allowed.buy_native_trusted(owner(302), version(&stage_row), ctx(&stage_row), 1106, 1),
+        Err(E::CharacterUnavailable)
+    );
+    let mut invalid_room = ctx(&stage_row);
+    invalid_room.room.area = 2;
+    assert_eq!(
+        allowed.buy_native_trusted(who, version(&stage_row), invalid_room, 1106, 1),
+        Err(E::InvalidCommand)
+    );
+    assert_eq!(
+        allowed.buy_native_trusted(who, version(&stage_row), ctx(&stage_row), 3033, 1),
+        Err(E::EligibilityRequired)
+    );
+    let forged = NativeBagView::new(
+        who,
+        stage_row.state.id(),
+        stage_row.revision,
+        0,
+        stage_row.state.native_bag().unwrap().stacks().to_vec(),
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        allowed.buy_trusted(who, version(&stage_row), ctx(&stage_row), &forged, 1106, 1),
+        Err(E::InvalidCommand)
+    );
+    assert_eq!(read(&other, &stage_row), stage_row);
+    let purchase = allowed
+        .buy_native_trusted(who, version(&stage_row), ctx(&stage_row), 1106, 2)
+        .unwrap();
+    assert_eq!(purchase.slot_plan.gold_spent, 200);
+    assert_eq!(purchase.slot_plan.gained, stack(65, 1106, 9));
+    assert_eq!(read(&other, &stage_row), purchase.character);
+    assert_eq!(
+        allowed.buy_trusted(
+            who,
+            version(&stage_row),
+            ctx(&stage_row),
+            &stage_view,
+            1106,
+            1
+        ),
+        Err(E::Conflict)
+    );
+
+    let later = SeriaShopService::with_stage(
+        &store,
+        &rules,
+        ProgressionPolicy::new(ContentStage::Level95),
+        &manifest,
+    );
+    let fresh = &purchase.character;
+    let fresh_view = fresh
+        .state
+        .native_bag()
+        .unwrap()
+        .view(&fresh.state, fresh.revision)
+        .unwrap();
+    let cube = later
+        .buy_trusted(who, version(fresh), ctx(fresh), &fresh_view, 3033, 3)
+        .unwrap();
+    assert_eq!(cube.slot_plan.colorless_spent, 15);
+    assert_eq!(cube.slot_plan.gained, stack(363, 3033, 3));
+    assert_eq!(read(&other, &stage_row), cube.character);
+    assert_eq!(
+        (cube.character.revision, cube.character.state.gold()),
+        (2, 800)
+    );
+    assert_common(&cube.character);
+
+    // The MySQL stage-aware view override must still reject aggregate-only
+    // roles, even for a known permitted offer.
+    let aggregate = store
+        .create(Character::restore(id(9201), who, "stage aggregate".into(), 1, 1000).unwrap())
+        .unwrap();
+    let aggregate_view =
+        NativeBagView::new(who, aggregate.state.id(), aggregate.revision, 0, vec![], []).unwrap();
+    assert_eq!(
+        allowed.buy_native_trusted(who, version(&aggregate), ctx(&aggregate), 1106, 1),
+        Err(E::Unavailable)
+    );
+    assert_eq!(
+        allowed.buy_trusted(
+            who,
+            version(&aggregate),
+            ctx(&aggregate),
+            &aggregate_view,
+            1106,
+            1
+        ),
+        Err(E::Unavailable)
+    );
+    assert_eq!(read(&other, &aggregate), aggregate);
+
+    let locked = store.create(role_at_level(9202, true, 1000, 1)).unwrap();
+    let locked_view = locked
+        .state
+        .native_bag()
+        .unwrap()
+        .view(&locked.state, locked.revision)
+        .unwrap();
+    assert_eq!(
+        later.buy_native_trusted(who, version(&locked), ctx(&locked), 3033, 1),
+        Err(E::ItemLocked)
+    );
+    assert_eq!(
+        later.buy_trusted(who, version(&locked), ctx(&locked), &locked_view, 3033, 1),
+        Err(E::ItemLocked)
+    );
+    assert_eq!(read(&other, &locked), locked);
+    println!("MYSQL84_V1_SERIA_STAGE_CONTRACT_PASS");
     println!("MYSQL84_V1_SERIA_NATIVE_CONTRACT_PASS");
 }
 #[test]
@@ -409,5 +597,26 @@ fn mysql84_v1_seria_native_restart_persistence() {
                 && row.state.inventory().quantity(item(3037)) == 0)
     );
     assert_common(&row);
+
+    let staged = store.load(owner(301), id(9200)).unwrap();
+    assert_eq!(
+        (staged.revision, staged.state.level(), staged.state.gold()),
+        (2, 1, 800)
+    );
+    assert_eq!(staged.state.inventory().quantity(item(1106)), 9);
+    assert_eq!(staged.state.inventory().quantity(item(3037)), 0);
+    assert_eq!(staged.state.inventory().quantity(item(3033)), 3);
+    assert_common(&staged);
+    let aggregate = store.load(owner(301), id(9201)).unwrap();
+    assert_eq!((aggregate.revision, aggregate.state.gold()), (0, 1000));
+    assert!(aggregate.state.native_bag().is_none());
+    assert_eq!(
+        store.load(owner(301), id(9202)).unwrap(),
+        VersionedCharacter {
+            state: role_at_level(9202, true, 1000, 1),
+            revision: 0,
+        }
+    );
+    println!("MYSQL84_V1_SERIA_STAGE_RESTART_PASS");
     println!("MYSQL84_V1_SERIA_NATIVE_RESTART_PASS");
 }

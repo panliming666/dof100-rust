@@ -404,3 +404,80 @@ impl MysqlPinnedSkillRepository {
         Ok(MysqlPinnedEntryPhaseAdmission { pending, plan })
     }
 }
+
+/// A read-only actual schema11 admission and three authority-backed prepared
+/// bodies from that exact snapshot. Not online, selected, a C4 reply or a
+/// permission to publish any entry sequence.
+pub struct MysqlPinnedPreparedEntrySubset<'a> {
+    phase: MysqlPinnedEntryPhaseAdmission<'a>,
+    parts: dof100_server::NativeSameDayEntryStateParts,
+}
+impl MysqlPinnedPreparedEntrySubset<'_> {
+    pub fn phase(&self) -> &MysqlPinnedEntryPhaseAdmission<'_> {
+        &self.phase
+    }
+
+    pub fn parts(&self) -> &dof100_server::NativeSameDayEntryStateParts {
+        &self.parts
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MysqlPinnedPreparedEntrySubsetError {
+    Selection(S4),
+    WrongAuthority,
+    Projection(dof100_server::NativeSameDayEntryPartsError),
+}
+
+impl MysqlPinnedSkillRepository {
+    /// Revalidate the original issued complete list under the actual SQL
+    /// realm/account lock, including NPL3 role/version, shared Present
+    /// document, role/account entry records, and current wallet/scope.
+    /// Prepare only those three actual entry facts if no day refresh is
+    /// needed. This returns a snapshot, not a durable or online lease and
+    /// cannot authorize a later send. There is no second authority/read.
+    pub fn observe_prepared_entry_subset<'a>(
+        &'a self,
+        caller: AccountId,
+        issued: &MysqlPinnedSkillSelectionList<'a>,
+        index: u16,
+        trusted_utc_seconds: i64,
+    ) -> Result<MysqlPinnedPreparedEntrySubset<'a>, MysqlPinnedPreparedEntrySubsetError> {
+        use MysqlPinnedPreparedEntrySubsetError as P;
+        let phase = self
+            .observe_selection_entry_phase(caller, issued, index, trusted_utc_seconds)
+            .map_err(P::Selection)?;
+        let pending = phase.pending();
+        let observed = pending.entry_state().ok_or(P::WrongAuthority)?;
+        let account = pending.account();
+        let role = pending.role();
+        if !pending.belongs_to(issued)
+            || account.owner != caller
+            || role.identity().owner != caller
+            || role.identity().realm != account.realm
+            || !matches!(
+                pending.shared_document_revision(),
+                Some(
+                    dof100_storage::native_shared_document::NativeSharedDocumentRevision::Present(
+                        _
+                    )
+                )
+            )
+            || pending.roster_index() != index
+            || observed.role() != phase.plan().pre_ack()
+            || *observed.account() != phase.plan().account()
+            || *observed.perks() != phase.plan().perks()
+        {
+            return Err(P::WrongAuthority);
+        }
+        let parts = dof100_server::project_same_day_native_entry_state_parts(
+            phase.plan(),
+            FatigueDay::from_unix_seconds(trusted_utc_seconds),
+        )
+        .map_err(P::Projection)?;
+        // Timed premium contracts, actual claim records and every other
+        // required initializer are absent from this sealed schema11 scope.
+        // Do not infer known-empty contracts or attach any more packets.
+        Ok(MysqlPinnedPreparedEntrySubset { phase, parts })
+    }
+}

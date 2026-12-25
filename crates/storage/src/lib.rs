@@ -213,3 +213,6 @@ pub mod native_live_roster;
 pub mod native_shared_document;
 
 pub mod memory_native_stage_tutorial;
+
+/// Closed job9 tutorial XP witness; does not restore or authorize a live role.
+pub use native_pinned_live_codec::native_pinned_job9_tutorial_codec;
