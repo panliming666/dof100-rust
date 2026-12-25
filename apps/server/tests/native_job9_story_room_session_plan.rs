@@ -154,9 +154,14 @@ fn fixture() -> (
         area: 2,
         party_size: 1,
     };
-    let body = [16, 0, 3, 0, 0];
+    let mut body = [0; 25];
+    body[..4].copy_from_slice(&3u32.to_le_bytes());
+    let request = dof100_wire::NativeStoryEntry16Request::decode(&body).unwrap();
+    assert_eq!(request.requested_dungeon(), 3);
+    assert_eq!(request.requested_difficulty(), 0);
+    assert_eq!(request.opaque_tail(), &[0; 20]);
     let plan = codec
-        .plan_first(accepted.after_bytes(), before, observed, &body)
+        .plan_first(accepted.after_bytes(), before, observed, request.raw())
         .unwrap();
     let paid = plan.after();
     let entry = NativeEntryRoleState::from_birth(before.birth().profile())
