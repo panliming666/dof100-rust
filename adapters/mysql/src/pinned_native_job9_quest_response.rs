@@ -150,7 +150,9 @@ impl MysqlPinnedJob9QuestRepository {
                 .map_err(|_| E::InvalidRecord)
             }
             MysqlPinnedJob9QuestOutcome::RejectedKnown => {
-                if actual.row != selected.current {
+                if actual
+                    != MysqlPinnedJob9QuestCurrentRole::from_current(selected.current.clone())?
+                {
                     return Err(E::StaleRole);
                 }
                 // The current isolated repository has exactly two explicit
