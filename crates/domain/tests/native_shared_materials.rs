@@ -1,6 +1,4 @@
-use dof100_domain::{
-    AccountId, CharacterId, NativeRealmKey, native_shared_materials::*,
-};
+use dof100_domain::{AccountId, CharacterId, NativeRealmKey, native_shared_materials::*};
 use std::num::NonZeroU64;
 
 type K = SharedMaterialKind;
@@ -88,29 +86,47 @@ fn complete_account_rows_require_explicit_zero_and_reject_unknown_duplicate_over
     assert_eq!(valid.quantity(K::GoldCube), 0);
     assert_eq!(valid.quantity(K::EpicSoul), 37);
     rows.reverse();
-    assert_eq!(SharedMaterialBalances::restore_complete(scope(0), &rows).unwrap(), valid);
+    assert_eq!(
+        SharedMaterialBalances::restore_complete(scope(0), &rows).unwrap(),
+        valid
+    );
     assert_eq!(
         SharedMaterialBalances::restore_complete(scope(0), &rows[..11]),
         Err(E::IncompleteObservation)
     );
     rows[0].item = 3166;
-    assert_eq!(SharedMaterialBalances::restore_complete(scope(0), &rows), Err(E::UnknownMaterial));
+    assert_eq!(
+        SharedMaterialBalances::restore_complete(scope(0), &rows),
+        Err(E::UnknownMaterial)
+    );
     rows[0].item = rows[1].item;
-    assert_eq!(SharedMaterialBalances::restore_complete(scope(0), &rows), Err(E::DuplicateMaterial));
+    assert_eq!(
+        SharedMaterialBalances::restore_complete(scope(0), &rows),
+        Err(E::DuplicateMaterial)
+    );
     rows = valid.rows();
     rows[0].quantity = u64::from(SHARED_MATERIAL_MAX) + 1;
-    assert_eq!(SharedMaterialBalances::restore_complete(scope(0), &rows), Err(E::InvalidQuantity));
+    assert_eq!(
+        SharedMaterialBalances::restore_complete(scope(0), &rows),
+        Err(E::InvalidQuantity)
+    );
 }
 
 #[test]
 fn two_selected_roles_same_account_share_one_immutable_balance_candidate() {
-    let before = balances(1, &[(K::ColorlessCube, 20), (K::Cube3033, 3), (K::EpicSoul, 11)]);
+    let before = balances(
+        1,
+        &[(K::ColorlessCube, 20), (K::Cube3033, 3), (K::EpicSoul, 11)],
+    );
     let first = actor(before.scope(), 11);
     let p = proof(first, K::Cube3033, 2);
     let next = plan_seria_cube_exchange(&before, first, p).unwrap();
     assert_eq!(next.before(), &before);
     assert_eq!(next.actor(), first);
-    assert_eq!((next.quantity(), next.colorless_spent(), next.target()), (2, 10, K::Cube3033));
+    assert_eq!(
+        (next.quantity(), next.colorless_spent(), next.target()),
+        (2, 10, K::Cube3033)
+    );
     assert_eq!(next.after().scope(), scope(2));
     assert_eq!(next.after().quantity(K::ColorlessCube), 10);
     assert_eq!(next.after().quantity(K::Cube3033), 5);
@@ -153,19 +169,40 @@ fn foreign_scope_old_role_or_unverified_shop_cannot_propose_changes() {
     let mut stale_selection = p;
     stale_selection.scope.selection_generation = nz(10);
     for invalid in [wrong_role, stale_role, stale_selection] {
-        assert_eq!(plan_seria_cube_exchange(&before, current, invalid), Err(E::StaleObservation));
+        assert_eq!(
+            plan_seria_cube_exchange(&before, current, invalid),
+            Err(E::StaleObservation)
+        );
     }
     for invalid in [
-        VerifiedSeriaCubeExchange { original_shop_validated: false, ..p },
-        VerifiedSeriaCubeExchange { current_owner_role_verified: false, ..p },
+        VerifiedSeriaCubeExchange {
+            original_shop_validated: false,
+            ..p
+        },
+        VerifiedSeriaCubeExchange {
+            current_owner_role_verified: false,
+            ..p
+        },
     ] {
-        assert_eq!(plan_seria_cube_exchange(&before, current, invalid), Err(E::UnverifiedOperation));
+        assert_eq!(
+            plan_seria_cube_exchange(&before, current, invalid),
+            Err(E::UnverifiedOperation)
+        );
     }
     for invalid in [
-        VerifiedSeriaCubeExchange { source_unlocked: false, ..p },
-        VerifiedSeriaCubeExchange { target_unlocked: false, ..p },
+        VerifiedSeriaCubeExchange {
+            source_unlocked: false,
+            ..p
+        },
+        VerifiedSeriaCubeExchange {
+            target_unlocked: false,
+            ..p
+        },
     ] {
-        assert_eq!(plan_seria_cube_exchange(&before, current, invalid), Err(E::Locked));
+        assert_eq!(
+            plan_seria_cube_exchange(&before, current, invalid),
+            Err(E::Locked)
+        );
     }
     assert_eq!(before.quantity(K::ColorlessCube), 100);
 }
@@ -174,7 +211,10 @@ fn foreign_scope_old_role_or_unverified_shop_cannot_propose_changes() {
 fn checked_exchange_boundary_preserves_all_counts_on_failure() {
     let initial = balances(
         0,
-        &[(K::ColorlessCube, 327675), (K::Cube3033, SHARED_MATERIAL_MAX - 65535)],
+        &[
+            (K::ColorlessCube, 327675),
+            (K::Cube3033, SHARED_MATERIAL_MAX - 65535),
+        ],
     );
     let current = actor(initial.scope(), 30);
     let ok =
@@ -193,7 +233,10 @@ fn checked_exchange_boundary_preserves_all_counts_on_failure() {
             Err(E::UnsupportedExchange)
         );
     }
-    let max = balances(1, &[(K::ColorlessCube, 5), (K::Cube3033, SHARED_MATERIAL_MAX)]);
+    let max = balances(
+        1,
+        &[(K::ColorlessCube, 5), (K::Cube3033, SHARED_MATERIAL_MAX)],
+    );
     let current = actor(max.scope(), 31);
     assert_eq!(
         plan_seria_cube_exchange(&max, current, proof(current, K::Cube3033, 1)),
@@ -215,7 +258,10 @@ fn checked_exchange_boundary_preserves_all_counts_on_failure() {
 }
 
 fn version(id: u64) -> LegacyMaterialRoleVersion {
-    LegacyMaterialRoleVersion { role: role(id), revision: 7 }
+    LegacyMaterialRoleVersion {
+        role: role(id),
+        revision: 7,
+    }
 }
 fn physical(kind: K, quantity: u64) -> LegacyPhysicalMaterialRow {
     LegacyPhysicalMaterialRow {
@@ -225,10 +271,7 @@ fn physical(kind: K, quantity: u64) -> LegacyPhysicalMaterialRow {
         plain_quantity_record: true,
     }
 }
-fn legacy<'a>(
-    id: u64,
-    rows: &'a [LegacyPhysicalMaterialRow],
-) -> LegacyRoleMaterialObservation<'a> {
+fn legacy<'a>(id: u64, rows: &'a [LegacyPhysicalMaterialRow]) -> LegacyRoleMaterialObservation<'a> {
     LegacyRoleMaterialObservation {
         realm: scope(0).realm,
         owner: scope(0).owner,
@@ -317,27 +360,60 @@ fn migration_rejects_incomplete_or_mirrored_accounts_legacy_aliases_conflicts_an
         verified_independent_physical_rows: false,
         ..actual[0]
     }];
-    assert_eq!(plan_legacy_material_import(import(&expected, &mirror)), Err(E::UnverifiedLegacySources));
-    let foreign = [LegacyRoleMaterialObservation { owner: account(99), ..actual[0] }];
-    assert_eq!(plan_legacy_material_import(import(&expected, &foreign)), Err(E::WrongAccount));
-    let locked = [LegacyRoleMaterialObservation { locked_slots: &[367], ..actual[0] }];
-    assert_eq!(plan_legacy_material_import(import(&expected, &locked)), Err(E::Locked));
-    let gold_alias = [LegacyPhysicalMaterialRow { slot: 121, ..physical(K::GoldCube, 8) }];
-    let soul_alias = [LegacyPhysicalMaterialRow { slot: 121, ..physical(K::EpicSoul, 2) }];
-    let wrong_fixed = [LegacyPhysicalMaterialRow { item: 3166, ..physical(K::GoldCube, 8) }];
+    assert_eq!(
+        plan_legacy_material_import(import(&expected, &mirror)),
+        Err(E::UnverifiedLegacySources)
+    );
+    let foreign = [LegacyRoleMaterialObservation {
+        owner: account(99),
+        ..actual[0]
+    }];
+    assert_eq!(
+        plan_legacy_material_import(import(&expected, &foreign)),
+        Err(E::WrongAccount)
+    );
+    let locked = [LegacyRoleMaterialObservation {
+        locked_slots: &[367],
+        ..actual[0]
+    }];
+    assert_eq!(
+        plan_legacy_material_import(import(&expected, &locked)),
+        Err(E::Locked)
+    );
+    let gold_alias = [LegacyPhysicalMaterialRow {
+        slot: 121,
+        ..physical(K::GoldCube, 8)
+    }];
+    let soul_alias = [LegacyPhysicalMaterialRow {
+        slot: 121,
+        ..physical(K::EpicSoul, 2)
+    }];
+    let wrong_fixed = [LegacyPhysicalMaterialRow {
+        item: 3166,
+        ..physical(K::GoldCube, 8)
+    }];
     for rows in [&gold_alias[..], &soul_alias, &wrong_fixed] {
         let actual = [legacy(10, rows)];
-        assert_eq!(plan_legacy_material_import(import(&expected, &actual)), Err(E::InvalidPhysicalSlot));
+        assert_eq!(
+            plan_legacy_material_import(import(&expected, &actual)),
+            Err(E::InvalidPhysicalSlot)
+        );
     }
     let metadata = [LegacyPhysicalMaterialRow {
         plain_quantity_record: false,
         ..physical(K::ColorlessCube, 5)
     }];
     let actual = [legacy(10, &metadata)];
-    assert_eq!(plan_legacy_material_import(import(&expected, &actual)), Err(E::ConflictingLegacyMetadata));
+    assert_eq!(
+        plan_legacy_material_import(import(&expected, &actual)),
+        Err(E::ConflictingLegacyMetadata)
+    );
     let dup = [physical(K::GoldCube, 3), physical(K::GoldCube, 4)];
     let actual = [legacy(10, &dup)];
-    assert_eq!(plan_legacy_material_import(import(&expected, &actual)), Err(E::DuplicateSlot));
+    assert_eq!(
+        plan_legacy_material_import(import(&expected, &actual)),
+        Err(E::DuplicateSlot)
+    );
 }
 
 #[test]
@@ -346,17 +422,32 @@ fn migration_never_saturates_or_accepts_duplicate_roster_or_stale_role() {
     let b = [physical(K::EpicSoul, 1)];
     let expected = [version(10), version(11)];
     let actual = [legacy(10, &a), legacy(11, &b)];
-    assert_eq!(plan_legacy_material_import(import(&expected, &actual)), Err(E::Overflow));
+    assert_eq!(
+        plan_legacy_material_import(import(&expected, &actual)),
+        Err(E::Overflow)
+    );
     let duplicate = [version(10), version(10)];
-    assert_eq!(plan_legacy_material_import(import(&duplicate, &actual)), Err(E::DuplicateRole));
+    assert_eq!(
+        plan_legacy_material_import(import(&duplicate, &actual)),
+        Err(E::DuplicateRole)
+    );
     let duplicate_actual = [legacy(10, &a), legacy(10, &b)];
-    assert_eq!(plan_legacy_material_import(import(&expected, &duplicate_actual)), Err(E::DuplicateRole));
+    assert_eq!(
+        plan_legacy_material_import(import(&expected, &duplicate_actual)),
+        Err(E::DuplicateRole)
+    );
     let stale = [
         LegacyRoleMaterialObservation {
-            version: LegacyMaterialRoleVersion { role: role(10), revision: 6 },
+            version: LegacyMaterialRoleVersion {
+                role: role(10),
+                revision: 6,
+            },
             ..actual[0]
         },
         actual[1],
     ];
-    assert_eq!(plan_legacy_material_import(import(&expected, &stale)), Err(E::StaleObservation));
+    assert_eq!(
+        plan_legacy_material_import(import(&expected, &stale)),
+        Err(E::StaleObservation)
+    );
 }
