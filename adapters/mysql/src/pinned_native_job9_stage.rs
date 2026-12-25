@@ -128,6 +128,13 @@ impl CurrentPinnedRole for CurrentJob9Payload {
     }
 }
 
+#[path = "pinned_native_job9_disassembly.rs"]
+mod disassembly;
+pub use disassembly::{
+    MysqlPinnedJob9DisassemblyRepository, MysqlPinnedStarterMaterialCurrent,
+    SyntheticMysqlPinnedDisassemblyConfig, SyntheticSqlStarterSelection,
+};
+
 #[path = "pinned_native_job9_quest.rs"]
 mod quest;
 pub use quest::{
