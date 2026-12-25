@@ -35,9 +35,9 @@ impl CharacterSeriaRepository for MysqlCharacterRepository<'_> {
             .native_bag()
             .ok_or(SeriaShopError::Native(NativeBagError::MissingState))?;
         // Core validates the view against the actual stored bag including all slots and locks.
-        let slot_plan = snapshot.state.buy_seria_quantity_with_stage(
-            rules, room, view, item, quantity, policy, manifest,
-        )?;
+        let slot_plan = snapshot
+            .state
+            .buy_seria_quantity_with_stage(rules, room, view, item, quantity, policy, manifest)?;
         let character = self.save(expected.revision, snapshot.state)?;
         Ok(SeriaPurchaseReceipt {
             character,
