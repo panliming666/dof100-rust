@@ -207,20 +207,19 @@ pub use entry_state::{
 mod job9_stage;
 pub use job9_stage::MysqlC31PreparedContinuation;
 pub use job9_stage::{
-    MysqlPinnedJob9SeriaMaterialRepository, SyntheticMysqlPinnedSeriaMaterialConfig,
-    TrustedSyntheticSeriaMaterialExchange,
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
     MysqlPinnedJob9CurrentRole, MysqlPinnedJob9DisassemblyRepository,
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
     MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
-    MysqlPinnedJob9StageRepository, MysqlPinnedJob9TutorialEventReceipt,
-    MysqlPinnedJob9TutorialSelection, MysqlPinnedMaterialObservation, MysqlPinnedStageObservation,
-    MysqlPinnedStageUpgradeReceipt, MysqlPinnedStarterMaterialCurrent,
-    SyntheticMysqlPinnedDisassemblyConfig, SyntheticMysqlPinnedMaterialConfig,
-    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
+    MysqlPinnedJob9SeriaMaterialRepository, MysqlPinnedJob9StageRepository,
+    MysqlPinnedJob9TutorialEventReceipt, MysqlPinnedJob9TutorialSelection,
+    MysqlPinnedMaterialObservation, MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
+    MysqlPinnedStarterMaterialCurrent, SyntheticMysqlPinnedDisassemblyConfig,
+    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
+    SyntheticMysqlPinnedSeriaMaterialConfig, SyntheticMysqlPinnedStageConfig,
     SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9RoomHostObservation,
     SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession,
-    SyntheticSqlStarterSelection,
+    SyntheticSqlStarterSelection, TrustedSyntheticSeriaMaterialExchange,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
