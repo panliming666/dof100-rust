@@ -41,7 +41,10 @@ fn six_catalog_rows_have_exact_source_worn_sale_repair_and_durability_values() {
         assert_eq!(meta.new_item_durability(), maximum);
     }
     assert_eq!(keys.len(), 6);
-    assert_eq!(slots.into_iter().collect::<Vec<_>>(), vec![11, 12, 13, 14, 15, 16]);
+    assert_eq!(
+        slots.into_iter().collect::<Vec<_>>(),
+        vec![11, 12, 13, 14, 15, 16]
+    );
 }
 
 #[test]
