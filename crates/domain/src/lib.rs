@@ -480,3 +480,5 @@ pub mod native_weapon_grade_100_101;
 pub mod native_fixed_skill_display;
 pub mod native_watcher_rift_route_metadata;
 pub mod native_weapon_grade_102;
+
+pub mod native_storm_lane_route_metadata;
