@@ -371,6 +371,7 @@ pub use native_same_day_entry_parts::{
     project_same_day_native_entry_state_parts,
 };
 
+pub mod native_closed_starter_bag;
 mod native_shared_material_view;
 pub use native_shared_material_view::{PreparedSharedMaterialView, SharedMaterialProjectionError};
 
