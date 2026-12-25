@@ -79,7 +79,14 @@ impl MysqlPinnedStarterMaterialCurrent {
         self.row.role.revision()
     }
     pub fn equipment(&self) -> &[BirthEquipmentInstance] {
-        self.row.role.current_equipment_instances()
+        // This dedicated namespace only decodes its three legacy current
+        // variants. NPD2 current gear is not a legacy starter slice.
+        match &self.row.role {
+            CurrentJob9Payload::Tutorial(role) => role.live_starter().instances(),
+            CurrentJob9Payload::Moved(role) => role.live_starter().instances(),
+            CurrentJob9Payload::Consumed(role) => role.remaining(),
+            _ => unreachable!("checked isolated disassembly role"),
+        }
     }
     pub fn materials(&self) -> &SharedMaterialBalances {
         &self.materials
@@ -190,8 +197,17 @@ impl MysqlPinnedJob9DisassemblyRepository {
         stamp: StageStamp,
         state: &LockedRealm<CurrentJob9Payload>,
     ) -> Result<MysqlPinnedStarterMaterialCurrent, E> {
+        let row = self.inner.read_current_any(tx, owner, id, stamp, state)?;
+        if !matches!(
+            &row.role,
+            CurrentJob9Payload::Tutorial(_)
+                | CurrentJob9Payload::Moved(_)
+                | CurrentJob9Payload::Consumed(_)
+        ) {
+            return Err(E::InvalidRecord);
+        }
         Ok(MysqlPinnedStarterMaterialCurrent {
-            row: self.inner.read_current_any(tx, owner, id, stamp, state)?,
+            row,
             materials: read_materials(tx, state, self.inner.realm(), owner)?,
         })
     }
