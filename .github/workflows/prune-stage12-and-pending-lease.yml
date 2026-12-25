@@ -1,0 +1,26 @@
+name: 清理已验证阶段事务和待入场分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-stage12-and-pending-lease.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "3717753354e0eb035e8ad1f901fdcecbc80295ed"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "3717753354e0eb035e8ad1f901fdcecbc80295ed"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent a167840df5b9ceffdfba929f0848be307e80da55'
+          test "$(git ls-remote origin refs/heads/feature/mysql-pinned-job9-stage | cut -f1)" = "a167840df5b9ceffdfba929f0848be307e80da55"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 9434d6db30e23ccbfc7c27de9d3402dd33ae88ef'
+          test "$(git ls-remote origin refs/heads/feature/sql-host-pending-entry-lease | cut -f1)" = "9434d6db30e23ccbfc7c27de9d3402dd33ae88ef"
+          git push --atomic --force-with-lease=refs/heads/feature/mysql-pinned-job9-stage:a167840df5b9ceffdfba929f0848be307e80da55 --force-with-lease=refs/heads/feature/sql-host-pending-entry-lease:9434d6db30e23ccbfc7c27de9d3402dd33ae88ef origin :refs/heads/feature/mysql-pinned-job9-stage :refs/heads/feature/sql-host-pending-entry-lease
+          test -z "$(git ls-remote origin refs/heads/feature/mysql-pinned-job9-stage refs/heads/feature/sql-host-pending-entry-lease)"
