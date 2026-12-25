@@ -54,9 +54,14 @@ pub struct CompleteChallengeObservation<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GoldFactSource {
     /// Source pending ordinary card receipt, frozen at the real paid entry.
-    StoryCard { entry: NonZeroU64 },
+    StoryCard {
+        entry: NonZeroU64,
+    },
     /// Source ordinary ground-loot receipt, scoped to its real entry.
-    GroundPickup { entry: NonZeroU64, drop_key: u32 },
+    GroundPickup {
+        entry: NonZeroU64,
+        drop_key: u32,
+    },
     /// Original regular C34 does not call CommitDungeonGold.
     ExplicitQuestHandIn,
     Unknown,
