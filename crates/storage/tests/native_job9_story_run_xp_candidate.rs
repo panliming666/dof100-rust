@@ -39,7 +39,7 @@ fn selection(p: &ValidatedNativePinnedJob9TutorialPayload) -> NativePinnedLiveSe
         expected_role_revision: p.revision(),
     }
 }
-fn candidate() -> NativeJob9StoryRunXpCandidate {
+fn candidate_with_bytes() -> (NativeJob9StoryRunXpCandidate, Vec<u8>) {
     let realm = NativeRealmKey::new(NonZeroU64::MIN);
     let owner = AccountId::new(1).unwrap();
     let store = MemoryNativeBirthRepository::new_pinned_synthetic(
@@ -170,7 +170,10 @@ fn candidate() -> NativeJob9StoryRunXpCandidate {
         .plan_first_story_entry(day, NonZeroU64::new(21).unwrap())
         .unwrap();
     assert!(NativeJob9StoryRunXpCandidate::new(paid, &bad).is_err());
-    NativeJob9StoryRunXpCandidate::new(paid, &entry).unwrap()
+    (NativeJob9StoryRunXpCandidate::new(paid, &entry).unwrap(), plan.after_bytes().to_vec())
+}
+fn candidate() -> NativeJob9StoryRunXpCandidate {
+    candidate_with_bytes().0
 }
 const NO_BONUS: NativeJob9StoryDeathFacts = NativeJob9StoryDeathFacts {
     opal_active: Some(false),
@@ -366,4 +369,277 @@ fn visit_scope_dedup_unknown_modifiers_and_source_door_fail_closed() {
             .total_exp(),
         1664
     );
+}
+
+mod first_combat {
+    use super::*;
+    use dof100_domain::{
+        native_birth_item_ledger::BirthEquipmentPosition,
+        native_dgn3_ground_roll::{NativeDgn3GroundFacts, NativeDgn3GroundRollCandidate, plan_native_dgn3_ground_roll},
+        native_dgn3_starter_wear::NativeDgn3WearDraw,
+        native_early_story3145::{ActorObservation, CurrentRoomObservation, FIRST_MAP},
+        native_story::RoomPhase,
+    };
+    use dof100_storage::native_pinned_job9_first_combat_codec::{
+        NativeJob9FirstCombatFacts, NativeJob9FirstCombatPhase as Phase,
+        NativePinnedJob9FirstCombatCodec as Codec, NativePinnedJob9FirstCombatError as E,
+        ValidatedNativePinnedJob9FirstCombatPayload as Payload,
+    };
+
+    const CLOSED: NativeJob9FirstCombatFacts = NativeJob9FirstCombatFacts {
+        death: NO_BONUS,
+        activity_side_effects_possible: Some(false),
+        adventure_refresh_due: Some(false),
+        festival_refresh_due: Some(false),
+        pending_account_callback: Some(false),
+        pet_or_other_quest_side_effects_possible: Some(false),
+        repair_contract_active: Some(false),
+        broken_equipment: Some(false),
+        special_run_active: Some(false),
+    };
+    const MISS: [u64; 9] = [986, 60, 50, 850, 830, 830, 830, 830, 830];
+
+    fn selected(p: &Payload) -> NativePinnedLiveSelection {
+        NativePinnedLiveSelection {
+            realm: p.identity().realm,
+            owner: p.identity().owner,
+            character: p.identity().id,
+            expected_role_revision: p.revision(),
+        }
+    }
+
+    fn event(run: &NativeJob9StoryRunXpCandidate) -> CombatObservation {
+        CombatObservation {
+            visit: run.visit(),
+            placement: 402,
+            template: 1,
+            original_death_confirmed: true,
+        }
+    }
+
+    fn ground(run: &NativeJob9StoryRunXpCandidate, actor: CombatObservation, tape: &[u64]) -> NativeDgn3GroundRollCandidate {
+        let entry = actor.visit.entry;
+        let room = CurrentRoomObservation {
+            entry,
+            quest: QUEST,
+            dungeon: DUNGEON,
+            maze: MAZE,
+            map: FIRST_MAP,
+            phase: RoomPhase::Loaded,
+            selected: true,
+            ordinary_story: true,
+            active_eligible_quest: true,
+            completed_quest: false,
+        };
+        let facts = NativeDgn3GroundFacts {
+            entry: Some(entry),
+            job: Some(9),
+            raw_grow: Some(0),
+            character_level: Some(run.projected_xp().level()),
+            difficulty: Some(0),
+            party_members: Some(1),
+            world_rate_percent: Some(100),
+            equipment_rate_percent: Some(100),
+            first_death_observed: Some(true),
+            ordinary_story_drop_enabled: Some(true),
+            settlement_started: Some(false),
+            settlement_published: Some(false),
+            activity_drops_active: Some(false),
+            mod_drops_active: Some(false),
+            special_run_active: Some(false),
+            opal_active: Some(false),
+            growth_contract_active: Some(false),
+        };
+        plan_native_dgn3_ground_roll(
+            room,
+            ActorObservation {
+                entry,
+                map: FIRST_MAP,
+                placement: actor.placement,
+                template: actor.template,
+            },
+            facts,
+            tape,
+        )
+        .unwrap()
+    }
+
+    fn fixture() -> (Codec, Payload, Vec<u8>, NativeJob9StoryRunXpCandidate) {
+        let (run, paid_bytes) = candidate_with_bytes();
+        let codec = Codec::new(NonZeroU64::MIN, PROFILE).unwrap();
+        let (paid, bytes) = codec.prepare_paid(&paid_bytes, run.paid_witness(), run.paid_entry_witness()).unwrap();
+        let loaded = run.plan_event(run.scope(), loaded(&run)).unwrap();
+        (codec, paid, bytes, loaded.after().clone())
+    }
+
+    fn decode(codec: &Codec, bytes: &[u8], expected: &Payload) -> Payload {
+        codec.decode(bytes, expected.identity(), expected.revision(), expected.paid_entry_witness()).unwrap()
+    }
+
+    fn repair_crc(bytes: &mut [u8]) {
+        let end = bytes.len() - 4;
+        let crc = !bytes[..end].iter().fold(!0u32, |acc, &byte| {
+            let mut v = acc ^ u32::from(byte);
+            for _ in 0..8 {
+                v = (v >> 1) ^ if v & 1 != 0 { 0xedb88320 } else { 0 };
+            }
+            v
+        });
+        bytes[end..].copy_from_slice(&crc.to_le_bytes());
+    }
+
+    #[test]
+    fn first_xp_then_independent_real_wear_candidate_and_exact_codec() {
+        let (codec, paid, bytes, loaded) = fixture();
+        assert_eq!(decode(&codec, &bytes, &paid), paid);
+        assert_eq!(paid.phase(), Phase::Paid);
+        assert_eq!(paid.revision(), 26);
+        assert_eq!(paid.live_progression().total_exp(), 1248);
+        let event = event(&loaded);
+        let loot = ground(&loaded, event, &[0; 14]);
+        assert!(!loot.drops().is_empty());
+        let xp = codec.plan_first_xp(&paid, selected(&paid), &loaded, event, CLOSED, &loot).unwrap();
+        assert_eq!(xp.before(), &paid);
+        assert_eq!(xp.before_bytes(), bytes);
+        assert_eq!(xp.after().phase(), Phase::XpCommitted);
+        assert_eq!(xp.after().revision(), 27);
+        assert_eq!(xp.progression().applied_character_exp, 208);
+        assert_eq!(xp.after().live_progression().total_exp(), 1456);
+        assert_eq!(xp.after().live_progression().level(), 2);
+        assert_eq!(xp.after().live_starter(), paid.live_starter());
+        assert_eq!(xp.after().current_skills(), paid.current_skills());
+        assert_eq!(xp.after().live_gold(), 0);
+        assert_eq!(xp.after().raw_accepted_quests(), &[3145]);
+        assert!(!xp.after().quest_ready());
+        assert_eq!(decode(&codec, xp.after_bytes(), xp.after()), *xp.after());
+        assert_eq!(xp.after_run().observed_placements(FIRST_MAP).collect::<Vec<_>>(), vec![402]);
+
+        let draw = NativeDgn3WearDraw {
+            weapon: 0,
+            armor: 0,
+            armor_part: Some(15),
+        };
+        let wear = codec.plan_first_wear(xp.after(), selected(xp.after()), xp.after_run(), CLOSED, draw).unwrap();
+        assert_eq!(wear.before(), xp.after());
+        assert_eq!(wear.before_bytes(), xp.after_bytes());
+        assert!(wear.changes_state());
+        assert_eq!(wear.after().phase(), Phase::WearCommitted);
+        assert_eq!(wear.after().revision(), 28);
+        assert_eq!(wear.after().live_starter().scope().revision, 1);
+        assert_eq!(wear.after().live_progression(), xp.after().live_progression());
+        for (old, now) in paid.live_starter().instances().iter().zip(wear.after().live_starter().instances()) {
+            let BirthEquipmentPosition::Worn(slot) = old.position else {
+                panic!("closed starter positions")
+            };
+            let expected = old.current_durability - u16::from(matches!(slot.internal_slot(), 11 | 15));
+            assert_eq!(*now, dof100_domain::native_birth_item_ledger::BirthEquipmentInstance {
+                current_durability: expected,
+                ..*old
+            });
+        }
+        assert_eq!(wear.after().paid_witness(), paid.paid_witness());
+        assert_eq!(wear.after().paid_entry_witness(), paid.paid_entry_witness());
+        assert_eq!(decode(&codec, wear.after_bytes(), wear.after()), *wear.after());
+        assert_eq!(paid.live_starter().scope().revision, 0);
+        assert_eq!(xp.after().live_starter().scope().revision, 0);
+        assert_eq!(wear.after().live_gold(), 0);
+        assert_eq!(wear.after().current_skills(), paid.current_skills());
+        assert_eq!(codec.plan_first_wear(wear.after(), selected(wear.after()), xp.after_run(), CLOSED, draw), Err(E::WrongPhase));
+    }
+
+    #[test]
+    fn first_wear_without_change_keeps_xp_and_revision_exact() {
+        let (codec, paid, _, loaded) = fixture();
+        let event = event(&loaded);
+        let loot = ground(&loaded, event, &MISS);
+        assert!(loot.drops().is_empty());
+        let xp = codec.plan_first_xp(&paid, selected(&paid), &loaded, event, CLOSED, &loot).unwrap();
+        let miss = NativeDgn3WearDraw {
+            weapon: 1,
+            armor: 1,
+            armor_part: None,
+        };
+        let plan = codec.plan_first_wear(xp.after(), selected(xp.after()), xp.after_run(), CLOSED, miss).unwrap();
+        assert!(!plan.changes_state());
+        assert_eq!(plan.before(), plan.after());
+        assert_eq!(plan.before_bytes(), plan.after_bytes());
+        assert_eq!(plan.after().revision(), 27);
+        assert_eq!(plan.after().live_starter().scope().revision, 0);
+        assert_eq!(plan.after().live_progression().total_exp(), 1456);
+        assert_eq!(codec.plan_first_wear(
+            &paid, selected(&paid), &loaded, CLOSED, miss
+        ), Err(E::WrongPhase));
+        assert_eq!(codec.plan_first_xp(
+            xp.after(), selected(xp.after()), xp.after_run(), event, CLOSED, &loot
+        ), Err(E::WrongPhase));
+    }
+
+    #[test]
+    fn reject_wrong_scope_ground_actor_and_unknown_source_effects() {
+        let (codec, paid, _, loaded) = fixture();
+        let event = event(&loaded);
+        let loot = ground(&loaded, event, &MISS);
+        assert_eq!(codec.plan_first_xp(
+            &paid, NativePinnedLiveSelection { expected_role_revision: 25, ..selected(&paid) },
+            &loaded, event, CLOSED, &loot
+        ), Err(E::WrongScope));
+        assert_eq!(codec.plan_first_xp(
+            &paid, selected(&paid), &loaded, event,
+            NativeJob9FirstCombatFacts { adventure_refresh_due: None, ..CLOSED }, &loot
+        ), Err(E::UnknownEffects));
+        let bad_actor = CombatObservation { placement: 403, ..event };
+        let bad_loot = ground(&loaded, bad_actor, &MISS);
+        assert_eq!(codec.plan_first_xp(
+            &paid, selected(&paid), &loaded, bad_actor, CLOSED, &loot
+        ), Err(E::UnsupportedSource));
+        assert_eq!(codec.plan_first_xp(
+            &paid, selected(&paid), &loaded, event, CLOSED, &bad_loot
+        ), Err(E::GroundMismatch));
+        let not_loaded = NativeJob9StoryRunXpCandidate::new(paid.paid_witness(), paid.paid_entry_witness()).unwrap();
+        assert_eq!(codec.plan_first_xp(
+            &paid, selected(&paid), &not_loaded, event, CLOSED, &loot
+        ), Err(E::WrongScope));
+        let xp = codec.plan_first_xp(&paid, selected(&paid), &loaded, event, CLOSED, &loot).unwrap();
+        let draw = NativeDgn3WearDraw { weapon: 0, armor: 1, armor_part: None };
+        assert_eq!(codec.plan_first_wear(
+            xp.after(), selected(xp.after()), &loaded, CLOSED, draw
+        ), Err(E::WrongScope));
+        assert_eq!(codec.plan_first_wear(
+            xp.after(), selected(xp.after()), xp.after_run(), CLOSED,
+            NativeDgn3WearDraw { weapon: 12, ..draw }
+        ), Err(E::Wear));
+    }
+
+    #[test]
+    fn bounded_canonical_current_fields_reject_tamper_and_wrong_entry() {
+        let (codec, paid, bytes, loaded) = fixture();
+        let event = event(&loaded);
+        let loot = ground(&loaded, event, &MISS);
+        let xp = codec.plan_first_xp(&paid, selected(&paid), &loaded, event, CLOSED, &loot).unwrap();
+        let wear = codec.plan_first_wear(
+            xp.after(), selected(xp.after()), xp.after_run(), CLOSED,
+            NativeDgn3WearDraw { weapon: 0, armor: 1, armor_part: None },
+        ).unwrap();
+        let p = wear.after();
+        let good = wear.after_bytes();
+        let n = u32::from_le_bytes(good[34..38].try_into().unwrap()) as usize;
+        for offset in [0, 4, 6, 14, 22, 23, 31, 34, 38, 38 + n, 39 + n, good.len() - 7] {
+            let mut bad = good.to_vec();
+            bad[offset] ^= 1;
+            repair_crc(&mut bad);
+            assert!(codec.decode(&bad, p.identity(), p.revision(), p.paid_entry_witness()).is_err(), "offset {offset}");
+        }
+        let mut bad = good.to_vec();
+        bad.push(0);
+        assert!(codec.decode(&bad, p.identity(), p.revision(), p.paid_entry_witness()).is_err());
+        assert!(codec.decode(&good[..good.len()-1], p.identity(), p.revision(), p.paid_entry_witness()).is_err());
+        assert!(codec.decode(good, p.identity(), 27, p.paid_entry_witness()).is_err());
+        let wrong_entry = NativeEntryRoleState::from_birth(paid.paid_witness().quest().birth().profile());
+        assert!(codec.decode(good, p.identity(), p.revision(), &wrong_entry).is_err());
+        let wrong_generation = Codec::new(NonZeroU64::new(2).unwrap(), PROFILE).unwrap();
+        assert!(wrong_generation.decode(good, p.identity(), p.revision(), p.paid_entry_witness()).is_err());
+        // Old source codec is unchanged and rejects new current payloads.
+        let old = NativePinnedJob9StoryEntryCodec::new(NonZeroU64::MIN, PROFILE).unwrap();
+        assert!(old.decode(&bytes, paid.identity(), 26).is_err());
+    }
 }
