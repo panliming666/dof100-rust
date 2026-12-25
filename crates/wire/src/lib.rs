@@ -470,3 +470,12 @@ mod native_story_terminal31;
 pub use native_story_terminal31::{
     NATIVE_STORY_TERMINAL31_KEY, NativeStoryTerminal31Shape, ObservedNativeStoryTerminal31,
 };
+
+mod native_story_free_card_exit;
+pub use native_story_free_card_exit::{
+    NATIVE_FREE_CARD71_REPLY_KEY, NATIVE_STORY_EXIT42_REPLY_KEY, NativeFreeCard71ReplyShape,
+    NativeStoryExit42ReplyShape, ObservedSoloStoryFreeCardExit, ObservedSoloStoryReturn42,
+};
+
+mod native_quest_finish34_reply_shape;
+pub use native_quest_finish34_reply_shape::OrdinaryQuestFinish34ReplyShape;
