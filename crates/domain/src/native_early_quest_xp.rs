@@ -17,7 +17,9 @@ pub struct NativeEarlyQuestXpDefinition {
     pub ignore_reward_level: bool,
 }
 
-pub const fn native_early_quest_xp_definition(quest_id: u16) -> Option<NativeEarlyQuestXpDefinition> {
+pub const fn native_early_quest_xp_definition(
+    quest_id: u16,
+) -> Option<NativeEarlyQuestXpDefinition> {
     let (required_previous, raw_exp, raw_diff): (&[u16], u32, i32) = match quest_id {
         3145 => (&[], 278, 1780),
         4873 => (&[3145], 103, 30),
