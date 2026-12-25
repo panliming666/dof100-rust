@@ -451,3 +451,8 @@ mod native_ground_death_shape;
 pub use native_ground_death_shape::{
     GROUND_DEATH38_KEY, GROUND_DEATH38_SCENE_ROW_BYTES, GroundDeath38Row, GroundDeath38Shape,
 };
+
+mod native_selector15;
+pub use native_selector15::{
+    NATIVE_SELECTOR15_REPLY_KEY, NativeSelector15ReplyShape, NativeSelector15Request,
+};
