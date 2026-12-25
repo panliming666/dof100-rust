@@ -2,12 +2,17 @@
 use super::{MemoryNativeBirthError, MemoryNativeBirthRepository, NativeCommittedRoleRecord};
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
+    native_fixed_tutorial_gold::{FixedGoldError, NativeFixedTutorialGold},
     native_tutorial::{
         NativeTutorialRun, PendingTutorialCompletion, TutorialError, TutorialReturn, TutorialRoute,
         TutorialScope,
     },
 };
 use std::{num::NonZeroU64, sync::Arc};
+
+#[path = "memory_native_fixed_tutorial_gold.rs"]
+mod fixed_gold;
+pub use fixed_gold::{MemoryFixedGoldError, MemoryFixedGoldReceipt};
 
 #[path = "memory_native_skill179.rs"]
 mod skill179;
@@ -20,6 +25,7 @@ pub use skill179::{
 pub enum MemoryTutorialError {
     Store(MemoryNativeBirthError),
     Domain(TutorialError),
+    FixedGold(FixedGoldError),
     WrongRepository,
     WrongRole,
     StaleRole,
@@ -38,6 +44,8 @@ pub struct NativeMemoryTutorialSession<'a> {
     token: Arc<()>,
     run: NativeTutorialRun,
     candidate: Option<PendingTutorialCompletion>,
+    fixed_gold: Option<NativeFixedTutorialGold>,
+    fixed_gold_world_revision: u64,
     returned: bool,
 }
 
@@ -174,12 +182,17 @@ impl MemoryNativeBirthRepository {
             request.dungeon,
         )
         .map_err(E::Domain)?;
+        let fixed_gold = if run.route().dungeon == 7115 {
+            Some(NativeFixedTutorialGold::for_run(&run).map_err(E::FixedGold)?)
+        } else { None };
         Ok(NativeMemoryTutorialSession {
             repository: self,
             before: before.clone(),
             token: Arc::new(()),
             run,
             candidate: None,
+            fixed_gold,
+            fixed_gold_world_revision: current.world_revision,
             returned: false,
         })
     }
