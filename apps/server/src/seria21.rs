@@ -3,8 +3,8 @@
 use crate::ErrorCode;
 use dof100_domain::{
     AccountId, ExpectedNativeSlot, InventoryRules, NativeBagError, NativeBagState,
-    NativeSlotIdentity, SeriaRoom, SeriaShopError, SeriaSlotPlan,
-    content_stage::ProgressionPolicy, native_stage_manifest::StageManifest,
+    NativeSlotIdentity, SeriaRoom, SeriaShopError, SeriaSlotPlan, content_stage::ProgressionPolicy,
+    native_stage_manifest::StageManifest,
 };
 use dof100_storage::{
     CharacterRepository, CharacterVersion, SeriaTransactionError, VersionedCharacter,

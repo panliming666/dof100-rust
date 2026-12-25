@@ -608,12 +608,8 @@ fn stage_unknown_all_existing_offers_refuse_without_mutating_role() {
         ContentStage::Level90,
         ContentStage::Level95,
     ] {
-        let svc = Seria21Service::with_stage(
-            &store,
-            &rules,
-            ProgressionPolicy::new(stage),
-            &manifest,
-        );
+        let svc =
+            Seria21Service::with_stage(&store, &rules, ProgressionPolicy::new(stage), &manifest);
         for item in SeriaOffer::ITEMS {
             assert_eq!(
                 svc.buy_trusted(
@@ -744,13 +740,7 @@ fn configured_operational_stage_never_overrides_original_purchase_checks() {
 fn explicit_cn100_is_identical_to_historical_cn100_service() {
     let legacy_store = MemoryCharacterRepository::default();
     let staged_store = MemoryCharacterRepository::default();
-    let original = role(
-        102,
-        1,
-        1000,
-        vec![stack(COLORLESS_SLOT, 3037, 20)],
-        vec![],
-    );
+    let original = role(102, 1, 1000, vec![stack(COLORLESS_SLOT, 3037, 20)], vec![]);
     let legacy_before = legacy_store.create(original.clone()).unwrap();
     let staged_before = staged_store.create(original).unwrap();
     let manifest = StageManifest::default();
