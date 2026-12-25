@@ -214,13 +214,8 @@ fn mysql_pinned_job9_stage_contract() {
         stale_other_owner.account().world_revision + 1
     );
     assert_eq!(
-        peer.create(
-            owner(2),
-            &stale_other_owner,
-            &body(b"StaleCreate", 9),
-            NOW
-        )
-        .err(),
+        peer.create(owner(2), &stale_other_owner, &body(b"StaleCreate", 9), NOW)
+            .err(),
         Some(E::StaleRole)
     );
     assert_eq!(peer.observe_account(owner(2)).unwrap(), other_before);
@@ -495,7 +490,12 @@ fn mysql_pinned_job9_stage_contract() {
     // run anchors, even when the old event itself has valid actor/local rev.
     assert_eq!(
         store
-            .create(owner(1), &pre_upgrade_creation, &body(b"StaleStage", 9), NOW)
+            .create(
+                owner(1),
+                &pre_upgrade_creation,
+                &body(b"StaleStage", 9),
+                NOW
+            )
             .err(),
         Some(E::StageMismatch)
     );
@@ -516,7 +516,12 @@ fn mysql_pinned_job9_stage_contract() {
     );
     assert_eq!(
         ninety
-            .create(owner(1), &pre_upgrade_creation, &body(b"StaleStage", 9), NOW)
+            .create(
+                owner(1),
+                &pre_upgrade_creation,
+                &body(b"StaleStage", 9),
+                NOW
+            )
             .err(),
         Some(E::WrongRepository)
     );
