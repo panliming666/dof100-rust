@@ -595,6 +595,71 @@ const JOB7_BRANCH4: Career = Career {
     ..JOB7
 };
 
+const JOB2_BRANCH1: Career = Career {
+    hp: (1600, 475),
+    mp: (1600, 225),
+    strength: (65, 55),
+    vitality: (65, 55),
+    intelligence: (55, 35),
+    spirit: (55, 35),
+    load: (400_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB2
+};
+
+const JOB2_BRANCH2: Career = Career {
+    hp: (1600, 450),
+    mp: (1600, 250),
+    strength: (65, 55),
+    vitality: (65, 55),
+    intelligence: (55, 35),
+    spirit: (55, 35),
+    load: (400_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB2
+};
+
+const JOB2_BRANCH3: Career = Career {
+    hp: (1600, 350),
+    mp: (1600, 350),
+    strength: (65, 35),
+    vitality: (65, 35),
+    intelligence: (55, 55),
+    spirit: (55, 55),
+    load: (400_000, 3000),
+    mp_regen: (500, 50),
+    hit_recovery: (6000, 10),
+    ..JOB2
+};
+
+const JOB2_BRANCH4: Career = Career {
+    hp: (1600, 400),
+    mp: (1600, 300),
+    strength: (65, 47),
+    vitality: (65, 43),
+    intelligence: (55, 47),
+    spirit: (55, 43),
+    load: (400_000, 3000),
+    mp_regen: (500, 30),
+    hit_recovery: (6000, 20),
+    ..JOB2
+};
+
+const JOB2_BRANCH5: Career = Career {
+    hp: (1600, 500),
+    mp: (1600, 200),
+    strength: (65, 55),
+    vitality: (65, 55),
+    intelligence: (55, 35),
+    spirit: (55, 35),
+    load: (400_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB2
+};
+
 fn put_u32(body: &mut [u8], offset: usize, value: i32) {
     body[offset..offset + 4].copy_from_slice(&(value.max(0) as u32).to_le_bytes());
 }
@@ -610,7 +675,7 @@ fn put_i16(body: &mut [u8], offset: usize, value: i32) {
     );
 }
 
-// Only the verified swordman/fighter branch rows and source-published awakening
+// Only the verified source branch rows and source-published awakening
 // stage levels are accepted here. The high nibble does not affect base
 // growth; this numeric envelope never proves a role obtained an awakening.
 fn verified_branch_stats(job: u8, level: u8, raw_grow: u8) -> Result<Career, NativeBaseStatsError> {
@@ -633,6 +698,11 @@ fn verified_branch_stats(job: u8, level: u8, raw_grow: u8) -> Result<Career, Nat
         (7, 2) => JOB7_BRANCH2,
         (7, 3) => JOB7_BRANCH3,
         (7, 4) => JOB7_BRANCH4,
+        (2, 1) => JOB2_BRANCH1,
+        (2, 2) => JOB2_BRANCH2,
+        (2, 3) => JOB2_BRANCH3,
+        (2, 4) => JOB2_BRANCH4,
+        (2, 5) => JOB2_BRANCH5,
         _ => return Err(NativeBaseStatsError::UnsupportedCareer),
     };
     let minimum = match raw_grow >> 4 {
@@ -662,6 +732,7 @@ impl NativeOriginalBaseStats {
             (1, 0) => JOB1,
             (1, _) => verified_branch_stats(job, level, raw_grow)?,
             (2, 0) => JOB2,
+            (2, _) => verified_branch_stats(job, level, raw_grow)?,
             (3, 0) => JOB3,
             (4, 0) => JOB4,
             (5, 0) => JOB5,
