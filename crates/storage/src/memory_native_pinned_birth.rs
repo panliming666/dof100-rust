@@ -35,9 +35,9 @@ pub use shared_document::{
 mod selection;
 pub(super) use selection::PendingEntryRegistry;
 pub use selection::{
-    MemoryNativePendingEntryError, NativePinnedMemoryPendingEntryConnection, NativePinnedMemoryPendingEntryReservation,
-    MemoryNativeSelectionError, NativePinnedMemorySelectionAdmission,
-    NativePinnedMemorySelectionList,
+    MemoryNativePendingEntryError, MemoryNativeSelectionError,
+    NativePinnedMemoryPendingEntryConnection, NativePinnedMemoryPendingEntryReservation,
+    NativePinnedMemorySelectionAdmission, NativePinnedMemorySelectionList,
 };
 
 #[path = "memory_native_pinned_fresh_deletion.rs"]
