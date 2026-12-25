@@ -2,7 +2,7 @@
 //! earned by the existing starter C26 transaction. No live host/auth or
 //! arbitrary credit. Only source-proven ordinary one-unit exchange shape.
 use super::{
-    CurrentJob9Payload, CurrentPinnedRole, E, MysqlPinnedJob9CreationSelection,
+    CurrentJob9Payload, E, MysqlPinnedJob9CreationSelection,
     MysqlPinnedJob9DisassemblyRepository, MysqlPinnedStarterMaterialCurrent,
     NativePinnedLiveSelection, PinnedSkillNamespace, SyntheticMysqlPinnedDisassemblyConfig,
     SyntheticMysqlPinnedSkillConfig, SyntheticSqlStarterSelection,
@@ -46,7 +46,9 @@ impl SyntheticMysqlPinnedSeriaMaterialConfig {
             profile_id,
         )?;
         inner.requested_stage = Some(ContentStage::Level100);
-        Ok(Self { inner: SyntheticMysqlPinnedDisassemblyConfig { inner } })
+        Ok(Self {
+            inner: SyntheticMysqlPinnedDisassemblyConfig { inner },
+        })
     }
 }
 
@@ -73,7 +75,9 @@ pub struct TrustedSyntheticSeriaMaterialExchange {
 
 impl MysqlPinnedJob9SeriaMaterialRepository {
     pub fn open(config: SyntheticMysqlPinnedSeriaMaterialConfig) -> Result<Self, E> {
-        Ok(Self { inner: MysqlPinnedJob9DisassemblyRepository::open(config.inner)? })
+        Ok(Self {
+            inner: MysqlPinnedJob9DisassemblyRepository::open(config.inner)?,
+        })
     }
 
     /// Same actual existing creation/tutorial/move/disassembly authority,
@@ -83,20 +87,26 @@ impl MysqlPinnedJob9SeriaMaterialRepository {
     }
 
     pub fn observe_seria_selection<'a>(
-        &'a self, owner: AccountId, issued: &MysqlPinnedJob9CreationSelection<'a>,
-        index: u16, selected: NativePinnedLiveSelection, generation: NonZeroU64,
+        &'a self,
+        owner: AccountId,
+        issued: &MysqlPinnedJob9CreationSelection<'a>,
+        index: u16,
+        selected: NativePinnedLiveSelection,
+        generation: NonZeroU64,
     ) -> Result<SyntheticSqlStarterSelection<'a>, E> {
         let repo = &self.inner;
         repo.inner.base.transaction(|tx| {
             let (stamp, state, _) = repo.inner.check_creation(tx, owner, issued)?;
             let roster = state.live_roster(repo.inner.realm(), owner)?;
             let member = roster.rows.get(usize::from(index)).ok_or(E::RoleNotFound)?;
-            if selected != (NativePinnedLiveSelection {
-                realm: member.identity.realm,
-                owner,
-                character: member.identity.id,
-                expected_role_revision: member.role_revision,
-            }) {
+            if selected
+                != (NativePinnedLiveSelection {
+                    realm: member.identity.realm,
+                    owner,
+                    character: member.identity.id,
+                    expected_role_revision: member.role_revision,
+                })
+            {
                 return Err(E::WrongRepository);
             }
             let current = repo.read_current(tx, owner, selected.character, stamp, &state)?;
@@ -104,11 +114,16 @@ impl MysqlPinnedJob9SeriaMaterialRepository {
             // and no ordinary bag metadata/quest or active run. Other role
             // generations are not admitted by this fixture.
             match &current.row.role {
-                CurrentJob9Payload::Tutorial(role) if role.revision() == 24 && role.tutorial_finished() => {}
+                CurrentJob9Payload::Tutorial(role)
+                    if role.revision() == 24 && role.tutorial_finished() => {}
                 CurrentJob9Payload::Consumed(_) => {}
                 _ => return Err(E::StageUnsupportedScope),
             }
-            Ok(SyntheticSqlStarterSelection { repository: repo, current, generation })
+            Ok(SyntheticSqlStarterSelection {
+                repository: repo,
+                current,
+                generation,
+            })
         })
     }
 
@@ -124,9 +139,13 @@ impl MysqlPinnedJob9SeriaMaterialRepository {
         body: &[u8],
     ) -> Result<MysqlPinnedStarterMaterialCurrent, E> {
         let target = parse_original_exchange(body)?;
-        if trusted.town != 38 || trusted.area != 1 || !trusted.ready
-            || !trusted.no_active_run || !trusted.area_report_confirmed
-            || !trusted.normal_channel || !trusted.no_special_party
+        if trusted.town != 38
+            || trusted.area != 1
+            || !trusted.ready
+            || !trusted.no_active_run
+            || !trusted.area_report_confirmed
+            || !trusted.normal_channel
+            || !trusted.no_special_party
         {
             return Err(E::StageUnsupportedScope);
         }
@@ -213,12 +232,23 @@ fn parse_original_exchange(body: &[u8]) -> Result<SharedMaterialKind, E> {
     if body.len() != 17 || body[16] != 0 {
         return Err(E::StageUnsupportedScope);
     }
-    let word = |offset: usize| u32::from_le_bytes(body[offset..offset + 4].try_into().expect("fixed checked length"));
+    let word = |offset: usize| {
+        u32::from_le_bytes(
+            body[offset..offset + 4]
+                .try_into()
+                .expect("fixed checked length"),
+        )
+    };
     if word(4) != 1 || word(8) != 15 || word(12) != 2 {
         return Err(E::StageUnsupportedScope);
     }
     match SharedMaterialKind::from_item(word(0)) {
-        Some(kind @ (SharedMaterialKind::Cube3033 | SharedMaterialKind::Cube3034 | SharedMaterialKind::Cube3035 | SharedMaterialKind::Cube3036)) => Ok(kind),
+        Some(
+            kind @ (SharedMaterialKind::Cube3033
+            | SharedMaterialKind::Cube3034
+            | SharedMaterialKind::Cube3035
+            | SharedMaterialKind::Cube3036),
+        ) => Ok(kind),
         _ => Err(E::StageUnsupportedScope),
     }
 }
