@@ -441,7 +441,7 @@ fn unsupported_careers_or_levels_do_not_fallback_or_clamp() {
             Err(NativeBaseStatsError::UnsupportedCareer)
         );
     }
-    for job in 1..=15 {
+    for job in (1..=15).filter(|&job| job != 11) {
         for grow in 1..=255 {
             assert_eq!(
                 NativeOriginalBaseStats::new(job, 1, grow),
@@ -620,29 +620,194 @@ fn original_job0_growth_has_five_branch_rows_and_no_separate_awakened_base_growt
 }
 
 #[test]
-fn only_original_job0_numeric_stage_and_branch_ranges_are_accepted() {
-    for raw in 1..=255 {
-        let (branch, stage) = (raw & 15, raw >> 4);
-        for level in 1..=100 {
-            let result = NativeOriginalBaseStats::new(0, level, raw);
-            if !(1..=5).contains(&branch) || stage > 3 {
-                assert_eq!(result, Err(NativeBaseStatsError::UnsupportedCareer));
-                continue;
+fn only_original_swordman_numeric_stage_and_branch_ranges_are_accepted() {
+    for job in [0, 11] {
+        for raw in 1..=255 {
+            let (branch, stage) = (raw & 15, raw >> 4);
+            for level in 1..=100 {
+                let result = NativeOriginalBaseStats::new(job, level, raw);
+                if !(1..=5).contains(&branch) || stage > 3 {
+                    assert_eq!(result, Err(NativeBaseStatsError::UnsupportedCareer));
+                    continue;
+                }
+                let min_level = [1, 50, 75, 100][usize::from(stage)];
+                if level < min_level {
+                    assert_eq!(result, Err(NativeBaseStatsError::InvalidAwakeningLevel));
+                } else {
+                    assert_eq!(result, NativeOriginalBaseStats::new(job, level, branch));
+                }
             }
-            let min_level = [1, 50, 75, 100][usize::from(stage)];
-            if level < min_level {
-                assert_eq!(result, Err(NativeBaseStatsError::InvalidAwakeningLevel));
+        }
+        for level in [0, 101, 255] {
+            for raw in [0, 1, 0x15, 0x25, 0x35, 0xFF] {
+                assert_eq!(
+                    NativeOriginalBaseStats::new(job, level, raw),
+                    Err(NativeBaseStatsError::InvalidLevel)
+                );
+            }
+        }
+    }
+}
+
+// Same independent source arithmetic, original female swordman base
+// and branch-specific growth. No actual role state is represented.
+const JOB11_BRANCH_GOLDENS: [(u8, u8, &str); 25] = [
+    (
+        1,
+        1,
+        "ec2c0000e02e0000460046003200320000000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000d0dd06000000f401282300002823401f7017301120a107006400000000000000",
+    ),
+    (
+        1,
+        2,
+        "e02e0000a82f0000780078005a005a0000000000c80038ff00000000000000000000000000000000000000000000000000000000000000000000000088e9060000000d02282300002823401f8417301120a107006400000000000000",
+    ),
+    (
+        1,
+        50,
+        "a08c000028550000d809d809da07da0700000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000081c09000000bd06282300002823401f441b301120a107006400000000000000",
+    ),
+    (
+        1,
+        75,
+        "74bd0000b0680000ba0eba0ec20bc20b00000000c80038ff00000000000000000000000000000000000000000000000000000000000000000000000000410a0000002e09282300002823401f381d301120a107006400000000000000",
+    ),
+    (
+        1,
+        100,
+        "48ee0000387c00009c139c13aa0faa0f00000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000f8650b0000009f0b282300002823401f2c1f301120a107006400000000000000",
+    ),
+    (
+        2,
+        1,
+        "ec2c0000e02e0000460046003200320000000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000d0dd06000000f401282300002823401f7017301120a107006400000000000000",
+    ),
+    (
+        2,
+        2,
+        "7c2e00000c300000690069006900690000000000c80038ff00000000000000000000000000000000000000000000000000000000000000000000000088e9060000002602282300002823401f7a17301120a107006400000000000000",
+    ),
+    (
+        2,
+        50,
+        "7c7900004c680000f906f906b90ab90a00000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000081c09000000860b282300002823401f5a19301120a107006400000000000000",
+    ),
+    (
+        2,
+        75,
+        "8ca0000098850000640a640a1810181000000000c80038ff00000000000000000000000000000000000000000000000000000000000000000000000000410a0000006810282300002823401f541a301120a107006400000000000000",
+    ),
+    (
+        2,
+        100,
+        "9cc70000e4a20000cf0dcf0d7715771500000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000f8650b0000004a15282300002823401f4e1b301120a107006400000000000000",
+    ),
+    (
+        3,
+        1,
+        "ec2c0000e02e0000460046003200320000000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000d0dd06000000f401282300002823401f7017301120a107006400000000000000",
+    ),
+    (
+        3,
+        2,
+        "122f0000762f00007d007d005500550000000000c80038ff00000000000000000000000000000000000000000000000000000000000000000000000088e9060000000d02282300002823401f8417301120a107006400000000000000",
+    ),
+    (
+        3,
+        50,
+        "32960000964b0000cd0acd0ae506e50600000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000081c09000000bd06282300002823401f441b301120a107006400000000000000",
+    ),
+    (
+        3,
+        75,
+        "e8cb00003c5a00002c102c10500a500a00000000c80038ff00000000000000000000000000000000000000000000000000000000000000000000000000410a0000002e09282300002823401f381d301120a107006400000000000000",
+    ),
+    (
+        3,
+        100,
+        "9e010100e26800008b158b15bb0dbb0d00000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000f8650b0000009f0b282300002823401f2c1f301120a107006400000000000000",
+    ),
+    (
+        4,
+        1,
+        "ec2c0000e02e0000460046003200320000000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000d0dd06000000f401282300002823401f7017301120a107006400000000000000",
+    ),
+    (
+        4,
+        2,
+        "e02e0000a82f00007d007d005500550000000000c80038ff00000000000000000000000000000000000000000000000000000000000000000000000088e9060000001c02282300002823401f8417301120a107006400000000000000",
+    ),
+    (
+        4,
+        50,
+        "a08c000028550000cd0acd0ae506e50600000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000081c090000009c09282300002823401f441b301120a107006400000000000000",
+    ),
+    (
+        4,
+        75,
+        "74bd0000b06800002c102c10500a500a00000000c80038ff00000000000000000000000000000000000000000000000000000000000000000000000000410a000000840d282300002823401f381d301120a107006400000000000000",
+    ),
+    (
+        4,
+        100,
+        "48ee0000387c00008b158b15bb0dbb0d00000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000f8650b0000006c11282300002823401f2c1f301120a107006400000000000000",
+    ),
+    (
+        5,
+        1,
+        "ec2c0000e02e0000460046003200320000000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000d0dd06000000f401282300002823401f7017301120a107006400000000000000",
+    ),
+    (
+        5,
+        2,
+        "e02e0000a82f0000780078005a005a0000000000c80038ff00000000000000000000000000000000000000000000000000000000000000000000000088e9060000000d02282300002823401f8417301120a107006400000000000000",
+    ),
+    (
+        5,
+        50,
+        "a08c000028550000d809d809da07da0700000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000081c09000000bd06282300002823401f441b301120a107006400000000000000",
+    ),
+    (
+        5,
+        75,
+        "74bd0000b0680000ba0eba0ec20bc20b00000000c80038ff00000000000000000000000000000000000000000000000000000000000000000000000000410a0000002e09282300002823401f381d301120a107006400000000000000",
+    ),
+    (
+        5,
+        100,
+        "48ee0000387c00009c139c13aa0faa0f00000000c80038ff000000000000000000000000000000000000000000000000000000000000000000000000f8650b0000009f0b282300002823401f2c1f301120a107006400000000000000",
+    ),
+];
+
+#[test]
+fn original_job11_growth_keeps_its_own_source_rows_and_awakenings_do_not_stack() {
+    for (branch, level, expected) in JOB11_BRANCH_GOLDENS {
+        let stage0 = NativeOriginalBaseStats::new(11, level, branch).unwrap();
+        assert_eq!(stage0.body().as_slice(), hex(expected));
+        for (stage, minimum) in [(1, 50), (2, 75), (3, 100)] {
+            let raw = (stage << 4) | branch;
+            if level >= minimum {
+                assert_eq!(
+                    NativeOriginalBaseStats::new(11, level, raw),
+                    Ok(stage0.clone())
+                );
             } else {
-                assert_eq!(result, NativeOriginalBaseStats::new(0, level, branch));
+                assert_eq!(
+                    NativeOriginalBaseStats::new(11, level, raw),
+                    Err(NativeBaseStatsError::InvalidAwakeningLevel)
+                );
             }
         }
     }
-    for level in [0, 101, 255] {
-        for raw in [0, 1, 0x15, 0x25, 0x35, 0xFF] {
-            assert_eq!(
-                NativeOriginalBaseStats::new(0, level, raw),
-                Err(NativeBaseStatsError::InvalidLevel)
-            );
-        }
-    }
+    // Female branch4 has distinct original HP/MP and four-stat growth
+    // from male branch4, although they share a numeric stage envelope.
+    let female = NativeOriginalBaseStats::new(11, 100, 0x34).unwrap();
+    let male = NativeOriginalBaseStats::new(0, 100, 0x34).unwrap();
+    assert_ne!(female, male);
+    assert_eq!(u32_at(female.body(), 0), 61_000);
+    assert_eq!(u32_at(female.body(), 4), 31_800);
+    assert_eq!(
+        [8, 10, 12, 14].map(|offset| u16_at(female.body(), offset)),
+        [5515, 5515, 3515, 3515]
+    );
 }

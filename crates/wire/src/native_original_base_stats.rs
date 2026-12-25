@@ -426,6 +426,71 @@ const JOB15: Career = Career {
     jump: 4400,
 };
 
+const JOB11_BRANCH1: Career = Career {
+    hp: (1700, 500),
+    mp: (1500, 200),
+    strength: (70, 50),
+    vitality: (70, 50),
+    intelligence: (50, 40),
+    spirit: (50, 40),
+    load: (450_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB11
+};
+
+const JOB11_BRANCH2: Career = Career {
+    hp: (1700, 400),
+    mp: (1500, 300),
+    strength: (70, 35),
+    vitality: (70, 35),
+    intelligence: (50, 55),
+    spirit: (50, 55),
+    load: (450_000, 3000),
+    mp_regen: (500, 50),
+    hit_recovery: (6000, 10),
+    ..JOB11
+};
+
+const JOB11_BRANCH3: Career = Career {
+    hp: (1700, 550),
+    mp: (1500, 150),
+    strength: (70, 55),
+    vitality: (70, 55),
+    intelligence: (50, 35),
+    spirit: (50, 35),
+    load: (450_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB11
+};
+
+const JOB11_BRANCH4: Career = Career {
+    hp: (1700, 500),
+    mp: (1500, 200),
+    strength: (70, 55),
+    vitality: (70, 55),
+    intelligence: (50, 35),
+    spirit: (50, 35),
+    load: (450_000, 3000),
+    mp_regen: (500, 40),
+    hit_recovery: (6000, 20),
+    ..JOB11
+};
+
+const JOB11_BRANCH5: Career = Career {
+    hp: (1700, 500),
+    mp: (1500, 200),
+    strength: (70, 50),
+    vitality: (70, 50),
+    intelligence: (50, 40),
+    spirit: (50, 40),
+    load: (450_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB11
+};
+
 fn put_u32(body: &mut [u8], offset: usize, value: i32) {
     body[offset..offset + 4].copy_from_slice(&(value.max(0) as u32).to_le_bytes());
 }
@@ -441,16 +506,21 @@ fn put_i16(body: &mut [u8], offset: usize, value: i32) {
     );
 }
 
-// Only the five actual job0 branch rows and their source-published waking
+// Only the actual job0/job11 branch rows and their source-published waking
 // stage levels are accepted here. The high nibble does not affect base
 // growth; this numeric envelope never proves a role obtained an awakening.
-fn job0_branch_stats(level: u8, raw_grow: u8) -> Result<Career, NativeBaseStatsError> {
-    let career = match raw_grow & 15 {
-        1 => JOB0_BRANCH1,
-        2 => JOB0_BRANCH2,
-        3 => JOB0_BRANCH3,
-        4 => JOB0_BRANCH4,
-        5 => JOB0_BRANCH5,
+fn swordman_branch_stats(job: u8, level: u8, raw_grow: u8) -> Result<Career, NativeBaseStatsError> {
+    let career = match (job, raw_grow & 15) {
+        (0, 1) => JOB0_BRANCH1,
+        (0, 2) => JOB0_BRANCH2,
+        (0, 3) => JOB0_BRANCH3,
+        (0, 4) => JOB0_BRANCH4,
+        (0, 5) => JOB0_BRANCH5,
+        (11, 1) => JOB11_BRANCH1,
+        (11, 2) => JOB11_BRANCH2,
+        (11, 3) => JOB11_BRANCH3,
+        (11, 4) => JOB11_BRANCH4,
+        (11, 5) => JOB11_BRANCH5,
         _ => return Err(NativeBaseStatsError::UnsupportedCareer),
     };
     let minimum = match raw_grow >> 4 {
@@ -476,7 +546,7 @@ impl NativeOriginalBaseStats {
         }
         let career = match (job, raw_grow) {
             (0, 0) => JOB0,
-            (0, _) => job0_branch_stats(level, raw_grow)?,
+            (0, _) => swordman_branch_stats(job, level, raw_grow)?,
             (1, 0) => JOB1,
             (2, 0) => JOB2,
             (3, 0) => JOB3,
@@ -488,6 +558,7 @@ impl NativeOriginalBaseStats {
             (9, 0) => JOB9,
             (10, 0) => JOB10,
             (11, 0) => JOB11,
+            (11, _) => swordman_branch_stats(job, level, raw_grow)?,
             (12, 0) => JOB12,
             (13, 0) => JOB13,
             (14, 0) => JOB14,
