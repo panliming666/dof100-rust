@@ -591,7 +591,17 @@ fn mysql_pinned_job9_full_combat_contract() {
     assert_eq!(done.payload().live_assets().scope().asset_revision, 1);
     create(&repo, 6, b"Wear6", id(101));
     let (paid6, mut s6) = paid_loaded(&repo, 6, id(101), 8, 91);
+    let materials6 = repo.observe_account_materials(owner(6)).unwrap();
+    let prior6 = repo.observe_role_materials(owner(6), id(101)).unwrap();
+    assert_eq!(prior6.role_revision(), 26);
+    assert_eq!(prior6.balances(), &materials6);
     let xp = first(&repo, 6, &paid6, &mut s6).unwrap();
+    let after_xp6 = repo.observe_account_materials(owner(6)).unwrap();
+    assert_eq!(after_xp6, materials6);
+    let xp_role6 = repo.observe_role_materials(owner(6), id(101)).unwrap();
+    assert_eq!(xp_role6.role_revision(), 27);
+    assert_eq!(xp_role6.balances(), &materials6);
+    let account6 = repo.observe_account(owner(6)).unwrap();
     let e = CombatObservation {
         visit: s6.visit(),
         placement: 402,
@@ -605,10 +615,33 @@ fn mysql_pinned_job9_full_combat_contract() {
     );
     assert!(!s6.awaiting_wear());
     assert_eq!(repo.load_full_combat_role(owner(6), id(101)).unwrap(), xp);
+    assert_eq!(repo.observe_account(owner(6)).unwrap(), account6);
+    assert_eq!(
+        repo.observe_account_materials(owner(6)).unwrap(),
+        materials6
+    );
+    assert_eq!(
+        repo.observe_role_materials(owner(6), id(101)).unwrap(),
+        xp_role6
+    );
     create(&repo, 7, b"Xp7", id(102));
     let (paid7, mut s7) = paid_loaded(&repo, 7, id(102), 9, 92);
+    let materials7 = repo.observe_account_materials(owner(7)).unwrap();
+    let prior7 = repo.observe_role_materials(owner(7), id(102)).unwrap();
+    assert_eq!(prior7.role_revision(), 26);
+    assert_eq!(prior7.balances(), &materials7);
+    let account7 = repo.observe_account(owner(7)).unwrap();
     assert!(first(&repo, 7, &paid7, &mut s7).is_err());
     assert_eq!(repo.load_role(owner(7), id(102)).unwrap(), paid7);
+    assert_eq!(repo.observe_account(owner(7)).unwrap(), account7);
+    assert_eq!(
+        repo.observe_account_materials(owner(7)).unwrap(),
+        materials7
+    );
+    assert_eq!(
+        repo.observe_role_materials(owner(7), id(102)).unwrap(),
+        prior7
+    );
     create(&repo, 8, NON_BMP, id(103));
     let (paid8, mut s8) = paid_loaded(&repo, 8, id(103), 10, 93);
     let terminal = full(&repo, 8, &paid8, &mut s8, false, false);
@@ -638,5 +671,17 @@ fn mysql_pinned_job9_full_combat_restart() {
     let prior = repo.load_role(owner(7), id(102)).unwrap();
     assert_eq!(prior.revision(), 26);
     assert_eq!(prior.live_progression().total_exp(), 1248);
+    // The fixture provisions complete zero pools at revision zero. Neither
+    // accepted XP nor failed XP/wear/ready may change that durable authority.
+    for (who, role, revision) in [(1, 100, 56), (6, 101, 27), (7, 102, 26), (8, 103, 54)] {
+        let balances = repo.observe_account_materials(owner(who)).unwrap();
+        assert_eq!(balances.scope().owner, owner(who));
+        assert_eq!(balances.scope().revision, 0);
+        assert_eq!(balances.rows().len(), 12);
+        assert!(balances.rows().iter().all(|row| row.quantity == 0));
+        let projected = repo.observe_role_materials(owner(who), id(role)).unwrap();
+        assert_eq!(projected.role_revision(), revision);
+        assert_eq!(projected.balances(), &balances);
+    }
     println!("MYSQL84_V19_PINNED_JOB9_FULL_COMBAT_RESTART_PASS");
 }
