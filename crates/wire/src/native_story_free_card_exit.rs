@@ -74,7 +74,10 @@ impl<'a> NativeFreeCard71ReplyShape<'a> {
                 return Err(WireError::InvalidBodyValue);
             }
         }
-        Ok(Self { raw: body, observed })
+        Ok(Self {
+            raw: body,
+            observed,
+        })
     }
 
     pub fn raw(self) -> &'a [u8] {

@@ -54,7 +54,10 @@ fn original_fail7_is_only_an_observed_refusal_not_a_commit_or_retry_plan() {
     let reply =
         OrdinaryQuestFinish34ReplyShape::decode(request, None, QUEST_FINISH34_REPLY_KEY, &raw)
             .unwrap();
-    assert_eq!(reply, OrdinaryQuestFinish34ReplyShape::Rejected7 { raw: &raw });
+    assert_eq!(
+        reply,
+        OrdinaryQuestFinish34ReplyShape::Rejected7 { raw: &raw }
+    );
     assert_eq!(
         OrdinaryQuestFinish34ReplyShape::decode(
             request,

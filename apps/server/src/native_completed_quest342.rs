@@ -111,7 +111,8 @@ pub fn prepare_raw_completion342(
         {
             return Err(E::UnexpectedQuestionAnswer);
         }
-        if matches!(fact.answer, KnownQuestionAnswer::VerifiedAnswer(answer) if branch(fact.quest, answer).is_none()) {
+        if matches!(fact.answer, KnownQuestionAnswer::VerifiedAnswer(answer) if branch(fact.quest, answer).is_none())
+        {
             return Err(E::InvalidQuestionAnswer);
         }
     }

@@ -1,7 +1,8 @@
 use dof100_wire::{
     MessageKey, NATIVE_FREE_CARD71_REPLY_KEY, NATIVE_STORY_EXIT42_REPLY_KEY,
     NativeFreeCard71ReplyShape, NativeStoryExit42ReplyShape, NativeStoryResultScope46,
-    NativeTutorialExit42Request, ObservedSoloStoryFreeCardExit, ObservedSoloStoryReturn42, WireError,
+    NativeTutorialExit42Request, ObservedSoloStoryFreeCardExit, ObservedSoloStoryReturn42,
+    WireError,
 };
 
 fn card_observation() -> ObservedSoloStoryFreeCardExit {
@@ -28,8 +29,8 @@ fn card_observation() -> ObservedSoloStoryFreeCardExit {
 // Source-derived exact owner shape for actual logged free card index1, member0.
 // The original fixture logged length33 and these indices, not raw owner bytes.
 const OWNERS: [u8; 33] = [
-    1, 255, 255, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
-    255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0,
+    1, 255, 255, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0,
+    0, 255, 255, 0, 0, 255, 255, 0, 0,
 ];
 
 fn observed_card() -> NativeFreeCard71ReplyShape<'static> {

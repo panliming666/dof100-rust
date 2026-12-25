@@ -390,6 +390,7 @@ pub mod native_dgn3_ground_ledger;
 pub mod native_dgn3_ground_pickup;
 pub mod native_dgn3_ground_roll;
 pub mod native_dgn3_starter_wear;
+pub mod native_dgn3_terminal_exit;
 pub mod native_dgn3_xp;
 pub mod native_disassembly_activity;
 pub mod native_job9_tutorial_starter_wear;

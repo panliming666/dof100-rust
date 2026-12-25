@@ -5,6 +5,10 @@ use crate::{
         BirthEquipmentInstance, BirthEquipmentPosition as Position, BirthItemLedgerError,
         NativeBirthItemLedger,
     },
+    native_dgn3_starter_wear::{
+        NativeDgn3WearError, NativeDgn3WearObservation, NativeDgn3WearPlan,
+        NativeDgn3WearRequest, plan_native_dgn3_starter_wear,
+    },
     native_fresh_role::NativeFreshRoleProfile,
     native_starter_equipment::{StarterWearSlot, starter_equipment_metadata},
 };
@@ -105,6 +109,50 @@ impl NativeStarterMoveState {
 
     pub fn next_instance(&self) -> NonZeroU64 {
         self.next_instance
+    }
+
+    /// Staged, closed-domain wear candidate for the existing six current
+    /// starter instances. The caller owns the authoritative role revision,
+    /// first-death ledger, actual RNG observation and eventual persistence.
+    /// Never apply a caller-supplied durability replacement or old plan.
+    pub fn apply_dgn3_first_wear(
+        &mut self,
+        request: NativeDgn3WearRequest,
+    ) -> Result<NativeDgn3WearPlan, NativeDgn3WearError> {
+        use NativeDgn3WearError as E;
+        if request.scope.assets != self.scope {
+            return Err(E::WrongScope);
+        }
+        let plan = plan_native_dgn3_starter_wear(
+            &NativeDgn3WearObservation {
+                scope: request.scope,
+                profile: &self.profile,
+                complete_starter_only: true,
+                instances: &self.instances,
+            },
+            request,
+        )?;
+        if plan.changes.is_empty() {
+            return Ok(plan);
+        }
+        let revision = self
+            .scope
+            .revision
+            .checked_add(1)
+            .ok_or(E::RevisionOverflow)?;
+        let mut next = self.instances;
+        for change in &plan.changes {
+            let row = next
+                .iter_mut()
+                .find(|row| **row == change.before)
+                .ok_or(E::InvalidInstance)?;
+            row.current_durability = change.after_durability;
+        }
+        // One revision per nonempty batch. Preserve position, local ID,
+        // item, attributes, locks, quantity, allocation and all other rows.
+        self.instances = next;
+        self.scope.revision = revision;
+        Ok(plan)
     }
 
     fn occupied(&self, position: Position) -> bool {
