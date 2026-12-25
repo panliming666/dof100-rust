@@ -53,6 +53,7 @@ fn actual_16_kill_oracle_experience_level_natural_sp_and_terminal_candidate() {
             .unwrap();
         assert_eq!(ledger.loaded_room(), Some(*room));
         assert_eq!(ledger.revision(), (index + 1 + count) as u64);
+        verify_same_room_replay(&ledger, current, room);
         for &actor in room.enemies {
             let plan = ledger
                 .plan_observed_death(evidence(&ledger, room.map, actor), current)
@@ -94,6 +95,7 @@ fn actual_16_kill_oracle_experience_level_natural_sp_and_terminal_candidate() {
             assert_eq!(replay.next(), &ledger);
             assert_eq!(replay.progression(), None);
             assert_eq!(replay.completion(), None);
+            verify_same_room_replay(&ledger, current, room);
         }
     }
     assert_eq!(count, 16);
@@ -247,4 +249,72 @@ fn canonical_j9t1_scope_mask_cursor_and_external_xp_are_strict() {
         ),
         Err(E::InconsistentExperience)
     );
+}
+
+fn verify_same_room_replay(
+    ledger: &NativeJob9TutorialXpLedger,
+    actual_xp: OriginalLevelXp,
+    room: &dof100_domain::native_tutorial::TutorialRoom,
+) {
+    assert_eq!(
+        ledger
+            .plan_loaded(
+                scope(),
+                ledger.revision(),
+                actual_xp,
+                room.map,
+                room.x,
+                room.y,
+            )
+            .unwrap(),
+        *ledger
+    );
+    assert_eq!(
+        ledger.plan_loaded(
+            scope(),
+            ledger.revision() - 1,
+            actual_xp,
+            room.map,
+            room.x,
+            room.y,
+        ),
+        Err(E::Stale)
+    );
+    assert_eq!(
+        ledger.plan_loaded(
+            scope(),
+            ledger.revision(),
+            actual_xp,
+            room.map,
+            room.x,
+            room.y + 1,
+        ),
+        Err(E::WrongRoom)
+    );
+    let mut wrong = scope();
+    wrong.run = NonZeroU64::new(53).unwrap();
+    assert_eq!(
+        ledger.plan_loaded(
+            wrong,
+            ledger.revision(),
+            actual_xp,
+            room.map,
+            room.x,
+            room.y,
+        ),
+        Err(E::WrongScope)
+    );
+    if actual_xp != OriginalLevelXp::level_one() {
+        assert_eq!(
+            ledger.plan_loaded(
+                scope(),
+                ledger.revision(),
+                OriginalLevelXp::level_one(),
+                room.map,
+                room.x,
+                room.y,
+            ),
+            Err(E::InconsistentExperience)
+        );
+    }
 }
