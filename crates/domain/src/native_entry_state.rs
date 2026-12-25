@@ -89,16 +89,25 @@ impl NativeEntryRoleState {
     /// Exact one-point first ordinary story admission for a known fresh same-day role.
     /// The run ID is an independent trusted host fact; this only plans data,
     /// never authorizes entry or makes a durable payment.
-    pub fn plan_first_story_entry(&self, day: FatigueDay, run: NonZeroU64) -> Result<Self, NativeEntryStateError> {
+    pub fn plan_first_story_entry(
+        &self,
+        day: FatigueDay,
+        run: NonZeroU64,
+    ) -> Result<Self, NativeEntryStateError> {
         use NativeEntryStateError as E;
-        if day != self.birth_day || self.fatigue.day() != Some(day) || self.refresh_count != 0
-            || self.fatigue.limit() != DEFAULT_FATIGUE_LIMIT || self.fatigue.remaining() != DEFAULT_FATIGUE_LIMIT
+        if day != self.birth_day
+            || self.fatigue.day() != Some(day)
+            || self.refresh_count != 0
+            || self.fatigue.limit() != DEFAULT_FATIGUE_LIMIT
+            || self.fatigue.remaining() != DEFAULT_FATIGUE_LIMIT
             || self.fatigue.consumed_entries().next().is_some()
         {
             return Err(E::UnsupportedClosedRole);
         }
         let mut next = self.clone();
-        next.fatigue.admit(day, run).map_err(|_| E::UnsupportedClosedRole)?;
+        next.fatigue
+            .admit(day, run)
+            .map_err(|_| E::UnsupportedClosedRole)?;
         Ok(next)
     }
 
@@ -128,7 +137,9 @@ impl NativeEntryRoleState {
         if !supported_day(trusted_day) {
             return Err(E::InvalidDay);
         }
-        if self.fatigue.consumed_entries().next().is_some() && self.fatigue.day() != Some(trusted_day) {
+        if self.fatigue.consumed_entries().next().is_some()
+            && self.fatigue.day() != Some(trusted_day)
+        {
             return Err(E::UnsupportedClosedRole);
         }
         let mut next = self.clone();

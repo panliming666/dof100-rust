@@ -75,11 +75,11 @@ const QUEST_USER: &str = "dof100_rust_pinned_quest_test";
 const QUEST_AUTH_USER: &str = "dof100_rust_pinned_quest_test@localhost";
 const QUEST_SCHEMA_VERSION: u32 = 13;
 const QUEST_NAME_MODE: u8 = 9;
-const STORY_ENTRY_DB:&str="dof100_rust_pinned_story_entry_test";
-const STORY_ENTRY_USER:&str="dof100_rust_pinned_story_entry_test";
-const STORY_ENTRY_AUTH_USER:&str="dof100_rust_pinned_story_entry_test@localhost";
-const STORY_ENTRY_SCHEMA_VERSION:u32=14;
-const STORY_ENTRY_NAME_MODE:u8=10;
+const STORY_ENTRY_DB: &str = "dof100_rust_pinned_story_entry_test";
+const STORY_ENTRY_USER: &str = "dof100_rust_pinned_story_entry_test";
+const STORY_ENTRY_AUTH_USER: &str = "dof100_rust_pinned_story_entry_test@localhost";
+const STORY_ENTRY_SCHEMA_VERSION: u32 = 14;
+const STORY_ENTRY_NAME_MODE: u8 = 10;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PinnedSkillNamespace {
@@ -135,7 +135,10 @@ impl PinnedSkillNamespace {
         self != Self::Skill9
     }
     fn has_entry_state(self) -> bool {
-        matches!(self, Self::Entry11 | Self::Stage12 | Self::Quest13 | Self::StoryEntry14)
+        matches!(
+            self,
+            Self::Entry11 | Self::Stage12 | Self::Quest13 | Self::StoryEntry14
+        )
     }
     fn name_mode(self) -> u8 {
         match self {
@@ -169,8 +172,8 @@ pub use job9_stage::{
     MysqlPinnedJob9QuestReceipt, MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection,
     MysqlPinnedJob9StageRepository, MysqlPinnedJob9TutorialEventReceipt,
     MysqlPinnedJob9TutorialSelection, MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
-    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig, SyntheticMysqlPinnedStoryEntryConfig,
-    SyntheticSqlJob9TutorialSession,
+    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
+    SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9TutorialSession,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
@@ -241,7 +244,9 @@ pub enum MysqlPinnedSkillError {
     Job9OutcomeUnknown,
     Job9CreationProjection,
     Job9QuestCodec(dof100_storage::native_pinned_job9_quest_codec::NativePinnedJob9QuestCodecError),
-    Job9StoryEntryCodec(dof100_storage::native_pinned_job9_story_entry_codec::NativePinnedJob9StoryEntryError),
+    Job9StoryEntryCodec(
+        dof100_storage::native_pinned_job9_story_entry_codec::NativePinnedJob9StoryEntryError,
+    ),
 }
 
 pub struct SyntheticMysqlPinnedSkillConfig {
@@ -695,7 +700,9 @@ trait CurrentPinnedRole {
     fn revision(&self) -> u64;
     fn live_starter(&self) -> &NativeStarterMoveState;
     fn live_progression(&self) -> OriginalLevelXp;
-    fn paid_story_entry(&self)->Option<(dof100_domain::FatigueDay,NonZeroU64)>{None}
+    fn paid_story_entry(&self) -> Option<(dof100_domain::FatigueDay, NonZeroU64)> {
+        None
+    }
 }
 impl CurrentPinnedRole for ValidatedNativePinnedSkillPayload {
     fn identity(&self) -> &NativePinnedRosterMember {
@@ -1027,7 +1034,9 @@ impl MysqlPinnedSkillRepository {
                 tx.rollback().map_err(|_| {
                     if matches!(
                         self.config.namespace,
-                        PinnedSkillNamespace::Stage12 | PinnedSkillNamespace::Quest13 | PinnedSkillNamespace::StoryEntry14
+                        PinnedSkillNamespace::Stage12
+                            | PinnedSkillNamespace::Quest13
+                            | PinnedSkillNamespace::StoryEntry14
                     ) {
                         E::CommitOutcomeUnknown
                     } else {
@@ -1195,7 +1204,12 @@ impl MysqlPinnedSkillRepository {
             let decoded = decode(row)?;
             let identity = decoded.identity().clone();
             if let Some(rows) = entry_rows.as_mut() {
-                rows.validate_role(&identity, decoded.birth().profile(), caller, decoded.paid_story_entry())?;
+                rows.validate_role(
+                    &identity,
+                    decoded.birth().profile(),
+                    caller,
+                    decoded.paid_story_entry(),
+                )?;
             }
             if caller.is_none_or(|owner| identity.owner == owner)
                 && caller_roles.insert(identity.id, decoded).is_some()
