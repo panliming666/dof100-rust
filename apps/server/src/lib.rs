@@ -359,3 +359,6 @@ mod native_selection4;
 pub use native_selection4::{
     IssuedNativeSelection4List, NativeSelection4Error, NativeSelection4Service,
 };
+
+mod content_stage_config;
+pub use content_stage_config::{CONTENT_STAGE_ENV, HostContentStageConfig, HostContentStageError};
