@@ -115,22 +115,13 @@ fn shape_cannot_establish_current_route_room_or_success() {
             after_dungeon: 62,
             ..f
         },
-        ObservedNativeStoryCellMove45 {
-            before_map: 0,
-            ..f
-        },
-        ObservedNativeStoryCellMove45 {
-            after_map: 0,
-            ..f
-        },
+        ObservedNativeStoryCellMove45 { before_map: 0, ..f },
+        ObservedNativeStoryCellMove45 { after_map: 0, ..f },
         ObservedNativeStoryCellMove45 {
             after_map: f.before_map,
             ..f
         },
-        ObservedNativeStoryCellMove45 {
-            target_x: 2,
-            ..f
-        },
+        ObservedNativeStoryCellMove45 { target_x: 2, ..f },
         ObservedNativeStoryCellMove45 {
             active_ordinary_story_route: false,
             ..f
