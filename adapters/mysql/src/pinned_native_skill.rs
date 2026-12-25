@@ -95,6 +95,11 @@ const COMBAT_USER: &str = "dof100_rust_combat_test";
 const COMBAT_AUTH_USER: &str = "dof100_rust_combat_test@localhost";
 const COMBAT_SCHEMA_VERSION: u32 = 17;
 const COMBAT_NAME_MODE: u8 = 13;
+const SERIA_MATERIAL_DB: &str = "dof100_rust_pinned_seria_mat_test";
+const SERIA_MATERIAL_USER: &str = "dof100_rust_seria_mat_test";
+const SERIA_MATERIAL_AUTH_USER: &str = "dof100_rust_seria_mat_test@localhost";
+const SERIA_MATERIAL_SCHEMA_VERSION: u32 = 18;
+const SERIA_MATERIAL_NAME_MODE: u8 = 14;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PinnedSkillNamespace {
@@ -107,6 +112,7 @@ enum PinnedSkillNamespace {
     Material15,
     Disassembly16,
     Combat17,
+    SeriaMaterial18,
 }
 impl PinnedSkillNamespace {
     fn db(self) -> &'static str {
@@ -120,6 +126,7 @@ impl PinnedSkillNamespace {
             Self::Material15 => MATERIAL_DB,
             Self::Disassembly16 => DISASSEMBLY_DB,
             Self::Combat17 => COMBAT_DB,
+            Self::SeriaMaterial18 => SERIA_MATERIAL_DB,
         }
     }
     fn user(self) -> &'static str {
@@ -133,6 +140,7 @@ impl PinnedSkillNamespace {
             Self::Material15 => MATERIAL_USER,
             Self::Disassembly16 => DISASSEMBLY_USER,
             Self::Combat17 => COMBAT_USER,
+            Self::SeriaMaterial18 => SERIA_MATERIAL_USER,
         }
     }
     fn auth_user(self) -> &'static str {
@@ -146,6 +154,7 @@ impl PinnedSkillNamespace {
             Self::Material15 => MATERIAL_AUTH_USER,
             Self::Disassembly16 => DISASSEMBLY_AUTH_USER,
             Self::Combat17 => COMBAT_AUTH_USER,
+            Self::SeriaMaterial18 => SERIA_MATERIAL_AUTH_USER,
         }
     }
     fn schema_version(self) -> u32 {
@@ -159,6 +168,7 @@ impl PinnedSkillNamespace {
             Self::Material15 => MATERIAL_SCHEMA_VERSION,
             Self::Disassembly16 => DISASSEMBLY_SCHEMA_VERSION,
             Self::Combat17 => COMBAT_SCHEMA_VERSION,
+            Self::SeriaMaterial18 => SERIA_MATERIAL_SCHEMA_VERSION,
         }
     }
     fn has_shared_document(self) -> bool {
@@ -174,6 +184,7 @@ impl PinnedSkillNamespace {
                 | Self::Material15
                 | Self::Disassembly16
                 | Self::Combat17
+                | Self::SeriaMaterial18
         )
     }
     fn name_mode(self) -> u8 {
@@ -187,6 +198,7 @@ impl PinnedSkillNamespace {
             Self::Material15 => MATERIAL_NAME_MODE,
             Self::Disassembly16 => DISASSEMBLY_NAME_MODE,
             Self::Combat17 => COMBAT_NAME_MODE,
+            Self::SeriaMaterial18 => SERIA_MATERIAL_NAME_MODE,
         }
     }
 }
@@ -209,18 +221,19 @@ pub use job9_stage::MysqlC31PreparedContinuation;
 pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
     MysqlPinnedJob9CurrentRole, MysqlPinnedJob9DisassemblyRepository,
-    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
-    MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
-    MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
-    MysqlPinnedJob9StageRepository, MysqlPinnedJob9TutorialEventReceipt,
-    MysqlPinnedJob9TutorialSelection, MysqlPinnedMaterialObservation, MysqlPinnedStageObservation,
-    MysqlPinnedStageUpgradeReceipt, MysqlPinnedStarterMaterialCurrent,
-    SyntheticMysqlPinnedCombatConfig, SyntheticMysqlPinnedDisassemblyConfig,
-    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
+    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt, MysqlPinnedJob9QuestCurrentRole,
+    MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt, MysqlPinnedJob9QuestRepository,
+    MysqlPinnedJob9QuestSelection, MysqlPinnedJob9RoomObservation,
+    MysqlPinnedJob9SeriaMaterialRepository, MysqlPinnedJob9StageRepository,
+    MysqlPinnedJob9TutorialEventReceipt, MysqlPinnedJob9TutorialSelection,
+    MysqlPinnedMaterialObservation, MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
+    MysqlPinnedStarterMaterialCurrent, SyntheticMysqlPinnedCombatConfig,
+    SyntheticMysqlPinnedDisassemblyConfig, SyntheticMysqlPinnedMaterialConfig,
+    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedSeriaMaterialConfig,
     SyntheticMysqlPinnedStageConfig, SyntheticMysqlPinnedStoryEntryConfig,
     SyntheticSqlJob9FirstCombatHostObservation, SyntheticSqlJob9RoomHostObservation,
-    SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession,
-    SyntheticSqlStarterSelection,
+    SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession, SyntheticSqlStarterSelection,
+    TrustedSyntheticSeriaMaterialExchange,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
@@ -1095,6 +1108,7 @@ impl MysqlPinnedSkillRepository {
                             | PinnedSkillNamespace::Material15
                             | PinnedSkillNamespace::Disassembly16
                             | PinnedSkillNamespace::Combat17
+                            | PinnedSkillNamespace::SeriaMaterial18
                     ) {
                         E::CommitOutcomeUnknown
                     } else {
