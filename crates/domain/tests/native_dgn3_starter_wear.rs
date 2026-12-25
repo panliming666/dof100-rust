@@ -12,7 +12,9 @@ use dof100_domain::{
         QUEST, TARGET_MAP, route,
     },
     native_fresh_role::{NativeFreshRoleProfile, plan_native_fresh_role},
-    native_starter_move::StarterMoveScope,
+    native_starter_move::{
+        NativeStarterMoveState, StarterMoveRequest, StarterMoveScope, StarterMoveTarget,
+    },
     native_story::{RoomPhase, StoryEntry},
 };
 use std::num::NonZeroU64;
@@ -242,4 +244,87 @@ fn rejects_unknown_wrong_scope_duplicate_actor_and_invalid_rng_or_asset_snapshot
         plan_native_dgn3_starter_wear(&observation(&p, &r), valid),
         Err(E::InvalidDurability)
     );
+}
+
+#[test]
+fn checked_apply_changes_only_actual_current_durability_and_one_asset_revision() {
+    let p = profile();
+    let ledger = NativeBirthItemLedger::from_starter(p.starter_equipment()).unwrap();
+    let mut state = NativeStarterMoveState::from_birth(scope().assets, &p, &ledger).unwrap();
+    let before = *state.instances();
+    let next_id = state.next_instance();
+    let q = request(FIRST_MAP, 402, 1);
+    let plan = state.apply_dgn3_first_wear(q).unwrap();
+    assert_eq!(plan.scope, scope());
+    assert_eq!(plan.changes.len(), 2);
+    assert_eq!(state.scope().revision, scope().assets.revision + 1);
+    assert_eq!(state.next_instance(), next_id);
+    let mut expected = before;
+    expected[0].current_durability -= 1;
+    expected[4].current_durability -= 1;
+    assert_eq!(state.instances(), &expected);
+    let committed_candidate = state.clone();
+    assert_eq!(state.apply_dgn3_first_wear(q), Err(E::WrongScope));
+    assert_eq!(state, committed_candidate);
+    // Wrong scope or malformed draw cannot overwrite an accepted candidate.
+    let mut q = q;
+    q.scope.assets = state.scope();
+    q.draw = Some(Draw {
+        weapon: 12,
+        armor: 1,
+        armor_part: None,
+    });
+    assert_eq!(state.apply_dgn3_first_wear(q), Err(E::InvalidDraw));
+    assert_eq!(state, committed_candidate);
+}
+
+#[test]
+fn checked_apply_empty_worn_slot_no_draw_and_overflow_never_change_assets() {
+    let p = profile();
+    let ledger = NativeBirthItemLedger::from_starter(p.starter_equipment()).unwrap();
+    let mut state = NativeStarterMoveState::from_birth(scope().assets, &p, &ledger).unwrap();
+    let weapon = state.instances()[0];
+    state
+        .apply(StarterMoveRequest {
+            scope: state.scope(),
+            local_id: weapon.local_id,
+            item: weapon.item,
+            source: weapon.position,
+            target: StarterMoveTarget::AutoBag,
+        })
+        .unwrap();
+    let mut q = request(FIRST_MAP, 402, 1);
+    q.scope.assets = state.scope();
+    q.draw = Some(Draw {
+        weapon: 0,
+        armor: 1,
+        armor_part: None,
+    });
+    let before = state.clone();
+    assert!(state.apply_dgn3_first_wear(q).unwrap().changes.is_empty());
+    assert_eq!(state, before);
+    q.preceding_room_deaths = Some(1);
+    q.draw = None;
+    let plan = state.apply_dgn3_first_wear(q).unwrap();
+    assert!(!plan.attempted);
+    assert!(plan.changes.is_empty());
+    assert_eq!(state, before);
+
+    let maximal = StarterMoveScope {
+        revision: u64::MAX,
+        ..scope().assets
+    };
+    let mut state = NativeStarterMoveState::from_birth(maximal, &p, &ledger).unwrap();
+    q = request(FIRST_MAP, 402, 1);
+    q.scope.assets = maximal;
+    let before = state.clone();
+    assert_eq!(state.apply_dgn3_first_wear(q), Err(E::RevisionOverflow));
+    assert_eq!(state, before);
+    q.draw = Some(Draw {
+        weapon: 1,
+        armor: 1,
+        armor_part: None,
+    });
+    assert!(state.apply_dgn3_first_wear(q).unwrap().changes.is_empty());
+    assert_eq!(state, before);
 }
