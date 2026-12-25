@@ -41,12 +41,12 @@ pub use pinned::{
     MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart,
     NativePinnedBirthAccountObservation, NativePinnedBirthReceipt, NativePinnedCeraObservation,
     NativePinnedCommittedRoleRecord, NativePinnedFreshDeletionSelection,
-    NativePinnedMemoryPendingEntryConnection, NativePinnedMemoryPendingEntryReservation,
-    NativePinnedMemorySelectionAdmission, NativePinnedMemorySelectionList,
-    NativePinnedMaterialObservation,
-    NativePinnedMemorySharedDocumentObservation, NativePinnedMemorySkill179Selection,
-    NativePinnedMemoryStarterSelection, NativePinnedMemoryTutorialSession,
-    PinnedFreshRoleDeletionRequest, SyntheticPinnedPostTutorialTownObservation,
+    NativePinnedMaterialObservation, NativePinnedMemoryPendingEntryConnection,
+    NativePinnedMemoryPendingEntryReservation, NativePinnedMemorySelectionAdmission,
+    NativePinnedMemorySelectionList, NativePinnedMemorySharedDocumentObservation,
+    NativePinnedMemorySkill179Selection, NativePinnedMemoryStarterSelection,
+    NativePinnedMemoryTutorialSession, PinnedFreshRoleDeletionRequest,
+    SyntheticPinnedPostTutorialTownObservation,
 };
 
 #[path = "memory_native_starter_move.rs"]
