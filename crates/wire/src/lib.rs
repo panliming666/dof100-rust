@@ -403,3 +403,10 @@ pub use native_story_room45::{
     NATIVE_STORY_ROOM45_REPLY_KEY, NativeStoryRoom45Request, NativeStoryRoom45Transition,
     ObservedNativeStoryCellMove45, PreparedNativeStoryCellMove45Body,
 };
+
+mod native_story_load37;
+pub use native_story_load37::{
+    NATIVE_STORY_LOAD37_REPLY_KEY, NATIVE_STORY_READY30_KEY, NativeStoryLoad37Request,
+    NativeStoryLoadRoom37, NativeStoryLoadScope37, ObservedNativeStoryLoad37,
+    PreparedNativeStoryLoad37Parts,
+};
