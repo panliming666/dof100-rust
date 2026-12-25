@@ -449,3 +449,5 @@ pub mod native_job6_free_skill_metadata;
 pub mod native_santorini_catalog;
 
 pub mod native_pet_form_metadata;
+
+pub mod native_job3_free_skill_metadata;
