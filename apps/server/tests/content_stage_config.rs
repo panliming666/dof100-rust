@@ -23,7 +23,9 @@ fn absent_setting_preserves_cn100_and_only_exact_values_parse() {
         assert_eq!(requested.requested(), stage);
         assert_eq!(requested.requested_policy().max_level(), stage.max_level());
     }
-    for invalid in ["", "85", "87", "99", "101", "086", " 86", "86 ", "86\n", "+90", "cn100"] {
+    for invalid in [
+        "", "85", "87", "99", "101", "086", " 86", "86 ", "86\n", "+90", "cn100",
+    ] {
         assert_eq!(
             HostContentStageConfig::parse(Some(OsStr::new(invalid))),
             Err(HostContentStageError::InvalidSetting(
