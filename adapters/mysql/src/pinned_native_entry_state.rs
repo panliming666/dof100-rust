@@ -13,11 +13,16 @@ use dof100_domain::{
     native_pinned_roster::NativePinnedRosterMember,
 };
 use mysql::{Transaction, prelude::Queryable};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU64,
+};
 
 const ROLE_MAGIC: &[u8; 4] = b"NER1";
 const ACCOUNT_MAGIC: &[u8; 4] = b"NEA1";
 const ROLE_LEN: usize = 61;
+const PAID_ROLE_MAGIC: &[u8; 4] = b"NER2";
+const PAID_ROLE_LEN: usize = 69;
 const ACCOUNT_LEN: usize = 36;
 const MAX_CREATION_UTC_SECONDS: i64 = 253402271999;
 
@@ -170,6 +175,77 @@ impl RoleEntryRecord {
             bytes,
         })
     }
+    fn paid_canonical(
+        identity: &NativePinnedRosterMember,
+        birth: &NativeFreshRoleProfile,
+        state: &NativeEntryRoleState,
+        day: FatigueDay,
+        run: NonZeroU64,
+    ) -> Result<Vec<u8>, E> {
+        let expected = NativeEntryRoleState::validate_first_story_entry(birth, day, 156, 155, run)
+            .map_err(|_| E::EntryStateInvalid)?;
+        if *state != expected {
+            return Err(E::EntryStateInvalid);
+        }
+        let mut b = Vec::with_capacity(PAID_ROLE_LEN);
+        b.extend(PAID_ROLE_MAGIC);
+        b.extend(identity.realm.get().to_le_bytes());
+        b.extend(identity.owner.get().to_le_bytes());
+        b.extend(identity.id.get().to_le_bytes());
+        b.extend(birth.created_utc_seconds().to_le_bytes());
+        b.extend(1u64.to_le_bytes());
+        b.extend(day.ordinal().to_le_bytes());
+        b.extend(156u16.to_le_bytes());
+        b.extend(155u16.to_le_bytes());
+        b.push(0);
+        b.extend(run.get().to_le_bytes());
+        b.extend(crc32(&b).to_le_bytes());
+        Ok(b)
+    }
+    pub(super) fn plan_paid(
+        &self,
+        identity: &NativePinnedRosterMember,
+        birth: &NativeFreshRoleProfile,
+        day: FatigueDay,
+        run: NonZeroU64,
+    ) -> Result<Self, E> {
+        if self.revision != 0 || self.bytes != Self::canonical(identity, birth, &self.state, 0)? {
+            return Err(E::EntryStateInvalid);
+        }
+        let state = self
+            .state
+            .plan_first_story_entry(day, run)
+            .map_err(|_| E::EntryStateUnsupported)?;
+        let bytes = Self::paid_canonical(identity, birth, &state, day, run)?;
+        Ok(Self {
+            revision: 1,
+            state,
+            bytes,
+        })
+    }
+    fn decode_paid(
+        identity: &NativePinnedRosterMember,
+        birth: &NativeFreshRoleProfile,
+        revision: u64,
+        bytes: Vec<u8>,
+        day: FatigueDay,
+        run: NonZeroU64,
+    ) -> Result<Self, E> {
+        checked_crc(&bytes, PAID_ROLE_LEN, PAID_ROLE_MAGIC)?;
+        if revision != 1 {
+            return Err(E::EntryStateInvalid);
+        }
+        let state = NativeEntryRoleState::validate_first_story_entry(birth, day, 156, 155, run)
+            .map_err(|_| E::EntryStateInvalid)?;
+        if Self::paid_canonical(identity, birth, &state, day, run)? != bytes {
+            return Err(E::EntryStateInvalid);
+        }
+        Ok(Self {
+            revision,
+            state,
+            bytes,
+        })
+    }
     pub(super) fn revision(&self) -> u64 {
         self.revision
     }
@@ -266,6 +342,20 @@ impl LockedEntryState {
     pub(super) fn same_account(&self, other: &Self) -> bool {
         self.account == other.account
     }
+    pub(super) fn same_except_paid_role(
+        &self,
+        other: &Self,
+        id: CharacterId,
+        paid: &RoleEntryRecord,
+    ) -> bool {
+        self.account == other.account
+            && self.roles.len() == other.roles.len()
+            && other.roles.get(&id) == Some(paid)
+            && self
+                .roles
+                .iter()
+                .all(|(key, row)| *key == id || other.roles.get(key) == Some(row))
+    }
     pub(super) fn roles_preserved_in(&self, other: &Self) -> bool {
         self.roles
             .iter()
@@ -341,6 +431,7 @@ impl EntryRows {
         identity: &NativePinnedRosterMember,
         birth: &NativeFreshRoleProfile,
         caller: Option<AccountId>,
+        paid: Option<(FatigueDay, NonZeroU64)>,
     ) -> Result<(), E> {
         let (owner, revision, bytes) = self
             .unvalidated
@@ -349,7 +440,12 @@ impl EntryRows {
         if owner != identity.owner {
             return Err(E::EntryStateInvalid);
         }
-        let state = RoleEntryRecord::decode(identity, birth, revision, bytes)?;
+        let state = match paid {
+            Some((day, run)) => {
+                RoleEntryRecord::decode_paid(identity, birth, revision, bytes, day, run)?
+            }
+            None => RoleEntryRecord::decode(identity, birth, revision, bytes)?,
+        };
         if caller.is_none_or(|caller| owner == caller)
             && self.caller_validated.insert(identity.id, state).is_some()
         {
