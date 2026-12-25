@@ -138,7 +138,7 @@ impl FatigueState {
         }
     }
 
-    fn refresh(&mut self, day: FatigueDay) -> bool {
+    pub(crate) fn refresh(&mut self, day: FatigueDay) -> bool {
         let (remaining, day) = self.normalized(day);
         let changed = (remaining, day) != (self.remaining, self.day);
         self.remaining = remaining;

@@ -1,0 +1,7 @@
+# 原版 job9 普通教程逐怪经验（独立纯事件账本）
+
+实际 C# run51716557836/job159872911429 74 PASS，fixture tests/NativeJob9TutorialOracle/Program.cs 9eb327acb349e019f9df2b531119c8e1a31b80fe。真实 gzip trace（log digest dc13ff3db7bbbeb3504a3d7809ca657d67a91621ee23edaf5ca9eaef6634dc57，CRC32/ISIZE 解码核对）证明正常10001七房61007..61013，地图内actor 401开始、0/2/2/3/4/4/1，16次真实78XP；重复61008/401实际78→78，N38回显且无经验通知。12次936/Lv1，第13次61012/402→1014/Lv2，实际N37 SP30+30/N19；最终1248/Lv2且单次 N31、tutorial=true；实际C46无状态变化，C475补底0，C42无额外EXP/疲劳并返38/0/1677/222 dir5。完成后实际重新选角/ready不再启动教程。
+
+源 GameServer.cs fff019e613877f2e8685aba2bfe3f4895bd3b800 C39 确认当前地图actor并去重，Packets.cs95d9ca89daff35a5d07bf647985a7ee5d35be17d 原 MonsterKillExp 正常级别表/普通难度30×1.3再×2=78，closed job9两级实际证明无修正。C475仅原教程低于2级时补差，本站完整路径已自然升2不可额外赠送。既有真实 Rust ordinary_tutorial(9) catalog用于地图/坐标/actor。使用已有 OriginalLevelXp 集中计算XP/级别/天然SP，不造第二个 XP 余额，也不改变原 NPL3 历史固定1000路径。J9T1 47字节仅scope/当前已观察房间/16个地图actor收据位/确定本地revision(7次房间加载+16次击杀=23)，严格canonical/当前外部XP一致性；描述数据甚至解码成功也不证明击杀、持久提交或可重启续团。只接受独立可信host current actual combat death，不接受C39自报授权、amount/任意地图。旧 local revision拒绝；current revision同地图重复只返回无变化纯计划。最后候选仅16个合法actor全部确认；不等于已保存教程状态。
+
+没有移植实际 C39 全部副作用：CharStore.CombatWear.cs9cd6a6fe9b9b1c49e5c59b0ce2f716484ef46532 每个有效战斗房首杀原武器1/12、防具1/18随机磨损（此真实trace没有对应N14，不能把无磨损当规则），adventure/quest/drop/其它权威也需独立真实闭合。无 combat/实际账号授权/客户端/ACK/奖励发放/SQL/host role mutation。后续真实仓储必须把此次XP、事件收据、必要成长技能/副作用和最后tutorial标记同实际角色事务提交，版本化并与旧固定1000路径明确互斥；部分进程重启在缺可信继续证据时不得自动续局/重授，完成后的真实持久角色不会再开启。
