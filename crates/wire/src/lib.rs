@@ -379,3 +379,27 @@ pub use native_legacy_pc_claims::{
     LegacyPcClaimScope, ObservedLegacyPcClaims, OrdinaryLegacyPcClaimFacts,
     PreparedLegacyPcClaimStatus,
 };
+
+mod quest_finish34;
+pub use quest_finish34::{
+    ObservedOrdinaryQuestFinish34, PreparedOrdinaryQuestFinish34Body, QUEST_FINISH34_REPLY_KEY,
+    QuestFinish34Refusal, QuestFinish34Request,
+};
+
+mod town_area36;
+pub use town_area36::{
+    PreparedTownArea36NoSelectionRefusal, TOWN_AREA36, TOWN_AREA36_NO_SELECTION_REPLY_KEY,
+    TownArea36Request, TownArea36SelectionObservation,
+};
+
+mod native_tutorial_exit42;
+pub use native_tutorial_exit42::{
+    NATIVE_TUTORIAL_EXIT42_REPLY_KEY, NativeTutorialExit42Request, ObservedOrdinaryTutorialExit42,
+    PreparedOrdinaryTutorialExit42Body,
+};
+
+mod native_story_room45;
+pub use native_story_room45::{
+    NATIVE_STORY_ROOM45_REPLY_KEY, NativeStoryRoom45Request, NativeStoryRoom45Transition,
+    ObservedNativeStoryCellMove45, PreparedNativeStoryCellMove45Body,
+};
