@@ -59,6 +59,21 @@ jobs:
           cargo +1.100.1 fmt --all --check --manifest-path adapters/mysql/Cargo.toml
           cargo +1.100.1 test --locked --offline --manifest-path adapters/mysql/Cargo.toml
           cargo +1.100.1 clippy --locked --offline --manifest-path adapters/mysql/Cargo.toml --all-targets -- -D warnings
+
+  original-mysql-early:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare exact validated MySQL adapter toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal
+          cargo +1.88.0 fetch --locked --manifest-path adapters/mysql/Cargo.toml
+          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --no-run
       - name: Real disposable MySQL Unix socket transaction and restart contract
         shell: bash
         run: |
@@ -132,6 +147,7 @@ jobs:
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_v1_rejects_cargo_v2_without_migration -- --ignored --nocapture --test-threads=1
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test account_cargo_v3 mysql84_v1_rejects_first_expansion_v3 -- --ignored --nocapture --test-threads=1
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test battle_pass_v4 mysql84_v1_rejects_battle_pass_v4 -- --ignored --nocapture --test-threads=1
+
       - name: Real disposable MySQL schema v2 account cargo and restart contract
         shell: bash
         run: |
@@ -200,6 +216,7 @@ jobs:
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline mysql84_v2_account_cargo_restart_persistence -- --ignored --nocapture --test-threads=1
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test account_cargo_v3 mysql84_v2_rejects_first_expansion_v3 -- --ignored --nocapture --test-threads=1
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test battle_pass_v4 mysql84_v2_rejects_battle_pass_v4 -- --ignored --nocapture --test-threads=1
+
       - name: Real disposable MySQL v2 typed C305 C25 application contract and restart
         shell: bash
         run: |
@@ -266,6 +283,7 @@ jobs:
           docker start "$cid" >/dev/null
           await_db
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test typed_services mysql84_v2_typed_services_restart_persistence -- --ignored --nocapture --test-threads=1
+
       - name: Real disposable MySQL v1 C19 native bag wear contract and restart
         shell: bash
         run: |
@@ -399,6 +417,7 @@ jobs:
           docker start "$cid" >/dev/null
           await_db
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test seria_native mysql84_v1_seria_native_restart_persistence -- --ignored --nocapture --test-threads=1
+
       - name: Real disposable MySQL v1 synthetic quest service contract and restart
         shell: bash
         run: |
@@ -465,6 +484,7 @@ jobs:
           docker start "$cid" >/dev/null
           await_db
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test quest_service mysql84_v1_quest_service_restart_persistence -- --ignored --nocapture --test-threads=1
+
       - name: Real disposable MySQL v1 native charm service contract and restart
         shell: bash
         run: |
@@ -531,7 +551,6 @@ jobs:
           docker start "$cid" >/dev/null
           await_db
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test charm_service mysql84_v1_charm_service_restart_persistence -- --ignored --nocapture --test-threads=1
-
 
       - name: Real disposable MySQL schema v3 first cargo expansion and restart contract
         shell: bash
@@ -669,6 +688,20 @@ jobs:
           await_db
           cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --test battle_pass_v4 mysql84_v4_battle_pass_restart_persistence -- --ignored --nocapture --test-threads=1
 
+  original-mysql-late:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare exact validated MySQL adapter toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal
+          cargo +1.88.0 fetch --locked --manifest-path adapters/mysql/Cargo.toml
+          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline --no-run
       - name: Real disposable MySQL v1 native faction answer CAS and restart
         shell: bash
         run: |
