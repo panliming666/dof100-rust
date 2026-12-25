@@ -103,12 +103,9 @@ fn original_level100_wire_cap_preserves_stored_and_unknown_is_rejected() {
     };
     let prepared = PreparedNativeExperience37::new(Some(observed)).unwrap();
     assert_eq!(prepared.observed(), observed);
-    let decoded = NativeExperience37Shape::decode(
-        Some(observed),
-        NATIVE_EXPERIENCE37_KEY,
-        prepared.body(),
-    )
-    .unwrap();
+    let decoded =
+        NativeExperience37Shape::decode(Some(observed), NATIVE_EXPERIENCE37_KEY, prepared.body())
+            .unwrap();
     assert_eq!(decoded.projected_experience(), 5_317_313_722);
     assert_eq!(prepared.observed().stored_experience, 53_600_000_000);
     assert_eq!(
@@ -117,10 +114,7 @@ fn original_level100_wire_cap_preserves_stored_and_unknown_is_rejected() {
     );
     for level in [0, 101, 255] {
         assert_eq!(
-            PreparedNativeExperience37::new(Some(ObservedNativeExperience37 {
-                level,
-                ..observed
-            })),
+            PreparedNativeExperience37::new(Some(ObservedNativeExperience37 { level, ..observed })),
             Err(WireError::InvalidBodyValue)
         );
     }
