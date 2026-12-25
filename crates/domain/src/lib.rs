@@ -384,4 +384,5 @@ pub mod native_early_quest_xp;
 pub mod native_early_quest_catch_up;
 
 pub mod native_dgn3_xp;
+pub mod native_disassembly_activity;
 pub mod native_shared_collection;
