@@ -2,20 +2,17 @@
 use crate::{
     content_stage::ContentStage,
     native_3145_reward_placement::{
-        RewardPlacementError, RewardPlacementPlan, VacantRewardMetadata,
-        plan_3145_reward_placement,
+        RewardPlacementError, RewardPlacementPlan, VacantRewardMetadata, plan_3145_reward_placement,
     },
-    native_early_quest_catch_up::{
-        NativeEarlyCatchUpFacts, observe_no_native_early_catch_up,
-    },
+    native_early_quest_catch_up::{NativeEarlyCatchUpFacts, observe_no_native_early_catch_up},
     native_early_quest_xp::{NativeEarlyQuestXpFacts, observe_native_early_quest_xp},
     native_early_story3145_terminal::{QuestLedger, RoleVersion, plan_hand_in},
     native_initial_career::{InitialSkill, initial_career},
     native_level_progression::{LevelProgressionPlan, NaturalPoints, OriginalLevelXp},
     native_posttutorial_rewards::{
-        CompleteRewardBagObservation, FIRST_STORY_QUEST, FIRST_TOWN_QUEST,
-        ObservedRewardBagRow, TownRewardScope, TownRewardSnapshot, VerifiedTownHandIn,
-        assess_3145_reward_capacity, plan_4873_wallet,
+        CompleteRewardBagObservation, FIRST_STORY_QUEST, FIRST_TOWN_QUEST, ObservedRewardBagRow,
+        TownRewardScope, TownRewardSnapshot, VerifiedTownHandIn, assess_3145_reward_capacity,
+        plan_4873_wallet,
     },
 };
 use std::num::NonZeroU64;
@@ -196,7 +193,8 @@ pub fn plan_early_handin(
         || o.effects.scope != expected
         || o.skills.scope != expected
         || o.bag.scope != expected
-        || o.vacant_metadata.is_some_and(|metadata| metadata.scope != expected)
+        || o.vacant_metadata
+            .is_some_and(|metadata| metadata.scope != expected)
     {
         return Err(E::WrongScope);
     }
@@ -222,14 +220,13 @@ pub fn plan_early_handin(
     {
         return Err(E::WrongLedger);
     }
-    let (completed_after, known_before, known_after): (&[u16], (u8, u64), (u8, u64)) =
-        match quest {
-            FIRST_STORY_QUEST if o.completed.is_empty() => (&[3145], (5, 7972), (6, 9640)),
-            FIRST_TOWN_QUEST if o.completed == [FIRST_STORY_QUEST] => {
-                (&[3145, 4873], (6, 9640), (6, 10258))
-            }
-            _ => return Err(E::WrongLedger),
-        };
+    let (completed_after, known_before, known_after): (&[u16], (u8, u64), (u8, u64)) = match quest {
+        FIRST_STORY_QUEST if o.completed.is_empty() => (&[3145], (5, 7972), (6, 9640)),
+        FIRST_TOWN_QUEST if o.completed == [FIRST_STORY_QUEST] => {
+            (&[3145, 4873], (6, 9640), (6, 10258))
+        }
+        _ => return Err(E::WrongLedger),
+    };
     if o.remaining != Some(0) {
         return Err(E::NotReady);
     }
@@ -303,7 +300,12 @@ pub fn plan_early_handin(
     let skills = o.skills;
     if !skills.complete
         || !skills.profession_absent
-        || (skills.sp_spent, skills.tp_spent, skills.sp_bonus, skills.tp_bonus) != (0, 0, 0, 0)
+        || (
+            skills.sp_spent,
+            skills.tp_spent,
+            skills.sp_bonus,
+            skills.tp_bonus,
+        ) != (0, 0, 0, 0)
         || skills.available_points != o.progression.natural_points()
     {
         return Err(E::UnsupportedSkills);
@@ -353,7 +355,9 @@ pub fn plan_early_handin(
     .map_err(|_| E::UnsupportedProgression)?;
 
     let (gold_after, bag) = if quest == FIRST_STORY_QUEST {
-        let meta = o.vacant_metadata.ok_or(E::Bag(RewardPlacementError::UnknownBagOrMetadata))?;
+        let meta = o
+            .vacant_metadata
+            .ok_or(E::Bag(RewardPlacementError::UnknownBagOrMetadata))?;
         let plan = plan_3145_reward_placement(o.bag, meta, expected).map_err(E::Bag)?;
         // Source Gold=-1 (no gold). Card payout was a separate transaction.
         (o.gold, EarlyHandInBag::Placement(plan))
@@ -383,7 +387,10 @@ pub fn plan_early_handin(
         // deliberately does NOT require any available reward capacity.
         assess_3145_reward_capacity(o.bag)
             .ok_or(E::Bag(RewardPlacementError::UnknownBagOrMetadata))?;
-        (wallet.gold_after, EarlyHandInBag::Preserve(o.bag.rows.to_vec()))
+        (
+            wallet.gold_after,
+            EarlyHandInBag::Preserve(o.bag.rows.to_vec()),
+        )
     };
     Ok(EarlyHandInCandidate {
         scope: expected,

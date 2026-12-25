@@ -1,5 +1,6 @@
 use dof100_domain::{
-    AccountId, CharacterId, NativeRealmKey, content_stage::ContentStage,
+    AccountId, CharacterId, NativeRealmKey,
+    content_stage::ContentStage,
     native_3145_reward_placement::{RewardPlacementError, VacantRewardMetadata},
     native_early_handin::*,
     native_initial_career::{InitialSkill, initial_career},
@@ -135,7 +136,10 @@ fn actual_3145_observation_composes_xp_ledger_and_seven_placements_only() {
     assert_eq!(plan.scope(), scope());
     assert_eq!(plan.quest(), 3145);
     assert_eq!(plan.progression().before, o.progression);
-    assert_eq!(plan.progression().after, OriginalLevelXp::restore(6, 9640).unwrap());
+    assert_eq!(
+        plan.progression().after,
+        OriginalLevelXp::restore(6, 9640).unwrap()
+    );
     assert_eq!(plan.progression().applied_character_exp, 1668);
     assert_eq!(
         plan.progression().natural_points_increase,
@@ -192,7 +196,10 @@ fn independently_observed_4873_dialogue_composes_xp_wallet_but_no_items() {
         ..observed(4873, career.skills(), &rows, &[])
     };
     let plan = plan_early_handin(o, scope(), 4873).unwrap();
-    assert_eq!(plan.progression().after, OriginalLevelXp::restore(6, 10258).unwrap());
+    assert_eq!(
+        plan.progression().after,
+        OriginalLevelXp::restore(6, 10258).unwrap()
+    );
     assert_eq!(plan.progression().applied_character_exp, 618);
     assert_eq!(
         plan.progression().natural_points_increase,
@@ -391,7 +398,9 @@ fn whole_candidate_fails_for_unknown_or_full_bag_and_wallet_overflow() {
             scope(),
             3145
         ),
-        Err(EarlyHandInError::Bag(RewardPlacementError::UnknownBagOrMetadata))
+        Err(EarlyHandInError::Bag(
+            RewardPlacementError::UnknownBagOrMetadata
+        ))
     );
     let full: Vec<_> = (9..=40).map(|slot| row(slot, 101010438, 1)).collect();
     assert_eq!(
@@ -406,7 +415,9 @@ fn whole_candidate_fails_for_unknown_or_full_bag_and_wallet_overflow() {
             scope(),
             3145
         ),
-        Err(EarlyHandInError::Bag(RewardPlacementError::InsufficientCapacity))
+        Err(EarlyHandInError::Bag(
+            RewardPlacementError::InsufficientCapacity
+        ))
     );
     let town = observed(4873, career.skills(), &before, &[]);
     assert_eq!(
