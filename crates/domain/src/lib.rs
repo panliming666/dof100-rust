@@ -545,3 +545,5 @@ pub mod native_epic_production_material_metadata;
 pub mod native_instant_emote_metadata;
 pub mod native_ordinary_hunt_route_metadata;
 pub mod native_stage_nonweapon_metadata;
+
+pub mod native_quest_object_metadata;
