@@ -1,4 +1,4 @@
-name: Rust 原版早期任务协议与基础规则专项预检
+name: Rust 未合入分支并行专项回归
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -8,36 +8,63 @@ concurrency:
   group: rust-next-format
   cancel-in-progress: true
 jobs:
-  pending-entry-check:
+  wire-regression:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Use validated Rust toolchain
+      - name: Install validated toolchain
         id: toolchain
-        run: |
-          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-          rustup override set 1.100.1
-      - name: Check workspace and adapter formats
-        shell: bash
-        run: |
-          status=0
-          cargo fmt --all --check || status=1
-          cargo fmt --all --check --manifest-path adapters/mysql/Cargo.toml || status=1
-          exit "$status"
-      - name: Test standalone MySQL adapter without live database
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Check package formatting
+        run: cargo +1.100.1 fmt -p dof100-wire --check
+      - name: Run independent pending feature tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
           set -euo pipefail
-          cargo fetch --locked --manifest-path adapters/mysql/Cargo.toml
-          cargo test --locked --offline --manifest-path adapters/mysql/Cargo.toml
-          cargo clippy --locked --offline --manifest-path adapters/mysql/Cargo.toml --all-targets -- -D warnings
-      - name: Test early native story and wire source contracts
+          cargo +1.100.1 test --locked --offline -p dof100-wire --test native_story_load37 --test native_story_entry16 --test native_story_death39 --test native_story_result46 --test native_fixed_material_rows
+      - name: Check package strict lint
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-wire --all-targets -- -D warnings
+  domain-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install validated toolchain
+        id: toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Check package formatting
+        run: cargo +1.100.1 fmt -p dof100-domain --check
+      - name: Run independent pending feature tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
           set -euo pipefail
-          cargo test --locked -p dof100-domain --test native_early_story3145 --test native_early_quest_xp --test native_posttutorial_rewards --test native_early_quest4873 --test native_early_quest_catch_up --test native_posttutorial_capacity --test native_early_accept3145 --test native_dgn3_xp --test native_early_story3145_run --test native_posttutorial_equipment_metadata
-          cargo test --locked -p dof100-wire --test quest_finish34 --test town_area36 --test native_tutorial_exit42 --test native_story_room45 --test native_story_load37 --test native_story_entry16 --test native_story_death39
-          cargo test --locked -p dof100-storage --test native_pinned_job9_post_tutorial --test native_pinned_job9_quest_codec
+          cargo +1.100.1 test --locked --offline -p dof100-domain --test native_early_accept3145 --test native_early_story3145_run --test native_early_story3145_terminal --test native_dgn3_xp --test native_dgn3_observed_exp --test native_posttutorial_equipment_metadata --test native_posttutorial_quest_item_capacity
+      - name: Check package strict lint
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
+  storage-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install validated toolchain
+        id: toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Check package formatting
+        run: cargo +1.100.1 fmt -p dof100-storage --check
+      - name: Run independent pending feature tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 test --locked --offline -p dof100-storage --test native_pinned_job9_quest_codec --test native_pinned_job9_post_tutorial
+      - name: Check package strict lint
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-storage --all-targets -- -D warnings

@@ -32,11 +32,20 @@ fn new_request_is_a_dry_run_and_existing_request_is_unchanged() {
 fn candidate_preserves_raw_order_and_reuses_existing_child_algorithm() {
     // Abstract ledger vectors solely to test the original AddNextSteps order.
     // This does not attest a playable role, level, acceptance or reward.
-    let existing = TrustedAcceptanceSnapshot::new(scope(), true, true, &[3146, 8736, 3145], &[]).unwrap();
+    let existing =
+        TrustedAcceptanceSnapshot::new(scope(), true, true, &[3146, 8736, 3145], &[]).unwrap();
     let updated = plan(&existing, scope(), 3145).unwrap();
     assert!(!updated.appended_requested_quest());
-    assert_eq!(updated.appended_children(), [8737, 8738, 8739, 8740, 8741, 8742, 8743, 3157]);
-    assert_eq!(updated.accepted_candidate(), [3146, 8736, 3145, 8737, 8738, 8739, 8740, 8741, 8742, 8743, 3157]);
+    assert_eq!(
+        updated.appended_children(),
+        [8737, 8738, 8739, 8740, 8741, 8742, 8743, 3157]
+    );
+    assert_eq!(
+        updated.accepted_candidate(),
+        [
+            3146, 8736, 3145, 8737, 8738, 8739, 8740, 8741, 8742, 8743, 3157
+        ]
+    );
     assert_eq!(existing.accepted(), [3146, 8736, 3145]);
     assert!(existing.completed().is_empty());
     assert!(updated.changed());
@@ -44,7 +53,10 @@ fn candidate_preserves_raw_order_and_reuses_existing_child_algorithm() {
 
 #[test]
 fn incomplete_contradictory_ineligible_or_foreign_authority_is_refused() {
-    assert_eq!(TrustedAcceptanceSnapshot::new(scope(), false, true, &[], &[]), Err(AcceptanceError::IncompleteLedger));
+    assert_eq!(
+        TrustedAcceptanceSnapshot::new(scope(), false, true, &[], &[]),
+        Err(AcceptanceError::IncompleteLedger)
+    );
     for (active, done) in [
         (&[3145, 3145][..], &[][..]),
         (&[3145][..], &[3145][..]),
@@ -52,19 +64,43 @@ fn incomplete_contradictory_ineligible_or_foreign_authority_is_refused() {
         (&[65536][..], &[][..]),
         (&[][..], &[3145, 3145][..]),
     ] {
-        assert_eq!(TrustedAcceptanceSnapshot::new(scope(), true, true, active, done), Err(AcceptanceError::InvalidLedger));
+        assert_eq!(
+            TrustedAcceptanceSnapshot::new(scope(), true, true, active, done),
+            Err(AcceptanceError::InvalidLedger)
+        );
     }
     let completed = TrustedAcceptanceSnapshot::new(scope(), true, true, &[], &[3145]).unwrap();
-    assert_eq!(plan(&completed, scope(), 3145), Err(AcceptanceError::Completed));
+    assert_eq!(
+        plan(&completed, scope(), 3145),
+        Err(AcceptanceError::Completed)
+    );
     let denied = TrustedAcceptanceSnapshot::new(scope(), true, false, &[], &[]).unwrap();
-    assert_eq!(plan(&denied, scope(), 3145), Err(AcceptanceError::Ineligible));
+    assert_eq!(
+        plan(&denied, scope(), 3145),
+        Err(AcceptanceError::Ineligible)
+    );
     let normal = TrustedAcceptanceSnapshot::new(scope(), true, true, &[], &[]).unwrap();
-    assert_eq!(plan(&normal, scope(), 4873), Err(AcceptanceError::UnsupportedQuest));
+    assert_eq!(
+        plan(&normal, scope(), 4873),
+        Err(AcceptanceError::UnsupportedQuest)
+    );
     for foreign in [
-        AcceptanceScope { owner: AccountId::new(8).unwrap(), ..scope() },
-        AcceptanceScope { character: CharacterId::new(8).unwrap(), ..scope() },
-        AcceptanceScope { revision: 10, ..scope() },
+        AcceptanceScope {
+            owner: AccountId::new(8).unwrap(),
+            ..scope()
+        },
+        AcceptanceScope {
+            character: CharacterId::new(8).unwrap(),
+            ..scope()
+        },
+        AcceptanceScope {
+            revision: 10,
+            ..scope()
+        },
     ] {
-        assert_eq!(plan(&normal, foreign, 3145), Err(AcceptanceError::WrongScope));
+        assert_eq!(
+            plan(&normal, foreign, 3145),
+            Err(AcceptanceError::WrongScope)
+        );
     }
 }

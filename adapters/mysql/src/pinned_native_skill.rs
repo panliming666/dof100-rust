@@ -154,13 +154,12 @@ pub use entry_state::{
 mod job9_stage;
 pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
-    MysqlPinnedJob9CurrentRole, MysqlPinnedJob9StageRepository,
-    MysqlPinnedJob9TutorialEventReceipt, MysqlPinnedJob9TutorialSelection,
-    MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt, SyntheticMysqlPinnedStageConfig,
+    MysqlPinnedJob9CurrentRole, MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome,
+    MysqlPinnedJob9QuestReceipt, MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection,
+    MysqlPinnedJob9StageRepository, MysqlPinnedJob9TutorialEventReceipt,
+    MysqlPinnedJob9TutorialSelection, MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
+    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
     SyntheticSqlJob9TutorialSession,
-    MysqlPinnedJob9QuestRepository, SyntheticMysqlPinnedQuestConfig,
-    MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestSelection,
-    MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
@@ -1013,7 +1012,10 @@ impl MysqlPinnedSkillRepository {
             }
             Err(error) => {
                 tx.rollback().map_err(|_| {
-                    if matches!(self.config.namespace, PinnedSkillNamespace::Stage12 | PinnedSkillNamespace::Quest13) {
+                    if matches!(
+                        self.config.namespace,
+                        PinnedSkillNamespace::Stage12 | PinnedSkillNamespace::Quest13
+                    ) {
                         E::CommitOutcomeUnknown
                     } else {
                         E::Unavailable
