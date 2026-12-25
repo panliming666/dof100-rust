@@ -375,3 +375,5 @@ mod native_shared_material_view;
 pub use native_shared_material_view::{PreparedSharedMaterialView, SharedMaterialProjectionError};
 
 pub mod native_job9_story_room_session_plan;
+
+pub mod native_completed_quest342;
