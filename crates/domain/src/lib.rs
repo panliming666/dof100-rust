@@ -506,3 +506,5 @@ pub mod native_dark_courtyard_route_metadata;
 pub mod native_emblem_supplemental_colors;
 pub mod native_weapon_grade_114_116;
 pub mod native_worn_quality_display;
+
+pub mod native_weapon_grade_400_416;
