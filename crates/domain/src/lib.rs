@@ -395,3 +395,5 @@ pub mod native_shared_collection;
 pub mod native_shared_handin3622;
 pub mod native_shared_npc_materials;
 pub mod native_shared_resume3763;
+
+pub mod native_npc_sale;
