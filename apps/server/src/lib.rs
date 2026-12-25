@@ -372,6 +372,7 @@ pub use native_same_day_entry_parts::{
 };
 
 pub mod native_closed_starter_bag;
+pub mod native_shared_seria_reply;
 mod native_shared_material_view;
 pub use native_shared_material_view::{PreparedSharedMaterialView, SharedMaterialProjectionError};
 
