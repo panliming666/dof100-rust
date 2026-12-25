@@ -33,7 +33,10 @@ pub struct QuestTransactionWitness {
 pub enum PassSnapshot<'a> {
     /// Only an authoritative absence observation may initialize a pass.
     KnownAbsent,
-    Existing { revision: i64, pass: &'a BattlePass },
+    Existing {
+        revision: i64,
+        pass: &'a BattlePass,
+    },
     Unobserved,
 }
 
