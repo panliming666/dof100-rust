@@ -389,5 +389,6 @@ pub mod native_dgn3_starter_wear;
 pub mod native_dgn3_xp;
 pub mod native_job9_tutorial_wear_scope;
 pub mod native_shared_collection;
+pub mod native_shared_handin3622;
 pub mod native_shared_npc_materials;
 pub mod native_shared_resume3763;
