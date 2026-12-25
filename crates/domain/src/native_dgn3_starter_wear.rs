@@ -2,7 +2,9 @@
 //! No event authority, RNG generation, asset write, repair, or reply.
 use crate::{
     native_birth_item_ledger::{BirthEquipmentInstance, BirthEquipmentPosition as Position},
-    native_early_story3145::{ActorObservation, CurrentRoomObservation, ObservationError, hostile_membership, room},
+    native_early_story3145::{
+        ActorObservation, CurrentRoomObservation, ObservationError, hostile_membership, room,
+    },
     native_fresh_role::NativeFreshRoleProfile,
     native_starter_equipment::{StarterWearSlot, starter_equipment_metadata},
     native_starter_move::StarterMoveScope,
@@ -96,7 +98,15 @@ pub fn plan_native_dgn3_starter_wear(
     {
         return Err(E::WrongScope);
     }
-    let (Some(first_actor), Some(prior), Some(removal), Some(alive), Some(started), Some(published), Some(acceleration)) = (
+    let (
+        Some(first_actor),
+        Some(prior),
+        Some(removal),
+        Some(alive),
+        Some(started),
+        Some(published),
+        Some(acceleration),
+    ) = (
         request.first_confirmed_actor_death,
         request.preceding_room_deaths,
         request.scene_removal,
@@ -104,14 +114,20 @@ pub fn plan_native_dgn3_starter_wear(
         request.settlement_started,
         request.settlement_published,
         request.acceleration_active,
-    ) else {
+    )
+    else {
         return Err(E::UnknownFacts);
     };
     if !first_actor || removal || !alive || started || published || acceleration {
         return Err(E::Ineligible);
     }
-    let room = room(request.room.quest, request.room.dungeon, request.room.maze, request.room.map)
-        .ok_or(E::Route(ObservationError::WrongMap))?;
+    let room = room(
+        request.room.quest,
+        request.room.dungeon,
+        request.room.maze,
+        request.room.map,
+    )
+    .ok_or(E::Route(ObservationError::WrongMap))?;
     if usize::from(prior) >= room.actors.iter().filter(|actor| actor.hostile).count() {
         return Err(E::Ineligible);
     }
@@ -129,12 +145,17 @@ pub fn plan_native_dgn3_starter_wear(
         let expected = starter.rows().get(index).ok_or(E::InvalidInstance)?;
         let template = u32::try_from(row.item.get()).map_err(|_| E::InvalidInstance)?;
         let metadata = starter_equipment_metadata(template).ok_or(E::InvalidInstance)?;
-        if expected.metadata != metadata || row.quantity != 1
-            || row.attributes != expected.attributes || !identities.insert(row.local_id) {
+        if expected.metadata != metadata
+            || row.quantity != 1
+            || row.attributes != expected.attributes
+            || !identities.insert(row.local_id)
+        {
             return Err(E::InvalidInstance);
         }
         let key = match row.position {
-            Position::Worn(slot) if slot == metadata.slot => 65536 + u32::from(slot.internal_slot()),
+            Position::Worn(slot) if slot == metadata.slot => {
+                65536 + u32::from(slot.internal_slot())
+            }
             Position::Bag(slot @ 9..=40) => u32::from(slot),
             _ => return Err(E::InvalidPosition),
         };
@@ -159,13 +180,17 @@ pub fn plan_native_dgn3_starter_wear(
         return Ok(plan);
     }
     let draw = request.draw.ok_or(E::UnknownFacts)?;
-    if draw.weapon >= 12 || draw.armor >= 18
+    if draw.weapon >= 12
+        || draw.armor >= 18
         || (draw.armor == 0 && !matches!(draw.armor_part, Some(12..=16)))
-        || (draw.armor != 0 && draw.armor_part.is_some()) {
+        || (draw.armor != 0 && draw.armor_part.is_some())
+    {
         return Err(E::InvalidDraw);
     }
     for row in observed.instances {
-        let Position::Worn(slot) = row.position else { continue; };
+        let Position::Worn(slot) = row.position else {
+            continue;
+        };
         let part = slot.internal_slot();
         let selected = if slot == StarterWearSlot::Weapon {
             draw.weapon == 0

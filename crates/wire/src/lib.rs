@@ -440,3 +440,4 @@ mod native_disassembly_reply_shape;
 pub use native_disassembly_reply_shape::{
     NativeDisassemblyGrantRow, NativeDisassemblyReplyShape, NativeOwnMachineReplyFields,
 };
+pub mod native_ground_pickup;
