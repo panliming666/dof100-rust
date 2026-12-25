@@ -182,7 +182,11 @@ pub fn preflight_magic_extractor(
     {
         return Err(E::WrongGate);
     }
-    if !current.complete_bag || !current.complete_locks || !current.original_rules_verified || !current.profession.verified_current {
+    if !current.complete_bag
+        || !current.complete_locks
+        || !current.original_rules_verified
+        || !current.profession.verified_current
+    {
         return Err(E::UnknownState);
     }
     let reference = tool_reference(request)?;
