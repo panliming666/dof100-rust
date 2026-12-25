@@ -362,3 +362,5 @@ pub mod native_starter_repair;
 pub mod black_crow_reset;
 pub mod native_fixed_tutorial_gold;
 pub mod native_skill179;
+
+pub mod native_job9_tutorial_xp;
