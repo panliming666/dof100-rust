@@ -356,4 +356,6 @@ pub use native_creation5_parts::{
 };
 
 mod native_selection4;
-pub use native_selection4::{IssuedNativeSelection4List, NativeSelection4Error, NativeSelection4Service};
+pub use native_selection4::{
+    IssuedNativeSelection4List, NativeSelection4Error, NativeSelection4Service,
+};

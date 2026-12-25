@@ -52,17 +52,33 @@ impl<'a> NativeSelection4Service<'a> {
         if selected.account().owner() != caller || !selected.belongs_to(self.repository) {
             return Err(E::WrongSelection);
         }
-        let list = self.repository.issue_ordinary_selection_list(
-            selected.account().realm(), selected.account().profile().id(), caller, trusted_channel_type,
-        ).map_err(E::Storage)?;
+        let list = self
+            .repository
+            .issue_ordinary_selection_list(
+                selected.account().realm(),
+                selected.account().profile().id(),
+                caller,
+                trusted_channel_type,
+            )
+            .map_err(E::Storage)?;
         if list.account() != selected.account() {
             return Err(E::StaleSelection);
         }
         let snapshot = list.snapshot();
-        let rows = snapshot.rows.iter().map(|row| NativeRoster2Row::new(
-            row.identity.name.raw().to_vec(), row.identity.birth_career.job(), row.grow, row.level,
-            row.worn.clone(),
-        )).collect::<Result<Vec<_>,_>>().map_err(|_| E::InvalidRoster)?;
+        let rows = snapshot
+            .rows
+            .iter()
+            .map(|row| {
+                NativeRoster2Row::new(
+                    row.identity.name.raw().to_vec(),
+                    row.identity.birth_career.job(),
+                    row.grow,
+                    row.level,
+                    row.worn.clone(),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| E::InvalidRoster)?;
         let roster = NativeRoster2::new(u16::from(snapshot.configured_slots), rows)
             .map_err(|_| E::InvalidRoster)?;
         Ok(IssuedNativeSelection4List { list, roster })
@@ -76,8 +92,10 @@ impl<'a> NativeSelection4Service<'a> {
         issued: &IssuedNativeSelection4List<'a>,
         body: &[u8],
     ) -> Result<NativePinnedMemorySelectionAdmission<'a>, NativeSelection4Error> {
-        let request = NativeSelection4Request::decode(body).map_err(|_| NativeSelection4Error::InvalidRequest)?;
-        self.repository.observe_selection_admission(caller, &issued.list, request.roster_index())
+        let request = NativeSelection4Request::decode(body)
+            .map_err(|_| NativeSelection4Error::InvalidRequest)?;
+        self.repository
+            .observe_selection_admission(caller, &issued.list, request.roster_index())
             .map_err(NativeSelection4Error::Storage)
     }
 }
