@@ -64,6 +64,7 @@ pub enum NativeDgn3WearError {
     InvalidPosition,
     InvalidDurability,
     InvalidDraw,
+    RevisionOverflow,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
