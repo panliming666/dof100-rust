@@ -135,8 +135,8 @@ impl NativePinnedJob9TownMoveCodec {
             .decode(bytes, identity, BEFORE_REVISION)
             .map_err(E::Tutorial)?;
         let ledger = historical.ledger().ok_or(E::UnsupportedState)?;
-        if identity.job != 9
-            || identity.branch != 0
+        if historical.birth().profile().career().job() != 9
+            || historical.birth().profile().career().branch() != 0
             || !historical.tutorial_finished()
             || !ledger.is_complete()
             || ledger.revision() != 23
