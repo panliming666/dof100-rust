@@ -27,7 +27,9 @@ use dof100_storage::{
     native_pinned_job9_quest_codec::{
         NativePinnedJob9QuestCodec, ValidatedNativePinnedJob9QuestPayload,
     },
-    native_pinned_job9_story_entry_codec::{TrustedNativeJob9StoryEntrance,ValidatedNativePinnedJob9StoryEntryPayload},
+    native_pinned_job9_story_entry_codec::{
+        TrustedNativeJob9StoryEntrance, ValidatedNativePinnedJob9StoryEntryPayload,
+    },
     native_pinned_job9_tutorial_codec::{
         TrustedJob9TutorialLoad, ValidatedNativePinnedJob9TutorialPayload,
     },
@@ -70,14 +72,32 @@ impl SyntheticMysqlPinnedQuestConfig {
 
 /// Separate fresh schema14, same private role store. No migration from schema13.
 pub struct SyntheticMysqlPinnedStoryEntryConfig {
-    inner:SyntheticMysqlPinnedSkillConfig,
+    inner: SyntheticMysqlPinnedSkillConfig,
 }
 impl SyntheticMysqlPinnedStoryEntryConfig {
-    pub fn new(socket_dir:&Path,password:String,generation:NonZeroU64,marker:[u8;16],realm:NativeRealmKey,profile_id:&str,requested:HostContentStageConfig)->Result<Self,E>{
-        if requested.requested()!=ContentStage::Level100{return Err(E::StageUnsupportedScope);}
-        let mut inner=SyntheticMysqlPinnedSkillConfig::new_in_namespace(PinnedSkillNamespace::StoryEntry14,socket_dir,password,generation,marker,realm,profile_id)?;
-        inner.requested_stage=Some(requested.requested());
-        Ok(Self{inner})
+    pub fn new(
+        socket_dir: &Path,
+        password: String,
+        generation: NonZeroU64,
+        marker: [u8; 16],
+        realm: NativeRealmKey,
+        profile_id: &str,
+        requested: HostContentStageConfig,
+    ) -> Result<Self, E> {
+        if requested.requested() != ContentStage::Level100 {
+            return Err(E::StageUnsupportedScope);
+        }
+        let mut inner = SyntheticMysqlPinnedSkillConfig::new_in_namespace(
+            PinnedSkillNamespace::StoryEntry14,
+            socket_dir,
+            password,
+            generation,
+            marker,
+            realm,
+            profile_id,
+        )?;
+        inner.requested_stage = Some(requested.requested());
+        Ok(Self { inner })
     }
 }
 
@@ -163,8 +183,11 @@ impl MysqlPinnedJob9QuestCurrentRole {
             CurrentJob9Payload::Accepted(_) | CurrentJob9Payload::StoryEntry(_) => None,
         }
     }
-    pub fn story_entry_state(&self)->Option<&ValidatedNativePinnedJob9StoryEntryPayload>{
-        match &self.row.role{CurrentJob9Payload::StoryEntry(p)=>Some(p),_=>None}
+    pub fn story_entry_state(&self) -> Option<&ValidatedNativePinnedJob9StoryEntryPayload> {
+        match &self.row.role {
+            CurrentJob9Payload::StoryEntry(p) => Some(p),
+            _ => None,
+        }
     }
     pub fn account(&self) -> &MysqlPinnedSkillAccountObservation {
         &self.row.account
@@ -207,9 +230,13 @@ pub enum MysqlPinnedJob9QuestOutcome {
 }
 
 impl MysqlPinnedJob9QuestRepository {
-    pub fn open_story_entry(config:SyntheticMysqlPinnedStoryEntryConfig)->Result<Self,E>{
-        let codec=NativePinnedJob9QuestCodec::new(config.inner.generation,config.inner.profile.id()).map_err(E::Job9QuestCodec)?;
-        Ok(Self{inner:MysqlPinnedJob9StageRepository::open_inner(config.inner,Some(codec))?})
+    pub fn open_story_entry(config: SyntheticMysqlPinnedStoryEntryConfig) -> Result<Self, E> {
+        let codec =
+            NativePinnedJob9QuestCodec::new(config.inner.generation, config.inner.profile.id())
+                .map_err(E::Job9QuestCodec)?;
+        Ok(Self {
+            inner: MysqlPinnedJob9StageRepository::open_inner(config.inner, Some(codec))?,
+        })
     }
     pub fn open(config: SyntheticMysqlPinnedQuestConfig) -> Result<Self, E> {
         let codec =
@@ -342,7 +369,9 @@ impl MysqlPinnedJob9QuestRepository {
             let current =
                 self.inner
                     .read_current_any(tx, caller, member.identity.id, stage, &state)?;
-            if matches!(&current.role,CurrentJob9Payload::StoryEntry(_)){return Err(E::StageUnsupportedScope);}
+            if matches!(&current.role, CurrentJob9Payload::StoryEntry(_)) {
+                return Err(E::StageUnsupportedScope);
+            }
             if let CurrentJob9Payload::Tutorial(role) = &current.role
                 && (!role.tutorial_finished() || role.revision() != 24)
             {
@@ -423,9 +452,21 @@ impl MysqlPinnedJob9QuestRepository {
     /// supplies an independently trusted synthetic host observation (not
     /// network authentication); it is bound to the actual current selected
     /// fixture and fresh closed role under the same realm lock.
-    pub fn accept_c16(&self,caller:AccountId,selected:&MysqlPinnedJob9QuestSelection<'_>,observed:TrustedNativeJob9StoryEntrance,body:&[u8])->Result<MysqlPinnedJob9QuestCurrentRole,E>{
-        if !std::ptr::eq(self,selected.repository)||selected.current.account.owner!=caller{return Err(E::WrongRepository);}
-        let codec=self.inner.story_entry_codec.as_ref().ok_or(E::StageUnsupportedScope)?;
+    pub fn accept_c16(
+        &self,
+        caller: AccountId,
+        selected: &MysqlPinnedJob9QuestSelection<'_>,
+        observed: TrustedNativeJob9StoryEntrance,
+        body: &[u8],
+    ) -> Result<MysqlPinnedJob9QuestCurrentRole, E> {
+        if !std::ptr::eq(self, selected.repository) || selected.current.account.owner != caller {
+            return Err(E::WrongRepository);
+        }
+        let codec = self
+            .inner
+            .story_entry_codec
+            .as_ref()
+            .ok_or(E::StageUnsupportedScope)?;
         self.inner.base.transaction(|tx|{
             let (stage,before)=self.inner.lock_stage(tx,Some(caller),ContentStage::Level100)?;
             let current=self.inner.read_current_any(tx,caller,selected.current.role.identity().id,stage,&before)?;

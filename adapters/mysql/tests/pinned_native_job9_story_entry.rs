@@ -7,13 +7,13 @@ use dof100_domain::{
 use dof100_mysql_adapter::pinned_native_skill::{
     MysqlPinnedJob9CreationOutcome as C5, MysqlPinnedJob9QuestCurrentRole,
     MysqlPinnedJob9QuestOutcome as Q, MysqlPinnedJob9QuestRepository as Repo,
-    MysqlPinnedJob9QuestSelection, MysqlPinnedSkillError as E, SyntheticMysqlPinnedStoryEntryConfig,
-    SyntheticSqlJob9TutorialSession,
+    MysqlPinnedJob9QuestSelection, MysqlPinnedSkillError as E,
+    SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9TutorialSession,
 };
 use dof100_server::HostContentStageConfig;
 use dof100_storage::{
-    native_pinned_job9_tutorial_codec::TrustedJob9TutorialLoad,
     native_pinned_job9_story_entry_codec::TrustedNativeJob9StoryEntrance,
+    native_pinned_job9_tutorial_codec::TrustedJob9TutorialLoad,
     native_pinned_live_codec::NativePinnedLiveSelection,
     native_shared_document::NativeSharedDocumentRevision,
 };
@@ -154,99 +154,189 @@ fn assert_baseline(role: &MysqlPinnedJob9QuestCurrentRole) {
         NativeSharedDocumentRevision::Present(nz(1))
     );
 }
-fn admit_ready(repo:&Repo,who:u64,role_id:CharacterId,run:u64)->MysqlPinnedJob9QuestCurrentRole{
-    let _=finish(repo,who,run);
-    let terminal=repo.load_role(owner(who),role_id).unwrap();
+fn admit_ready(
+    repo: &Repo,
+    who: u64,
+    role_id: CharacterId,
+    run: u64,
+) -> MysqlPinnedJob9QuestCurrentRole {
+    let _ = finish(repo, who, run);
+    let terminal = repo.load_role(owner(who), role_id).unwrap();
     assert_baseline(&terminal);
-    let h=select(repo,who,&terminal);
-    let Q::Committed(r)=repo.accept_c31(owner(who),&h,&c31(3145)).unwrap()else{panic!("actual C31")};
+    let h = select(repo, who, &terminal);
+    let Q::Committed(r) = repo.accept_c31(owner(who), &h, &c31(3145)).unwrap() else {
+        panic!("actual C31")
+    };
     r.current().clone()
 }
-fn observed(role:&MysqlPinnedJob9QuestCurrentRole,run:u64)->TrustedNativeJob9StoryEntrance{
-    TrustedNativeJob9StoryEntrance{selection:selection(role),day:role.entry_state().role().fatigue().day().unwrap(),run:nz(run),town:38,area:2,party_size:1}
+fn observed(role: &MysqlPinnedJob9QuestCurrentRole, run: u64) -> TrustedNativeJob9StoryEntrance {
+    TrustedNativeJob9StoryEntrance {
+        selection: selection(role),
+        day: role.entry_state().role().fatigue().day().unwrap(),
+        run: nz(run),
+        town: 38,
+        area: 2,
+        party_size: 1,
+    }
 }
-const C16:[u8;5]=[16,0,3,0,0];
+const C16: [u8; 5] = [16, 0, 3, 0, 0];
 #[test]
-#[ignore="requires isolated schema14 original C16 fixture"]
-fn mysql_pinned_job9_story_entry_contract(){
-    assert_eq!(config(Some("86")).err(),Some(E::StageUnsupportedScope));
-    let repo=open();
-    let genesis=repo.observe_shared_document().unwrap();
+#[ignore = "requires isolated schema14 original C16 fixture"]
+fn mysql_pinned_job9_story_entry_contract() {
+    assert_eq!(config(Some("86")).err(), Some(E::StageUnsupportedScope));
+    let repo = open();
+    let genesis = repo.observe_shared_document().unwrap();
     repo.commit_shared_genesis(&genesis).unwrap();
-    create(&repo,1,CJK,id(100));
-    create(&repo,5,NON_BMP,id(101));
-    let accepted=admit_ready(&repo,1,id(100),7);
-    assert_eq!((accepted.revision(),accepted.account().world_revision),(25,127));
-    let selected=select(&repo,1,&accepted);
-    let proof=observed(&accepted,90);
-    let second=open();
-    let competing=select(&second,1,&accepted);
-    assert_eq!(repo.accept_c16(owner(5),&selected,proof,&C16).err(),Some(E::WrongRepository));
+    create(&repo, 1, CJK, id(100));
+    create(&repo, 5, NON_BMP, id(101));
+    let accepted = admit_ready(&repo, 1, id(100), 7);
+    assert_eq!(
+        (accepted.revision(), accepted.account().world_revision),
+        (25, 127)
+    );
+    let selected = select(&repo, 1, &accepted);
+    let proof = observed(&accepted, 90);
+    let second = open();
+    let competing = select(&second, 1, &accepted);
+    assert_eq!(
+        repo.accept_c16(owner(5), &selected, proof, &C16).err(),
+        Some(E::WrongRepository)
+    );
     for bad in [
-        TrustedNativeJob9StoryEntrance{area:0,..proof},
-        TrustedNativeJob9StoryEntrance{party_size:2,..proof},
-        TrustedNativeJob9StoryEntrance{day:dof100_domain::FatigueDay::from_ordinal(proof.day.ordinal()+1),..proof},
-    ] {assert!(repo.accept_c16(owner(1),&selected,bad,&C16).is_err());}
-    assert!(repo.accept_c16(owner(1),&selected,proof,&[16,0,3,0,1]).is_err());
-    assert_eq!(repo.load_role(owner(1),id(100)).unwrap(),accepted);
-    let paid=repo.accept_c16(owner(1),&selected,proof,&C16).unwrap();
-    assert_eq!((paid.revision(),paid.account().world_revision),(26,128));
-    assert_eq!(paid.entry_state().role_revision(),1);
-    assert_eq!(paid.entry_state().role().fatigue().remaining(),155);
-    assert_eq!(paid.entry_state().role().fatigue().consumed_entries().collect::<Vec<_>>(),[proof.run]);
-    let entered=paid.story_entry_state().unwrap();
-    assert_eq!(entered.quest(),accepted.accepted_state().unwrap());
-    assert_eq!((entered.dungeon(),entered.difficulty(),entered.maze(),entered.first_map(),entered.first_cell()),(3,0,1,76121,(0,1)));
-    assert_eq!(paid.live_progression(),accepted.live_progression());
-    assert_eq!(paid.live_gold(),accepted.live_gold());
-    assert_eq!(paid.current_skills(),accepted.current_skills());
-    assert_eq!(paid.live_starter(),accepted.live_starter());
-    assert_eq!(paid.raw_accepted_quests(),[3145]);
+        TrustedNativeJob9StoryEntrance { area: 0, ..proof },
+        TrustedNativeJob9StoryEntrance {
+            party_size: 2,
+            ..proof
+        },
+        TrustedNativeJob9StoryEntrance {
+            day: dof100_domain::FatigueDay::from_ordinal(proof.day.ordinal() + 1),
+            ..proof
+        },
+    ] {
+        assert!(repo.accept_c16(owner(1), &selected, bad, &C16).is_err());
+    }
+    assert!(
+        repo.accept_c16(owner(1), &selected, proof, &[16, 0, 3, 0, 1])
+            .is_err()
+    );
+    assert_eq!(repo.load_role(owner(1), id(100)).unwrap(), accepted);
+    let paid = repo.accept_c16(owner(1), &selected, proof, &C16).unwrap();
+    assert_eq!((paid.revision(), paid.account().world_revision), (26, 128));
+    assert_eq!(paid.entry_state().role_revision(), 1);
+    assert_eq!(paid.entry_state().role().fatigue().remaining(), 155);
+    assert_eq!(
+        paid.entry_state()
+            .role()
+            .fatigue()
+            .consumed_entries()
+            .collect::<Vec<_>>(),
+        [proof.run]
+    );
+    let entered = paid.story_entry_state().unwrap();
+    assert_eq!(entered.quest(), accepted.accepted_state().unwrap());
+    assert_eq!(
+        (
+            entered.dungeon(),
+            entered.difficulty(),
+            entered.maze(),
+            entered.first_map(),
+            entered.first_cell()
+        ),
+        (3, 0, 1, 76121, (0, 1))
+    );
+    assert_eq!(paid.live_progression(), accepted.live_progression());
+    assert_eq!(paid.live_gold(), accepted.live_gold());
+    assert_eq!(paid.current_skills(), accepted.current_skills());
+    assert_eq!(paid.live_starter(), accepted.live_starter());
+    assert_eq!(paid.raw_accepted_quests(), [3145]);
     assert!(paid.raw_completed_quests().is_empty());
-    assert_eq!(paid.account().wallet,accepted.account().wallet);
-    assert_eq!(paid.account().roster_revision,accepted.account().roster_revision);
-    assert_eq!(paid.entry_state().account(),accepted.entry_state().account());
-    assert_eq!(paid.shared_document_revision(),accepted.shared_document_revision());
-    assert_eq!(repo.accept_c16(owner(1),&selected,proof,&C16).err(),Some(E::StaleRole));
-    assert_eq!(second.accept_c16(owner(1),&competing,proof,&C16).err(),Some(E::StaleRole));
-    assert_eq!(repo.load_role(owner(1),id(100)).unwrap(),paid);
-    let list=repo.observe_trusted_creation_list(owner(1)).unwrap();
-    assert_eq!(repo.observe_quest_selection(owner(1),&list,0,selection(&paid)).err(),Some(E::StageUnsupportedScope));
-    let rollback=admit_ready(&repo,5,id(101),8);
-    assert_eq!((rollback.revision(),rollback.account().world_revision),(25,153));
-    let selected5=select(&repo,5,&rollback);
-    assert_eq!(repo.accept_c16(owner(5),&selected5,observed(&rollback,91),&C16).err(),Some(E::Unavailable));
-    assert_eq!(repo.load_role(owner(5),id(101)).unwrap(),rollback);
-    let current=repo.load_role(owner(1),id(100)).unwrap();
-    assert_eq!(current.story_entry_state(),paid.story_entry_state());
-    assert_eq!(current.entry_state(),paid.entry_state());
-    assert_eq!(current.account().world_revision,153);
+    assert_eq!(paid.account().wallet, accepted.account().wallet);
+    assert_eq!(
+        paid.account().roster_revision,
+        accepted.account().roster_revision
+    );
+    assert_eq!(
+        paid.entry_state().account(),
+        accepted.entry_state().account()
+    );
+    assert_eq!(
+        paid.shared_document_revision(),
+        accepted.shared_document_revision()
+    );
+    assert_eq!(
+        repo.accept_c16(owner(1), &selected, proof, &C16).err(),
+        Some(E::StaleRole)
+    );
+    assert_eq!(
+        second.accept_c16(owner(1), &competing, proof, &C16).err(),
+        Some(E::StaleRole)
+    );
+    assert_eq!(repo.load_role(owner(1), id(100)).unwrap(), paid);
+    let list = repo.observe_trusted_creation_list(owner(1)).unwrap();
+    assert_eq!(
+        repo.observe_quest_selection(owner(1), &list, 0, selection(&paid))
+            .err(),
+        Some(E::StageUnsupportedScope)
+    );
+    let rollback = admit_ready(&repo, 5, id(101), 8);
+    assert_eq!(
+        (rollback.revision(), rollback.account().world_revision),
+        (25, 153)
+    );
+    let selected5 = select(&repo, 5, &rollback);
+    assert_eq!(
+        repo.accept_c16(owner(5), &selected5, observed(&rollback, 91), &C16)
+            .err(),
+        Some(E::Unavailable)
+    );
+    assert_eq!(repo.load_role(owner(5), id(101)).unwrap(), rollback);
+    let current = repo.load_role(owner(1), id(100)).unwrap();
+    assert_eq!(current.story_entry_state(), paid.story_entry_state());
+    assert_eq!(current.entry_state(), paid.entry_state());
+    assert_eq!(current.account().world_revision, 153);
     println!("MYSQL84_V14_PINNED_JOB9_STORY_ENTRY_CONTRACT_PASS");
 }
 #[test]
-#[ignore="requires actual MySQL restart of same schema14 fixture"]
-fn mysql_pinned_job9_story_entry_restart(){
-    let repo=open();
-    let paid=repo.load_role(owner(1),id(100)).unwrap();
-    assert_eq!((paid.revision(),paid.account().world_revision),(26,153));
-    assert_eq!(paid.identity().name.raw(),CJK);
-    assert_eq!(paid.entry_state().role_revision(),1);
-    assert_eq!(paid.entry_state().role().fatigue().remaining(),155);
-    assert_eq!(paid.entry_state().role().fatigue().consumed_entries().collect::<Vec<_>>(),[nz(90)]);
-    assert_eq!(paid.story_entry_state().unwrap().run(),nz(90));
-    assert_eq!(paid.live_progression().total_exp(),1248);
-    assert_eq!(paid.live_gold(),0);
-    assert_eq!(paid.raw_accepted_quests(),[3145]);
-    assert_eq!(paid.account().wallet.unwrap().amount(),0);
-    let list=repo.observe_trusted_creation_list(owner(1)).unwrap();
-    assert_eq!(repo.observe_quest_selection(owner(1),&list,0,selection(&paid)).err(),Some(E::StageUnsupportedScope));
-    let rolled=repo.load_role(owner(5),id(101)).unwrap();
-    assert_eq!((rolled.revision(),rolled.account().world_revision),(25,153));
-    assert_eq!(rolled.identity().name.raw(),NON_BMP);
-    assert_eq!(rolled.account().wallet.unwrap().amount(),i32::MAX);
+#[ignore = "requires actual MySQL restart of same schema14 fixture"]
+fn mysql_pinned_job9_story_entry_restart() {
+    let repo = open();
+    let paid = repo.load_role(owner(1), id(100)).unwrap();
+    assert_eq!((paid.revision(), paid.account().world_revision), (26, 153));
+    assert_eq!(paid.identity().name.raw(), CJK);
+    assert_eq!(paid.entry_state().role_revision(), 1);
+    assert_eq!(paid.entry_state().role().fatigue().remaining(), 155);
+    assert_eq!(
+        paid.entry_state()
+            .role()
+            .fatigue()
+            .consumed_entries()
+            .collect::<Vec<_>>(),
+        [nz(90)]
+    );
+    assert_eq!(paid.story_entry_state().unwrap().run(), nz(90));
+    assert_eq!(paid.live_progression().total_exp(), 1248);
+    assert_eq!(paid.live_gold(), 0);
+    assert_eq!(paid.raw_accepted_quests(), [3145]);
+    assert_eq!(paid.account().wallet.unwrap().amount(), 0);
+    let list = repo.observe_trusted_creation_list(owner(1)).unwrap();
+    assert_eq!(
+        repo.observe_quest_selection(owner(1), &list, 0, selection(&paid))
+            .err(),
+        Some(E::StageUnsupportedScope)
+    );
+    let rolled = repo.load_role(owner(5), id(101)).unwrap();
+    assert_eq!(
+        (rolled.revision(), rolled.account().world_revision),
+        (25, 153)
+    );
+    assert_eq!(rolled.identity().name.raw(), NON_BMP);
+    assert_eq!(rolled.account().wallet.unwrap().amount(), i32::MAX);
     assert!(rolled.story_entry_state().is_none());
-    assert_eq!(rolled.raw_accepted_quests(),[3145]);
+    assert_eq!(rolled.raw_accepted_quests(), [3145]);
     assert_baseline(&rolled);
-    assert_eq!(repo.load_role(owner(5),id(100)).err(),Some(E::RoleNotFound));
+    assert_eq!(
+        repo.load_role(owner(5), id(100)).err(),
+        Some(E::RoleNotFound)
+    );
     println!("MYSQL84_V14_PINNED_JOB9_STORY_ENTRY_RESTART_PASS");
 }
