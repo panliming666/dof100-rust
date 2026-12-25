@@ -385,3 +385,9 @@ pub use quest_finish34::{
     QUEST_FINISH34_REPLY_KEY, ObservedOrdinaryQuestFinish34, PreparedOrdinaryQuestFinish34Body,
     QuestFinish34Refusal, QuestFinish34Request,
 };
+
+mod town_area36;
+pub use town_area36::{
+    TOWN_AREA36, TOWN_AREA36_NO_SELECTION_REPLY_KEY, PreparedTownArea36NoSelectionRefusal,
+    TownArea36Request, TownArea36SelectionObservation,
+};
