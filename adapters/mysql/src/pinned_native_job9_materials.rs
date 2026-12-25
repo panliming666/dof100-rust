@@ -9,7 +9,9 @@ use super::{
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
     content_stage::ContentStage,
-    native_shared_materials::{SharedMaterialBalances, SharedMaterialKind, SharedMaterialRow, SharedMaterialScope},
+    native_shared_materials::{
+        SharedMaterialBalances, SharedMaterialKind, SharedMaterialRow, SharedMaterialScope,
+    },
 };
 use dof100_server::HostContentStageConfig;
 use dof100_storage::native_pinned_job9_quest_codec::NativePinnedJob9QuestCodec;
@@ -107,7 +109,9 @@ impl MysqlPinnedJob9QuestRepository {
     ) -> Result<SharedMaterialBalances, E> {
         self.require_material_namespace()?;
         self.inner.base.transaction(|tx| {
-            let (_, state) = self.inner.lock_stage(tx, Some(caller), ContentStage::Level100)?;
+            let (_, state) = self
+                .inner
+                .lock_stage(tx, Some(caller), ContentStage::Level100)?;
             read_materials(tx, &state, self.inner.realm(), caller)
         })
     }
@@ -120,9 +124,12 @@ impl MysqlPinnedJob9QuestRepository {
     ) -> Result<MysqlPinnedMaterialObservation, E> {
         self.require_material_namespace()?;
         self.inner.base.transaction(|tx| {
-            let (_, state) = self.inner.lock_stage(tx, Some(caller), ContentStage::Level100)?;
+            let (_, state) = self
+                .inner
+                .lock_stage(tx, Some(caller), ContentStage::Level100)?;
             let current = state.caller_roles.get(&role).ok_or(E::RoleNotFound)?;
-            if current.identity().owner != caller || current.identity().realm != self.inner.realm() {
+            if current.identity().owner != caller || current.identity().realm != self.inner.realm()
+            {
                 return Err(E::RoleNotFound);
             }
             Ok(MysqlPinnedMaterialObservation {
@@ -162,8 +169,8 @@ fn read_materials(
         .ok_or(E::InvalidRecord)?
         .map_err(|_| E::InvalidRecord)?;
     let quantities = [
-        first.1, first.2, first.3, first.4, first.5, first.6,
-        souls.0, souls.1, souls.2, souls.3, souls.4, souls.5,
+        first.1, first.2, first.3, first.4, first.5, first.6, souls.0, souls.1, souls.2, souls.3,
+        souls.4, souls.5,
     ];
     let mut i = 0;
     let rows = SharedMaterialKind::ALL.map(|kind| {
