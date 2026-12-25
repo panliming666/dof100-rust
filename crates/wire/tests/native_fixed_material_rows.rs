@@ -68,7 +68,10 @@ fn full_known_pool_projects_existing_n13_and_keeps_non_pool_rows() {
     let at = 5 + 3 * 153;
     assert_eq!(&raw[at..at + 10], &[0x6b, 1, 0xd9, 0x0b, 0, 0, 1, 0, 0, 0]);
     assert_eq!(&raw[at + 10..at + 153], &[0; 143]);
-    assert_eq!(InventoryNotification::decode(notification.key(), &raw).unwrap(), notification);
+    assert_eq!(
+        InventoryNotification::decode(notification.key(), &raw).unwrap(),
+        notification
+    );
     let zeros = PreparedFixedMaterialBagRows::new(scope(), pool([0; 12])).unwrap();
     assert_eq!(
         zeros.project_main_bag(scope(), &original).unwrap(),
@@ -99,15 +102,25 @@ fn exact_count_changes_only_and_known_zero_clears_existing_n14() {
         ]
     );
     let raw = deltas[0].encode().unwrap();
-    assert_eq!(&raw[..13], &[0, 1, 0, 0x6b, 1, 255, 255, 255, 255, 0, 0, 0, 0]);
+    assert_eq!(
+        &raw[..13],
+        &[0, 1, 0, 0x6b, 1, 255, 255, 255, 255, 0, 0, 0, 0]
+    );
     assert_eq!(&raw[13..], &[0; 143]);
     assert_eq!(deltas[0].key().opcode, 14);
     let raw = deltas[1].encode().unwrap();
-    assert_eq!(&raw[..13], &[0, 1, 0, 0x70, 1, 0xbe, 0x0c, 0, 0, 17, 0, 0, 0]);
+    assert_eq!(
+        &raw[..13],
+        &[0, 1, 0, 0x70, 1, 0xbe, 0x0c, 0, 0, 17, 0, 0, 0]
+    );
     let unchanged = PreparedFixedMaterialBagRows::new(
-        FixedMaterialProjectionScope { account_revision: 9, ..later },
+        FixedMaterialProjectionScope {
+            account_revision: 9,
+            ..later
+        },
         pool(a),
-    ).unwrap();
+    )
+    .unwrap();
     assert!(unchanged.changed_deltas(&after).unwrap().is_empty());
 }
 
@@ -126,27 +139,68 @@ fn wrong_scope_or_ambiguous_fixed_data_not_merged_or_projected() {
     }
     let mut wrong = pool([0; 12]);
     wrong[0].template = 3034;
-    assert_eq!(PreparedFixedMaterialBagRows::new(f, wrong), Err(WireError::InvalidBodyValue));
+    assert_eq!(
+        PreparedFixedMaterialBagRows::new(f, wrong),
+        Err(WireError::InvalidBodyValue)
+    );
     let mut wrong = pool([0; 12]);
     wrong[1].attributes[0] = 1;
-    assert_eq!(PreparedFixedMaterialBagRows::new(f, wrong), Err(WireError::InvalidBodyValue));
+    assert_eq!(
+        PreparedFixedMaterialBagRows::new(f, wrong),
+        Err(WireError::InvalidBodyValue)
+    );
     let mut wrong = pool([0; 12]);
     wrong.swap(0, 1);
-    assert_eq!(PreparedFixedMaterialBagRows::new(f, wrong), Err(WireError::InvalidBodyValue));
-    for other in [row(121, 3262, 5), row(122, 3033, 3), row(373, 2680313, 2), row(363, 3033, 1)] {
+    assert_eq!(
+        PreparedFixedMaterialBagRows::new(f, wrong),
+        Err(WireError::InvalidBodyValue)
+    );
+    for other in [
+        row(121, 3262, 5),
+        row(122, 3033, 3),
+        row(373, 2680313, 2),
+        row(363, 3033, 1),
+    ] {
         let non_pool = MainBag13::new(0, vec![row(0, 0, 0), row(1, 1, 0), other]).unwrap();
-        assert_eq!(before.project_main_bag(f, &non_pool), Err(WireError::InvalidBodyValue));
+        assert_eq!(
+            before.project_main_bag(f, &non_pool),
+            Err(WireError::InvalidBodyValue)
+        );
     }
-    let later = FixedMaterialProjectionScope { account_revision: 8, ..f };
-    assert_eq!(before.project_main_bag(later, &non_pool()), Err(WireError::InvalidBodyValue));
+    let later = FixedMaterialProjectionScope {
+        account_revision: 8,
+        ..f
+    };
+    assert_eq!(
+        before.project_main_bag(later, &non_pool()),
+        Err(WireError::InvalidBodyValue)
+    );
     for bad in [
-        FixedMaterialProjectionScope { owner_id: 42, ..later },
-        FixedMaterialProjectionScope { role_id: 20, ..later },
-        FixedMaterialProjectionScope { account_revision: 7, ..later },
-        FixedMaterialProjectionScope { account_revision: 6, ..later },
-        FixedMaterialProjectionScope { role_revision: 22, ..later },
+        FixedMaterialProjectionScope {
+            owner_id: 42,
+            ..later
+        },
+        FixedMaterialProjectionScope {
+            role_id: 20,
+            ..later
+        },
+        FixedMaterialProjectionScope {
+            account_revision: 7,
+            ..later
+        },
+        FixedMaterialProjectionScope {
+            account_revision: 6,
+            ..later
+        },
+        FixedMaterialProjectionScope {
+            role_revision: 22,
+            ..later
+        },
     ] {
         let observed = PreparedFixedMaterialBagRows::new(bad, pool([1; 12])).unwrap();
-        assert_eq!(observed.changed_deltas(&before), Err(WireError::InvalidBodyValue));
+        assert_eq!(
+            observed.changed_deltas(&before),
+            Err(WireError::InvalidBodyValue)
+        );
     }
 }

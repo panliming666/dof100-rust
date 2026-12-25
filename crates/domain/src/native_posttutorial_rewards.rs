@@ -556,9 +556,7 @@ pub fn assess_3145_reward_capacity(
         locked_slots: observation.locked_slots,
     })?;
     let quest_item_unlocked_empty = (quest_item_first..=quest_item_last)
-        .filter(|slot| {
-            !occupied.contains(slot) && !observation.locked_slots.contains(slot)
-        })
+        .filter(|slot| !occupied.contains(slot) && !observation.locked_slots.contains(slot))
         .count();
     let quest_item_merge_available = observation.rows.iter().any(|row| {
         row.item == metadata.template

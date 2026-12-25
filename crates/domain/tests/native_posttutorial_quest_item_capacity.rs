@@ -1,6 +1,4 @@
-use dof100_domain::{
-    AccountId, CharacterId, NativeRealmKey, native_posttutorial_rewards::*,
-};
+use dof100_domain::{AccountId, CharacterId, NativeRealmKey, native_posttutorial_rewards::*};
 use std::num::NonZeroU64;
 
 fn observation() -> CompleteRewardBagObservation<'static> {
@@ -56,7 +54,9 @@ fn seventh_item_metadata_matches_actual_original_implementation_scope() {
 #[test]
 fn full_quest_tab_needs_same_unlocked_stack_below_cap_or_real_empty_position() {
     let o = observation();
-    let mut rows: Vec<_> = (177..=208).map(|slot| stack(slot, i32::MAX as u64)).collect();
+    let mut rows: Vec<_> = (177..=208)
+        .map(|slot| stack(slot, i32::MAX as u64))
+        .collect();
     let full = CompleteRewardBagObservation { rows: &rows, ..o };
     let shape = assess_3145_reward_capacity(full).unwrap();
     assert_eq!(shape.scope, o.scope);
@@ -95,17 +95,26 @@ fn full_quest_tab_needs_same_unlocked_stack_below_cap_or_real_empty_position() {
 #[test]
 fn unsupported_position_never_merges_and_equipment_tab_is_independent() {
     let o = observation();
-    let mut rows: Vec<_> = (177..=208).map(|slot| stack(slot, i32::MAX as u64)).collect();
+    let mut rows: Vec<_> = (177..=208)
+        .map(|slot| stack(slot, i32::MAX as u64))
+        .collect();
     rows.push(stack(216, 1));
     let base = CompleteRewardBagObservation { rows: &rows, ..o };
-    assert!(!assess_3145_reward_capacity(base).unwrap().fits_capacity_only());
+    assert!(
+        !assess_3145_reward_capacity(base)
+            .unwrap()
+            .fits_capacity_only()
+    );
     let expanded = assess_3145_reward_capacity(CompleteRewardBagObservation {
         expansion_stage: Some(1),
         ..base
     })
     .unwrap();
     assert!(expanded.quest_item_merge_available);
-    assert_eq!((expanded.quest_item_first, expanded.quest_item_last), (177, 216));
+    assert_eq!(
+        (expanded.quest_item_first, expanded.quest_item_last),
+        (177, 216)
+    );
     assert!(expanded.fits_capacity_only());
 
     let gear: Vec<_> = (9..=35)
@@ -115,11 +124,8 @@ fn unsupported_position_never_merges_and_equipment_tab_is_independent() {
             quantity: 1,
         })
         .collect();
-    let short_gear = assess_3145_reward_capacity(CompleteRewardBagObservation {
-        rows: &gear,
-        ..o
-    })
-    .unwrap();
+    let short_gear =
+        assess_3145_reward_capacity(CompleteRewardBagObservation { rows: &gear, ..o }).unwrap();
     assert_eq!(short_gear.equipment.unlocked_empty, 5);
     assert_eq!(short_gear.quest_item_unlocked_empty, 32);
     assert!(!short_gear.fits_capacity_only());
@@ -149,11 +155,23 @@ fn unknown_rules_or_corrupt_bag_state_never_means_empty_capacity() {
             complete_bag_locks: false,
             ..o
         },
-        CompleteRewardBagObservation { rows: &duplicate, ..o },
+        CompleteRewardBagObservation {
+            rows: &duplicate,
+            ..o
+        },
         CompleteRewardBagObservation { rows: &zero, ..o },
-        CompleteRewardBagObservation { rows: &too_big, ..o },
-        CompleteRewardBagObservation { rows: &bad_slot, ..o },
-        CompleteRewardBagObservation { locked_slots: &[177, 177], ..o },
+        CompleteRewardBagObservation {
+            rows: &too_big,
+            ..o
+        },
+        CompleteRewardBagObservation {
+            rows: &bad_slot,
+            ..o
+        },
+        CompleteRewardBagObservation {
+            locked_slots: &[177, 177],
+            ..o
+        },
     ] {
         assert_eq!(assess_3145_reward_capacity(invalid), None);
     }
