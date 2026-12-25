@@ -531,3 +531,6 @@ pub mod native_other_job_tp_metadata;
 mod native_other_job_tp_metadata_data;
 pub mod native_pet_quest_step_metadata;
 pub mod native_seal_display;
+
+pub mod native_skill_source_metadata;
+mod native_skill_source_metadata_data;
