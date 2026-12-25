@@ -218,7 +218,6 @@ pub use entry_state::{
 #[path = "pinned_native_job9_stage.rs"]
 mod job9_stage;
 pub use job9_stage::MysqlC31PreparedContinuation;
-pub use job9_stage::{MysqlPinnedJob9FullCombatCurrentRole, SyntheticMysqlPinnedFullCombatConfig, SyntheticSqlJob9FullCombatSession};
 pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
     MysqlPinnedJob9CurrentRole, MysqlPinnedJob9DisassemblyRepository,
@@ -234,6 +233,10 @@ pub use job9_stage::{
     SyntheticSqlJob9FirstCombatHostObservation, SyntheticSqlJob9RoomHostObservation,
     SyntheticSqlJob9StoryRoomSession, SyntheticSqlJob9TutorialSession,
     SyntheticSqlStarterSelection,
+};
+pub use job9_stage::{
+    MysqlPinnedJob9FullCombatCurrentRole, SyntheticMysqlPinnedFullCombatConfig,
+    SyntheticSqlJob9FullCombatSession,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
@@ -309,7 +312,9 @@ pub enum MysqlPinnedSkillError {
     ),
     Job9GroundRoll(dof100_domain::native_dgn3_ground_roll::NativeDgn3GroundError),
     Job9GroundLedger(dof100_domain::native_dgn3_ground_ledger::NativeDgn3GroundLedgerError),
-    Job9FullCombat(dof100_storage::native_pinned_job9_story_combat_codec::NativePinnedJob9StoryCombatError),
+    Job9FullCombat(
+        dof100_storage::native_pinned_job9_story_combat_codec::NativePinnedJob9StoryCombatError,
+    ),
     Job9StoryRoomPlan(
         dof100_server::native_job9_story_room_session_plan::NativeJob9StoryRoomPlanError,
     ),
@@ -783,7 +788,7 @@ impl CurrentPinnedRole for ValidatedNativePinnedSkillPayload {
     fn revision(&self) -> u64 {
         self.revision()
     }
-    fn current_worn_rows(&self) -> Result<Vec<(u8,u32)>, MysqlPinnedSkillError> {
+    fn current_worn_rows(&self) -> Result<Vec<(u8, u32)>, MysqlPinnedSkillError> {
         starter_worn_rows(self.live_starter().instances())
     }
     fn live_progression(&self) -> OriginalLevelXp {
@@ -791,12 +796,18 @@ impl CurrentPinnedRole for ValidatedNativePinnedSkillPayload {
     }
 }
 
-fn starter_worn_rows(instances: &[BirthEquipmentInstance]) -> Result<Vec<(u8,u32)>, MysqlPinnedSkillError> {
+fn starter_worn_rows(
+    instances: &[BirthEquipmentInstance],
+) -> Result<Vec<(u8, u32)>, MysqlPinnedSkillError> {
     let mut worn = Vec::new();
     for instance in instances {
         match instance.position {
-            BirthEquipmentPosition::Worn(slot) => worn.push((slot.actor_slot(),u32::try_from(instance.item.get()).map_err(|_| MysqlPinnedSkillError::InvalidRecord)?)),
-            BirthEquipmentPosition::Bag(_) => {},
+            BirthEquipmentPosition::Worn(slot) => worn.push((
+                slot.actor_slot(),
+                u32::try_from(instance.item.get())
+                    .map_err(|_| MysqlPinnedSkillError::InvalidRecord)?,
+            )),
+            BirthEquipmentPosition::Bag(_) => {}
             BirthEquipmentPosition::WornTitle => return Err(MysqlPinnedSkillError::InvalidRecord),
         }
     }

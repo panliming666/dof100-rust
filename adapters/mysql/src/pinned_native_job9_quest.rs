@@ -46,9 +46,10 @@ pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterial
 #[path = "pinned_native_job9_room_session.rs"]
 mod room_session;
 pub use room_session::{
-    MysqlPinnedJob9FullCombatCurrentRole, SyntheticMysqlPinnedFullCombatConfig, SyntheticSqlJob9FullCombatSession,
-    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt, MysqlPinnedJob9RoomObservation,
-    SyntheticMysqlPinnedCombatConfig, SyntheticSqlJob9FirstCombatHostObservation,
+    MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
+    MysqlPinnedJob9FullCombatCurrentRole, MysqlPinnedJob9RoomObservation,
+    SyntheticMysqlPinnedCombatConfig, SyntheticMysqlPinnedFullCombatConfig,
+    SyntheticSqlJob9FirstCombatHostObservation, SyntheticSqlJob9FullCombatSession,
     SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
 };
 
@@ -557,13 +558,19 @@ impl MysqlPinnedJob9QuestRepository {
         ),
         E,
     > {
-        if matches!(self.inner.base.config.namespace, PinnedSkillNamespace::Combat17 | PinnedSkillNamespace::FullCombat19) && effects.is_none() {
+        if matches!(
+            self.inner.base.config.namespace,
+            PinnedSkillNamespace::Combat17 | PinnedSkillNamespace::FullCombat19
+        ) && effects.is_none()
+        {
             return Err(E::StageUnsupportedScope);
         }
         if effects.is_some()
             && !matches!(
                 self.inner.base.config.namespace,
-                PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17 | PinnedSkillNamespace::FullCombat19
+                PinnedSkillNamespace::Material15
+                    | PinnedSkillNamespace::Combat17
+                    | PinnedSkillNamespace::FullCombat19
             )
         {
             return Err(E::StageUnsupportedScope);

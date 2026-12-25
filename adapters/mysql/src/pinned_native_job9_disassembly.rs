@@ -198,7 +198,12 @@ impl MysqlPinnedJob9DisassemblyRepository {
         state: &LockedRealm<CurrentJob9Payload>,
     ) -> Result<MysqlPinnedStarterMaterialCurrent, E> {
         let row = self.inner.read_current_any(tx, owner, id, stamp, state)?;
-        if !matches!(&row.role, CurrentJob9Payload::Tutorial(_) | CurrentJob9Payload::Moved(_) | CurrentJob9Payload::Consumed(_)) {
+        if !matches!(
+            &row.role,
+            CurrentJob9Payload::Tutorial(_)
+                | CurrentJob9Payload::Moved(_)
+                | CurrentJob9Payload::Consumed(_)
+        ) {
             return Err(E::InvalidRecord);
         }
         Ok(MysqlPinnedStarterMaterialCurrent {

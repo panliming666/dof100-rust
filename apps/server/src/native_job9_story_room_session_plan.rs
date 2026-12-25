@@ -253,19 +253,22 @@ impl NativeJob9StoryRoomSessionPlan {
 }
 
 /// Pure original ordinary movement body/target validation, no current-session proof.
-pub fn validate_native_story_room_move(body:&[u8], movement:MoveObservation)->Result<(),NativeJob9StoryRoomPlanError>{
+pub fn validate_native_story_room_move(
+    body: &[u8],
+    movement: MoveObservation,
+) -> Result<(), NativeJob9StoryRoomPlanError> {
     use NativeJob9StoryRoomPlanError as E;
-        let request = NativeStoryRoom45Request::decode(body).map_err(|_| E::InvalidMove)?;
-        if request.raw().len() != 64 || request.transition() != NativeStoryRoom45Transition::Cell {
-            return Err(E::InvalidMove);
-        }
-        let target = route(QUEST, DUNGEON, MAZE)
-            .ok_or(E::InvalidMove)?
-            .iter()
-            .find(|r| (r.x, r.y) == (request.x(), request.y()))
-            .ok_or(E::InvalidMove)?;
-        if target.map != movement.to_map {
-            return Err(E::InvalidMove);
-        }
+    let request = NativeStoryRoom45Request::decode(body).map_err(|_| E::InvalidMove)?;
+    if request.raw().len() != 64 || request.transition() != NativeStoryRoom45Transition::Cell {
+        return Err(E::InvalidMove);
+    }
+    let target = route(QUEST, DUNGEON, MAZE)
+        .ok_or(E::InvalidMove)?
+        .iter()
+        .find(|r| (r.x, r.y) == (request.x(), request.y()))
+        .ok_or(E::InvalidMove)?;
+    if target.map != movement.to_map {
+        return Err(E::InvalidMove);
+    }
     Ok(())
 }

@@ -11,7 +11,6 @@ use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey, NativeRosterError,
     content_stage::{ContentStage, ProgressionPolicy},
     native_current_role_assets::NativeAssetPosition,
-    native_starter_equipment::starter_equipment_metadata,
     native_job9_tutorial_xp::{
         NativeJob9TutorialCompletion, NativeJob9TutorialScope, TrustedJob9TutorialDeath,
     },
@@ -20,6 +19,7 @@ use dof100_domain::{
         NativePinnedBirthCandidateError, plan_native_pinned_birth_candidate,
     },
     native_pinned_roster::{NativePinnedRosterError, NativePinnedRosterMember},
+    native_starter_equipment::starter_equipment_metadata,
 };
 use dof100_server::{
     HostContentStageConfig, NativeCreation5PreparationError, NativeCreation5ReceiptFacts,
@@ -32,13 +32,15 @@ use dof100_storage::{
     native_pinned_job9_consumed_codec::{
         NativePinnedJob9ConsumedCodec, ValidatedNativePinnedJob9Consumed,
     },
-    native_pinned_job9_story_combat_codec::{NativePinnedJob9StoryCombatCodec, ValidatedNativePinnedJob9StoryCombat},
     native_pinned_job9_first_combat_codec::{
         NativeJob9FirstCombatPhase, NativePinnedJob9FirstCombatCodec,
         ValidatedNativePinnedJob9FirstCombatPayload,
     },
     native_pinned_job9_quest_codec::{
         NativePinnedJob9QuestCodec, ValidatedNativePinnedJob9QuestPayload,
+    },
+    native_pinned_job9_story_combat_codec::{
+        NativePinnedJob9StoryCombatCodec, ValidatedNativePinnedJob9StoryCombat,
     },
     native_pinned_job9_story_entry_codec::{
         NativePinnedJob9StoryEntryCodec, ValidatedNativePinnedJob9StoryEntryPayload,
@@ -66,7 +68,7 @@ impl CurrentPinnedRole for Payload {
     fn revision(&self) -> u64 {
         self.revision()
     }
-    fn current_worn_rows(&self) -> Result<Vec<(u8,u32)>,E> {
+    fn current_worn_rows(&self) -> Result<Vec<(u8, u32)>, E> {
         starter_worn_rows(self.live_starter().instances())
     }
     fn live_progression(&self) -> OriginalLevelXp {
@@ -120,21 +122,24 @@ impl CurrentPinnedRole for CurrentJob9Payload {
             Self::FullCombat(p) => p.revision(),
         }
     }
-    fn current_worn_rows(&self) -> Result<Vec<(u8,u32)>,E> {
+    fn current_worn_rows(&self) -> Result<Vec<(u8, u32)>, E> {
         match self {
-            Self::Tutorial(p)=>starter_worn_rows(p.live_starter().instances()),
-            Self::Accepted(p)=>starter_worn_rows(p.live_starter().instances()),
-            Self::StoryEntry(p)=>starter_worn_rows(p.quest().live_starter().instances()),
-            Self::Moved(p)=>starter_worn_rows(p.live_starter().instances()),
-            Self::Consumed(p)=>starter_worn_rows(p.remaining()),
-            Self::Combat(p)=>starter_worn_rows(p.live_starter().instances()),
-            Self::FullCombat(p)=>{
-                let mut rows=Vec::new();
-                for gear in p.live_assets().gear(){
-                    if let NativeAssetPosition::Worn(slot)=gear.position{
-                        let metadata=starter_equipment_metadata(gear.item).ok_or(E::InvalidRecord)?;
-                        if metadata.slot.internal_slot()!=slot{return Err(E::InvalidRecord);}
-                        rows.push((metadata.slot.actor_slot(),gear.item));
+            Self::Tutorial(p) => starter_worn_rows(p.live_starter().instances()),
+            Self::Accepted(p) => starter_worn_rows(p.live_starter().instances()),
+            Self::StoryEntry(p) => starter_worn_rows(p.quest().live_starter().instances()),
+            Self::Moved(p) => starter_worn_rows(p.live_starter().instances()),
+            Self::Consumed(p) => starter_worn_rows(p.remaining()),
+            Self::Combat(p) => starter_worn_rows(p.live_starter().instances()),
+            Self::FullCombat(p) => {
+                let mut rows = Vec::new();
+                for gear in p.live_assets().gear() {
+                    if let NativeAssetPosition::Worn(slot) = gear.position {
+                        let metadata =
+                            starter_equipment_metadata(gear.item).ok_or(E::InvalidRecord)?;
+                        if metadata.slot.internal_slot() != slot {
+                            return Err(E::InvalidRecord);
+                        }
+                        rows.push((metadata.slot.actor_slot(), gear.item));
                     }
                 }
                 Ok(rows)
@@ -172,7 +177,6 @@ pub use disassembly::{
 #[path = "pinned_native_job9_quest.rs"]
 mod quest;
 pub use quest::MysqlC31PreparedContinuation;
-pub use quest::{MysqlPinnedJob9FullCombatCurrentRole, SyntheticMysqlPinnedFullCombatConfig, SyntheticSqlJob9FullCombatSession};
 pub use quest::{
     MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
@@ -181,6 +185,10 @@ pub use quest::{
     SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
     SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9FirstCombatHostObservation,
     SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
+};
+pub use quest::{
+    MysqlPinnedJob9FullCombatCurrentRole, SyntheticMysqlPinnedFullCombatConfig,
+    SyntheticSqlJob9FullCombatSession,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -533,7 +541,14 @@ impl MysqlPinnedJob9StageRepository {
         } else {
             None
         };
-        let full_combat_codec=if config.namespace==PinnedSkillNamespace::FullCombat19 {Some(NativePinnedJob9StoryCombatCodec::new(config.generation,config.profile.id()).map_err(E::Job9FullCombat)?)}else{None};
+        let full_combat_codec = if config.namespace == PinnedSkillNamespace::FullCombat19 {
+            Some(
+                NativePinnedJob9StoryCombatCodec::new(config.generation, config.profile.id())
+                    .map_err(E::Job9FullCombat)?,
+            )
+        } else {
+            None
+        };
         let store = Self {
             base: MysqlPinnedSkillRepository::open_config(config)?,
             codec,
@@ -563,11 +578,20 @@ impl MysqlPinnedJob9StageRepository {
     fn decode_role(&self, row: SqlRole) -> Result<CurrentJob9Payload, E> {
         let (identity, birth, revision, bytes) = self.base.decode_role_parts(row)?;
         let role = if bytes.starts_with(b"NPD2") {
-            let codec=self.full_combat_codec.as_ref().ok_or(E::StageUnsupportedScope)?;
-            let paid=codec.inspect_historical_paid_witness(&bytes,&identity).map_err(E::Job9FullCombat)?;
+            let codec = self
+                .full_combat_codec
+                .as_ref()
+                .ok_or(E::StageUnsupportedScope)?;
+            let paid = codec
+                .inspect_historical_paid_witness(&bytes, &identity)
+                .map_err(E::Job9FullCombat)?;
             let entry=dof100_domain::native_entry_state::NativeEntryRoleState::validate_first_story_entry(paid.quest().birth().profile(),paid.day(),156,155,paid.run()).map_err(|_|E::EntryStateInvalid)?;
-            let current=codec.decode(&bytes,&identity,revision,&entry).map_err(E::Job9FullCombat)?;
-            if current.revision()<=26{return Err(E::InvalidRecord);}
+            let current = codec
+                .decode(&bytes, &identity, revision, &entry)
+                .map_err(E::Job9FullCombat)?;
+            if current.revision() <= 26 {
+                return Err(E::InvalidRecord);
+            }
             CurrentJob9Payload::FullCombat(Box::new(current))
         } else if bytes.starts_with(b"NPD1") {
             let codec = self
@@ -963,7 +987,10 @@ impl MysqlPinnedJob9StageRepository {
         {
             return Err(E::EntryStateInvalid);
         }
-        if matches!(&role,CurrentJob9Payload::FullCombat(p) if p.paid_entry_witness()!=entry.role()){return Err(E::EntryStateInvalid);}
+        if matches!(&role,CurrentJob9Payload::FullCombat(p) if p.paid_entry_witness()!=entry.role())
+        {
+            return Err(E::EntryStateInvalid);
+        }
         let document = self.present_document(tx, stage.stage)?;
         Ok(Job9CurrentRow {
             role,
