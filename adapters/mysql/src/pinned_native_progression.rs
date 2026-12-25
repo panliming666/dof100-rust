@@ -23,7 +23,7 @@ use dof100_storage::{
     native_pinned_progression_codec::{
         NativePinnedProgressionCodec, NativePinnedProgressionCodecError,
         NativePinnedProgressionTransitionError, PendingNativePinnedProgressionStarterMove,
-        ValidatedNativePinnedProgressionPayload, PendingNativePinnedProgressionTutorial,
+        PendingNativePinnedProgressionTutorial, ValidatedNativePinnedProgressionPayload,
     },
 };
 use mysql::{
@@ -368,9 +368,15 @@ pub struct MysqlPinnedProgressionLevel2Receipt {
     previous_role_revision: u64,
 }
 impl MysqlPinnedProgressionLevel2Receipt {
-    pub fn role(&self) -> &ValidatedNativePinnedProgressionPayload { &self.role }
-    pub fn account(&self) -> &MysqlPinnedProgressionAccountObservation { &self.account }
-    pub fn previous_role_revision(&self) -> u64 { self.previous_role_revision }
+    pub fn role(&self) -> &ValidatedNativePinnedProgressionPayload {
+        &self.role
+    }
+    pub fn account(&self) -> &MysqlPinnedProgressionAccountObservation {
+        &self.account
+    }
+    pub fn previous_role_revision(&self) -> u64 {
+        self.previous_role_revision
+    }
 }
 
 struct LockedRealm {
@@ -413,7 +419,9 @@ pub struct MysqlPinnedProgressionRepository {
     live_codec: NativePinnedProgressionCodec,
 }
 impl MysqlPinnedProgressionRepository {
-    pub fn open(config: SyntheticMysqlPinnedProgressionConfig) -> Result<Self, MysqlPinnedProgressionError> {
+    pub fn open(
+        config: SyntheticMysqlPinnedProgressionConfig,
+    ) -> Result<Self, MysqlPinnedProgressionError> {
         let store = Self {
             birth_codec: NativePinnedBirthCodec::new(config.generation, config.profile.id())
                 .map_err(MysqlPinnedProgressionError::BirthCodec)?,
@@ -735,7 +743,9 @@ impl MysqlPinnedProgressionRepository {
         use MysqlPinnedProgressionError as E;
         self.check_profile(profile_id)?;
         if caller != selection.owner {
-            return Err(E::Transition(NativePinnedProgressionTransitionError::WrongScope));
+            return Err(E::Transition(
+                NativePinnedProgressionTransitionError::WrongScope,
+            ));
         }
         self.transaction(|tx| {
             let current = self.lock_realm(tx, selection.realm, caller)?;
@@ -769,7 +779,9 @@ impl MysqlPinnedProgressionRepository {
         let pending = &proposal.pending;
         let selection = pending.selection();
         if caller != selection.owner {
-            return Err(E::Transition(NativePinnedProgressionTransitionError::WrongScope));
+            return Err(E::Transition(
+                NativePinnedProgressionTransitionError::WrongScope,
+            ));
         }
         self.transaction(|tx| {
             let current = self.lock_realm(tx, selection.realm, caller)?;
@@ -885,7 +897,9 @@ impl MysqlPinnedProgressionRepository {
         }
         let selection = session.selection;
         if selection.realm != realm || selection.owner != caller {
-            return Err(E::Transition(NativePinnedProgressionTransitionError::WrongScope));
+            return Err(E::Transition(
+                NativePinnedProgressionTransitionError::WrongScope,
+            ));
         }
         let candidate = session.settled.ok_or(E::NotSettled)?;
         session
@@ -961,12 +975,19 @@ impl MysqlPinnedProgressionRepository {
         if !std::ptr::eq(self, session.repository) || !std::ptr::eq(self, tutorial.repository) {
             return Err(E::WrongRepository);
         }
-        if !tutorial.belongs_to(session) { return Err(E::WrongTutorialReceipt); }
+        if !tutorial.belongs_to(session) {
+            return Err(E::WrongTutorialReceipt);
+        }
         if realm != session.selection.realm || caller != session.selection.owner {
-            return Err(E::Transition(NativePinnedProgressionTransitionError::WrongScope));
+            return Err(E::Transition(
+                NativePinnedProgressionTransitionError::WrongScope,
+            ));
         }
         let candidate = session.settled.ok_or(E::NotSettled)?;
-        session.run.verify_settled_candidate(session.origin, candidate).map_err(E::Tutorial)?;
+        session
+            .run
+            .verify_settled_candidate(session.origin, candidate)
+            .map_err(E::Tutorial)?;
         let selection = NativePinnedLiveSelection {
             expected_role_revision: tutorial.role.revision(),
             ..session.selection
@@ -1029,7 +1050,8 @@ impl MysqlPinnedProgressionRepository {
         realm: NativeRealmKey,
         caller: AccountId,
         id: CharacterId,
-    ) -> Result<(ValidatedNativePinnedProgressionPayload, Vec<u8>), MysqlPinnedProgressionError> {
+    ) -> Result<(ValidatedNativePinnedProgressionPayload, Vec<u8>), MysqlPinnedProgressionError>
+    {
         use MysqlPinnedProgressionError as E;
         if realm != self.config.realm {
             return Err(E::WrongRealm);
@@ -1102,7 +1124,9 @@ fn ordinal_key(name: &NativeEncodedRoleName) -> Vec<u8> {
         .collect()
 }
 
-fn profile_hash(profile: VerifiedNativeNameProfile) -> Result<[u8; 32], MysqlPinnedProgressionError> {
+fn profile_hash(
+    profile: VerifiedNativeNameProfile,
+) -> Result<[u8; 32], MysqlPinnedProgressionError> {
     use MysqlPinnedProgressionError as E;
     let (_, hash) = profile.id().rsplit_once(':').ok_or(E::ProfileMismatch)?;
     if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
