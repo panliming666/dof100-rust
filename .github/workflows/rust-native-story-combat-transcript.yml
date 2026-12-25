@@ -1,0 +1,33 @@
+name: Rust 原版完整28怪战斗记录专项
+on:
+  push:
+    branches: ['ci/rust-native-story-combat-transcript']
+permissions:
+  contents: read
+jobs:
+  source-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ['1.85.0', '1.100.1']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        id: tools
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt --component clippy
+      - name: Check formatting
+        if: matrix.toolchain == '1.100.1'
+        run: cargo +1.100.1 fmt --all --check
+      - name: Exact ordinary combat transcript tests
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cargo +${{ matrix.toolchain }} test --locked -p dof100-storage --test native_job9_story_combat_transcript | tee "$RUNNER_TEMP/asset.log"
+          test "$(grep -Fc 'test result: ok. 2 passed; 0 failed;' "$RUNNER_TEMP/asset.log")" = 1
+      - name: Strict storage lint
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.toolchain == '1.100.1' }}
+        run: cargo +1.100.1 clippy --locked -p dof100-storage --all-targets -- -D warnings
