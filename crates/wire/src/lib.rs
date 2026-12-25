@@ -403,3 +403,32 @@ pub use native_story_room45::{
     NATIVE_STORY_ROOM45_REPLY_KEY, NativeStoryRoom45Request, NativeStoryRoom45Transition,
     ObservedNativeStoryCellMove45, PreparedNativeStoryCellMove45Body,
 };
+
+mod native_story_load37;
+pub use native_story_load37::{
+    NATIVE_STORY_LOAD37_REPLY_KEY, NATIVE_STORY_READY30_KEY, NativeStoryLoad37Request,
+    NativeStoryLoadRoom37, NativeStoryLoadScope37, ObservedNativeStoryLoad37,
+    PreparedNativeStoryLoad37Parts,
+};
+
+mod native_story_entry16;
+pub use native_story_entry16::{
+    NATIVE_STORY_ENTRY16_REPLY_KEY, NativeStoryEntry16Request, ObservedNativeStoryEntry16,
+    PreparedNativeStoryEntry16Body,
+};
+
+mod native_story_death39;
+pub use native_story_death39::{
+    NATIVE_STORY_DEATH39_BYTES, NativeStoryDeath39Request, has_native_quest_object39_shape,
+};
+
+mod native_story_result46;
+pub use native_story_result46::{
+    NATIVE_STORY_PLAY_RESULT34_KEY, NativeStoryResult46Request, NativeStoryResultScope46,
+    ObservedNativeStoryResult46, PreparedNativeStoryPlayResult34,
+};
+
+mod native_fixed_material_rows;
+pub use native_fixed_material_rows::{
+    FixedMaterialProjectionScope, NATIVE_FIXED_MATERIAL_WIRE_SLOTS, PreparedFixedMaterialBagRows,
+};
