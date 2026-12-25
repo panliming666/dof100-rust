@@ -324,3 +324,82 @@ pub fn assess_3145_equipment_headroom(
         required_six,
     })
 }
+
+/// Verified original metadata for the six job9 3145 equipment rewards.
+/// This reuses only the existing original equipment-slot identity. It is
+/// not a starter-equipment profile, an equipment instance or a wear action.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FixedRewardEquipmentMetadata {
+    pub template: u32,
+    pub worn_slot: crate::native_starter_equipment::StarterWearSlot,
+    pub rarity: u8,
+    pub required_level: u8,
+    pub sell_price: u16,
+    pub repair_price: u16,
+    pub repair_grade: u8,
+    pub max_durability: u16,
+}
+
+impl FixedRewardEquipmentMetadata {
+    /// Original WriteReceivedItems initializes durability to the real maximum
+    /// only when creating a NEW carried item. This value is not a repair or
+    /// current-equipment observation and must not overwrite an existing item.
+    pub const fn new_item_durability(self) -> u16 {
+        self.max_durability
+    }
+}
+
+use crate::native_starter_equipment::StarterWearSlot as WearSlot;
+
+const fn reward_equipment(
+    template: u32,
+    worn_slot: WearSlot,
+    sell_price: u16,
+    repair_price: u16,
+    max_durability: u16,
+) -> FixedRewardEquipmentMetadata {
+    FixedRewardEquipmentMetadata {
+        template,
+        worn_slot,
+        rarity: 1,
+        required_level: 5,
+        sell_price,
+        repair_price,
+        repair_grade: 5,
+        max_durability,
+    }
+}
+
+/// Source reward order, not the order of worn slots or eventual bag allocation.
+/// Each original template occurs exactly once.
+static JOB9_3145_EQUIPMENT: [FixedRewardEquipmentMetadata; 6] = [
+    reward_equipment(101010438, WearSlot::Weapon, 720, 4000, 45),
+    reward_equipment(400080187, WearSlot::Coat, 648, 3600, 40),
+    reward_equipment(400130184, WearSlot::Pants, 576, 3200, 34),
+    reward_equipment(400180184, WearSlot::Shoulder, 504, 2800, 32),
+    reward_equipment(400230182, WearSlot::Waist, 432, 2400, 26),
+    reward_equipment(400280189, WearSlot::Shoes, 432, 2400, 26),
+];
+
+/// Current CN100 original fixed reward metadata, only for the supported career.
+/// Unknown template, the seventh non-equipment-catalog reward, and other
+/// careers deliberately have no value. This does not initialize attributes,
+/// grant the reward, assign a real bag slot or perform a wear operation.
+pub fn job9_3145_equipment_metadata(
+    job: u8,
+    growth: u8,
+    template: u32,
+) -> Option<FixedRewardEquipmentMetadata> {
+    let layout = job9_reward_layout(FIRST_STORY_QUEST, job, growth)?;
+    if !layout.fixed.iter().any(|row| {
+        row.amount.item == template
+            && row.amount.quantity == 1
+            && row.category == RewardCatalogCategory::Equipment
+    }) {
+        return None;
+    }
+    JOB9_3145_EQUIPMENT
+        .iter()
+        .copied()
+        .find(|row| row.template == template)
+}
