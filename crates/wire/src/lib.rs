@@ -336,3 +336,9 @@ pub use native_creation5::{NativeCreation5Accepted, NativeCreation5Reply, Native
 
 mod native_roster2;
 pub use native_roster2::{NATIVE_ROSTER2_KEY, NativeRoster2, NativeRoster2Row};
+
+mod native_selection4;
+pub use native_selection4::{
+    NATIVE_SELECTION4_NO_PERK_BYTES, NATIVE_SELECTION4_REPLY_KEY, NativeSelection4Refusal,
+    NativeSelection4Request, OrdinarySelection4Facts, PreparedOrdinarySelection4Body,
+};
