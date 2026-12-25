@@ -484,3 +484,10 @@ mod native_experience37_shape;
 pub use native_experience37_shape::{
     NATIVE_EXPERIENCE37_KEY, NativeExperience37Shape, ObservedNativeExperience37,
 };
+
+mod native_story_clear46_data;
+pub use native_story_clear46_data::{
+    NATIVE_STORY_CLEAR_FATIGUE36_KEY, NATIVE_STORY_CLEAR_REWARD35_KEY,
+    ObservedOrdinaryStoryCardRound46, ObservedOrdinaryStoryClear46Data,
+    PreparedOrdinaryStoryClear46Data,
+};

@@ -225,6 +225,7 @@ pub mod native_pinned_job9_quest_codec;
 
 pub mod native_pinned_job9_story_entry_codec;
 
+pub mod native_job9_story_combat_transcript;
 pub mod native_job9_story_run_xp_candidate;
 pub mod native_pinned_job9_consumed_codec;
 pub mod native_pinned_job9_first_combat_codec;
