@@ -33,7 +33,9 @@ pub use shared_document::{
 
 #[path = "memory_native_pinned_selection.rs"]
 mod selection;
+pub(super) use selection::PendingEntryRegistry;
 pub use selection::{
+    MemoryNativePendingEntryError, NativePinnedMemoryPendingEntryConnection, NativePinnedMemoryPendingEntryReservation,
     MemoryNativeSelectionError, NativePinnedMemorySelectionAdmission,
     NativePinnedMemorySelectionList,
 };
@@ -362,6 +364,7 @@ impl MemoryNativeBirthRepository {
         state.pinned_view(profile)?;
         Ok(Self {
             realm: RwLock::new(RealmMode::Pinned { profile, state }),
+            pending_entry_leases: Default::default(),
         })
     }
 

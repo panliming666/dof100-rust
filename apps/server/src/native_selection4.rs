@@ -3,6 +3,7 @@ use crate::TrustedNativeCreation5Selection;
 use dof100_domain::AccountId;
 use dof100_storage::memory_native_birth::{
     MemoryNativeBirthRepository, MemoryNativeSelectionError, NativePinnedMemorySelectionAdmission,
+    MemoryNativePendingEntryError, NativePinnedMemoryPendingEntryConnection, NativePinnedMemoryPendingEntryReservation,
     NativePinnedMemorySelectionList, NativePinnedMemorySharedDocumentObservation,
 };
 use dof100_wire::{NativeRoster2, NativeRoster2Row, NativeSelection4Request};
@@ -14,6 +15,7 @@ pub enum NativeSelection4Error {
     InvalidRequest,
     InvalidRoster,
     Storage(MemoryNativeSelectionError),
+    Lease(MemoryNativePendingEntryError),
 }
 
 /// Original complete N2 body and the same repository's sealed list. Host may send the N2
@@ -118,5 +120,49 @@ impl<'a> NativeSelection4Service<'a> {
                 document,
             )
             .map_err(NativeSelection4Error::Storage)
+    }
+
+    /// Distinct host-local connection capability bound to the already issued list.
+    /// Neither authentication nor a selected role.
+    pub fn open_pending_entry_connection(
+        &self,
+        caller: AccountId,
+        issued: &IssuedNativeSelection4List<'a>,
+    ) -> Result<NativePinnedMemoryPendingEntryConnection<'a>, NativeSelection4Error> {
+        self.repository.open_pending_entry_connection(caller, &issued.list)
+            .map_err(NativeSelection4Error::Lease)
+    }
+
+    /// A role reservation is shared by all services using this exact repository.
+    /// No entry notification is produced until the actual remaining gates exist.
+    pub fn reserve_pending_entry(
+        &self,
+        caller: AccountId,
+        connection: &mut NativePinnedMemoryPendingEntryConnection<'a>,
+        issued: &IssuedNativeSelection4List<'a>,
+        admission: &NativePinnedMemorySelectionAdmission<'a>,
+        document: &NativePinnedMemorySharedDocumentObservation<'a>,
+    ) -> Result<NativePinnedMemoryPendingEntryReservation<'a>, NativeSelection4Error> {
+        self.repository.reserve_pending_entry(caller, connection, &issued.list, admission, document)
+            .map_err(NativeSelection4Error::Lease)
+    }
+
+    pub fn return_pending_entry_to_list(
+        &self,
+        caller: AccountId,
+        connection: &mut NativePinnedMemoryPendingEntryConnection<'a>,
+        reservation: &NativePinnedMemoryPendingEntryReservation<'a>,
+    ) -> Result<(), NativeSelection4Error> {
+        self.repository.return_pending_entry_to_list(caller, connection, reservation)
+            .map_err(NativeSelection4Error::Lease)
+    }
+
+    pub fn close_pending_entry_connection(
+        &self,
+        caller: AccountId,
+        connection: &mut NativePinnedMemoryPendingEntryConnection<'a>,
+    ) -> Result<(), NativeSelection4Error> {
+        self.repository.close_pending_entry_connection(caller, connection)
+            .map_err(NativeSelection4Error::Lease)
     }
 }
