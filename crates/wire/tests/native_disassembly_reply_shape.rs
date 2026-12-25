@@ -154,3 +154,38 @@ fn actual_c26_fixture_request_and_observed_reply_bounds_not_raw_reward_capture()
         );
     }
 }
+
+#[test]
+fn actual_starter_c26_reply_hex_from_successful_isolated_mysql_oracle() {
+    // Actual source fixture NativeJob9StarterDisassemblyOracle,
+    // commit158f3aed blob91dbd3a6, run51752406356/job159988107667 success.
+    // Explicit 10B request and actual logged raw ACK, not a reconstructed
+    // response. Lv2 starter shoulder deletion and account credit were
+    // actually saved exactly once and read by a new sibling.
+    let request_bytes = [0, 255, 255, 11, 0, 0, 0, 1, 9, 0];
+    let request = NativeDisassemblyRequest::decode(26, &request_bytes).unwrap();
+    let observed_ack = [
+        0x01, 0x01, 0x09, 0x00, 0x00, 0xff, 0xff, 0x02, 0x6f, 0x01, 0xdd, 0x0b, 0x00, 0x00, 0x09,
+        0x00, 0x00, 0x00, 0x71, 0x01, 0x93, 0x1d, 0x9a, 0x00, 0x01, 0x00, 0x00, 0x00,
+    ];
+    let result = NativeDisassemblyReplyShape::decode(&request, &observed_ack).unwrap();
+    assert_eq!(result.raw(), &observed_ack);
+    assert_eq!(
+        result.grants_in_source_order(),
+        &[
+            NativeDisassemblyGrantRow {
+                slot: 367,
+                item: 3037,
+                granted: 9,
+            },
+            NativeDisassemblyGrantRow {
+                slot: 369,
+                item: 10100115,
+                granted: 1,
+            },
+        ]
+    );
+    assert_eq!(result.own_machine_fields(), None);
+    // Actual draw9 is one observation, not a replacement for the source
+    // ordinary 5..10 range or a grant rule.
+}

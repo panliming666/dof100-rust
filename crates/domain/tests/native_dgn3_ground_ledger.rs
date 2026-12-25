@@ -1,0 +1,314 @@
+use dof100_domain::{
+    AccountId, CharacterId, NativeRealmKey,
+    native_dgn3_ground_ledger::{
+        NativeDgn3GroundLedger, NativeDgn3GroundLedgerError as E, NativeDgn3GroundLedgerStamp,
+    },
+    native_dgn3_ground_roll::{
+        NativeDgn3GroundFacts, NativeDgn3GroundRollCandidate, plan_native_dgn3_ground_roll,
+    },
+    native_early_story3145::{
+        ActorObservation, CurrentRoomObservation, DUNGEON, FIRST_MAP, MAZE, QUEST, room, route,
+    },
+    native_early_story3145_run::{
+        AdmissionObservation, CombatObservation, EarlyStoryRunObservation, LoadObservation,
+        MoveObservation,
+    },
+    native_story::{RoomPhase, StoryEntry},
+};
+use std::num::NonZeroU64;
+
+fn nz(v: u64) -> NonZeroU64 {
+    NonZeroU64::new(v).unwrap()
+}
+fn realm() -> NativeRealmKey {
+    NativeRealmKey::new(nz(1))
+}
+fn run(stamp: u64) -> EarlyStoryRunObservation {
+    EarlyStoryRunObservation::start(AdmissionObservation {
+        entry: StoryEntry {
+            account: AccountId::new(1).unwrap(),
+            character: CharacterId::new(3).unwrap(),
+            stamp: nz(stamp),
+        },
+        quest: QUEST,
+        dungeon: DUNGEON,
+        maze: MAZE,
+        first_map: FIRST_MAP,
+        original_admission_confirmed: true,
+    })
+    .unwrap()
+}
+fn load(run: &mut EarlyStoryRunObservation) {
+    run.observe_load(LoadObservation {
+        visit: run.visit(),
+        original_load_confirmed: true,
+    })
+    .unwrap();
+}
+fn hop(run: &mut EarlyStoryRunObservation, to_map: u32) {
+    run.observe_move(MoveObservation {
+        from: run.visit(),
+        to_map,
+        original_move_confirmed: true,
+    })
+    .unwrap();
+}
+fn death(run: &EarlyStoryRunObservation, placement: u16) -> CombatObservation {
+    let template = room(QUEST, DUNGEON, MAZE, run.visit().map)
+        .unwrap()
+        .actors
+        .iter()
+        .find(|a| a.placement == placement)
+        .unwrap()
+        .template;
+    CombatObservation {
+        visit: run.visit(),
+        placement,
+        template,
+        original_death_confirmed: true,
+    }
+}
+fn roll(event: CombatObservation, tape: &[u64]) -> NativeDgn3GroundRollCandidate {
+    let entry = event.visit.entry;
+    let current = CurrentRoomObservation {
+        entry,
+        quest: QUEST,
+        dungeon: DUNGEON,
+        maze: MAZE,
+        map: event.visit.map,
+        phase: RoomPhase::Loaded,
+        selected: true,
+        ordinary_story: true,
+        active_eligible_quest: true,
+        completed_quest: false,
+    };
+    let src = ActorObservation {
+        entry,
+        map: event.visit.map,
+        placement: event.placement,
+        template: event.template,
+    };
+    let facts = NativeDgn3GroundFacts {
+        entry: Some(entry),
+        job: Some(9),
+        raw_grow: Some(0),
+        character_level: Some(2),
+        difficulty: Some(0),
+        party_members: Some(1),
+        world_rate_percent: Some(100),
+        equipment_rate_percent: Some(100),
+        first_death_observed: Some(true),
+        ordinary_story_drop_enabled: Some(true),
+        settlement_started: Some(false),
+        settlement_published: Some(false),
+        activity_drops_active: Some(false),
+        mod_drops_active: Some(false),
+        special_run_active: Some(false),
+        opal_active: Some(false),
+        growth_contract_active: Some(false),
+    };
+    let p = plan_native_dgn3_ground_roll(current, src, facts, tape).unwrap();
+    assert_eq!(p.source(), src);
+    assert_eq!(p.current(), current);
+    assert_eq!(p.facts(), facts);
+    p
+}
+const MISS: [u64; 9] = [986, 60, 50, 850, 830, 830, 830, 830, 830];
+#[test]
+fn zero_drop_death_replay_and_global_original_keys_survive_revisit() {
+    let mut run = run(9);
+    let initial = NativeDgn3GroundLedger::from_admitted_run(realm(), &run).unwrap();
+    assert!(initial.observe_current_room(initial.stamp(), &run).is_err());
+    load(&mut run);
+    assert!(NativeDgn3GroundLedger::from_admitted_run(realm(), &run).is_err());
+    let event = death(&run, 402);
+    let no_drop = roll(event, &MISS);
+    let first = initial
+        .plan_death(initial.stamp(), &run, event, Some(&no_drop))
+        .unwrap();
+    assert_eq!(first.before(), &initial);
+    assert!(first.changes_observation());
+    assert!(first.appended().is_empty());
+    assert_eq!(first.after().observed_death_count(), 1);
+    assert_eq!(first.after().stamp().revision, 1);
+    assert!(initial.all_rows().is_empty());
+    run = first.next_run().clone();
+    let ledger = first.after();
+    let duplicate = ledger
+        .plan_death(ledger.stamp(), &run, death(&run, 402), None)
+        .unwrap();
+    assert!(!duplicate.changes_observation());
+    assert!(duplicate.appended().is_empty());
+    assert_eq!(duplicate.next_run(), &run);
+    assert_eq!(
+        ledger
+            .plan_death(ledger.stamp(), &run, death(&run, 402), Some(&no_drop))
+            .err(),
+        Some(E::RollOnReplay)
+    );
+    let event = death(&run, 403);
+    let all = roll(event, &[0; 14]);
+    let second = ledger
+        .plan_death(ledger.stamp(), &run, event, Some(&all))
+        .unwrap();
+    assert_eq!(second.appended().len(), 9);
+    assert_eq!(second.appended().first().unwrap().key(), 202000);
+    assert_eq!(second.appended().first().unwrap().scene(), 2000);
+    assert_eq!(second.appended().last().unwrap().key(), 202008);
+    assert_eq!(second.after().observed_death_count(), 2);
+    let first_rows = second.appended().to_vec();
+    run = second.next_run().clone();
+    let ledger = second.after();
+    assert_eq!(
+        ledger.observe_current_room(ledger.stamp(), &run).unwrap(),
+        first_rows
+    );
+    hop(&mut run, 76122);
+    assert!(ledger.observe_current_room(ledger.stamp(), &run).is_err());
+    load(&mut run);
+    assert!(
+        ledger
+            .observe_current_room(ledger.stamp(), &run)
+            .unwrap()
+            .is_empty()
+    );
+    let next_event = death(&run, 406);
+    let gold = roll(next_event, &[0, 13, 60, 50, 850, 830, 830, 830, 830, 830]);
+    let third = ledger
+        .plan_death(ledger.stamp(), &run, next_event, Some(&gold))
+        .unwrap();
+    assert_eq!(third.appended().len(), 1);
+    assert_eq!(third.appended()[0].key(), 202009);
+    assert_eq!(third.appended()[0].scene(), 2009);
+    let ledger = third.after();
+    run = third.next_run().clone();
+    assert_eq!(
+        ledger.observe_current_room(ledger.stamp(), &run).unwrap(),
+        third.appended()
+    );
+    hop(&mut run, 76121);
+    load(&mut run);
+    assert_eq!(
+        ledger.observe_current_room(ledger.stamp(), &run).unwrap(),
+        first_rows
+    );
+    assert_eq!(ledger.all_rows().len(), 10);
+    assert!(
+        ledger
+            .plan_death(ledger.stamp(), &run, event, None)
+            .is_err()
+    ); // prior visit
+    assert!(
+        !ledger
+            .plan_death(ledger.stamp(), &run, death(&run, 403), None)
+            .unwrap()
+            .changes_observation()
+    );
+}
+#[test]
+fn foreign_scope_stale_actor_mismatched_roll_and_unaccounted_death_rejected() {
+    let mut actual = run(9);
+    let ledger = NativeDgn3GroundLedger::from_admitted_run(realm(), &actual).unwrap();
+    let first = death(&actual, 402);
+    let roll0 = roll(first, &MISS);
+    assert!(
+        ledger
+            .plan_death(ledger.stamp(), &actual, first, Some(&roll0))
+            .is_err()
+    );
+    load(&mut actual);
+    let first = death(&actual, 402);
+    let other = death(&actual, 403);
+    let other_roll = roll(other, &MISS);
+    assert_eq!(
+        ledger
+            .plan_death(ledger.stamp(), &actual, first, Some(&other_roll))
+            .err(),
+        Some(E::SourceRollMismatch)
+    );
+    assert_eq!(
+        ledger
+            .plan_death(ledger.stamp(), &actual, first, None)
+            .err(),
+        Some(E::MissingRoll)
+    );
+    let mut foreign = run(10);
+    load(&mut foreign);
+    assert_eq!(
+        ledger
+            .plan_death(ledger.stamp(), &foreign, death(&foreign, 402), Some(&roll0))
+            .err(),
+        Some(E::WrongScope)
+    );
+    let foreign_roll = roll(death(&foreign, 402), &MISS);
+    assert_eq!(
+        ledger
+            .plan_death(ledger.stamp(), &actual, first, Some(&foreign_roll))
+            .err(),
+        Some(E::SourceRollMismatch)
+    );
+    let wrong = NativeDgn3GroundLedgerStamp {
+        realm: NativeRealmKey::new(nz(2)),
+        ..ledger.stamp()
+    };
+    assert_eq!(
+        ledger.plan_death(wrong, &actual, first, Some(&roll0)).err(),
+        Some(E::WrongScope)
+    );
+    let valid = ledger
+        .plan_death(ledger.stamp(), &actual, first, Some(&roll0))
+        .unwrap();
+    let live = valid.after();
+    actual = valid.next_run().clone();
+    assert_eq!(
+        live.plan_death(ledger.stamp(), &actual, other, Some(&other_roll))
+            .err(),
+        Some(E::WrongScope)
+    );
+    actual.observe_combat(other).unwrap(); // observed elsewhere without corresponding ledger append
+    assert_eq!(
+        live.plan_death(live.stamp(), &actual, death(&actual, 404), None)
+            .err(),
+        Some(E::InconsistentRun)
+    );
+    assert_eq!(live.observed_death_count(), 1);
+    assert!(live.all_rows().is_empty());
+}
+#[test]
+fn full_source_route_maximum_never_duplicates_global_record_ids() {
+    let mut run = run(7);
+    let mut ledger = NativeDgn3GroundLedger::from_admitted_run(realm(), &run).unwrap();
+    let mut count = 0;
+    for room in route(QUEST, DUNGEON, MAZE).unwrap() {
+        if run.visit().map != room.map {
+            hop(&mut run, room.map);
+        }
+        load(&mut run);
+        for actor in room.actors.iter().filter(|a| a.hostile) {
+            let event = death(&run, actor.placement);
+            let tape = if actor.boss { vec![0; 16] } else { vec![0; 14] };
+            let candidate = roll(event, &tape);
+            let pending = ledger
+                .plan_death(ledger.stamp(), &run, event, Some(&candidate))
+                .unwrap();
+            count += 1;
+            ledger = pending.after().clone();
+            run = pending.next_run().clone();
+        }
+    }
+    assert_eq!(count, 28);
+    assert_eq!(ledger.observed_death_count(), 28);
+    assert_eq!(ledger.stamp().revision, 28);
+    assert_eq!(ledger.all_rows().len(), 253);
+    for (i, row) in ledger.all_rows().iter().enumerate() {
+        assert_eq!(row.scene(), 2000 + i as u16);
+        assert_eq!(row.key(), 202000 + i as u32);
+    }
+    assert_eq!(
+        ledger
+            .observe_current_room(ledger.stamp(), &run)
+            .unwrap()
+            .len(),
+        10
+    );
+}

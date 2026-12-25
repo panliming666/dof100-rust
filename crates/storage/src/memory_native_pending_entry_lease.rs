@@ -1,4 +1,4 @@
-//! One repository-owned in-process pending-entry reservation per role.
+//! One repository-owned in-process pending-entry reservation per account.
 //! No Selected/online presence, Arad campaign state, C4 ACK, network or login.
 use super::{
     MemoryNativeBirthError, MemoryNativeBirthRepository, MemoryNativeSelectionError,
@@ -21,6 +21,7 @@ pub enum MemoryNativePendingEntryError {
     DocumentNotConfirmed,
     Closed,
     BusyRole,
+    BusyAccount,
     ReturnToListRequired,
     StaleReservation,
     Unavailable,
@@ -41,11 +42,11 @@ struct Entry {
 }
 #[derive(Default)]
 pub(in super::super::super) struct PendingEntryRegistry {
-    roles: BTreeMap<CharacterId, Entry>,
+    accounts: BTreeMap<AccountId, Entry>,
 }
 
 /// Host-only local capability. Opening this private token is not login
-/// authorization, does not mark a role online and does not reserve a role.
+/// authorization, does not mark a role online and does not reserve an account or role.
 /// The bound account/realm/name profile cannot be changed.
 pub struct NativePinnedMemoryPendingEntryConnection<'a> {
     repository: &'a MemoryNativeBirthRepository,
@@ -109,7 +110,7 @@ impl NativePinnedMemoryPendingEntryConnection<'_> {
         Ok(())
     }
 
-    // Release only an exact owned role/connection/lease; no realm/state
+    // Release only an exact account/role/connection/lease; no realm/state
     // writes. Never acquire the realm lock from this registry lock.
     fn release_active(&mut self) -> Result<(), MemoryNativePendingEntryError> {
         use MemoryNativePendingEntryError as E;
@@ -121,14 +122,17 @@ impl NativePinnedMemoryPendingEntryConnection<'_> {
             .pending_entry_leases
             .lock()
             .map_err(|_| E::Unavailable)?;
-        let Some(entry) = registry.roles.get(&active.character) else {
+        let Some(entry) = registry.accounts.get(&self.owner) else {
             return Err(E::StaleReservation);
         };
-        if !Arc::ptr_eq(&entry.connection, &self.token) || !Arc::ptr_eq(&entry.lease, &active.lease)
+        if entry.account.owner() != self.owner
+            || entry.role.identity().id != active.character
+            || !Arc::ptr_eq(&entry.connection, &self.token)
+            || !Arc::ptr_eq(&entry.lease, &active.lease)
         {
             return Err(E::StaleReservation);
         }
-        registry.roles.remove(&active.character);
+        registry.accounts.remove(&self.owner);
         self.active = None;
         Ok(())
     }
@@ -171,7 +175,7 @@ impl MemoryNativeBirthRepository {
 
     /// Atomically check the actual current complete issued list/admitted role
     /// and actual Present shared-document proof under the realm read lock,
-    /// then reserve in this repository's unique registry before releasing
+    /// then reserve the account in this repository's unique registry before releasing
     /// that guard. Lock order is realm -> registry, never inverse. Repeated
     /// exact same connection/list/admission returns the same reservation;
     /// foreign active connection never loses its reservation to a new one.
@@ -231,8 +235,10 @@ impl MemoryNativeBirthRepository {
             if active.character != character {
                 return Err(E::ReturnToListRequired);
             }
-            let entry = registry.roles.get(&character).ok_or(E::StaleReservation)?;
-            if !Arc::ptr_eq(&entry.connection, &connection.token)
+            let entry = registry.accounts.get(&caller).ok_or(E::StaleReservation)?;
+            if entry.account.owner() != caller
+                || entry.role.identity().id != character
+                || !Arc::ptr_eq(&entry.connection, &connection.token)
                 || !Arc::ptr_eq(&entry.lease, &active.lease)
             {
                 return Err(E::StaleReservation);
@@ -250,19 +256,23 @@ impl MemoryNativeBirthRepository {
             }
             Arc::clone(&entry.lease)
         } else {
-            if registry.roles.contains_key(&character) {
-                return Err(E::BusyRole);
+            if let Some(entry) = registry.accounts.get(&caller) {
+                return Err(if entry.role.identity().id == character {
+                    E::BusyRole
+                } else {
+                    E::BusyAccount
+                });
             }
             if registry
-                .roles
+                .accounts
                 .values()
                 .any(|entry| Arc::ptr_eq(&entry.connection, &connection.token))
             {
                 return Err(E::StaleReservation);
             }
             let lease = Arc::new(());
-            registry.roles.insert(
-                character,
+            registry.accounts.insert(
+                caller,
                 Entry {
                     connection: Arc::clone(&connection.token),
                     lease: Arc::clone(&lease),
@@ -311,7 +321,8 @@ impl MemoryNativeBirthRepository {
             return Err(E::StaleReservation);
         }
         let active = connection.active.as_ref().ok_or(E::StaleReservation)?;
-        if active.character != reservation.role.identity().id
+        if reservation.account.owner() != caller
+            || active.character != reservation.role.identity().id
             || !Arc::ptr_eq(&active.lease, &reservation.lease)
         {
             return Err(E::StaleReservation);
