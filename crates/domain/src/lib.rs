@@ -424,3 +424,9 @@ pub mod native_ordinary_quest_destinations;
 pub mod native_early_quest_offer_stage;
 
 pub mod native_monthly_cash_limit;
+
+pub mod native_pickup_cargo_material_metadata;
+
+pub mod native_early_accept3145_stage;
+
+pub mod native_ghost_train_metadata;

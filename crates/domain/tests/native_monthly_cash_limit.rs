@@ -17,10 +17,10 @@ fn original_106044_is_one_per_account_month_but_permanent_item() {
     assert!(!description.item_expires_at_service_month);
     for other in [
         0,
-        106043,
-        106045,
-        106047,
-        106048,
+        106042,
+        106046,
+        106049,
+        106051,
         490710135,
         490706390,
         u32::MAX,
@@ -109,7 +109,7 @@ fn complete_observation_distinguishes_missing_old_current_and_future_month() {
     );
     assert_eq!(
         observe_monthly_opportunity(
-            106043,
+            106046,
             current,
             current,
             History::Complete {
@@ -118,4 +118,56 @@ fn complete_observation_distinguishes_missing_old_current_and_future_month() {
         ),
         Err(E::UnknownProduct)
     );
+}
+
+#[test]
+fn exact_original_type102_monthly_products_and_expiry_descriptors() {
+    let expected = [
+        (106043, 490710134, true),
+        (106044, 490706390, false),
+        (106045, 490710136, true),
+        (106047, 490710138, true),
+        (106048, 490710139, true),
+    ];
+    let known: Vec<_> = (106000..=106100)
+        .filter(|&product| monthly_product_description(product).is_some())
+        .collect();
+    assert_eq!(known, expected.map(|(product, _, _)| product));
+    for (product, item, expires) in expected {
+        let description = monthly_product_description(product).unwrap();
+        assert_eq!(description.product, product);
+        assert_eq!(description.item, item);
+        assert_eq!(description.items_per_offer, 1);
+        assert_eq!(description.account_monthly_limit, 1);
+        assert_eq!(description.item_expires_at_service_month, expires);
+        assert!(monthly_product_description(item).is_none());
+    }
+}
+
+#[test]
+fn every_type102_product_uses_the_same_month_boundary_and_history_semantics() {
+    let before = 1_769_896_799;
+    let after = 1_769_896_800;
+    for product in [106043, 106044, 106045, 106047, 106048] {
+        for (time, previous_month, remaining) in [
+            (before, None, 1),
+            (before, Some(month(2026, 1)), 0),
+            (after, Some(month(2026, 1)), 1),
+            (after, Some(month(2026, 2)), 0),
+            (after, Some(month(2026, 3)), 0),
+        ] {
+            let history = History::Complete { previous_month };
+            let result = observe_monthly_opportunity(product, time, time, history).unwrap();
+            assert_eq!(result.month, ServiceMonth::from_unix_seconds(time).unwrap());
+            assert_eq!(result.remaining, remaining);
+        }
+        assert_eq!(
+            observe_monthly_opportunity(product, before, after, History::Unknown),
+            Err(E::ChangedServiceMonth)
+        );
+        assert_eq!(
+            observe_monthly_opportunity(product, after, after, History::Unknown),
+            Err(E::UnknownHistory)
+        );
+    }
 }
