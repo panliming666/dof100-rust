@@ -48,6 +48,8 @@ pub struct MagicExtractorObservation<'a> {
     pub scope: MagicExtractorScope,
     pub complete_bag: bool,
     pub complete_locks: bool,
+    /// The exact current original template/range rules without relevant overrides.
+    pub original_rules_verified: bool,
     pub expansion_stage: Option<u8>,
     pub profession: MagicExtractorProfession,
     pub town: u16,
@@ -180,7 +182,7 @@ pub fn preflight_magic_extractor(
     {
         return Err(E::WrongGate);
     }
-    if !current.complete_bag || !current.complete_locks || !current.profession.verified_current {
+    if !current.complete_bag || !current.complete_locks || !current.original_rules_verified || !current.profession.verified_current {
         return Err(E::UnknownState);
     }
     let reference = tool_reference(request)?;
