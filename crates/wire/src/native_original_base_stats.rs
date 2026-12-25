@@ -491,6 +491,110 @@ const JOB11_BRANCH5: Career = Career {
     ..JOB11
 };
 
+const JOB1_BRANCH1: Career = Career {
+    hp: (2000, 400),
+    mp: (1200, 300),
+    strength: (75, 35),
+    vitality: (75, 35),
+    intelligence: (45, 55),
+    spirit: (45, 55),
+    load: (430_000, 2700),
+    mp_regen: (500, 50),
+    hit_recovery: (6000, 10),
+    ..JOB1
+};
+
+const JOB1_BRANCH2: Career = Career {
+    hp: (2000, 525),
+    mp: (1200, 175),
+    strength: (75, 55),
+    vitality: (75, 55),
+    intelligence: (45, 35),
+    spirit: (45, 35),
+    load: (430_000, 2700),
+    mp_regen: (500, 30),
+    hit_recovery: (6000, 30),
+    ..JOB1
+};
+
+const JOB1_BRANCH3: Career = Career {
+    hp: (2000, 475),
+    mp: (1200, 225),
+    strength: (75, 50),
+    vitality: (75, 40),
+    intelligence: (45, 50),
+    spirit: (45, 40),
+    load: (430_000, 2700),
+    mp_regen: (500, 35),
+    hit_recovery: (6000, 20),
+    ..JOB1
+};
+
+const JOB1_BRANCH4: Career = Career {
+    hp: (2000, 550),
+    mp: (1200, 150),
+    strength: (75, 50),
+    vitality: (75, 60),
+    intelligence: (45, 35),
+    spirit: (45, 35),
+    load: (430_000, 2700),
+    mp_regen: (500, 30),
+    hit_recovery: (6000, 30),
+    ..JOB1
+};
+
+const JOB7_BRANCH1: Career = Career {
+    hp: (2100, 425),
+    mp: (1100, 280),
+    strength: (75, 35),
+    vitality: (75, 35),
+    intelligence: (45, 55),
+    spirit: (45, 55),
+    load: (430_000, 2700),
+    mp_regen: (500, 50),
+    hit_recovery: (6000, 10),
+    ..JOB7
+};
+
+const JOB7_BRANCH2: Career = Career {
+    hp: (2100, 550),
+    mp: (1100, 175),
+    strength: (75, 55),
+    vitality: (75, 55),
+    intelligence: (45, 35),
+    spirit: (45, 35),
+    load: (430_000, 2700),
+    mp_regen: (500, 30),
+    hit_recovery: (6000, 30),
+    ..JOB7
+};
+
+const JOB7_BRANCH3: Career = Career {
+    hp: (2100, 500),
+    mp: (1100, 205),
+    strength: (75, 50),
+    vitality: (75, 40),
+    intelligence: (45, 50),
+    spirit: (45, 40),
+    load: (430_000, 2700),
+    mp_regen: (500, 35),
+    hit_recovery: (6000, 20),
+    ..JOB7
+};
+
+const JOB7_BRANCH4: Career = Career {
+    hp: (2100, 575),
+    mp: (1100, 130),
+    strength: (75, 50),
+    vitality: (75, 60),
+    intelligence: (45, 35),
+    spirit: (45, 35),
+    load: (430_000, 2700),
+    mp_regen: (500, 30),
+    hit_recovery: (6000, 30),
+    ..JOB7
+};
+
 fn put_u32(body: &mut [u8], offset: usize, value: i32) {
     body[offset..offset + 4].copy_from_slice(&(value.max(0) as u32).to_le_bytes());
 }
@@ -506,10 +610,10 @@ fn put_i16(body: &mut [u8], offset: usize, value: i32) {
     );
 }
 
-// Only the actual job0/job11 branch rows and their source-published waking
+// Only the verified swordman/fighter branch rows and source-published awakening
 // stage levels are accepted here. The high nibble does not affect base
 // growth; this numeric envelope never proves a role obtained an awakening.
-fn swordman_branch_stats(job: u8, level: u8, raw_grow: u8) -> Result<Career, NativeBaseStatsError> {
+fn verified_branch_stats(job: u8, level: u8, raw_grow: u8) -> Result<Career, NativeBaseStatsError> {
     let career = match (job, raw_grow & 15) {
         (0, 1) => JOB0_BRANCH1,
         (0, 2) => JOB0_BRANCH2,
@@ -521,6 +625,14 @@ fn swordman_branch_stats(job: u8, level: u8, raw_grow: u8) -> Result<Career, Nat
         (11, 3) => JOB11_BRANCH3,
         (11, 4) => JOB11_BRANCH4,
         (11, 5) => JOB11_BRANCH5,
+        (1, 1) => JOB1_BRANCH1,
+        (1, 2) => JOB1_BRANCH2,
+        (1, 3) => JOB1_BRANCH3,
+        (1, 4) => JOB1_BRANCH4,
+        (7, 1) => JOB7_BRANCH1,
+        (7, 2) => JOB7_BRANCH2,
+        (7, 3) => JOB7_BRANCH3,
+        (7, 4) => JOB7_BRANCH4,
         _ => return Err(NativeBaseStatsError::UnsupportedCareer),
     };
     let minimum = match raw_grow >> 4 {
@@ -546,19 +658,21 @@ impl NativeOriginalBaseStats {
         }
         let career = match (job, raw_grow) {
             (0, 0) => JOB0,
-            (0, _) => swordman_branch_stats(job, level, raw_grow)?,
+            (0, _) => verified_branch_stats(job, level, raw_grow)?,
             (1, 0) => JOB1,
+            (1, _) => verified_branch_stats(job, level, raw_grow)?,
             (2, 0) => JOB2,
             (3, 0) => JOB3,
             (4, 0) => JOB4,
             (5, 0) => JOB5,
             (6, 0) => JOB6,
             (7, 0) => JOB7,
+            (7, _) => verified_branch_stats(job, level, raw_grow)?,
             (8, 0) => JOB8,
             (9, 0) => JOB9,
             (10, 0) => JOB10,
             (11, 0) => JOB11,
-            (11, _) => swordman_branch_stats(job, level, raw_grow)?,
+            (11, _) => verified_branch_stats(job, level, raw_grow)?,
             (12, 0) => JOB12,
             (13, 0) => JOB13,
             (14, 0) => JOB14,
