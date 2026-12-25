@@ -19,10 +19,13 @@ use dof100_domain::{
         NativePinnedRosterCompleteness, NativePinnedRosterMember, NativePinnedRosterObservation,
         NativePinnedRosterRequest, NativePinnedRosterView,
     },
+    native_shared_materials::{
+        SharedMaterialBalances, SharedMaterialKind, SharedMaterialRow, SharedMaterialScope,
+    },
     native_skill179::NativeSkill179State,
     native_starter_move::{NativeStarterMoveState, StarterMoveScope},
 };
-use std::sync::RwLock;
+use std::{collections::BTreeMap, sync::RwLock};
 
 #[path = "memory_native_pinned_shared_document.rs"]
 mod shared_document;
@@ -354,6 +357,48 @@ impl RealmState<NativePinnedCommittedRoleRecord> {
     }
 }
 
+/// Owned role/account snapshot obtained under the original realm read lock.
+/// This is not proof of a selected client session or permission to spend.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativePinnedMaterialObservation {
+    role: CharacterId,
+    role_revision: u64,
+    balances: SharedMaterialBalances,
+}
+
+impl NativePinnedMaterialObservation {
+    pub fn role(&self) -> CharacterId {
+        self.role
+    }
+
+    pub fn role_revision(&self) -> u64 {
+        self.role_revision
+    }
+
+    pub fn balances(&self) -> &SharedMaterialBalances {
+        &self.balances
+    }
+}
+
+impl RealmState<NativePinnedCommittedRoleRecord> {
+    fn material_account(
+        &self,
+        realm: NativeRealmKey,
+        caller: AccountId,
+    ) -> Result<&SharedMaterialBalances, E> {
+        self.account(realm, caller)?;
+        let balances = self
+            .account_materials
+            .as_ref()
+            .and_then(|accounts| accounts.get(&caller))
+            .ok_or(E::Unavailable)?;
+        if balances.scope().realm != realm || balances.scope().owner != caller {
+            return Err(E::Unavailable);
+        }
+        Ok(balances)
+    }
+}
+
 impl MemoryNativeBirthRepository {
     /// Fresh empty synthetic realm in the approved profile only; no import, mode change or real login.
     pub fn new_pinned_synthetic(genesis: SyntheticBirthRealm, profile_id: &str) -> Result<Self, E> {
@@ -361,6 +406,25 @@ impl MemoryNativeBirthRepository {
         let mut state = RealmState::<NativePinnedCommittedRoleRecord>::genesis(genesis)?;
         // This constructor is a genuine new empty closed realm; no legacy/import path exists.
         state.shared_document = Some(MemorySharedDocumentState::FreshAbsent);
+        // Genuine new account provisioning: twelve explicit zero rows, never
+        // infer zero from absent persisted data or import role mirrors.
+        let mut materials = BTreeMap::new();
+        for &owner in state.accounts.keys() {
+            let balances = SharedMaterialBalances::restore_complete(
+                SharedMaterialScope {
+                    realm: state.realm,
+                    owner,
+                    revision: 0,
+                },
+                &SharedMaterialKind::ALL.map(|kind| SharedMaterialRow {
+                    item: kind.item(),
+                    quantity: 0,
+                }),
+            )
+            .map_err(|_| E::InvalidGenesis)?;
+            materials.insert(owner, balances);
+        }
+        state.account_materials = Some(materials);
         state.pinned_view(profile)?;
         Ok(Self {
             realm: RwLock::new(RealmMode::Pinned { profile, state }),
@@ -378,6 +442,44 @@ impl MemoryNativeBirthRepository {
         let (profile, state) = current.pinned()?;
         check_profile(profile, profile_id)?;
         state.observe_pinned(realm, profile, caller)
+    }
+
+    /// Trusted internal account identity, same original native realm authority.
+    /// No selection or client authentication is performed here.
+    pub fn observe_pinned_account_materials(
+        &self,
+        realm: NativeRealmKey,
+        profile_id: &str,
+        caller: AccountId,
+    ) -> Result<SharedMaterialBalances, E> {
+        let guard = self.realm.read().map_err(|_| E::Unavailable)?;
+        let (profile, current) = guard.pinned()?;
+        check_profile(profile, profile_id)?;
+        Ok(current.material_account(realm, caller)?.clone())
+    }
+
+    /// Role-scoped read of the very same account value, not a role balance.
+    pub fn observe_pinned_role_materials(
+        &self,
+        realm: NativeRealmKey,
+        profile_id: &str,
+        caller: AccountId,
+        id: CharacterId,
+    ) -> Result<NativePinnedMaterialObservation, E> {
+        let guard = self.realm.read().map_err(|_| E::Unavailable)?;
+        let (profile, current) = guard.pinned()?;
+        check_profile(profile, profile_id)?;
+        let balances = current.material_account(realm, caller)?;
+        let role = current
+            .roles
+            .get(&id)
+            .filter(|role| role.identity.owner == caller)
+            .ok_or(E::RoleNotFound)?;
+        Ok(NativePinnedMaterialObservation {
+            role: id,
+            role_revision: role.revision(),
+            balances: balances.clone(),
+        })
     }
 
     pub fn plan_pinned_birth(

@@ -18,6 +18,7 @@ use dof100_domain::{
     native_encoded_name::{NativeEncodedNameError, VerifiedNativeNameProfile},
     native_pinned_birth_candidate::NativePinnedBirthCandidateError,
     native_pinned_roster::NativePinnedRosterError,
+    native_shared_materials::SharedMaterialBalances,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -40,11 +41,12 @@ pub use pinned::{
     MemoryPinnedTutorialLevelReceipt, MemoryPinnedTutorialReceipt, MemoryPinnedTutorialStart,
     NativePinnedBirthAccountObservation, NativePinnedBirthReceipt, NativePinnedCeraObservation,
     NativePinnedCommittedRoleRecord, NativePinnedFreshDeletionSelection,
-    NativePinnedMemoryPendingEntryConnection, NativePinnedMemoryPendingEntryReservation,
-    NativePinnedMemorySelectionAdmission, NativePinnedMemorySelectionList,
-    NativePinnedMemorySharedDocumentObservation, NativePinnedMemorySkill179Selection,
-    NativePinnedMemoryStarterSelection, NativePinnedMemoryTutorialSession,
-    PinnedFreshRoleDeletionRequest, SyntheticPinnedPostTutorialTownObservation,
+    NativePinnedMaterialObservation, NativePinnedMemoryPendingEntryConnection,
+    NativePinnedMemoryPendingEntryReservation, NativePinnedMemorySelectionAdmission,
+    NativePinnedMemorySelectionList, NativePinnedMemorySharedDocumentObservation,
+    NativePinnedMemorySkill179Selection, NativePinnedMemoryStarterSelection,
+    NativePinnedMemoryTutorialSession, PinnedFreshRoleDeletionRequest,
+    SyntheticPinnedPostTutorialTownObservation,
 };
 
 #[path = "memory_native_starter_move.rs"]
@@ -283,6 +285,8 @@ struct RealmState<R> {
     configured_max: i32,
     accounts: BTreeMap<AccountId, SyntheticBirthAccount>,
     roles: BTreeMap<CharacterId, R>,
+    // One account-owned value under the same realm lock. None = unsupported.
+    account_materials: Option<BTreeMap<AccountId, SharedMaterialBalances>>,
     // None = unsupported in this mode, never a fresh missing document.
     shared_document: Option<pinned::MemorySharedDocumentState>,
 }
@@ -356,6 +360,7 @@ impl<R: Clone> RealmState<R> {
             configured_max: genesis.configured_max,
             accounts,
             roles: BTreeMap::new(),
+            account_materials: None,
             shared_document: None,
         })
     }

@@ -375,8 +375,13 @@ pub mod native_stage_manifest;
 pub mod native_early_accept3145;
 pub mod native_early_quest4873;
 pub mod native_early_story3145;
+pub mod native_early_story3145_run;
+pub mod native_early_story3145_terminal;
 pub mod native_job9_untrained_growth;
 
 pub mod native_early_quest_xp;
 
 pub mod native_early_quest_catch_up;
+
+pub mod native_dgn3_xp;
+pub mod native_shared_collection;
