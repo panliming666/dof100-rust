@@ -456,3 +456,6 @@ mod native_selector15;
 pub use native_selector15::{
     NATIVE_SELECTOR15_REPLY_KEY, NativeSelector15ReplyShape, NativeSelector15Request,
 };
+
+mod native_selector27;
+pub use native_selector27::{NATIVE_SELECTOR27_KEY, NativeSelector27ExcludedShape};
