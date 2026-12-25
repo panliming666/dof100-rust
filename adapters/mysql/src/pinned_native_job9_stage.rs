@@ -10,6 +10,7 @@ use super::{
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey, NativeRosterError,
     content_stage::{ContentStage, ProgressionPolicy},
+    native_birth_item_ledger::BirthEquipmentInstance,
     native_job9_tutorial_xp::{
         NativeJob9TutorialCompletion, NativeJob9TutorialScope, TrustedJob9TutorialDeath,
     },
@@ -54,8 +55,8 @@ impl CurrentPinnedRole for Payload {
     fn revision(&self) -> u64 {
         self.revision()
     }
-    fn live_starter(&self) -> &NativeStarterMoveState {
-        self.live_starter()
+    fn current_equipment_instances(&self) -> &[BirthEquipmentInstance] {
+        self.live_starter().instances()
     }
     fn live_progression(&self) -> OriginalLevelXp {
         self.live_progression()
@@ -92,12 +93,8 @@ impl CurrentPinnedRole for CurrentJob9Payload {
             Self::StoryEntry(p) => p.revision(),
         }
     }
-    fn live_starter(&self) -> &NativeStarterMoveState {
-        match self {
-            Self::Tutorial(p) => p.live_starter(),
-            Self::Accepted(p) => p.live_starter(),
-            Self::StoryEntry(p) => p.quest().live_starter(),
-        }
+    fn current_equipment_instances(&self) -> &[BirthEquipmentInstance] {
+        self.live_starter().instances()
     }
     fn live_progression(&self) -> OriginalLevelXp {
         match self {
@@ -110,6 +107,16 @@ impl CurrentPinnedRole for CurrentJob9Payload {
         match self {
             Self::StoryEntry(p) => Some((p.day(), p.run())),
             _ => None,
+        }
+    }
+}
+
+impl CurrentJob9Payload {
+    fn live_starter(&self) -> &NativeStarterMoveState {
+        match self {
+            Self::Tutorial(p) => p.live_starter(),
+            Self::Accepted(p) => p.live_starter(),
+            Self::StoryEntry(p) => p.quest().live_starter(),
         }
     }
 }
