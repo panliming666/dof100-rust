@@ -1,4 +1,4 @@
-//! Original ordinary N37 experience projection, read-only. No level or SP
+//! Original ordinary N37 experience data projection. No level or SP
 //! mutation, gameplay-cap policy, grant, authorization or publication.
 use crate::{CheckedFrame, Direction, MessageKey, WireError};
 
@@ -14,6 +14,46 @@ pub struct ObservedNativeExperience37 {
     pub level: u8,
     pub stored_experience: u64,
     pub available_sp: u16,
+}
+
+fn projected_experience(observed: ObservedNativeExperience37) -> Result<u64, WireError> {
+    if !(1..=100).contains(&observed.level) {
+        return Err(WireError::InvalidBodyValue);
+    }
+    Ok(if observed.level == 100 {
+        CLIENT_LEVEL_100_EXPERIENCE
+    } else {
+        observed.stored_experience
+    })
+}
+
+/// Prepared data only, based on a complete observed current role projection.
+/// The original wire cap does not change the observed stored experience.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PreparedNativeExperience37 {
+    observed: ObservedNativeExperience37,
+    body: [u8; 91],
+}
+
+impl PreparedNativeExperience37 {
+    pub fn new(observed: Option<ObservedNativeExperience37>) -> Result<Self, WireError> {
+        let observed = observed.ok_or(WireError::InvalidBodyValue)?;
+        let experience = projected_experience(observed)?;
+        let mut body = [0; 91];
+        body[0] = observed.level;
+        body[1..9].copy_from_slice(&experience.to_le_bytes());
+        body[13..15].copy_from_slice(&observed.available_sp.to_le_bytes());
+        body[15..17].copy_from_slice(&observed.available_sp.to_le_bytes());
+        Ok(Self { observed, body })
+    }
+
+    pub fn observed(self) -> ObservedNativeExperience37 {
+        self.observed
+    }
+
+    pub fn body(&self) -> &[u8; 91] {
+        &self.body
+    }
 }
 
 /// Exact ordinary class0 N37 body. Class1 C37 loading reply is independent.
@@ -36,20 +76,13 @@ impl<'a> NativeExperience37Shape<'a> {
         let observed = observed.ok_or(WireError::InvalidBodyValue)?;
         // This ordinary role projection covers native levels 1..=100.
         // The source clamps client XP at >=100, not the stored XP.
-        if !(1..=100).contains(&observed.level) {
-            return Err(WireError::InvalidBodyValue);
-        }
+        let expected_experience = projected_experience(observed)?;
         if body.len() != 91 {
             return Err(WireError::InvalidBodyLength);
         }
         let projected_experience = u64::from_le_bytes([
             body[1], body[2], body[3], body[4], body[5], body[6], body[7], body[8],
         ]);
-        let expected_experience = if observed.level == 100 {
-            CLIENT_LEVEL_100_EXPERIENCE
-        } else {
-            observed.stored_experience
-        };
         let first_sp = u16::from_le_bytes([body[13], body[14]]);
         let second_sp = u16::from_le_bytes([body[15], body[16]]);
         if body[0] != observed.level
