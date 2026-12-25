@@ -243,3 +243,84 @@ pub fn plan_4873_wallet(
         gold_after,
     })
 }
+
+/// Trusted complete main-bag occupancy and lock observations, not client
+/// positions. The expansion stage must be present (0..3). Missing original
+/// bag/lock state must not be replaced by an empty collection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EquipmentHeadroomObservation<'a> {
+    pub job: u8,
+    pub growth: u8,
+    pub expansion_stage: Option<u8>,
+    pub complete_main_bag: bool,
+    pub complete_bag_locks: bool,
+    pub occupied_slots: &'a [u16],
+    pub locked_slots: &'a [u16],
+}
+
+/// Necessary equipment-space condition only. The seventh source reward is
+/// not established by this check, even when all six gear items could fit.
+/// No slot, instance ID, item attributes or reward eligibility is allocated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EquipmentHeadroom {
+    pub equipment_first: u16,
+    pub equipment_last: u16,
+    pub unlocked_empty: u16,
+    pub required_six: u16,
+}
+
+impl EquipmentHeadroom {
+    pub const fn fits_six_equipment(self) -> bool {
+        self.unlocked_empty >= self.required_six
+    }
+}
+
+/// The six cat1 fixed rewards are independent equipment copies in the
+/// original TryAddQuestItems -> PlaceInBag(gear: true) path. Their actual
+/// candidate tab is 9..40 + eight additional positions per expansion stage.
+/// This counts space only. The authoritative full reward plan still has to
+/// validate all seven items, write-receipt metadata, quest, wallet, XP, and
+/// current versions atomically before any success is published.
+pub fn assess_3145_equipment_headroom(
+    observation: EquipmentHeadroomObservation<'_>,
+) -> Option<EquipmentHeadroom> {
+    use std::collections::BTreeSet;
+
+    if !observation.complete_main_bag || !observation.complete_bag_locks {
+        return None;
+    }
+    let stage = observation.expansion_stage.filter(|&v| v <= 3)?;
+    let layout = job9_reward_layout(FIRST_STORY_QUEST, observation.job, observation.growth)?;
+    let required_six = layout
+        .fixed
+        .iter()
+        .filter(|row| row.category == RewardCatalogCategory::Equipment)
+        .try_fold(0u16, |total, row| {
+            total.checked_add(u16::try_from(row.amount.quantity).ok()?)
+        })?;
+    if required_six != 6 {
+        return None;
+    }
+
+    // The same position may be occupied and locked. Count their union once.
+    // Duplicates within either authority observation indicate corrupt/incomplete
+    // input, not two usable positions.
+    let occupied: BTreeSet<u16> = observation.occupied_slots.iter().copied().collect();
+    let locks: BTreeSet<u16> = observation.locked_slots.iter().copied().collect();
+    if occupied.len() != observation.occupied_slots.len()
+        || locks.len() != observation.locked_slots.len()
+    {
+        return None;
+    }
+    let equipment_first = 9u16;
+    let equipment_last = 40u16 + 8u16 * u16::from(stage);
+    let unlocked_empty = (equipment_first..=equipment_last)
+        .filter(|slot| !occupied.contains(slot) && !locks.contains(slot))
+        .count();
+    Some(EquipmentHeadroom {
+        equipment_first,
+        equipment_last,
+        unlocked_empty: u16::try_from(unlocked_empty).ok()?,
+        required_six,
+    })
+}
