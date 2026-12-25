@@ -179,7 +179,9 @@ fn observed(role: &MysqlPinnedJob9QuestCurrentRole, run: u64) -> TrustedNativeJo
         party_size: 1,
     }
 }
-const C16: [u8; 25] = [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const C16: [u8; 25] = [
+    3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
 #[test]
 #[ignore = "requires isolated schema14 original C16 fixture"]
 fn mysql_pinned_job9_story_entry_contract() {

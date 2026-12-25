@@ -185,7 +185,9 @@ fn observed(role: &MysqlPinnedJob9QuestCurrentRole, run: u64) -> TrustedNativeJo
         party_size: 1,
     }
 }
-const C16: [u8; 25] = [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const C16: [u8; 25] = [
+    3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
 const CLOSED: NativeJob9StoryRoomEffects = NativeJob9StoryRoomEffects {
     selected_current_owner: Some(true),
     ordinary_story: Some(true),
@@ -239,7 +241,12 @@ fn mysql_pinned_job9_room_session_contract() {
     old_padded[..5].copy_from_slice(&[16, 0, 3, 0, 0]);
     let mut unknown_tail = C16;
     unknown_tail[24] = 1;
-    for wrong in [&[16, 0, 3, 0, 0][..], &old_padded, &C16[..24], &unknown_tail] {
+    for wrong in [
+        &[16, 0, 3, 0, 0][..],
+        &old_padded,
+        &C16[..24],
+        &unknown_tail,
+    ] {
         assert_eq!(
             repo.accept_c16_with_room_session(
                 owner(1),
