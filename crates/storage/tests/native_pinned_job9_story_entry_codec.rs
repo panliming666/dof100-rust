@@ -156,7 +156,8 @@ fn exact_closed_paid_entry_and_single_fatigue_proposal() {
         area: 2,
         party_size: 1,
     };
-    let body = [16, 0, 3, 0, 0];
+    let mut body = [0; 25];
+    body[..4].copy_from_slice(&3u32.to_le_bytes());
     for bad in [
         TrustedNativeJob9StoryEntrance {
             area: 0,
@@ -181,11 +182,34 @@ fn exact_closed_paid_entry_and_single_fatigue_proposal() {
                 .is_err()
         );
     }
-    assert!(
-        codec
-            .plan_first(accepted.after_bytes(), before, observed, &[16, 0, 3, 0, 1])
-            .is_err()
-    );
+    let mut old_padded = [0; 25];
+    old_padded[..5].copy_from_slice(&[16, 0, 3, 0, 0]);
+    let mut wrong_dungeon = body;
+    wrong_dungeon[2] = 1;
+    let mut wrong_difficulty = body;
+    wrong_difficulty[4] = 1;
+    let mut unknown_tail = body;
+    unknown_tail[24] = 1;
+    let extra_tail = [body.as_slice(), &[0]].concat();
+    for wrong in [
+        &[16, 0, 3, 0, 0][..],
+        &old_padded,
+        &body[..5],
+        &body[..24],
+        &wrong_dungeon,
+        &wrong_difficulty,
+        &unknown_tail,
+        &extra_tail,
+    ] {
+        assert_eq!(
+            codec
+                .plan_first(accepted.after_bytes(), before, observed, wrong)
+                .err(),
+            Some(
+                dof100_storage::native_pinned_job9_story_entry_codec::NativePinnedJob9StoryEntryError::WrongRequest
+            )
+        );
+    }
     let plan = codec
         .plan_first(accepted.after_bytes(), before, observed, &body)
         .unwrap();

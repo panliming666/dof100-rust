@@ -224,7 +224,15 @@ impl NativePinnedJob9StoryEntryCodec {
         if (observed.town, observed.area, observed.party_size) != (38, 2, 1) {
             return Err(E::WrongGate);
         }
-        if body.len() < 5 || u16::from_le_bytes([body[2], body[3]]) != 3 || body[4] != 0 {
+        // This paid 3145 slice accepts only the exact original fixture:
+        // dungeon LE u32 at offset 0, difficulty at offset 4, and 20 zero
+        // opaque bytes. The former synthetic offset-2 U16 layout is not C16.
+        // This is a closed request predicate, not a general wire parser.
+        if body.len() != 25
+            || body[..4] != 3u32.to_le_bytes()
+            || body[4] != 0
+            || body[5..].iter().any(|&byte| byte != 0)
+        {
             return Err(E::WrongRequest);
         }
         let after = self.candidate(before_bytes, before.identity(), observed.day, observed.run)?;

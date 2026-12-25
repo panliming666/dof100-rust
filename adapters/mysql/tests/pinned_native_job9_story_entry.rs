@@ -201,7 +201,9 @@ fn observed(role: &MysqlPinnedJob9QuestCurrentRole, run: u64) -> TrustedNativeJo
         party_size: 1,
     }
 }
-const C16: [u8; 5] = [16, 0, 3, 0, 0];
+const C16: [u8; 25] = [
+    3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
 #[test]
 #[ignore = "requires isolated schema14 original C16 fixture"]
 fn mysql_pinned_job9_story_entry_contract() {
@@ -237,10 +239,33 @@ fn mysql_pinned_job9_story_entry_contract() {
     ] {
         assert!(repo.accept_c16(owner(1), &selected, bad, &C16).is_err());
     }
-    assert!(
-        repo.accept_c16(owner(1), &selected, proof, &[16, 0, 3, 0, 1])
-            .is_err()
-    );
+    let mut old_padded = [0; 25];
+    old_padded[..5].copy_from_slice(&[16, 0, 3, 0, 0]);
+    let mut wrong_dungeon = C16;
+    wrong_dungeon[2] = 1;
+    let mut wrong_difficulty = C16;
+    wrong_difficulty[4] = 1;
+    let mut unknown_tail = C16;
+    unknown_tail[24] = 1;
+    let extra_tail = [C16.as_slice(), &[0]].concat();
+    for wrong in [
+        &[16, 0, 3, 0, 0][..],
+        &old_padded,
+        &C16[..5],
+        &C16[..24],
+        &wrong_dungeon,
+        &wrong_difficulty,
+        &unknown_tail,
+        &extra_tail,
+    ] {
+        assert_eq!(
+            repo.accept_c16(owner(1), &selected, proof, wrong).err(),
+            Some(E::Job9StoryEntryCodec(
+                dof100_storage::native_pinned_job9_story_entry_codec::NativePinnedJob9StoryEntryError::WrongRequest
+            ))
+        );
+        assert_eq!(repo.load_role(owner(1), id(100)).unwrap(), accepted);
+    }
     assert_eq!(repo.load_role(owner(1), id(100)).unwrap(), accepted);
     let paid = repo.accept_c16(owner(1), &selected, proof, &C16).unwrap();
     assert_eq!((paid.revision(), paid.account().world_revision), (26, 128));
