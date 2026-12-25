@@ -1,7 +1,7 @@
 //! Closed schema10 actual shared-document authority. Not a mailbox feature,
 //! arbitrary document writer, legacy import, or selected/online publication.
 use super::{MysqlPinnedSkillError as E, MysqlPinnedSkillRepository, PinnedSkillNamespace};
-use dof100_domain::NativeRealmKey;
+use dof100_domain::{NativeRealmKey, content_stage::ContentStage};
 use dof100_storage::native_shared_document::{
     NativeFreshSharedDocument, NativeSharedDocumentRevision,
 };
@@ -67,7 +67,7 @@ impl<'a> MysqlPinnedSharedDocumentReceipt<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct RealmGuard {
+pub(super) struct RealmGuard {
     world: u64,
     next_id: u32,
     state: u8,
@@ -93,12 +93,24 @@ impl MysqlPinnedSkillRepository {
         tx: &mut Transaction<'_>,
         realm: NativeRealmKey,
     ) -> Result<(RealmGuard, SharedDocumentSnapshot), E> {
+        self.read_shared_locked_at_stage(tx, realm, self.config.requested_stage)
+    }
+
+    // A verified stage-upgrade transaction may check the just-written stage
+    // before COMMIT without changing the configured handle or any public route.
+    pub(super) fn read_shared_locked_at_stage(
+        &self,
+        tx: &mut Transaction<'_>,
+        realm: NativeRealmKey,
+        expected_stage: Option<ContentStage>,
+    ) -> Result<(RealmGuard, SharedDocumentSnapshot), E> {
         self.check_shared_namespace(realm)?;
         let (world,next_id,state,mode,profile,hash):(u64,u32,u8,u8,Vec<u8>,Vec<u8>)=tx.exec_first_opt(
             "SELECT world_revision,next_id,shared_document_state,name_mode,profile_id,profile_hash FROM pinned_skill_realms WHERE realm_id=? FOR UPDATE",
             (realm.get(),)
         ).map_err(|_|E::Unavailable)?.ok_or(E::InvalidRecord)?.map_err(|_|E::InvalidRecord)?;
         self.verify_mode((mode, profile, hash))?;
+        self.verify_stage_locked(tx, realm, expected_stage)?;
         let guard = RealmGuard {
             world,
             next_id,
