@@ -4,9 +4,10 @@ use dof100_domain::{
     native_dgn3_ground_roll::{NativeDgn3GroundFacts, plan_native_dgn3_ground_roll},
     native_dgn3_starter_wear::NativeDgn3WearDraw,
     native_early_story3145::{
-        ActorObservation, CurrentRoomObservation, DUNGEON, FIRST_MAP, MAZE, QUEST,
+        ActorObservation, CurrentRoomObservation, DUNGEON, FIRST_MAP, MAZE, QUEST, route,
     },
-    native_early_story3145_run::{CombatObservation, LoadObservation},
+    native_early_story3145_run::{CombatObservation, LoadObservation, MoveObservation},
+    native_early_story3145_terminal::{RoleVersion, TerminalObservation},
     native_encoded_name::{
         NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
     },
@@ -23,14 +24,19 @@ use dof100_storage::{
     native_job9_story_run_xp_candidate::{
         NativeJob9StoryDeathFacts, NativeJob9StoryObservedEvent, NativeJob9StoryRunXpCandidate,
     },
+    native_job9_story_combat_transcript::ObservedStoryWear,
     native_pinned_first_combat_repair_view::{
         NativeFirstCombatRepairViewError as E, quote_pinned_first_combat_repair_prices,
+        quote_pinned_full_combat_repair_prices,
     },
     native_pinned_job9_first_combat_codec::{
         NativeJob9FirstCombatFacts, NativePinnedJob9FirstCombatCodec,
         ValidatedNativePinnedJob9FirstCombatPayload,
     },
     native_pinned_job9_quest_codec::NativePinnedJob9QuestCodec,
+    native_pinned_job9_story_combat_codec::{
+        NativePinnedJob9StoryCombatCodec, ObservedCombatHistory,
+    },
     native_pinned_job9_story_entry_codec::{
         NativePinnedJob9StoryEntryCodec, TrustedNativeJob9StoryEntrance,
     },
@@ -397,4 +403,148 @@ fn stale_role_asset_or_wrong_owner_cannot_quote_a_different_current_snapshot() {
         );
     }
     assert_eq!(wear, unchanged);
+}
+
+fn full_ground(entry: dof100_domain::native_story::StoryEntry, level: u8) -> NativeDgn3GroundFacts {
+    NativeDgn3GroundFacts {
+        entry: Some(entry),
+        job: Some(9),
+        raw_grow: Some(0),
+        character_level: Some(level),
+        difficulty: Some(0),
+        party_members: Some(1),
+        world_rate_percent: Some(100),
+        equipment_rate_percent: Some(100),
+        first_death_observed: Some(true),
+        ordinary_story_drop_enabled: Some(true),
+        settlement_started: Some(false),
+        settlement_published: Some(false),
+        activity_drops_active: Some(false),
+        mod_drops_active: Some(false),
+        special_run_active: Some(false),
+        opal_active: Some(false),
+        growth_contract_active: Some(false),
+    }
+}
+
+#[test]
+fn full_current_combat_transcript_reuses_same_price_view_and_ignores_rolled_back_wear() {
+    // Same exact original closed NPD2 pure source witness; not a newly
+    // persisted v19 MySQL role, combat response or settlement.
+    let (admitted, paid_bytes) = candidate_with_bytes();
+    let paid = admitted.paid_witness();
+    let entry = admitted.paid_entry_witness();
+    let codec = NativePinnedJob9StoryCombatCodec::new(NonZeroU64::MIN, PROFILE).unwrap();
+    let mut history = Vec::new();
+    let mut p = codec.prepare_observed(&paid_bytes, paid.identity(), entry, &history).unwrap();
+    let initial = quote_pinned_full_combat_repair_prices(
+        p.payload(), p.payload().live_assets().scope(),
+    ).unwrap();
+    assert!(initial.rows().is_empty());
+    let mut visit = admitted.visit();
+    for (room_index, room) in route(QUEST, DUNGEON, MAZE).unwrap().iter().enumerate() {
+        if room_index != 0 {
+            history.push(ObservedCombatHistory::Move(MoveObservation {
+                from: visit,
+                to_map: room.map,
+                original_move_confirmed: true,
+            }));
+            visit.map = room.map;
+            visit.ordinal += 1;
+        }
+        history.push(ObservedCombatHistory::Load(LoadObservation {
+            visit,
+            original_load_confirmed: true,
+        }));
+        for (index, actor) in room.actors.iter().filter(|a| a.hostile).enumerate() {
+            let observation = CombatObservation {
+                visit,
+                placement: actor.placement,
+                template: actor.template,
+                original_death_confirmed: true,
+            };
+            let mut samples = vec![9999; 9];
+            if actor.boss {
+                samples.push(999999);
+            }
+            history.push(ObservedCombatHistory::Death {
+                observation,
+                facts: CLOSED,
+                ground: full_ground(visit.entry, p.payload().live_progression().level()),
+                samples,
+            });
+            p = codec.prepare_observed(&paid_bytes, paid.identity(), entry, &history).unwrap();
+            if index == 0 {
+                let draw = NativeDgn3WearDraw {
+                    weapon: 0,
+                    armor: 0,
+                    armor_part: Some(15),
+                };
+                let outcome = if room_index == 0 {
+                    ObservedStoryWear::KnownCommitted(draw)
+                } else if room_index == 1 {
+                    ObservedStoryWear::KnownRolledBack(draw)
+                } else {
+                    ObservedStoryWear::KnownNoChange(NativeDgn3WearDraw {
+                        weapon: 1,
+                        armor: 1,
+                        armor_part: None,
+                    })
+                };
+                history.push(ObservedCombatHistory::Wear {
+                    observation,
+                    facts: CLOSED,
+                    outcome,
+                });
+                p = codec.prepare_observed(&paid_bytes, paid.identity(), entry, &history).unwrap();
+                let current = p.payload();
+                let view = quote_pinned_full_combat_repair_prices(
+                    current, current.live_assets().scope(),
+                ).unwrap();
+                assert_eq!(view.gold(), 0);
+                assert_eq!(view.normal_total(), 2);
+                assert_eq!(view.quick_total(), 2);
+                assert_eq!(current.live_assets().scope().asset_revision, 1);
+            }
+        }
+    }
+    assert_eq!(history.len(), 45);
+    assert!(p.payload().complete_observation());
+    let before = p.payload();
+    let prior_scope = before.live_assets().scope();
+    let ready = codec.plan_terminal_ready(
+        before,
+        TerminalObservation {
+            visit,
+            role: RoleVersion {
+                owner: paid.identity().owner,
+                character: paid.identity().id,
+                revision: before.revision(),
+            },
+            original_end_confirmed: true,
+            settlement_started: false,
+            settlement_published: false,
+            entered: paid.run(),
+            last_story_clear_entry: None,
+        },
+    ).unwrap();
+    let current = codec.decode(ready.bytes(), paid.identity(), 56, entry).unwrap();
+    assert_eq!(current, *ready.payload());
+    assert_eq!(current.live_progression().total_exp(), 6604);
+    assert_eq!(current.live_assets().scope().asset_revision, 1);
+    let unchanged = current.clone();
+    let view = quote_pinned_full_combat_repair_prices(
+        &current, current.live_assets().scope(),
+    ).unwrap();
+    let (_, _, first) = first_combat();
+    let first_view = quote_pinned_first_combat_repair_prices(&first, current_scope(&first)).unwrap();
+    assert_eq!(view.rows(), first_view.rows());
+    assert_eq!(view.normal_total(), first_view.normal_total());
+    assert_eq!(view.quick_total(), first_view.quick_total());
+    assert_eq!(view.gold(), 0);
+    assert!(!view.normal_affordable());
+    assert!(!view.quick_affordable());
+    // Ready advanced the role only, so an old role scope cannot be used.
+    assert_eq!(quote_pinned_full_combat_repair_prices(&current, prior_scope), Err(E::WrongScope));
+    assert_eq!(current, unchanged);
 }
