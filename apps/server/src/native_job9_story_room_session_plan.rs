@@ -246,8 +246,15 @@ impl NativeJob9StoryRoomSessionPlan {
         body: &[u8],
         movement: MoveObservation,
     ) -> Result<PendingNativeJob9StoryRoomPlan, NativeJob9StoryRoomPlanError> {
-        use NativeJob9StoryRoomPlanError as E;
         self.checked_current(current)?;
+        validate_native_story_room_move(body, movement)?;
+        self.plan(Event::Move(movement))
+    }
+}
+
+/// Pure original ordinary movement body/target validation, no current-session proof.
+pub fn validate_native_story_room_move(body:&[u8], movement:MoveObservation)->Result<(),NativeJob9StoryRoomPlanError>{
+    use NativeJob9StoryRoomPlanError as E;
         let request = NativeStoryRoom45Request::decode(body).map_err(|_| E::InvalidMove)?;
         if request.raw().len() != 64 || request.transition() != NativeStoryRoom45Transition::Cell {
             return Err(E::InvalidMove);
@@ -260,6 +267,5 @@ impl NativeJob9StoryRoomSessionPlan {
         if target.map != movement.to_map {
             return Err(E::InvalidMove);
         }
-        self.plan(Event::Move(movement))
-    }
+    Ok(())
 }

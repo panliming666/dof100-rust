@@ -46,6 +46,7 @@ pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterial
 #[path = "pinned_native_job9_room_session.rs"]
 mod room_session;
 pub use room_session::{
+    MysqlPinnedJob9FullCombatCurrentRole, SyntheticMysqlPinnedFullCombatConfig, SyntheticSqlJob9FullCombatSession,
     MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt, MysqlPinnedJob9RoomObservation,
     SyntheticMysqlPinnedCombatConfig, SyntheticSqlJob9FirstCombatHostObservation,
     SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
@@ -556,13 +557,13 @@ impl MysqlPinnedJob9QuestRepository {
         ),
         E,
     > {
-        if self.inner.base.config.namespace == PinnedSkillNamespace::Combat17 && effects.is_none() {
+        if matches!(self.inner.base.config.namespace, PinnedSkillNamespace::Combat17 | PinnedSkillNamespace::FullCombat19) && effects.is_none() {
             return Err(E::StageUnsupportedScope);
         }
         if effects.is_some()
             && !matches!(
                 self.inner.base.config.namespace,
-                PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17
+                PinnedSkillNamespace::Material15 | PinnedSkillNamespace::Combat17 | PinnedSkillNamespace::FullCombat19
             )
         {
             return Err(E::StageUnsupportedScope);
@@ -584,6 +585,9 @@ impl MysqlPinnedJob9QuestRepository {
             let entry=current.entry.role_record();
             let paid=entry.plan_paid(role.identity(),role.birth().profile(),observed.day,observed.run)?;
             let world=before.revision.checked_add(1).ok_or(E::InvalidRecord)?;
+            if self.inner.base.config.namespace==PinnedSkillNamespace::FullCombat19 {
+                self.inner.full_combat_codec.as_ref().ok_or(E::StageUnsupportedScope)?.prepare_observed(plan.after_bytes(),role.identity(),paid.state(),&[]).map_err(E::Job9FullCombat)?;
+            }
             let prepared=if let Some(effects)=effects {
                 let materials=materials::read_materials(tx,&before,self.inner.realm(),caller)?;
                 let room=room_session::prepare_after_debit(&current,plan.after(),paid.state(),world,&materials,effects)?;
