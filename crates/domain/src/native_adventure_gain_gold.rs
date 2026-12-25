@@ -20,6 +20,9 @@ pub struct ObservedChallengeLedger {
     pub distinct: BTreeMap<i32, BTreeSet<i32>>,
     pub daily_day: i32,
     pub daily_streak: i32,
+    pub gathering_teams: BTreeMap<i32, BTreeSet<i32>>,
+    pub gathering_week: i32,
+    pub gathering_streak: i32,
 }
 
 /// Revision of the observed challenge field of the unique account owner.

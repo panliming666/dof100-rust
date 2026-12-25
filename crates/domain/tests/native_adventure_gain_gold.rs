@@ -25,6 +25,9 @@ fn ledger() -> ObservedChallengeLedger {
         distinct: BTreeMap::from([(456, BTreeSet::from([3,5]))]),
         daily_day: 99,
         daily_streak: 7,
+        gathering_teams: BTreeMap::from([(90, BTreeSet::from([4, 8]))]),
+        gathering_week: 12,
+        gathering_streak: 3,
     }
 }
 fn observation(existing: &ObservedChallengeLedger) -> CompleteChallengeObservation<'_> {
@@ -214,4 +217,45 @@ fn unknown_account_scope_or_receipt_cannot_become_empty_ledger_or_new_credit() {
         Err(GainGoldPlanError::InvalidGold)
     );
     assert_eq!(prior,original);
+}
+
+#[test]
+fn actual_normalized_csharp_ledger_card_credit_and_ordinary_handin_boundary() {
+    // run51772274579/job160052237480 normalized account observation:
+    // before C46, after C46 and replay have identical challenge fields.
+    // This describes an oracle snapshot, not raw SQL or real account genesis.
+    let before = ObservedChallengeLedger {
+        counts: BTreeMap::from([(54,1),(55,1),(56,1),(61,1),(62,1),(63,1),(64,1),(65,1)]),
+        finished: BTreeMap::new(),
+        claimed: BTreeSet::new(),
+        distinct: BTreeMap::new(),
+        daily_day: 0,
+        daily_streak: 0,
+        gathering_teams: BTreeMap::new(),
+        gathering_week: 0,
+        gathering_streak: 0,
+    };
+    let plan = plan_adventure_gain_gold(scope(), observation(&before), fact(1038)).unwrap();
+    let mut after = before.clone();
+    after.counts.extend([(58,1038),(59,1038),(60,1038)]);
+    assert_eq!(plan.after(), &after);
+    assert_eq!(plan.before(), &before);
+    assert!(plan.newly_finished().is_empty());
+    // Observed C34 3145 and C34 4873 leave this ledger exactly unchanged,
+    // even though actual 4873 character gold increases 1038 -> 1139.
+    assert_eq!(
+        plan_adventure_gain_gold(
+            scope(),
+            observation(&after),
+            ObservedDungeonGoldFact {
+                source: GoldFactSource::ExplicitQuestHandIn,
+                gold: 101,
+                ..fact(1038)
+            }
+        ),
+        Err(GainGoldPlanError::UnsupportedSource)
+    );
+    assert_eq!(after.counts.get(&58), Some(&1038));
+    assert_eq!(after.counts.get(&59), Some(&1038));
+    assert_eq!(after.counts.get(&60), Some(&1038));
 }
