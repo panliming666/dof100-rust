@@ -22,6 +22,10 @@ pub struct TrustedMysqlNativeCreation5Selection<'a> {
     account: MysqlPinnedSkillAccountObservation,
 }
 impl TrustedMysqlNativeCreation5Selection<'_> {
+    pub(crate) fn belongs_to(&self, repository:&MysqlPinnedSkillRepository)->bool {
+        std::ptr::eq(self.repository,repository)
+    }
+
     pub fn account(&self) -> &MysqlPinnedSkillAccountObservation {
         &self.account
     }
