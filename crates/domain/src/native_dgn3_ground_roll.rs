@@ -249,9 +249,12 @@ pub fn plan_native_dgn3_ground_roll(
         let item = stack(&mut tape, actor.level)?;
         add(&mut drops, item, 1, NativeDgn3GroundKind::OrdinaryStack)?;
     }
-    if tape.hit(10000, gear_rate)?
-        && let Some(item) = gear(&mut tape, actor.level)?
-    {
+    let rolled_gear = if tape.hit(10000, gear_rate)? {
+        gear(&mut tape, actor.level)?
+    } else {
+        None
+    };
+    if let Some(item) = rolled_gear {
         add(&mut drops, item, 1, NativeDgn3GroundKind::Equipment)?;
     }
     // Source world rolls are separate and in this exact row order.
