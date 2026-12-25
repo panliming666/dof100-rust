@@ -91,17 +91,27 @@ impl MemoryNativeBirthRepository {
         realm: NativeRealmKey,
         profile_id: &str,
         caller: AccountId,
-    ) -> Result<NativePinnedMemorySharedDocumentObservation<'_>, MemoryNativeSharedDocumentError> {
+    ) -> Result<NativePinnedMemorySharedDocumentObservation<'_>, MemoryNativeSharedDocumentError>
+    {
         use MemoryNativeSharedDocumentError as E;
-        let guard = self.realm.read().map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let guard = self
+            .realm
+            .read()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
         let (profile, current) = guard.pinned().map_err(E::Store)?;
         check_profile(profile, profile_id).map_err(E::Store)?;
-        let account = current.observe_pinned(realm, profile, caller).map_err(E::Store)?;
+        let account = current
+            .observe_pinned(realm, profile, caller)
+            .map_err(E::Store)?;
         if account.wallet().is_none() {
             return Err(E::UnknownWallet);
         }
         let state = current.shared_document.ok_or(E::MissingAuthority)?;
-        Ok(NativePinnedMemorySharedDocumentObservation { repository: self, account, state })
+        Ok(NativePinnedMemorySharedDocumentObservation {
+            repository: self,
+            account,
+            state,
+        })
     }
 
     /// Exact same typed pristine document only: actual fresh absence inserts rev1, a known
@@ -112,7 +122,8 @@ impl MemoryNativeBirthRepository {
         caller: AccountId,
         observed: &NativePinnedMemorySharedDocumentObservation<'a>,
         document: NativeFreshSharedDocument,
-    ) -> Result<NativePinnedMemorySharedDocumentObservation<'a>, MemoryNativeSharedDocumentError> {
+    ) -> Result<NativePinnedMemorySharedDocumentObservation<'a>, MemoryNativeSharedDocumentError>
+    {
         use MemoryNativeSharedDocumentError as E;
         if !std::ptr::eq(self, observed.repository) {
             return Err(E::WrongRepository);
@@ -120,49 +131,81 @@ impl MemoryNativeBirthRepository {
         if caller != observed.account.owner() {
             return Err(E::WrongOwner);
         }
-        let mut guard = self.realm.write().map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let mut guard = self
+            .realm
+            .write()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
         let (profile, current) = guard.pinned_mut().map_err(E::Store)?;
         check_profile(profile, observed.account.profile().id()).map_err(E::Store)?;
-        let account = current.observe_pinned(observed.account.realm(), profile, caller).map_err(E::Store)?;
+        let account = current
+            .observe_pinned(observed.account.realm(), profile, caller)
+            .map_err(E::Store)?;
         let state = current.shared_document.ok_or(E::MissingAuthority)?;
         observed.verify_current(self, caller, &account, state)?;
         let revision = match state {
             MemorySharedDocumentState::FreshAbsent => NonZeroU64::MIN,
-            MemorySharedDocumentState::Present { revision, .. } => revision.checked_add(1).ok_or(E::Overflow)?,
+            MemorySharedDocumentState::Present { revision, .. } => {
+                revision.checked_add(1).ok_or(E::Overflow)?
+            }
         };
         let saved = MemorySharedDocumentState::Present { revision, document };
         current.shared_document = Some(saved);
-        Ok(NativePinnedMemorySharedDocumentObservation { repository: self, account, state: saved })
+        Ok(NativePinnedMemorySharedDocumentObservation {
+            repository: self,
+            account,
+            state: saved,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::super::{SyntheticBirthAccount, SyntheticBirthRealm, SyntheticCeraSeed};
+    use super::*;
     use dof100_domain::native_encoded_name::VERIFIED_NATIVE_NAME_PROFILE_ID;
 
     #[test]
     fn private_overflow_fixture_does_not_publish_or_mutate_account() {
         let realm = NativeRealmKey::new(NonZeroU64::MIN);
         let owner = AccountId::new(1).unwrap();
-        let repo = MemoryNativeBirthRepository::new_pinned_synthetic(SyntheticBirthRealm {
-            realm, world_revision: 1, next_id: 1, configured_max: 5,
-            accounts: vec![SyntheticBirthAccount {
-                owner, roster_revision: 1, wallet: Some(SyntheticCeraSeed { amount: 0, revision: 1 }),
-            }],
-        }, VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap();
+        let repo = MemoryNativeBirthRepository::new_pinned_synthetic(
+            SyntheticBirthRealm {
+                realm,
+                world_revision: 1,
+                next_id: 1,
+                configured_max: 5,
+                accounts: vec![SyntheticBirthAccount {
+                    owner,
+                    roster_revision: 1,
+                    wallet: Some(SyntheticCeraSeed {
+                        amount: 0,
+                        revision: 1,
+                    }),
+                }],
+            },
+            VERIFIED_NATIVE_NAME_PROFILE_ID,
+        )
+        .unwrap();
         {
             // Private corruption/boundary fixture only, not a public restoration path.
             let mut guard = repo.realm.write().unwrap();
             let (_, state) = guard.pinned_mut().unwrap();
             state.shared_document = Some(MemorySharedDocumentState::Present {
-                revision: NonZeroU64::MAX, document: NativeFreshSharedDocument::genesis(),
+                revision: NonZeroU64::MAX,
+                document: NativeFreshSharedDocument::genesis(),
             });
         }
-        let observed = repo.observe_fresh_shared_document(realm, VERIFIED_NATIVE_NAME_PROFILE_ID, owner).unwrap();
-        assert_eq!(repo.save_fresh_shared_document(owner, &observed, NativeFreshSharedDocument::genesis()).err(), Some(MemoryNativeSharedDocumentError::Overflow));
-        let actual = repo.observe_fresh_shared_document(realm, VERIFIED_NATIVE_NAME_PROFILE_ID, owner).unwrap();
+        let observed = repo
+            .observe_fresh_shared_document(realm, VERIFIED_NATIVE_NAME_PROFILE_ID, owner)
+            .unwrap();
+        assert_eq!(
+            repo.save_fresh_shared_document(owner, &observed, NativeFreshSharedDocument::genesis())
+                .err(),
+            Some(MemoryNativeSharedDocumentError::Overflow)
+        );
+        let actual = repo
+            .observe_fresh_shared_document(realm, VERIFIED_NATIVE_NAME_PROFILE_ID, owner)
+            .unwrap();
         assert_eq!(actual.revision(), observed.revision());
         assert_eq!(actual.document(), observed.document());
         assert_eq!(actual.account(), observed.account());

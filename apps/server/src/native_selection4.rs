@@ -110,8 +110,13 @@ impl<'a> NativeSelection4Service<'a> {
     ) -> Result<NativePinnedMemorySelectionAdmission<'a>, NativeSelection4Error> {
         let request = NativeSelection4Request::decode(body)
             .map_err(|_| NativeSelection4Error::InvalidRequest)?;
-        self.repository.observe_document_confirmed_selection_admission(
-            caller, &issued.list, request.roster_index(), document,
-        ).map_err(NativeSelection4Error::Storage)
+        self.repository
+            .observe_document_confirmed_selection_admission(
+                caller,
+                &issued.list,
+                request.roster_index(),
+                document,
+            )
+            .map_err(NativeSelection4Error::Storage)
     }
 }

@@ -27,7 +27,9 @@ use std::sync::RwLock;
 #[path = "memory_native_pinned_shared_document.rs"]
 mod shared_document;
 pub(super) use shared_document::MemorySharedDocumentState;
-pub use shared_document::{MemoryNativeSharedDocumentError, NativePinnedMemorySharedDocumentObservation};
+pub use shared_document::{
+    MemoryNativeSharedDocumentError, NativePinnedMemorySharedDocumentObservation,
+};
 
 #[path = "memory_native_pinned_selection.rs"]
 mod selection;
