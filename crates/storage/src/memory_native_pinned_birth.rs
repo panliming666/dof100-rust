@@ -3,6 +3,8 @@ use super::{
     BirthStateTransition, MemoryNativeBirthError as E, MemoryNativeBirthRepository,
     NativeCeraObservation, NativeLiveQuestLedger, RealmMode, RealmState, SyntheticBirthRealm,
 };
+use crate::native_live_roster::{NativeLiveRosterRow, NativeLiveRosterSnapshot};
+use dof100_domain::native_birth_item_ledger::BirthEquipmentPosition;
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey, NativeRosterAccount,
     native_birth_item_ledger::NativeBirthItemLedger,
@@ -20,8 +22,6 @@ use dof100_domain::{
     native_skill179::NativeSkill179State,
     native_starter_move::{NativeStarterMoveState, StarterMoveScope},
 };
-use crate::native_live_roster::{NativeLiveRosterRow, NativeLiveRosterSnapshot};
-use dof100_domain::native_birth_item_ledger::BirthEquipmentPosition;
 use std::sync::RwLock;
 
 #[path = "memory_native_pinned_fresh_deletion.rs"]
@@ -276,7 +276,10 @@ impl RealmState<NativePinnedCommittedRoleRecord> {
                         if item.quantity != 1 {
                             return Err(E::AllocationMismatch);
                         }
-                        worn.push((slot.actor_slot(), u32::try_from(item.item.get()).map_err(|_| E::AllocationMismatch)?));
+                        worn.push((
+                            slot.actor_slot(),
+                            u32::try_from(item.item.get()).map_err(|_| E::AllocationMismatch)?,
+                        ));
                     }
                     BirthEquipmentPosition::Bag(_) => {}
                     BirthEquipmentPosition::WornTitle => return Err(E::AllocationMismatch),
