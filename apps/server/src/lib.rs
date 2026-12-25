@@ -381,3 +381,5 @@ pub mod native_early_quest561;
 pub mod native_completed_quest342;
 
 pub mod native_early_c31_parts;
+
+pub mod native_early_completed_snapshot_parts;
