@@ -90,12 +90,22 @@ fn actual_job9_route_has_six_room_first_deaths_including_observed_61012_actor401
             xp = plan.progression().unwrap().after;
             ledger = plan.next().clone();
             let replay = request(&ledger, room.map, actor);
-            assert_eq!(observe_native_job9_first_wear(&ledger, xp, scope(), replay), Ok(None));
+            assert_eq!(
+                observe_native_job9_first_wear(&ledger, xp, scope(), replay),
+                Ok(None)
+            );
         }
     }
     assert_eq!(
         attempts,
-        [(61008, 401), (61009, 401), (61010, 401), (61011, 401), (61012, 401), (61013, 401)]
+        [
+            (61008, 401),
+            (61009, 401),
+            (61010, 401),
+            (61011, 401),
+            (61012, 401),
+            (61013, 401)
+        ]
     );
     assert_eq!(ledger.credited_count(), 16);
     assert_eq!(xp.total_exp(), 1248);
@@ -110,11 +120,16 @@ fn first_death_is_first_actual_actor_not_a_fixed_actor_number() {
         .unwrap()
         .unwrap();
     assert_eq!(observation.actor(), 402);
-    let plan = ledger.plan_observed_death(second_number_first.death, xp).unwrap();
+    let plan = ledger
+        .plan_observed_death(second_number_first.death, xp)
+        .unwrap();
     let new_ledger = plan.next();
     let new_xp = plan.progression().unwrap().after;
     let first_number_second = request(new_ledger, 61008, 401);
-    assert_eq!(observe_native_job9_first_wear(new_ledger, new_xp, scope(), first_number_second), Ok(None));
+    assert_eq!(
+        observe_native_job9_first_wear(new_ledger, new_xp, scope(), first_number_second),
+        Ok(None)
+    );
 }
 
 #[test]
@@ -124,28 +139,55 @@ fn unknown_ineligible_or_stale_event_never_creates_a_wear_boundary() {
     let valid = request(&ledger, 61008, 401);
     let mut q = valid;
     q.scope.assets.revision += 1;
-    assert_eq!(observe_native_job9_first_wear(&ledger, xp, scope(), q), Err(E::WrongScope));
+    assert_eq!(
+        observe_native_job9_first_wear(&ledger, xp, scope(), q),
+        Err(E::WrongScope)
+    );
     q = valid;
     q.death.scope.run = NonZeroU64::new(9).unwrap();
-    assert_eq!(observe_native_job9_first_wear(&ledger, xp, scope(), q), Err(E::WrongScope));
+    assert_eq!(
+        observe_native_job9_first_wear(&ledger, xp, scope(), q),
+        Err(E::WrongScope)
+    );
     q = valid;
     q.death.expected_revision -= 1;
-    assert_eq!(observe_native_job9_first_wear(&ledger, xp, scope(), q), Err(E::Death(NativeJob9TutorialXpError::Stale)));
+    assert_eq!(
+        observe_native_job9_first_wear(&ledger, xp, scope(), q),
+        Err(E::Death(NativeJob9TutorialXpError::Stale))
+    );
     q = valid;
     q.death.actor = 409;
-    assert_eq!(observe_native_job9_first_wear(&ledger, xp, scope(), q), Err(E::Death(NativeJob9TutorialXpError::UnknownActor)));
+    assert_eq!(
+        observe_native_job9_first_wear(&ledger, xp, scope(), q),
+        Err(E::Death(NativeJob9TutorialXpError::UnknownActor))
+    );
     q = valid;
     q.alive = None;
-    assert_eq!(observe_native_job9_first_wear(&ledger, xp, scope(), q), Err(E::UnknownFacts));
+    assert_eq!(
+        observe_native_job9_first_wear(&ledger, xp, scope(), q),
+        Err(E::UnknownFacts)
+    );
     q = valid;
     q.scene_removal = Some(true);
-    assert_eq!(observe_native_job9_first_wear(&ledger, xp, scope(), q), Err(E::Ineligible));
+    assert_eq!(
+        observe_native_job9_first_wear(&ledger, xp, scope(), q),
+        Err(E::Ineligible)
+    );
     q = valid;
     q.settlement_published = Some(true);
-    assert_eq!(observe_native_job9_first_wear(&ledger, xp, scope(), q), Err(E::Ineligible));
+    assert_eq!(
+        observe_native_job9_first_wear(&ledger, xp, scope(), q),
+        Err(E::Ineligible)
+    );
     q = valid;
     q.acceleration_active = Some(true);
-    assert_eq!(observe_native_job9_first_wear(&ledger, xp, scope(), q), Err(E::Ineligible));
+    assert_eq!(
+        observe_native_job9_first_wear(&ledger, xp, scope(), q),
+        Err(E::Ineligible)
+    );
     let incorrect_xp = OriginalLevelXp::restore(1, 78).unwrap();
-    assert_eq!(observe_native_job9_first_wear(&ledger, incorrect_xp, scope(), valid), Err(E::Death(NativeJob9TutorialXpError::InconsistentExperience)));
+    assert_eq!(
+        observe_native_job9_first_wear(&ledger, incorrect_xp, scope(), valid),
+        Err(E::Death(NativeJob9TutorialXpError::InconsistentExperience))
+    );
 }
