@@ -30,3 +30,5 @@
 补充女魔法师 job3，固定原表 d7c77aef 含raw0及branch1..5六行；`initial-job-skills.json` ed772037 的branch0..5各7/8/12/14/9/6条非空，`awakening-profiles.json`2a27044d 五分支各三阶段50/75/100；四维不成对假设，尤其branch2原3.8/3.7/5.3/5.2，branch5负重成长300而其余250。保留199组旧golden，新增25组独立源数值，共224；完整数值范围测试扩job3。男魔法师非零仍不接；无真实状态、角色授权、登录、网络或存储。
 
 补充男圣职者 job4，固定原表 d7c77aef 仅raw0+有效branch1..4。`initial-job-skills.json` ed772037 的branch0..5为7/12/9/11/9/10条，且 `awakening-profiles.json`2a27044d 残留branch5 stage1/2；然而 `SkillBranches.HasBranch` 明确与 `CharacterStats.HasBranch` 求交，原成长表无branch5，不允许仅据孤立技能/觉醒集合伪造第五成长行。有效1..4各三阶段50/75/100。保留224旧golden，另加20组独立源数据，总244；branch2原四维增量5.2/5/3.9/3.9，各初值亦独立。无真实人物、状态、登录、网络或数据库。
+
+补充暗夜使者 job6：原成长 d7c77aef 仅raw0+有效branch1..4；技能表 ed772037 各branch0..5为7/8/9/10/9/**0**，即使 awakening-profiles 2a27044d 残留branch5 stage1/2，原成长缺行故拒绝。1..4的真实三阶段50/75/100。原branch3 fire growth **0.05** 是当前首个非整数十分位源斜率；仅这项保持原 C# `(base+growth*n)*10.0` 的binary64计算顺序与Math.Round midpoint-to-even，不能将源斜率先四舍五入或假定精确十进制半点。独立源数据测试全100级（例如Lv6真half-even2、Lv30浮点14.500000000000002→15），非C#实际抓包/执行测试。保留244旧golden、新20共264；不接真实人物、状态、登录、网络或DB。

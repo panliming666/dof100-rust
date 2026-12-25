@@ -16,10 +16,10 @@ pub struct NativeOriginalBaseStats {
     body: [u8; NATIVE_BASE_STATS_BYTES],
 }
 
-// All supported original branch0 base and growth numbers have at most one
-// decimal place. Represent exact tenths here rather than rounding binary
-// floating point. C# Math.Round(value*10) returns these same integral
-// values throughout Lv1..100; no half-ties occur for these rows.
+// All supported base and growth numbers except the original job6 branch3
+// fire growth have at most one decimal place; store exact tenths for those.
+// The fractional fire growth retains the original binary64 multiplication
+// order and round-to-nearest-even behaviour rather than rounding its slope.
 #[derive(Clone, Copy)]
 struct Career {
     hp: (i32, i32),
@@ -32,6 +32,7 @@ struct Career {
     mp_regen: (i32, i32),
     hit_recovery: (i32, i32),
     fire: i32,
+    fire_growth: f64,
     water: i32,
     dark: i32,
     light: i32,
@@ -52,6 +53,7 @@ const JOB0: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (6000, 15),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 200,
     light: -200,
@@ -72,6 +74,7 @@ const JOB1: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (6000, 15),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: -200,
     light: 200,
@@ -92,6 +95,7 @@ const JOB2: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (6000, 10),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 0,
     light: 0,
@@ -112,6 +116,7 @@ const JOB5: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (5500, 10),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 0,
     light: 0,
@@ -132,6 +137,7 @@ const JOB7: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (6000, 15),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: -200,
     light: 200,
@@ -217,6 +223,7 @@ const JOB9: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (6000, 15),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 200,
     light: -200,
@@ -237,6 +244,7 @@ const JOB10: Career = Career {
     mp_regen: (800, 40),
     hit_recovery: (5000, 10),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 0,
     light: 0,
@@ -257,6 +265,7 @@ const JOB11: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (6000, 15),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 200,
     light: -200,
@@ -277,6 +286,7 @@ const JOB3: Career = Career {
     mp_regen: (800, 40),
     hit_recovery: (5000, 10),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 0,
     light: 0,
@@ -297,6 +307,7 @@ const JOB4: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (5000, 10),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 0,
     light: 0,
@@ -317,6 +328,7 @@ const JOB8: Career = Career {
     mp_regen: (800, 40),
     hit_recovery: (5000, 10),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 0,
     light: 0,
@@ -337,6 +349,7 @@ const JOB14: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (5000, 10),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 0,
     light: 0,
@@ -357,6 +370,7 @@ const JOB6: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (6000, 15),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 0,
     light: 0,
@@ -377,6 +391,7 @@ const JOB12: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (6000, 15),
     fire: 50,
+    fire_growth: 0.0,
     water: 50,
     dark: 50,
     light: 50,
@@ -397,6 +412,7 @@ const JOB13: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (6000, 15),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 0,
     light: 0,
@@ -417,6 +433,7 @@ const JOB15: Career = Career {
     mp_regen: (500, 25),
     hit_recovery: (6000, 15),
     fire: 0,
+    fire_growth: 0.0,
     water: 0,
     dark: 0,
     light: 0,
@@ -829,6 +846,59 @@ const JOB4_BRANCH4: Career = Career {
     ..JOB4
 };
 
+const JOB6_BRANCH1: Career = Career {
+    hp: (1700, 475),
+    mp: (1500, 225),
+    strength: (75, 53),
+    vitality: (55, 45),
+    intelligence: (65, 42),
+    spirit: (45, 40),
+    load: (430_000, 2700),
+    mp_regen: (500, 30),
+    hit_recovery: (6000, 20),
+    ..JOB6
+};
+
+const JOB6_BRANCH2: Career = Career {
+    hp: (1700, 375),
+    mp: (1500, 325),
+    strength: (75, 47),
+    vitality: (55, 35),
+    intelligence: (65, 53),
+    spirit: (45, 45),
+    load: (430_000, 2700),
+    mp_regen: (500, 40),
+    hit_recovery: (6000, 10),
+    ..JOB6
+};
+
+const JOB6_BRANCH3: Career = Career {
+    hp: (1700, 350),
+    mp: (1500, 350),
+    strength: (75, 45),
+    vitality: (55, 35),
+    intelligence: (65, 55),
+    spirit: (45, 45),
+    load: (430_000, 2700),
+    mp_regen: (500, 50),
+    hit_recovery: (6000, 10),
+    fire_growth: 0.05,
+    ..JOB6
+};
+
+const JOB6_BRANCH4: Career = Career {
+    hp: (1700, 450),
+    mp: (1500, 250),
+    strength: (75, 55),
+    vitality: (55, 45),
+    intelligence: (65, 40),
+    spirit: (45, 40),
+    load: (430_000, 2700),
+    mp_regen: (500, 30),
+    hit_recovery: (6000, 20),
+    ..JOB6
+};
+
 fn put_u32(body: &mut [u8], offset: usize, value: i32) {
     body[offset..offset + 4].copy_from_slice(&(value.max(0) as u32).to_le_bytes());
 }
@@ -885,6 +955,10 @@ fn verified_branch_stats(job: u8, level: u8, raw_grow: u8) -> Result<Career, Nat
         (4, 2) => JOB4_BRANCH2,
         (4, 3) => JOB4_BRANCH3,
         (4, 4) => JOB4_BRANCH4,
+        (6, 1) => JOB6_BRANCH1,
+        (6, 2) => JOB6_BRANCH2,
+        (6, 3) => JOB6_BRANCH3,
+        (6, 4) => JOB6_BRANCH4,
         _ => return Err(NativeBaseStatsError::UnsupportedCareer),
     };
     let minimum = match raw_grow >> 4 {
@@ -922,6 +996,7 @@ impl NativeOriginalBaseStats {
             (5, 0) => JOB5,
             (5, _) => verified_branch_stats(job, level, raw_grow)?,
             (6, 0) => JOB6,
+            (6, _) => verified_branch_stats(job, level, raw_grow)?,
             (7, 0) => JOB7,
             (7, _) => verified_branch_stats(job, level, raw_grow)?,
             (8, 0) => JOB8,
@@ -946,7 +1021,15 @@ impl NativeOriginalBaseStats {
         put_u16(&mut body, 14, scaled(career.spirit));
         // Four elemental resistances remain SIGNED tenths. The 18
         // status resistance fields follow the original zero layout.
-        put_i16(&mut body, 16, career.fire);
+        let fire = if career.fire_growth == 0.0 {
+            career.fire
+        } else {
+            // Original CharacterStats.ComputeBase then ToTenths:
+            // Math.Round((base + growth * n) * 10.0), midpoint to even.
+            let grown = f64::from(career.fire) / 10.0 + career.fire_growth * f64::from(n);
+            (grown * 10.0).round_ties_even() as i32
+        };
+        put_i16(&mut body, 16, fire);
         put_i16(&mut body, 18, career.water);
         put_i16(&mut body, 20, career.dark);
         put_i16(&mut body, 22, career.light);
