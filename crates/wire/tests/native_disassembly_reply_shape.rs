@@ -9,8 +9,7 @@ const C26_REQUEST: [u8; 12] = [0, 255, 255, 0x11, 0x22, 0x33, 0x44, 2, 64, 0, 9,
 const C26_REPLY: [u8; 40] = [
     1, 2, 64, 0, 9, 0, 0, 255, 255, 3,
     // Two independent 3037 grants to the same original fixed position367.
-    0x6f, 1, 0xdd, 0x0b, 0, 0, 5, 0, 0, 0,
-    0x6f, 1, 0xdd, 0x0b, 0, 0, 7, 0, 0, 0,
+    0x6f, 1, 0xdd, 0x0b, 0, 0, 5, 0, 0, 0, 0x6f, 1, 0xdd, 0x0b, 0, 0, 7, 0, 0, 0,
     // Independent ordinary non-pool grant, not an account balance.
     121, 0, 0x62, 0x0c, 0, 0, 1, 0, 0, 0,
 ];
@@ -24,9 +23,21 @@ fn original_c26_success_shape_retains_repeated_slot_grants_in_order() {
     assert_eq!(
         result.grants_in_source_order(),
         &[
-            NativeDisassemblyGrantRow { slot: 367, item: 3037, granted: 5 },
-            NativeDisassemblyGrantRow { slot: 367, item: 3037, granted: 7 },
-            NativeDisassemblyGrantRow { slot: 121, item: 3170, granted: 1 },
+            NativeDisassemblyGrantRow {
+                slot: 367,
+                item: 3037,
+                granted: 5
+            },
+            NativeDisassemblyGrantRow {
+                slot: 367,
+                item: 3037,
+                granted: 7
+            },
+            NativeDisassemblyGrantRow {
+                slot: 121,
+                item: 3170,
+                granted: 1
+            },
         ]
     );
 }
@@ -36,15 +47,18 @@ fn original_c235_only_has_two_trailing_reported_fields() {
     let request_bytes = [0x34, 0x12, 0, 1, 10, 0];
     let request = NativeDisassemblyRequest::decode(235, &request_bytes).unwrap();
     let reply = [
-        1, 1, 10, 0, 0, 0x34, 0x12, 1,
-        0x70, 1, 0xbe, 0x0c, 0, 0, 3, 0, 0, 0,
-        0x78, 0x56, 0x34, 0x12, 0x22, 0, 0, 0,
+        1, 1, 10, 0, 0, 0x34, 0x12, 1, 0x70, 1, 0xbe, 0x0c, 0, 0, 3, 0, 0, 0, 0x78, 0x56, 0x34,
+        0x12, 0x22, 0, 0, 0,
     ];
     let result = NativeDisassemblyReplyShape::decode(&request, &reply).unwrap();
     assert_eq!(result.raw(), &reply);
     assert_eq!(
         result.grants_in_source_order(),
-        &[NativeDisassemblyGrantRow { slot: 368, item: 3262, granted: 3 }]
+        &[NativeDisassemblyGrantRow {
+            slot: 368,
+            item: 3262,
+            granted: 3
+        }]
     );
     assert_eq!(
         result.own_machine_fields(),
