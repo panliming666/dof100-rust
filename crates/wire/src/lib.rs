@@ -440,3 +440,9 @@ mod native_disassembly_reply_shape;
 pub use native_disassembly_reply_shape::{
     NativeDisassemblyGrantRow, NativeDisassemblyReplyShape, NativeOwnMachineReplyFields,
 };
+
+mod native_ground_pickup;
+pub use native_ground_pickup::{
+    GROUND_PICKUP39_KEY, GROUND_PICKUP43_REPLY_KEY, GroundPickup39Fields, GroundPickup39Shape,
+    GroundPickup43ReplyShape, GroundPickup43Request,
+};
