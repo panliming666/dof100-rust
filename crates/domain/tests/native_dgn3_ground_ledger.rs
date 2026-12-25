@@ -377,7 +377,10 @@ mod pickup {
 
         let req = request(&run, &ledger, 202001);
         let item = observe_native_dgn3_pickup(&ledger, &run, req, Lifecycle::Unpicked).unwrap();
-        assert_eq!(item.record().item().kind(), NativeDgn3GroundKind::OrdinaryStack);
+        assert_eq!(
+            item.record().item().kind(),
+            NativeDgn3GroundKind::OrdinaryStack
+        );
         assert_eq!(item.record().item().count(), 1);
         assert_eq!(item.decision(), Decision::FirstOrdinaryBagIntent);
         // A synthetic descriptive slot, not the actual allocation of this
@@ -465,7 +468,12 @@ mod pickup {
         }
         let req = request(&run, &ledger, 202001);
         let item = observe_native_dgn3_pickup(&ledger, &run, req, Lifecycle::Unpicked).unwrap();
-        for wrong in [PriorKind::Gold, PriorKind::OrdinaryBag { saved_slot: u16::MAX }] {
+        for wrong in [
+            PriorKind::Gold,
+            PriorKind::OrdinaryBag {
+                saved_slot: u16::MAX,
+            },
+        ] {
             let wrong = NativeDgn3PreviouslyObservedPickup {
                 identity: item.source(),
                 record: item.record(),
