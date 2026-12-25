@@ -1,0 +1,35 @@
+name: Rust 原版清图结算与账号金币挑战专项
+on:
+  push:
+    branches: ['ci/rust-native-clear-challenge-data']
+permissions:
+  contents: read
+jobs:
+  source-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ['1.85.0', '1.100.1']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        id: tools
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt --component clippy
+      - name: Check formatting
+        if: matrix.toolchain == '1.100.1'
+        run: cargo +1.100.1 fmt --all --check
+      - name: Exact ordinary gameplay data tests
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cargo +${{ matrix.toolchain }} test --locked -p dof100-domain --test native_adventure_gain_gold | tee "$RUNNER_TEMP/gold.log"
+          test "$(grep -Fc 'test result: ok. 6 passed; 0 failed;' "$RUNNER_TEMP/gold.log")" = 1
+          cargo +${{ matrix.toolchain }} test --locked -p dof100-wire --test native_story_clear46_data | tee "$RUNNER_TEMP/clear.log"
+          test "$(grep -Fc 'test result: ok. 4 passed; 0 failed;' "$RUNNER_TEMP/clear.log")" = 1
+      - name: Strict domain and wire lint
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.toolchain == '1.100.1' }}
+        run: cargo +1.100.1 clippy --locked -p dof100-domain -p dof100-wire --all-targets -- -D warnings
