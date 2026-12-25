@@ -42,6 +42,9 @@ use std::{num::NonZeroU64, path::Path};
 #[path = "pinned_native_job9_materials.rs"]
 mod materials;
 pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterialConfig};
+#[path = "pinned_native_job9_room_session.rs"]
+mod room_session;
+pub use room_session::{SyntheticSqlJob9StoryRoomSession,SyntheticSqlJob9RoomHostObservation,MysqlPinnedJob9RoomObservation};
 
 pub struct SyntheticMysqlPinnedQuestConfig {
     inner: SyntheticMysqlPinnedSkillConfig,
@@ -463,6 +466,10 @@ impl MysqlPinnedJob9QuestRepository {
         observed: TrustedNativeJob9StoryEntrance,
         body: &[u8],
     ) -> Result<MysqlPinnedJob9QuestCurrentRole, E> {
+        self.accept_c16_inner(caller,selected,observed,body,None).map(|(role,_)|role)
+    }
+    fn accept_c16_inner(&self,caller:AccountId,selected:&MysqlPinnedJob9QuestSelection<'_>,observed:TrustedNativeJob9StoryEntrance,body:&[u8],effects:Option<dof100_server::native_job9_story_room_session_plan::NativeJob9StoryRoomEffects>)->Result<(MysqlPinnedJob9QuestCurrentRole,Option<room_session::RoomAnchor>),E>{
+        if effects.is_some() && self.inner.base.config.namespace!=PinnedSkillNamespace::Material15{return Err(E::StageUnsupportedScope);}
         if !std::ptr::eq(self, selected.repository) || selected.current.account.owner != caller {
             return Err(E::WrongRepository);
         }
@@ -480,6 +487,11 @@ impl MysqlPinnedJob9QuestRepository {
             let entry=current.entry.role_record();
             let paid=entry.plan_paid(role.identity(),role.birth().profile(),observed.day,observed.run)?;
             let world=before.revision.checked_add(1).ok_or(E::InvalidRecord)?;
+            let prepared=if let Some(effects)=effects {
+                let materials=materials::read_materials(tx,&before,self.inner.realm(),caller)?;
+                let room=room_session::prepare_after_debit(&current,plan.after(),paid.state(),world,&materials,effects)?;
+                Some((materials,room,effects))
+            }else{None};
             tx.exec_drop(
                 "UPDATE pinned_skill_roles SET role_revision=?,live_payload=?,entry_revision=?,entry_payload=? WHERE realm_id=? AND owner_id=? AND role_id=? AND role_revision=? AND live_payload=? AND entry_revision=? AND entry_payload=?",
                 (plan.after().revision(),plan.after_bytes(),paid.revision(),paid.bytes(),self.inner.realm().get(),caller.get(),role.identity().id.get(),role.revision(),plan.before_bytes(),entry.revision(),entry.bytes())
@@ -503,7 +515,12 @@ impl MysqlPinnedJob9QuestRepository {
                 ||before.caller_roles.len()!=after.caller_roles.len()
                 ||before.caller_roles.iter().any(|(id,row)|*id!=role.identity().id&&after.caller_roles.get(id)!=Some(row))
             {return Err(E::InvalidRecord);}
-            Ok(MysqlPinnedJob9QuestCurrentRole{row:actual})
+            let session=if let Some((old_materials,staged,effects))=prepared{
+                let materials=materials::read_materials(tx,&after,self.inner.realm(),caller)?;
+                if materials!=old_materials{return Err(E::InvalidRecord);}
+                Some(room_session::verify_committed_candidate(&actual,materials,staged,effects)?)
+            }else{None};
+            Ok((MysqlPinnedJob9QuestCurrentRole{row:actual},session))
         })
     }
 }
