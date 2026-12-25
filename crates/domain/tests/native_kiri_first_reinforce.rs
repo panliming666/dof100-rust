@@ -1,7 +1,9 @@
 use dof100_domain::{
     AccountId, CharacterId, NativeRealmKey,
     native_kiri_first_reinforce::*,
-    native_shared_materials::{SharedMaterialBalances, SharedMaterialKind as K, SharedMaterialRow, SharedMaterialScope},
+    native_shared_materials::{
+        SharedMaterialBalances, SharedMaterialKind as K, SharedMaterialRow, SharedMaterialScope,
+    },
 };
 use std::num::NonZeroU64;
 
