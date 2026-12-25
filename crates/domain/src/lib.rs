@@ -524,3 +524,5 @@ pub mod native_job10_tp_display;
 pub mod native_title_count_metadata;
 pub mod native_world_tree_town_metadata;
 pub mod native_worn_craft_display;
+
+pub mod native_pet_quest_step_metadata;
