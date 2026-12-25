@@ -3,9 +3,7 @@ use dof100_domain::{
     native_hunt_batch::{
         HuntBatchError, HuntSnapshotRow, HuntSnapshotVersion, TrustedHuntSnapshot, plan_hunt_batch,
     },
-    native_hunts::{
-        HuntEligibility, HuntKind, NativeHuntError, VerifiedHuntCredit, project_quest,
-    },
+    native_hunts::{HuntEligibility, HuntKind, NativeHuntError, VerifiedHuntCredit, project_quest},
 };
 
 const ELIGIBLE: HuntEligibility = HuntEligibility {
@@ -59,12 +57,17 @@ fn check_sequence(
 ) {
     let input = snapshot(vec![row(quest, before)]);
     let original = input.clone();
-    let proposal = plan_hunt_batch(&input, version(7), credit).unwrap().unwrap();
+    let proposal = plan_hunt_batch(&input, version(7), credit)
+        .unwrap()
+        .unwrap();
     assert_eq!(proposal.base_version(), version(7));
     assert_eq!(proposal.changed_quests(), &[quest]);
     assert_eq!(proposal.candidate_rows(), &[row(quest, after)]);
     let progress = project_quest(quest, &proposal.candidate_rows()[0].counts).unwrap();
-    assert_eq!((progress.total_remaining, progress.packed_remaining), (total, packed));
+    assert_eq!(
+        (progress.total_remaining, progress.packed_remaining),
+        (total, packed)
+    );
     assert_eq!(input, original);
 }
 
@@ -93,14 +96,7 @@ fn native_674_production_oracle_sequence() {
         1,
         0x40000,
     );
-    check_sequence(
-        674,
-        &[1, 1, 0],
-        event(163, 59046, 2),
-        &[1, 1, 1],
-        0,
-        0,
-    );
+    check_sequence(674, &[1, 1, 0], event(163, 59046, 2), &[1, 1, 1], 0, 0);
 }
 
 #[test]
@@ -113,7 +109,10 @@ fn one_verified_event_plans_every_known_matching_quest_together() {
         .unwrap()
         .unwrap();
     assert_eq!(plan.changed_quests(), &[3520, 13041]);
-    assert_eq!(plan.candidate_rows(), &[row(3520, &[1, 0]), row(13041, &[11, 0])]);
+    assert_eq!(
+        plan.candidate_rows(),
+        &[row(3520, &[1, 0]), row(13041, &[11, 0])]
+    );
     assert_eq!(input, original);
 }
 
@@ -164,7 +163,10 @@ fn cap_preserves_existing_over_goal_and_other_counts() {
         &[row(3520, &[26, 1]), row(13041, &[1, 0])]
     );
     let capped = snapshot(vec![row(3520, &[25, 1])]);
-    assert_eq!(plan_hunt_batch(&capped, version(7), event(80, 61803, 0)), Ok(None));
+    assert_eq!(
+        plan_hunt_batch(&capped, version(7), event(80, 61803, 0)),
+        Ok(None)
+    );
 }
 
 #[test]
@@ -179,7 +181,13 @@ fn cannot_use_an_incomplete_filtered_mixed_or_duplicate_list() {
         Err(HuntBatchError::MismatchedActiveSet)
     );
     assert_eq!(
-        TrustedHuntSnapshot::new(version(7), true, &[3520, 674], &[3520, 674], vec![known.clone()]),
+        TrustedHuntSnapshot::new(
+            version(7),
+            true,
+            &[3520, 674],
+            &[3520, 674],
+            vec![known.clone()]
+        ),
         Err(HuntBatchError::MismatchedActiveSet)
     );
     assert_eq!(
@@ -210,7 +218,9 @@ fn cannot_use_an_incomplete_filtered_mixed_or_duplicate_list() {
             &[3520, 2942],
             vec![known, row(2942, &[0, 0])],
         ),
-        Err(HuntBatchError::Native(NativeHuntError::DeferredCreditSource))
+        Err(HuntBatchError::Native(
+            NativeHuntError::DeferredCreditSource
+        ))
     );
 }
 
