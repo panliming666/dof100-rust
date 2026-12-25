@@ -1,7 +1,11 @@
 //! Closed, already-authorized synthetic account creation bridge, not authentication or networking.
+use crate::{
+    NativeCreation5PreparationError, NativeCreation5ReceiptFacts, NativeCreation5ReplyParts,
+    NativeCreation5RequestScope, NativeCreation5WalletFacts, parse_native_creation5_request,
+    project_native_creation5_parts,
+};
 use dof100_domain::{
-    AccountId, NativeRealmKey, NativeRosterError,
-    native_encoded_name::NativeEncodedNameError,
+    AccountId, NativeRealmKey, NativeRosterError, native_encoded_name::NativeEncodedNameError,
     native_pinned_birth_candidate::NativePinnedBirthCandidateError,
     native_pinned_roster::NativePinnedRosterError,
 };
@@ -10,7 +14,6 @@ use dof100_storage::memory_native_birth::{
     NativePinnedBirthReceipt, NativePinnedCeraObservation,
 };
 use dof100_wire::{NativeCreation5Accepted, NativeCreation5Reply, NativeRoster2};
-use crate::{NativeCreation5PreparationError, NativeCreation5ReceiptFacts, NativeCreation5RequestScope, NativeCreation5ReplyParts, NativeCreation5WalletFacts, parse_native_creation5_request, project_native_creation5_parts};
 
 /// The trusted host, not any C5 bytes, supplies this observation after independently authorizing
 /// the caller and placing it at the synthetic character-list boundary.
@@ -109,11 +112,15 @@ impl<'a> NativeCreation5Service<'a> {
         if &current != before {
             return Err(E::StaleSelection);
         }
-        let wallet = before.wallet().ok_or(E::Storage(MemoryNativeBirthError::UnknownWallet))?;
+        let wallet = before
+            .wallet()
+            .ok_or(E::Storage(MemoryNativeBirthError::UnknownWallet))?;
         let request = match parse_native_creation5_request(scope(before), body) {
             Ok(request) => request,
             Err(NativeCreation5PreparationError::Rejected20) => return Ok(O::Rejected20),
-            Err(NativeCreation5PreparationError::NameProfile(error)) => return Err(E::NameProfile(error)),
+            Err(NativeCreation5PreparationError::NameProfile(error)) => {
+                return Err(E::NameProfile(error));
+            }
         };
         let candidate = match self.repository.plan_pinned_birth(
             authorized_caller,
@@ -134,7 +141,7 @@ impl<'a> NativeCreation5Service<'a> {
         let allocation = candidate.allocation();
         // Prove the reply is representable before publication. Do not expose this proposal.
         NativeCreation5Accepted::new(allocation.roster_index(), allocation.member().name.raw())
-                .map_err(|_| E::InvalidCommittedReceipt)?;
+            .map_err(|_| E::InvalidCommittedReceipt)?;
         let receipt = self
             .repository
             .commit_pinned_birth(authorized_caller, &candidate, before.wallet())
@@ -159,8 +166,12 @@ impl<'a> NativeCreation5Service<'a> {
                 roster: receipt.account().roster(),
                 live_roster: receipt.live_roster(),
             },
-        ).map_err(|_| E::InvalidCommittedReceipt)?;
-        Ok(O::Committed(Box::new(CommittedNativeCreation5 { receipt, parts })))
+        )
+        .map_err(|_| E::InvalidCommittedReceipt)?;
+        Ok(O::Committed(Box::new(CommittedNativeCreation5 {
+            receipt,
+            parts,
+        })))
     }
 }
 

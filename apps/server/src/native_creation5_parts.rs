@@ -4,7 +4,9 @@
 use dof100_domain::{
     AccountId, NativeBirthCareer, NativeRealmKey,
     native_birth_item_ledger::NativeBirthItemLedger,
-    native_encoded_name::{NativeEncodedNameError, NativeEncodedRoleName, VerifiedNativeNameProfile},
+    native_encoded_name::{
+        NativeEncodedNameError, NativeEncodedRoleName, VerifiedNativeNameProfile,
+    },
     native_fresh_role::NativeFreshRoleProfile,
     native_pinned_birth_candidate::NativePinnedBirthCandidate,
     native_pinned_roster::{NativePinnedRosterMember, NativePinnedRosterRequest},
@@ -137,13 +139,25 @@ pub fn project_native_creation5_parts(
         || snapshot.profile != actual.scope.profile
         || snapshot.world_revision != actual.scope.world_revision
         || snapshot.roster_revision != actual.scope.roster_revision
-        || snapshot.rows.iter().map(|row| &row.identity).ne(actual.roster)
+        || snapshot
+            .rows
+            .iter()
+            .map(|row| &row.identity)
+            .ne(actual.roster)
     {
         return Err(E);
     }
-    let created = snapshot.rows.get(usize::from(actual.roster_index)).ok_or(E)?;
-    let mut expected_wear: Vec<_> = candidate.profile().starter_equipment().rows().iter()
-        .map(|row| (row.metadata.slot.actor_slot(), row.metadata.template)).collect();
+    let created = snapshot
+        .rows
+        .get(usize::from(actual.roster_index))
+        .ok_or(E)?;
+    let mut expected_wear: Vec<_> = candidate
+        .profile()
+        .starter_equipment()
+        .rows()
+        .iter()
+        .map(|row| (row.metadata.slot.actor_slot(), row.metadata.template))
+        .collect();
     expected_wear.sort_unstable_by_key(|row| row.0);
     if &created.identity != actual.role_identity
         || created.role_revision != actual.role_revision
@@ -153,17 +167,23 @@ pub fn project_native_creation5_parts(
         return Err(E);
     }
     // All names are already canonical in the actual pinned profile; the wire layer checks shape.
-    let accepted = NativeCreation5Accepted::new(actual.roster_index, actual.role_identity.name.raw())
+    let accepted =
+        NativeCreation5Accepted::new(actual.roster_index, actual.role_identity.name.raw())
+            .map_err(|_| E)?;
+    let rows = snapshot
+        .rows
+        .iter()
+        .map(|row| {
+            NativeRoster2Row::new(
+                row.identity.name.raw().to_vec(),
+                row.identity.birth_career.job(),
+                row.grow,
+                row.level,
+                row.worn.clone(),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()
         .map_err(|_| E)?;
-    let rows = snapshot.rows.iter().map(|row| {
-        NativeRoster2Row::new(
-            row.identity.name.raw().to_vec(),
-            row.identity.birth_career.job(),
-            row.grow,
-            row.level,
-            row.worn.clone(),
-        )
-    }).collect::<Result<Vec<_>, _>>().map_err(|_| E)?;
     let roster = NativeRoster2::new(u16::from(snapshot.configured_slots), rows).map_err(|_| E)?;
     Ok(NativeCreation5ReplyParts {
         ack: NativeCreation5Reply::Accepted(accepted),
