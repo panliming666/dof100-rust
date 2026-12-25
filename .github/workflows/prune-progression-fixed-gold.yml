@@ -1,0 +1,28 @@
+name: 清理已合入Rust 角色经验持久化和教程金币分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-progression-fixed-gold.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "f079673643a1403e9a2db1bb98c3fe7433afe3a8"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "f079673643a1403e9a2db1bb98c3fe7433afe3a8"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent d5b03810fe03fefd0523d5b031048090c65c7390'
+          test "$(git ls-remote origin refs/heads/feature/native-pinned-progression-codec | cut -f1)" = "d5b03810fe03fefd0523d5b031048090c65c7390"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 20e94a59e91adb8361b60234213b78bb48d80614'
+          test "$(git ls-remote origin refs/heads/feature/mysql-pinned-native-progression | cut -f1)" = "20e94a59e91adb8361b60234213b78bb48d80614"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 7cd82690d20cdacde612d83ecb22fd702775eafd'
+          test "$(git ls-remote origin refs/heads/feature/native-memory-fixed-tutorial-gold | cut -f1)" = "7cd82690d20cdacde612d83ecb22fd702775eafd"
+          git push --atomic --force-with-lease=refs/heads/feature/native-pinned-progression-codec:d5b03810fe03fefd0523d5b031048090c65c7390 --force-with-lease=refs/heads/feature/mysql-pinned-native-progression:20e94a59e91adb8361b60234213b78bb48d80614 --force-with-lease=refs/heads/feature/native-memory-fixed-tutorial-gold:7cd82690d20cdacde612d83ecb22fd702775eafd origin :refs/heads/feature/native-pinned-progression-codec :refs/heads/feature/mysql-pinned-native-progression :refs/heads/feature/native-memory-fixed-tutorial-gold
+          test -z "$(git ls-remote origin refs/heads/feature/native-pinned-progression-codec refs/heads/feature/mysql-pinned-native-progression refs/heads/feature/native-memory-fixed-tutorial-gold)"
