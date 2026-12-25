@@ -543,3 +543,95 @@ fn shared_native_material_rules_apply_to_existing_move_without_changing_seria_or
     );
     assert_eq!(row, original);
 }
+
+#[test]
+fn original_5101_then_5102_chain_is_two_immutable_pure_plans() {
+    let r = rules();
+    // Source-known ordinary recipes: 100 raw inputs -> 10 intermediate
+    // inputs -> 1 final item. Both operations are uncommitted candidates.
+    let original = fixture(
+        17_500,
+        0,
+        vec![stack(122, 3228, 40), stack(121, 3228, 60)],
+        vec![],
+        vec![],
+        &r,
+    );
+    let snapshot = original.clone();
+    let first = plan_roger_production(&original, &r, 5101, 10).unwrap();
+    assert_eq!(first.gold_cost, 15_000);
+    assert_eq!(
+        first
+            .debits
+            .iter()
+            .map(|d| (d.slot, d.quantity))
+            .collect::<Vec<_>>(),
+        vec![(121, 60), (122, 40)]
+    );
+    assert_eq!(first.gained, stack(121, 3241, 10));
+    assert_eq!(first.resulting_stack, first.gained);
+    let intermediate = first.replacement();
+    let intermediate_snapshot = intermediate.clone();
+    assert_eq!(intermediate.gold(), 2_500);
+    assert_eq!(count(intermediate, 3228), 0);
+    assert_eq!(count(intermediate, 3241), 10);
+    assert_eq!(count(intermediate, 3240), 0);
+
+    let second = plan_roger_production(intermediate, &r, 5102, 1).unwrap();
+    assert_eq!(second.gold_cost, 2_500);
+    assert_eq!(
+        second.debits,
+        vec![dof100_domain::RogerProductionDebit {
+            slot: 121,
+            item: item(3241),
+            quantity: 10,
+        }]
+    );
+    assert_eq!(second.gained, stack(121, 3240, 1));
+    assert_eq!(second.resulting_stack, second.gained);
+    let final_candidate = second.replacement();
+    assert_eq!(final_candidate.gold(), 0);
+    assert_eq!(count(final_candidate, 3228), 0);
+    assert_eq!(count(final_candidate, 3241), 0);
+    assert_eq!(count(final_candidate, 3240), 1);
+    assert_eq!(final_candidate.owner(), original.owner());
+    assert_eq!(final_candidate.id(), original.id());
+    assert_eq!(final_candidate.native_wear(), original.native_wear());
+    final_candidate
+        .native_bag()
+        .unwrap()
+        .verify_inventory(final_candidate.inventory())
+        .unwrap();
+    assert_eq!(&original, &snapshot);
+    assert_eq!(intermediate, &intermediate_snapshot);
+}
+
+#[test]
+fn original_5102_failure_does_not_change_prior_5101_candidate_or_original() {
+    let r = rules();
+    for (gold, first_quantity, second_error) in [
+        (17_499, 10, E::InsufficientGold),
+        (17_500, 9, E::InsufficientUnlockedMaterials),
+    ] {
+        let original = fixture(
+            gold,
+            0,
+            vec![stack(121, 3228, 100)],
+            vec![],
+            vec![],
+            &r,
+        );
+        let snapshot = original.clone();
+        let first = plan_roger_production(&original, &r, 5101, first_quantity).unwrap();
+        let intermediate = first.replacement();
+        let intermediate_snapshot = intermediate.clone();
+        assert_eq!(count(intermediate, 3241), u64::from(first_quantity));
+        assert_eq!(count(intermediate, 3240), 0);
+        assert_eq!(
+            plan_roger_production(intermediate, &r, 5102, 1),
+            Err(second_error)
+        );
+        assert_eq!(intermediate, &intermediate_snapshot);
+        assert_eq!(original, snapshot);
+    }
+}
