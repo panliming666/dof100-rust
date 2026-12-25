@@ -370,6 +370,7 @@ pub mod content_stage;
 pub mod native_entry_state;
 pub mod native_hunt_batch;
 pub mod native_job9_tutorial_xp;
+pub mod native_job9_tutorial_wear_scope;
 pub mod native_stage_manifest;
 
 pub mod native_early_accept3145;
