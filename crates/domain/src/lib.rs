@@ -414,3 +414,4 @@ pub mod native_dgn3_manual_card;
 pub mod native_expert_shared_recipe;
 
 pub mod native_shared_seria_stage;
+pub mod native_earring_collection_progress;
