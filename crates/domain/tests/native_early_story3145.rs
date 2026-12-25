@@ -119,7 +119,8 @@ fn every_actor_matches_only_original_room_placement_and_template() {
         );
         for &(id, template) in rows {
             let found = hostile_membership(current(map), actor(map, id, template)).unwrap();
-            assert_eq!(found.level, 5);
+            assert_eq!(found.level, if id == 427 { 5 } else { 3 });
+            assert_eq!(found.team_override, (id == 429).then_some(100));
             assert_eq!(found.boss, id == 429);
             assert_eq!(
                 hostile_membership(current(map), actor(map, id, u32::MAX)),
@@ -144,7 +145,8 @@ fn every_actor_matches_only_original_room_placement_and_template() {
         Actor {
             placement: 430,
             template: 107000906,
-            level: 5,
+            level: 3,
+            team_override: Some(0),
             hostile: false,
             boss: false
         }

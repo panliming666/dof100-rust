@@ -35,5 +35,6 @@ jobs:
       - name: Test early native story and wire source contracts
         run: |
           set -euo pipefail
-          cargo test --locked -p dof100-domain --test native_early_story3145 --test native_early_quest_xp --test native_posttutorial_rewards
-          cargo test --locked -p dof100-wire --test quest_finish34 --test town_area36
+          cargo test --locked -p dof100-domain --test native_early_story3145 --test native_early_quest_xp --test native_posttutorial_rewards --test native_early_quest4873 --test native_early_quest_catch_up
+          cargo test --locked -p dof100-wire --test quest_finish34 --test town_area36 --test native_tutorial_exit42
+          cargo test --locked -p dof100-storage --test native_pinned_job9_post_tutorial

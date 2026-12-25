@@ -391,3 +391,9 @@ pub use town_area36::{
     PreparedTownArea36NoSelectionRefusal, TOWN_AREA36, TOWN_AREA36_NO_SELECTION_REPLY_KEY,
     TownArea36Request, TownArea36SelectionObservation,
 };
+
+mod native_tutorial_exit42;
+pub use native_tutorial_exit42::{
+    NATIVE_TUTORIAL_EXIT42_REPLY_KEY, NativeTutorialExit42Request, ObservedOrdinaryTutorialExit42,
+    PreparedOrdinaryTutorialExit42Body,
+};
