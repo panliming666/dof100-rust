@@ -1,14 +1,12 @@
 //! Source-scoped migration inventory: these are existing role-only consumers,
 //! not the new shared-account transaction or an assertion of migrated state.
 use dof100_domain::{
-    native_collection_quests::definitions,
-    roger_production::{ROGER_MATERIAL_IDS, ROGER_RECIPE_IDS, RogerRecipe},
-    seria_shop::{COLORLESS_ITEM, SeriaOffer, SeriaPrice, SeriaTab},
+    COLORLESS_ITEM, ROGER_MATERIAL_IDS, ROGER_RECIPE_IDS, RogerRecipe, SeriaOffer, SeriaPrice,
+    SeriaTab, native_collection_quests::definitions,
 };
 
 const SHARED: [u32; 12] = [
-    3033, 3034, 3035, 3036, 3037, 3262, 10100115, 10100116, 10099773, 10099774, 10099775,
-    10158124,
+    3033, 3034, 3035, 3036, 3037, 3262, 10100115, 10100116, 10099773, 10099774, 10099775, 10158124,
 ];
 
 #[test]
