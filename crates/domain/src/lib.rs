@@ -364,3 +364,5 @@ pub mod native_fixed_tutorial_gold;
 pub mod native_skill179;
 
 pub mod content_stage;
+
+pub mod native_stage_manifest;
