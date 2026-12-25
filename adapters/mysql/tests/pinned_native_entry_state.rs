@@ -1,0 +1,500 @@
+//! Actual isolated schema11 entry data authority and readonly phase plan.
+#![cfg(unix)]
+use dof100_domain::{
+    AccountId, CharacterId, FatigueDay, NativeRealmKey,
+    native_birth_item_ledger::BirthEquipmentPosition,
+    native_encoded_name::VERIFIED_NATIVE_NAME_PROFILE_ID,
+    native_skill179::{Skill179Direction, Skill179Request, Skill179Scene},
+    native_starter_move::{StarterMoveRequest, StarterMoveTarget},
+    native_tutorial::ordinary_tutorial,
+};
+use dof100_mysql_adapter::pinned_native_creation5::{
+    MysqlNativeCreation5Error as C5E, MysqlNativeCreation5Outcome as C5,
+    MysqlNativeCreation5Service,
+};
+use dof100_mysql_adapter::pinned_native_skill::{
+    MysqlPinnedCurrentEntryState, MysqlPinnedSkillError as E, MysqlPinnedSkillRepository,
+    MysqlPinnedSkillSelectionError as S4, MysqlPinnedSkillTutorialStart,
+    SyntheticMysqlPinnedEntryConfig, SyntheticSqlPinnedTownObservation,
+};
+use dof100_storage::{
+    native_pinned_live_codec::NativePinnedLiveSelection,
+    native_pinned_skill_codec::ValidatedNativePinnedSkillPayload,
+    native_shared_document::NativeSharedDocumentRevision as Rev,
+};
+use std::{num::NonZeroU64, path::PathBuf};
+
+const PROFILE: &str = VERIFIED_NATIVE_NAME_PROFILE_ID;
+const NOW: i64 = 1766613600;
+const CJK: &[u8] = &[0xbd, 0xc7, 0xc9, 0xab, 0xbc, 0xd7];
+const NON_BMP: &[u8] = &[0x95, 0x32, 0x82, 0x36];
+fn nz(n: u64) -> NonZeroU64 {
+    NonZeroU64::new(n).unwrap()
+}
+fn realm(n: u64) -> NativeRealmKey {
+    NativeRealmKey::new(nz(n))
+}
+fn owner(n: u64) -> AccountId {
+    AccountId::new(n).unwrap()
+}
+fn id(n: u64) -> CharacterId {
+    CharacterId::new(n).unwrap()
+}
+fn config(r: u64) -> SyntheticMysqlPinnedEntryConfig {
+    let hex = std::env::var("DOF100_MYSQL_TEST_MARKER").expect("schema11 disposable marker");
+    assert_eq!(hex.len(), 32);
+    let mut marker = [0; 16];
+    for (i, byte) in marker.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap();
+    }
+    SyntheticMysqlPinnedEntryConfig::new(
+        &PathBuf::from(std::env::var("DOF100_MYSQL_TEST_SOCKET_DIR").expect("isolated socket")),
+        std::env::var("DOF100_MYSQL_TEST_PASSWORD").expect("isolated password"),
+        nz(1),
+        marker,
+        realm(r),
+        PROFILE,
+    )
+    .unwrap()
+}
+fn open(r: u64) -> MysqlPinnedSkillRepository {
+    MysqlPinnedSkillRepository::open_entry(config(r)).unwrap()
+}
+fn c5_body(name: &[u8], job: u8, branch: u32, extended: bool) -> Vec<u8> {
+    let mut body = vec![job];
+    body.extend((name.len() as u32).to_le_bytes());
+    body.extend(name);
+    body.extend(vec![0; if extended { 6 } else { 2 }]);
+    body.extend([255, 0]);
+    body.extend(branch.to_le_bytes());
+    body
+}
+fn assert_entry(state: &MysqlPinnedCurrentEntryState) {
+    assert_eq!(state.role_revision(), 0);
+    assert_eq!(state.role().refresh_count(), 0);
+    assert_eq!(state.role().fatigue().limit(), 156);
+    assert_eq!(state.role().fatigue().remaining(), 156);
+    assert_eq!(
+        state.role().fatigue().day(),
+        Some(FatigueDay::from_unix_seconds(NOW))
+    );
+    assert!(state.role().second_notices().is_empty());
+    assert_eq!(state.account_revision(), 0);
+    assert!(state.account().tutorial_flags().is_empty());
+    assert_eq!(state.perks().pc_room(), 2);
+    assert!(!state.perks().black_diamond());
+    assert_eq!(state.perks().room_extra_fatigue(), 0);
+    assert_eq!(
+        (
+            state.perks().premium_type(),
+            state.perks().premium_remaining()
+        ),
+        (128, u64::from(u32::MAX))
+    );
+}
+fn birth(
+    store: &MysqlPinnedSkillRepository,
+    who: u64,
+    name: &[u8],
+    job: u8,
+    branch: u32,
+) -> ValidatedNativePinnedSkillPayload {
+    let service = MysqlNativeCreation5Service::new(store);
+    let host = service
+        .observe_trusted_character_list(realm(11001), PROFILE, owner(who))
+        .unwrap();
+    let C5::Committed(done) = service
+        .create(
+            owner(who),
+            &host,
+            &c5_body(name, job, branch, who == 2),
+            NOW,
+        )
+        .unwrap()
+    else {
+        panic!("actual C5 commit");
+    };
+    let receipt = done.receipt();
+    assert_entry(receipt.entry_state().unwrap());
+    assert_eq!(receipt.account().wallet, host.account().wallet);
+    let mut ack = vec![1];
+    ack.extend(receipt.roster_index().to_le_bytes());
+    ack.extend((name.len() as u32).to_le_bytes());
+    ack.extend(name);
+    assert_eq!(done.parts().ack().encode(), ack);
+    assert_eq!(
+        receipt.live_roster(),
+        &store
+            .observe_native_roster(realm(11001), PROFILE, owner(who))
+            .unwrap()
+    );
+    assert_eq!(receipt.role().identity().name.raw(), name);
+    receipt.role().clone()
+}
+fn town(role: &ValidatedNativePinnedSkillPayload) -> SyntheticSqlPinnedTownObservation {
+    SyntheticSqlPinnedTownObservation {
+        realm: realm(11001),
+        profile_id: PROFILE,
+        owner: role.identity().owner,
+        character: role.identity().id,
+        role_revision: role.revision(),
+        town: 38,
+        area: 0,
+        x: 1677,
+        y: 222,
+        direction: 5,
+    }
+}
+#[test]
+#[ignore = "requires new independent schema11 entry fixture"]
+fn mysql_pinned_native_entry_state_contract() {
+    let store = open(11001);
+    let r = realm(11001);
+    let service = MysqlNativeCreation5Service::new(&store);
+    let fresh = store.observe_shared_document(r, PROFILE).unwrap();
+    store.commit_shared_genesis(&fresh).unwrap();
+    let original = store.observe_account(r, PROFILE, owner(1)).unwrap();
+    assert_eq!(original.world_revision, 100);
+    // Actual C5 failure after writes and actual malformed entry payload
+    // injected by fixture trigger must both roll back role+entry+account/world.
+    for (who, error) in [(6, E::Unavailable), (7, E::EntryStateInvalid)] {
+        let before = store.observe_account(r, PROFILE, owner(who)).unwrap();
+        let selected = service
+            .observe_trusted_character_list(r, PROFILE, owner(who))
+            .unwrap();
+        assert_eq!(
+            service
+                .create(
+                    owner(who),
+                    &selected,
+                    &c5_body(b"Rollback", 0, 0, false),
+                    NOW
+                )
+                .err(),
+            Some(C5E::Storage(error))
+        );
+        assert_eq!(
+            store.observe_account(r, PROFILE, owner(who)).unwrap(),
+            before
+        );
+        assert!(
+            store
+                .observe_native_roster(r, PROFILE, owner(who))
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+    }
+    assert_eq!(
+        store.observe_account(r, PROFILE, owner(1)).unwrap(),
+        original
+    );
+    // Explicit unknown policy/corrupt account genesis/nonzero unsupported flags
+    // revision/unknown room-control marker. No fallback to absence or zero.
+    for (number, error) in [
+        (11002, E::EntryStateUnsupported),
+        (11003, E::EntryStateInvalid),
+        (11004, E::EntryStateUnsupported),
+        (11005, E::EntryStateInvalid),
+    ] {
+        let bad = open(number);
+        let svc = MysqlNativeCreation5Service::new(&bad);
+        assert_eq!(
+            svc.observe_trusted_character_list(realm(number), PROFILE, owner(1))
+                .err(),
+            Some(C5E::Storage(error))
+        );
+    }
+    let one = birth(&store, 1, CJK, 9, 1);
+    let two = birth(&store, 2, NON_BMP, 10, 1);
+    assert_eq!((one.identity().id, two.identity().id), (id(100), id(101)));
+    assert_eq!(one.identity().birth_career.branch(), 0);
+    assert_eq!(two.identity().birth_career.branch(), 0);
+    let host = service
+        .observe_trusted_character_list(r, PROFILE, owner(1))
+        .unwrap();
+    let issued = store
+        .issue_ordinary_selection_list(owner(1), &host, 22)
+        .unwrap();
+    let before = store.observe_account(r, PROFILE, owner(1)).unwrap();
+    let same = store
+        .observe_selection_entry_phase(owner(1), &issued, 0, NOW)
+        .unwrap();
+    assert!(same.pending().belongs_to(&issued));
+    assert_eq!(same.pending().role(), &one);
+    assert_entry(same.pending().entry_state().unwrap());
+    assert_eq!(same.plan().pre_ack(), same.plan().post_refresh());
+    assert!(!same.plan().refresh_changes_state());
+    assert_eq!(same.plan().pre_ack().fatigue().remaining(), 156);
+    assert_eq!(same.plan().post_refresh().fatigue().remaining(), 156);
+    let next_day = store
+        .observe_selection_entry_phase(owner(1), &issued, 0, NOW + 86400)
+        .unwrap();
+    assert_eq!(next_day.plan().pre_ack(), same.plan().pre_ack());
+    assert!(next_day.plan().refresh_changes_state());
+    assert_eq!(
+        next_day.plan().post_refresh().fatigue().day(),
+        Some(FatigueDay::from_unix_seconds(NOW + 86400))
+    );
+    assert_eq!(next_day.plan().post_refresh().refresh_count(), 1);
+    assert_eq!(next_day.plan().post_refresh().fatigue().remaining(), 156);
+    assert_eq!(
+        store
+            .observe_selection_entry_phase(owner(1), &issued, 0, -1)
+            .err(),
+        Some(S4::Storage(E::EntryStateClock))
+    );
+    assert_eq!(
+        store
+            .observe_selection_entry_phase(owner(2), &issued, 0, NOW)
+            .err(),
+        Some(S4::WrongSelection)
+    );
+    assert_eq!(
+        store
+            .observe_selection_entry_phase(owner(1), &issued, 100, NOW)
+            .err(),
+        Some(S4::InvalidIndex)
+    );
+    // Pure post-refresh did NOT write current day or revision.
+    let repeated = store
+        .observe_selection_entry_phase(owner(1), &issued, 0, NOW)
+        .unwrap();
+    assert_entry(repeated.pending().entry_state().unwrap());
+    assert_eq!(store.observe_account(r, PROFILE, owner(1)).unwrap(), before);
+    let host2 = service
+        .observe_trusted_character_list(r, PROFILE, owner(2))
+        .unwrap();
+    let issued2 = store
+        .issue_ordinary_selection_list(owner(2), &host2, 22)
+        .unwrap();
+    let pending2 = store
+        .observe_selection_entry_phase(owner(2), &issued2, 0, NOW)
+        .unwrap();
+    assert_eq!(pending2.pending().role(), &two);
+    assert_entry(pending2.pending().entry_state().unwrap());
+
+    // Preserve the existing restricted tutorial/fixed-level2/skill/move
+    // lifecycle in the same actual row; this is NOT the full job9 per-kill
+    // EXP oracle (the latter earns 16*78 and needs a separate source port).
+    let mut session = store
+        .start_pinned_tutorial(
+            owner(1),
+            MysqlPinnedSkillTutorialStart {
+                realm: r,
+                profile_id: PROFILE.into(),
+                character: id(100),
+                expected_role_revision: 0,
+                run: nz(1),
+                dungeon: ordinary_tutorial(9).unwrap().dungeon,
+            },
+        )
+        .unwrap();
+    let first = session.route().rooms[0];
+    session
+        .observe_loaded(session.scope(), first.map, first.x, first.y)
+        .unwrap();
+    let boss = session
+        .route()
+        .rooms
+        .iter()
+        .find(|row| row.map == session.route().boss_map)
+        .unwrap();
+    session
+        .observe_loaded(session.scope(), boss.map, boss.x, boss.y)
+        .unwrap();
+    session
+        .observe_settlement(session.scope(), boss.map, boss.enemies)
+        .unwrap();
+    let tutorial = store
+        .commit_pinned_tutorial(r, PROFILE, owner(1), &session)
+        .unwrap();
+    let xp = store
+        .commit_fixed_level2(r, PROFILE, owner(1), &session, &tutorial)
+        .unwrap();
+    store
+        .plan_pinned_return(owner(1), &mut session, &tutorial, &xp)
+        .unwrap();
+    let grown = xp.role();
+    let selected = store
+        .select_skill179_role(owner(1), &session, town(grown))
+        .unwrap();
+    let skill = store
+        .commit_skill179(
+            owner(1),
+            &mut session,
+            &selected,
+            town(grown),
+            Skill179Request {
+                scope: grown.live_skill179().unwrap().scope(),
+                skill: 179,
+                scene: Skill179Scene::Town,
+                direction: Skill179Direction::Learn,
+                count: 1,
+                expected_rank: 0,
+                expected_slot: None,
+            },
+        )
+        .unwrap();
+    let learned = skill.role();
+    let weapon = learned.live_starter().instances()[0];
+    let movement = store
+        .plan_starter_move(
+            owner(1),
+            PROFILE,
+            NativePinnedLiveSelection {
+                realm: r,
+                owner: owner(1),
+                character: id(100),
+                expected_role_revision: learned.revision(),
+            },
+            StarterMoveRequest {
+                scope: learned.live_starter().scope(),
+                local_id: weapon.local_id,
+                item: weapon.item,
+                source: weapon.position,
+                target: StarterMoveTarget::EmptyBag(3),
+            },
+        )
+        .unwrap();
+    let moved = store
+        .commit_starter_move(owner(1), PROFILE, &movement)
+        .unwrap();
+    assert_eq!(moved.role().revision(), 4);
+    assert!(moved.role().tutorial_finished());
+    assert_eq!(moved.role().live_progression().total_exp(), 1000);
+    assert_eq!(
+        moved.role().live_starter().instances()[0].position,
+        BirthEquipmentPosition::Bag(3)
+    );
+    assert_eq!(
+        store
+            .observe_selection_entry_phase(owner(1), &issued, 0, NOW)
+            .err(),
+        Some(S4::StaleSelection)
+    );
+    let fresh_host = service
+        .observe_trusted_character_list(r, PROFILE, owner(1))
+        .unwrap();
+    let fresh_list = store
+        .issue_ordinary_selection_list(owner(1), &fresh_host, 22)
+        .unwrap();
+    let progressed = store
+        .observe_selection_entry_phase(owner(1), &fresh_list, 0, NOW)
+        .unwrap();
+    assert_eq!(progressed.pending().role(), moved.role());
+    assert_entry(progressed.pending().entry_state().unwrap());
+    // Account tutorial flags remain ACTUAL account state; role tutorial=true
+    // never creates a guessed account N715 flag.
+    assert!(progressed.plan().account().tutorial_flags().is_empty());
+    let before_doc = store.observe_account(r, PROFILE, owner(1)).unwrap();
+    assert_eq!(before_doc.world_revision, 106);
+    let doc = store.observe_shared_document(r, PROFILE).unwrap();
+    let saved = store.save_closed_shared_document(&doc).unwrap();
+    assert_eq!(saved.observation().revision(), Rev::Present(nz(2)));
+    assert_eq!(
+        store
+            .observe_selection_entry_phase(owner(1), &fresh_list, 0, NOW)
+            .err(),
+        Some(S4::StaleSelection)
+    );
+    assert_eq!(
+        store.observe_account(r, PROFILE, owner(1)).unwrap(),
+        before_doc
+    );
+    let next = birth(&store, 1, b"AfterEntry", 0, 0);
+    assert_eq!(next.identity().id, id(102));
+    let final_host = service
+        .observe_trusted_character_list(r, PROFILE, owner(1))
+        .unwrap();
+    let final_list = store
+        .issue_ordinary_selection_list(owner(1), &final_host, 22)
+        .unwrap();
+    let a = store
+        .observe_selection_entry_phase(owner(1), &final_list, 0, NOW)
+        .unwrap();
+    let b = store
+        .observe_selection_entry_phase(owner(1), &final_list, 1, NOW)
+        .unwrap();
+    assert_eq!(a.pending().role(), moved.role());
+    assert_eq!(b.pending().role(), &next);
+    assert_entry(a.pending().entry_state().unwrap());
+    assert_entry(b.pending().entry_state().unwrap());
+    assert_eq!(
+        a.pending().shared_document_revision(),
+        Some(Rev::Present(nz(2)))
+    );
+    assert_eq!(
+        store
+            .observe_account(r, PROFILE, owner(1))
+            .unwrap()
+            .world_revision,
+        107
+    );
+    println!("MYSQL84_V11_PINNED_NATIVE_ENTRY_STATE_CONTRACT_PASS");
+}
+#[test]
+#[ignore = "requires same schema11 fixture after actual mysqld restart"]
+fn mysql_pinned_native_entry_state_restart() {
+    let store = open(11001);
+    let r = realm(11001);
+    let svc = MysqlNativeCreation5Service::new(&store);
+    let host = svc
+        .observe_trusted_character_list(r, PROFILE, owner(1))
+        .unwrap();
+    let issued = store
+        .issue_ordinary_selection_list(owner(1), &host, 22)
+        .unwrap();
+    let one = store
+        .observe_selection_entry_phase(owner(1), &issued, 0, NOW)
+        .unwrap();
+    let next = store
+        .observe_selection_entry_phase(owner(1), &issued, 1, NOW)
+        .unwrap();
+    assert_eq!(one.pending().role().identity().name.raw(), CJK);
+    assert_eq!(one.pending().role().revision(), 4);
+    assert!(one.pending().role().tutorial_finished());
+    assert_eq!(
+        one.pending().role().live_starter().instances()[0].position,
+        BirthEquipmentPosition::Bag(3)
+    );
+    assert_eq!(next.pending().role().identity().name.raw(), b"AfterEntry");
+    assert_entry(one.pending().entry_state().unwrap());
+    assert_entry(next.pending().entry_state().unwrap());
+    assert_eq!(
+        one.pending().shared_document_revision(),
+        Some(Rev::Present(nz(2)))
+    );
+    let host2 = svc
+        .observe_trusted_character_list(r, PROFILE, owner(2))
+        .unwrap();
+    let issued2 = store
+        .issue_ordinary_selection_list(owner(2), &host2, 22)
+        .unwrap();
+    let two = store
+        .observe_selection_entry_phase(owner(2), &issued2, 0, NOW)
+        .unwrap();
+    assert_eq!(two.pending().role().identity().name.raw(), NON_BMP);
+    assert_entry(two.pending().entry_state().unwrap());
+    for (who, amount, wallet_rev, roster_rev) in [
+        (1, 0, 7, 12),
+        (2, i32::MAX, 8, 21),
+        (5, 123, 10, 50),
+        (6, 77, 11, 60),
+        (7, 88, 12, 70),
+    ] {
+        let account = store.observe_account(r, PROFILE, owner(who)).unwrap();
+        assert_eq!(
+            (account.world_revision, account.roster_revision),
+            (107, roster_rev)
+        );
+        assert_eq!(
+            (
+                account.wallet.unwrap().amount(),
+                account.wallet.unwrap().revision()
+            ),
+            (amount, wallet_rev)
+        );
+    }
+    println!("MYSQL84_V11_PINNED_NATIVE_ENTRY_STATE_RESTART_PASS");
+}

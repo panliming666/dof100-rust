@@ -1,0 +1,7 @@
+# C4 原始动态入场状态：闭合新建普通角色
+
+真实 C# run51716557836/job159872911173，job9和10实际MySQL新建并进入普通Town，各117帧/40严格PASS；源 oracle Program.cs d614d2ad8f5f192349cf6515432aa5f10b548e18。实际 gzip chunks CRC/ISIZE 验证后取两个角色相同4帧：N36 00009c00000000000000；N426 00；N715 00；N1755 0180ffffffff00000000。实际 C4 body230B Legacy一项，入城38/1(450,234)dir5；不在此实现实际ACK/完整117帧。
+
+源：CharStore.cs a18d884c9a224753b3c6bc0590763603508033bf NewState 156和真实日锚，无通知/额外疲劳；CharStore.DailyFatigue.cs a5b1a438c6b522631cdb4fa28a5f3b80df6bd6bc 中国06:00，旧已知日重置，同日/未来不重置，旧缺日锚不是满余额许可。SoloPerks.cs 08865620ad6cad24384dd19283f6d17f9f92f5ac 实际文件缺失 Legacy(2,false)，GmPanelRates.Perks.cs 6c4f0c6ac469f6f27384ccbf98368ed22dd4eb85 无RoomControl则额外疲劳0且无diamond ledger不改；PremiumContracts.cs 16615aa23db99d2357475d3aabb39054b7a05a50 C4 Solo row type128,u64(u32Max)，N1755本fixture也仅该行（别的账号合约须实际读取，不能默认）。CharStore.InformNotices.cs d9d5e866fe6ec8d9f5984419e090242c14e9c29f 角色通知字段；CharStore.Cutscenes.cs 4e4c864260eba5cf62269b83386e38dcdf55859f 账号独立标记，并非角色 tutorial_finished。GameServer.cs fff019e613877f2e8685aba2bfe3f4895bd3b800 C4 ACK在 SelectBurst 日刷新之前，不能把 refresh后状态当历史ACK状态。
+
+本轮纯 typed closed entry state：实际仓储下一步应仅从真实birth/profile和真实新账号初始化，不可用此数据类型冒充当前权限。已知全新156/156，无额外room/diamond/消耗/日任务/非空通知；日刷新纯计划只允许已知原日期与受限计数，明确 pre-ACK vs post-refresh（未提交）。账户标记独立，空仅限本闭合新账号，不从角色布尔推断。Legacy描述只用于实际源已证closed缺launcher配置/无room overlay的fixture，不读取或猜测外部实际文件。未连接实际 Memory/SQL role 写入、在线/真实账号、网络/客户端，不发奖、不提供任意通知或疲劳写入。后续实际同权威持久化、选择/在线和完整批次另行闭合。
