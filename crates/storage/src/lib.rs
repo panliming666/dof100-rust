@@ -230,6 +230,7 @@ pub mod native_current_role_assets_codec;
 pub mod native_job9_story_combat_transcript;
 pub mod native_job9_story_run_xp_candidate;
 pub mod native_pinned_job9_consumed_codec;
+pub mod native_pinned_first_combat_repair_view;
 pub mod native_pinned_job9_first_combat_codec;
 pub mod native_pinned_job9_starter_disassembly;
 pub mod native_pinned_job9_story_combat_codec;
