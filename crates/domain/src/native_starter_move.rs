@@ -6,8 +6,8 @@ use crate::{
         NativeBirthItemLedger,
     },
     native_dgn3_starter_wear::{
-        NativeDgn3WearError, NativeDgn3WearObservation, NativeDgn3WearPlan,
-        NativeDgn3WearRequest, plan_native_dgn3_starter_wear,
+        NativeDgn3WearError, NativeDgn3WearObservation, NativeDgn3WearPlan, NativeDgn3WearRequest,
+        plan_native_dgn3_starter_wear,
     },
     native_fresh_role::NativeFreshRoleProfile,
     native_starter_equipment::{StarterWearSlot, starter_equipment_metadata},

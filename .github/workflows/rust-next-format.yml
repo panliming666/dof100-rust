@@ -1,4 +1,4 @@
-name: Rust 首击角色状态与原版协议双工具链专项
+name: Rust 原版当前角色首击与任务奖励专项
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -104,3 +104,27 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.85.0 --profile minimal
           cargo +1.85.0 test --locked --offline -p dof100-wire --test native_experience37_shape
+  domain-reward:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install validated toolchain
+        id: toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Check package formatting
+        run: cargo +1.100.1 fmt -p dof100-domain --check
+      - name: Test native_3145_reward_placement
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_3145_reward_placement
+      - name: Strict lint
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
+      - name: Minimum Rust toolchain source tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.0 --profile minimal
+          cargo +1.85.0 test --locked --offline -p dof100-domain --test native_3145_reward_placement

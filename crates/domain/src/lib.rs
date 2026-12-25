@@ -385,6 +385,7 @@ pub mod native_early_quest_xp;
 
 pub mod native_early_quest_catch_up;
 
+pub mod native_3145_reward_placement;
 pub mod native_dgn3_free_card;
 pub mod native_dgn3_ground_ledger;
 pub mod native_dgn3_ground_pickup;
