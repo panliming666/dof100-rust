@@ -1,0 +1,33 @@
+name: Rust 统一角色资产数据基础专项
+on:
+  push:
+    branches: ['ci/rust-native-current-role-assets']
+permissions:
+  contents: read
+jobs:
+  source-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ['1.85.0', '1.100.1']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        id: tools
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt --component clippy
+      - name: Check formatting
+        if: matrix.toolchain == '1.100.1'
+        run: cargo +1.100.1 fmt --all --check
+      - name: Exact role asset tests
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cargo +${{ matrix.toolchain }} test --locked -p dof100-domain --test native_current_role_assets | tee "$RUNNER_TEMP/asset.log"
+          test "$(grep -Fc 'test result: ok. 6 passed; 0 failed;' "$RUNNER_TEMP/asset.log")" = 1
+      - name: Strict domain lint
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.toolchain == '1.100.1' }}
+        run: cargo +1.100.1 clippy --locked -p dof100-domain --all-targets -- -D warnings
