@@ -20,7 +20,7 @@ use std::num::NonZeroU64;
 /// Must be invoked inside the existing realm→account+roster read
 /// transaction. SQL NULL does not mean a normalized initial account;
 /// a truncated/noncanonical payload, missing field or half pair is rejected.
-pub(super) fn read_existing_adventure_account(
+pub(in super::super) fn read_existing_adventure_account(
     tx: &mut Transaction<'_>,
     state: &LockedRealm<CurrentJob9Payload>,
     realm: NativeRealmKey,
@@ -49,7 +49,7 @@ pub(super) fn read_existing_adventure_account(
 /// from each decoded row, not the Lv1/Lv2 public roster display or a
 /// role-level approximation. Selection generation here describes the
 /// supplied synthetic in-process scope, not a real authenticated selection.
-pub(super) fn project_existing_adventure_progress(
+pub(in super::super) fn project_existing_adventure_progress(
     account: &ValidatedAdventureAccount,
     state: &LockedRealm<CurrentJob9Payload>,
     realm: NativeRealmKey,
