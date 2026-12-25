@@ -4,7 +4,10 @@
 //! authority and entire initialization sequence before any successful reply.
 use crate::{MessageKey, WireError};
 
-pub const NATIVE_SELECTION4_REPLY_KEY: MessageKey = MessageKey { class: 1, opcode: 4 };
+pub const NATIVE_SELECTION4_REPLY_KEY: MessageKey = MessageKey {
+    class: 1,
+    opcode: 4,
+};
 pub const NATIVE_SELECTION4_NO_PERK_BYTES: usize = 221;
 
 /// C# ordinary C4 reads only the first u16 little-endian ordered roster
@@ -22,8 +25,12 @@ impl<'a> NativeSelection4Request<'a> {
             uninterpreted_tail: &body[2..],
         })
     }
-    pub fn roster_index(self) -> u16 { self.roster_index }
-    pub fn uninterpreted_tail(self) -> &'a [u8] { self.uninterpreted_tail }
+    pub fn roster_index(self) -> u16 {
+        self.roster_index
+    }
+    pub fn uninterpreted_tail(self) -> &'a [u8] {
+        self.uninterpreted_tail
+    }
 }
 
 /// Exact original C4 failure bodies; the application, not this codec,
@@ -76,16 +83,26 @@ impl PreparedOrdinarySelection4Body {
         // Source confirmed fallback ordinary channel type22, login room
         // (38,1,450,234,5), with explicitly observed disabled perks only.
         if !facts.ordinary_channel
-            || (facts.channel_type, facts.town, facts.area, facts.x, facts.y, facts.direction)
-                != (22, 38, 1, 450, 234, 5)
-            || facts.pc_room != 0 || facts.black_diamond || facts.pending_story_restoration
-            || facts.role_id == 0 || facts.created_utc_seconds <= 0
+            || (
+                facts.channel_type,
+                facts.town,
+                facts.area,
+                facts.x,
+                facts.y,
+                facts.direction,
+            ) != (22, 38, 1, 450, 234, 5)
+            || facts.pc_room != 0
+            || facts.black_diamond
+            || facts.pending_story_restoration
+            || facts.role_id == 0
+            || facts.created_utc_seconds <= 0
             || facts.fatigue_remaining > facts.fatigue_limit
         {
             return Err(WireError::InvalidBodyValue);
         }
         let role = u16::try_from(facts.role_id).map_err(|_| WireError::InvalidBodyValue)?;
-        let created = u32::try_from(facts.created_utc_seconds).map_err(|_| WireError::InvalidBodyValue)?;
+        let created =
+            u32::try_from(facts.created_utc_seconds).map_err(|_| WireError::InvalidBodyValue)?;
         let limit = u16::try_from(facts.fatigue_limit).map_err(|_| WireError::InvalidBodyValue)?;
         let spent = u16::try_from(facts.fatigue_limit - facts.fatigue_remaining)
             .map_err(|_| WireError::InvalidBodyValue)?;
@@ -108,6 +125,10 @@ impl PreparedOrdinarySelection4Body {
         body[216] = u8::from(facts.tutorial_finished);
         Ok(Self { body })
     }
-    pub fn body(&self) -> &[u8; NATIVE_SELECTION4_NO_PERK_BYTES] { &self.body }
-    pub fn encode_body(&self) -> [u8; NATIVE_SELECTION4_NO_PERK_BYTES] { self.body }
+    pub fn body(&self) -> &[u8; NATIVE_SELECTION4_NO_PERK_BYTES] {
+        &self.body
+    }
+    pub fn encode_body(&self) -> [u8; NATIVE_SELECTION4_NO_PERK_BYTES] {
+        self.body
+    }
 }
