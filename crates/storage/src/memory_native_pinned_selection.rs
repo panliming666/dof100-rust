@@ -1,7 +1,7 @@
 //! Read-only ordinary C4 admission against the actual closed native Memory realm.
 //! No selected/online mutation, permission to enter Town, C4 ACK, or shared document authority.
-use super::{NativePinnedBirthAccountObservation, NativePinnedCommittedRoleRecord, check_profile};
 use super::super::{MemoryNativeBirthError, MemoryNativeBirthRepository};
+use super::{NativePinnedBirthAccountObservation, NativePinnedCommittedRoleRecord, check_profile};
 use crate::native_live_roster::NativeLiveRosterSnapshot;
 use dof100_domain::{AccountId, NativeRealmKey};
 use std::sync::Arc;
@@ -81,20 +81,37 @@ impl MemoryNativeBirthRepository {
         if channel_type != 22 {
             return Err(E::WrongChannel);
         }
-        let guard = self.realm.read().map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let guard = self
+            .realm
+            .read()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
         let (profile, current) = guard.pinned().map_err(E::Store)?;
         check_profile(profile, profile_id).map_err(E::Store)?;
-        let account = current.observe_pinned(realm, profile, caller).map_err(E::Store)?;
+        let account = current
+            .observe_pinned(realm, profile, caller)
+            .map_err(E::Store)?;
         if account.wallet().is_none() {
             return Err(E::UnknownWallet);
         }
         let snapshot = current.project_live_roster(&account).map_err(E::Store)?;
-        let rows = account.roster().iter().map(|member| {
-            current.roles.get(&member.id).filter(|role| role.identity() == member)
-                .cloned().ok_or(E::InvalidRoster)
-        }).collect::<Result<Vec<_>,_>>()?;
+        let rows = account
+            .roster()
+            .iter()
+            .map(|member| {
+                current
+                    .roles
+                    .get(&member.id)
+                    .filter(|role| role.identity() == member)
+                    .cloned()
+                    .ok_or(E::InvalidRoster)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(NativePinnedMemorySelectionList {
-            repository: self, token: Arc::new(()), account, snapshot, rows,
+            repository: self,
+            token: Arc::new(()),
+            account,
+            snapshot,
+            rows,
         })
     }
 
@@ -114,11 +131,20 @@ impl MemoryNativeBirthRepository {
         if caller != issued.account.owner() {
             return Err(E::WrongOwner);
         }
-        let member = issued.account.roster().get(usize::from(index)).ok_or(E::IndexOutOfRange)?;
-        let guard = self.realm.read().map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
+        let member = issued
+            .account
+            .roster()
+            .get(usize::from(index))
+            .ok_or(E::IndexOutOfRange)?;
+        let guard = self
+            .realm
+            .read()
+            .map_err(|_| E::Store(MemoryNativeBirthError::Unavailable))?;
         let (profile, current) = guard.pinned().map_err(E::Store)?;
         check_profile(profile, issued.account.profile().id()).map_err(E::Store)?;
-        let account = current.observe_pinned(issued.account.realm(), profile, caller).map_err(E::Store)?;
+        let account = current
+            .observe_pinned(issued.account.realm(), profile, caller)
+            .map_err(E::Store)?;
         if account != issued.account {
             return Err(E::StaleList);
         }
@@ -138,10 +164,18 @@ impl MemoryNativeBirthRepository {
         if issued.rows.len() != account.roster().len() {
             return Err(E::InvalidRoster);
         }
-        let role = current.roles.get(&member.id).filter(|role| role.identity() == member)
-            .cloned().ok_or(E::StaleList)?;
+        let role = current
+            .roles
+            .get(&member.id)
+            .filter(|role| role.identity() == member)
+            .cloned()
+            .ok_or(E::StaleList)?;
         Ok(NativePinnedMemorySelectionAdmission {
-            repository: self, token: Arc::clone(&issued.token), role, account, roster_index: index,
+            repository: self,
+            token: Arc::clone(&issued.token),
+            role,
+            account,
+            roster_index: index,
         })
     }
 }
