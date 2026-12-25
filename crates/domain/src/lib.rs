@@ -288,6 +288,7 @@ pub mod native_story;
 pub mod native_story_full_clear;
 
 pub mod native_quest_steps;
+pub mod native_quest_object;
 
 pub mod native_collection_quests;
 
