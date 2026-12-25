@@ -8,7 +8,9 @@ use dof100_domain::{
 use dof100_server::native_hunt_projection::{
     HuntProjectionError, project_hunt_c33, project_hunt_n561,
 };
-use dof100_wire::{ACTIVE_QUEST561_KEY, ActiveQuest561, QUEST_TRIGGER33_REPLY_KEY, QuestTrigger33Reply};
+use dof100_wire::{
+    ACTIVE_QUEST561_KEY, ActiveQuest561, QUEST_TRIGGER33_REPLY_KEY, QuestTrigger33Reply,
+};
 
 fn version(revision: u64) -> HuntSnapshotVersion {
     HuntSnapshotVersion {
@@ -42,12 +44,20 @@ fn check(quest: u16, counts: &[i32], golden: [u8; 6]) {
     n561.extend(golden);
     let packet = project_hunt_n561(&snapshot, version(7)).unwrap();
     assert_eq!(packet.encode(), n561);
-    assert_eq!(ActiveQuest561::decode(ACTIVE_QUEST561_KEY, &n561).unwrap(), packet);
+    assert_eq!(
+        ActiveQuest561::decode(ACTIVE_QUEST561_KEY, &n561).unwrap(),
+        packet
+    );
     let mut c33 = vec![1];
     c33.extend(golden);
-    let reply = project_hunt_c33(&snapshot, version(7), quest).unwrap().unwrap();
+    let reply = project_hunt_c33(&snapshot, version(7), quest)
+        .unwrap()
+        .unwrap();
     assert_eq!(reply.encode(), c33);
-    assert_eq!(QuestTrigger33Reply::decode(QUEST_TRIGGER33_REPLY_KEY, &c33).unwrap(), reply);
+    assert_eq!(
+        QuestTrigger33Reply::decode(QUEST_TRIGGER33_REPLY_KEY, &c33).unwrap(),
+        reply
+    );
 }
 
 #[test]
@@ -72,7 +82,9 @@ fn complete_sorted_ordinary_hunt_list_and_absent_query() {
     let encoded = project_hunt_n561(&snapshot, version(7)).unwrap().encode();
     assert_eq!(
         encoded,
-        vec![2, 0, 0, 0, 0xa2, 0x02, 1, 0, 4, 0, 0xc0, 0x0d, 0x18, 2, 0, 0]
+        vec![
+            2, 0, 0, 0, 0xa2, 0x02, 1, 0, 4, 0, 0xc0, 0x0d, 0x18, 2, 0, 0
+        ]
     );
     assert_eq!(project_hunt_c33(&snapshot, version(7), 675), Ok(None));
 }

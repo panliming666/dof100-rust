@@ -1,7 +1,5 @@
 use dof100_domain::{
-    AccountId, CharacterId,
-    native_quest_object::*,
-    native_quest_steps::MapStepEntry,
+    AccountId, CharacterId, native_quest_object::*, native_quest_steps::MapStepEntry,
 };
 use std::num::NonZeroU64;
 
@@ -85,17 +83,32 @@ fn stale_or_foreign_entry_and_mismatched_route_are_rejected() {
         VerifiedObjectStep { chain: PARENT, ..p },
         VerifiedObjectStep { dungeon: 62, ..p },
         VerifiedObjectStep { maze: 4, ..p },
-        VerifiedObjectStep { map: FIRST_ROOM, ..p },
+        VerifiedObjectStep {
+            map: FIRST_ROOM,
+            ..p
+        },
         VerifiedObjectStep { difficulty: 1, ..p },
-        VerifiedObjectStep { object_code: OBJECT_CODE + 1, ..p },
-        VerifiedObjectStep { original_object_validated: false, ..p },
+        VerifiedObjectStep {
+            object_code: OBJECT_CODE + 1,
+            ..p
+        },
+        VerifiedObjectStep {
+            original_object_validated: false,
+            ..p
+        },
     ] {
         assert_eq!(plan_object_step(s, proof, ACTIVE, COMPLETED), None);
     }
     for (snapshot, proof) in [
         (
-            ObjectStepSnapshot { map: FIRST_ROOM, ..s },
-            VerifiedObjectStep { map: FIRST_ROOM, ..p },
+            ObjectStepSnapshot {
+                map: FIRST_ROOM,
+                ..s
+            },
+            VerifiedObjectStep {
+                map: FIRST_ROOM,
+                ..p
+            },
         ),
         (
             ObjectStepSnapshot { chain: PARENT, ..s },
@@ -122,13 +135,28 @@ fn stale_or_foreign_entry_and_mismatched_route_are_rejected() {
 fn unready_and_unsupported_character_profiles_fail_closed() {
     let (s, p) = fixture();
     for snapshot in [
-        ObjectStepSnapshot { current_player: false, ..s },
+        ObjectStepSnapshot {
+            current_player: false,
+            ..s
+        },
         ObjectStepSnapshot { loaded: false, ..s },
         ObjectStepSnapshot { alive: false, ..s },
-        ObjectStepSnapshot { admitted_route_matches: false, ..s },
-        ObjectStepSnapshot { settlement_published: true, ..s },
-        ObjectStepSnapshot { already_destroyed: true, ..s },
-        ObjectStepSnapshot { native_eligibility_validated: false, ..s },
+        ObjectStepSnapshot {
+            admitted_route_matches: false,
+            ..s
+        },
+        ObjectStepSnapshot {
+            settlement_published: true,
+            ..s
+        },
+        ObjectStepSnapshot {
+            already_destroyed: true,
+            ..s
+        },
+        ObjectStepSnapshot {
+            native_eligibility_validated: false,
+            ..s
+        },
         ObjectStepSnapshot { level: 47, ..s },
         ObjectStepSnapshot { level: 49, ..s },
         ObjectStepSnapshot { job: 1, ..s },
@@ -181,7 +209,10 @@ fn invalid_quest_state_or_replay_never_plans_another_reward() {
 #[test]
 fn wallet_checked_at_native_signed_limit_without_input_mutation() {
     let (s, p) = fixture();
-    let max = ObjectStepSnapshot { gold: i32::MAX - GOLD, ..s };
+    let max = ObjectStepSnapshot {
+        gold: i32::MAX - GOLD,
+        ..s
+    };
     let plan = plan_object_step(max, p, ACTIVE, COMPLETED).unwrap();
     assert_eq!(plan.expected_gold, i32::MAX - GOLD);
     assert_eq!(plan.gold_after, i32::MAX);
