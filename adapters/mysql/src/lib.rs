@@ -70,3 +70,6 @@ pub mod pinned_native_live;
 
 #[cfg(unix)]
 pub mod pinned_native_progression;
+
+#[cfg(unix)]
+pub mod pinned_native_skill;

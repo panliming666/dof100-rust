@@ -341,3 +341,9 @@ pub use native_title_sale::{
     CommittedNativeTitleSale, NativeTitleSaleContext, NativeTitleSaleService,
     NativeTitleSaleServiceError,
 };
+
+mod native_creation5;
+pub use native_creation5::{
+    CommittedNativeCreation5, NativeCreation5Error, NativeCreation5Outcome, NativeCreation5Service,
+    TrustedNativeCreation5Selection,
+};
