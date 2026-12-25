@@ -1,5 +1,5 @@
 //! Source-derived ordinary base-stat block, strictly for the verified
-//! original raw-grow0 careers. No equipment, crafting, durability or server damage
+//! original career/growth combinations. No equipment, crafting, durability or server damage
 //! calculation is part of this value. It is not a complete message.
 
 pub const NATIVE_BASE_STATS_BYTES: usize = 92;
@@ -8,6 +8,7 @@ pub const NATIVE_BASE_STATS_BYTES: usize = 92;
 pub enum NativeBaseStatsError {
     UnsupportedCareer,
     InvalidLevel,
+    InvalidAwakeningLevel,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -138,6 +139,71 @@ const JOB7: Career = Career {
     attack_speed: 9500,
     cast_speed: 10_000,
     jump: 4700,
+};
+
+const JOB0_BRANCH1: Career = Career {
+    hp: (1800, 500),
+    mp: (1400, 200),
+    strength: (75, 50),
+    vitality: (75, 50),
+    intelligence: (45, 40),
+    spirit: (45, 40),
+    load: (480_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB0
+};
+
+const JOB0_BRANCH2: Career = Career {
+    hp: (1800, 400),
+    mp: (1400, 300),
+    strength: (75, 35),
+    vitality: (75, 35),
+    intelligence: (45, 55),
+    spirit: (45, 55),
+    load: (480_000, 3000),
+    mp_regen: (500, 50),
+    hit_recovery: (6000, 10),
+    ..JOB0
+};
+
+const JOB0_BRANCH3: Career = Career {
+    hp: (1800, 550),
+    mp: (1400, 150),
+    strength: (75, 55),
+    vitality: (75, 55),
+    intelligence: (45, 35),
+    spirit: (45, 35),
+    load: (480_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB0
+};
+
+const JOB0_BRANCH4: Career = Career {
+    hp: (1800, 450),
+    mp: (1400, 250),
+    strength: (75, 30),
+    vitality: (75, 45),
+    intelligence: (45, 60),
+    spirit: (45, 45),
+    load: (480_000, 3000),
+    mp_regen: (500, 40),
+    hit_recovery: (6000, 20),
+    ..JOB0
+};
+
+const JOB0_BRANCH5: Career = Career {
+    hp: (1800, 500),
+    mp: (1400, 200),
+    strength: (75, 50),
+    vitality: (75, 50),
+    intelligence: (45, 40),
+    spirit: (45, 40),
+    load: (480_000, 3000),
+    mp_regen: (500, 25),
+    hit_recovery: (6000, 20),
+    ..JOB0
 };
 
 const JOB9: Career = Career {
@@ -375,6 +441,31 @@ fn put_i16(body: &mut [u8], offset: usize, value: i32) {
     );
 }
 
+// Only the five actual job0 branch rows and their source-published waking
+// stage levels are accepted here. The high nibble does not affect base
+// growth; this numeric envelope never proves a role obtained an awakening.
+fn job0_branch_stats(level: u8, raw_grow: u8) -> Result<Career, NativeBaseStatsError> {
+    let career = match raw_grow & 15 {
+        1 => JOB0_BRANCH1,
+        2 => JOB0_BRANCH2,
+        3 => JOB0_BRANCH3,
+        4 => JOB0_BRANCH4,
+        5 => JOB0_BRANCH5,
+        _ => return Err(NativeBaseStatsError::UnsupportedCareer),
+    };
+    let minimum = match raw_grow >> 4 {
+        0 => 1,
+        1 => 50,
+        2 => 75,
+        3 => 100,
+        _ => return Err(NativeBaseStatsError::UnsupportedCareer),
+    };
+    if level < minimum {
+        return Err(NativeBaseStatsError::InvalidAwakeningLevel);
+    }
+    Ok(career)
+}
+
 impl NativeOriginalBaseStats {
     /// Current CN100 source data only. Reject unknown career/growth rather
     /// than copying the original general-purpose fallback to another career.
@@ -385,6 +476,7 @@ impl NativeOriginalBaseStats {
         }
         let career = match (job, raw_grow) {
             (0, 0) => JOB0,
+            (0, _) => job0_branch_stats(level, raw_grow)?,
             (1, 0) => JOB1,
             (2, 0) => JOB2,
             (3, 0) => JOB3,
