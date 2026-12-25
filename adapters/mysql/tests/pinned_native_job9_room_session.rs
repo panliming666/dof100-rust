@@ -8,7 +8,7 @@ use dof100_mysql_adapter::pinned_native_skill::{
     MysqlPinnedJob9CreationOutcome as C5, MysqlPinnedJob9QuestCurrentRole,
     MysqlPinnedJob9QuestOutcome as Q, MysqlPinnedJob9QuestRepository as Repo,
     MysqlPinnedJob9QuestSelection, MysqlPinnedSkillError as E,
-    SyntheticMysqlPinnedMaterialConfig, SyntheticSqlJob9TutorialSession,
+    SyntheticMysqlPinnedMaterialConfig, SyntheticSqlJob9TutorialSession, SyntheticSqlJob9RoomHostObservation,
 };
 use dof100_server::{HostContentStageConfig,native_job9_story_room_session_plan::{NativeJob9StoryRoomEffects,NativeJob9StoryRoomPlanError}};
 use dof100_domain::native_early_story3145_run::{LoadObservation,MoveObservation};
@@ -184,6 +184,7 @@ const C16: [u8; 5] = [16, 0, 3, 0, 0];
 const CLOSED:NativeJob9StoryRoomEffects=NativeJob9StoryRoomEffects{
     selected_current_owner:Some(true),ordinary_story:Some(true),player_dead:Some(false),settlement_started:Some(false),settlement_published:Some(false),broken_equipment:Some(false),auto_repair_contract_active:Some(false),elite_deployment_active:Some(false),team_buff_active:Some(false),privilege_buff_active:Some(false),special_room_active:Some(false),pending_story_object:Some(false),activity_side_effects_possible:Some(false),adventure_refresh_due:Some(false),festival_refresh_due:Some(false),pending_account_callback:Some(false),
 };
+fn host(day:dof100_domain::FatigueDay,revision:u64,effects:NativeJob9StoryRoomEffects)->SyntheticSqlJob9RoomHostObservation{SyntheticSqlJob9RoomHostObservation{trusted_day:day,expected_observation_revision:revision,effects}}
 fn move_body(x:u8,y:u8)->[u8;64]{let mut b=[0;64];b[0]=x;b[1]=y;b}
 #[test]
 #[ignore="requires separate fresh isolated schema15 actual paid-room fixture"]
@@ -209,38 +210,40 @@ fn mysql_pinned_job9_room_session_contract(){
     assert_eq!(session.visit().map,76121);
     assert!(!session.loaded());
     assert_eq!(session.observation_revision(),0);
+    let day=session.epoch().day;
     let first=LoadObservation{visit:session.visit(),original_load_confirmed:true};
+    assert_eq!(repo.observe_synthetic_story_c37(owner(1),&mut session,host(dof100_domain::FatigueDay::from_ordinal(day.ordinal()+1),0,CLOSED),first).err(),Some(E::StaleRole));
     let move_first=MoveObservation{from:session.visit(),to_map:76122,original_move_confirmed:true};
-    assert!(repo.observe_synthetic_story_c45(owner(1),&mut session,0,CLOSED,&move_body(1,1),move_first).is_err());
-    assert_eq!(repo.observe_synthetic_story_c37(owner(5),&mut session,0,CLOSED,first).err(),Some(E::WrongRepository));
+    assert!(repo.observe_synthetic_story_c45(owner(1),&mut session,host(day,0,CLOSED),&move_body(1,1),move_first).is_err());
+    assert_eq!(repo.observe_synthetic_story_c37(owner(5),&mut session,host(day,0,CLOSED),first).err(),Some(E::WrongRepository));
     let separate=open();
-    assert_eq!(separate.observe_synthetic_story_c37(owner(1),&mut session,0,CLOSED,first).err(),Some(E::WrongRepository));
+    assert_eq!(separate.observe_synthetic_story_c37(owner(1),&mut session,host(day,0,CLOSED),first).err(),Some(E::WrongRepository));
     let no_proof=NativeJob9StoryRoomEffects{activity_side_effects_possible:None,..CLOSED};
-    assert_eq!(repo.observe_synthetic_story_c37(owner(1),&mut session,0,no_proof,first).err(),Some(E::Job9StoryRoomPlan(NativeJob9StoryRoomPlanError::UnsupportedOrUnknownSideEffects)));
+    assert_eq!(repo.observe_synthetic_story_c37(owner(1),&mut session,host(day,0,no_proof),first).err(),Some(E::Job9StoryRoomPlan(NativeJob9StoryRoomPlanError::UnsupportedOrUnknownSideEffects)));
     assert_eq!(session.observation_revision(),0);
-    let ready=repo.observe_synthetic_story_c37(owner(1),&mut session,0,CLOSED,first).unwrap();
+    let ready=repo.observe_synthetic_story_c37(owner(1),&mut session,host(day,0,CLOSED),first).unwrap();
     assert!(ready.changes_observation());
     assert!(ready.loaded());
     assert_eq!(ready.observation_revision(),1);
-    let replay=repo.observe_synthetic_story_c37(owner(1),&mut session,1,CLOSED,first).unwrap();
+    let replay=repo.observe_synthetic_story_c37(owner(1),&mut session,host(day,1,CLOSED),first).unwrap();
     assert!(!replay.changes_observation());
-    assert_eq!(repo.observe_synthetic_story_c37(owner(1),&mut session,0,CLOSED,first).err(),Some(E::Job9StoryRoomPlan(NativeJob9StoryRoomPlanError::StaleVisit)));
+    assert_eq!(repo.observe_synthetic_story_c37(owner(1),&mut session,host(day,0,CLOSED),first).err(),Some(E::Job9StoryRoomPlan(NativeJob9StoryRoomPlanError::StaleVisit)));
     assert_eq!(repo.load_role(owner(1),id(100)).unwrap(),paid);
-    assert!(repo.observe_synthetic_story_c45(owner(1),&mut session,1,CLOSED,&move_body(2,1),move_first).is_err());
-    let next=repo.observe_synthetic_story_c45(owner(1),&mut session,1,CLOSED,&move_body(1,1),move_first).unwrap();
+    assert!(repo.observe_synthetic_story_c45(owner(1),&mut session,host(day,1,CLOSED),&move_body(2,1),move_first).is_err());
+    let next=repo.observe_synthetic_story_c45(owner(1),&mut session,host(day,1,CLOSED),&move_body(1,1),move_first).unwrap();
     assert_eq!(next.visit().map,76122);
     assert!(!next.loaded());
     assert_eq!(next.observation_revision(),2);
-    assert!(repo.observe_synthetic_story_c37(owner(1),&mut session,2,CLOSED,first).is_err());
+    assert!(repo.observe_synthetic_story_c37(owner(1),&mut session,host(day,2,CLOSED),first).is_err());
     let second=LoadObservation{visit:session.visit(),original_load_confirmed:true};
-    let ready2=repo.observe_synthetic_story_c37(owner(1),&mut session,2,CLOSED,second).unwrap();
+    let ready2=repo.observe_synthetic_story_c37(owner(1),&mut session,host(day,2,CLOSED),second).unwrap();
     assert_eq!(ready2.observation_revision(),3);
     assert_eq!(repo.load_role(owner(1),id(100)).unwrap(),paid);
     assert_eq!(repo.observe_account_materials(owner(1)).unwrap(),mats);
     // A genuine independent owner creation changes world version. The old
     // session may not refresh/reissue itself from a newly read paid row.
     create(&repo,5,NON_BMP,id(101));
-    assert_eq!(repo.observe_synthetic_story_c37(owner(1),&mut session,3,CLOSED,second).err(),Some(E::StaleRole));
+    assert_eq!(repo.observe_synthetic_story_c37(owner(1),&mut session,host(day,3,CLOSED),second).err(),Some(E::StaleRole));
     assert_eq!(session.observation_revision(),3);
     let live=repo.load_role(owner(1),id(100)).unwrap();
     assert_eq!(live.account().world_revision,128);

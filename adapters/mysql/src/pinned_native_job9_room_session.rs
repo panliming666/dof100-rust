@@ -2,7 +2,7 @@
 //! after C16, no actual online/client/ACK/death/XP or restart resume.
 use super::{MysqlPinnedJob9QuestRepository,MysqlPinnedJob9QuestSelection,MysqlPinnedJob9QuestCurrentRole,Job9CurrentRow,CurrentJob9Payload,PinnedSkillNamespace,materials::read_materials,E};
 use super::super::super::CurrentPinnedRole;
-use dof100_domain::{AccountId,content_stage::ContentStage,native_early_story3145_run::{RoomVisit,LoadObservation,MoveObservation},native_entry_state::NativeEntryRoleState,native_shared_materials::SharedMaterialBalances};
+use dof100_domain::{AccountId,FatigueDay,content_stage::ContentStage,native_early_story3145_run::{RoomVisit,LoadObservation,MoveObservation},native_entry_state::NativeEntryRoleState,native_shared_materials::SharedMaterialBalances};
 use dof100_server::native_job9_story_room_session_plan::{NativeJob9StoryRoomSessionPlan,NativeJob9StoryRoomEpoch,NativeJob9StoryRoomEffects,NativeJob9StoryRoomCurrent,PendingNativeJob9StoryRoomPlan};
 use dof100_storage::{native_pinned_job9_story_entry_codec::{TrustedNativeJob9StoryEntrance,ValidatedNativePinnedJob9StoryEntryPayload},native_shared_document::NativeSharedDocumentRevision};
 
@@ -69,6 +69,14 @@ pub(super) fn verify_committed_candidate(actual:&Job9CurrentRow,materials:Shared
     Ok(RoomAnchor{current:actual.clone(),materials,plan:staged})
 }
 
+/// Fresh independently trusted host day and observed current epoch.
+/// The stored fatigue day alone does not show that the real clock remains same-day.
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub struct SyntheticSqlJob9RoomHostObservation {
+    pub expected_observation_revision:u64,
+    pub trusted_day:FatigueDay,
+    pub effects:NativeJob9StoryRoomEffects,
+}
 enum RoomEvent<'a>{Loaded(LoadObservation),Move(&'a [u8],MoveObservation)}
 
 impl MysqlPinnedJob9QuestRepository {
@@ -82,13 +90,13 @@ impl MysqlPinnedJob9QuestRepository {
         Ok((role,SyntheticSqlJob9StoryRoomSession{repository:self,anchor}))
     }
 
-    pub fn observe_synthetic_story_c37(&self,caller:AccountId,session:&mut SyntheticSqlJob9StoryRoomSession<'_>,expected_observation_revision:u64,effects:NativeJob9StoryRoomEffects,load:LoadObservation)->Result<MysqlPinnedJob9RoomObservation,E>{
-        self.observe_room_event(caller,session,expected_observation_revision,effects,RoomEvent::Loaded(load))
+    pub fn observe_synthetic_story_c37(&self,caller:AccountId,session:&mut SyntheticSqlJob9StoryRoomSession<'_>,host:SyntheticSqlJob9RoomHostObservation,load:LoadObservation)->Result<MysqlPinnedJob9RoomObservation,E>{
+        self.observe_room_event(caller,session,host,RoomEvent::Loaded(load))
     }
-    pub fn observe_synthetic_story_c45(&self,caller:AccountId,session:&mut SyntheticSqlJob9StoryRoomSession<'_>,expected_observation_revision:u64,effects:NativeJob9StoryRoomEffects,body:&[u8],movement:MoveObservation)->Result<MysqlPinnedJob9RoomObservation,E>{
-        self.observe_room_event(caller,session,expected_observation_revision,effects,RoomEvent::Move(body,movement))
+    pub fn observe_synthetic_story_c45(&self,caller:AccountId,session:&mut SyntheticSqlJob9StoryRoomSession<'_>,host:SyntheticSqlJob9RoomHostObservation,body:&[u8],movement:MoveObservation)->Result<MysqlPinnedJob9RoomObservation,E>{
+        self.observe_room_event(caller,session,host,RoomEvent::Move(body,movement))
     }
-    fn observe_room_event(&self,caller:AccountId,session:&mut SyntheticSqlJob9StoryRoomSession<'_>,expected_observation_revision:u64,effects:NativeJob9StoryRoomEffects,event:RoomEvent<'_>)->Result<MysqlPinnedJob9RoomObservation,E>{
+    fn observe_room_event(&self,caller:AccountId,session:&mut SyntheticSqlJob9StoryRoomSession<'_>,host:SyntheticSqlJob9RoomHostObservation,event:RoomEvent<'_>)->Result<MysqlPinnedJob9RoomObservation,E>{
         if !std::ptr::eq(self,session.repository)||session.anchor.current.account.owner!=caller{return Err(E::WrongRepository);}
         if self.inner.base.config.namespace!=PinnedSkillNamespace::Material15{return Err(E::StageUnsupportedScope);}
         let pending:PendingNativeJob9StoryRoomPlan=self.inner.base.transaction(|tx|{
@@ -99,7 +107,9 @@ impl MysqlPinnedJob9QuestRepository {
             // values and account material quantities, not just a version.
             if current!=session.anchor.current||materials!=session.anchor.materials{return Err(E::StaleRole);}
             let CurrentJob9Payload::StoryEntry(paid)=&current.role else{return Err(E::StaleRole);};
-            let current_facts=NativeJob9StoryRoomCurrent{paid,entry:current.entry.role(),epoch:epoch(&current,&materials)?,effects,observation_revision:expected_observation_revision};
+            let actual_epoch=epoch(&current,&materials)?;
+            if host.trusted_day!=actual_epoch.day{return Err(E::StaleRole);}
+            let current_facts=NativeJob9StoryRoomCurrent{paid,entry:current.entry.role(),epoch:actual_epoch,effects:host.effects,observation_revision:host.expected_observation_revision};
             match event{
                 RoomEvent::Loaded(load)=>session.anchor.plan.plan_loaded(current_facts,load),
                 RoomEvent::Move(body,movement)=>session.anchor.plan.plan_move(current_facts,body,movement),

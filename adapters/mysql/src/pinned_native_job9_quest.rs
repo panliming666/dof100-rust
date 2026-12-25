@@ -44,7 +44,7 @@ mod materials;
 pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterialConfig};
 #[path = "pinned_native_job9_room_session.rs"]
 mod room_session;
-pub use room_session::{SyntheticSqlJob9StoryRoomSession,MysqlPinnedJob9RoomObservation};
+pub use room_session::{SyntheticSqlJob9StoryRoomSession,SyntheticSqlJob9RoomHostObservation,MysqlPinnedJob9RoomObservation};
 
 pub struct SyntheticMysqlPinnedQuestConfig {
     inner: SyntheticMysqlPinnedSkillConfig,

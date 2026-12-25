@@ -186,7 +186,7 @@ pub use job9_stage::{
     MysqlPinnedStageUpgradeReceipt, SyntheticMysqlPinnedMaterialConfig,
     SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
     SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9TutorialSession,
-    SyntheticSqlJob9StoryRoomSession, MysqlPinnedJob9RoomObservation,
+    SyntheticSqlJob9StoryRoomSession,SyntheticSqlJob9RoomHostObservation, MysqlPinnedJob9RoomObservation,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";

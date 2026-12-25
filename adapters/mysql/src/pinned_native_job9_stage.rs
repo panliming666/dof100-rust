@@ -121,7 +121,7 @@ pub use quest::{
     MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection, MysqlPinnedMaterialObservation,
     SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
     SyntheticMysqlPinnedStoryEntryConfig,
-    SyntheticSqlJob9StoryRoomSession, MysqlPinnedJob9RoomObservation,
+    SyntheticSqlJob9StoryRoomSession,SyntheticSqlJob9RoomHostObservation, MysqlPinnedJob9RoomObservation,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
