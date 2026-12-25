@@ -372,3 +372,10 @@ pub use native_entry_quest_view::{
     NATIVE_AVAILABLE_QUEST21_KEY, NATIVE_SELECT_COMPLETE124_KEY, NATIVE_STORY_DIGEST1370_KEY,
     OrdinaryEntryQuestFacts, PreparedOrdinaryEntryQuestView,
 };
+
+mod native_legacy_pc_claims;
+pub use native_legacy_pc_claims::{
+    LEGACY_PC_LOGIN1505_KEY, LEGACY_PC_RENTAL1740_KEY, LEGACY_PC_RENTALBOX1627_KEY,
+    LegacyPcClaimScope, ObservedLegacyPcClaims, OrdinaryLegacyPcClaimFacts,
+    PreparedLegacyPcClaimStatus,
+};
