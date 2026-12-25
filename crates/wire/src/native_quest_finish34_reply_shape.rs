@@ -8,8 +8,13 @@ use crate::{
 /// status. Ordinary success requires explicit expected receipt facts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OrdinaryQuestFinish34ReplyShape<'a> {
-    Success { raw: &'a [u8], receipt_experience: u32 },
-    Rejected7 { raw: &'a [u8] },
+    Success {
+        raw: &'a [u8],
+        receipt_experience: u32,
+    },
+    Rejected7 {
+        raw: &'a [u8],
+    },
 }
 
 impl<'a> OrdinaryQuestFinish34ReplyShape<'a> {
@@ -22,9 +27,7 @@ impl<'a> OrdinaryQuestFinish34ReplyShape<'a> {
         if key != QUEST_FINISH34_REPLY_KEY {
             return Err(WireError::UnsupportedMessage);
         }
-        if !matches!(request.quest_id(), 3145 | 4873)
-            || request.effective_choice() != u16::MAX
-        {
+        if !matches!(request.quest_id(), 3145 | 4873) || request.effective_choice() != u16::MAX {
             return Err(WireError::InvalidBodyValue);
         }
         if body == [0, 7, 0] {
