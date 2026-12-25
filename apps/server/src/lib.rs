@@ -370,3 +370,6 @@ pub use native_same_day_entry_parts::{
     NativeSameDayEntryPartsError, NativeSameDayEntryStateParts,
     project_same_day_native_entry_state_parts,
 };
+
+mod native_shared_material_view;
+pub use native_shared_material_view::{PreparedSharedMaterialView, SharedMaterialProjectionError};

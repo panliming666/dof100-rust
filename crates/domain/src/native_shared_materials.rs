@@ -265,12 +265,18 @@ pub fn plan_seria_cube_exchange(
     let payment = proof.quantity.checked_mul(5).ok_or(E::Overflow)?;
     let before_source = current.quantity(SharedMaterialKind::ColorlessCube);
     let before_target = current.quantity(proof.target);
-    let after_source = before_source.checked_sub(payment).ok_or(E::InsufficientMaterial)?;
+    let after_source = before_source
+        .checked_sub(payment)
+        .ok_or(E::InsufficientMaterial)?;
     let after_target = before_target
         .checked_add(proof.quantity)
         .filter(|&value| value <= SHARED_MATERIAL_MAX)
         .ok_or(E::Overflow)?;
-    let revision = current.scope.revision.checked_add(1).ok_or(E::RevisionOverflow)?;
+    let revision = current
+        .scope
+        .revision
+        .checked_add(1)
+        .ok_or(E::RevisionOverflow)?;
     // Both changes are calculated before either is placed into the new array.
     let mut after = current.clone();
     after.scope.revision = revision;
@@ -367,7 +373,11 @@ pub fn plan_legacy_material_import(
         .iter()
         .map(|row| (row.role, row.revision))
         .collect();
-    let expected_ids: BTreeSet<_> = observation.expected_roles.iter().map(|row| row.role).collect();
+    let expected_ids: BTreeSet<_> = observation
+        .expected_roles
+        .iter()
+        .map(|row| row.role)
+        .collect();
     if expected.len() != observation.expected_roles.len()
         || expected_ids.len() != observation.expected_roles.len()
     {
@@ -386,14 +396,20 @@ pub fn plan_legacy_material_import(
         if !seen_roles.insert(role.version.role) {
             return Err(E::DuplicateRole);
         }
-        if !role.complete_raw_bag || !role.complete_locks || !role.verified_independent_physical_rows {
+        if !role.complete_raw_bag
+            || !role.complete_locks
+            || !role.verified_independent_physical_rows
+        {
             return Err(E::UnverifiedLegacySources);
         }
         let locks: BTreeSet<_> = role.locked_slots.iter().copied().collect();
         if locks.len() != role.locked_slots.len() {
             return Err(E::DuplicateSlot);
         }
-        if locks.iter().any(|&slot| SharedMaterialKind::from_slot(slot).is_some()) {
+        if locks
+            .iter()
+            .any(|&slot| SharedMaterialKind::from_slot(slot).is_some())
+        {
             return Err(E::Locked);
         }
         let mut seen_slots = BTreeSet::new();

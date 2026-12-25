@@ -1,4 +1,4 @@
-name: Rust 原版剧情与共享材料并行回归
+name: Rust 原版账号材料三层并行专项
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -8,25 +8,7 @@ concurrency:
   group: rust-next-format
   cancel-in-progress: true
 jobs:
-  wire-regression:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Install validated toolchain
-        id: toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-wire --check
-      - name: Run independent pending feature tests
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-wire --test native_story_load37 --test native_story_entry16 --test native_story_death39 --test native_story_result46 --test native_fixed_material_rows
-      - name: Check package strict lint
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-wire --all-targets -- -D warnings
-  domain-regression:
+  account-domain-regression:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -38,27 +20,45 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Check package formatting
         run: cargo +1.100.1 fmt -p dof100-domain --check
-      - name: Run independent pending feature tests
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_early_accept3145 --test native_early_story3145_run --test native_early_story3145_terminal --test native_dgn3_xp --test native_dgn3_observed_exp --test native_posttutorial_equipment_metadata --test native_posttutorial_quest_item_capacity --test native_early_quest_observed_xp
-      - name: Check package strict lint
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
-  account-material-regression:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Install validated toolchain
-        id: toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - name: Check package formatting
-        run: cargo +1.100.1 fmt -p dof100-domain --check
-      - name: Run independent pending feature tests
+      - name: Run independent account material tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 test --locked --offline -p dof100-domain --test native_shared_materials
       - name: Check package strict lint
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo +1.100.1 clippy --locked --offline -p dof100-domain --all-targets -- -D warnings
+  account-storage-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install validated toolchain
+        id: toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Check package formatting
+        run: cargo +1.100.1 fmt -p dof100-storage --check
+      - name: Run independent account material tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-storage --test memory_native_shared_materials
+      - name: Check package strict lint
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-storage --all-targets -- -D warnings
+  account-application-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install validated toolchain
+        id: toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Check package formatting
+        run: cargo +1.100.1 fmt -p dof100-server --check
+      - name: Run independent account material tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 test --locked --offline -p dof100-server --test native_shared_material_view
+      - name: Check package strict lint
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo +1.100.1 clippy --locked --offline -p dof100-server --all-targets -- -D warnings
