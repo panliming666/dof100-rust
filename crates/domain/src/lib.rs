@@ -455,3 +455,5 @@ pub mod native_kurun_route_metadata;
 pub mod native_job3_free_skill_metadata;
 
 pub mod native_fatigue_potion_metadata;
+
+pub mod native_weapon_grade_metadata;
