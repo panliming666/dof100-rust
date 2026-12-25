@@ -899,6 +899,71 @@ const JOB6_BRANCH4: Career = Career {
     ..JOB6
 };
 
+const JOB8_BRANCH1: Career = Career {
+    hp: (1150, 300),
+    mp: (2050, 400),
+    strength: (40, 35),
+    vitality: (45, 35),
+    intelligence: (80, 55),
+    spirit: (75, 55),
+    load: (340_000, 2500),
+    mp_regen: (800, 50),
+    hit_recovery: (5000, 10),
+    ..JOB8
+};
+
+const JOB8_BRANCH2: Career = Career {
+    hp: (1150, 320),
+    mp: (2050, 380),
+    strength: (40, 35),
+    vitality: (45, 37),
+    intelligence: (80, 55),
+    spirit: (75, 52),
+    load: (340_000, 2500),
+    mp_regen: (800, 50),
+    hit_recovery: (5000, 10),
+    ..JOB8
+};
+
+const JOB8_BRANCH3: Career = Career {
+    hp: (1150, 500),
+    mp: (2050, 200),
+    strength: (40, 55),
+    vitality: (45, 55),
+    intelligence: (80, 35),
+    spirit: (75, 35),
+    load: (340_000, 2500),
+    mp_regen: (800, 25),
+    hit_recovery: (5000, 30),
+    ..JOB8
+};
+
+const JOB8_BRANCH4: Career = Career {
+    hp: (1150, 475),
+    mp: (2050, 225),
+    strength: (40, 55),
+    vitality: (45, 52),
+    intelligence: (80, 35),
+    spirit: (75, 38),
+    load: (340_000, 2500),
+    mp_regen: (800, 50),
+    hit_recovery: (5000, 25),
+    ..JOB8
+};
+
+const JOB8_BRANCH5: Career = Career {
+    hp: (1150, 300),
+    mp: (2050, 400),
+    strength: (40, 35),
+    vitality: (45, 35),
+    intelligence: (80, 55),
+    spirit: (75, 55),
+    load: (340_000, 2500),
+    mp_regen: (800, 50),
+    hit_recovery: (5000, 10),
+    ..JOB8
+};
+
 fn put_u32(body: &mut [u8], offset: usize, value: i32) {
     body[offset..offset + 4].copy_from_slice(&(value.max(0) as u32).to_le_bytes());
 }
@@ -959,6 +1024,11 @@ fn verified_branch_stats(job: u8, level: u8, raw_grow: u8) -> Result<Career, Nat
         (6, 2) => JOB6_BRANCH2,
         (6, 3) => JOB6_BRANCH3,
         (6, 4) => JOB6_BRANCH4,
+        (8, 1) => JOB8_BRANCH1,
+        (8, 2) => JOB8_BRANCH2,
+        (8, 3) => JOB8_BRANCH3,
+        (8, 4) => JOB8_BRANCH4,
+        (8, 5) => JOB8_BRANCH5,
         _ => return Err(NativeBaseStatsError::UnsupportedCareer),
     };
     let minimum = match raw_grow >> 4 {
@@ -1000,6 +1070,7 @@ impl NativeOriginalBaseStats {
             (7, 0) => JOB7,
             (7, _) => verified_branch_stats(job, level, raw_grow)?,
             (8, 0) => JOB8,
+            (8, _) => verified_branch_stats(job, level, raw_grow)?,
             (9, 0) => JOB9,
             (10, 0) => JOB10,
             (11, 0) => JOB11,

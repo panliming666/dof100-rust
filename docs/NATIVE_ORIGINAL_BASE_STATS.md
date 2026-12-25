@@ -32,3 +32,5 @@
 补充男圣职者 job4，固定原表 d7c77aef 仅raw0+有效branch1..4。`initial-job-skills.json` ed772037 的branch0..5为7/12/9/11/9/10条，且 `awakening-profiles.json`2a27044d 残留branch5 stage1/2；然而 `SkillBranches.HasBranch` 明确与 `CharacterStats.HasBranch` 求交，原成长表无branch5，不允许仅据孤立技能/觉醒集合伪造第五成长行。有效1..4各三阶段50/75/100。保留224旧golden，另加20组独立源数据，总244；branch2原四维增量5.2/5/3.9/3.9，各初值亦独立。无真实人物、状态、登录、网络或数据库。
 
 补充暗夜使者 job6：原成长 d7c77aef 仅raw0+有效branch1..4；技能表 ed772037 各branch0..5为7/8/9/10/9/**0**，即使 awakening-profiles 2a27044d 残留branch5 stage1/2，原成长缺行故拒绝。1..4的真实三阶段50/75/100。原branch3 fire growth **0.05** 是当前首个非整数十分位源斜率；仅这项保持原 C# `(base+growth*n)*10.0` 的binary64计算顺序与Math.Round midpoint-to-even，不能将源斜率先四舍五入或假定精确十进制半点。独立源数据测试全100级（例如Lv6真half-even2、Lv30浮点14.500000000000002→15），非C#实际抓包/执行测试。保留244旧golden、新20共264；不接真实人物、状态、登录、网络或DB。
+
+补充男魔法师 job8：原成长 d7c77aef 含raw0+有效branch1..5；技能表 ed772037 的branch0..5 行数9/7/7/7/5/10均非空，觉醒profiles2a27044d各五分支三阶段50/75/100。原branch1/5成长行确实相同而branch4独立四维5.5/5.2/3.5/3.8；保留264旧golden、新25共289，全raw和100级数值范围扩大job8；原暗夜branch3 IEEE火抗半点测试不变。未接真实角色、状态、网络、登录或数据库。
