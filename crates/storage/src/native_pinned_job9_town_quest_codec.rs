@@ -142,7 +142,8 @@ impl NativePinnedJob9TownQuestCodec {
         use NativePinnedJob9TownQuestError as E;
         Ok(Self {
             generation,
-            moved: NativePinnedJob9TownMoveCodec::new(generation, profile_id).map_err(E::TownMove)?,
+            moved: NativePinnedJob9TownMoveCodec::new(generation, profile_id)
+                .map_err(E::TownMove)?,
         })
     }
 
@@ -333,7 +334,8 @@ impl NativePinnedJob9TownQuestCodec {
         {
             return Err(E::InvalidPayload);
         }
-        let len = usize::try_from(u32::from_le_bytes(read(bytes, 28)?)).map_err(|_| E::InvalidPayload)?;
+        let len =
+            usize::try_from(u32::from_le_bytes(read(bytes, 28)?)).map_err(|_| E::InvalidPayload)?;
         let end = HEADER.checked_add(len).ok_or(E::InvalidPayload)?;
         if end.checked_add(4) != Some(bytes.len())
             || u32::from_le_bytes(read(bytes, end)?) != crc32(&bytes[..end])
