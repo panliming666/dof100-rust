@@ -230,3 +230,4 @@ pub mod native_pinned_job9_consumed_codec;
 pub mod native_pinned_job9_starter_disassembly;
 pub mod native_pinned_job9_town_move_codec;
 pub mod native_pinned_job9_town_quest_codec;
+pub mod native_pinned_job9_first_combat_codec;

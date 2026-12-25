@@ -1,0 +1,9 @@
+# NPD1：原版普通 DGN3 第一只敌人经验与独立耐久候选
+
+内部 canonical codec，非客户端或原 server wire。原 NPQ2/NER2 保持原格式；只作完全验证的 historical paid witness 与独立同角色物理 entry (仍是疲劳唯一权威)，不把 historical XP/装备当当前权威。新 payload 单独维护唯一 current XP/level、已证未变化 22 skills/paid SP0、当前完整 six starter state、role/asset revision、已处理 first-actor phase。本次只封闭实际原版100、job9/raw0、已付费 DGN3/maze1 map76121 加载、actor402 code1 runtime Lv3、最初到达/没有其他死亡、原 source 1248→1456 (+208)，first role rev26→27；不能执行随后敌人、终房 ready、C46、拾取/发奖或任何未知状态。源实际 158/158 run51739917156/job159948199035 验证原 C39 第一 actor 208，其他原始玩法不在此版本。
+
+原 C# d0a159e GameServer.cs 74e57242 L5421–31 原 source ground roll，L5445–57 实际 AddExp→重新读取 persisted role，L5465–73 首房首次死亡才独立 CombatWear。CharStore.CombatWear.cs 9cd6a6fe L14–39/45–63 原武器1/12、防具1/18+part12..16，若无变化无额外角色写；实际非空变化独立一次保存。NPD1 分阶段提供纯未提交 XP/独立 wear 候选：同一 actual source ground candidate 与显式 closed effect facts（原活动/冒险团/其他任务宠物/修理等已知不发生），用现 verified XP/run domain；独立 wear 只在新 XP 27 后、仍同一第一 actor current local observer，调用共享 `NativeStarterMoveState::apply_dgn3_first_wear` 重新计算当前完整角色六件，不接受任意修改后的 row、XP 或权威 bool。真实 nonempty wear role28/asset1，no change 仍 role27/asset0，无虚构世界写。未来 private actual host 记录 no-op 尝试已经消费；纯 candidate 不证明物理提交、不能在同一 event 重复随机/恢复后重试。
+
+Canonical generation/version/role/asset phase + 有界历史 NPQ2 bytes + 唯一 live XP、金币0、完整 skills/六件身份元数据/耐久/固定空 bag/quest 等，CRC32 及精确字节；decode 在内部仅有限重放来源确定 first XP 与（若有）正耐久 draw，外部独立实际 entry/identity/revision 必须精确一致。Decode 返回只是验证过的 role payload，不返回 actual session、ground rows、原始提交回执、权限或恢复入口。真实 ground roll ledger 仍单独私有 ephemeral observation，永不在此发放物品/金币，run ID 也不是原授权 token。
+
+实际 source fixture 使用已验证 Memory 合成 C5 + 完整 NPT1 closed no-wear tutorial + NPQ1/NPQ2 + external NER2 source proof，测试 actual 1248/1456，正 wear 两件和无变化、错 scope/actor/ground/effects、早 wear/重复 XP、canonical tamper（重算 CRC）/错误 entry/generation/revision 与旧格式拒绝新 payload。原版本 tutorial 可能发生额外 wear，此 narrow 起点明确仅 no-wear fixture。实际 SQL 新 authority 尚未实现或验证，不接真实 auth/网络/客户端/真实角色、无 grant 或 ACK。待实际 CI。
