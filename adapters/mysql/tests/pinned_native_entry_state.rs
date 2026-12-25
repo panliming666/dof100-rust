@@ -14,9 +14,10 @@ use dof100_mysql_adapter::pinned_native_creation5::{
 };
 use dof100_mysql_adapter::pinned_native_skill::{
     MysqlPinnedCurrentEntryState, MysqlPinnedPreparedEntrySubset,
-    MysqlPinnedPreparedEntrySubsetError as PE, MysqlPinnedSkillError as E, MysqlPinnedSkillRepository,
-    MysqlPinnedSkillSelectionError as S4, MysqlPinnedSkillTutorialStart,
-    SyntheticMysqlPinnedEntryConfig, SyntheticSqlPinnedTownObservation,
+    MysqlPinnedPreparedEntrySubsetError as PE, MysqlPinnedSkillError as E,
+    MysqlPinnedSkillRepository, MysqlPinnedSkillSelectionError as S4,
+    MysqlPinnedSkillTutorialStart, SyntheticMysqlPinnedEntryConfig,
+    SyntheticSqlPinnedTownObservation,
 };
 use dof100_storage::{
     native_pinned_live_codec::NativePinnedLiveSelection,
@@ -105,7 +106,10 @@ fn assert_prepared_subset(
     );
     assert_eq!(subset.parts().notices426(), &[0]);
     assert_eq!(subset.parts().tutorial715(), &[0]);
-    assert_eq!(subset.parts().fatigue36(), &[0, 0, 156, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        subset.parts().fatigue36(),
+        &[0, 0, 156, 0, 0, 0, 0, 0, 0, 0]
+    );
 }
 
 fn birth(

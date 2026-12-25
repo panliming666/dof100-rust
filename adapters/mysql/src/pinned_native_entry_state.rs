@@ -457,7 +457,11 @@ impl MysqlPinnedSkillRepository {
             || role.identity().realm != account.realm
             || !matches!(
                 pending.shared_document_revision(),
-                Some(dof100_storage::native_shared_document::NativeSharedDocumentRevision::Present(_))
+                Some(
+                    dof100_storage::native_shared_document::NativeSharedDocumentRevision::Present(
+                        _
+                    )
+                )
             )
             || pending.roster_index() != index
             || observed.role() != phase.plan().pre_ack()
