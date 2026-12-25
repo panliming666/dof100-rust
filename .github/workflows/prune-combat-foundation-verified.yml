@@ -1,0 +1,33 @@
+name: 清理已合入战斗与结算基础分支
+on:
+  push:
+    branches: [ci/rust-branch-cleanup]
+    paths: [.github/workflows/prune-combat-foundation-verified.yml]
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/workflows
+      - run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "75daecef0763d13ed08650d08af5b2bd61732c8a"
+          git fetch --depth=2 --filter=blob:none origin refs/heads/dev
+          test "$(git rev-parse FETCH_HEAD)" = "75daecef0763d13ed08650d08af5b2bd61732c8a"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent e60971bfa7b821a00943018d075c4295f82fbe83'
+          test "$(git ls-remote origin refs/heads/feature/native-current-role-assets | cut -f1)" = "e60971bfa7b821a00943018d075c4295f82fbe83"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent afd18c63fc3dc93618f7d4603284a8b25945e397'
+          test "$(git ls-remote origin refs/heads/feature/native-job9-story-combat-transcript | cut -f1)" = "afd18c63fc3dc93618f7d4603284a8b25945e397"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 13ab7902e58256cbb4d3acdca6244bcb681a3919'
+          test "$(git ls-remote origin refs/heads/feature/native-adventure-gain-gold | cut -f1)" = "13ab7902e58256cbb4d3acdca6244bcb681a3919"
+          git cat-file -p FETCH_HEAD | grep -Fx 'parent 85a98fa0d5795972ab21649a382f0cbc667f120b'
+          test "$(git ls-remote origin refs/heads/feature/native-story-clear46-data | cut -f1)" = "85a98fa0d5795972ab21649a382f0cbc667f120b"
+          git push --atomic --force-with-lease=refs/heads/feature/native-current-role-assets:e60971bfa7b821a00943018d075c4295f82fbe83 --force-with-lease=refs/heads/feature/native-job9-story-combat-transcript:afd18c63fc3dc93618f7d4603284a8b25945e397 --force-with-lease=refs/heads/feature/native-adventure-gain-gold:13ab7902e58256cbb4d3acdca6244bcb681a3919 --force-with-lease=refs/heads/feature/native-story-clear46-data:85a98fa0d5795972ab21649a382f0cbc667f120b origin :refs/heads/feature/native-current-role-assets :refs/heads/feature/native-job9-story-combat-transcript :refs/heads/feature/native-adventure-gain-gold :refs/heads/feature/native-story-clear46-data
+          test -z "$(git ls-remote origin refs/heads/feature/native-current-role-assets)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-job9-story-combat-transcript)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-adventure-gain-gold)"
+          test -z "$(git ls-remote origin refs/heads/feature/native-story-clear46-data)"
