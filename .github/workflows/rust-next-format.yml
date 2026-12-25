@@ -1,4 +1,4 @@
-name: Rust 同日入场状态和原版教程角色编码验证
+name: Rust SQL待入场独占预检
 on:
   push:
     branches: ['ci/rust-next-format']
@@ -8,7 +8,7 @@ concurrency:
   group: rust-next-format
   cancel-in-progress: true
 jobs:
-  next-slices:
+  pending-entry-check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -26,15 +26,9 @@ jobs:
           cargo fmt --all --check || status=1
           cargo fmt --all --check --manifest-path adapters/mysql/Cargo.toml || status=1
           exit "$status"
-      - name: Targeted authoritative-state and codec unit tests
-        run: |
-          set -euo pipefail
-          cargo test -p dof100-server --test native_same_day_entry_parts --locked --offline
-          cargo test -p dof100-storage --test native_pinned_job9_tutorial_codec --locked --offline
-          cargo test -p dof100-server --test seria_shop --locked --offline
-          cargo test -p dof100-domain --test native_job9_untrained_growth --locked --offline
       - name: Test standalone MySQL adapter without live database
         run: |
           set -euo pipefail
           cargo fetch --locked --manifest-path adapters/mysql/Cargo.toml
           cargo test --locked --offline --manifest-path adapters/mysql/Cargo.toml
+          cargo clippy --locked --offline --manifest-path adapters/mysql/Cargo.toml --all-targets -- -D warnings

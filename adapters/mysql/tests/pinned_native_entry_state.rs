@@ -12,11 +12,12 @@ use dof100_mysql_adapter::pinned_native_creation5::{
     MysqlNativeCreation5Error as C5E, MysqlNativeCreation5Outcome as C5,
     MysqlNativeCreation5Service,
 };
+use dof100_mysql_adapter::pinned_native_pending_entry::{SqlPendingEntryError as LE, SqlPendingEntryHost};
 use dof100_mysql_adapter::pinned_native_skill::{
     MysqlPinnedCurrentEntryState, MysqlPinnedPreparedEntrySubset,
     MysqlPinnedPreparedEntrySubsetError as PE, MysqlPinnedSkillError as E,
     MysqlPinnedSkillRepository, MysqlPinnedSkillSelectionError as S4,
-    MysqlPinnedSkillTutorialStart, SyntheticMysqlPinnedEntryConfig,
+    MysqlPinnedSkillSelectionList, MysqlPinnedSkillTutorialStart, SyntheticMysqlPinnedEntryConfig,
     SyntheticSqlPinnedTownObservation,
 };
 use dof100_storage::{
@@ -110,6 +111,137 @@ fn assert_prepared_subset(
         subset.parts().fatigue36(),
         &[0, 0, 156, 0, 0, 0, 0, 0, 0, 0]
     );
+}
+
+fn exercise_host_local_pending_lease<'repo>(
+    store: &'repo MysqlPinnedSkillRepository,
+    issued: &MysqlPinnedSkillSelectionList<'repo>,
+    prepared: &MysqlPinnedPreparedEntrySubset<'repo>,
+    issued2: &MysqlPinnedSkillSelectionList<'repo>,
+    prepared2: &MysqlPinnedPreparedEntrySubset<'repo>,
+) {
+    let host = SqlPendingEntryHost::new(store);
+    let before_account = store.observe_account(realm(11001), PROFILE, owner(1)).unwrap();
+    let before_doc = store.observe_shared_document(realm(11001), PROFILE).unwrap();
+    assert_eq!(
+        host.open_pending_entry_connection(owner(2), issued).err(),
+        Some(LE::WrongOwner)
+    );
+    let mut one = host.open_pending_entry_connection(owner(1), issued).unwrap();
+    let mut two = host.open_pending_entry_connection(owner(1), issued).unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    // The connections remain alive until both results are inspected; the
+    // winner cannot Drop before the losing reservation observes BusyRole.
+    let (first, second) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            barrier.wait();
+            host.reserve_pending_entry(owner(1), &mut one, issued, prepared, NOW)
+        });
+        let b = scope.spawn(|| {
+            barrier.wait();
+            host.reserve_pending_entry(owner(1), &mut two, issued, prepared, NOW)
+        });
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let (winner, loser, reservation) = match (first, second) {
+        (Ok(receipt), Err(LE::BusyRole)) => (&mut one, &mut two, receipt),
+        (Err(LE::BusyRole), Ok(receipt)) => (&mut two, &mut one, receipt),
+        _ => panic!("exactly one actual same-host reservation"),
+    };
+    assert_prepared_subset(reservation.proof(), prepared.phase().pending().role());
+    let repeat = host.reserve_pending_entry(owner(1), winner, issued, prepared, NOW).unwrap();
+    assert!(reservation.same_reservation(&repeat));
+    assert_eq!(
+        host.return_pending_entry_to_list(owner(1), loser, &reservation).err(),
+        Some(LE::StaleReservation)
+    );
+    for wrong_day in [NOW - 86400, NOW + 86400] {
+        assert_eq!(
+            host.reserve_pending_entry(owner(1), loser, issued, prepared, wrong_day).err(),
+            Some(LE::Storage(PE::Projection(
+                dof100_server::NativeSameDayEntryPartsError::NotSameDay
+            )))
+        );
+    }
+
+    let mut another_owner = host.open_pending_entry_connection(owner(2), issued2).unwrap();
+    assert_eq!(
+        host.reserve_pending_entry(owner(2), &mut another_owner, issued2, prepared, NOW).err(),
+        Some(LE::WrongAdmission)
+    );
+    let separate_role = host.reserve_pending_entry(owner(2), &mut another_owner, issued2, prepared2, NOW).unwrap();
+    assert_prepared_subset(separate_role.proof(), prepared2.phase().pending().role());
+    host.close_pending_entry_connection(owner(2), &mut another_owner).unwrap();
+
+    // This is deliberately host-local, NOT a multi-host/database lease.
+    // A separate wrapper even on the same repository has a separate registry.
+    let separate_host = SqlPendingEntryHost::new(store);
+    let mut local = separate_host.open_pending_entry_connection(owner(1), issued).unwrap();
+    let independent = separate_host.reserve_pending_entry(owner(1), &mut local, issued, prepared, NOW).unwrap();
+    assert_prepared_subset(independent.proof(), prepared.phase().pending().role());
+    assert_eq!(
+        separate_host.return_pending_entry_to_list(owner(1), &mut local, &reservation).err(),
+        Some(LE::WrongHost)
+    );
+    separate_host.close_pending_entry_connection(owner(1), &mut local).unwrap();
+
+    // An actual separate repository cannot consume the first repository's
+    // issued/projection proof. It can create its own independent host-local
+    // registry only using a new actual read, not using this lease globally.
+    let other_repository = open(11001);
+    let other_host = SqlPendingEntryHost::new(&other_repository);
+    let mut wrong = other_host.open_pending_entry_connection(owner(1), issued).unwrap();
+    assert_eq!(
+        other_host.reserve_pending_entry(owner(1), &mut wrong, issued, prepared, NOW).err(),
+        Some(LE::Storage(PE::Selection(S4::WrongSelection)))
+    );
+    let service = MysqlNativeCreation5Service::new(&other_repository);
+    let other_selection = service.observe_trusted_character_list(realm(11001), PROFILE, owner(1)).unwrap();
+    let other_issued = other_repository.issue_ordinary_selection_list(owner(1), &other_selection, 22).unwrap();
+    let other_prepared = other_repository.observe_prepared_entry_subset(owner(1), &other_issued, 0, NOW).unwrap();
+    let mut other_connection = other_host.open_pending_entry_connection(owner(1), &other_issued).unwrap();
+    let independent_repo = other_host.reserve_pending_entry(owner(1), &mut other_connection, &other_issued, &other_prepared, NOW).unwrap();
+    assert_prepared_subset(independent_repo.proof(), prepared.phase().pending().role());
+    other_host.close_pending_entry_connection(owner(1), &mut other_connection).unwrap();
+
+    // A newly issued equivalent list is still a different capability.
+    let current_selection = MysqlNativeCreation5Service::new(store)
+        .observe_trusted_character_list(realm(11001), PROFILE, owner(1)).unwrap();
+    let new_issued = store.issue_ordinary_selection_list(owner(1), &current_selection, 22).unwrap();
+    let new_prepared = store.observe_prepared_entry_subset(owner(1), &new_issued, 0, NOW).unwrap();
+    assert_eq!(
+        host.reserve_pending_entry(owner(1), winner, &new_issued, &new_prepared, NOW).err(),
+        Some(LE::ReturnToListRequired)
+    );
+    host.return_pending_entry_to_list(owner(1), winner, &reservation).unwrap();
+    let again = host.reserve_pending_entry(owner(1), winner, &new_issued, &new_prepared, NOW).unwrap();
+    assert!(!reservation.same_reservation(&again));
+    assert_eq!(
+        host.return_pending_entry_to_list(owner(1), winner, &reservation).err(),
+        Some(LE::StaleReservation)
+    );
+    drop(reservation);
+    assert_eq!(
+        host.reserve_pending_entry(owner(1), loser, &new_issued, &new_prepared, NOW).err(),
+        Some(LE::BusyRole)
+    );
+    host.close_pending_entry_connection(owner(1), winner).unwrap();
+    assert_eq!(
+        host.reserve_pending_entry(owner(1), winner, &new_issued, &new_prepared, NOW).err(),
+        Some(LE::Closed)
+    );
+    let mut dropped = host.open_pending_entry_connection(owner(1), &new_issued).unwrap();
+    let old = host.reserve_pending_entry(owner(1), &mut dropped, &new_issued, &new_prepared, NOW).unwrap();
+    drop(dropped);
+    let fresh = host.reserve_pending_entry(owner(1), loser, &new_issued, &new_prepared, NOW).unwrap();
+    assert!(!old.same_reservation(&fresh));
+    drop(old);
+    host.close_pending_entry_connection(owner(1), loser).unwrap();
+    assert_eq!(store.observe_account(realm(11001), PROFILE, owner(1)).unwrap(), before_account);
+    let after_doc = store.observe_shared_document(realm(11001), PROFILE).unwrap();
+    assert_eq!(after_doc.revision(), before_doc.revision());
+    let still = store.observe_prepared_entry_subset(owner(1), issued, 0, NOW).unwrap();
+    assert_prepared_subset(&still, prepared.phase().pending().role());
 }
 
 fn birth(
@@ -345,6 +477,10 @@ fn mysql_pinned_native_entry_state_contract() {
         .unwrap();
     assert_prepared_subset(&prepared2, &two);
     assert!(prepared2.phase().pending().belongs_to(&issued2));
+    exercise_host_local_pending_lease(&store, &issued, &prepared, &issued2, &prepared2);
+    let stale_host = SqlPendingEntryHost::new(&store);
+    let mut stale_connection = stale_host.open_pending_entry_connection(owner(1), &issued).unwrap();
+    let stale_role_lease = stale_host.reserve_pending_entry(owner(1), &mut stale_connection, &issued, &prepared, NOW).unwrap();
 
     // Preserve the existing restricted tutorial/fixed-level2/skill/move
     // lifecycle in the same actual row; this is NOT the full job9 per-kill
@@ -451,6 +587,11 @@ fn mysql_pinned_native_entry_state_contract() {
             .err(),
         Some(PE::Selection(S4::StaleSelection))
     );
+    assert_eq!(
+        stale_host.reserve_pending_entry(owner(1), &mut stale_connection, &issued, &prepared, NOW).err(),
+        Some(LE::Storage(PE::Selection(S4::StaleSelection)))
+    );
+    stale_host.return_pending_entry_to_list(owner(1), &mut stale_connection, &stale_role_lease).unwrap();
     let fresh_host = service
         .observe_trusted_character_list(r, PROFILE, owner(1))
         .unwrap();
@@ -469,6 +610,7 @@ fn mysql_pinned_native_entry_state_contract() {
     // Account tutorial flags remain ACTUAL account state; role tutorial=true
     // never creates a guessed account N715 flag.
     assert!(progressed.plan().account().tutorial_flags().is_empty());
+    let stale_doc_lease = stale_host.reserve_pending_entry(owner(1), &mut stale_connection, &fresh_list, &prepared_progressed, NOW).unwrap();
     let before_doc = store.observe_account(r, PROFILE, owner(1)).unwrap();
     assert_eq!(before_doc.world_revision, 106);
     let doc = store.observe_shared_document(r, PROFILE).unwrap();
@@ -490,6 +632,11 @@ fn mysql_pinned_native_entry_state_contract() {
             .err(),
         Some(PE::Selection(S4::StaleSelection))
     );
+    assert_eq!(
+        stale_host.reserve_pending_entry(owner(1), &mut stale_connection, &fresh_list, &prepared_progressed, NOW).err(),
+        Some(LE::Storage(PE::Selection(S4::StaleSelection)))
+    );
+    stale_host.return_pending_entry_to_list(owner(1), &mut stale_connection, &stale_doc_lease).unwrap();
     let next = birth(&store, 1, b"AfterEntry", 0, 0);
     assert_eq!(next.identity().id, id(102));
     let final_host = service
@@ -531,6 +678,22 @@ fn mysql_pinned_native_entry_state_contract() {
         final_prepared.phase().pending().account().world_revision,
         107
     );
+    let final_first = store.observe_prepared_entry_subset(owner(1), &final_list, 0, NOW).unwrap();
+    let first_lease = stale_host.reserve_pending_entry(owner(1), &mut stale_connection, &final_list, &final_first, NOW).unwrap();
+    assert_eq!(
+        stale_host.reserve_pending_entry(owner(1), &mut stale_connection, &final_list, &final_prepared, NOW).err(),
+        Some(LE::ReturnToListRequired)
+    );
+    stale_host.return_pending_entry_to_list(owner(1), &mut stale_connection, &first_lease).unwrap();
+    let switched = stale_host.reserve_pending_entry(owner(1), &mut stale_connection, &final_list, &final_prepared, NOW).unwrap();
+    assert_prepared_subset(switched.proof(), &next);
+    assert_eq!(
+        stale_host.return_pending_entry_to_list(owner(1), &mut stale_connection, &first_lease).err(),
+        Some(LE::StaleReservation)
+    );
+    stale_host.close_pending_entry_connection(owner(1), &mut stale_connection).unwrap();
+    assert_eq!(store.observe_account(r, PROFILE, owner(1)).unwrap().world_revision, 107);
+    println!("MYSQL84_V11_SQL_PENDING_ENTRY_LEASE_CONTRACT_PASS");
     println!("MYSQL84_V11_PINNED_NATIVE_ENTRY_PREPARED_SUBSET_PASS");
     println!("MYSQL84_V11_PINNED_NATIVE_ENTRY_STATE_CONTRACT_PASS");
 }
@@ -613,6 +776,15 @@ fn mysql_pinned_native_entry_state_restart() {
             (amount, wallet_rev)
         );
     }
+    // New actual process/store after mysqld restart: the ephemeral host
+    // registry is empty and re-observes actual durable role/document state.
+    let host = SqlPendingEntryHost::new(&store);
+    let mut connection = host.open_pending_entry_connection(owner(1), &issued).unwrap();
+    let lease = host.reserve_pending_entry(owner(1), &mut connection, &issued, &one_prepared, NOW).unwrap();
+    assert_prepared_subset(lease.proof(), one.pending().role());
+    host.close_pending_entry_connection(owner(1), &mut connection).unwrap();
+    assert_eq!(store.observe_account(r, PROFILE, owner(1)).unwrap().world_revision, 107);
+    println!("MYSQL84_V11_SQL_PENDING_ENTRY_LEASE_RESTART_PASS");
     println!("MYSQL84_V11_PINNED_NATIVE_ENTRY_PREPARED_SUBSET_RESTART_PASS");
     println!("MYSQL84_V11_PINNED_NATIVE_ENTRY_STATE_RESTART_PASS");
 }
