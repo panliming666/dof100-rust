@@ -181,12 +181,13 @@ pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
     MysqlPinnedJob9CurrentRole, MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome,
     MysqlPinnedJob9QuestReceipt, MysqlPinnedJob9QuestRepository, MysqlPinnedJob9QuestSelection,
-    MysqlPinnedJob9StageRepository, MysqlPinnedJob9TutorialEventReceipt,
-    MysqlPinnedJob9TutorialSelection, MysqlPinnedMaterialObservation, MysqlPinnedStageObservation,
-    MysqlPinnedStageUpgradeReceipt, SyntheticMysqlPinnedMaterialConfig,
-    SyntheticMysqlPinnedQuestConfig, SyntheticMysqlPinnedStageConfig,
-    SyntheticMysqlPinnedStoryEntryConfig, SyntheticSqlJob9TutorialSession,
-    SyntheticSqlJob9StoryRoomSession,SyntheticSqlJob9RoomHostObservation, MysqlPinnedJob9RoomObservation,
+    MysqlPinnedJob9RoomObservation, MysqlPinnedJob9StageRepository,
+    MysqlPinnedJob9TutorialEventReceipt, MysqlPinnedJob9TutorialSelection,
+    MysqlPinnedMaterialObservation, MysqlPinnedStageObservation, MysqlPinnedStageUpgradeReceipt,
+    SyntheticMysqlPinnedMaterialConfig, SyntheticMysqlPinnedQuestConfig,
+    SyntheticMysqlPinnedStageConfig, SyntheticMysqlPinnedStoryEntryConfig,
+    SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
+    SyntheticSqlJob9TutorialSession,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
@@ -257,7 +258,9 @@ pub enum MysqlPinnedSkillError {
     Job9OutcomeUnknown,
     Job9CreationProjection,
     Job9QuestCodec(dof100_storage::native_pinned_job9_quest_codec::NativePinnedJob9QuestCodecError),
-    Job9StoryRoomPlan(dof100_server::native_job9_story_room_session_plan::NativeJob9StoryRoomPlanError),
+    Job9StoryRoomPlan(
+        dof100_server::native_job9_story_room_session_plan::NativeJob9StoryRoomPlanError,
+    ),
     Job9StoryEntryCodec(
         dof100_storage::native_pinned_job9_story_entry_codec::NativePinnedJob9StoryEntryError,
     ),

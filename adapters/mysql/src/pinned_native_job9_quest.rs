@@ -44,7 +44,10 @@ mod materials;
 pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterialConfig};
 #[path = "pinned_native_job9_room_session.rs"]
 mod room_session;
-pub use room_session::{SyntheticSqlJob9StoryRoomSession,SyntheticSqlJob9RoomHostObservation,MysqlPinnedJob9RoomObservation};
+pub use room_session::{
+    MysqlPinnedJob9RoomObservation, SyntheticSqlJob9RoomHostObservation,
+    SyntheticSqlJob9StoryRoomSession,
+};
 
 pub struct SyntheticMysqlPinnedQuestConfig {
     inner: SyntheticMysqlPinnedSkillConfig,
@@ -466,10 +469,29 @@ impl MysqlPinnedJob9QuestRepository {
         observed: TrustedNativeJob9StoryEntrance,
         body: &[u8],
     ) -> Result<MysqlPinnedJob9QuestCurrentRole, E> {
-        self.accept_c16_inner(caller,selected,observed,body,None).map(|(role,_)|role)
+        self.accept_c16_inner(caller, selected, observed, body, None)
+            .map(|(role, _)| role)
     }
-    fn accept_c16_inner(&self,caller:AccountId,selected:&MysqlPinnedJob9QuestSelection<'_>,observed:TrustedNativeJob9StoryEntrance,body:&[u8],effects:Option<dof100_server::native_job9_story_room_session_plan::NativeJob9StoryRoomEffects>)->Result<(MysqlPinnedJob9QuestCurrentRole,Option<room_session::RoomAnchor>),E>{
-        if effects.is_some() && self.inner.base.config.namespace!=PinnedSkillNamespace::Material15{return Err(E::StageUnsupportedScope);}
+    fn accept_c16_inner(
+        &self,
+        caller: AccountId,
+        selected: &MysqlPinnedJob9QuestSelection<'_>,
+        observed: TrustedNativeJob9StoryEntrance,
+        body: &[u8],
+        effects: Option<
+            dof100_server::native_job9_story_room_session_plan::NativeJob9StoryRoomEffects,
+        >,
+    ) -> Result<
+        (
+            MysqlPinnedJob9QuestCurrentRole,
+            Option<room_session::RoomAnchor>,
+        ),
+        E,
+    > {
+        if effects.is_some() && self.inner.base.config.namespace != PinnedSkillNamespace::Material15
+        {
+            return Err(E::StageUnsupportedScope);
+        }
         if !std::ptr::eq(self, selected.repository) || selected.current.account.owner != caller {
             return Err(E::WrongRepository);
         }
