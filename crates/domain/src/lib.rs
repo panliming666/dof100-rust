@@ -472,3 +472,5 @@ pub mod native_lost_land_route_metadata;
 pub mod native_job8_free_skill_metadata;
 pub mod native_palace_214_route_metadata;
 pub mod native_weapon_grade_seven_digit;
+
+pub mod native_end_rift_route_metadata;
