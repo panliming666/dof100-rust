@@ -441,7 +441,7 @@ fn unsupported_careers_or_levels_do_not_fallback_or_clamp() {
             Err(NativeBaseStatsError::UnsupportedCareer)
         );
     }
-    for job in (1..=15).filter(|job| ![1, 2, 3, 4, 5, 6, 7, 8, 9, 11].contains(job)) {
+    for job in (1..=15).filter(|job| ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].contains(job)) {
         for grow in 1..=255 {
             assert_eq!(
                 NativeOriginalBaseStats::new(job, 1, grow),
@@ -632,6 +632,7 @@ fn only_verified_numeric_stage_and_branch_ranges_are_accepted() {
         (7, 4),
         (8, 5),
         (9, 0),
+        (10, 0),
         (11, 5),
     ] {
         for raw in 1..=255 {
@@ -2103,6 +2104,53 @@ fn original_dark_knight_has_only_canonical_branch0_and_three_numeric_stage_envel
     }
     assert_eq!(
         NativeOriginalBaseStats::new(9, 100, 0x01),
+        Err(NativeBaseStatsError::UnsupportedCareer)
+    );
+}
+
+// Creator likewise has only the canonical branch0, but its own source
+// base and growth. Independent source-derived bytes, not live role proofs.
+#[test]
+fn original_creator_has_only_canonical_branch0_and_three_numeric_stage_envelopes() {
+    let source_goldens = [
+        (
+            0x10,
+            50,
+            "f66d0000d2730000d507d507dd09dd090000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a40e07000000c80a08200000102710277215ac0d20a107006400000000000000",
+        ),
+        (
+            0x20,
+            75,
+            "2490000000960000bd0bbd0bbf0ebf0e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c80208000000b00e08200000102710276c16ac0d20a107006400000000000000",
+        ),
+        (
+            0x30,
+            100,
+            "52b200002eb80000a50fa50fa113a1130000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ecf608000000981208200000102710276617ac0d20a107006400000000000000",
+        ),
+    ];
+    for (raw, level, expected) in source_goldens {
+        let canonical = NativeOriginalBaseStats::new(10, level, raw).unwrap();
+        assert_eq!(canonical.body().as_slice(), hex(expected));
+        assert_eq!(
+            canonical,
+            NativeOriginalBaseStats::new(10, level, 0).unwrap()
+        );
+        assert_eq!(
+            NativeOriginalBaseStats::new(10, level - 1, raw),
+            Err(NativeBaseStatsError::InvalidAwakeningLevel)
+        );
+        assert_eq!(
+            NativeOriginalBaseStats::new(10, level, raw | 1),
+            Err(NativeBaseStatsError::UnsupportedCareer)
+        );
+        assert_ne!(
+            canonical,
+            NativeOriginalBaseStats::new(9, level, raw).unwrap()
+        );
+    }
+    assert_eq!(
+        NativeOriginalBaseStats::new(10, 100, 0x01),
         Err(NativeBaseStatsError::UnsupportedCareer)
     );
 }
