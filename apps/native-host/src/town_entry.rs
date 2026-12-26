@@ -14,6 +14,7 @@ use crate::{
     entry_static::{TownLiteral, channel1_body, town86_body},
     inventory::{arad_inventory_body, main_bag_body},
     pet_inventory::{pet_bag_body, pet_details_body, read_pets},
+    quest_progress::{NativeQuestProgressCatalog, NativeQuestProgressView},
     quests::{NativeQuestCatalog, QuestEnvironment},
     skills::{NativeTpCatalog, skill19_body},
     skins::skin_packets,
@@ -306,7 +307,11 @@ pub fn pristine_entry_packets(
     out.push(packet(2, scene_actor(row, &context)?));
     out.push(packet(2, detailed_actor(row, &context, false)?));
     out.push(packet(345, vec![0; 20]));
-    out.push(packet(561, vec![0; 4]));
+    out.push(packet(
+        561,
+        NativeQuestProgressView::new(row, quests, NativeQuestProgressCatalog::pinned()?, now)?
+            .active561()?,
+    ));
     out.push(EntryPacket {
         class: 0,
         opcode: 342,

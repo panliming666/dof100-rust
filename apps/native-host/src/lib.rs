@@ -17,6 +17,7 @@ pub mod entry_static;
 pub mod game;
 pub mod inventory;
 pub mod pet_inventory;
+pub mod quest_progress;
 pub mod quests;
 mod repair_catalog;
 pub mod roster;

@@ -203,5 +203,12 @@
     "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/equipment-repair.json",
     "source_sha256": "7715ba7e3391311d08cea6c8e595d9ce27361816675840c395f7e8c9c5806ef5",
     "name": "DurabilityCatalog"
+  },
+  "quest_progress_catalog": {
+    "file": "quest-progress.json",
+    "source_actions": "https://github.com/panliming666/dof100-rust/actions/runs/52004599230",
+    "sha256": "7743103614fbe56b2e3a894c054e7449177ba4b1a68e536a8b8499cecd9f4529",
+    "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "source": "tools/csharp-auth-oracle/QuestProgressOracle.cs"
   }
 }

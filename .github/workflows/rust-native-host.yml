@@ -118,6 +118,7 @@ jobs:
           grep -F 'NATIVE_ARAD_MATERIALS_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'NATIVE_ENTRY_LITERALS_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'NATIVE_QUEST_AVAILABILITY_CSHARP_PASS' artifacts/auth/roles.log
+          grep -F 'NATIVE_QUEST_PROGRESS_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'NATIVE_SELECTION_COMPONENTS_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'NATIVE_SKILL_PANEL_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'NATIVE_SKIN_CSHARP_PASS' artifacts/auth/roles.log

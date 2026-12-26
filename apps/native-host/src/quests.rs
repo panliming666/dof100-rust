@@ -62,19 +62,31 @@ pub struct QuestEnvironment<'a> {
     /// Original MayWeek result, -1 while Sanctuary is hidden.
     pub sanctuary_week: i32,
 }
-fn ids(state: &Value, field: &str) -> Result<Vec<u32>, StoreError> {
+pub(crate) fn ids(state: &Value, field: &str) -> Result<Vec<u32>, StoreError> {
     let Some(raw) = state.get(field) else {
         return Ok(Vec::new());
     };
-    raw.as_array()
-        .ok_or_else(invalid)?
-        .iter()
-        .map(|v| {
-            v.as_u64()
-                .and_then(|n| u32::try_from(n).ok())
-                .ok_or_else(invalid)
-        })
-        .collect()
+    Ok(raw.as_array().map_or_else(Vec::new, |rows| {
+        rows.iter()
+            .filter_map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok()))
+            .collect()
+    }))
+}
+pub(crate) fn accepted_ids(state: &Value) -> Result<Vec<u32>, StoreError> {
+    if state.get("accepted_quests").is_some_and(Value::is_array) {
+        return ids(state, "accepted_quests");
+    }
+    let completed = ids(state, "completed_quests")?;
+    Ok(
+        if (state.get("level").and_then(Value::as_i64).unwrap_or(1) > 1
+            || state.get("tutorial_finished").and_then(Value::as_bool) == Some(true))
+            && !completed.contains(&3145)
+        {
+            vec![3145]
+        } else {
+            Vec::new()
+        },
+    )
 }
 fn northmyre(id: u32) -> bool {
     matches!(id, 3357..=3424 | 6875..=6879 | 7102 | 7103 | 12462 | 12463 | 12498 | 12499)
@@ -133,7 +145,7 @@ fn faction_choice(question: u32, answer: u64) -> u32 {
         _ => 0,
     }
 }
-fn faction_visible(state: &Value, id: u32, accepted: &[u32], completed: &[u32]) -> bool {
+pub(crate) fn faction_visible(state: &Value, id: u32, accepted: &[u32], completed: &[u32]) -> bool {
     let handles = |n: &&u32| (3870..=3874).contains(*n);
     if !(3870..=3874).contains(&id) {
         return true;
@@ -176,6 +188,11 @@ fn faction_visible(state: &Value, id: u32, accepted: &[u32], completed: &[u32]) 
     true
 }
 impl NativeQuestCatalog {
+    pub(crate) fn children_complete(&self, id: u32, completed: &BTreeSet<u32>) -> bool {
+        self.clears.iter().find(|q| q.quest == id).is_some_and(|q| {
+            !q.required.is_empty() && q.required.iter().all(|id| completed.contains(id))
+        })
+    }
     pub fn pinned() -> Result<&'static Self, StoreError> {
         PINNED
             .get_or_init(|| {
@@ -340,17 +357,8 @@ impl NativeQuestCatalog {
             return Ok(false);
         }
         let chain = match q.chain {
-            10 => {
-                // Actual pet eligibility needs its original form and unique serial.
-                // A nonempty imported pet bag is never guessed to be unequipped.
-                if state
-                    .get("pet_inventory")
-                    .is_some_and(|v| v.as_array().is_some_and(|a| !a.is_empty()))
-                {
-                    return Err(invalid());
-                }
-                false
-            }
+            10 => crate::quest_progress::NativeQuestProgressCatalog::pinned()?
+                .pet_eligible(row, state, q.id)?,
             20 => expert(state, row.level, q.id),
             _ => q.chain < 2 || q.chain - 2 == stage,
         };
@@ -366,6 +374,119 @@ impl NativeQuestCatalog {
                 .is_none_or(|v| v.is_empty() || v.iter().any(target))
             && !q.non_targets.as_ref().is_some_and(|v| v.iter().any(target)))
     }
+    pub(crate) fn character_eligible_state(
+        &self,
+        row: &CharacterRecord,
+        state: &Value,
+        id: u32,
+        accepted: &[u32],
+        completed: &BTreeSet<u32>,
+    ) -> Result<bool, StoreError> {
+        if (12486..=12497).contains(&id)
+            || blade(id) && !state.get("blade_song").is_some_and(Value::is_object)
+        {
+            return Ok(false);
+        }
+        let Some(quest) = self.rows.iter().find(|q| q.id == id) else {
+            return Ok(true);
+        };
+        self.eligible(row, state, quest, accepted, completed)
+    }
+    pub(crate) fn requirements_state(&self, id: u32, completed: &BTreeSet<u32>) -> bool {
+        let Some(q) = self.rows.iter().find(|q| q.id == id) else {
+            return true;
+        };
+        if q.grade == "`[title]`"
+            && self
+                .title_history
+                .get(&id)
+                .is_some_and(|h| !completed.contains(&h.prior))
+            || matches!(id, 4873 | 4875) && completed.contains(&3156)
+            || q.answer_parent != 0 && !completed.contains(&q.answer_parent)
+            || q.excluded.iter().any(|id| completed.contains(id))
+            || northmyre(id) && completed.iter().copied().any(northmyre)
+        {
+            return false;
+        }
+        q.previous.iter().all(|id| completed.contains(id))
+            || q.other_previous.as_ref().is_some_and(|groups| {
+                groups
+                    .iter()
+                    .any(|g| !g.is_empty() && g.iter().all(|id| completed.contains(id)))
+            })
+    }
+    pub fn effective_accepted(
+        &self,
+        row: &CharacterRecord,
+        retain_unequipped_pet: bool,
+    ) -> Result<Vec<u32>, StoreError> {
+        let state = row.state()?;
+        let accepted = accepted_ids(&state)?;
+        let active = accepted.iter().copied().collect::<BTreeSet<_>>();
+        let completed = self
+            .effective_completed(row)?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for id in accepted.iter().copied() {
+            if completed.contains(&id) || !self.step(id, &active, &completed) || !seen.insert(id) {
+                continue;
+            }
+            if retain_unequipped_pet
+                && crate::quest_progress::NativeQuestProgressCatalog::pinned()?.is_pet_step(id)
+                || self.character_eligible_state(row, &state, id, &accepted, &completed)?
+            {
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+    pub fn reconcile_accepted(&self, row: &CharacterRecord) -> Result<CharacterRecord, StoreError> {
+        let mut state = row.state()?;
+        let original = accepted_ids(&state)?;
+        let mut accepted = original.clone();
+        let completed = ids(&state, "completed_quests")?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        if accepted.contains(&8736)
+            && !completed.contains(&8736)
+            && let Some(parent) = self.clears.iter().find(|q| q.quest == 8736)
+        {
+            for id in &parent.required {
+                if !accepted.contains(id) && !completed.contains(id) {
+                    accepted.push(*id);
+                }
+            }
+        }
+        let parents = accepted.clone();
+        for id in parents {
+            if completed.contains(&id) {
+                continue;
+            }
+            if let Some(parent) = self
+                .clears
+                .iter()
+                .find(|q| q.quest == id && q.sub_type == 2)
+                && let Some(&next) = parent.required.iter().find(|q| !completed.contains(q))
+                && next != 0
+                && !accepted.contains(&next)
+            {
+                accepted.push(next);
+            }
+        }
+        let mut candidate = row.clone();
+        if accepted != original {
+            state["accepted_quests"] = serde_json::json!(accepted);
+            candidate.state_json = state.to_string();
+        }
+        let retained = self.effective_accepted(&candidate, true)?;
+        if retained != accepted {
+            state["accepted_quests"] = serde_json::json!(retained);
+            candidate.state_json = state.to_string();
+        }
+        Ok(candidate)
+    }
     pub fn available(
         &self,
         row: &CharacterRecord,
@@ -374,7 +495,7 @@ impl NativeQuestCatalog {
         let state = row.state()?;
         let completed_list = self.effective_completed(row)?;
         let completed = completed_list.iter().copied().collect::<BTreeSet<_>>();
-        let accepted_list = ids(&state, "accepted_quests")?;
+        let accepted_list = accepted_ids(&state)?;
         let accepted = accepted_list.iter().copied().collect::<BTreeSet<_>>();
         let books = ids(&state, "story_books")?
             .into_iter()

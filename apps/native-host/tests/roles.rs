@@ -364,6 +364,76 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
         sanctuary_week: -1,
     };
     let quest_cases = source["QuestCases"].as_array().unwrap();
+    let progress_metadata: Value = serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/quest-progress.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        progress_metadata, source["QuestProgressMetadata"],
+        "complete original objective catalogs"
+    );
+    let progress_catalog =
+        dof100_native_host::quest_progress::NativeQuestProgressCatalog::pinned().unwrap();
+    let progress_cases = source["QuestProgressCases"].as_array().unwrap();
+    assert_eq!(progress_cases.len(), 18);
+    let mut progress_count = 0;
+    let mut unsupported = 0;
+    for case in progress_cases {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let view = dof100_native_host::quest_progress::NativeQuestProgressView::new(
+            &row,
+            &quest_catalog,
+            progress_catalog,
+            case["Now"].as_i64().unwrap(),
+        )
+        .unwrap();
+        for result in case["Results"].as_array().unwrap() {
+            let id = result["Id"].as_u64().unwrap() as u32;
+            let actual = view.remaining(id);
+            if result["Supported"].as_bool().unwrap() {
+                assert_eq!(
+                    actual.unwrap_or_else(|e| panic!("progress {} quest{id}: {e}", case["Name"])),
+                    result["Remaining"].as_u64().unwrap() as u32,
+                    "progress {} quest{id}",
+                    case["Name"]
+                );
+            } else {
+                assert!(
+                    actual.is_err(),
+                    "original unsupported {} quest{id}",
+                    case["Name"]
+                );
+                unsupported += 1;
+            }
+            progress_count += 1;
+        }
+        let accepted = quest_catalog.effective_accepted(&row, false).unwrap();
+        assert_eq!(
+            accepted,
+            serde_json::from_value::<Vec<u32>>(case["Accepted"].clone()).unwrap(),
+            "effective accepted {}",
+            case["Name"]
+        );
+        if let Some(body) = case["Active"].as_str() {
+            assert_eq!(
+                view.active561().unwrap(),
+                STANDARD.decode(body).unwrap(),
+                "original N561 {}",
+                case["Name"]
+            );
+        } else {
+            assert!(
+                view.active561().is_err(),
+                "original unsupported N561 {}",
+                case["Name"]
+            );
+        }
+    }
+    assert!(progress_count >= 52000);
+    println!(
+        "NATIVE_QUEST_PROGRESS_CSHARP_PASS profiles={} objectives={progress_count} unsupported={unsupported} active=561 eligibility=source",
+        progress_cases.len()
+    );
     assert!(quest_cases.len() >= 93);
     for case in quest_cases {
         let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();

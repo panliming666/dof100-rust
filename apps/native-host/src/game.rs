@@ -407,7 +407,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         sanctuary_week: -1,
                     };
                     let view = catalog.entry_view(row, &environment).map_err(db)?;
-                    send(&mut writer, 0, 561, &[0; 4])?;
+                    let progress = crate::quest_progress::NativeQuestProgressView::new(
+                        row,
+                        catalog,
+                        crate::quest_progress::NativeQuestProgressCatalog::pinned().map_err(db)?,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?;
+                    send(&mut writer, 0, 561, &progress.active561().map_err(db)?)?;
                     writer.write_packet(
                         MessageKey {
                             class: 0,

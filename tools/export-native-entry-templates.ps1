@@ -86,7 +86,7 @@ $manifest['challenge_catalog']=$challengeCatalog
 $oldManifest=Join-Path $OutputDirectory 'manifest.json'
 if(Test-Path -LiteralPath $oldManifest){
     $previous=Get-Content -LiteralPath $oldManifest -Raw|ConvertFrom-Json -AsHashtable
-    foreach($key in @('numeric_catalog','quest_catalog')){
+    foreach($key in @('numeric_catalog','quest_catalog','quest_progress_catalog')){
         if($previous.ContainsKey($key)){$manifest[$key]=$previous[$key]}
     }
 }

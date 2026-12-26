@@ -1,0 +1,871 @@
+//! Original active objective display. It neither grants items nor completes a
+//! quest. Static definitions come from the fixed C# dev assembly in Actions.
+use crate::{
+    pet_inventory::{PetItem, read_pets},
+    quests::{NativeQuestCatalog, accepted_ids, faction_visible, ids},
+    store::{CharacterRecord, StoreError},
+};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
+
+static PINNED: OnceLock<Result<NativeQuestProgressCatalog, StoreError>> = OnceLock::new();
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct NativeQuestProgressCatalog {
+    schema: u32,
+    source: String,
+    branch: String,
+    commit: String,
+    kinds: BTreeMap<u32, String>,
+    wisdom: BTreeSet<u32>,
+    hunts: BTreeMap<u32, Hunt>,
+    npc: BTreeMap<u32, Npc>,
+    collections: BTreeMap<u32, Collection>,
+    clears: BTreeMap<u32, Clear>,
+    pet_steps: BTreeMap<u32, PetStep>,
+    pet_forms: BTreeMap<u32, PetForm>,
+    experts: Vec<Expert>,
+    title_rules: BTreeMap<u32, Title>,
+    title_history: BTreeMap<u32, PastTitle>,
+    clone_craft: BTreeMap<i64, [i32; 3]>,
+    equipment: Vec<[i64; 4]>,
+    avatars: BTreeMap<i64, i32>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Hunt {
+    targets: Vec<Target>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Target {
+    count: i32,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Npc {
+    data: Vec<i64>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Collection {
+    requirements: Vec<i64>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Clear {
+    count: i32,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct PetStep {
+    kind: i32,
+    level: i32,
+    material: i64,
+    amount: i64,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct PetForm {
+    kind: i32,
+    egg: bool,
+    max: i32,
+    quest: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Expert {
+    id: u8,
+    quests: Vec<u32>,
+    material: i64,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct PastTitle {
+    prior: u32,
+    minimum: u8,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Title {
+    min_level: u8,
+    count: i32,
+    awakening: i32,
+    items: Option<Vec<i64>>,
+    worn: Option<Vec<Worn>>,
+    avatars: i32,
+    pets: i32,
+}
+#[derive(Deserialize)]
+struct Worn {
+    #[serde(rename = "Item1")]
+    slot: i32,
+    #[serde(rename = "Item2")]
+    grade: i32,
+    #[serde(rename = "Item3")]
+    level: i32,
+}
+
+fn n(value: &Value, key: &str, default: i64) -> i64 {
+    value.get(key).and_then(Value::as_i64).unwrap_or(default)
+}
+fn count(state: &Value, key: &str, id: u32) -> i64 {
+    state
+        .get(key)
+        .and_then(|v| v.get(id.to_string()))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+fn flag(state: &Value, key: &str, id: u32) -> bool {
+    state
+        .get(key)
+        .and_then(|v| v.get(id.to_string()))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+fn raw_equipment(state: &Value) -> Vec<(i32, u32)> {
+    let Some(rows) = state.get("equipment").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|v| {
+            let numbers = v
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_i64)
+                .collect::<Vec<_>>();
+            if numbers.len() != 2 || !matches!(numbers[0], 0..=25 | 32) || numbers[1] <= 0 {
+                return None;
+            }
+            Some((numbers[0] as i32, numbers[1] as u32))
+        })
+        .collect()
+}
+fn locked(state: &Value, slot: i32) -> bool {
+    ["equipment_lock", "inventory_locks", "sort_lock"]
+        .iter()
+        .any(|key| {
+            state.get(key).filter(|v| !v.is_null()).is_some_and(|v| {
+                v.as_object()
+                    .is_none_or(|m| m.contains_key(&slot.to_string()))
+            })
+        })
+}
+fn bag(state: &Value) -> Vec<(i32, i64, i64)> {
+    let Some(rows) = state.get("inventory").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::<(i32, i64, i64)>::new();
+    for row in rows {
+        let Some(row) = row.as_array().filter(|r| r.len() >= 3) else {
+            continue;
+        };
+        let slot = if row[0].is_number() {
+            let Some(n) = row[0].as_i64().and_then(|v| i32::try_from(v).ok()) else {
+                return Vec::new();
+            };
+            n
+        } else {
+            -1
+        };
+        let item = if row[1].is_number() {
+            let Some(n) = row[1].as_i64() else {
+                return Vec::new();
+            };
+            n
+        } else {
+            0
+        };
+        let quantity = if row[2].is_number() {
+            let Some(n) = row[2].as_i64() else {
+                return Vec::new();
+            };
+            n
+        } else {
+            0
+        };
+        if !(slot >= 3 || slot == 1 && item == 1) || item <= 0 || quantity <= 0 {
+            continue;
+        }
+        let fixed = match item {
+            10100115 => 369,
+            10100116 => 370,
+            10099773 => 371,
+            10099774 => 372,
+            10099775 => 373,
+            10099776 => 374,
+            _ => slot,
+        };
+        if (369..=374).contains(&fixed) && fixed != slot {
+            if let Some(old) = out.iter_mut().find(|r| r.0 == fixed && r.1 == item) {
+                old.2 = old.2.wrapping_add(quantity).min(i64::from(i32::MAX));
+            } else {
+                out.push((fixed, item, quantity));
+            }
+        } else {
+            out.push((slot, item, quantity));
+        }
+    }
+    out
+}
+// Worn: slot,item,period,purchase; bag: slot,item,period,purchase,count.
+fn avatars(state: &Value, key: &str, worn: bool) -> Vec<Vec<i64>> {
+    let Some(rows) = state.get(key).and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|v| {
+            let row = v
+                .as_array()
+                .filter(|r| r.len() >= if worn { 5 } else { 6 })?;
+            let values = row
+                .iter()
+                .map(|v| v.as_i64().unwrap_or(0))
+                .collect::<Vec<_>>();
+            (values[0] >= 0
+                && values[1] > 0
+                && (1..=3).contains(&values[2])
+                && (worn || values[4] > 0))
+                .then_some(values)
+        })
+        .collect()
+}
+fn active_avatar(period: i64, bought: i64, now: i64) -> bool {
+    period == 3 || bought.wrapping_add(if period == 1 { 7 * 86400 } else { 30 * 86400 }) > now
+}
+
+impl NativeQuestProgressCatalog {
+    pub fn pinned() -> Result<&'static Self, StoreError> {
+        PINNED
+            .get_or_init(|| {
+                Self::from_source_json(include_bytes!(
+                    "../resources/native-entry/quest-progress.json"
+                ))
+            })
+            .as_ref()
+            .map_err(|e| *e)
+    }
+    pub fn from_source_json(bytes: &[u8]) -> Result<Self, StoreError> {
+        if bytes.len() > 16_777_216 {
+            return Err(invalid());
+        }
+        let data: Self = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        if data.schema != 1
+            || data.source != "panliming666/dof100"
+            || data.branch != "dev"
+            || data.commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+            || data.kinds.len() != 2941
+            || data.equipment.len() != 217751
+            || data.avatars.len() != 131790
+            || data.pet_forms.len() != 1999
+            || data.equipment.windows(2).any(|r| r[0][0] >= r[1][0])
+            || data.pet_steps.len() != 13
+            || data.kinds.values().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "dazzlement"
+                        | "faction"
+                        | "trial"
+                        | "title"
+                        | "production"
+                        | "pet"
+                        | "expert"
+                        | "enlightenment"
+                        | "airship"
+                        | "duel"
+                        | "accept"
+                        | "awakening"
+                        | "npc"
+                        | "collection"
+                        | "wedding"
+                        | "hunt"
+                        | "clear"
+                        | "children"
+                        | "siroco"
+                        | "wisdom"
+                )
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(data)
+    }
+    pub fn is_pet_step(&self, id: u32) -> bool {
+        self.pet_steps.contains_key(&id)
+    }
+    fn equipped<'a>(&self, pets: &'a [PetItem]) -> Result<Option<&'a PetItem>, StoreError> {
+        let mut found = pets.iter().filter(|p| p.slot == 1000);
+        let pet = found.next();
+        if found.next().is_some() {
+            return Err(invalid());
+        }
+        Ok(pet.filter(|p| !self.pet_forms.get(&p.item).is_some_and(|f| f.egg)))
+    }
+    pub(crate) fn pet_eligible(
+        &self,
+        row: &CharacterRecord,
+        state: &Value,
+        id: u32,
+    ) -> Result<bool, StoreError> {
+        let Some(step) = self.pet_steps.get(&id) else {
+            return Ok(false);
+        };
+        if !row.state_json.contains("\"pet_inventory\"") {
+            return Ok(false);
+        }
+        let pets = read_pets(row)?;
+        let Some(pet) = self.equipped(&pets)?.filter(|p| p.serial > 0) else {
+            return Ok(false);
+        };
+        let Some(form) = self.pet_forms.get(&pet.item) else {
+            return Ok(false);
+        };
+        let serial = state
+            .get("pet_quest_serial")
+            .and_then(|v| v.get(id.to_string()))
+            .map_or(Some(0), Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(invalid)?;
+        Ok(!form.egg
+            && form.quest
+            && form.kind == step.kind
+            && i32::from(pet.level) >= step.level
+            && (serial == 0 || serial == pet.serial))
+    }
+    fn equipment(&self, item: u32) -> (i32, i32, i32) {
+        self.equipment
+            .binary_search_by_key(&i64::from(item), |r| r[0])
+            .map(|i| {
+                let r = self.equipment[i];
+                (r[1] as i32, r[2] as i32, r[3] as i32)
+            })
+            .unwrap_or((-1, -1, 0))
+    }
+}
+pub struct NativeQuestProgressView<'a> {
+    row: &'a CharacterRecord,
+    state: Value,
+    accepted: Vec<u32>,
+    done: Vec<u32>,
+    effective: BTreeSet<u32>,
+    quests: &'a NativeQuestCatalog,
+    catalog: &'a NativeQuestProgressCatalog,
+    bag: Vec<(i32, i64, i64)>,
+    pets: Vec<PetItem>,
+    now: i64,
+}
+impl<'a> NativeQuestProgressView<'a> {
+    pub fn new(
+        row: &'a CharacterRecord,
+        quests: &'a NativeQuestCatalog,
+        catalog: &'a NativeQuestProgressCatalog,
+        now: i64,
+    ) -> Result<Self, StoreError> {
+        let state = row.state()?;
+        // Expiring/periodic inventory is resolved by the entry transaction;
+        // a raw legacy bag is not treated as an unexpired hand-in supply.
+        for key in [
+            "adventure_item_expiry",
+            "spirit_stone_inventory_week",
+            "raid_ticket_inventory_week",
+            "pc_room_inventory_day",
+            "special_item_inventory_week",
+            "monday_shop_inventory_week",
+            "cash_item_inventory_month",
+        ] {
+            if state.get(key).is_some_and(|v| !v.is_null()) {
+                return Err(invalid());
+            }
+        }
+        let accepted = accepted_ids(&state)?;
+        let done = ids(&state, "completed_quests")?;
+        let effective = quests.effective_completed(row)?.into_iter().collect();
+        let inventory = bag(&state);
+        let pets = read_pets(row)?;
+        Ok(Self {
+            row,
+            state,
+            accepted,
+            done,
+            effective,
+            quests,
+            catalog,
+            bag: inventory,
+            pets,
+            now,
+        })
+    }
+    fn requires(&self, id: u32) -> bool {
+        self.quests.requirements_state(id, &self.effective)
+    }
+    fn eligible(&self, id: u32) -> Result<bool, StoreError> {
+        self.quests.character_eligible_state(
+            self.row,
+            &self.state,
+            id,
+            &self.accepted,
+            &self.effective,
+        )
+    }
+    fn held(&self, item: i64) -> Result<i64, StoreError> {
+        if item == 0 {
+            return Ok(self
+                .state
+                .get("gold")
+                .and_then(Value::as_i64)
+                .and_then(|v| i32::try_from(v).ok())
+                .unwrap_or(0)
+                .max(0)
+                .into());
+        }
+        self.bag
+            .iter()
+            .filter(|r| r.1 == item && !locked(&self.state, r.0))
+            .try_fold(0i64, |sum, r| sum.checked_add(r.2).ok_or_else(invalid))
+    }
+    fn wisdom(&self, id: u32) -> bool {
+        self.catalog.wisdom.contains(&id) && flag(&self.state, "wisdom_map_ready", id)
+    }
+    fn faction_can_progress(&self, id: u32) -> bool {
+        !(3870..=3874).contains(&id)
+            || (self.row.level >= 85
+                && self.requires(id)
+                && !self.done.iter().any(|q| (3870..=3874).contains(q))
+                && faction_visible(&self.state, id, &self.accepted, &self.done))
+    }
+    fn npc_remaining(&self, id: u32) -> Result<u32, StoreError> {
+        let min = match id {
+            3923..=3925 => 86,
+            4844..=4846 | 4852..=4854 => 89,
+            12143 => 97,
+            _ => 0,
+        };
+        if !self.faction_can_progress(id)
+            || min > 0 && (self.row.level < min || !self.requires(id))
+            || matches!(id, 8672 | 8925 | 8935) && (self.row.level < 95 || !self.requires(id))
+        {
+            return Ok(1);
+        }
+        let data = &self.catalog.npc.get(&id).ok_or_else(invalid)?.data;
+        let entries = data.len().saturating_sub(1) / 2;
+        let mut missing = 0i64;
+        for pair in data[..entries * 2].chunks_exact(2) {
+            missing = missing
+                .checked_add((pair[1] - self.held(pair[0])?).max(0))
+                .ok_or_else(invalid)?;
+        }
+        let mut mask = missing.min(511) as u32;
+        if !flag(&self.state, "npc_quest_ready", id) {
+            mask |= 1 << if entries == 0 { 0 } else { 9 };
+        }
+        Ok(mask)
+    }
+    fn clear(&self, id: u32) -> Result<u32, StoreError> {
+        let goal = self.catalog.clears.get(&id).ok_or_else(invalid)?.count;
+        let have = count(&self.state, "quest_clear_counts", id).clamp(0, i64::from(goal));
+        Ok((i64::from(goal) - have) as u32)
+    }
+    fn title(&self, id: u32) -> Result<u32, StoreError> {
+        if let Some(past) = self.catalog.title_history.get(&id) {
+            return Ok(u32::from(
+                self.row.level < past.minimum || !self.done.contains(&past.prior),
+            ));
+        }
+        let Some(goal) = self
+            .catalog
+            .title_rules
+            .get(&id)
+            .filter(|q| self.row.level >= q.min_level)
+        else {
+            return Ok(1);
+        };
+        if id == 6582 {
+            let worn = avatars(&self.state, "worn_avatars", true);
+            let mut missing = 0;
+            for slot in 0..8 {
+                let found = worn.iter().filter(|v| v[0] == slot).collect::<Vec<_>>();
+                if found.len() != 1 {
+                    missing += 1;
+                    continue;
+                }
+                let p = found[0];
+                let craft = self.catalog.clone_craft.get(&p[1]);
+                if !active_avatar(p[2], p[3], self.now)
+                    || self.catalog.avatars.get(&p[1]).copied() != Some(slot as i32)
+                    || !craft.is_some_and(|v| {
+                        matches!(v[0], 3 | 4)
+                            && v[2] == slot as i32
+                            && (v[1] & (1 << self.row.job)) != 0
+                    })
+                {
+                    missing += 1;
+                }
+            }
+            return Ok(missing);
+        }
+        if goal.count > 0 {
+            let have = count(&self.state, "title_actions", id);
+            let have = i32::try_from(have).unwrap_or(0).max(0);
+            return Ok((goal.count - have).max(0) as u32);
+        }
+        if goal.awakening > 0 {
+            let stage = n(&self.state, "grow_type", 0) >> 4;
+            return Ok(u32::from(stage < i64::from(goal.awakening) || stage > 3));
+        }
+        if let Some(parts) = &goal.worn {
+            let worn = raw_equipment(&self.state);
+            let mut missing = 0;
+            for part in parts {
+                let pieces = worn.iter().filter(|p| p.0 == part.slot).collect::<Vec<_>>();
+                if pieces.len() != 1 {
+                    missing += 1;
+                    continue;
+                }
+                let (slot, rarity, level) = self.catalog.equipment(pieces[0].1);
+                if slot != part.slot
+                    || rarity < part.grade
+                    || rarity == 5
+                    || rarity > 7
+                    || level < part.level
+                {
+                    missing += 1;
+                }
+            }
+            return Ok(missing);
+        }
+        if let Some(items) = &goal.items {
+            let mut missing = 0i64;
+            for pair in items.chunks_exact(2) {
+                let mut need = pair[1];
+                for row in self.bag.iter().filter(|r| r.1 == pair[0] && r.2 > 0) {
+                    need -= need.min(row.2);
+                }
+                missing += need;
+            }
+            return u32::try_from(missing).map_err(|_| invalid());
+        }
+        if goal.avatars > 0 {
+            let mut need = i64::from(goal.avatars);
+            for p in avatars(&self.state, "avatar_inventory", false) {
+                if self.catalog.avatars.contains_key(&p[1]) && active_avatar(p[2], p[3], self.now) {
+                    need -= need.min(p[4]);
+                }
+            }
+            for p in avatars(&self.state, "worn_avatars", true) {
+                if need > 0
+                    && active_avatar(p[2], p[3], self.now)
+                    && self.catalog.avatars.get(&p[1]).copied() == Some(p[0] as i32)
+                {
+                    need -= 1;
+                }
+            }
+            return Ok(need as u32);
+        }
+        if goal.pets > 0 {
+            let owned = self
+                .pets
+                .iter()
+                .filter(|p| {
+                    (matches!(p.slot, 0..=159 | 1000 | 1001))
+                        && p.serial > 0
+                        && self
+                            .catalog
+                            .pet_forms
+                            .get(&p.item)
+                            .is_some_and(|f| !f.egg && f.max > 0)
+                })
+                .map(|p| p.serial)
+                .collect::<BTreeSet<_>>()
+                .len();
+            return Ok((goal.pets as usize).saturating_sub(owned) as u32);
+        }
+        Ok(1)
+    }
+    fn hunt(&self, id: u32) -> Result<u32, StoreError> {
+        let hunt = self.catalog.hunts.get(&id).ok_or_else(invalid)?;
+        let mut counts = vec![0i32; hunt.targets.len()];
+        if id == 5154 && counts.len() == 1 && flag(&self.state, "quest_hunt_ready", id) {
+            counts[0] = hunt.targets[0].count;
+        }
+        if let Some(rows) = self
+            .state
+            .get("epic_hunt_counts")
+            .and_then(|v| v.get(id.to_string()))
+            .and_then(Value::as_array)
+        {
+            for (dst, src) in counts.iter_mut().zip(rows) {
+                let value = if src.is_null() {
+                    0
+                } else {
+                    let Some(value) = src.as_i64().and_then(|v| i32::try_from(v).ok()) else {
+                        break;
+                    };
+                    value
+                };
+                *dst = (*dst).max(value);
+            }
+        }
+        if counts.len() == 1 {
+            return Ok((i64::from(hunt.targets[0].count) - i64::from(counts[0]))
+                .max(0)
+                .min(i64::from(u32::MAX)) as u32);
+        }
+        if !(2..=3).contains(&counts.len())
+            || hunt.targets.iter().any(|t| !(1..=511).contains(&t.count))
+            || counts.iter().any(|c| *c < 0)
+        {
+            return Err(invalid());
+        }
+        Ok(hunt
+            .targets
+            .iter()
+            .zip(&counts)
+            .enumerate()
+            .fold(0u32, |result, (i, (goal, have))| {
+                result | ((goal.count - *have).max(0) as u32) << (9 * i)
+            }))
+    }
+    pub fn remaining(&self, id: u32) -> Result<u32, StoreError> {
+        if id == 12476 && (self.row.level < 100 || !self.requires(id)) {
+            return Ok(1);
+        }
+        Ok(
+            match self.catalog.kinds.get(&id).map_or("wisdom", String::as_str) {
+                "dazzlement" => u32::from(
+                    !(self.row.level >= 95
+                        && self.accepted.contains(&id)
+                        && self.requires(id)
+                        && self
+                            .state
+                            .get("tower_dazzlement")
+                            .and_then(|v| v.get("Tasks"))
+                            .and_then(Value::as_array)
+                            .is_some_and(|v| v.iter().any(|v| v.as_u64() == Some(u64::from(id))))),
+                ),
+                "faction" => {
+                    let other = if id == 3868 { 3869 } else { 3868 };
+                    let can = self.row.level >= 85
+                        && self.eligible(id)?
+                        && self.requires(id)
+                        && self.accepted.contains(&id)
+                        && !self.done.contains(&id)
+                        && !(3870..=3874).contains(&(n(&self.state, "faction_choice", 0) as u32))
+                        && !self
+                            .accepted
+                            .iter()
+                            .chain(&self.done)
+                            .any(|q| (3870..=3874).contains(q))
+                        && !self.accepted.contains(&other)
+                        && !self.done.contains(&other);
+                    let answer = self
+                        .state
+                        .get("faction_question_answers")
+                        .and_then(|v| v.get(id.to_string()))
+                        .and_then(Value::as_u64);
+                    u32::from(
+                        !(can
+                            && answer.is_some_and(|a| if id == 3868 { a <= 2 } else { a <= 1 })
+                            && flag(&self.state, "wisdom_map_ready", id)),
+                    )
+                }
+                "trial" => {
+                    if self.done.contains(&id) {
+                        0
+                    } else {
+                        let total = if id < 8740 { 10 } else { 5 };
+                        (total - count(&self.state, "quest_clear_counts", id).clamp(0, total))
+                            as u32
+                    }
+                }
+                "title" => self.title(id)?,
+                "production" => u32::from(
+                    !(self.row.level >= if id == 10024 { 55 } else { 85 }
+                        && self.accepted.contains(&id)
+                        && !self.done.contains(&id)
+                        && self.requires(id)
+                        && count(&self.state, "quest_clear_counts", id) == 1),
+                ),
+                "pet" => {
+                    let step = self.catalog.pet_steps.get(&id).ok_or_else(invalid)?;
+                    if !self.catalog.pet_eligible(self.row, &self.state, id)? {
+                        1
+                    } else if step.material != 0 {
+                        u32::from(self.held(step.material)? < step.amount)
+                    } else if self.catalog.clears.contains_key(&id) {
+                        self.clear(id)?
+                    } else if self.catalog.npc.contains_key(&id) {
+                        self.npc_remaining(id)?
+                    } else {
+                        1
+                    }
+                }
+                "expert" => {
+                    let route = self
+                        .catalog
+                        .experts
+                        .iter()
+                        .find(|p| p.quests.contains(&id))
+                        .ok_or_else(invalid)?;
+                    let current = self.state.get("expert_job").map_or(0, |v| n(v, "id", 0));
+                    let eligible = self.row.level >= 20
+                        && current
+                            == if route.quests.first() == Some(&id) {
+                                0
+                            } else {
+                                i64::from(route.id)
+                            };
+                    if !eligible {
+                        1
+                    } else if route.quests.first() == Some(&id) {
+                        u32::from(self.held(3037)? < 100)
+                    } else if route.material != 0 && route.quests.get(2) == Some(&id) {
+                        u32::from(self.held(route.material)? < 1)
+                    } else if route.quests.last() == Some(&id) {
+                        u32::from(
+                            self.state
+                                .get("expert_job")
+                                .map_or(0, |v| n(v, "practice", 0))
+                                != i64::from(id),
+                        )
+                    } else if self.catalog.npc.contains_key(&id) {
+                        self.npc_remaining(id)?
+                    } else {
+                        1
+                    }
+                }
+                "enlightenment" => u32::from(!flag(&self.state, "npc_quest_ready", 12313)),
+                "airship" => u32::from(
+                    !(self.row.level >= 96
+                        && self.done.contains(&12121)
+                        && self
+                            .state
+                            .get("quest_airship_used")
+                            .and_then(Value::as_bool)
+                            == Some(true)
+                        && self.wisdom(id)),
+                ),
+                "duel" => {
+                    let goal = match id {
+                        6592 => 5,
+                        6593 | 6594 => 30,
+                        20698 | 20701 => 15,
+                        20699 | 20700 => 10,
+                        _ => 0,
+                    };
+                    let min = match id {
+                        20698..=20701 => 45,
+                        4740..=4745 | 6592..=6594 => 35,
+                        2675..=2678 => 85,
+                        _ => 50,
+                    };
+                    if self.row.level < min
+                        || !self.eligible(id)?
+                        || !self.requires(id)
+                        || !self.accepted.contains(&id)
+                        || self.done.contains(&id)
+                    {
+                        goal.max(1) as u32
+                    } else if goal > 0 {
+                        (i64::from(goal)
+                            - count(&self.state, "solo_duel_wins", id).clamp(0, i64::from(goal)))
+                            as u32
+                    } else if matches!(id, 4742 | 4744) {
+                        u32::from(
+                            n(&self.state, "solo_duel_grade", 0) < if id == 4742 { 1 } else { 2 },
+                        )
+                    } else if id == 4745 {
+                        u32::from(
+                            self.state
+                                .get("duel_4745")
+                                .map_or(0, |v| n(v, "2", 0))
+                                .clamp(0, 30)
+                                + self.held(2)?
+                                < 30,
+                        )
+                    } else {
+                        u32::from(!flag(&self.state, "solo_duel_drills", id))
+                    }
+                }
+                "accept" => u32::from(!self.accepted.contains(&id)),
+                "awakening" => {
+                    let ready = flag(&self.state, "npc_quest_ready", id);
+                    if id == 6420 {
+                        let scroll = self.bag.iter().any(|r| {
+                            r.1 == 10313702
+                                && r.2 > 0
+                                && (177..=232).contains(&r.0)
+                                && !locked(&self.state, r.0)
+                                && self.bag.iter().filter(|x| x.0 == r.0).count() == 1
+                        });
+                        u32::from(!scroll) | if ready { 0 } else { 512 }
+                    } else {
+                        u32::from(!ready)
+                    }
+                }
+                "npc" => self.npc_remaining(id)?,
+                "collection" => {
+                    if id == 20738 && !self.requires(id) {
+                        1
+                    } else {
+                        let req = &self
+                            .catalog
+                            .collections
+                            .get(&id)
+                            .ok_or_else(invalid)?
+                            .requirements;
+                        let mut totals = BTreeMap::<i64, i64>::new();
+                        for pair in req.chunks_exact(2) {
+                            *totals.entry(pair[0]).or_default() += pair[1];
+                        }
+                        let mut mask = 0;
+                        for (i, pair) in req.chunks_exact(2).enumerate() {
+                            if self.held(pair[0])? < totals[&pair[0]] {
+                                mask |= 1u32.wrapping_shl(i as u32);
+                            }
+                        }
+                        mask
+                    }
+                }
+                "wedding" => {
+                    if self.row.level < 30 {
+                        5
+                    } else {
+                        (5 - count(&self.state, "quest_clear_counts", 20737).clamp(0, 5)) as u32
+                    }
+                }
+                "hunt" => self.hunt(id)?,
+                "clear" => self.clear(id)?,
+                "children" => {
+                    if id == 355 {
+                        u32::from(!self.done.contains(&2674))
+                    } else {
+                        u32::from(!self.quests.children_complete(id, &self.effective))
+                    }
+                }
+                "siroco" => u32::from(!flag(&self.state, "story_map_ready", 12301)),
+                "wisdom" => u32::from(!self.wisdom(id)),
+                _ => return Err(invalid()),
+            },
+        )
+    }
+    pub fn active561(&self) -> Result<Vec<u8>, StoreError> {
+        let mut ids = self.quests.effective_accepted(self.row, false)?;
+        ids.sort_unstable();
+        let mut body = u32::try_from(ids.len())
+            .map_err(|_| invalid())?
+            .to_le_bytes()
+            .to_vec();
+        for id in ids {
+            body.extend((id as u16).to_le_bytes());
+            body.extend(self.remaining(id)?.to_le_bytes());
+        }
+        Ok(body)
+    }
+}
