@@ -1,0 +1,59 @@
+name: 合成快照精确长度边界
+on:
+  push:
+    branches: [feature/fix-snapshot-exact-budget]
+    paths: [.github/workflows/snapshot-exact-budget.yml]
+permissions:
+  contents: read
+jobs:
+  exact-budget:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: 真实旧版失败与新版通过
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          source_file=crates/storage/src/snapshot.rs
+          test_name=snapshot::codec_tests::undated_optional_snapshot_fills_exact_byte_budget
+          compile_test() {
+            cargo test --locked -p dof100-storage --lib --no-run --message-format=json > /tmp/exact-budget-build.json
+            python3 - <<'PY'
+          import json
+          paths = []
+          with open('/tmp/exact-budget-build.json') as stream:
+              for line in stream:
+                  obj = json.loads(line)
+                  if obj.get('reason') == 'compiler-artifact' and obj.get('executable') and obj.get('profile', {}).get('test'):
+                      paths.append(obj['executable'])
+          assert len(paths) == 1, paths
+          print(paths[0])
+          PY
+          }
+          run_test() {
+            timeout 60s /usr/bin/time -f 'TEST elapsed=%e peak_kib=%M' bash -c 'ulimit -v 524288; exec "$@"' _ "$1" "$2" --exact --test-threads=1 --nocapture
+          }
+          git show af7deb06ac9e4ca7f99e13976463571aaa89e78a:"$source_file" > "$source_file"
+          test "$(git hash-object "$source_file")" = cbcabe98ec1403c615952f5e84eba294fe80a02a
+          red_bin="$(compile_test)"
+          set +e
+          run_test "$red_bin" "$test_name" > /tmp/exact-budget-red.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/exact-budget-red.log
+          test "$status" = 101
+          grep -F 'legal exact 16 MiB snapshot: TooLarge' /tmp/exact-budget-red.log
+          grep -F 'test result: FAILED. 0 passed; 1 failed' /tmp/exact-budget-red.log
+          git restore --source=HEAD -- "$source_file"
+          test "$(git hash-object "$source_file")" = 830abc22b559855a24f3d8c5a847ca740c16ea07
+          green_bin="$(compile_test)"
+          run_test "$green_bin" "$test_name" | tee /tmp/exact-budget-green.log
+          grep -F 'exact synthetic snapshot: 16777216 bytes, roundtrip equal' /tmp/exact-budget-green.log
+          grep -F 'test result: ok. 1 passed; 0 failed' /tmp/exact-budget-green.log
+          run_test "$green_bin" snapshot::codec_tests::damaged_truncated_trailing_and_oversized_bytes_fail
