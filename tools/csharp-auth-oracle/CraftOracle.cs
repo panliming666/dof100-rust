@@ -31,7 +31,7 @@ internal static class NativeCraftOracle
             >=24=>craft with{Type=new[]{-1,0,1,127,128,255,256,int.MaxValue}[variant-24],Value=-1,Upgrade=variant==24?-1:256},_=>craft
         };
         var entries=new Dictionary<int,CharStore.CraftState>{{65547,craft},{9,craft with{Item=variant==21?2:bagItem}}};
-        if(variant==23){var shoulder=CharStore.GetEquipment(row).First(e=>e.EquipSlot==17);entries[65553]=craft with{Item=shoulder.ItemId,Quality=75,Upgrade=7};}
+        if(variant==23){var armor=CharStore.GetEquipment(row).First(e=>e.EquipSlot==12);entries[65536+armor.EquipSlot]=craft with{Item=armor.ItemId,Quality=75,Upgrade=7};}
         state["equipment_craft"]=JsonSerializer.SerializeToNode(entries);
         if(variant is 20 or 21 or 22)state["change_ability"]=JsonSerializer.SerializeToNode(new Dictionary<int,uint[]>{{65547,[variant==21?2:weapon.ItemId,uint.MaxValue]},{9,[(uint)bagItem,0x03020104]},{777,[0,1]}});
         return row with{StateJson=state.ToJsonString()};
