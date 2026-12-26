@@ -1,0 +1,112 @@
+name: Rust release smoke (one-time)
+on:
+  push:
+    branches:
+      - feature/release-smoke-4435a55
+    paths:
+      - .github/workflows/rust-release-smoke-once.yml
+
+permissions:
+  contents: read
+
+jobs:
+  release-smoke:
+    if: ${{ github.event_name == 'push' && github.repository == 'panliming666/dof100-rust' && toJSON(github.event.repository.private) == 'false' && toJSON(github.event.deleted) == 'false' && github.ref == 'refs/heads/feature/release-smoke-4435a55' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Check out exact previously tested source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 4435a55c7be6a40f8eb508f8304b194514a36759
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify exact source and tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "4435a55c7be6a40f8eb508f8304b194514a36759"
+          test "$(git rev-parse 'HEAD^{tree}')" = "12f796a96aa32ac3b658388273610ec0db654e3b"
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+      - name: Identify fixed official Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! rustup toolchain list | grep -q '^1\.101\.0-'; then
+            rustup toolchain install 1.101.0 --profile minimal
+          fi
+          rustc +1.101.0 -Vv
+          cargo +1.101.0 -V
+          df -h .
+      - name: Build core release profile offline
+        run: cargo +1.101.0 build --workspace --release --locked --offline
+      - name: Verify actual release CLI output and status
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin=target/release/dof100-server
+          out="$RUNNER_TEMP/release-cli.stdout"
+          err="$RUNNER_TEMP/release-cli.stderr"
+          usage="dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test, --quest-self-test, --fatigue-self-test, --content-stage-check or --version."
+
+          expect_success() {
+            local label="$1" expected="$2"
+            shift 2
+            "$@" >"$out" 2>"$err"
+            test ! -s "$err"
+            printf '%s\n' "$expected" | cmp - "$out"
+            printf 'PASS %s: exit=0\n' "$label"
+          }
+
+          expect_usage_error() {
+            local label="$1" expected="$2" rc=0
+            shift 2
+            "$@" >"$out" 2>"$err" || rc=$?
+            test "$rc" -eq 2
+            test ! -s "$out"
+            printf '%s\n' "$expected" | cmp - "$err"
+            printf 'PASS %s: exit=2\n' "$label"
+          }
+
+          expect_stdout_failure() {
+            local label="$1" rc=0
+            shift
+            "$@" >/dev/full 2>"$err" || rc=$?
+            test "$rc" -eq 1
+            grep -q '^failed to write CLI output: ' "$err"
+            if grep -q 'panicked' "$err"; then return 1; fi
+            printf 'PASS %s: exit=1\n' "$label"
+          }
+
+          expect_stderr_failure() {
+            local label="$1" rc=0
+            shift
+            "$@" >"$out" 2>/dev/full || rc=$?
+            test "$rc" -eq 2
+            test ! -s "$out"
+            printf 'PASS %s: exit=2\n' "$label"
+          }
+
+          expect_success help "$usage" "$bin" --help
+          expect_success short-help "$usage" "$bin" -h
+          expect_success no-args "$usage" "$bin"
+          expect_success version "dof100-server 0.1.0" "$bin" --version
+          expect_success stage-86 "CONTENT_STAGE_CHECK_PASS requested=86 level_cap=86 configuration_only=true network=disabled" env DOF100_CONTENT_STAGE=86 "$bin" --content-stage-check
+          expect_usage_error stage-invalid "DOF100_CONTENT_STAGE: invalid configuration (InvalidSetting(UnsupportedStage)); expected 86, 90, 95 or 100" env DOF100_CONTENT_STAGE=invalid "$bin" --content-stage-check
+          expect_usage_error unknown-argument "unsupported arguments; use --help" "$bin" --unknown
+          expect_stdout_failure version-stdout-full "$bin" --version
+          expect_stdout_failure help-stdout-full "$bin" --help
+          expect_stdout_failure stage-stdout-full env DOF100_CONTENT_STAGE=86 "$bin" --content-stage-check
+          expect_stderr_failure unknown-stderr-full "$bin" --unknown
+          expect_stderr_failure invalid-stage-stderr-full env DOF100_CONTENT_STAGE=invalid "$bin" --content-stage-check
+          rc=0
+          "$bin" --version >/dev/full 2>/dev/full || rc=$?
+          test "$rc" -eq 1
+          printf 'PASS both-outputs-full: exit=1\n'
+          printf 'RELEASE_SMOKE_PASS cases=13\n'
+          df -h .
