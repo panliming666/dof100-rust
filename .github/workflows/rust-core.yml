@@ -1,0 +1,100 @@
+name: Rust core regression
+
+on:
+  push:
+    branches:
+      - dev
+      - 'feature/**'
+      - 'fix/**'
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - 'crates/**/*.rs'
+      - 'crates/**/Cargo.toml'
+      - 'apps/server/**/*.rs'
+      - apps/server/Cargo.toml
+      - .github/workflows/rust-core.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-core-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  stable:
+    name: Latest stable - format, full core tests, strict Clippy
+    # Evaluate the push event before assigning a runner. A missing private
+    # field does not count as public. Cancel outstanding public-event runs
+    # before switching the repository to private: queued events retain the
+    # visibility snapshot from their original push.
+    if: ${{ github.event.repository.private == false && toJSON(github.event.repository.private) == 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out exact push
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify source revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+      - name: Install and identify latest stable
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustc +stable -Vv
+          cargo +stable -V
+      - name: Format
+        run: cargo +stable fmt --all --check
+      - name: Full core tests (offline)
+        run: cargo +stable test --workspace --locked --offline
+      - name: Strict core Clippy (offline)
+        run: cargo +stable clippy --workspace --all-targets --locked --offline -- -D warnings
+
+  minimum:
+    name: Rust 1.85.0 - format and full core tests
+    # Same public-event guard as above; no minimum-toolchain Clippy gate.
+    if: ${{ github.event.repository.private == false && toJSON(github.event.repository.private) == 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out exact push
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify source revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+      - name: Install and identify Rust 1.85.0
+        shell: bash
+        run: |
+          rustup toolchain install 1.85.0 --profile minimal --component rustfmt
+          rustc +1.85.0 -Vv
+          cargo +1.85.0 -V
+      - name: Format
+        run: cargo +1.85.0 fmt --all --check
+      - name: Full core tests (offline)
+        run: cargo +1.85.0 test --workspace --locked --offline
