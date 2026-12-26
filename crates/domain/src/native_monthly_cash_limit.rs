@@ -65,9 +65,10 @@ impl ServiceMonth {
 
     /// Original CashShopMonth: UTC+08:00 then subtract six hours,
     /// equivalent to the existing FatigueDay boundary at UTC 22:00.
-    /// Reject values outside the representable original UTC+08 calculation.
+    /// Reject UTC instants for which either original DateTimeOffset operation
+    /// (+08:00 offset or subtracting six hours) is unrepresentable.
     pub fn from_unix_seconds(at: i64) -> Result<Self, MonthlyObservationError> {
-        if !(-62_135_596_800..=253_402_271_999).contains(&at) {
+        if !(-62_135_575_200..=253_402_271_999).contains(&at) {
             return Err(MonthlyObservationError::InvalidDate);
         }
         // Gregorian ordinal with 0001-01-01 as zero.
