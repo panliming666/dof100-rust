@@ -26,11 +26,11 @@ jobs:
           mkdir "$work"
           cd "$work"
           dotnet --list-sdks
-          dotnet --list-sdks | grep -q '^10\.0\.405 '
+          dotnet --list-sdks | grep -q '^10\.0\.404 '
           cat > global.json <<'EOF'
-          {"sdk":{"version":"10.0.405","rollForward":"disable"}}
+          {"sdk":{"version":"10.0.404","rollForward":"disable"}}
           EOF
-          test "$(dotnet --version)" = "10.0.405"
+          test "$(dotnet --version)" = "10.0.404"
           dotnet --version
           curl --fail --silent --show-error --location --proto '=https' 'https://raw.githubusercontent.com/panliming666/dof100/997f24698a39d48e2255490689b611549309528e/100CN/02-%E5%BC%80%E5%8F%91%E6%BA%90%E7%A0%81/MOD%E7%AE%A1%E7%90%86%E6%A0%B8%E5%BF%83/GmCatalogTextSearch.cs' --output GmCatalogTextSearch.cs
           test "$(git hash-object GmCatalogTextSearch.cs)" = '5bb84ac3a17036cd396391989b2e1f053150fb27'
