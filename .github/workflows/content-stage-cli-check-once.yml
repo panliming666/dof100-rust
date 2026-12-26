@@ -1,0 +1,23 @@
+name: Content stage CLI check once
+on:
+  push:
+    branches:
+      - ci/content-stage-cli-check-once
+permissions:
+  contents: read
+jobs:
+  cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Show toolchain
+        run: rustc --version && cargo --version
+      - name: Targeted offline CLI and config tests
+        run: cargo test -p dof100-server --test cli_arguments --test content_stage_config --locked --offline
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Targeted strict lint
+        run: cargo clippy -p dof100-server --bin dof100-server --test cli_arguments --test content_stage_config --locked --offline -- -D warnings
