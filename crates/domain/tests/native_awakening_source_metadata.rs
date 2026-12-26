@@ -1,5 +1,6 @@
 use dof100_domain::native_awakening_source_metadata::{
-    NativeAwakeningSourceError as E, raw_awakening_profile, raw_awakening_skill_vector,
+    NativeAwakeningSourceError as E, raw_awakening_profile, raw_awakening_skill_cell,
+    raw_awakening_skill_vector,
 };
 
 // Independently derived from exact source JSON. Profile digest order:
@@ -242,6 +243,14 @@ fn all_eighteen_value_original_vectors_match_independent_source_digest() {
                     rows += 1;
                     hash = hash_bytes(hash, &skill.to_le_bytes());
                     hash = hash_bytes(hash, vector);
+                    for (index, &value) in vector.iter().enumerate() {
+                        let raw_stage = (index / 6 + 1) as u8;
+                        let raw_branch = (index % 6) as u8;
+                        assert_eq!(
+                            raw_awakening_skill_cell(job, skill, raw_branch, raw_stage),
+                            Some(value)
+                        );
+                    }
                 }
                 Err(error) => assert_eq!(error, E::UnknownSkillVector),
             }
@@ -293,4 +302,27 @@ fn raw_missing_routes_and_isolated_empty_profile_rows_do_not_become_requirements
         raw_awakening_skill_vector(0, u16::MAX),
         Err(E::UnknownSkillVector)
     );
+}
+
+#[test]
+fn raw_cell_source_stage_order_and_zero_are_not_missing() {
+    // From C# 246b876 awakening-skill-caps.json 7e7fcd95:
+    // job0 skill112 has its only 30 at stage3/branch1, while skill319
+    // has its only 30 at stage2/branch1. These are raw source numbers.
+    for (skill, expected) in [(112, [0, 0, 30]), (319, [0, 30, 0])] {
+        for (offset, value) in expected.into_iter().enumerate() {
+            let stage = (offset + 1) as u8;
+            assert_eq!(raw_awakening_skill_cell(0, skill, 1, stage), Some(value));
+            assert_eq!(raw_awakening_skill_cell(0, skill, 0, stage), Some(0));
+            assert_eq!(raw_awakening_skill_cell(0, skill, 5, stage), Some(0));
+        }
+    }
+    for stage in [0, 4, u8::MAX] {
+        assert_eq!(raw_awakening_skill_cell(0, 112, 1, stage), None);
+    }
+    for branch in [6, u8::MAX] {
+        assert_eq!(raw_awakening_skill_cell(0, 112, branch, 3), None);
+    }
+    assert_eq!(raw_awakening_skill_cell(16, 112, 1, 3), None);
+    assert_eq!(raw_awakening_skill_cell(0, u16::MAX, 1, 3), None);
 }
