@@ -232,3 +232,29 @@ fn distinct_source_tables_and_full_width_npc_indices() {
         assert_eq!(destination(unknown), None);
     }
 }
+
+#[test]
+fn ordinary_npc_target_word_preserves_original_width_and_explicit_missing() {
+    use dof100_domain::native_ordinary_quest_destinations::npc_quest_destination;
+    // In the seek-and-meet row 3173 the first Data word is 10164787,
+    // but the destination is the last word (29).
+    for (quest, raw_npc) in [
+        (62, 72),
+        (3173, 29),
+        (4873, 1),
+        (6218, -1),
+        (6306, 100000094),
+        (6315, -1),
+        (6380, -1),
+        (9758, 500000173),
+        (9759, 500000175),
+    ] {
+        assert_eq!(npc_quest_destination(quest), Some(raw_npc));
+    }
+    // Neo runtime-added rows are deliberately outside this original
+    // source file subset. No fallback to a different quest table.
+    for unknown in [0, 8891, 8892, 8893, 8759, u32::MAX] {
+        assert_eq!(npc_quest_destination(unknown), None);
+    }
+    assert_eq!(destination(8759).unwrap().completion_npc, Some(400001174));
+}

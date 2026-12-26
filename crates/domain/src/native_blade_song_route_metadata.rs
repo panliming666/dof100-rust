@@ -499,3 +499,223 @@ pub const LAYOUTS: [LayoutMetadata; 163] = [
 pub fn layout(dungeon: u32) -> Option<&'static LayoutMetadata> {
     LAYOUTS.iter().find(|row| row.dungeon == dungeon)
 }
+
+/// The current source's area number and Chinese display name.
+/// Scenario layouts whose raw Area is -1 have no area label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceAreaLabel {
+    pub index: u8,
+    pub name: &'static str,
+}
+
+/// Original catalogue display fields only; no availability or permission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceDisplayMetadata {
+    pub dungeon: u32,
+    pub name: &'static str,
+    pub area: Option<SourceAreaLabel>,
+}
+
+const AREA_0: Option<SourceAreaLabel> = Some(SourceAreaLabel {
+    index: 0,
+    name: "格兰之森",
+});
+const AREA_1: Option<SourceAreaLabel> = Some(SourceAreaLabel {
+    index: 1,
+    name: "诺斯玛尔",
+});
+const AREA_2: Option<SourceAreaLabel> = Some(SourceAreaLabel {
+    index: 2,
+    name: "地轨中心",
+});
+
+const fn display(
+    dungeon: u32,
+    name: &'static str,
+    area: Option<SourceAreaLabel>,
+) -> SourceDisplayMetadata {
+    SourceDisplayMetadata {
+        dungeon,
+        name,
+        area,
+    }
+}
+
+// Exact Name and Area fields of C# 246b876 blade-dungeon-layouts.json
+// (51797844cef3eeaec449e732390c29d3defe6a49); area labels from
+// BladeSongDungeons.cs (eff1d30c7f1a88301296637be19fc46cc147cf1b).
+// No grouping by display name: distinct dungeon identifiers are retained.
+const DISPLAY_LABELS: [SourceDisplayMetadata; 163] = [
+    display(400001401, "幽暗密林1阶段", AREA_0),
+    display(400001402, "幽暗密林2阶段", AREA_0),
+    display(400001403, "幽暗密林3阶段", AREA_0),
+    display(400001404, "幽暗密林4阶段", AREA_0),
+    display(400001405, "幽暗密林5阶段", AREA_0),
+    display(400001406, "幽暗密林6阶段", AREA_0),
+    display(400001407, "幽暗密林7阶段", AREA_0),
+    display(400001408, "幽暗密林8阶段", AREA_0),
+    display(400001409, "幽暗密林9阶段", AREA_0),
+    display(400001410, "幽暗密林10阶段", AREA_0),
+    display(400001411, "雷鸣废墟1阶段", AREA_0),
+    display(400001412, "雷鸣废墟2阶段", AREA_0),
+    display(400001413, "雷鸣废墟3阶段", AREA_0),
+    display(400001414, "雷鸣废墟4阶段", AREA_0),
+    display(400001415, "雷鸣废墟5阶段", AREA_0),
+    display(400001416, "雷鸣废墟6阶段", AREA_0),
+    display(400001417, "雷鸣废墟7阶段", AREA_0),
+    display(400001418, "雷鸣废墟8阶段", AREA_0),
+    display(400001419, "雷鸣废墟9阶段", AREA_0),
+    display(400001420, "雷鸣废墟10阶段", AREA_0),
+    display(400001421, "冰霜幽暗密林1阶段", AREA_0),
+    display(400001422, "冰霜幽暗密林2阶段", AREA_0),
+    display(400001423, "冰霜幽暗密林3阶段", AREA_0),
+    display(400001424, "冰霜幽暗密林4阶段", AREA_0),
+    display(400001425, "冰霜幽暗密林5阶段", AREA_0),
+    display(400001426, "冰霜幽暗密林6阶段", AREA_0),
+    display(400001427, "冰霜幽暗密林7阶段", AREA_0),
+    display(400001428, "冰霜幽暗密林8阶段", AREA_0),
+    display(400001429, "冰霜幽暗密林9阶段", AREA_0),
+    display(400001430, "冰霜幽暗密林10阶段", AREA_0),
+    display(400001431, "烈焰格拉卡1阶段", AREA_0),
+    display(400001432, "烈焰格拉卡2阶段", AREA_0),
+    display(400001433, "烈焰格拉卡3阶段", AREA_0),
+    display(400001434, "烈焰格拉卡4阶段", AREA_0),
+    display(400001435, "烈焰格拉卡5阶段", AREA_0),
+    display(400001436, "烈焰格拉卡6阶段", AREA_0),
+    display(400001437, "烈焰格拉卡7阶段", AREA_0),
+    display(400001438, "烈焰格拉卡8阶段", AREA_0),
+    display(400001439, "烈焰格拉卡9阶段", AREA_0),
+    display(400001440, "烈焰格拉卡10阶段", AREA_0),
+    display(400001441, "暗黑雷鸣废墟1阶段", AREA_0),
+    display(400001442, "暗黑雷鸣废墟2阶段", AREA_0),
+    display(400001443, "暗黑雷鸣废墟3阶段", AREA_0),
+    display(400001444, "暗黑雷鸣废墟4阶段", AREA_0),
+    display(400001445, "暗黑雷鸣废墟5阶段", AREA_0),
+    display(400001446, "暗黑雷鸣废墟6阶段", AREA_0),
+    display(400001447, "暗黑雷鸣废墟7阶段", AREA_0),
+    display(400001448, "暗黑雷鸣废墟8阶段", AREA_0),
+    display(400001449, "暗黑雷鸣废墟9阶段", AREA_0),
+    display(400001450, "暗黑雷鸣废墟10阶段", AREA_0),
+    display(400001451, "绿都格罗兹尼1阶段", AREA_1),
+    display(400001452, "绿都格罗兹尼2阶段", AREA_1),
+    display(400001453, "绿都格罗兹尼3阶段", AREA_1),
+    display(400001454, "绿都格罗兹尼4阶段", AREA_1),
+    display(400001455, "绿都格罗兹尼5阶段", AREA_1),
+    display(400001456, "绿都格罗兹尼6阶段", AREA_1),
+    display(400001457, "绿都格罗兹尼7阶段", AREA_1),
+    display(400001458, "绿都格罗兹尼8阶段", AREA_1),
+    display(400001459, "绿都格罗兹尼9阶段", AREA_1),
+    display(400001460, "绿都格罗兹尼10阶段", AREA_1),
+    display(400001461, "堕落的盗贼1阶段", AREA_1),
+    display(400001462, "堕落的盗贼2阶段", AREA_1),
+    display(400001463, "堕落的盗贼3阶段", AREA_1),
+    display(400001464, "堕落的盗贼4阶段", AREA_1),
+    display(400001465, "堕落的盗贼5阶段", AREA_1),
+    display(400001466, "堕落的盗贼6阶段", AREA_1),
+    display(400001467, "堕落的盗贼7阶段", AREA_1),
+    display(400001468, "堕落的盗贼8阶段", AREA_1),
+    display(400001469, "堕落的盗贼9阶段", AREA_1),
+    display(400001470, "堕落的盗贼10阶段", AREA_1),
+    display(400001471, "迷乱之村哈穆林1阶段", AREA_1),
+    display(400001472, "迷乱之村哈穆林2阶段", AREA_1),
+    display(400001473, "迷乱之村哈穆林3阶段", AREA_1),
+    display(400001474, "迷乱之村哈穆林4阶段", AREA_1),
+    display(400001475, "迷乱之村哈穆林5阶段", AREA_1),
+    display(400001476, "迷乱之村哈穆林6阶段", AREA_1),
+    display(400001477, "迷乱之村哈穆林7阶段", AREA_1),
+    display(400001478, "迷乱之村哈穆林8阶段", AREA_1),
+    display(400001479, "迷乱之村哈穆林9阶段", AREA_1),
+    display(400001480, "迷乱之村哈穆林10阶段", AREA_1),
+    display(400001481, "血蝴蝶之舞1阶段", AREA_1),
+    display(400001482, "血蝴蝶之舞2阶段", AREA_1),
+    display(400001483, "血蝴蝶之舞3阶段", AREA_1),
+    display(400001484, "血蝴蝶之舞4阶段", AREA_1),
+    display(400001485, "血蝴蝶之舞5阶段", AREA_1),
+    display(400001486, "血蝴蝶之舞6阶段", AREA_1),
+    display(400001487, "血蝴蝶之舞7阶段", AREA_1),
+    display(400001488, "血蝴蝶之舞8阶段", AREA_1),
+    display(400001489, "血蝴蝶之舞9阶段", AREA_1),
+    display(400001490, "血蝴蝶之舞10阶段", AREA_1),
+    display(400001491, "疑惑之村1阶段", AREA_1),
+    display(400001492, "疑惑之村2阶段", AREA_1),
+    display(400001493, "疑惑之村3阶段", AREA_1),
+    display(400001494, "疑惑之村4阶段", AREA_1),
+    display(400001495, "疑惑之村5阶段", AREA_1),
+    display(400001496, "疑惑之村6阶段", AREA_1),
+    display(400001497, "疑惑之村7阶段", AREA_1),
+    display(400001498, "疑惑之村8阶段", AREA_1),
+    display(400001499, "疑惑之村9阶段", AREA_1),
+    display(400001500, "疑惑之村10阶段", AREA_1),
+    display(400001501, "时间广场1阶段", AREA_2),
+    display(400001502, "时间广场2阶段", AREA_2),
+    display(400001503, "时间广场3阶段", AREA_2),
+    display(400001504, "时间广场4阶段", AREA_2),
+    display(400001505, "时间广场5阶段", AREA_2),
+    display(400001506, "时间广场6阶段", AREA_2),
+    display(400001507, "时间广场7阶段", AREA_2),
+    display(400001508, "时间广场8阶段", AREA_2),
+    display(400001509, "时间广场9阶段", AREA_2),
+    display(400001510, "时间广场10阶段", AREA_2),
+    display(400001511, "兽人峡谷1阶段", AREA_2),
+    display(400001512, "兽人峡谷2阶段", AREA_2),
+    display(400001513, "兽人峡谷3阶段", AREA_2),
+    display(400001514, "兽人峡谷4阶段", AREA_2),
+    display(400001515, "兽人峡谷5阶段", AREA_2),
+    display(400001516, "兽人峡谷6阶段", AREA_2),
+    display(400001517, "兽人峡谷7阶段", AREA_2),
+    display(400001518, "兽人峡谷8阶段", AREA_2),
+    display(400001519, "兽人峡谷9阶段", AREA_2),
+    display(400001520, "兽人峡谷10阶段", AREA_2),
+    display(400001521, "恐怖的栖息地1阶段", AREA_2),
+    display(400001522, "恐怖的栖息地2阶段", AREA_2),
+    display(400001523, "恐怖的栖息地3阶段", AREA_2),
+    display(400001524, "恐怖的栖息地4阶段", AREA_2),
+    display(400001525, "恐怖的栖息地5阶段", AREA_2),
+    display(400001526, "恐怖的栖息地6阶段", AREA_2),
+    display(400001527, "恐怖的栖息地7阶段", AREA_2),
+    display(400001528, "恐怖的栖息地8阶段", AREA_2),
+    display(400001529, "恐怖的栖息地9阶段", AREA_2),
+    display(400001530, "恐怖的栖息地10阶段", AREA_2),
+    display(400001531, "疾风地带1阶段", AREA_2),
+    display(400001532, "疾风地带2阶段", AREA_2),
+    display(400001533, "疾风地带3阶段", AREA_2),
+    display(400001534, "疾风地带4阶段", AREA_2),
+    display(400001535, "疾风地带5阶段", AREA_2),
+    display(400001536, "疾风地带6阶段", AREA_2),
+    display(400001537, "疾风地带7阶段", AREA_2),
+    display(400001538, "疾风地带8阶段", AREA_2),
+    display(400001539, "疾风地带9阶段", AREA_2),
+    display(400001540, "疾风地带10阶段", AREA_2),
+    display(400001541, "红色魔女之森1阶段", AREA_2),
+    display(400001542, "红色魔女之森2阶段", AREA_2),
+    display(400001543, "红色魔女之森3阶段", AREA_2),
+    display(400001544, "红色魔女之森4阶段", AREA_2),
+    display(400001545, "红色魔女之森5阶段", AREA_2),
+    display(400001546, "红色魔女之森6阶段", AREA_2),
+    display(400001547, "红色魔女之森7阶段", AREA_2),
+    display(400001548, "红色魔女之森8阶段", AREA_2),
+    display(400001549, "红色魔女之森9阶段", AREA_2),
+    display(400001550, "红色魔女之森10阶段", AREA_2),
+    display(100002457, "克劳威尔领地", None),
+    display(100002458, "灰地沙漠", None),
+    display(100002459, "无名镇", None),
+    display(100002460, "灰地沙漠", None),
+    display(100002461, "巨型蚁穴", None),
+    display(100002462, "夏特利", None),
+    display(100002463, "风雪山脊", None),
+    display(100002464, "风雪山脊", None),
+    display(100002465, "风雪山脊", None),
+    display(100002466, "绝密区域", None),
+    display(100002467, "格兰之森深处", None),
+    display(100002468, "格兰之森深处", None),
+    display(100002469, "帝国监狱", None),
+];
+
+/// Read the exact static source label for a dungeon identifier.
+/// Unknown IDs return None; repeated names never identify a dungeon.
+pub fn source_display(dungeon: u32) -> Option<SourceDisplayMetadata> {
+    DISPLAY_LABELS
+        .iter()
+        .find(|row| row.dungeon == dungeon)
+        .copied()
+}

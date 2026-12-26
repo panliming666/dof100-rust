@@ -104,3 +104,13 @@ pub fn observe_worn_craft_display(
         source,
     })
 }
+
+/// Original forge table raw success field from C# WeaponCraftCN.Pvf.cs,
+/// blob 3c26516c0414f9798af0b447c42f914eb9efa585 (etc/upgrade_separate.etc).
+/// The index is the original current-rank table index. This is a read-only
+/// numeric observation, not a percentage conversion, random outcome,
+/// eligibility rule or an actual forge operation.
+pub fn original_forge_success_raw(rank_index: u8) -> Option<u16> {
+    const SUCCESS: [u16; 8] = [10000, 5000, 5000, 3000, 3000, 1500, 1500, 750];
+    SUCCESS.get(usize::from(rank_index)).copied()
+}
