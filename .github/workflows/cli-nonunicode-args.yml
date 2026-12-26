@@ -1,0 +1,56 @@
+name: Rust CLI non-Unicode arguments (one-shot)
+on:
+  push:
+    branches:
+      - feature/cli-nonunicode-args
+permissions:
+  contents: read
+jobs:
+  cli-red-green:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Record compiler and exact candidate
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          test "$(git rev-parse HEAD^)" = "94d957f3cd0a296553c2fb884b6f9bd983c509c0"
+          test "$(git rev-parse HEAD^^)" = "4f6f415f1a1562ed860eda1837c6ac98bebd555e"
+          git diff --exit-code
+      - name: RED on exact baseline CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          main=apps/server/src/main.rs
+          trap 'git restore --source=HEAD -- "$main"' EXIT
+          git show HEAD^^:"$main" > "$main"
+          set +e
+          cargo test -p dof100-server --test cli_arguments --locked --offline non_unicode_arguments_are_usage_errors_not_panics -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/cli-expected-red.log"
+          result=${PIPESTATUS[0]}
+          set -e
+          test "$result" -eq 101
+          grep -F 'test non_unicode_arguments_are_usage_errors_not_panics ... FAILED' "$RUNNER_TEMP/cli-expected-red.log"
+          grep -F 'left: Some(101)' "$RUNNER_TEMP/cli-expected-red.log"
+          grep -F 'right: Some(2)' "$RUNNER_TEMP/cli-expected-red.log"
+          python3 - <<'PY'
+          import subprocess
+          result = subprocess.run([b"target/debug/dof100-server", b"--\xff"], capture_output=True, check=False)
+          print("BASELINE_NONUNICODE_EXIT", result.returncode)
+          print(result.stderr.decode("utf-8", errors="replace"))
+          assert result.returncode == 101
+          assert not result.stdout
+          assert b"panicked" in result.stderr
+          PY
+          git restore --source=HEAD -- "$main"
+          git diff --exit-code
+      - name: GREEN on exact candidate CLI and ordinary controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          cargo test -p dof100-server --test cli_arguments --locked --offline
