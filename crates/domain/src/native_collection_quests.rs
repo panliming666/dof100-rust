@@ -278,3 +278,24 @@ pub fn plan_collection_costs(
         debits,
     })
 }
+
+/// Original numeric low-nine-bit missing-count component from
+/// C# NpcQuests.cs dbb813e8 L39-40 (int required, long held).
+/// Only complete synthetic aligned nonnegative numeric observations
+/// are accepted. This is a displayed number, not a task condition.
+/// Unknown or out-of-source-width data is not normalized.
+pub fn project_npc_missing_count(required: &[u32], held: &[u64]) -> Option<u16> {
+    if required.len() != held.len() {
+        return None;
+    }
+    let mut total = 0u64;
+    for (&goal, &count) in required.iter().zip(held) {
+        if goal == 0 || goal > i32::MAX as u32 || count > i64::MAX as u64 {
+            return None;
+        }
+        // Each deficit is independent. Capping each partial sum is
+        // equivalent to capping its final nonnegative total and avoids overflow.
+        total = (total + u64::from(goal).saturating_sub(count)).min(511);
+    }
+    Some(total as u16)
+}
