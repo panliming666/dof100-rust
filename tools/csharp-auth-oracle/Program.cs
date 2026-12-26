@@ -149,8 +149,31 @@ using(var sql=new MySqlConnection(connection)){
     sql.Open();using var update=new MySqlCommand("UPDATE cn100_world SET revision=revision+1,globals_json=JSON_SET(globals_json,'$.AdventureAccounts.existing.Month',0,'$.AdventureAccounts.existing.CapsuleWeek',-1) WHERE singleton=1",sql);update.ExecuteNonQuery();
 }
 store=new CharStore(cfg,log,Path.Combine(Path.GetDirectoryName(output)!,"source-world"));Profile("existing");
+var bags=new List<object>();var bagBase=store.ListCharacters("existing")[0];
+for(int index=0;index<4;index++){
+    var state=System.Text.Json.Nodes.JsonNode.Parse(bagBase.StateJson)!.AsObject();
+    if(index>0){
+        state["gold"]=12345;state["inventory_expansion_stage"]=2;
+        state["inventory"]=JsonSerializer.SerializeToNode(new long[][]{[1,1,3],[9,101011020,1],[65,710,5]});
+        state["unsealed"]=JsonSerializer.SerializeToNode(new Dictionary<string,object>{{"9",new{count=3,ids=new[]{1,2,3},w1=new[]{20,30,40},w2=new[]{50,60,70}}}});
+        state["durability"]=JsonSerializer.SerializeToNode(new Dictionary<string,int>{{"9",index==3?-1:0}});
+    }
+    var raw=bagBase with{StateJson=state.ToJsonString()};JsonElement bagGlobals;long revisionBag;
+    using(var sql=new MySqlConnection(connection)){
+        sql.Open();using var read=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",sql);
+        var root=System.Text.Json.Nodes.JsonNode.Parse((string)read.ExecuteScalar()!)!.AsObject();
+        long[] counts=new long[12];if(index==2){counts[0]=4;counts[4]=100;counts[10]=2;}
+        root["AccountFixedMaterials"]!["existing"]=JsonSerializer.SerializeToNode(new{Version=1,Revision=index,Counts=counts});
+        using var update=new MySqlCommand("UPDATE cn100_characters SET snapshot_json=@json WHERE character_id=@id",sql);update.Parameters.AddWithValue("@json",JsonSerializer.Serialize(raw));update.Parameters.AddWithValue("@id",raw.Id);update.ExecuteNonQuery();
+        using var save=new MySqlCommand("UPDATE cn100_world SET revision=revision+1,globals_json=@json WHERE singleton=1",sql);save.Parameters.AddWithValue("@json",root.ToJsonString());save.ExecuteNonQuery();
+        using var world=new MySqlCommand("SELECT revision,globals_json FROM cn100_world WHERE singleton=1",sql);using var r=world.ExecuteReader();if(!r.Read())throw new InvalidOperationException("Bag world");revisionBag=r.GetInt64(0);bagGlobals=JsonSerializer.Deserialize<JsonElement>(r.GetString(1));
+    }
+    store=new CharStore(cfg,log,Path.Combine(Path.GetDirectoryName(output)!,"source-world"));
+    var projected=store.ListCharacters("existing").Single(r=>r.Id==raw.Id);
+    bags.Add(new{Raw=raw,Globals=bagGlobals,Revision=revisionBag,Body=Packets.ItemMain13Town((uint)CharStore.GetGold(projected),CharStore.GetInventory(projected),(ushort)CharStore.GetExpansionExtraSlots(projected),CharStore.GetUnsealed(projected),CharStore.GetDurability(projected))});
+}
 var gameResult=await NativeGameOracle.Run(connection,Path.GetDirectoryName(output)!);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=JsonSerializer.Deserialize<JsonElement>(InitialAccountJson),Password=password,InitialClock=1798300000000L,Operations=operations,Accounts=accounts,WorldRevision=revision,Globals=JsonSerializer.Deserialize<JsonElement>(globals),RoleSteps=roleSteps,Projections=projections,Actors=actors,Profiles=profiles,Game=gameResult}));
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=JsonSerializer.Deserialize<JsonElement>(InitialAccountJson),Password=password,InitialClock=1798300000000L,Operations=operations,Accounts=accounts,WorldRevision=revision,Globals=JsonSerializer.Deserialize<JsonElement>(globals),RoleSteps=roleSteps,Projections=projections,Actors=actors,Profiles=profiles,Bags=bags,Game=gameResult}));
 Console.WriteLine($"CSHARP_AUTH_SOURCE_PASS operations={operations.Count} accounts={accounts.Length} world={revision}");
 Console.WriteLine($"CSHARP_ROLE_SOURCE_PASS steps={roleSteps.Count} projections={projections.Count}");
 Console.WriteLine($"CSHARP_ACTOR_SOURCE_PASS rows={actors.Count}");

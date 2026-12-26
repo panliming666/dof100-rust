@@ -5,6 +5,7 @@ use dof100_domain::native_encoded_name::{
 use dof100_native_host::{
     adventure::NativeAdventureProfile,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
+    inventory::main_bag_body,
     roster::roster_body,
     store::{
         AccountRecord, AccountRepository, CharacterRecord, NativeMysqlConfig, NativeMysqlStore,
@@ -259,6 +260,27 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     println!(
         "NATIVE_ADVENTURE_PROFILE_CSHARP_PASS cases={} source=native-world",
         profiles.len()
+    );
+    let bags = source["Bags"].as_array().unwrap();
+    assert_eq!(bags.len(), 4);
+    for (case, bag) in bags.iter().enumerate() {
+        let row: CharacterRecord = serde_json::from_value(bag["Raw"].clone()).unwrap();
+        sql.exec_drop("UPDATE cn100_characters SET snapshot_json=:json WHERE character_id=:id AND account_id=:owner",
+            params!{"json"=>serde_json::to_string(&row).unwrap(),"id"=>row.id,"owner"=>&row.account_id}).unwrap();
+        sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",
+            params!{"revision"=>bag["Revision"].as_i64().unwrap(),"globals"=>bag["Globals"].to_string()}).unwrap();
+        let snapshot = store.account_snapshot(&row.account_id).unwrap();
+        let row = snapshot.characters.iter().find(|r| r.id == row.id).unwrap();
+        let body = main_bag_body(&snapshot, row).unwrap();
+        let expected = STANDARD.decode(bag["Body"].as_str().unwrap()).unwrap();
+        assert_eq!(body.len(), expected.len(), "native main bag {case} length");
+        for (at, (&actual, &expected)) in body.iter().zip(&expected).enumerate() {
+            assert_eq!(actual, expected, "native main bag {case} byte {at}");
+        }
+    }
+    println!(
+        "NATIVE_MAIN_BAG_CSHARP_PASS cases={} shared=one-pool seals=actual durability=complete-catalog",
+        bags.len()
     );
     let revision = store.world_revision().unwrap();
     let before = store.characters("existing").unwrap();

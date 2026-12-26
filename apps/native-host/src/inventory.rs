@@ -1,0 +1,232 @@
+use crate::{
+    repair_catalog::max_durability,
+    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+};
+use dof100_domain::native_shared_materials::SharedMaterialKind;
+use dof100_wire::{InventoryNotification, InventoryRow153, MainBag13};
+use serde_json::Value;
+
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+fn rows(state: &Value) -> Result<Vec<(i32, i64, i64)>, StoreError> {
+    let Some(raw) = state.get("inventory") else {
+        return Ok(Vec::new());
+    };
+    let raw = raw.as_array().ok_or_else(invalid)?;
+    let mut result = Vec::new();
+    for row in raw {
+        let Some(cells) = row.as_array().filter(|r| r.len() == 3) else {
+            return Err(invalid());
+        };
+        let slot = cells[0]
+            .as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .ok_or_else(invalid)?;
+        let item = cells[1].as_i64().ok_or_else(invalid)?;
+        let count = cells[2].as_i64().ok_or_else(invalid)?;
+        if (slot >= 3 || slot == 1 && item == 1) && item > 0 && count > 0 {
+            result.push((slot, item, count));
+        }
+    }
+    Ok(result)
+}
+fn shared_index(item: i64) -> Option<usize> {
+    SharedMaterialKind::ALL
+        .iter()
+        .position(|kind| i64::from(kind.item()) == item)
+}
+fn projected_inventory(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+) -> Result<Vec<(i32, i64, i64)>, StoreError> {
+    if row.account_id != snapshot.account.id {
+        return Err(invalid());
+    }
+    let state = row.state()?;
+    let mut rows = rows(&state)?;
+    let pool = snapshot
+        .globals
+        .get("AccountFixedMaterials")
+        .and_then(|v| v.get(&snapshot.account.id))
+        .ok_or_else(invalid)?;
+    let counts = pool
+        .get("Counts")
+        .and_then(Value::as_array)
+        .filter(|v| v.len() == 12)
+        .ok_or_else(invalid)?;
+    if pool.get("Version").and_then(Value::as_u64) != Some(1)
+        || pool
+            .get("Revision")
+            .and_then(Value::as_i64)
+            .is_none_or(|n| n < 0)
+    {
+        return Err(invalid());
+    }
+    // Physical shared-material rows or fixed-cell attributes in current native
+    // SQL need an explicit migration/audit. Never add the same amount twice.
+    if rows
+        .iter()
+        .any(|&(slot, item, _)| (363..=374).contains(&slot) || shared_index(item).is_some())
+    {
+        return Err(invalid());
+    }
+    for field in [
+        "equipment_lock",
+        "inventory_locks",
+        "sort_lock",
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+        "adventure_item_expiry",
+    ] {
+        if let Some(value) = state.get(field).filter(|v| !v.is_null()) {
+            let map = value.as_object().ok_or_else(invalid)?;
+            if map
+                .keys()
+                .any(|k| k.parse::<u16>().is_ok_and(|v| (363..=374).contains(&v)))
+            {
+                return Err(invalid());
+            }
+        }
+    }
+    for (index, count) in counts.iter().enumerate() {
+        let count = count
+            .as_i64()
+            .filter(|&v| (0..=i64::from(i32::MAX)).contains(&v))
+            .ok_or_else(invalid)?;
+        if count > 0 {
+            rows.push((
+                363 + index as i32,
+                i64::from(SharedMaterialKind::ALL[index].item()),
+                count,
+            ));
+        }
+    }
+    Ok(rows)
+}
+
+fn apply_seal(attributes: &mut [u8; 143], state: &Value, slot: i32) {
+    let Some(seal) = state.get("unsealed").and_then(|v| v.get(slot.to_string())) else {
+        return;
+    };
+    let Some(count) = seal
+        .get("count")
+        .and_then(Value::as_i64)
+        .filter(|&n| (1..=3).contains(&n))
+    else {
+        return;
+    };
+    let fields = ["ids", "w1", "w2"];
+    let mut values = Vec::new();
+    for field in fields {
+        let Some(array) = seal
+            .get(field)
+            .and_then(Value::as_array)
+            .filter(|a| a.len() == count as usize)
+        else {
+            return;
+        };
+        let Some(array) = array
+            .iter()
+            .map(|v| {
+                v.as_i64()
+                    .and_then(|v| i32::try_from(v).ok())
+                    .map(|n| n as u8)
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        values.push(array);
+    }
+    attributes[61] = count as u8;
+    attributes[72] = 255;
+    for (field, values) in values.iter().enumerate() {
+        attributes[62 + field * 3..62 + field * 3 + values.len()].copy_from_slice(values);
+    }
+}
+
+/// Main N13 from the actual account pool and stored role, preserving the two
+/// wallet rows and the source's 153-byte seal/durability field placement.
+/// Periodic and expiring bag records require the original period resolver
+/// before this producer is called; they are not presented as fresh items.
+pub fn main_bag_body(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+) -> Result<Vec<u8>, StoreError> {
+    let state = row.state()?;
+    for field in [
+        "adventure_item_expiry",
+        "spirit_stone_inventory_week",
+        "raid_ticket_inventory_week",
+        "pc_room_inventory_day",
+        "special_item_inventory_week",
+        "monday_shop_inventory_week",
+        "cash_item_inventory_month",
+    ] {
+        if state.get(field).is_some_and(|v| !v.is_null()) {
+            return Err(invalid());
+        }
+    }
+    let mut inventory = projected_inventory(snapshot, row)?;
+    let gold = state
+        .get("gold")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .unwrap_or(0)
+        .max(0) as u32;
+    let resurrection = inventory
+        .iter()
+        .filter(|&&(_, item, _)| item == 1)
+        .try_fold(0i64, |sum, &(_, _, count)| sum.checked_add(count))
+        .ok_or_else(invalid)?;
+    inventory.retain(|&(_, item, _)| item != 1);
+    inventory.sort_by_key(|&(slot, _, _)| slot);
+    let mut result = vec![
+        InventoryRow153 {
+            slot: 0,
+            template: 0,
+            quantity: gold,
+            attributes: [0; 143],
+        },
+        InventoryRow153 {
+            slot: 1,
+            template: 1,
+            quantity: resurrection.clamp(0, i64::from(u32::MAX)) as u32,
+            attributes: [0; 143],
+        },
+    ];
+    for (slot, item, count) in inventory {
+        let template = item.clamp(0, i64::from(u32::MAX)) as u32;
+        let mut attributes = [0; 143];
+        apply_seal(&mut attributes, &state, slot);
+        let maximum = max_durability(template)?;
+        if maximum > 0 {
+            let current = state
+                .get("durability")
+                .and_then(|v| v.get(slot.to_string()))
+                .and_then(Value::as_i64)
+                .filter(|&v| (0..=i64::from(i32::MAX)).contains(&v))
+                .unwrap_or(i64::from(maximum))
+                .min(i64::from(maximum)) as u16;
+            attributes[1..3].copy_from_slice(&current.to_le_bytes());
+        }
+        result.push(InventoryRow153 {
+            slot: slot.clamp(0, i32::from(u16::MAX)) as u16,
+            template,
+            quantity: count.clamp(0, i64::from(u32::MAX)) as u32,
+            attributes,
+        });
+    }
+    let stage = state
+        .get("inventory_expansion_stage")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .unwrap_or(0)
+        .clamp(0, 3) as u16;
+    InventoryNotification::MainBag(MainBag13::new(stage * 8, result).map_err(|_| invalid())?)
+        .encode()
+        .map_err(|_| invalid())
+}

@@ -4,6 +4,7 @@ pub mod auth;
 pub mod auth_http;
 pub mod entry_actor;
 pub mod game;
+pub mod inventory;
 mod repair_catalog;
 pub mod roster;
 pub mod store;
