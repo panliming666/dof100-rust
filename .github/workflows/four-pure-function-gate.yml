@@ -1,0 +1,180 @@
+name: Rust four pure functions combined workspace gate (one-shot)
+on:
+  push:
+    branches:
+      - feature/four-pure-function-gate-20261226
+permissions:
+  contents: read
+jobs:
+  core-workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact pure candidate and current compiler
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          date +%s > "$RUNNER_TEMP/four-pure-start"
+          test "$(git rev-parse HEAD^)" = "a3cd64574ce9c5eda13ff1dc2f5c859e58330065"
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/four-pure-function-gate.yml'
+          git diff --exit-code
+          df -h "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+          available=$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')
+          test "$available" -ge 4194304 || { echo "CURRENT_NOT_VERIFIED insufficient disk"; exit 1; }
+          rustc --version
+          cargo --version
+          rustc --version | grep -E '^rustc 1\.100\.1 '
+      - name: Current whole workspace tests and four actual function groups
+        if: always() && steps.prepare.outcome == 'success'
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/four-pure-current-target
+        run: |
+          set -euo pipefail
+          test ! -e "$CARGO_TARGET_DIR"
+          mkdir "$CARGO_TARGET_DIR"
+          printf 'CARGO_TARGET_DIR=%s\nCARGO_INCREMENTAL=%s\nCARGO_PROFILE_TEST_DEBUG=%s\n' "$CARGO_TARGET_DIR" "$CARGO_INCREMENTAL" "$CARGO_PROFILE_TEST_DEBUG"
+          df -h "$CARGO_TARGET_DIR"
+          trap 'df -h "$CARGO_TARGET_DIR"' EXIT
+          set +e
+          cargo test --workspace --locked --offline > "$RUNNER_TEMP/CURRENT.log" 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            grep -n -E 'FAILED|failures:|panicked at|error:|error\[|left:|right:|No space left' "$RUNNER_TEMP/CURRENT.log" || true
+            tail -n 160 "$RUNNER_TEMP/CURRENT.log"
+            echo "CURRENT_WORKSPACE_FAILED exit=$result"
+            exit "$result"
+          fi
+          python3 - "$RUNNER_TEMP/CURRENT.log" <<'PY'
+          import re
+          import sys
+          text = open(sys.argv[1], encoding="utf-8").read()
+          expected = {
+              "native_binding_text",
+              "native_pet_experience_display",
+              "native_pet_sort_preview",
+              "native_devil_stamina_day_display",
+          }
+          groups = {}
+          current = None
+          passed = failed = ignored = 0
+          for line in text.splitlines():
+              run = re.search(r"Running tests/([^\s/]+)\.rs \(", line)
+              if run:
+                  current = run.group(1)
+              result = re.search(r"test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;", line)
+              if result:
+                  p, f, i = map(int, result.groups())
+                  passed += p
+                  failed += f
+                  ignored += i
+                  if current in expected:
+                      groups[current] = (p, f, i)
+                  current = None
+          assert passed > 0 and failed == 0
+          assert set(groups) == expected, groups
+          for name, result in sorted(groups.items()):
+              assert result[0] > 0 and result[1:] == (0, 0), (name, result)
+              print("CURRENT_TARGET", name, "passed", result[0], "failed", result[1], "ignored", result[2])
+          print("CURRENT_WORKSPACE_PASS_COUNT", passed, "ignored", ignored)
+          PY
+      - name: Current workspace formatting
+        if: always() && steps.prepare.outcome == 'success'
+        run: cargo fmt --all -- --check
+      - name: Current workspace strict Clippy
+        if: always() && steps.prepare.outcome == 'success'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/four-pure-current-target
+        run: cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+      - name: Minimum Rust 1.85.0 verify budget and official one install
+        id: msrv
+        if: always() && steps.prepare.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          elapsed=$(( $(date +%s) - $(cat "$RUNNER_TEMP/four-pure-start") ))
+          df -h "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+          available=$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')
+          if [ "$elapsed" -ge 660 ] || [ "$available" -lt 4194304 ]; then
+            echo "MSRV_NOT_VERIFIED remaining job budget or disk"
+            exit 1
+          fi
+          if ! rustup toolchain list | grep -E '^1\.85\.0(-| )'; then
+            if ! RUSTUP_DIST_SERVER=https://static.rust-lang.org timeout 150s rustup toolchain install 1.85.0 --profile minimal --component rustfmt; then
+              echo "MSRV_NOT_VERIFIED official installation failed or timed out"
+              exit 1
+            fi
+          fi
+          rustc +1.85.0 --version
+          cargo +1.85.0 --version
+          rustc +1.85.0 --version | grep -E '^rustc 1\.85\.0 '
+          df -h "$RUNNER_TEMP"
+          available=$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')
+          test "$available" -ge 4194304 || { echo "MSRV_NOT_VERIFIED insufficient post-install disk"; exit 1; }
+      - name: Minimum Rust 1.85.0 whole workspace tests and four actual groups
+        if: always() && steps.msrv.outcome == 'success'
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/four-pure-msrv-target
+        run: |
+          set -euo pipefail
+          test ! -e "$CARGO_TARGET_DIR"
+          mkdir "$CARGO_TARGET_DIR"
+          printf 'CARGO_TARGET_DIR=%s\nCARGO_INCREMENTAL=%s\nCARGO_PROFILE_TEST_DEBUG=%s\n' "$CARGO_TARGET_DIR" "$CARGO_INCREMENTAL" "$CARGO_PROFILE_TEST_DEBUG"
+          df -h "$CARGO_TARGET_DIR"
+          trap 'df -h "$CARGO_TARGET_DIR"' EXIT
+          set +e
+          cargo +1.85.0 test --workspace --locked --offline > "$RUNNER_TEMP/MSRV.log" 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            grep -n -E 'FAILED|failures:|panicked at|error:|error\[|left:|right:|No space left' "$RUNNER_TEMP/MSRV.log" || true
+            tail -n 160 "$RUNNER_TEMP/MSRV.log"
+            echo "MSRV_WORKSPACE_FAILED exit=$result"
+            exit "$result"
+          fi
+          python3 - "$RUNNER_TEMP/MSRV.log" <<'PY'
+          import re
+          import sys
+          text = open(sys.argv[1], encoding="utf-8").read()
+          expected = {
+              "native_binding_text",
+              "native_pet_experience_display",
+              "native_pet_sort_preview",
+              "native_devil_stamina_day_display",
+          }
+          groups = {}
+          current = None
+          passed = failed = ignored = 0
+          for line in text.splitlines():
+              run = re.search(r"Running tests/([^\s/]+)\.rs \(", line)
+              if run:
+                  current = run.group(1)
+              result = re.search(r"test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;", line)
+              if result:
+                  p, f, i = map(int, result.groups())
+                  passed += p
+                  failed += f
+                  ignored += i
+                  if current in expected:
+                      groups[current] = (p, f, i)
+                  current = None
+          assert passed > 0 and failed == 0
+          assert set(groups) == expected, groups
+          for name, result in sorted(groups.items()):
+              assert result[0] > 0 and result[1:] == (0, 0), (name, result)
+              print("MSRV_TARGET", name, "passed", result[0], "failed", result[1], "ignored", result[2])
+          print("MSRV_WORKSPACE_PASS_COUNT", passed, "ignored", ignored)
+          PY
+      - name: Minimum Rust 1.85.0 workspace formatting
+        if: always() && steps.msrv.outcome == 'success'
+        run: cargo +1.85.0 fmt --all -- --check
