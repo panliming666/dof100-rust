@@ -41,6 +41,10 @@ jobs:
       - name: Build and check independent native host
         run: |
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          # Bootstrap the newly selected JSON map feature in Actions only.
+          cargo +1.88.0 metadata --format-version 1 --manifest-path apps/native-host/Cargo.toml > /dev/null
+          mkdir -p artifacts/auth
+          cp apps/native-host/Cargo.lock artifacts/auth/native-Cargo.lock
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
           cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline
@@ -107,6 +111,7 @@ jobs:
           grep -F 'CSHARP_DAILY_FATIGUE_SOURCE_PASS' artifacts/auth/source.log
           grep -F 'CSHARP_LEVEL100_MAIL_ITEMS_SOURCE_PASS' artifacts/auth/source.log
           grep -F 'CSHARP_OZMA_DRAFT_SOURCE_PASS' artifacts/auth/source.log
+          grep -F 'CSHARP_FESTIVAL_VIEW_SOURCE_PASS' artifacts/auth/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test roles \
             actual_csharp_creation_roster_and_atomic_native_records -- --ignored --exact --nocapture --test-threads=1 \
             | tee artifacts/auth/roles.log
