@@ -1,0 +1,6 @@
+//! Independent, versioned source-reference data only.
+//! No runtime, entry, eligibility or role-state authority.
+
+pub const REFERENCE_SOURCE_VERSION: &str = "100CN 1.2";
+
+pub mod guild_dungeon_summary;
