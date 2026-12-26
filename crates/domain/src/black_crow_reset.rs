@@ -446,3 +446,22 @@ impl BlackCrowResetRun {
         Ok(decision)
     }
 }
+
+/// Original CN100 Black Crow countdown display only, not the strict reset
+/// deadline or an entry decision. C# 246b876 BlackCrowRun.cs b41f603c:
+/// Clamp(Ceiling(1500 - elapsed.TotalSeconds), 0, 1500).
+///
+/// The synthetic observation is elapsed .NET ticks (100 ns), not a run
+/// timestamp. Clamp before division to avoid overflow at either i64 extreme.
+pub const fn black_crow_remaining_display_seconds(elapsed_ticks: i64) -> u32 {
+    const TICKS_PER_SECOND: i64 = 10_000_000;
+    let limit_seconds = (BLACK_CROW_LIMIT_TICKS / TICKS_PER_SECOND) as u32;
+    if elapsed_ticks <= 0 {
+        return limit_seconds;
+    }
+    if elapsed_ticks >= BLACK_CROW_LIMIT_TICKS {
+        return 0;
+    }
+    // Ceiling(N - elapsed) = N - floor(elapsed) for integral N.
+    limit_seconds - (elapsed_ticks / TICKS_PER_SECOND) as u32
+}
