@@ -496,6 +496,9 @@ pub fn ordinary_entry_packets(
     if row.level >= 95 {
         out.push(packet(1722, vec![0]));
         out.push(packet(1772, vec![0, 0]));
+        if row.level >= 100 {
+            out.push(packet(2052, vec![0; 243]));
+        }
         out.push(packet(1596, vec![0]));
         out.push(packet(1593, dazzlement_window(row, now)?));
     }
