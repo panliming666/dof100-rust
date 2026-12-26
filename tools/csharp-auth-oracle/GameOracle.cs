@@ -9,6 +9,19 @@ using MySqlConnector;
 
 internal static class NativeGameOracle
 {
+    private static JsonElement[] ReadDocuments(string connection){
+        var rows=new List<JsonElement>();using var db=new MySqlConnection(connection);db.Open();
+        using var command=new MySqlCommand("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key",db);using var reader=command.ExecuteReader();
+        while(reader.Read())rows.Add(JsonSerializer.SerializeToElement(new{Key=reader.GetString(0),Revision=reader.GetInt64(1),Payload=JsonSerializer.Deserialize<JsonElement>(reader.GetString(2))}));
+        return rows.ToArray();
+    }
+    private static void RestoreDocuments(string connection,JsonElement[] rows){
+        if(!new MySqlConnectionStringBuilder(connection).Database.StartsWith("dnf100_game_source_",StringComparison.Ordinal))throw new InvalidOperationException("Isolated source fixture required");
+        using var db=new MySqlConnection(connection);db.Open();using var tx=db.BeginTransaction();
+        using(var clear=new MySqlCommand("DELETE FROM cn100_documents",db,tx))clear.ExecuteNonQuery();
+        foreach(var row in rows){using var insert=new MySqlCommand("INSERT INTO cn100_documents(document_key,revision,payload) VALUES(@key,@revision,@payload)",db,tx);insert.Parameters.AddWithValue("@key",row.GetProperty("Key").GetString());insert.Parameters.AddWithValue("@revision",row.GetProperty("Revision").GetInt64());insert.Parameters.AddWithValue("@payload",row.GetProperty("Payload").GetRawText());insert.ExecuteNonQuery();}
+        tx.Commit();
+    }
     internal static async Task<object> Run(string sourceConnection,string output)
     {
         var options=new MySqlConnectionStringBuilder(sourceConnection);
@@ -170,8 +183,8 @@ internal static class NativeGameOracle
                 await Exchange(stream,3,[0],1);
                 await Task.Delay(50);
                 var commitCharacter=typeof(CharStore).GetMethod("CommitCharacterState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic,null,new[]{typeof(CharRow),typeof(string)},null)!;
-                for(int history=0;history<3;history++){
-                    int level=new[]{2,50,99}[history];
+                for(int history=0;history<8;history++){
+                    int level=new[]{2,50,99,100,100,100,100,100}[history];
                     var current=store.ListCharacters("tcp_account").Single();
                     ulong target=CharStore.TotalExpForLevel(level);ulong saved=CharStore.GetExp(current);
                     store.AddExp("tcp_account",current.Id,target>saved?target-saved:0);
@@ -202,8 +215,16 @@ internal static class NativeGameOracle
                                     new{Item=10307460,Count=2,ClaimedSlot=1},
                                     new{Item=10307439,Count=1,ClaimedSlot=0}}}}});
                     }
+                    if(history>=5)state["level100_highest_mail_sent"]=false;
+                    if(history==6||history==7){
+                        var mailbox=JsonNode.Parse(store.ReadNativeDocument("auction-mailbox")!)!.AsObject();
+                        mailbox[history==6?"Level100Deliveries":"Mails"]=new JsonArray();
+                        store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(mailbox));
+                        typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);
+                    }
                     current=(CharRow)commitCharacter.Invoke(store,[current,state.ToJsonString()])!;
                     string coldState=current.StateJson;
+                    var coldDocuments=ReadDocuments(options.ConnectionString);
                     // Count all original level-specific notices, then restore
                     // the native row before the actual TCP selection.
                     using var preview=new MemoryStream();
@@ -215,11 +236,14 @@ internal static class NativeGameOracle
                     // Perform that same original cleanup for the count probe.
                     previewSession.Stream=null;
                     typeof(GameServer).GetMethod("UnregisterOnline",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(townGame,[previewSession]);
+                    RestoreDocuments(options.ConnectionString,coldDocuments);
+                    _=store.ReadNativeDocument("auction-mailbox");
+                    typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);
                     current=store.ListCharacters("tcp_account").Single();
                     current=(CharRow)commitCharacter.Invoke(store,[current,coldState])!;
                     JsonElement nativeRow;
                     using(var sql=new MySqlConnection(options.ConnectionString)){sql.Open();using var command=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=1",sql);nativeRow=JsonSerializer.Deserialize<JsonElement>((string)command.ExecuteScalar()!);}
-                    operations.Add(new{Kind="native-record",Row=nativeRow,World=World(),Now=Now()});
+                    operations.Add(new{Kind="native-record",Row=nativeRow,World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
                     var historyLogin=await Login();operations.Add(new{Kind="http",historyLogin.Body,historyLogin.Response,Now=Now()});
                     using var historyClient=new TcpClient();await historyClient.ConnectAsync((IPEndPoint)townListener.LocalEndpoint);using var historyStream=historyClient.GetStream();
                     operations.Add(new{Kind="connect",Responses=await Read(historyStream,1),Now=Now()});
@@ -229,16 +253,16 @@ internal static class NativeGameOracle
                     int count=previewFrames.Count-1; // C8 already sent N173.
                     if(count<117||count>250)throw new InvalidOperationException("Original history entry frame count");
                     await Exchange(historyStream,4,[0,0],count);await Exchange(historyStream,1715,heartbeat,17);
-                    operations.Add(new{Kind="native-check",Row=store.ListCharacters("tcp_account").Single(),Now=Now()});
+                    operations.Add(new{Kind="native-check",Row=store.ListCharacters("tcp_account").Single(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
                     await Exchange(historyStream,3,[0],1);await Task.Delay(50);
                 }
             }finally{townAuth.Stop();townStop.Cancel();townListener.Stop();await townAuthLoop;await townGameLoop;}
         }
         var townTrace=new{Before=townBefore,After=World(),Operations=operations,FinalRole=store.ListCharacters("tcp_account").Single()};
-        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entries=5 history=2,50,99 ready=valid,empty,repeated roster-return=true competing=reject");
+        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entries=10 history=2,50,99,100 mail=new,repeat,repair,legacy,deleted ready=valid,empty,repeated roster-return=true competing=reject");
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={loginOperations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
-        return new{InitialAccount=initial,Operations=loginOperations,Role=role,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
+        return new{InitialAccount=initial,Operations=loginOperations,Role=role,MailItems=NativeMailOracle.Items(role),AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
     }
     private sealed record HttpResult(byte[] Body,byte[] Response);
 }

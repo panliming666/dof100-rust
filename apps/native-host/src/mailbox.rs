@@ -1,0 +1,262 @@
+//! Original level-100 delivery and unread count, planned before admission commits.
+use crate::store::{CharacterRecord, StoreError};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+const TITLE: &str = "满级奖励：最高天装备";
+#[derive(Default)]
+pub struct TownMailbox {
+    pub before: u16,
+    pub after: u16,
+    pub created: bool,
+}
+pub struct MailPlan {
+    pub document: Option<Value>,
+    pub character: CharacterRecord,
+    pub notifications: TownMailbox,
+}
+fn default_document() -> Value {
+    json!({"NextId":1,"Listings":[],"Bids":[],"History":[],"Mails":[],"GmDeliveries":{},
+        "StoryCardDeliveries":[],"DevilHelperDeliveries":{},"Level100Deliveries":[],
+        "BladeSongDeliveries":{},"AssaultGiftDays":{},"Festivals":{},"BotGoldPool":5000000000i64,
+        "BotDailySpent":0,"BotDailyDate":"","BotListedCount":0,"BotBoughtCount":0})
+}
+fn flag(value: &Value, key: &str) -> Result<bool, StoreError> {
+    value
+        .get(key)
+        .map_or(Some(false), Value::as_bool)
+        .ok_or_else(invalid)
+}
+pub fn unread(document: &Value, row: &CharacterRecord, now: i64) -> Result<u16, StoreError> {
+    let mut count = 0usize;
+    for mail in document
+        .get("Mails")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?
+    {
+        let owner = mail
+            .get("ToAccount")
+            .map_or(Some(""), Value::as_str)
+            .ok_or_else(invalid)?;
+        if mail.get("ToCharId").map_or(Some(0), Value::as_u64) == Some(u64::from(row.id))
+            && (owner.is_empty() || owner == row.account_id)
+            && mail
+                .get("ExpiresAt")
+                .map_or(Some(0), Value::as_i64)
+                .ok_or_else(invalid)?
+                > now
+            && !flag(mail, "Read")?
+        {
+            count += 1;
+        }
+    }
+    Ok(count.min(usize::from(u16::MAX)) as u16)
+}
+pub fn level100_items(row: &CharacterRecord) -> Result<Vec<(u32, i64)>, StoreError> {
+    let state = row.state()?;
+    let mut branch = (state.get("grow_type").and_then(Value::as_u64).unwrap_or(0) & 15) as u8;
+    if matches!(row.job, 9 | 10) && branch == 1 {
+        branch = 0;
+    }
+    let armor = match (row.job, branch) {
+        (0, 1)
+        | (1, 2)
+        | (1, 4)
+        | (2, 5)
+        | (3, 3)
+        | (4, 2)
+        | (6, 2)
+        | (12, 4)
+        | (7, 2)
+        | (7, 4)
+        | (11, 1)
+        | (13, 2)
+        | (15, 1) => Some(10313514),
+        (0, 2)
+        | (1, 1)
+        | (2, 3)
+        | (3, 1)
+        | (3, 2)
+        | (6, 3)
+        | (5, 3)
+        | (7, 1)
+        | (8, 1)
+        | (8, 5)
+        | (14, 3)
+        | (15, 4) => Some(10313512),
+        (0, 3)
+        | (1, 3)
+        | (2, 2)
+        | (4, 4)
+        | (12, 2)
+        | (5, 2)
+        | (7, 3)
+        | (11, 3)
+        | (13, 1)
+        | (13, 3)
+        | (14, 2)
+        | (14, 4)
+        | (15, 3) => Some(10313515),
+        (0, 4) | (3, 5) | (4, 1) | (12, 1) | (12, 3) | (10, 0) | (11, 2) | (14, 1) => {
+            Some(10313516)
+        }
+        (0, 5)
+        | (2, 1)
+        | (2, 4)
+        | (3, 4)
+        | (6, 1)
+        | (6, 4)
+        | (5, 1)
+        | (5, 4)
+        | (8, 2)
+        | (8, 3)
+        | (8, 4)
+        | (11, 4)
+        | (11, 5)
+        | (13, 4)
+        | (15, 2) => Some(10313513),
+        (4, 3) => {
+            let mut skills = BTreeMap::new();
+            if let Some(rows) = state.get("skills").and_then(Value::as_array) {
+                for skill in rows {
+                    let Some(cells) = skill.as_array().filter(|v| v.len() == 3) else {
+                        continue;
+                    };
+                    let cells = cells
+                        .iter()
+                        .map(|v| v.as_i64().and_then(|n| i32::try_from(n).ok()))
+                        .collect::<Option<Vec<_>>>();
+                    if let Some(c) = cells.filter(|v| v[0] > 0 && v[1] >= 0 && v[2] >= 0) {
+                        skills.insert(c[0], c[1]);
+                    }
+                }
+            }
+            let physical = [157, 216, 221, 223]
+                .iter()
+                .filter(|id| skills.get(id).is_some_and(|n| *n > 0))
+                .count();
+            let magical = [158, 218, 220, 236, 270]
+                .iter()
+                .filter(|id| skills.get(id).is_some_and(|n| *n > 0))
+                .count();
+            Some(if magical > physical {
+                10313512
+            } else {
+                10313516
+            })
+        }
+        _ => None,
+    };
+    let mut items = vec![(10313658, 1)];
+    if let Some(armor) = armor {
+        items.push((armor, 5));
+    }
+    items.extend([
+        (10313517, 3),
+        (10313518, 3),
+        (10305815, 12),
+        (490707918, 12),
+    ]);
+    Ok(items)
+}
+pub fn prepare_mail(
+    document: Option<&Value>,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<MailPlan, StoreError> {
+    let mut doc = document.cloned().unwrap_or_else(default_document);
+    let defaults = default_document();
+    let map = doc.as_object_mut().ok_or_else(invalid)?;
+    for (key, value) in defaults.as_object().ok_or_else(invalid)? {
+        map.entry(key.clone()).or_insert_with(|| value.clone());
+    }
+    if doc.get("Pending").is_some_and(|v| !v.is_null()) {
+        return Err(invalid());
+    }
+    for key in ["Mails", "Listings", "Bids", "History", "Level100Deliveries"] {
+        if !doc[key].is_array() {
+            return Err(invalid());
+        }
+    }
+    // The remaining festival publishers require their original account views.
+    // Unrelated owners' documents and all unknown fields remain untouched.
+    if doc
+        .get("Festivals")
+        .and_then(|v| v.get(&row.account_id))
+        .is_some_and(|v| !v.is_null())
+    {
+        return Err(invalid());
+    }
+    let before = unread(&doc, row, now)?;
+    let mut character = row.clone();
+    let mut created = false;
+    let mut changed = false;
+    let mut state = row.state()?;
+    if row.level >= 100
+        && state
+            .get("level100_highest_mail_sent")
+            .and_then(Value::as_bool)
+            != Some(true)
+    {
+        let key = format!("{}/{}", row.account_id, row.id);
+        let receipts = doc["Level100Deliveries"].as_array().ok_or_else(invalid)?;
+        if !receipts.iter().any(|v| v.as_str() == Some(&key)) {
+            let legacy = doc["Mails"]
+                .as_array()
+                .ok_or_else(invalid)?
+                .iter()
+                .any(|m| {
+                    m["ToCharId"].as_u64() == Some(u64::from(row.id))
+                        && m["ToAccount"].as_str() == Some(&row.account_id)
+                        && m["Sender"].as_str() == Some("赛丽亚")
+                        && m["Title"].as_str() == Some(TITLE)
+                        && m["Items"].as_array().is_some_and(|items| {
+                            items.iter().any(|i| {
+                                i["ItemId"].as_u64() == Some(10313658)
+                                    && i["Count"].as_i64() == Some(1)
+                            })
+                        })
+                });
+            if !legacy {
+                let items = level100_items(row)?;
+                let armor = if items.len() == 6 {
+                    "防具自选礼盒 5 个、"
+                } else {
+                    ""
+                };
+                let id = doc["NextId"].as_u64().ok_or_else(invalid)?.max(1);
+                doc["NextId"] = json!(id.checked_add(1).ok_or_else(invalid)?);
+                let attachments=items.into_iter().map(|(id,count)|json!({"RawItem":null,"Transfer":null,"ItemId":id,"Count":count,"Claimed":false})).collect::<Vec<_>>();
+                let mail = json!({"Id":id,"ToCharId":row.id,"ToAccount":row.account_id,"Sender":"赛丽亚","Title":TITLE,
+                    "Body":format!("恭喜你达到 100 级！赛丽亚为你准备了满级礼包：最高天武器自选礼盒 1 个、{armor}首饰自选礼盒 3 个、特殊装备自选礼盒 3 个，另有 +10 装备强化券、+10 装备增幅券各 12 张，请在邮箱领取。"),
+                    "Gold":0,"Cera":0,"Items":attachments,"CreatedAt":now,"ExpiresAt":now.checked_add(30*86400).ok_or_else(invalid)?,"Read":false,"Claimed":false,"GoldClaimed":false,"Saved":false});
+                doc["Mails"].as_array_mut().ok_or_else(invalid)?.push(mail);
+                created = true;
+            }
+            doc["Level100Deliveries"]
+                .as_array_mut()
+                .ok_or_else(invalid)?
+                .push(json!(key));
+            changed = true;
+        }
+        state["level100_highest_mail_sent"] = json!(true);
+        character.state_json = state.to_string();
+    }
+    let after = unread(&doc, &character, now)?;
+    Ok(MailPlan {
+        document: if changed {
+            Some(doc)
+        } else {
+            document.cloned()
+        },
+        character,
+        notifications: TownMailbox {
+            before,
+            after,
+            created,
+        },
+    })
+}

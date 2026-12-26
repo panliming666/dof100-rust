@@ -14,6 +14,7 @@ use crate::{
     entry_selection::ordinary_selection_bodies,
     entry_static::{TownLiteral, channel1_body, town86_body},
     inventory::{arad_inventory_body, main_bag_body},
+    mailbox::TownMailbox,
     pet_inventory::{pet_bag_body, pet_details_body, read_pets},
     quest_progress::{NativeQuestProgressCatalog, NativeQuestProgressView},
     quests::{NativeQuestCatalog, QuestEnvironment},
@@ -102,8 +103,9 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "ultimate_altar_entries",
         "lost_land_day",
         "tower_dazzlement",
+        "level100_highest_mail_sent",
     ];
-    if !(1..=99).contains(&row.level)
+    if !(1..=100).contains(&row.level)
         || row.job > 15
         || state
             .as_object()
@@ -205,6 +207,7 @@ pub fn ordinary_entry_packets(
     now: i64,
     legacy_room: bool,
     account_options_due: bool,
+    mailbox: &TownMailbox,
 ) -> Result<Vec<EntryPacket>, StoreError> {
     validate_ordinary_entry_character(row)?;
     pristine_account(snapshot)?;
@@ -316,7 +319,7 @@ pub fn ordinary_entry_packets(
         body: service,
         compressed: false,
     });
-    out.push(packet(99, vec![0; 2]));
+    out.push(packet(99, mailbox.before.to_le_bytes().to_vec()));
     out.push(packet(36, location.fatigue36.to_vec()));
     for body in [
         include_bytes!("../resources/native-entry/Select344_0.bin"),
@@ -367,6 +370,9 @@ pub fn ordinary_entry_packets(
     out.push(packet(1437, TownLiteral::N1437.body()));
     out.push(packet(13, vec![47, 0, 0]));
     out.push(packet(2, detailed_actor(row, &context, true)?));
+    if mailbox.created {
+        out.push(packet(99, mailbox.after.to_le_bytes().to_vec()));
+    }
     out.push(packet(13, main_bag_body(snapshot, row)?));
     out.push(packet(733, vec![0]));
     out.push(packet(13, vec![1, 0, 0, 0, 0]));

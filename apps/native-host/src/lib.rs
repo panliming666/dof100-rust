@@ -18,6 +18,7 @@ pub mod entry_selection;
 pub mod entry_static;
 pub mod game;
 pub mod inventory;
+pub mod mailbox;
 pub mod pet_inventory;
 pub mod quest_progress;
 pub mod quests;

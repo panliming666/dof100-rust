@@ -44,6 +44,36 @@ fn config() -> NativeMysqlConfig {
 fn decode(value: &Value) -> Vec<u8> {
     STANDARD.decode(value.as_str().unwrap()).unwrap()
 }
+fn compare_mail_document(mut actual: Value, expected: &Value) {
+    let actual_mails = actual
+        .get_mut("Mails")
+        .and_then(Value::as_array_mut)
+        .unwrap();
+    let expected_mails = expected["Mails"].as_array().unwrap();
+    assert_eq!(
+        actual_mails.len(),
+        expected_mails.len(),
+        "mail creation is exactly once"
+    );
+    for (a, e) in actual_mails.iter_mut().zip(expected_mails) {
+        assert_eq!(a["Id"], e["Id"]);
+        for key in ["CreatedAt", "ExpiresAt"] {
+            let delta = a[key].as_i64().unwrap() - e[key].as_i64().unwrap();
+            assert!(delta.abs() <= 3, "real source clock {key}: {delta}");
+        }
+        assert_eq!(
+            a["ExpiresAt"].as_i64().unwrap() - a["CreatedAt"].as_i64().unwrap(),
+            e["ExpiresAt"].as_i64().unwrap() - e["CreatedAt"].as_i64().unwrap(),
+            "mail lifetime"
+        );
+        a["CreatedAt"] = e["CreatedAt"].clone();
+        a["ExpiresAt"] = e["ExpiresAt"].clone();
+    }
+    assert_eq!(
+        actual, *expected,
+        "complete persisted mailbox including receipts"
+    );
+}
 fn response(stream: &mut TcpStream) -> Vec<u8> {
     let mut header = [0; 16];
     stream.read_exact(&mut header).unwrap();
@@ -232,6 +262,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         entry_now,
         true,
         true,
+        &dof100_native_host::mailbox::TownMailbox::default(),
     )
     .unwrap();
     let expected_frames = entry["Initial"]["Frames"].as_array().unwrap();
@@ -538,6 +569,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let mut competing_rejected = false;
     let mut history_cases = 0;
     let mut history_checks = 0;
+    let mut mail_rollback_checked = false;
     for (step, operation) in town["Operations"].as_array().unwrap().iter().enumerate() {
         clock
             .0
@@ -549,6 +581,39 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                 assert_eq!((row.id, row.account_id.as_str()), (1, "tcp_account"));
                 sql.exec_drop("UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=1 AND account_id='tcp_account'",params!{"row"=>serde_json::to_string(&row).unwrap()}).unwrap();
                 sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>operation["World"]["Revision"].as_i64().unwrap(),"globals"=>operation["World"]["Globals"].to_string()}).unwrap();
+                sql.query_drop("DELETE FROM cn100_documents").unwrap();
+                for document in operation["Documents"].as_array().unwrap() {
+                    sql.exec_drop("INSERT INTO cn100_documents(document_key,revision,payload) VALUES(:key,:revision,:payload)",params!{"key"=>document["Key"].as_str().unwrap(),"revision"=>document["Revision"].as_i64().unwrap(),"payload"=>document["Payload"].to_string()}).unwrap();
+                }
+                if row.level == 100
+                    && operation["Documents"].as_array().unwrap().is_empty()
+                    && !mail_rollback_checked
+                {
+                    let before = store.world_globals().unwrap();
+                    sql.query_drop("CREATE TRIGGER reject_mail_admission BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='expected mail admission rollback'").unwrap();
+                    assert!(matches!(
+                        store.prepare_ordinary_town_entry(
+                            &row,
+                            (clock.0.load(Ordering::SeqCst) / 1000) as i64,
+                            true,
+                            false
+                        ),
+                        Err(StoreError::Unavailable)
+                    ));
+                    sql.query_drop("DROP TRIGGER reject_mail_admission")
+                        .unwrap();
+                    assert!(
+                        store.native_document("auction-mailbox").unwrap().is_none(),
+                        "mail insert rolled back with failed world commit"
+                    );
+                    assert_eq!(
+                        store.characters("tcp_account").unwrap()[0],
+                        row,
+                        "delivery marker rolled back"
+                    );
+                    assert_eq!(store.world_globals().unwrap(), before);
+                    mail_rollback_checked = true;
+                }
                 history_cases += 1;
             }
             "native-check" => {
@@ -563,6 +628,21 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     expected.level
                 );
                 history_checks += 1;
+                let documents = operation["Documents"].as_array().unwrap();
+                let count: u64 = sql
+                    .query_first("SELECT COUNT(*) FROM cn100_documents")
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(count, documents.len() as u64);
+                for document in documents {
+                    compare_mail_document(
+                        store
+                            .native_document(document["Key"].as_str().unwrap())
+                            .unwrap()
+                            .unwrap(),
+                        &document["Payload"],
+                    );
+                }
             }
             "http" => assert_eq!(
                 http(town_auth_address, &decode(&operation["Body"])),
@@ -658,12 +738,19 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "actual source competing-character case executed"
     );
     assert_eq!(
-        history_cases, 3,
+        history_cases, 8,
         "old native records actually selected over TCP"
     );
     assert_eq!(
-        history_checks, 3,
+        history_checks, 8,
         "each existing character state was committed before exit"
+    );
+    assert!(
+        mail_rollback_checked,
+        "level100 mail and character transaction rollback executed"
+    );
+    println!(
+        "NATIVE_LEVEL100_MAIL_TRANSACTION_PASS rollback=actual receipt=atomic cases=new,repeat,repair,legacy,deleted"
     );
     assert!(
         town_compared >= 250,
@@ -692,7 +779,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "reconciled existing character state"
     );
     println!(
-        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=5 history=2,50,99 readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
+        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=10 history=2,50,99,100 mail=new,repeat,repair,legacy,deleted readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
     );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"

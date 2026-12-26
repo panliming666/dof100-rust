@@ -9,6 +9,7 @@ use crate::{
     arad_state::AradAccountState,
     challenges::ChallengeCatalog,
     daily_fatigue::normalize_fatigue,
+    mailbox::prepare_mail,
     town_entry::{EntryPacket, ordinary_entry_packets, validate_ordinary_entry_character},
 };
 use dof100_domain::FatigueDay;
@@ -54,15 +55,26 @@ impl NativeMysqlStore {
         if account.id != expected.account_id || revision < 0 {
             return Err(invalid());
         }
-        // Existing mailbox, guild and reward migrations need their original
-        // handlers before admission; never acknowledge them as empty state.
+        // Other document handlers still need their original migration paths.
         let documents: u64 = tx
-            .query_first("SELECT COUNT(*) FROM cn100_documents")
+            .query_first(
+                "SELECT COUNT(*) FROM cn100_documents WHERE document_key<>'auction-mailbox'",
+            )
             .map_err(|_| StoreError::Unavailable)?
             .ok_or_else(invalid)?;
         if documents != 0 {
             return Err(invalid());
         }
+        let stored_mailbox: Option<(i64,String)> = tx.query_first("SELECT revision,payload FROM cn100_documents WHERE document_key='auction-mailbox' FOR UPDATE").map_err(|_|StoreError::Unavailable)?;
+        let prior_mailbox: Option<Value> = stored_mailbox
+            .as_ref()
+            .map(|(revision, raw)| {
+                if *revision < 1 || raw.len() > 33_554_432 {
+                    return Err(invalid());
+                }
+                serde_json::from_str(raw).map_err(|_| invalid())
+            })
+            .transpose()?;
         let mut characters = roles::read_roles(&mut tx)?;
         characters.retain(|r| r.account_id == account.id);
         characters.sort_by_key(|r| (r.slot, r.id));
@@ -83,6 +95,8 @@ impl NativeMysqlStore {
         if state != expected.state()? {
             character.state_json = state.to_string();
         }
+        let mail = prepare_mail(prior_mailbox.as_ref(), &character, now)?;
+        character = mail.character;
         characters[index] = character.clone();
         let globals: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
         let original_globals = globals.clone();
@@ -140,8 +154,14 @@ impl NativeMysqlStore {
         rollover_gabriel(&mut arad, today);
         arad.campaign = advance_campaign(&arad.campaign, catalog, now, false)?;
         data["AradState"] = json!(serde_json::to_string(&arad).map_err(|_| invalid())?);
-        let mut packets =
-            ordinary_entry_packets(&snapshot, &character, now, legacy_room, options_due)?;
+        let mut packets = ordinary_entry_packets(
+            &snapshot,
+            &character,
+            now,
+            legacy_room,
+            options_due,
+            &mail.notifications,
+        )?;
         if reset {
             let fatigue =
                 crate::entry_selection::ordinary_selection_bodies(&character, now, legacy_room)?
@@ -156,9 +176,21 @@ impl NativeMysqlStore {
                 },
             );
         }
-        let changed = snapshot.globals != original_globals || character != *expected;
+        let mailbox_changed = mail.document != prior_mailbox;
+        let changed =
+            snapshot.globals != original_globals || character != *expected || mailbox_changed;
         if changed {
             let next = revision.checked_add(1).ok_or_else(invalid)?;
+            if mailbox_changed {
+                let payload = mail.document.as_ref().ok_or_else(invalid)?.to_string();
+                match stored_mailbox.as_ref() {
+                    Some((revision,_)) => {
+                        tx.exec_drop("UPDATE cn100_documents SET revision=:next,payload=:payload WHERE document_key='auction-mailbox' AND revision=:old",params!{"next"=>revision.checked_add(1).ok_or_else(invalid)?,"payload"=>&payload,"old"=>revision}).map_err(|_|StoreError::Unavailable)?;
+                        if tx.affected_rows()!=1 {return Err(StoreError::RevisionConflict);}
+                    }
+                    None => tx.exec_drop("INSERT INTO cn100_documents(document_key,revision,payload) VALUES('auction-mailbox',1,:payload)",params!{"payload"=>&payload}).map_err(|_|StoreError::Unavailable)?,
+                }
+            }
             if character != *expected {
                 tx.exec_drop("UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=:id AND account_id=:account AND snapshot_json=:old",params!{"row"=>serde_json::to_string(&character).map_err(|_|invalid())?,"id"=>character.id,"account"=>&character.account_id,"old"=>raw_character}).map_err(|_|StoreError::Unavailable)?;
                 if tx.affected_rows() != 1 {

@@ -464,6 +464,25 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
         "NATIVE_DAILY_FATIGUE_CSHARP_PASS cases={} daily=103 boundary=CN06 legacy=true unknown=preserved repeat=idempotent",
         fatigue_cases.len()
     );
+    let mail_items = source["Game"]["MailItems"].as_array().unwrap();
+    assert_eq!(mail_items.len(), 260);
+    for case in mail_items {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let actual = dof100_native_host::mailbox::level100_items(&row)
+            .unwrap()
+            .into_iter()
+            .map(|(id, count)| serde_json::json!([id, count]))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            serde_json::json!(actual),
+            case["Items"],
+            "original level100 mail items {}",
+            case["Name"]
+        );
+    }
+    println!(
+        "NATIVE_LEVEL100_MAIL_ITEMS_CSHARP_PASS cases=260 jobs=16 branches=16 exorcist=actual"
+    );
     assert!(quest_cases.len() >= 93);
     for case in quest_cases {
         let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
