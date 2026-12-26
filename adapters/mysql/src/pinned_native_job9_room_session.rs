@@ -26,9 +26,15 @@ use dof100_storage::{
 
 #[path = "pinned_native_job9_first_combat.rs"]
 mod first_combat;
+#[path = "pinned_native_job9_full_combat.rs"]
+mod full_combat;
 pub use first_combat::{
     MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
     SyntheticMysqlPinnedCombatConfig, SyntheticSqlJob9FirstCombatHostObservation,
+};
+pub use full_combat::{
+    MysqlPinnedJob9FullCombatCurrentRole, SyntheticMysqlPinnedFullCombatConfig,
+    SyntheticSqlJob9FullCombatSession,
 };
 
 pub(super) struct RoomAnchor {
@@ -215,6 +221,9 @@ impl MysqlPinnedJob9QuestRepository {
         ),
         E,
     > {
+        if self.inner.base.config.namespace == PinnedSkillNamespace::FullCombat19 {
+            return Err(E::StageUnsupportedScope);
+        }
         let (role, anchor) =
             self.accept_c16_inner(caller, selected, observed, body, Some(effects))?;
         let anchor = anchor.ok_or(E::InvalidRecord)?;

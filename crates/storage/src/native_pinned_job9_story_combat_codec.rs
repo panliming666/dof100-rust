@@ -120,6 +120,18 @@ impl ValidatedNativePinnedJob9StoryCombat {
     pub fn complete_observation(&self) -> bool {
         self.transcript.complete_observation()
     }
+    pub fn observed_visit(&self) -> dof100_domain::native_early_story3145_run::RoomVisit {
+        self.transcript.run().visit()
+    }
+    pub fn observed_loaded(&self) -> bool {
+        self.transcript.run().loaded()
+    }
+    pub fn history_revision(&self) -> u64 {
+        self.transcript.stamp().transcript_revision
+    }
+    pub fn awaiting_first_room_wear(&self) -> bool {
+        self.transcript.awaiting_first_room_wear()
+    }
     /// Descriptive source observer used only to validate a later pure clear candidate.
     pub(crate) fn terminal_source_observation(
         &self,
@@ -616,6 +628,51 @@ impl NativePinnedJob9StoryCombatCodec {
         }
         b.extend_from_slice(&crc32(&b).to_le_bytes());
         Ok(b)
+    }
+    /// Extract the immutable prior paid witness only. The repository must
+    /// then verify actual physical NER2 and decode the whole current row.
+    pub fn inspect_historical_paid_witness(
+        &self,
+        bytes: &[u8],
+        identity: &NativePinnedRosterMember,
+    ) -> Result<ValidatedNativePinnedJob9StoryEntryPayload, E> {
+        if bytes.len() < 44 || bytes.len() > MAX_NATIVE_PINNED_JOB9_STORY_COMBAT_BYTES {
+            return Err(E::InvalidPayload);
+        }
+        let (data, checksum) = bytes.split_at(bytes.len() - 4);
+        if crc32(data).to_le_bytes() != checksum {
+            return Err(E::InvalidPayload);
+        }
+        let mut c = Cursor { bytes: data, at: 0 };
+        if c.take(4)? != MAGIC || c.u16()? != 2 || c.u64()? != self.generation.get() {
+            return Err(E::WrongScope);
+        }
+        c.u64()?;
+        if c.u8()? > 1 {
+            return Err(E::InvalidPayload);
+        }
+        c.u8()?;
+        c.u64()?;
+        c.u16()?;
+        let n = usize::from(c.u8()?);
+        if n > 22 {
+            return Err(E::InvalidPayload);
+        }
+        c.take(n * 4)?;
+        for _ in 0..2 {
+            let n = usize::from(c.u8()?);
+            if n > 1 {
+                return Err(E::InvalidPayload);
+            }
+            c.take(n * 4)?;
+        }
+        let paid = c.blob()?;
+        c.blob()?;
+        c.blob()?;
+        if !c.done() {
+            return Err(E::InvalidPayload);
+        }
+        self.paid.decode(paid, identity, 26).map_err(|_| E::Paid)
     }
     /// Validate the actual current bytes against external identity, version,
     /// exact physical paid entry and deterministic historical observations.
