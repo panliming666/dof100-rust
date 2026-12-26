@@ -107,3 +107,27 @@ pub fn title_count_source_metadata(title_quest: u32) -> Option<&'static TitleCou
         .ok()?;
     ROWS.get(index)
 }
+
+/// Explicit hypothetical observation of one original recorded integer field.
+/// UnknownSource is not the same as a known absence or invalid scalar.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SyntheticTitleCountObservation {
+    KnownAbsentOrNonInt,
+    Value(i32),
+    UnknownSource,
+}
+
+/// Numeric display difference for the original positive-Count metadata only.
+/// This does not evaluate a title objective, eligibility, or completion.
+pub fn synthetic_title_count_remaining(
+    title_quest: u32,
+    observation: SyntheticTitleCountObservation,
+) -> Option<u32> {
+    let goal = title_count_source_metadata(title_quest)?.source_goal_count;
+    let observed = match observation {
+        SyntheticTitleCountObservation::KnownAbsentOrNonInt => 0,
+        SyntheticTitleCountObservation::Value(value) => value.max(0) as u32,
+        SyntheticTitleCountObservation::UnknownSource => return None,
+    };
+    Some(goal.saturating_sub(observed))
+}

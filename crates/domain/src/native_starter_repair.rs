@@ -31,6 +31,35 @@ pub enum StarterRepairError {
     Overflow,
 }
 
+/// Pure display arithmetic for an independently observed original rule.
+/// A supplied tuple does not establish item identity or repair eligibility.
+/// Unknown or unsupported inputs must be excluded by the caller.
+pub fn repair_quote_from_observed_rule(
+    price: u32,
+    grade: u32,
+    maximum: u16,
+    current: u16,
+    reinforcement: u8,
+    quick: bool,
+) -> Option<u64> {
+    if maximum == 0 || current > maximum || reinforcement > 107 {
+        return None;
+    }
+    // The original price and grade expression uses a signed integer
+    // product before converting to double. Reject unverified overflow.
+    let grade_plus_five = i32::try_from(grade).ok()?.checked_add(5)?;
+    let price_grade = i32::try_from(price).ok()?.checked_mul(grade_plus_five)?;
+    let mut cost = (f64::from(price_grade) / 10.0)
+        * f64::from(REPAIR_RATE)
+        / f64::from(maximum)
+        * f64::from(maximum - current);
+    // All 108 verified reinforcement multipliers are exactly one.
+    if quick {
+        cost *= QUICK_MULTIPLIER;
+    }
+    Some((cost + 0.5).trunc() as u64)
+}
+
 /// Ordinary manual C23 pricing; 108 verified reinforcement multipliers are
 /// all one. Reject unverified ranges instead of guessing a legacy default.
 pub fn starter_repair_price(
@@ -47,15 +76,15 @@ pub fn starter_repair_price(
     if reinforcement > 107 {
         return Err(E::InvalidReinforcement);
     }
-    // Match original order and f32 precision; known values are bounded.
-    let mut cost = (f64::from(m.repair_price) * (f64::from(m.repair_grade) + 5.0) / 10.0)
-        * f64::from(REPAIR_RATE)
-        / f64::from(m.max_durability)
-        * f64::from(m.max_durability - current);
-    if quick {
-        cost *= QUICK_MULTIPLIER;
-    }
-    Ok((cost + 0.5).trunc() as u64)
+    repair_quote_from_observed_rule(
+        u32::from(m.repair_price),
+        u32::from(m.repair_grade),
+        m.max_durability,
+        current,
+        reinforcement,
+        quick,
+    )
+    .ok_or(E::Overflow)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
