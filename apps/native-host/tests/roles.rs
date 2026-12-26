@@ -549,6 +549,23 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     println!(
         "NATIVE_FESTIVAL_VIEW_CSHARP_PASS cases=10 defaults=56 jars=40 insertion-order=original names=utf8 period=day,week mutation=none"
     );
+    let pc_cases = festival["PcBuffCases"].as_array().unwrap();
+    assert_eq!(pc_cases.len(), 12);
+    for case in pc_cases {
+        let expected = STANDARD.decode(case["Frame"].as_str().unwrap()).unwrap();
+        let body = dof100_native_host::entry_static::pc_room_buff_body(
+            case["Buff"].as_u64().unwrap() as u32,
+            case["Now"].as_i64().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            body,
+            expected[16..],
+            "original PC buff clock {}",
+            case["Name"]
+        );
+    }
+    println!("NATIVE_PC_BUFF_CLOCK_CSHARP_PASS cases=12 expiry=next-CN06 grades=1249,1250");
     assert!(quest_cases.len() >= 93);
     for case in quest_cases {
         let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();

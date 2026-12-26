@@ -10,6 +10,18 @@ internal static class NativeFestivalOracle
     private static readonly Type Festival=typeof(GameServer).GetNestedType("Festival",BindingFlags.NonPublic)!;
     private static readonly Type Auction=typeof(GameServer).GetNestedType("AuctionState",BindingFlags.NonPublic)!;
     internal static JsonNode FullAccount(JsonObject input)=>JsonSerializer.SerializeToNode(JsonSerializer.Deserialize(input.ToJsonString(),Festival),Festival)!;
+    private static async Task<object[]> PcBuffs(CharStore store,AppConfig cfg,FileLog log,CharRow row){
+        var cases=new List<object>();var game=new GameServer(cfg,store,log,new AuthPending());
+        foreach(int grade in new[]{1,2})foreach(string time in new[]{"2026-12-26T21:59:59Z","2026-12-26T22:00:00Z","2026-12-26T23:59:59Z","2026-12-27T00:00:00Z","2026-12-27T21:59:59Z","2026-12-27T22:00:00Z"}){
+            var now=DateTimeOffset.Parse(time,System.Globalization.CultureInfo.InvariantCulture);using var stream=new MemoryStream();
+            var session=new GameSession{Authed=true,Account=row.AccountId,Selected=row,Stream=stream,Perks=new SoloPerks(grade,false)};
+            await (Task)typeof(GameServer).GetMethod("SendPcRoomBuffAsync",Private)!.Invoke(game,[stream,session,"clock-probe",now])!;
+            stream.Position=0;var frame=await Wire.ReadServerFrameAsync(stream,CancellationToken.None);
+            if(stream.Position!=stream.Length)throw new InvalidOperationException("Expected exactly one original PC buff frame");
+            cases.Add(new{Name=$"{grade}:{time}",Now=now.ToUnixTimeSeconds(),Buff=grade==2?1249:1250,Frame=frame});
+        }
+        Console.WriteLine($"CSHARP_PC_BUFF_CLOCK_SOURCE_PASS cases={cases.Count} expiry=next-CN06");return cases.ToArray();
+    }
     internal static object Metadata()=>new{Schema=1,Source="panliming666/dof100",Branch="dev",Commit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Account=JsonSerializer.SerializeToElement(Activator.CreateInstance(Festival,true),Festival),Jars=GraveTowerCN.Jars.ToDictionary(id=>id.ToString(System.Globalization.CultureInfo.InvariantCulture),id=>(string)typeof(GameServer).GetMethod("FestivalName",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[(long)id])!)};
     private static JsonObject CurrentAccount(int day,int week){
         JsonObject Member(string name,int depth,bool paid=false,bool received=false)=>new(){["Name"]=name,["Depth"]=depth,["Paid"]=paid,["Received"]=received};
@@ -73,6 +85,6 @@ internal static class NativeFestivalOracle
         var absent=(JsonObject)current.DeepClone();absent["Grave"]!["Members"]!.AsObject().Remove("1");await Add(absent,"previous-floor-without-current-seat");
         var debt=(JsonObject)current.DeepClone();debt["Grave"]!["Due"]=new JsonObject{["1"]=new JsonObject{["Amount"]=25,["Jar"]=490020889}};await Add(debt,"read-view-keeps-unpaid-debt");
         Console.WriteLine($"CSHARP_FESTIVAL_VIEW_SOURCE_PASS cases={cases.Count} publishers=1722,1772,2052,1596,1593 insertion-order=original mutation=none");
-        return new{Metadata=Metadata(),Cases=cases};
+        return new{Metadata=Metadata(),Cases=cases,PcBuffCases=await PcBuffs(store,cfg,log,primary)};
     }
 }

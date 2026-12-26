@@ -12,7 +12,7 @@ use crate::{
     entry_actor::{ActorContext, detailed_actor, scene_actor},
     entry_dungeons::{altar_counts, dazzlement_window, land_count, ozma_draft_body},
     entry_selection::ordinary_selection_bodies,
-    entry_static::{TownLiteral, channel1_body, town86_body},
+    entry_static::{TownLiteral, channel1_body, pc_room_buff_body, town86_body},
     festival::{NativeFestivalCatalog, abaddon_packets, dazzle_roster, grave_body},
     inventory::{arad_inventory_body, main_bag_body},
     mailbox::TownMailbox,
@@ -480,14 +480,7 @@ pub fn ordinary_entry_packets(
         out.push(packet(literal.opcode(), literal.body()));
     }
     if legacy_room {
-        let reset = now.div_euclid(86400) * 86400 - 7200;
-        let reset = if reset > now { reset } else { reset + 86400 };
-        let mut buff = vec![1];
-        buff.extend(1249u32.to_le_bytes());
-        buff.extend(u32::try_from(reset).map_err(|_| invalid())?.to_le_bytes());
-        buff.extend(0u32.to_le_bytes());
-        buff.extend(1u32.to_le_bytes());
-        out.push(packet(473, buff));
+        out.push(packet(473, pc_room_buff_body(1249, now)?));
     }
     out.push(packet(183, vec![0, 0]));
     out.push(packet(183, vec![1, 0]));

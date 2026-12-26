@@ -2,6 +2,25 @@
 //! session admission are required between them; this is not an entry batch.
 use crate::store::StoreError;
 
+pub fn pc_room_buff_body(buff: u32, now: i64) -> Result<Vec<u8>, StoreError> {
+    if !matches!(buff, 1249 | 1250) {
+        return Err(StoreError::InvalidRecord);
+    }
+    let reset = dof100_domain::FatigueDay::from_unix_seconds(now)
+        .ordinal()
+        .checked_add(1)
+        .and_then(|day| day.checked_mul(86400))
+        .and_then(|stamp| stamp.checked_sub(7200))
+        .and_then(|stamp| u32::try_from(stamp).ok())
+        .ok_or(StoreError::InvalidRecord)?;
+    let mut body = vec![1];
+    body.extend(buff.to_le_bytes());
+    body.extend(reset.to_le_bytes());
+    body.extend(0u32.to_le_bytes());
+    body.extend(1u32.to_le_bytes());
+    Ok(body)
+}
+
 #[derive(Clone, Copy)]
 pub enum TownLiteral {
     ItemHead13,
