@@ -384,6 +384,42 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "NATIVE_ARAD_TRANSACTION_CSHARP_PASS notifications=9 rollback=actual reopen=durable stale-and-owner=reject corrupt=preserved"
     );
     let town = &source["TownTrace"];
+    let mut rollback_globals = town["Before"]["Globals"].clone();
+    rollback_globals["AdventureAccounts"]["tcp_account"]["LoginDay"] = serde_json::json!(0);
+    sql.exec_drop(
+        "UPDATE cn100_world SET revision=revision+1,globals_json=:globals WHERE singleton=1",
+        params! {"globals"=>rollback_globals.to_string()},
+    )
+    .unwrap();
+    let before_entry_rollback = store.world_revision().unwrap();
+    let town_now = town["Operations"][0]["Now"].as_i64().unwrap() / 1000;
+    sql.query_drop("CREATE TRIGGER entry_rollback BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated entry rollback fixture'").unwrap();
+    assert!(matches!(
+        store.prepare_pristine_town_entry(&actual[0], town_now, true, false),
+        Err(StoreError::Unavailable)
+    ));
+    sql.query_drop("DROP TRIGGER entry_rollback").unwrap();
+    assert_eq!(store.world_revision().unwrap(), before_entry_rollback);
+    assert_eq!(
+        store.world_globals().unwrap(),
+        rollback_globals,
+        "failed admission preserves all login and Arad state"
+    );
+    assert_eq!(
+        store.characters("tcp_account").unwrap(),
+        actual,
+        "failed admission preserves character"
+    );
+    let mut stale_entry = actual[0].clone();
+    let mut state = stale_entry.state().unwrap();
+    state["gold"] = serde_json::json!(1);
+    stale_entry.state_json = state.to_string();
+    assert!(matches!(
+        store.prepare_pristine_town_entry(&stale_entry, town_now, true, false),
+        Err(StoreError::RevisionConflict)
+    ));
+    assert_eq!(store.world_revision().unwrap(), before_entry_rollback);
+    println!("NATIVE_ENTRY_TRANSACTION_PASS rollback=actual stale=reject state=unchanged");
     sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>town["Before"]["Revision"].as_i64().unwrap(),"globals"=>town["Before"]["Globals"].to_string()}).unwrap();
     let town_auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let town_auth_address = town_auth_listener.local_addr().unwrap();

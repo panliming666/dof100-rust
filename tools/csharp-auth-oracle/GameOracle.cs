@@ -129,7 +129,8 @@ internal static class NativeGameOracle
         var channelBody=(byte[])typeof(GameServer).GetMethod("ChannelOp1For",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(game,[entrySession])!;
         var channelTime=new{Before=channelBefore,After=Now()/1000,Body=channelBody};
         var loginOperations=operations;
-        await EntryCommand(3,[0]);
+        try{await EntryCommand(3,[0]);}
+        catch(IOException error) when(error.Message=="client exit (op3)"){}
         operations=new List<object>();
         var townBefore=World();
         using(var townStop=new CancellationTokenSource()){
