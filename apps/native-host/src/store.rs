@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Duration};
 
+mod arad;
 mod roles;
+pub use arad::PreparedAradOverview;
 pub use roles::CharacterRecord;
 pub(crate) use roles::fatigue_day;
 

@@ -5,8 +5,10 @@ use dof100_native_host::{
     game::{NativeGameConfig, NativeGameServer},
     store::{
         AccountRecord, AccountRepository, CharacterRecord, NativeMysqlConfig, NativeMysqlStore,
+        StoreError,
     },
 };
+use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::Value;
 use std::{
     io::{self, Read, Write},
@@ -170,6 +172,114 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
             .is_none()
     );
     assert!(compared >= 30, "all source stream cases executed");
+    let prep = &source["AradPrepare"];
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(std::env::var("RUST_GAME_TEST_DATABASE").unwrap()))
+            .user(Some("cn100_audit"))
+            .pass(Some(std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap())),
+    )
+    .unwrap();
+    sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1", params!{"revision"=>prep["Before"]["Revision"].as_i64().unwrap(),"globals"=>prep["Before"]["Globals"].to_string()}).unwrap();
+    let prepared = store
+        .prepare_arad_overview(&actual[0], prep["Now"].as_i64().unwrap(), true, 0)
+        .unwrap();
+    for (packet, expected) in prepared
+        .notifications
+        .iter()
+        .zip(prep["Packets"].as_array().unwrap())
+    {
+        assert_eq!(
+            u64::from(packet.opcode),
+            expected["Opcode"].as_u64().unwrap()
+        );
+        assert_eq!(
+            packet.body,
+            decode(&expected["Body"]),
+            "committed Arad notification {}",
+            packet.opcode
+        );
+    }
+    assert_eq!(prepared.notifications.len(), 9);
+    let mut actual_globals = prepared.snapshot.globals.clone();
+    let mut expected_globals = prep["After"]["Globals"].clone();
+    for globals in [&mut actual_globals, &mut expected_globals] {
+        let team = &mut globals["AdventureAccounts"]["tcp_account"];
+        for key in ["AradState", "ChallengeState"] {
+            let text = team[key].as_str().unwrap();
+            if !text.is_empty() {
+                team[key] = serde_json::from_str(text).unwrap();
+            }
+        }
+    }
+    assert_eq!(
+        actual_globals, expected_globals,
+        "actual original account overview SQL state"
+    );
+    let reopened = NativeMysqlStore::open(config()).unwrap();
+    assert_eq!(reopened.world_globals().unwrap(), prepared.snapshot.globals);
+    let stable_revision = reopened.world_revision().unwrap();
+    let again = reopened
+        .prepare_arad_overview(&actual[0], prep["Now"].as_i64().unwrap(), true, 0)
+        .unwrap();
+    assert_eq!(
+        again.snapshot.revision, stable_revision,
+        "same read does not write again"
+    );
+    let mut stale = actual[0].clone();
+    stale.state_json = "{}".to_owned();
+    assert!(matches!(
+        reopened.prepare_arad_overview(&stale, prep["Now"].as_i64().unwrap(), true, 0),
+        Err(StoreError::RevisionConflict)
+    ));
+    let mut wrong = actual[0].clone();
+    wrong.account_id = "wrong_account".to_owned();
+    assert!(
+        reopened
+            .prepare_arad_overview(&wrong, prep["Now"].as_i64().unwrap(), true, 0)
+            .is_err()
+    );
+    let mut empty_arad = prepared.snapshot.globals.clone();
+    empty_arad["AdventureAccounts"]["tcp_account"]["AradState"] = serde_json::json!("");
+    sql.exec_drop(
+        "UPDATE cn100_world SET revision=revision+1,globals_json=:globals WHERE singleton=1",
+        params! {"globals"=>empty_arad.to_string()},
+    )
+    .unwrap();
+    let before_rollback = reopened.world_revision().unwrap();
+    sql.query_drop("CREATE TRIGGER arad_rollback BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated rollback fixture'").unwrap();
+    assert!(matches!(
+        reopened.prepare_arad_overview(&actual[0], prep["Now"].as_i64().unwrap(), true, 0),
+        Err(StoreError::Unavailable)
+    ));
+    sql.query_drop("DROP TRIGGER arad_rollback").unwrap();
+    assert_eq!(reopened.world_revision().unwrap(), before_rollback);
+    assert_eq!(
+        reopened.world_globals().unwrap(),
+        empty_arad,
+        "no partial reset after failed commit"
+    );
+    empty_arad["AdventureAccounts"]["tcp_account"]["AradState"] = serde_json::json!("{");
+    sql.exec_drop(
+        "UPDATE cn100_world SET globals_json=:globals WHERE singleton=1",
+        params! {"globals"=>empty_arad.to_string()},
+    )
+    .unwrap();
+    assert!(matches!(
+        reopened.prepare_arad_overview(&actual[0], prep["Now"].as_i64().unwrap(), true, 0),
+        Err(StoreError::InvalidRecord)
+    ));
+    assert_eq!(
+        reopened.world_globals().unwrap(),
+        empty_arad,
+        "corrupt saved roster is never reset"
+    );
+    println!(
+        "NATIVE_ARAD_TRANSACTION_CSHARP_PASS notifications=9 rollback=actual reopen=durable stale-and-owner=reject corrupt=preserved"
+    );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"
     );

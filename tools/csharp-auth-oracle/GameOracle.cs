@@ -117,9 +117,17 @@ internal static class NativeGameOracle
         var aradProgressCases=NativeAradOracle.Advance(aradSaved);
         var aradSyncCases=NativeAradOracle.Synchronize(role,aradSaved);
         var aradMaterialCases=NativeAradOracle.Materials();
+        var aradPrepareBefore=World();long aradPrepareNow=Now()/1000;
+        var aradView=store.AradAction(role,1395,[])??throw new InvalidOperationException("Original Arad overview");
+        var aradPrepareAfter=World();
+        var aradPreparePackets=new[]{new{Opcode=1878,Body=Packets.AradSkills(aradView)},new{Opcode=1879,Body=Packets.AradPresets(aradView)},
+            new{Opcode=1880,Body=Packets.AradMembers(aradView,0,true,false)},new{Opcode=1882,Body=Packets.AradMembers(aradView,0,false,false)},
+            new{Opcode=1881,Body=AradBattleWire.Progress(aradView.State.Campaign)},new{Opcode=1883,Body=Packets.AradStatus(aradView)},
+            new{Opcode=1884,Body=Packets.AradGabrielShop(aradView.State.Gabriel)},new{Opcode=1970,Body=Packets.AradConquestCounts(aradView)},new{Opcode=1969,Body=Packets.AradConquest(aradView,0)}};
+        var aradPrepare=new{Before=aradPrepareBefore,After=aradPrepareAfter,Now=aradPrepareNow,Packets=aradPreparePackets};
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={operations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
-        return new{InitialAccount=initial,Operations=operations,Role=role,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
+        return new{InitialAccount=initial,Operations=operations,Role=role,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
     }
     private sealed record HttpResult(byte[] Body,byte[] Response);
 }
