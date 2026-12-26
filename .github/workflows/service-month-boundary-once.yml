@@ -1,0 +1,102 @@
+name: Service month boundary oracle
+on:
+  push:
+    branches:
+      - feature/fix-service-month-representable-range
+permissions:
+  contents: read
+jobs:
+  date-boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: "true"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Actual .NET DateTimeOffset oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --info
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir "$tmp/empty"
+          dotnet new console --no-restore -o "$tmp/oracle"
+          cat > "$tmp/oracle/Program.cs" <<'CS'
+          using System;
+          using System.Globalization;
+          (long Seconds, string? Expected)[] cases =
+          [
+              (long.MinValue, null),
+              (-62135596801, null),
+              (-62135596800, null),
+              (-62135575201, null),
+              (-62135575200, "000101"),
+              (253402271999, "999912"),
+              (253402272000, null),
+              (long.MaxValue, null),
+              (1769896799, "202601"),
+              (1769896800, "202602"),
+              (1709157600, "202402"),
+              (1709243999, "202402"),
+              (1709244000, "202403"),
+              (1767218399, "202512"),
+              (1767218400, "202601"),
+              (-7201, "196912"),
+              (-7200, "197001"),
+          ];
+          foreach (var (seconds, expected) in cases)
+          {
+              string? actual;
+              try
+              {
+                  actual = DateTimeOffset.FromUnixTimeSeconds(seconds)
+                      .ToOffset(TimeSpan.FromHours(8)).AddHours(-6)
+                      .ToString("yyyyMM", CultureInfo.InvariantCulture);
+              }
+              catch (ArgumentOutOfRangeException)
+              {
+                  actual = null;
+              }
+              if (actual != expected)
+                  throw new Exception($"Oracle mismatch at {seconds}: {actual ?? "ArgumentOutOfRangeException"}");
+              Console.WriteLine($"PASS {seconds}: {actual ?? "ArgumentOutOfRangeException"}");
+          }
+          CS
+          dotnet restore "$tmp/oracle" --source "$tmp/empty"
+          dotnet run --project "$tmp/oracle" --no-restore
+      - name: Reproduce exact Rust lower-bound failure with old implementation
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          src=crates/domain/src/native_monthly_cash_limit.rs
+          old=4f6f415f1a1562ed860eda1837c6ac98bebd555e
+          trap 'git restore --source=HEAD -- "$src"' EXIT
+          git show "$old:$src" > "$src"
+          log="$(mktemp)"
+          set +e
+          cargo test -p dof100-domain --test native_monthly_cash_limit --locked --offline month_keys_reject_unsupported_dates_without_overflow -- --exact >"$log" 2>&1
+          status=$?
+          set -e
+          cat "$log"
+          test "$status" -eq 101
+          grep -F 'test month_keys_reject_unsupported_dates_without_overflow ... FAILED' "$log"
+          grep -F 'left: Ok(ServiceMonth { year: 1, month: 1 })' "$log"
+          grep -F 'right: Err(InvalidDate)' "$log"
+          grep -F '0 passed; 1 failed' "$log"
+          git restore --source=HEAD -- "$src"
+          rm -f "$log"
+      - name: Verify fixed implementation and existing regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code -- crates/domain/src/native_monthly_cash_limit.rs crates/domain/tests/native_monthly_cash_limit.rs
+          cargo test -p dof100-domain --test native_monthly_cash_limit --locked --offline
+          rustfmt --edition 2024 --check crates/domain/src/native_monthly_cash_limit.rs crates/domain/tests/native_monthly_cash_limit.rs
