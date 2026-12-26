@@ -107,10 +107,14 @@ foreach(var (level,grow,favorite,rename) in new[]{(100,0x31,3,2682290),(85,0x20,
 }
 actorRows.AddRange(new[]{"existing","new_account","p32"}.SelectMany(store.ListCharacters));
 var actors=new List<object>();var actorGame=new GameServer(cfg,store,log);
+var questCases=new List<object>();var questActivities=new ActivityControl(Path.Combine(Path.GetDirectoryName(output)!,"quest-activities"));
 foreach(var row in actorRows){
     var session=new GameSession{Authed=true,Account=row.AccountId,Selected=row,Perks=SoloPerks.Legacy,Phase="Selected",GamePort=10019};
     byte[] Invoke(string name,params object[] extra)=>(byte[])typeof(GameServer).GetMethod(name,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(actorGame,new object[]{session}.Concat(extra).ToArray())!;
     actors.Add(new{Row=row,AdventureLevel=store.AdventureFor(row.AccountId).Level,Scene=Invoke("UserInfo637For",(byte)1,false),Selected=Invoke("SelectedUserInfo549For"),Town=Invoke("TownUserInfo549For")});
+    var available=QuestCatalog.Available(row,questActivities);
+    var active=QuestCatalog.EffectiveAccepted(row,CharStore.GetAcceptedQuests(row));
+    questCases.Add(new{Row=row,Available=available,Body21=Packets.QuestList(row.Level,available),CompletedIds=QuestCatalog.EffectiveCompleted(row),Completed=QuestCatalog.Completed(row),ActiveIds=active,Active=Packets.ActiveQuestList(active,row)});
 }
 var profiles=new List<object>();
 void Profile(string account){
@@ -174,11 +178,12 @@ for(int index=0;index<4;index++){
 }
 var accountCases=NativeAdventureAccountOracle.Read(store,store.ListCharacters("existing")[0]);
 var gameResult=await NativeGameOracle.Run(connection,Path.GetDirectoryName(output)!);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=JsonSerializer.Deserialize<JsonElement>(InitialAccountJson),Password=password,InitialClock=1798300000000L,Operations=operations,Accounts=accounts,WorldRevision=revision,Globals=JsonSerializer.Deserialize<JsonElement>(globals),RoleSteps=roleSteps,Projections=projections,Actors=actors,Profiles=profiles,Bags=bags,AdventureAccountCases=accountCases,Game=gameResult,Metadata=NativeStaticMetadata.Read()}));
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=JsonSerializer.Deserialize<JsonElement>(InitialAccountJson),Password=password,InitialClock=1798300000000L,Operations=operations,Accounts=accounts,WorldRevision=revision,Globals=JsonSerializer.Deserialize<JsonElement>(globals),RoleSteps=roleSteps,Projections=projections,Actors=actors,Profiles=profiles,Bags=bags,AdventureAccountCases=accountCases,Game=gameResult,Metadata=NativeStaticMetadata.Read(),QuestMetadata=NativeQuestMetadata.Read(),QuestCases=questCases}));
 Console.WriteLine($"CSHARP_AUTH_SOURCE_PASS operations={operations.Count} accounts={accounts.Length} world={revision}");
 Console.WriteLine($"CSHARP_ROLE_SOURCE_PASS steps={roleSteps.Count} projections={projections.Count}");
 Console.WriteLine($"CSHARP_ACTOR_SOURCE_PASS rows={actors.Count}");
 Console.WriteLine($"CSHARP_ADVENTURE_PROFILE_SOURCE_PASS cases={profiles.Count}");
+Console.WriteLine($"CSHARP_QUEST_SOURCE_PASS rows={questCases.Count} availability=actual");
 
 sealed class FixtureClock:TimeProvider{
     public long Milliseconds=1798300000000L;

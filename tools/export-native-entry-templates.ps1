@@ -10,7 +10,7 @@ $relative='100CN/02-开发源码/精灵的诗歌/src/FreshRoot/S100LogBytes.cs'
 $source=[System.IO.File]::ReadAllText((Join-Path $CSharpRepository $relative))
 [System.IO.Directory]::CreateDirectory($OutputDirectory)|Out-Null
 $assets=@()
-foreach($name in @('TownUserInfo637','TownUserInfo549','DungeonOp2_549')){
+foreach($name in @('TownUserInfo637','TownUserInfo549','DungeonOp2_549','ItemHead13','Town1437','Town537_0','Town537_1','Town537_2','Town537_3','Town1617','Town86','Town251','TownParty105','TownOp120Noti','Town172','Town174','Town528','SelectOp1_28')){
     $pattern='(?s)public\s+static\s+readonly\s+byte\[\]\s+'+[regex]::Escape($name)+'\s*=\s*new\s+byte\[(?<size>\d+)\]\s*\{(?<bytes>[^}]*)\};'
     $match=[regex]::Match($source,$pattern)
     if($match.Success){
@@ -19,8 +19,13 @@ foreach($name in @('TownUserInfo637','TownUserInfo549','DungeonOp2_549')){
         if($bytes.Length -ne [int]$match.Groups['size'].Value){throw "Template length mismatch: $name"}
     }else{
         $hex=[regex]::Match($source,'public\s+static\s+readonly\s+byte\[\]\s+'+[regex]::Escape($name)+'\s*=\s*Convert\.FromHexString\("(?<hex>[0-9A-Fa-f]+)"\);')
-        if(!$hex.Success){throw "Literal template missing: $name"}
-        [byte[]]$bytes=[System.Convert]::FromHexString($hex.Groups['hex'].Value)
+        if($hex.Success){
+            [byte[]]$bytes=[System.Convert]::FromHexString($hex.Groups['hex'].Value)
+        }else{
+            $zero=[regex]::Match($source,'public\s+static\s+readonly\s+byte\[\]\s+'+[regex]::Escape($name)+'\s*=\s*new\s+byte\[(?<size>\d+)\];')
+            if(!$zero.Success){throw "Literal template missing: $name"}
+            [byte[]]$bytes=[byte[]]::new([int]$zero.Groups['size'].Value)
+        }
     }
     $path=Join-Path $OutputDirectory ($name+'.bin')
     [System.IO.File]::WriteAllBytes($path,$bytes)
@@ -44,5 +49,10 @@ $writer.Flush();[byte[]]$durability=$buffer.ToArray();$writer.Dispose();$repair.
 [System.IO.File]::WriteAllBytes((Join-Path $OutputDirectory 'DurabilityCatalog.bin'),$durability)
 $catalog=@{name='DurabilityCatalog';size=$durability.Length;rows=$rules.Count;sha256=[System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($durability)).ToLowerInvariant();source=$repairRelative;source_sha256=[System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($repairBytes)).ToLowerInvariant()}
 $manifest=@{repository='panliming666/dof100';branch='dev';commit=$actual;source=$relative;purpose='Original C# literal templates and complete numeric durability metadata. Dynamic role fields come from committed native records.';assets=$assets;catalog=$catalog}
+$oldManifest=Join-Path $OutputDirectory 'manifest.json'
+if(Test-Path -LiteralPath $oldManifest){
+    $previous=Get-Content -LiteralPath $oldManifest -Raw|ConvertFrom-Json -AsHashtable
+    if($previous.ContainsKey('numeric_catalog')){$manifest['numeric_catalog']=$previous['numeric_catalog']}
+}
 [System.IO.File]::WriteAllText((Join-Path $OutputDirectory 'manifest.json'),($manifest|ConvertTo-Json -Depth 5)+"`n",[System.Text.UTF8Encoding]::new($false))
-Write-Output ('Exported literal actor templates: '+$assets.Count)
+Write-Output ('Exported original literal templates: '+$assets.Count)

@@ -125,9 +125,12 @@ internal static class NativeGameOracle
             new{Opcode=1881,Body=AradBattleWire.Progress(aradView.State.Campaign)},new{Opcode=1883,Body=Packets.AradStatus(aradView)},
             new{Opcode=1884,Body=Packets.AradGabrielShop(aradView.State.Gabriel)},new{Opcode=1970,Body=Packets.AradConquestCounts(aradView)},new{Opcode=1969,Body=Packets.AradConquest(aradView,0)}};
         var aradPrepare=new{Before=aradPrepareBefore,After=aradPrepareAfter,Now=aradPrepareNow,Packets=aradPreparePackets};
+        long channelBefore=Now()/1000;
+        var channelBody=(byte[])typeof(GameServer).GetMethod("ChannelOp1For",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(game,[entrySession])!;
+        var channelTime=new{Before=channelBefore,After=Now()/1000,Body=channelBody};
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={operations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
-        return new{InitialAccount=initial,Operations=operations,Role=role,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
+        return new{InitialAccount=initial,Operations=operations,Role=role,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
     }
     private sealed record HttpResult(byte[] Body,byte[] Response);
 }

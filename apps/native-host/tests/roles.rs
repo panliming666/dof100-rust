@@ -11,6 +11,7 @@ use dof100_native_host::{
     arad_roster::synchronize_owned,
     arad_state::AradAccountState,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
+    entry_static::{TownLiteral, channel1_body, town86_body},
     inventory::{arad_inventory_body, main_bag_body},
     roster::roster_body,
     store::{
@@ -94,6 +95,39 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let entry = &source["Game"]["Entry"];
+    for literal in TownLiteral::ALL {
+        assert_eq!(
+            literal.body(),
+            STANDARD
+                .decode(
+                    source["Game"]["Constants"][literal.name()]
+                        .as_str()
+                        .unwrap()
+                )
+                .unwrap(),
+            "source literal {}",
+            literal.name()
+        );
+    }
+    assert_eq!(
+        town86_body(1),
+        STANDARD
+            .decode(source["Game"]["Constants"]["Town86"].as_str().unwrap())
+            .unwrap()
+    );
+    let channel = &source["Game"]["ChannelTime"];
+    let body = STANDARD.decode(channel["Body"].as_str().unwrap()).unwrap();
+    assert_eq!(body.len(), 28);
+    let mut time = 0u32;
+    for (i, byte) in body[13..18].iter().enumerate() {
+        time |= u32::from(byte & 127) << (i * 7);
+    }
+    assert!(
+        i64::from(time) >= channel["Before"].as_i64().unwrap()
+            && i64::from(time) <= channel["After"].as_i64().unwrap()
+    );
+    assert_eq!(channel1_body(99, 14, i64::from(time)).unwrap(), body);
+    println!("NATIVE_ENTRY_LITERALS_CSHARP_PASS fragments=13 channel-time=actual actor-id=dynamic");
     let account_cases = source["AdventureAccountCases"].as_array().unwrap();
     assert_eq!(account_cases.len(), 8);
     for case in account_cases {
