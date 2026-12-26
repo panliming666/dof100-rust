@@ -52,7 +52,9 @@ $manifest=@{repository='panliming666/dof100';branch='dev';commit=$actual;source=
 $oldManifest=Join-Path $OutputDirectory 'manifest.json'
 if(Test-Path -LiteralPath $oldManifest){
     $previous=Get-Content -LiteralPath $oldManifest -Raw|ConvertFrom-Json -AsHashtable
-    if($previous.ContainsKey('numeric_catalog')){$manifest['numeric_catalog']=$previous['numeric_catalog']}
+    foreach($key in @('numeric_catalog','quest_catalog')){
+        if($previous.ContainsKey($key)){$manifest[$key]=$previous[$key]}
+    }
 }
 [System.IO.File]::WriteAllText((Join-Path $OutputDirectory 'manifest.json'),($manifest|ConvertTo-Json -Depth 5)+"`n",[System.Text.UTF8Encoding]::new($false))
 Write-Output ('Exported original literal templates: '+$assets.Count)

@@ -5,13 +5,13 @@
     "file": "arad-catalog.json",
     "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
   },
-  "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/S100LogBytes.cs",
+  "source": "100CN/02-\u5F00\u53D1\u6E90\u7801/\u7CBE\u7075\u7684\u8BD7\u6B4C/src/FreshRoot/S100LogBytes.cs",
   "purpose": "Original C# literal templates and complete numeric durability metadata. Dynamic role fields come from committed native records.",
   "branch": "dev",
   "repository": "panliming666/dof100",
   "catalog": {
     "source_sha256": "7715ba7e3391311d08cea6c8e595d9ce27361816675840c395f7e8c9c5806ef5",
-    "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/equipment-repair.json",
+    "source": "100CN/02-\u5F00\u53D1\u6E90\u7801/\u7CBE\u7075\u7684\u8BD7\u6B4C/src/FreshRoot/equipment-repair.json",
     "rows": 59415,
     "sha256": "4fca8d02bae8830c52e7e89d76bcb14fc70bb3f763a3dd089866a6f7573dcf39",
     "name": "DurabilityCatalog",
@@ -109,5 +109,11 @@
       "name": "SelectOp1_28"
     }
   ],
-  "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+  "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+  "quest_catalog": {
+    "workflow_run": 51994058300,
+    "file": "quest-catalog.json",
+    "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "sha256": "471a7025f22095c0b2b29788c1083623459f425f65b48c06a1df3a9910132170"
+  }
 }

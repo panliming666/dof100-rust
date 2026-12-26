@@ -12,6 +12,7 @@ pub mod entry_actor;
 pub mod entry_static;
 pub mod game;
 pub mod inventory;
+pub mod quests;
 mod repair_catalog;
 pub mod roster;
 pub mod store;

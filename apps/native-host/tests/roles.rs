@@ -13,6 +13,7 @@ use dof100_native_host::{
     entry_actor::{ActorContext, detailed_actor, scene_actor},
     entry_static::{TownLiteral, channel1_body, town86_body},
     inventory::{arad_inventory_body, main_bag_body},
+    quests::{NativeQuestCatalog, QuestEnvironment},
     roster::roster_body,
     store::{
         AccountRecord, AccountRepository, CharacterRecord, NativeMysqlConfig, NativeMysqlStore,
@@ -95,6 +96,55 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let entry = &source["Game"]["Entry"];
+    let quest_catalog = NativeQuestCatalog::from_source_json(
+        &serde_json::to_vec(&source["QuestMetadata"]).unwrap(),
+    )
+    .unwrap();
+    let pinned_quests = NativeQuestCatalog::pinned().unwrap();
+    let pinned_metadata: Value = serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/quest-catalog.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        pinned_metadata, source["QuestMetadata"],
+        "pinned complete source quest metadata"
+    );
+    let empty_events = std::collections::BTreeSet::new();
+    let quest_environment = QuestEnvironment {
+        visible_events: &empty_events,
+        sanctuary_week: -1,
+    };
+    let quest_cases = source["QuestCases"].as_array().unwrap();
+    assert!(quest_cases.len() >= 79);
+    for case in quest_cases {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let actual = quest_catalog.available(&row, &quest_environment).unwrap();
+        assert_eq!(
+            pinned_quests.available(&row, &quest_environment).unwrap(),
+            actual
+        );
+        let expected: Vec<u32> = serde_json::from_value(case["Available"].clone()).unwrap();
+        assert_eq!(
+            actual,
+            expected,
+            "actual native available quests for {} job{} grow{} level{}",
+            row.name,
+            row.job,
+            row.state().unwrap()["grow_type"],
+            row.level
+        );
+        let completed: Vec<u32> = serde_json::from_value(case["CompletedIds"].clone()).unwrap();
+        assert_eq!(quest_catalog.effective_completed(&row).unwrap(), completed);
+        let wire = quest_catalog.entry_view(&row, &quest_environment).unwrap();
+        assert_eq!(
+            wire.available_quest21(),
+            STANDARD.decode(case["Body21"].as_str().unwrap()).unwrap()
+        );
+    }
+    println!(
+        "NATIVE_QUEST_AVAILABILITY_CSHARP_PASS rows={} catalog=original completed=view-only",
+        quest_cases.len()
+    );
     for literal in TownLiteral::ALL {
         assert_eq!(
             literal.body(),
