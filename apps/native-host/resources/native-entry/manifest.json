@@ -28,5 +28,11 @@
     "size": 356502,
     "rows": 59415
   },
-  "branch": "dev"
+  "branch": "dev",
+  "numeric_catalog": {
+    "workflow_run": 51988898946,
+    "sha256": "989cb55a381cec13c91c7ded5ae0fdab8f674aad52958951be9d8a2360b0c85e",
+    "file": "arad-catalog.json",
+    "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+  }
 }

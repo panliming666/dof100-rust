@@ -4,6 +4,7 @@ use dof100_domain::native_encoded_name::{
 };
 use dof100_native_host::{
     adventure::NativeAdventureProfile,
+    arad_catalog::AradCatalog,
     arad_state::AradAccountState,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
     inventory::main_bag_body,
@@ -97,6 +98,40 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
         .as_str()
         .unwrap();
     let restored = AradAccountState::read_native(Some(raw)).unwrap();
+    let catalog =
+        AradCatalog::from_source_json(&serde_json::to_vec(&source["Metadata"]).unwrap()).unwrap();
+    let pinned = AradCatalog::pinned().unwrap();
+    assert_eq!(
+        pinned.arad_roster.gear_power, catalog.arad_roster.gear_power,
+        "pinned original metadata equals fresh actual source"
+    );
+    for list in &catalog.skins {
+        let saved = pinned
+            .skins
+            .iter()
+            .find(|v| (v.kind, v.job, v.trained) == (list.kind, list.job, list.trained))
+            .unwrap();
+        assert_eq!(
+            saved.ids, list.ids,
+            "actual skin catalog {} job{} trained{}",
+            list.kind, list.job, list.trained
+        );
+    }
+    assert!(catalog.arad_roster.normal.len() > 50 && catalog.arad_roster.special.len() > 50);
+    let game_role: CharacterRecord =
+        serde_json::from_value(source["Game"]["Role"].clone()).unwrap();
+    let gear = game_role.state().unwrap()["equipment"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| catalog.item_power(r[1].as_u64().unwrap() as u32))
+        .sum::<i32>();
+    assert_eq!(
+        gear, restored.roster.heroes[0].base_power,
+        "original complete anti-evil metadata"
+    );
+    assert_eq!(catalog.unit_level(&restored.roster.heroes[0]), 1);
+    assert!(catalog.template(&restored.roster.heroes[0]).is_some());
     assert_eq!(
         serde_json::to_value(&restored).unwrap(),
         serde_json::from_str::<Value>(raw).unwrap(),
