@@ -74,8 +74,9 @@ jobs:
           test "$ready" = 1
           source_db="dnf100_auth_source_$GITHUB_RUN_ID"
           rust_db="dnf100_auth_rust_$GITHUB_RUN_ID"
-          printf "CREATE DATABASE %s; CREATE DATABASE %s; CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s'; GRANT ALL ON %s.* TO 'cn100_audit'@'%%'; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" \
-            "$source_db" "$rust_db" "$password" "$source_db" "$rust_db" | sql
+          roles_db="dnf100_roles_rust_$GITHUB_RUN_ID"
+          printf "CREATE DATABASE %s; CREATE DATABASE %s; CREATE DATABASE %s; CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s'; GRANT ALL ON %s.* TO 'cn100_audit'@'%%'; GRANT ALL ON %s.* TO 'cn100_audit'@'%%'; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" \
+            "$source_db" "$rust_db" "$roles_db" "$password" "$source_db" "$rust_db" "$roles_db" | sql
           export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
           mkdir -p artifacts/auth
           dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
@@ -85,11 +86,18 @@ jobs:
           export CSHARP_AUTH_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/auth/source.json"
           export RUST_AUTH_TEST_DATABASE="$rust_db"
           export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_ROLES_TEST_DATABASE="$roles_db"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test auth \
             actual_csharp_http_mysql_and_one_use_login_contract -- --ignored --exact --nocapture --test-threads=1 \
             | tee artifacts/auth/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/rust.log
           grep -F 'NATIVE_AUTH_CSHARP_HTTP_MYSQL_PASS' artifacts/auth/rust.log
+          grep -F 'CSHARP_ROLE_SOURCE_PASS' artifacts/auth/source.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test roles \
+            actual_csharp_creation_roster_and_atomic_native_records -- --ignored --exact --nocapture --test-threads=1 \
+            | tee artifacts/auth/roles.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/roles.log
+          grep -F 'NATIVE_ROLES_CSHARP_MYSQL_PASS' artifacts/auth/roles.log
           git -C .csharp-reference rev-parse HEAD > artifacts/auth/source-dev-commit.txt
       - name: Save actual source and Rust evidence
         if: always()

@@ -496,6 +496,18 @@ fn pinned_profile_and_no_normalization() {
     assert_ne!(plain, lower);
     assert!(plain.ordinal_ignore_case_eq(&lower));
     assert_eq!(plain.decoded(), " A ");
+    for text in [" A ", "角色名", "𠀀", "\u{fffd}", "İıſ", "😀ABC"] {
+        let encoded = NativeEncodedRoleName::from_decoded(profile(), text).unwrap();
+        assert_eq!(encoded.decoded(), text);
+        assert_eq!(
+            NativeEncodedRoleName::new(profile(), encoded.raw()).unwrap(),
+            encoded
+        );
+    }
+    assert_eq!(
+        NativeEncodedRoleName::from_decoded(profile(), "角色名字超过长度"),
+        Err(E::InvalidLength)
+    );
     assert_eq!(plain.profile().id(), VERIFIED_NATIVE_NAME_PROFILE_ID);
     assert_eq!(
         NativeEncodedRoleName::new(profile(), b""),

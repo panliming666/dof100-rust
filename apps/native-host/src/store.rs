@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Duration};
 
+mod roles;
+pub use roles::CharacterRecord;
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum StoreError {
     Unavailable,

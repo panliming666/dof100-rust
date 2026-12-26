@@ -1,0 +1,235 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_domain::native_encoded_name::{
+    NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+};
+use dof100_native_host::{
+    roster::roster_body,
+    store::{
+        AccountRecord, AccountRepository, CharacterRecord, NativeMysqlConfig, NativeMysqlStore,
+    },
+};
+use dof100_wire::native_creation5::{NativeCreation5Accepted, NativeCreation5Reply};
+use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+use serde_json::Value;
+
+fn name(text: &str) -> NativeEncodedRoleName {
+    NativeEncodedRoleName::from_decoded(
+        VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap(),
+        text,
+    )
+    .unwrap()
+}
+fn database() -> String {
+    let db = std::env::var("RUST_ROLES_TEST_DATABASE").expect("fresh role schema in Actions");
+    assert!(
+        db.strip_prefix("dnf100_roles_rust_")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    );
+    db
+}
+fn config() -> NativeMysqlConfig {
+    NativeMysqlConfig::local(
+        "127.0.0.1:33360".parse().unwrap(),
+        &database(),
+        "cn100_audit",
+        std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap(),
+    )
+    .unwrap()
+}
+fn sql() -> Conn {
+    Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(database()))
+            .user(Some("cn100_audit"))
+            .pass(Some(std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap())),
+    )
+    .unwrap()
+}
+fn assert_row(actual: &CharacterRecord, expected: &CharacterRecord) {
+    assert_eq!(
+        (
+            actual.id,
+            &actual.account_id,
+            actual.slot,
+            &actual.name,
+            actual.level,
+            actual.job,
+            actual.favorite_slot
+        ),
+        (
+            expected.id,
+            &expected.account_id,
+            expected.slot,
+            &expected.name,
+            expected.level,
+            expected.job,
+            expected.favorite_slot
+        )
+    );
+    assert_eq!(
+        actual.state().unwrap(),
+        expected.state().unwrap(),
+        "persistent source state for {}",
+        actual.name
+    );
+    assert_eq!(actual.other, expected.other);
+}
+
+#[test]
+#[ignore = "real original C# creation and disposable native MySQL; GitHub Actions only"]
+fn actual_csharp_creation_roster_and_atomic_native_records() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let store = NativeMysqlStore::initialize_empty(config()).unwrap();
+    for raw in source["Accounts"].as_array().unwrap() {
+        let account: AccountRecord = serde_json::from_value(raw.clone()).unwrap();
+        assert!(
+            store
+                .create_account(
+                    &account.id,
+                    account.password_hash.as_deref().unwrap(),
+                    account.created
+                )
+                .unwrap()
+        );
+    }
+    let mut sql = sql();
+    let mut count = 0;
+    for step in source["RoleSteps"].as_array().unwrap() {
+        let account = step["Account"].as_str().unwrap();
+        let encoded = name(step["Name"].as_str().unwrap());
+        let now = step["Now"].as_i64().unwrap();
+        let slots = step["Slots"].as_u64().unwrap() as u16;
+        let row = store
+            .create_character(
+                account,
+                &encoded,
+                step["Job"].as_u64().unwrap() as u8,
+                step["RawBranch"].as_u64().unwrap() as u8,
+                slots,
+                now,
+            )
+            .unwrap();
+        let roster = store.characters(account).unwrap();
+        let reply = if let Some(row) = row {
+            let expected: CharacterRecord = serde_json::from_value(step["Row"].clone()).unwrap();
+            assert_row(&row, &expected);
+            let index = roster.iter().position(|r| r.id == row.id).unwrap() as u16;
+            NativeCreation5Reply::Accepted(
+                NativeCreation5Accepted::new(index, encoded.raw()).unwrap(),
+            )
+            .encode()
+        } else {
+            assert!(
+                step["Row"].is_null(),
+                "source created role {}",
+                encoded.decoded()
+            );
+            NativeCreation5Reply::Rejected20.encode()
+        };
+        assert_eq!(
+            reply,
+            STANDARD.decode(step["Ack"].as_str().unwrap()).unwrap(),
+            "C5 acknowledgement {count}"
+        );
+        assert_eq!(
+            roster_body(&roster, slots, now).unwrap(),
+            STANDARD.decode(step["Roster"].as_str().unwrap()).unwrap(),
+            "N2 roster {count}"
+        );
+        let (revision, globals): (i64, String) = sql
+            .query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(revision, step["Revision"].as_i64().unwrap());
+        assert_eq!(
+            serde_json::from_str::<Value>(&globals).unwrap(),
+            step["Globals"],
+            "source world after {}",
+            encoded.decoded()
+        );
+        count += 1;
+    }
+    assert!(
+        count >= 79,
+        "every canonical career and raw alias must execute"
+    );
+    for projection in source["Projections"].as_array().unwrap() {
+        let row: CharacterRecord = serde_json::from_value(projection["Row"].clone()).unwrap();
+        assert_eq!(
+            roster_body(&[row], 50, 1798300000).unwrap(),
+            STANDARD
+                .decode(projection["Roster"].as_str().unwrap())
+                .unwrap()
+        );
+    }
+    let revision = store.world_revision().unwrap();
+    let before = store.characters("existing").unwrap();
+    sql.query_drop("CREATE TRIGGER reject_role_world BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated role rollback'").unwrap();
+    assert!(
+        store
+            .create_character("existing", &name("rollback"), 0, 0, 50, 1798300000)
+            .is_err()
+    );
+    assert_eq!(store.characters("existing").unwrap(), before);
+    assert_eq!(store.world_revision().unwrap(), revision);
+    sql.query_drop("DROP TRIGGER reject_role_world").unwrap();
+    let handles: Vec<_> = ["existing", "new_account"]
+        .into_iter()
+        .map(|account| {
+            std::thread::spawn(move || {
+                NativeMysqlStore::open(config())
+                    .unwrap()
+                    .create_character(account, &name("race_role"), 0, 0, 50, 1798300000)
+                    .unwrap()
+                    .is_some()
+            })
+        })
+        .collect();
+    assert_eq!(
+        handles
+            .into_iter()
+            .map(|h| u8::from(h.join().unwrap()))
+            .sum::<u8>(),
+        1
+    );
+    assert_eq!(store.world_revision().unwrap(), revision + 1);
+    // A stale allocator catches up to the highest durable id; it never reuses it.
+    sql.query_drop("UPDATE cn100_world SET globals_json=JSON_SET(globals_json,'$.NextCharId',1) WHERE singleton=1").unwrap();
+    let maximum: Option<u16> = sql
+        .query_first("SELECT MAX(character_id) FROM cn100_characters")
+        .unwrap()
+        .unwrap();
+    let allocated = store
+        .create_character("existing", &name("next_id"), 0, 0, 50, 1798300000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(allocated.id, maximum.unwrap() + 1);
+    let before_revision = store.world_revision().unwrap();
+    sql.exec_drop("UPDATE cn100_world SET globals_json=JSON_SET(globals_json,'$.NextCharId',:next) WHERE singleton=1",params!{"next"=>65536}).unwrap();
+    assert!(
+        store
+            .create_character("existing", &name("exhausted"), 0, 0, 50, 1798300000)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .create_character("missing", &name("missing"), 0, 0, 50, 1798300000)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(store.world_revision().unwrap(), before_revision);
+    let reopened = NativeMysqlStore::open(config()).unwrap();
+    assert_eq!(
+        reopened.characters("existing").unwrap(),
+        store.characters("existing").unwrap()
+    );
+    println!(
+        "NATIVE_ROLES_CSHARP_MYSQL_PASS steps={count} rollback=actual names=global duplicate=concurrent ids=no-wrap reopen=durable"
+    );
+}

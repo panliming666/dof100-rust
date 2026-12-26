@@ -41,6 +41,20 @@ impl VerifiedNativeNameProfile {
     pub fn id(self) -> &'static str {
         VERIFIED_NATIVE_NAME_PROFILE_ID
     }
+
+    /// Compare existing SQL names and reserved spellings, including imported
+    /// names longer than the new-role byte limit, using the pinned .NET relation.
+    pub fn ordinal_ignore_case_equal(
+        self,
+        left: &str,
+        right: &str,
+    ) -> Result<bool, NativeEncodedNameError> {
+        let t = table()?;
+        Ok(left
+            .chars()
+            .map(|c| t.representative(u32::from(c)))
+            .eq(right.chars().map(|c| t.representative(u32::from(c)))))
+    }
 }
 
 /// Raw canonical bytes and exact decoded spelling are retained. Equality of this record is
@@ -54,6 +68,32 @@ pub struct NativeEncodedRoleName {
 }
 
 impl NativeEncodedRoleName {
+    /// Encode a stored .NET string with the same verified inverse table used
+    /// for packet canonicality. No replacement characters or normalization.
+    pub fn from_decoded(
+        profile: VerifiedNativeNameProfile,
+        text: &str,
+    ) -> Result<Self, NativeEncodedNameError> {
+        let t = table()?;
+        let mut raw = Vec::new();
+        for point in text.chars() {
+            let packed = t.inverse[point as usize];
+            if packed == INVALID {
+                return Err(NativeEncodedNameError::NonCanonicalEncoding);
+            }
+            let (bytes, start) = packed_bytes(packed);
+            raw.extend_from_slice(&bytes[start..]);
+            if raw.len() > crate::NATIVE_ROLE_NAME_BYTES {
+                return Err(NativeEncodedNameError::InvalidLength);
+            }
+        }
+        let name = Self::new(profile, &raw)?;
+        if name.decoded != text {
+            return Err(NativeEncodedNameError::NonCanonicalEncoding);
+        }
+        Ok(name)
+    }
+
     pub fn new(
         profile: VerifiedNativeNameProfile,
         raw: &[u8],
