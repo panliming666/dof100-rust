@@ -4,8 +4,10 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Duration};
 
 mod arad;
+mod entry;
 mod roles;
 pub use arad::PreparedAradOverview;
+pub use entry::PreparedTownEntry;
 pub use roles::CharacterRecord;
 pub(crate) use roles::fatigue_day;
 

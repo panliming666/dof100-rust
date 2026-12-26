@@ -45,6 +45,7 @@ jobs:
           cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --all-targets --locked --offline -- -D warnings
+          cargo +1.88.0 run --manifest-path apps/native-host/Cargo.toml --locked --offline -- --help
       - name: Real CSharp HTTP and Rust HTTP against independent native schemas
         shell: bash
         run: |
@@ -130,6 +131,7 @@ jobs:
           grep -F 'NATIVE_TCP_CSHARP_MYSQL_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_ARAD_TRANSACTION_CSHARP_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_COMPLETE_ENTRY_CSHARP_PASS' artifacts/auth/game.log
+          grep -F 'NATIVE_TCP_TOWN_CSHARP_PASS' artifacts/auth/game.log
           git -C .csharp-reference rev-parse HEAD > artifacts/auth/source-dev-commit.txt
       - name: Save actual source and Rust evidence
         if: always()

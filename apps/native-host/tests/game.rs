@@ -54,6 +54,54 @@ fn response(stream: &mut TcpStream) -> Vec<u8> {
     stream.read_exact(&mut bytes[16..]).unwrap();
     bytes
 }
+fn compare_entry_frame(mut actual: Vec<u8>, expected: Vec<u8>, label: &str) {
+    assert_eq!(&actual[..3], &expected[..3], "entry kind {label}");
+    let opcode = u16::from_le_bytes(actual[1..3].try_into().unwrap());
+    if actual[0] == 0 && opcode == 342 {
+        assert_eq!(
+            &actual[7..16],
+            &expected[7..16],
+            "compressed header {label}"
+        );
+        let mut rust = Vec::new();
+        let mut csharp = Vec::new();
+        flate2::read::ZlibDecoder::new(&actual[16..])
+            .read_to_end(&mut rust)
+            .unwrap();
+        flate2::read::ZlibDecoder::new(&expected[16..])
+            .read_to_end(&mut csharp)
+            .unwrap();
+        assert_eq!(rust, csharp, "compressed quest content {label}");
+        return;
+    }
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "entry size {label} opcode {opcode}"
+    );
+    if actual[0] == 0 && opcode == 1 {
+        let time = |frame: &[u8]| {
+            let raw = frame[29..34]
+                .iter()
+                .map(|b| b.rotate_right(2) ^ 0xb5)
+                .collect::<Vec<_>>();
+            raw.iter()
+                .enumerate()
+                .fold(0u64, |n, (i, b)| n | (u64::from(*b & 127) << (i * 7)))
+        };
+        assert!(
+            time(&actual).abs_diff(time(&expected)) <= 3,
+            "entry channel timestamp {label}"
+        );
+        actual[29..34].copy_from_slice(&expected[29..34]);
+        // The timestamp participates in native integrity; its encoder has
+        // independent original-source vectors in the transport suite.
+        actual[7..11].copy_from_slice(&expected[7..11]);
+    }
+    for (at, (&a, &e)) in actual.iter().zip(&expected).enumerate() {
+        assert_eq!(a, e, "entry byte {at} {label} opcode {opcode}");
+    }
+}
 fn http(address: SocketAddr, body: &[u8]) -> Vec<u8> {
     let mut stream = TcpStream::connect(address).unwrap();
     stream
@@ -210,35 +258,11 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         let mut wire = vec![0; size];
         wire[..16].copy_from_slice(&header);
         cursor.read_exact(&mut wire[16..]).unwrap();
-        let expected = decode(expected);
-        if packet.opcode == 342 {
-            let mut rust = Vec::new();
-            let mut csharp = Vec::new();
-            flate2::read::ZlibDecoder::new(&wire[16..])
-                .read_to_end(&mut rust)
-                .unwrap();
-            flate2::read::ZlibDecoder::new(&expected[16..])
-                .read_to_end(&mut csharp)
-                .unwrap();
-            assert_eq!(rust, csharp, "entry compressed contents at {index}");
-        } else {
-            if packet.class == 0 && packet.opcode == 1 {
-                wire[29..34].copy_from_slice(&expected[29..34]);
-            }
-            assert_eq!(
-                wire.len(),
-                expected.len(),
-                "entry size at {index} opcode {}",
-                packet.opcode
-            );
-            for (at, (&rust, &csharp)) in wire.iter().zip(&expected).enumerate() {
-                assert_eq!(
-                    rust, csharp,
-                    "entry byte {at} at {index} opcode {}",
-                    packet.opcode
-                );
-            }
-        }
+        compare_entry_frame(
+            wire,
+            decode(expected),
+            &format!("projection {index} opcode {}", packet.opcode),
+        );
     }
     println!(
         "NATIVE_COMPLETE_ENTRY_CSHARP_PASS frames={} pristine-role=true ordering=actual",
@@ -358,6 +382,100 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     );
     println!(
         "NATIVE_ARAD_TRANSACTION_CSHARP_PASS notifications=9 rollback=actual reopen=durable stale-and-owner=reject corrupt=preserved"
+    );
+    let town = &source["TownTrace"];
+    sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>town["Before"]["Revision"].as_i64().unwrap(),"globals"=>town["Before"]["Globals"].to_string()}).unwrap();
+    let town_auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let town_auth_address = town_auth_listener.local_addr().unwrap();
+    let town_pending = Arc::new(PendingLogins::default());
+    let town_auth = AuthHttpServer::start_with_clock(
+        town_auth_listener,
+        Arc::new(AuthService::new(
+            Arc::clone(&store),
+            Arc::clone(&town_pending),
+        )),
+        clock.clone(),
+    )
+    .unwrap();
+    let town_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let town_address = town_listener.local_addr().unwrap();
+    let town_game = NativeGameServer::start_with_clock(
+        town_listener,
+        Arc::clone(&store),
+        town_pending,
+        NativeGameConfig {
+            public_address: std::net::Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        clock.clone(),
+    )
+    .unwrap();
+    let mut connection: Option<TcpStream> = None;
+    let mut town_compared = 0;
+    for (step, operation) in town["Operations"].as_array().unwrap().iter().enumerate() {
+        clock
+            .0
+            .store(operation["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        match operation["Kind"].as_str().unwrap() {
+            "http" => assert_eq!(
+                http(town_auth_address, &decode(&operation["Body"])),
+                decode(&operation["Response"])
+            ),
+            "connect" => {
+                let stream = TcpStream::connect(town_address).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                stream.set_nodelay(true).unwrap();
+                connection = Some(stream);
+                for expected in operation["Responses"].as_array().unwrap() {
+                    assert_eq!(response(connection.as_mut().unwrap()), decode(expected));
+                    town_compared += 1;
+                }
+            }
+            "send" | "exchange" => {
+                let stream = connection.as_mut().unwrap();
+                for chunk in decode(&operation["Request"]).chunks(3) {
+                    stream.write_all(chunk).unwrap();
+                }
+                if let Some(frames) = operation["Responses"].as_array() {
+                    for (index, frame) in frames.iter().enumerate() {
+                        compare_entry_frame(
+                            response(stream),
+                            decode(frame),
+                            &format!("TCP step {step} frame {index}"),
+                        );
+                        town_compared += 1;
+                    }
+                }
+            }
+            kind => panic!("unknown town operation {kind}"),
+        }
+    }
+    drop(connection);
+    town_game.stop();
+    town_auth.stop();
+    assert!(
+        town_compared >= 250,
+        "both complete native entries and readiness executed"
+    );
+    let mut rust_globals = store.world_globals().unwrap();
+    let mut source_globals = town["After"]["Globals"].clone();
+    for globals in [&mut rust_globals, &mut source_globals] {
+        let team = &mut globals["AdventureAccounts"]["tcp_account"];
+        for key in ["AradState", "ChallengeState"] {
+            if let Some(raw) = team[key].as_str().filter(|s| !s.is_empty()) {
+                team[key] = serde_json::from_str(raw).unwrap();
+            }
+        }
+    }
+    assert_eq!(
+        rust_globals, source_globals,
+        "durable complete native town state"
+    );
+    println!(
+        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=2 readiness=valid,empty,repeated roster-return=true durable=true"
     );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"

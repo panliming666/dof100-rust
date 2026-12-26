@@ -128,9 +128,36 @@ internal static class NativeGameOracle
         long channelBefore=Now()/1000;
         var channelBody=(byte[])typeof(GameServer).GetMethod("ChannelOp1For",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(game,[entrySession])!;
         var channelTime=new{Before=channelBefore,After=Now()/1000,Body=channelBody};
-        Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={operations.Count} role={role.Id}");
+        var loginOperations=operations;
+        await EntryCommand(3,[0]);
+        operations=new List<object>();
+        var townBefore=World();
+        using(var townStop=new CancellationTokenSource()){
+            var townPending=new AuthPending();var townAuth=new AuthHttpHost(store,log,townPending);
+            var townAuthLoop=townAuth.RunAsync(townStop.Token);
+            var townListener=new TcpListener(IPAddress.Loopback,0);townListener.Start();
+            var townGame=new GameServer(cfg,store,log,townPending);var townGameLoop=townGame.RunAsync(townListener,townStop.Token);
+            try{
+                var login=await Login();operations.Add(new{Kind="http",login.Body,login.Response,Now=Now()});
+                using var client=new TcpClient();await client.ConnectAsync((IPEndPoint)townListener.LocalEndpoint);using var stream=client.GetStream();
+                operations.Add(new{Kind="connect",Responses=await Read(stream,1),Now=Now()});
+                byte[] early=Packet(8,[]);await stream.WriteAsync(early);operations.Add(new{Kind="send",Request=early,Now=Now()});await Task.Delay(100);
+                await Exchange(stream,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),7);
+                var mid=new List<byte>();Wire.PutU32(mid,11);mid.AddRange("tcp_account"u8.ToArray());mid.Add(0);Wire.PutU32(mid,0);mid.Add(0);Wire.PutU32(mid,0);Wire.PutU32(mid,512);mid.AddRange(new byte[512+12+2]);
+                await Exchange(stream,1,mid.ToArray(),1);
+                await Exchange(stream,4,[0,0],117);
+                await Exchange(stream,143,[],1);await Exchange(stream,1715,[],0);
+                await Exchange(stream,1715,heartbeat,5);await Exchange(stream,1715,heartbeat,1);
+                await Exchange(stream,7,[],7);
+                await Exchange(stream,4,[0,0],117);await Exchange(stream,1715,heartbeat,5);
+                await Exchange(stream,3,[0],1);
+            }finally{townAuth.Stop();townStop.Cancel();townListener.Stop();await townAuthLoop;await townGameLoop;}
+        }
+        var townTrace=new{Before=townBefore,After=World(),Operations=operations};
+        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entry=twice ready=valid,empty,repeated roster-return=true");
+        Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={loginOperations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
-        return new{InitialAccount=initial,Operations=operations,Role=role,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
+        return new{InitialAccount=initial,Operations=loginOperations,Role=role,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
     }
     private sealed record HttpResult(byte[] Body,byte[] Response);
 }

@@ -16,10 +16,11 @@ use dof100_wire::{
 };
 use serde_json::Value;
 use std::{
+    collections::{BTreeMap, BTreeSet},
     io,
     net::{Ipv4Addr, TcpListener, TcpStream},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread::{self, JoinHandle},
@@ -43,6 +44,18 @@ struct Services {
     clock: Arc<dyn HostClock>,
     config: NativeGameConfig,
     stop: Arc<AtomicBool>,
+    online: Mutex<BTreeMap<u16, u32>>,
+}
+struct PeerOwnership<'a> {
+    online: &'a Mutex<BTreeMap<u16, u32>>,
+    peer: u32,
+}
+impl Drop for PeerOwnership<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut online) = self.online.lock() {
+            online.retain(|_, peer| *peer != self.peer);
+        }
+    }
 }
 impl NativeGameServer {
     pub fn start(
@@ -77,6 +90,7 @@ impl NativeGameServer {
             clock,
             config,
             stop: Arc::clone(&stop),
+            online: Mutex::new(BTreeMap::new()),
         });
         let handle = thread::spawn(move || {
             let peers = AtomicU32::new(0);
@@ -133,6 +147,8 @@ struct Session {
     options_sent: bool,
     adventure_sent: bool,
     roster: Vec<CharacterRecord>,
+    selected: Option<CharacterRecord>,
+    entry_quest_pending: bool,
 }
 fn db(error: StoreError) -> io::Error {
     io::Error::other(error)
@@ -176,6 +192,10 @@ fn retry(writer: &mut NativeServerWriter<TcpStream>, session: &mut Session) -> i
     Ok(())
 }
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
+    let _ownership = PeerOwnership {
+        online: &services.online,
+        peer,
+    };
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_millis(500)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -188,6 +208,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         options_sent: false,
         adventure_sent: false,
         roster: Vec::new(),
+        selected: None,
+        entry_quest_pending: false,
     };
     while !services.stop.load(Ordering::Acquire) {
         let now = services.clock.unix_millis()?;
@@ -316,15 +338,99 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     retry(&mut writer, &mut session)?;
                     continue;
                 };
-                let admitted = NativeSelection4Request::decode(&packet.body)
+                let selected = NativeSelection4Request::decode(&packet.body)
                     .ok()
                     .and_then(|r| session.roster.get(usize::from(r.roster_index())))
-                    .is_some_and(|row| row.account_id == account);
-                if !admitted {
+                    .filter(|row| row.account_id == account)
+                    .cloned();
+                let Some(selected) = selected else {
                     send(&mut writer, 1, 4, &[0, 20, 0])?;
+                    continue;
+                };
+                let mut online = services
+                    .online
+                    .lock()
+                    .map_err(|_| io::Error::other("online session lock"))?;
+                if online.get(&selected.id).is_some_and(|owner| *owner != peer) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "character already online",
+                    ));
                 }
-                // Final successful admission is published only by the complete
-                // online/entry initializer, after all account state is ready.
+                let prepared = match services.store.prepare_pristine_town_entry(
+                    &selected,
+                    (now / 1000) as i64,
+                    true,
+                    !session.options_sent,
+                ) {
+                    Ok(prepared) => prepared,
+                    Err(StoreError::InvalidRecord | StoreError::RevisionConflict) => {
+                        send(&mut writer, 1, 4, &[0, 20, 0])?;
+                        continue;
+                    }
+                    Err(error) => return Err(db(error)),
+                };
+                online.retain(|_, owner| *owner != peer);
+                online.insert(selected.id, peer);
+                session.selected = Some(prepared.character);
+                session.roster = prepared.snapshot.characters;
+                session.options_sent = true;
+                session.entry_quest_pending = true;
+                for packet in prepared.packets {
+                    writer.write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )?;
+                }
+            }
+            143 if packet.body.is_empty() => {
+                send(&mut writer, 1, 143, &[1, 0])?;
+            }
+            1715 if packet.body.len() >= 16 => {
+                send(
+                    &mut writer,
+                    1,
+                    1715,
+                    &[1, packet.body[13], packet.body[14], packet.body[15], 0],
+                )?;
+                if session.entry_quest_pending
+                    && let Some(row) = session.selected.as_ref()
+                {
+                    let catalog = crate::quests::NativeQuestCatalog::pinned().map_err(db)?;
+                    let events = BTreeSet::new();
+                    let environment = crate::quests::QuestEnvironment {
+                        visible_events: &events,
+                        sanctuary_week: -1,
+                    };
+                    let view = catalog.entry_view(row, &environment).map_err(db)?;
+                    send(&mut writer, 0, 561, &[0; 4])?;
+                    writer.write_packet(
+                        MessageKey {
+                            class: 0,
+                            opcode: 342,
+                        },
+                        &catalog.completed342_body(row).map_err(db)?,
+                        true,
+                    )?;
+                    send(&mut writer, 0, 21, view.available_quest21())?;
+                    send(&mut writer, 0, 1370, &u32::from(row.level).to_le_bytes())?;
+                    session.entry_quest_pending = false;
+                }
+            }
+            7 if session.account.is_some() => {
+                services
+                    .online
+                    .lock()
+                    .map_err(|_| io::Error::other("online session lock"))?
+                    .retain(|_, owner| *owner != peer);
+                session.selected = None;
+                session.entry_quest_pending = false;
+                send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
+                publish_roster(&mut writer, &mut session, services, now)?;
             }
             684 => {
                 let name = packet

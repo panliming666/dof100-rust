@@ -1,0 +1,151 @@
+use super::{
+    AccountRecord, CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, StoreError, roles,
+};
+use crate::{
+    adventure_account::note_login,
+    arad_catalog::AradCatalog,
+    arad_progress::{advance_campaign, rollover_gabriel},
+    arad_roster::synchronize_owned,
+    arad_state::AradAccountState,
+    challenges::ChallengeCatalog,
+    town_entry::{EntryPacket, pristine_entry_packets, require_pristine_character},
+};
+use dof100_domain::FatigueDay;
+use mysql::{TxOpts, params, prelude::Queryable};
+use serde_json::{Value, json};
+
+pub struct PreparedTownEntry {
+    pub snapshot: NativeAccountSnapshot,
+    pub character: CharacterRecord,
+    pub packets: Vec<EntryPacket>,
+}
+impl NativeMysqlStore {
+    /// Every admission body is validated before the single durable commit.
+    /// The caller owns the online-session gate until the returned batch is sent.
+    pub fn prepare_pristine_town_entry(
+        &self,
+        expected: &CharacterRecord,
+        now: i64,
+        legacy_room: bool,
+        options_due: bool,
+    ) -> Result<PreparedTownEntry, StoreError> {
+        require_pristine_character(expected)?;
+        let invalid = || StoreError::InvalidRecord;
+        let mut sql = Self::connection(&self.config)?;
+        Self::require_schema(&mut sql)?;
+        let mut tx = sql
+            .start_transaction(TxOpts::default())
+            .map_err(|_| StoreError::Unavailable)?;
+        let (revision, raw): (i64, String) = tx
+            .query_first(
+                "SELECT revision,globals_json FROM cn100_world WHERE singleton=1 FOR UPDATE",
+            )
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or_else(invalid)?;
+        let raw_account: String = tx
+            .exec_first(
+                "SELECT snapshot_json FROM cn100_accounts WHERE account_id=:id",
+                params! {"id"=>&expected.account_id},
+            )
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or_else(invalid)?;
+        let account: AccountRecord = serde_json::from_str(&raw_account).map_err(|_| invalid())?;
+        if account.id != expected.account_id || revision < 0 {
+            return Err(invalid());
+        }
+        // Existing mailbox, guild and reward migrations need their original
+        // handlers before admission; never acknowledge them as empty state.
+        let documents: u64 = tx
+            .query_first("SELECT COUNT(*) FROM cn100_documents")
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or_else(invalid)?;
+        if documents != 0 {
+            return Err(invalid());
+        }
+        let mut characters = roles::read_roles(&mut tx)?;
+        characters.retain(|r| r.account_id == account.id);
+        characters.sort_by_key(|r| (r.slot, r.id));
+        let index = characters
+            .iter()
+            .position(|r| r.id == expected.id)
+            .ok_or_else(invalid)?;
+        if &characters[index] != expected {
+            return Err(StoreError::RevisionConflict);
+        }
+        let raw_character:String=tx.exec_first("SELECT snapshot_json FROM cn100_characters WHERE character_id=:id AND account_id=:account",params!{"id"=>expected.id,"account"=>&expected.account_id}).map_err(|_|StoreError::Unavailable)?.ok_or_else(invalid)?;
+        let mut state = expected.state()?;
+        let today = roles::fatigue_day(FatigueDay::from_unix_seconds(now).ordinal());
+        let old_day = state.get("fatigue_day").and_then(Value::as_str);
+        if old_day.is_none_or(|d| d < today.as_str()) {
+            let limit = state
+                .get("fatigue_limit")
+                .map_or(Some(156), Value::as_i64)
+                .ok_or_else(invalid)?
+                .clamp(0, 65535);
+            if old_day.is_some() || state.get("fatigue").is_none() {
+                state["fatigue"] = json!(limit);
+            }
+            state["fatigue_day"] = json!(today);
+        }
+        let mut character = expected.clone();
+        if state != expected.state()? {
+            character.state_json = state.to_string();
+        }
+        characters[index] = character.clone();
+        let globals: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        let original_globals = globals.clone();
+        let mut snapshot = NativeAccountSnapshot {
+            revision,
+            globals,
+            account,
+            characters,
+        };
+        let prior = snapshot
+            .globals
+            .get("AdventureAccounts")
+            .and_then(|v| v.get(&expected.account_id));
+        let data = note_login(prior, now)?;
+        snapshot
+            .globals
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .entry("AdventureAccounts")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .insert(expected.account_id.clone(), data);
+        let catalog = AradCatalog::pinned()?;
+        let challenges = ChallengeCatalog::pinned()?.refresh_roster(&snapshot, now, catalog)?;
+        snapshot.globals["AdventureAccounts"][&expected.account_id] = challenges.account;
+        let data = &mut snapshot.globals["AdventureAccounts"][&expected.account_id];
+        let arad = AradAccountState::read_native(data["AradState"].as_str())?;
+        let mut arad = synchronize_owned(&arad, &snapshot.characters, catalog, now)?;
+        let today = i32::try_from(FatigueDay::from_unix_seconds(now).ordinal() + 719_162)
+            .map_err(|_| invalid())?;
+        rollover_gabriel(&mut arad, today);
+        arad.campaign = advance_campaign(&arad.campaign, catalog, now, false)?;
+        data["AradState"] = json!(serde_json::to_string(&arad).map_err(|_| invalid())?);
+        let packets = pristine_entry_packets(&snapshot, &character, now, legacy_room, options_due)?;
+        let changed = snapshot.globals != original_globals || character != *expected;
+        if changed {
+            let next = revision.checked_add(1).ok_or_else(invalid)?;
+            if character != *expected {
+                tx.exec_drop("UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=:id AND account_id=:account AND snapshot_json=:old",params!{"row"=>serde_json::to_string(&character).map_err(|_|invalid())?,"id"=>character.id,"account"=>&character.account_id,"old"=>raw_character}).map_err(|_|StoreError::Unavailable)?;
+                if tx.affected_rows() != 1 {
+                    return Err(StoreError::RevisionConflict);
+                }
+            }
+            tx.exec_drop("UPDATE cn100_world SET revision=:next,globals_json=:globals WHERE singleton=1 AND revision=:old",params!{"next"=>next,"globals"=>snapshot.globals.to_string(),"old"=>revision}).map_err(|_|StoreError::Unavailable)?;
+            if tx.affected_rows() != 1 {
+                return Err(StoreError::RevisionConflict);
+            }
+            snapshot.revision = next;
+        }
+        tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
+        Ok(PreparedTownEntry {
+            snapshot,
+            character,
+            packets,
+        })
+    }
+}

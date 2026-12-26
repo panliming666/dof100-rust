@@ -202,7 +202,7 @@ pub fn pristine_entry_packets(
         team_level: i32::from(profile.level),
         team_coins: coins,
         today,
-        region: 99,
+        region: 0,
     }
     .initial_notifications(catalog)?;
     let location = ordinary_selection_bodies(row, now, legacy_room)?;
