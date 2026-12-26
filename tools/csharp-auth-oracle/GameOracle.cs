@@ -73,12 +73,14 @@ internal static class NativeGameOracle
                 await Exchange(stream,5,create.ToArray(),1);
                 await Exchange(stream,684,probe.ToArray(),1);
                 await Exchange(stream,637,[],1);
+                await Exchange(stream,4,[0],1);await Exchange(stream,4,[255,255],1);
                 await Exchange(stream,3,[0],1);
             }
             using(var client=new TcpClient()){
                 await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);using var stream=client.GetStream();
                 operations.Add(new{Kind="connect",Responses=await Read(stream,1),Now=Now()});
                 await Exchange(stream,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),3);
+                await Exchange(stream,4,[0,0],4);
                 await Exchange(stream,5,[0],4);await Exchange(stream,8,[],1);
                 await Exchange(stream,3,[0],1);
             }

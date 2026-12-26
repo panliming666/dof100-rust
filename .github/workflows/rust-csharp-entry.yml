@@ -4,7 +4,6 @@ on:
   push:
     branches: [dev, 'integration/**']
     paths:
-      - 'apps/native-host/**'
       - '.github/workflows/rust-csharp-entry.yml'
   workflow_dispatch:
 

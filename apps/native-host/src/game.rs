@@ -11,7 +11,8 @@ use dof100_domain::native_encoded_name::{
 };
 use dof100_wire::{
     MessageKey, NativeCreation5Accepted, NativeCreation5Reply, NativeCreation5Request,
-    NativeLogin1Layout, NativeLogin585Layout, NativeServerWriter, read_native_client_packet,
+    NativeLogin1Layout, NativeLogin585Layout, NativeSelection4Request, NativeServerWriter,
+    read_native_client_packet,
 };
 use serde_json::Value;
 use std::{
@@ -308,6 +309,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 } else {
                     send(&mut writer, 1, 5, &[0, 20, 0])?;
                 }
+            }
+            4 => {
+                let Some(account) = session.account.as_deref() else {
+                    send(&mut writer, 1, 4, &[0, 1, 0])?;
+                    retry(&mut writer, &mut session)?;
+                    continue;
+                };
+                let admitted = NativeSelection4Request::decode(&packet.body)
+                    .ok()
+                    .and_then(|r| session.roster.get(usize::from(r.roster_index())))
+                    .is_some_and(|row| row.account_id == account);
+                if !admitted {
+                    send(&mut writer, 1, 4, &[0, 20, 0])?;
+                }
+                // Final successful admission is published only by the complete
+                // online/entry initializer, after all account state is ready.
             }
             684 => {
                 let name = packet
