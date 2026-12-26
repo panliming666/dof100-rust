@@ -188,8 +188,8 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "complete original entry count"
     );
     assert!(packets.len() >= 117);
-    for (index, (packet, expected)) in packets.iter().zip(expected_frames).enumerate() {
-        let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
+    let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
+    for packet in &packets {
         writer
             .write_packet(
                 dof100_wire::MessageKey {
@@ -200,7 +200,16 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                 packet.compressed,
             )
             .unwrap();
-        let mut wire = writer.into_inner();
+    }
+    let encoded = writer.into_inner();
+    let mut cursor = std::io::Cursor::new(encoded);
+    for (index, (packet, expected)) in packets.iter().zip(expected_frames).enumerate() {
+        let mut header = [0; 16];
+        cursor.read_exact(&mut header).unwrap();
+        let size = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
+        let mut wire = vec![0; size];
+        wire[..16].copy_from_slice(&header);
+        cursor.read_exact(&mut wire[16..]).unwrap();
         let expected = decode(expected);
         if packet.opcode == 342 {
             let mut rust = Vec::new();
