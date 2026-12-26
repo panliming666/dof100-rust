@@ -107,6 +107,12 @@ foreach(var (level,grow,favorite,rename) in new[]{(100,0x31,3,2682290),(85,0x20,
 }
 actorRows.AddRange(new[]{"existing","new_account","p32"}.SelectMany(store.ListCharacters));
 var actors=new List<object>();var actorGame=new GameServer(cfg,store,log);
+var skillCases=new List<object>();
+void SkillView(CharRow row){
+    var session=new GameSession{Authed=true,Account=row.AccountId,Selected=row,Perks=SoloPerks.Legacy,Phase="Selected",GamePort=10019};
+    var body=(byte[])typeof(GameServer).GetMethod("SkillPacketFor",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(actorGame,[session])!;
+    skillCases.Add(new{Row=row,Contract=false,Body=body});
+}
 var questCases=new List<object>();var questActivities=new ActivityControl(Path.Combine(Path.GetDirectoryName(output)!,"quest-activities"));
 void QuestView(CharRow row){
     var available=QuestCatalog.Available(row,questActivities);
@@ -116,8 +122,21 @@ void QuestView(CharRow row){
 foreach(var row in actorRows){
     var session=new GameSession{Authed=true,Account=row.AccountId,Selected=row,Perks=SoloPerks.Legacy,Phase="Selected",GamePort=10019};
     byte[] Invoke(string name,params object[] extra)=>(byte[])typeof(GameServer).GetMethod(name,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(actorGame,new object[]{session}.Concat(extra).ToArray())!;
-    actors.Add(new{Row=row,AdventureLevel=store.AdventureFor(row.AccountId).Level,Scene=Invoke("UserInfo637For",(byte)1,false),Selected=Invoke("SelectedUserInfo549For"),Town=Invoke("TownUserInfo549For")});
+    actors.Add(new{Row=row,AdventureLevel=store.AdventureFor(row.AccountId).Level,Scene=Invoke("UserInfo637For",(byte)1,false),Selected=Invoke("SelectedUserInfo549For"),Town=Invoke("TownUserInfo549For"),Skill19=Invoke("SkillPacketFor")});
     QuestView(row);
+    SkillView(row);
+}
+for(int variant=0;variant<6;variant++){
+    var state=System.Text.Json.Nodes.JsonNode.Parse(representative.StateJson)!.AsObject();state["level"]=100;state["grow_type"]=0x31;
+    var skills=state["skills"]!.Deserialize<List<int[]>>()!;
+    if(variant<3)foreach(int id in NativeSkillMetadata.Rows()[0].Keys.Take(3))skills.Add([id,2,240+skills.Count]);
+    if(variant==0){state["gm_sp"]=50;state["sp_spent"]=100;state["gm_tp"]=20;}
+    if(variant==1){state["completed_quests"]=JsonSerializer.SerializeToNode(new uint[]{2674});state["solo_duel_tp"]=2;}
+    if(variant==2)skills.Add([86,4,242]);
+    if(variant==3){skills.Add([1,0,243]);state["skill_commands"]=JsonSerializer.SerializeToNode(new Dictionary<int,byte[]>{{174,[1,4]},{5,[12,6]}});}
+    if(variant==4){state["gm_sp"]=-100000;state["gm_tp"]=-1000;state["sp_spent"]=-1;}
+    if(variant==5)skills.Add([174,10,245]);
+    state["skills"]=JsonSerializer.SerializeToNode(skills);SkillView(representative with{Level=100,StateJson=state.ToJsonString()});
 }
 for(int variant=0;variant<6;variant++){
     var state=System.Text.Json.Nodes.JsonNode.Parse(representative.StateJson)!.AsObject();
@@ -189,7 +208,7 @@ for(int index=0;index<4;index++){
 }
 var accountCases=NativeAdventureAccountOracle.Read(store,store.ListCharacters("existing")[0]);
 var gameResult=await NativeGameOracle.Run(connection,Path.GetDirectoryName(output)!);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=JsonSerializer.Deserialize<JsonElement>(InitialAccountJson),Password=password,InitialClock=1798300000000L,Operations=operations,Accounts=accounts,WorldRevision=revision,Globals=JsonSerializer.Deserialize<JsonElement>(globals),RoleSteps=roleSteps,Projections=projections,Actors=actors,Profiles=profiles,Bags=bags,AdventureAccountCases=accountCases,Game=gameResult,Metadata=NativeStaticMetadata.Read(),QuestMetadata=NativeQuestMetadata.Read(),QuestCases=questCases}));
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=JsonSerializer.Deserialize<JsonElement>(InitialAccountJson),Password=password,InitialClock=1798300000000L,Operations=operations,Accounts=accounts,WorldRevision=revision,Globals=JsonSerializer.Deserialize<JsonElement>(globals),RoleSteps=roleSteps,Projections=projections,Actors=actors,Profiles=profiles,Bags=bags,AdventureAccountCases=accountCases,Game=gameResult,Metadata=NativeStaticMetadata.Read(),QuestMetadata=NativeQuestMetadata.Read(),QuestCases=questCases,SkillMetadata=NativeSkillMetadata.Read(),SkillCases=skillCases}));
 Console.WriteLine($"CSHARP_AUTH_SOURCE_PASS operations={operations.Count} accounts={accounts.Length} world={revision}");
 Console.WriteLine($"CSHARP_ROLE_SOURCE_PASS steps={roleSteps.Count} projections={projections.Count}");
 Console.WriteLine($"CSHARP_ACTOR_SOURCE_PASS rows={actors.Count}");

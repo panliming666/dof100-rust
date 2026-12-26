@@ -117,6 +117,7 @@ jobs:
           grep -F 'NATIVE_ENTRY_LITERALS_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'NATIVE_QUEST_AVAILABILITY_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'NATIVE_SELECTION_COMPONENTS_CSHARP_PASS' artifacts/auth/roles.log
+          grep -F 'NATIVE_SKILL_PANEL_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'CSHARP_TCP_GAME_SOURCE_PASS' artifacts/auth/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test game \
             actual_csharp_tcp_http_pending_roster_and_creation -- --ignored --exact --nocapture --test-threads=1 \

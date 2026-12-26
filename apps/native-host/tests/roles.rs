@@ -16,6 +16,7 @@ use dof100_native_host::{
     inventory::{arad_inventory_body, main_bag_body},
     quests::{NativeQuestCatalog, QuestEnvironment},
     roster::roster_body,
+    skills::{NativeTpCatalog, skill19_body},
     store::{
         AccountRecord, AccountRepository, CharacterRecord, NativeMysqlConfig, NativeMysqlStore,
     },
@@ -97,6 +98,30 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let tp_catalog = NativeTpCatalog::pinned().unwrap();
+    let pinned_tp: Value =
+        serde_json::from_slice(include_bytes!("../resources/native-entry/tp-costs.json")).unwrap();
+    assert_eq!(
+        pinned_tp, source["SkillMetadata"],
+        "original complete per-job TP costs"
+    );
+    let skill_cases = source["SkillCases"].as_array().unwrap();
+    assert!(skill_cases.len() >= 93);
+    for case in skill_cases {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        assert_eq!(
+            skill19_body(&row, tp_catalog, case["Contract"].as_bool().unwrap()).unwrap(),
+            STANDARD.decode(case["Body"].as_str().unwrap()).unwrap(),
+            "actual original N19 for {} job{} level{}",
+            row.name,
+            row.job,
+            row.level
+        );
+    }
+    println!(
+        "NATIVE_SKILL_PANEL_CSHARP_PASS cases={} points=source fixed-ranks=true commands=preserved tp-costs=complete",
+        skill_cases.len()
+    );
     let entry = &source["Game"]["Entry"];
     let selected_row: CharacterRecord =
         serde_json::from_value(source["Game"]["Role"].clone()).unwrap();

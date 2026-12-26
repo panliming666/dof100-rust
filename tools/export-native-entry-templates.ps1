@@ -48,7 +48,25 @@ foreach($entry in $rules.GetEnumerator()){$writer.Write([uint32]$entry.Key);$wri
 $writer.Flush();[byte[]]$durability=$buffer.ToArray();$writer.Dispose();$repair.Dispose()
 [System.IO.File]::WriteAllBytes((Join-Path $OutputDirectory 'DurabilityCatalog.bin'),$durability)
 $catalog=@{name='DurabilityCatalog';size=$durability.Length;rows=$rules.Count;sha256=[System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($durability)).ToLowerInvariant();source=$repairRelative;source_sha256=[System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($repairBytes)).ToLowerInvariant()}
+$skillRelative='100CN/02-开发源码/精灵的诗歌/src/FreshRoot/all-job-skills.json'
+$skillBytes=[System.IO.File]::ReadAllBytes((Join-Path $CSharpRepository $skillRelative))
+$skillData=[System.Text.Json.JsonDocument]::Parse([string][System.Text.Encoding]::UTF8.GetString($skillBytes),[System.Text.Json.JsonDocumentOptions]::new())
+$tpRows=[ordered]@{}
+foreach($job in $skillData.RootElement.EnumerateObject()){
+    $costs=[ordered]@{}
+    foreach($skill in $job.Value.EnumerateObject()){
+        $tp=$skill.Value.GetProperty('Tp')
+        if($tp.GetArrayLength() -gt 0){$costs[$skill.Name]=@($tp.EnumerateArray()|ForEach-Object{$_.GetInt32()})}
+    }
+    $tpRows[$job.Name]=$costs
+}
+$tpPath=Join-Path $OutputDirectory 'tp-costs.json'
+$tpEnvelope=[ordered]@{Schema=1;Source='panliming666/dof100';Branch='dev';Commit=$actual;Rows=$tpRows}
+[System.IO.File]::WriteAllText($tpPath,($tpEnvelope|ConvertTo-Json -Depth 8 -Compress),[System.Text.UTF8Encoding]::new($false))
+$skillData.Dispose()
+$tpCatalog=@{file='tp-costs.json';source=$skillRelative;source_sha256=[System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($skillBytes)).ToLowerInvariant();sha256=(Get-FileHash -LiteralPath $tpPath -Algorithm SHA256).Hash.ToLowerInvariant();commit=$actual}
 $manifest=@{repository='panliming666/dof100';branch='dev';commit=$actual;source=$relative;purpose='Original C# literal templates and complete numeric durability metadata. Dynamic role fields come from committed native records.';assets=$assets;catalog=$catalog}
+$manifest['tp_catalog']=$tpCatalog
 $oldManifest=Join-Path $OutputDirectory 'manifest.json'
 if(Test-Path -LiteralPath $oldManifest){
     $previous=Get-Content -LiteralPath $oldManifest -Raw|ConvertFrom-Json -AsHashtable
