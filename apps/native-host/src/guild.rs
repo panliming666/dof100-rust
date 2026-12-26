@@ -304,9 +304,9 @@ fn normalize_extensions(
     }
     Ok(())
 }
-fn expire(row: &mut CharacterRecord, code: i64, number: i64) -> Result<bool, StoreError> {
+fn expire(row: &mut CharacterRecord, code: i64, number: i64, now: i64) -> Result<bool, StoreError> {
     let mut state = row.state()?;
-    let mut bag = inventory::rows(&state)?;
+    let mut bag = inventory::rows_at(&state, now)?;
     let held = number.min(
         bag.iter()
             .filter(|(_, id, _)| *id == code)
@@ -434,7 +434,7 @@ impl NativeGuildEntry {
         } else {
             if n(&m, "ElixirUntil")? > 0
                 && n(&m, "ElixirUntil")? <= now
-                && expire(&mut out.row, 10153528, 1)?
+                && expire(&mut out.row, 10153528, 1, now)?
             {
                 m["ElixirUntil"] = json!(0);
                 m["ElixirNext"] = json!(0);
@@ -447,6 +447,7 @@ impl NativeGuildEntry {
                             &mut out.row,
                             key.parse().map_err(|_| invalid())?,
                             n(expiry, "Count")?,
+                            now,
                         )?
                     {
                         kept.remove(key);

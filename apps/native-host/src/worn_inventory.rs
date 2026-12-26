@@ -99,5 +99,8 @@ pub fn ordinary_worn13_and_weapon14(
         .map_or(0, |&(_, item)| item);
     let mut update = vec![3, 1, 0];
     update.extend(row153(&state, 12, 11, weapon)?);
+    let craft = crate::craft::NativeCraftView::read(&state)?;
+    craft.project_packet(0, 13, &mut out)?;
+    craft.project_packet(0, 14, &mut update)?;
     Ok((out, update))
 }

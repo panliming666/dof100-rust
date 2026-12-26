@@ -130,7 +130,7 @@ fn flag(state: &Value, key: &str, id: u32) -> bool {
         .and_then(Value::as_bool)
         == Some(true)
 }
-fn raw_equipment(state: &Value) -> Vec<(i32, u32)> {
+fn raw_equipment(state: &Value, now: i64) -> Vec<(i32, u32)> {
     let Some(rows) = state.get("equipment").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -142,6 +142,9 @@ fn raw_equipment(state: &Value) -> Vec<(i32, u32)> {
                 .filter_map(Value::as_i64)
                 .collect::<Vec<_>>();
             if numbers.len() != 2 || !matches!(numbers[0], 0..=25 | 32) || numbers[1] <= 0 {
+                return None;
+            }
+            if crate::craft::growth_expired(state, 65536 + numbers[0] as i32, numbers[1], now) {
                 return None;
             }
             Some((numbers[0] as i32, numbers[1] as u32))
@@ -158,7 +161,7 @@ fn locked(state: &Value, slot: i32) -> bool {
             })
         })
 }
-fn bag(state: &Value) -> Vec<(i32, i64, i64)> {
+fn bag(state: &Value, now: i64) -> Vec<(i32, i64, i64)> {
     let Some(rows) = state.get("inventory").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -192,6 +195,9 @@ fn bag(state: &Value) -> Vec<(i32, i64, i64)> {
             0
         };
         if !(slot >= 3 || slot == 1 && item == 1) || item <= 0 || quantity <= 0 {
+            continue;
+        }
+        if item >= 100000000 && crate::craft::growth_expired(state, slot, item, now) {
             continue;
         }
         let fixed = match item {
@@ -390,7 +396,7 @@ impl<'a> NativeQuestProgressView<'a> {
         let accepted = accepted_ids(&state)?;
         let done = ids(&state, "completed_quests")?;
         let effective = quests.effective_completed(row)?.into_iter().collect();
-        let inventory = bag(&state);
+        let inventory = bag(&state, now);
         let pets = read_pets(row)?;
         Ok(Self {
             row,
@@ -524,7 +530,7 @@ impl<'a> NativeQuestProgressView<'a> {
             return Ok(u32::from(stage < i64::from(goal.awakening) || stage > 3));
         }
         if let Some(parts) = &goal.worn {
-            let worn = raw_equipment(&self.state);
+            let worn = raw_equipment(&self.state, self.now);
             let mut missing = 0;
             for part in parts {
                 let pieces = worn.iter().filter(|p| p.0 == part.slot).collect::<Vec<_>>();

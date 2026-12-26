@@ -588,6 +588,8 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let mut guild_rollback_checked = false;
     let mut appearance_rollback_checked = false;
     let mut appearance_checks = 0;
+    let mut craft_checks = 0;
+    let mut craft_rollback_checked = false;
     for (step, operation) in town["Operations"].as_array().unwrap().iter().enumerate() {
         clock
             .0
@@ -745,6 +747,30 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     assert_eq!(store.native_document("auction-mailbox").unwrap(), mailbox);
                     appearance_rollback_checked = true;
                 }
+                if operation["CraftVariant"].as_i64() == Some(22) && !craft_rollback_checked {
+                    let before = store.world_globals().unwrap();
+                    let mailbox = store.native_document("auction-mailbox").unwrap();
+                    sql.query_drop("CREATE TRIGGER reject_craft_admission BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='expected crafted character admission rollback'").unwrap();
+                    assert!(matches!(
+                        store.prepare_ordinary_town_entry(
+                            &row,
+                            (clock.0.load(Ordering::SeqCst) / 1000) as i64,
+                            true,
+                            false
+                        ),
+                        Err(StoreError::Unavailable)
+                    ));
+                    sql.query_drop("DROP TRIGGER reject_craft_admission")
+                        .unwrap();
+                    assert_eq!(
+                        store.characters("tcp_account").unwrap()[0],
+                        row,
+                        "stored craft, fusion, seal and appearance preserved"
+                    );
+                    assert_eq!(store.world_globals().unwrap(), before);
+                    assert_eq!(store.native_document("auction-mailbox").unwrap(), mailbox);
+                    craft_rollback_checked = true;
+                }
                 history_cases += 1;
             }
             "native-check" => {
@@ -759,6 +785,9 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     expected.level
                 );
                 history_checks += 1;
+                if operation["CraftVariant"].as_i64().is_some_and(|v| v >= 0) {
+                    craft_checks += 1;
+                }
                 if operation["AppearanceVariant"]
                     .as_i64()
                     .is_some_and(|v| v >= 0)
@@ -886,11 +915,11 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "actual source competing-character case executed"
     );
     assert_eq!(
-        history_cases, 49,
+        history_cases, 82,
         "old native records actually selected over TCP"
     );
     assert_eq!(
-        history_checks, 49,
+        history_checks, 82,
         "each existing character state was committed before exit"
     );
     assert!(
@@ -902,7 +931,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "actual grave debt and mail rollback executed"
     );
     assert_eq!(
-        festival_checks, 41,
+        festival_checks, 74,
         "all shared activity entry checkpoints executed"
     );
     println!(
@@ -919,6 +948,11 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     assert_eq!(appearance_checks, 20);
     println!(
         "NATIVE_APPEARANCE_TRANSACTION_PASS cases=20 repair=atomic rollback=actual preserved=expiry,dye,pet,seal checkpoints=durable"
+    );
+    assert_eq!(craft_checks, 33);
+    assert!(craft_rollback_checked);
+    println!(
+        "NATIVE_CRAFT_ENTRY_TRANSACTION_PASS cases=33 rollback=actual growth=hidden-not-deleted fusion=preserved legacy=preserved checkpoints=durable"
     );
     assert!(
         town_compared >= 250,
@@ -947,7 +981,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "reconciled existing character state"
     );
     println!(
-        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=54 history=2,50,99,100 guild=14 appearance=20 avatars=bag,worn,aura,dye,expiry,repair pets=equipped,skin,artifacts,food readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
+        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=90 history=2,50,99,100 guild=14 appearance=20 craft=33 upgrade,amplify,enchant,emblem,fusion,growth,legacy readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
     );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"

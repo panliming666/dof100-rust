@@ -299,8 +299,10 @@ pub(crate) fn login(
     runtime: &GuildRuntime,
 ) -> Result<Vec<EntryPacket>, StoreError> {
     let mut out = vec![p(308, pending)];
-    let old = inventory::rows(&before.state()?)?;
-    let new = inventory::rows(&after.state()?)?;
+    let old = inventory::rows_at(&before.state()?, now)?;
+    let new = inventory::rows_at(&after.state()?, now)?;
+    let old_craft = crate::craft::NativeCraftView::read(&before.state()?)?;
+    let new_craft = crate::craft::NativeCraftView::read(&after.state()?)?;
     let slots = old
         .iter()
         .chain(&new)
@@ -309,7 +311,7 @@ pub(crate) fn login(
     for slot in slots {
         let a = old.iter().find(|(sl, _, _)| *sl == slot);
         let b = new.iter().find(|(sl, _, _)| *sl == slot);
-        if a == b {
+        if a == b && (before == after || !new_craft.changed_from(&old_craft, slot)) {
             continue;
         }
         let mut attributes = [0; 143];
@@ -335,6 +337,7 @@ pub(crate) fn login(
             }
             .encode(),
         );
+        crate::craft::NativeCraftView::read(&state)?.project_packet(0, 14, &mut delta)?;
         out.push(p(14, delta));
     }
     let g = &v.group;

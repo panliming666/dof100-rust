@@ -129,6 +129,8 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "pet_inventory",
         "unsealed",
         "durability",
+        "equipment_craft",
+        "change_ability",
     ];
     if !(1..=100).contains(&row.level)
         || row.job > 15
@@ -371,7 +373,7 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     ));
     out.push(packet(1, channel1_body(99, 14, now)?));
     out.push(packet(105, vec![0]));
-    out.push(packet(2, scene_actor(row, &context)?));
+    out.push(packet(2, scene_actor(row, &context, now)?));
     out.push(packet(2, detailed_actor(row, &context, false, now)?));
     out.push(packet(345, vec![0; 20]));
     out.push(packet(
@@ -395,7 +397,7 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     out.push(packet(24, location.self24));
     out.push(packet(9, vec![1, 0, 15, 39, 0, 0, 99, 14, 0, 3, 0]));
     out.push(packet(105, TownLiteral::Party105.body()));
-    out.push(packet(2, scene_actor(row, &context)?));
+    out.push(packet(2, scene_actor(row, &context, now)?));
     out.push(packet(1763, challenge.notification1763(&account, false)?));
     out.push(packet(13, arad_inventory_body(&account["Materials"])?));
     out.push(packet(1331, profile.info_body(row.id, false)?));
@@ -407,7 +409,7 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     if mailbox.created {
         out.push(packet(99, mailbox.after.to_le_bytes().to_vec()));
     }
-    out.push(packet(13, main_bag_body(snapshot, row)?));
+    out.push(packet(13, main_bag_body(snapshot, row, now)?));
     out.push(packet(733, vec![0]));
     out.push(packet(13, crate::avatar_inventory::bag_body(row, now)?));
     out.push(packet(105, pet_details_body(&pets)?));
@@ -500,6 +502,10 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     }
     out.push(packet(183, vec![0, 0]));
     out.push(packet(183, vec![1, 0]));
+    let craft = crate::craft::NativeCraftView::read(&row.state()?)?;
+    for p in &mut out {
+        craft.project_packet(p.class, p.opcode, &mut p.body)?;
+    }
     out.extend(guild.packets);
     out.push(packet(273, vec![0; 8]));
     let mut privilege = vec![0; 26];

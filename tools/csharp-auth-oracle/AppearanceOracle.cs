@@ -11,7 +11,7 @@ internal static class NativeAppearanceOracle
     private static long[] Parts(CharRow row)=>Enumerable.Range(0,11).Select(part=>Rules.Keys.Where(id=>CharStore.AvatarWornSlot(id)==part&&AvatarOptionRules.CanWear(row,id,AvatarOptionRules.Default(id))).Order().First()).ToArray();
     internal static CharRow Row(CharRow prototype,int variant){
         var state=JsonNode.Parse(prototype.StateJson)!.AsObject();
-        foreach(string key in new[]{"worn_avatars","avatar_dyes","avatar_expansion_stage","pet_inventory","unsealed","durability","equipment_lock","inventory_locks","sort_lock"})state.Remove(key);
+        foreach(string key in new[]{"worn_avatars","avatar_dyes","avatar_expansion_stage","pet_inventory","unsealed","durability","equipment_lock","inventory_locks","sort_lock","equipment_craft","change_ability"})state.Remove(key);
         var equipment=CharStore.StarterEquipmentForJob(prototype.Job).Select(e=>new long[]{e.EquipSlot,e.ItemId}).ToList();
         state["equipment"]=JsonSerializer.SerializeToNode(equipment);state["avatar_inventory"]=new JsonArray();state["ex_equip_slot_stat"]=0;
         if(variant==0)return prototype with{StateJson=state.ToJsonString()};

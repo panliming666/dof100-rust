@@ -113,6 +113,14 @@ pub(crate) fn rows(state: &Value) -> Result<Vec<(i32, i64, i64)>, StoreError> {
     }
     Ok(result)
 }
+pub(crate) fn rows_at(state: &Value, now: i64) -> Result<Vec<(i32, i64, i64)>, StoreError> {
+    Ok(rows(state)?
+        .into_iter()
+        .filter(|(slot, item, _)| {
+            *item < 100000000 || !crate::craft::growth_expired(state, *slot, *item, now)
+        })
+        .collect())
+}
 fn shared_index(item: i64) -> Option<usize> {
     SharedMaterialKind::ALL
         .iter()
@@ -121,12 +129,13 @@ fn shared_index(item: i64) -> Option<usize> {
 fn projected_inventory(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
+    now: i64,
 ) -> Result<Vec<(i32, i64, i64)>, StoreError> {
     if row.account_id != snapshot.account.id {
         return Err(invalid());
     }
     let state = row.state()?;
-    let mut rows = rows(&state)?;
+    let mut rows = rows_at(&state, now)?;
     let pool = snapshot
         .globals
         .get("AccountFixedMaterials")
@@ -238,6 +247,7 @@ pub(crate) fn apply_seal(attributes: &mut [u8; 143], state: &Value, slot: i32) -
 pub fn main_bag_body(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
+    now: i64,
 ) -> Result<Vec<u8>, StoreError> {
     let state = row.state()?;
     for field in [
@@ -253,7 +263,7 @@ pub fn main_bag_body(
             return Err(invalid());
         }
     }
-    let mut inventory = projected_inventory(snapshot, row)?;
+    let mut inventory = projected_inventory(snapshot, row, now)?;
     let gold = state
         .get("gold")
         .and_then(Value::as_i64)
@@ -309,7 +319,10 @@ pub fn main_bag_body(
         .and_then(|v| i32::try_from(v).ok())
         .unwrap_or(0)
         .clamp(0, 3) as u16;
-    InventoryNotification::MainBag(MainBag13::new(stage * 8, result).map_err(|_| invalid())?)
-        .encode()
-        .map_err(|_| invalid())
+    let mut body =
+        InventoryNotification::MainBag(MainBag13::new(stage * 8, result).map_err(|_| invalid())?)
+            .encode()
+            .map_err(|_| invalid())?;
+    crate::craft::NativeCraftView::read(&state)?.project_packet(0, 13, &mut body)?;
+    Ok(body)
 }

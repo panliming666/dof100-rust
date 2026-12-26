@@ -11,6 +11,7 @@ pub mod auth_http;
 pub mod avatar_inventory;
 pub mod challenges;
 pub mod character_options;
+pub mod craft;
 pub mod daily_fatigue;
 pub mod elite;
 pub mod entry_actor;

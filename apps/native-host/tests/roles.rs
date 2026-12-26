@@ -729,7 +729,7 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
             guild_group: 0,
         };
         for (key, mut actual) in [
-            ("Scene", scene_actor(&row, &context).unwrap()),
+            ("Scene", scene_actor(&row, &context, now).unwrap()),
             (
                 "Selected",
                 detailed_actor(&row, &context, false, now).unwrap(),
@@ -807,6 +807,105 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     }
     println!(
         "NATIVE_APPEARANCE_CSHARP_PASS profiles=20 expiry=25 repair=complete-source scene=variable aura=dye pets=real inventory=actual"
+    );
+    let source_craft = &source["Game"]["Craft"];
+    use dof100_native_host::craft::{CraftState, NativeCraftCatalog, NativeCraftView};
+    assert_eq!(
+        NativeCraftCatalog::metadata().unwrap(),
+        source_craft["Metadata"]
+    );
+    assert_eq!(
+        serde_json::to_value(CraftState::default()).unwrap(),
+        source_craft["Metadata"]["Default"]
+    );
+    let cases = source_craft["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 33);
+    for case in cases {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let now = case["Now"].as_i64().unwrap();
+        let view = NativeCraftView::read(&row.state().unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&view.states).unwrap(),
+            case["State"],
+            "original complete craft records {}",
+            case["Name"]
+        );
+        assert_eq!(
+            serde_json::to_value(&view.abilities).unwrap(),
+            case["Abilities"],
+            "original legacy array abilities {}",
+            case["Name"]
+        );
+        let reparsed = view
+            .states
+            .keys()
+            .map(|key| (*key, view.reparsed_differs(*key)))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(
+            serde_json::to_value(reparsed).unwrap(),
+            case["ReparsedDiffers"],
+            "original craft record refresh semantics {}",
+            case["Name"]
+        );
+        let context = ActorContext {
+            region: 99,
+            channel: 14,
+            adventure_name: "",
+            adventure_level: case["AdventureLevel"].as_u64().unwrap() as u8,
+            has_room: true,
+            black_diamond: false,
+            skill_contract: false,
+            speech_standing: 0,
+            guild_id: 0,
+            guild_group: 0,
+        };
+        for (key, actual) in [
+            ("Scene", scene_actor(&row, &context, now).unwrap()),
+            ("Town", detailed_actor(&row, &context, true, now).unwrap()),
+            (
+                "Selected",
+                detailed_actor(&row, &context, false, now).unwrap(),
+            ),
+        ] {
+            assert_eq!(
+                actual,
+                STANDARD.decode(case[key].as_str().unwrap()).unwrap(),
+                "actual original crafted actor {} {key}",
+                case["Name"]
+            );
+        }
+        for (raw, key, op) in [
+            ("RawMain", "Main", 13),
+            ("RawWorn", "Worn", 13),
+            ("RawWeapon", "Weapon", 14),
+        ] {
+            let mut body = STANDARD.decode(case[raw].as_str().unwrap()).unwrap();
+            view.project_packet(0, op, &mut body).unwrap();
+            assert_eq!(
+                body,
+                STANDARD.decode(case[key].as_str().unwrap()).unwrap(),
+                "actual original craft projection {} {key}",
+                case["Name"]
+            );
+        }
+        let (worn, weapon) = ordinary_worn13_and_weapon14(&row, now).unwrap();
+        assert_eq!(
+            worn,
+            STANDARD.decode(case["Worn"].as_str().unwrap()).unwrap(),
+            "full projected worn producer {}",
+            case["Name"]
+        );
+        assert_eq!(
+            weapon,
+            STANDARD.decode(case["Weapon"].as_str().unwrap()).unwrap()
+        );
+        assert_eq!(
+            roster_body(&[row], 50, now).unwrap(),
+            STANDARD.decode(case["Roster"].as_str().unwrap()).unwrap()
+        );
+    }
+    println!(
+        "NATIVE_CRAFT_DISPLAY_CSHARP_PASS profiles=33 groups=122 cards=actual actor=exact cache=exact growth=visible-only metadata=preserved"
     );
     assert!(quest_cases.len() >= 93);
     for case in quest_cases {
@@ -1241,7 +1340,7 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
             guild_group: 0,
         };
         for (label, body) in [
-            ("Scene", scene_actor(&row, &context)),
+            ("Scene", scene_actor(&row, &context, 0)),
             ("Selected", detailed_actor(&row, &context, false, 0)),
             ("Town", detailed_actor(&row, &context, true, 0)),
         ] {
@@ -1325,7 +1424,7 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
             params!{"revision"=>bag["Revision"].as_i64().unwrap(),"globals"=>bag["Globals"].to_string()}).unwrap();
         let snapshot = store.account_snapshot(&row.account_id).unwrap();
         let row = snapshot.characters.iter().find(|r| r.id == row.id).unwrap();
-        let body = main_bag_body(&snapshot, row).unwrap();
+        let body = main_bag_body(&snapshot, row, 0).unwrap();
         let expected = STANDARD.decode(bag["Body"].as_str().unwrap()).unwrap();
         assert_eq!(body.len(), expected.len(), "native main bag {case} length");
         for (at, (&actual, &expected)) in body.iter().zip(&expected).enumerate() {

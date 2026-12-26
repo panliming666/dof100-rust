@@ -225,5 +225,14 @@
     "size": 119,
     "source": "PetInventory.cs ActorRow literal",
     "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+  },
+  "craft_display": {
+    "file": "craft-display-catalog.json",
+    "fusion_groups": 122,
+    "source": "actual CraftState constructor; AmalgamationCN.Group; ModCatalog.ShowCard",
+    "conditional_cards": 13,
+    "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "sha256": "79f9b583b3a56e7af66a8530b3151d12e97fee85cde4f58798b8015c27810b6e",
+    "workflow_run": 52025004759
   }
 }

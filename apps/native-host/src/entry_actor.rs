@@ -2,6 +2,7 @@
 //! used by current C# dev; identities, skills, stats and wear come from SQL.
 use crate::{
     avatar_inventory,
+    craft::{NativeCraftView, growth_expired},
     inventory::apply_seal,
     pet_inventory,
     repair_catalog::max_durability,
@@ -48,11 +49,9 @@ fn grow(row: &CharacterRecord, state: &Value) -> Result<u8, StoreError> {
 fn plain_state(row: &CharacterRecord) -> Result<Value, StoreError> {
     let state = row.state()?;
     // Avatar, dye, pet and ordinary seal records use their native layouts.
-    // Crafted equipment and remaining appearance systems need their codecs
-    // before admission; never discard their saved actor fields.
+    // Remaining appearance systems need their codecs before admission;
+    // never discard their saved actor fields.
     for key in [
-        "equipment_craft",
-        "change_ability",
         "skin_choices_cn",
         "talismans",
         "worn_talismans",
@@ -69,7 +68,7 @@ fn plain_state(row: &CharacterRecord) -> Result<Value, StoreError> {
     }
     Ok(state)
 }
-fn equipment(state: &Value) -> Result<Vec<(u8, u32)>, StoreError> {
+fn equipment(state: &Value, now: i64) -> Result<Vec<(u8, u32)>, StoreError> {
     let mut rows = Vec::new();
     for raw in state
         .get("equipment")
@@ -89,6 +88,9 @@ fn equipment(state: &Value) -> Result<Vec<(u8, u32)>, StoreError> {
             .and_then(|v| u32::try_from(v).ok())
             .filter(|&v| v > 0)
             .ok_or(StoreError::InvalidRecord)?;
+        if growth_expired(state, 65536 + i32::from(slot), i64::from(item), now) {
+            continue;
+        }
         if rows.iter().any(|&(old, _)| old == slot) {
             return Err(StoreError::InvalidRecord);
         }
@@ -125,6 +127,7 @@ fn codec() -> Result<VerifiedNativeNameProfile, StoreError> {
 pub fn scene_actor(
     row: &CharacterRecord,
     context: &ActorContext<'_>,
+    now: i64,
 ) -> Result<Vec<u8>, StoreError> {
     let state = plain_state(row)?;
     let mut body = SCENE.to_vec();
@@ -171,7 +174,7 @@ pub fn scene_actor(
         .filter(|&v| v <= 9)
         .unwrap_or(0) as u16;
     body[617..619].copy_from_slice(&mood.to_le_bytes());
-    let worn = equipment(&state)?;
+    let worn = equipment(&state, now)?;
     if let Some((_, item)) = worn.iter().find(|&&(slot, _)| slot == 17) {
         body[487..491].copy_from_slice(&item.to_le_bytes());
     }
@@ -226,7 +229,11 @@ pub fn detailed_actor(
     let state = plain_state(row)?;
     let grow = grow(row, &state)?;
     let template = if town { TOWN } else { SELECTED };
-    let worn = if town { equipment(&state)? } else { Vec::new() };
+    let worn = if town {
+        equipment(&state, now)?
+    } else {
+        Vec::new()
+    };
     if worn.len() > 255 {
         return Err(StoreError::InvalidRecord);
     }
@@ -239,6 +246,7 @@ pub fn detailed_actor(
     body.push(u8::try_from(worn.len() + pets.len()).map_err(|_| StoreError::InvalidRecord)?);
     let avatars = avatar_inventory::read_worn(&state);
     let colors = avatar_inventory::tints(&state)?;
+    let craft = NativeCraftView::read(&state)?;
     for (slot, item) in worn {
         if slot <= 10 || slot == 24 {
             let a = avatars.iter().find(|a| a.slot == i32::from(slot));
@@ -277,6 +285,7 @@ pub fn detailed_actor(
             .unwrap_or(i64::from(maximum));
         record[10..12]
             .copy_from_slice(&(current.clamp(0, i64::from(maximum)) as u16).to_le_bytes());
+        craft.apply_actor(&mut record, 65536 + i32::from(slot), item)?;
         let mut attributes = [0; 143];
         let sealed = apply_seal(&mut attributes, &state, 65536 + i32::from(slot))
             || apply_seal(&mut attributes, &state, i32::from(slot));
@@ -289,8 +298,10 @@ pub fn detailed_actor(
             }
             expanded.extend([0, 255]);
             expanded.extend(&record[39..]);
+            craft.insert_emblems(&mut expanded, 65536 + i32::from(slot));
             body.extend(expanded);
         } else {
+            craft.insert_emblems(&mut record, 65536 + i32::from(slot));
             body.extend(record);
         }
     }
