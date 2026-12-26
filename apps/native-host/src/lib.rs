@@ -10,6 +10,7 @@ pub mod auth;
 pub mod auth_http;
 pub mod challenges;
 pub mod character_options;
+pub mod daily_fatigue;
 pub mod elite;
 pub mod entry_actor;
 pub mod entry_dungeons;

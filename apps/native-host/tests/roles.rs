@@ -434,6 +434,36 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
         "NATIVE_QUEST_PROGRESS_CSHARP_PASS profiles={} objectives={progress_count} unsupported={unsupported} active=561 eligibility=source",
         progress_cases.len()
     );
+    let daily_metadata: Value = serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/daily-quests.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        daily_metadata["Ids"], source["DailyQuestIds"],
+        "all original daily IDs including grade-only quests"
+    );
+    let fatigue_cases = source["FatigueCases"].as_array().unwrap();
+    assert_eq!(fatigue_cases.len(), 52);
+    for case in fatigue_cases {
+        let now = case["Now"].as_i64().unwrap();
+        let after =
+            dof100_native_host::daily_fatigue::normalize_fatigue(&case["Before"], now).unwrap();
+        assert_eq!(
+            after, case["After"],
+            "fatigue and daily quests {}",
+            case["Name"]
+        );
+        assert_eq!(
+            dof100_native_host::daily_fatigue::normalize_fatigue(&after, now).unwrap(),
+            case["Repeat"],
+            "repeat reset {}",
+            case["Name"]
+        );
+    }
+    println!(
+        "NATIVE_DAILY_FATIGUE_CSHARP_PASS cases={} daily=103 boundary=CN06 legacy=true unknown=preserved repeat=idempotent",
+        fatigue_cases.len()
+    );
     assert!(quest_cases.len() >= 93);
     for case in quest_cases {
         let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();

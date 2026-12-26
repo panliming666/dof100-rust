@@ -8,6 +8,7 @@ use crate::{
     arad_roster::synchronize_owned,
     arad_state::AradAccountState,
     challenges::ChallengeCatalog,
+    daily_fatigue::normalize_fatigue,
     town_entry::{EntryPacket, ordinary_entry_packets, validate_ordinary_entry_character},
 };
 use dof100_domain::FatigueDay;
@@ -75,20 +76,9 @@ impl NativeMysqlStore {
         let raw_character:String=tx.exec_first("SELECT snapshot_json FROM cn100_characters WHERE character_id=:id AND account_id=:account",params!{"id"=>expected.id,"account"=>&expected.account_id}).map_err(|_|StoreError::Unavailable)?.ok_or_else(invalid)?;
         let reconciled =
             crate::quests::NativeQuestCatalog::pinned()?.reconcile_accepted(expected)?;
-        let mut state = reconciled.state()?;
-        let today = roles::fatigue_day(FatigueDay::from_unix_seconds(now).ordinal());
-        let old_day = state.get("fatigue_day").and_then(Value::as_str);
-        if old_day.is_none_or(|d| d < today.as_str()) {
-            let limit = state
-                .get("fatigue_limit")
-                .map_or(Some(156), Value::as_i64)
-                .ok_or_else(invalid)?
-                .clamp(0, 65535);
-            if old_day.is_some() || state.get("fatigue").is_none() {
-                state["fatigue"] = json!(limit);
-            }
-            state["fatigue_day"] = json!(today);
-        }
+        let before_reset = reconciled.state()?;
+        let state = normalize_fatigue(&before_reset, now)?;
+        let reset = state != before_reset;
         let mut character = expected.clone();
         if state != expected.state()? {
             character.state_json = state.to_string();
@@ -150,7 +140,22 @@ impl NativeMysqlStore {
         rollover_gabriel(&mut arad, today);
         arad.campaign = advance_campaign(&arad.campaign, catalog, now, false)?;
         data["AradState"] = json!(serde_json::to_string(&arad).map_err(|_| invalid())?);
-        let packets = ordinary_entry_packets(&snapshot, &character, now, legacy_room, options_due)?;
+        let mut packets =
+            ordinary_entry_packets(&snapshot, &character, now, legacy_room, options_due)?;
+        if reset {
+            let fatigue =
+                crate::entry_selection::ordinary_selection_bodies(&character, now, legacy_room)?
+                    .fatigue36;
+            packets.insert(
+                1,
+                EntryPacket {
+                    class: 0,
+                    opcode: 36,
+                    body: fatigue.to_vec(),
+                    compressed: false,
+                },
+            );
+        }
         let changed = snapshot.globals != original_globals || character != *expected;
         if changed {
             let next = revision.checked_add(1).ok_or_else(invalid)?;

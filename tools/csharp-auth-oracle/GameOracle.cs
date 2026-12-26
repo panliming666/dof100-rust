@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FreshRoot;
 using MySqlConnector;
 
@@ -181,6 +182,12 @@ internal static class NativeGameOracle
                     state["npc_quest_ready"]=JsonSerializer.SerializeToNode(new Dictionary<uint,bool>{{3145,true}});
                     state["epic_hunt_counts"]=JsonSerializer.SerializeToNode(new Dictionary<uint,int[]>{{3147,[1]}});
                     state["inventory"]=JsonSerializer.SerializeToNode(new[]{new[]{177L,1065L,5L}});
+                    if(history==1){
+                        state["fatigue"]=12;
+                        state["fatigue_day"]=CharStore.FatigueDay(DateTimeOffset.UtcNow.AddDays(-1));
+                        state["quest_daily_day"]=CharStore.FatigueDay(DateTimeOffset.UtcNow.AddDays(-1));
+                        state["completed_quests"]=new JsonArray(3145,6051,2901);
+                    }
                     if(history==2){
                         var stamp=DateTimeOffset.UtcNow;
                         int day=DateOnly.FromDateTime(stamp.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber;
@@ -222,6 +229,7 @@ internal static class NativeGameOracle
                     int count=previewFrames.Count-1; // C8 already sent N173.
                     if(count<117||count>250)throw new InvalidOperationException("Original history entry frame count");
                     await Exchange(historyStream,4,[0,0],count);await Exchange(historyStream,1715,heartbeat,17);
+                    operations.Add(new{Kind="native-check",Row=store.ListCharacters("tcp_account").Single(),Now=Now()});
                     await Exchange(historyStream,3,[0],1);await Task.Delay(50);
                 }
             }finally{townAuth.Stop();townStop.Cancel();townListener.Stop();await townAuthLoop;await townGameLoop;}

@@ -537,6 +537,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let mut town_compared = 0;
     let mut competing_rejected = false;
     let mut history_cases = 0;
+    let mut history_checks = 0;
     for (step, operation) in town["Operations"].as_array().unwrap().iter().enumerate() {
         clock
             .0
@@ -549,6 +550,19 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                 sql.exec_drop("UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=1 AND account_id='tcp_account'",params!{"row"=>serde_json::to_string(&row).unwrap()}).unwrap();
                 sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>operation["World"]["Revision"].as_i64().unwrap(),"globals"=>operation["World"]["Globals"].to_string()}).unwrap();
                 history_cases += 1;
+            }
+            "native-check" => {
+                let expected: CharacterRecord =
+                    serde_json::from_value(operation["Row"].clone()).unwrap();
+                let actual = store.characters("tcp_account").unwrap();
+                assert_eq!(actual.len(), 1);
+                assert_eq!(
+                    actual[0].state().unwrap(),
+                    expected.state().unwrap(),
+                    "durable history checkpoint level {}",
+                    expected.level
+                );
+                history_checks += 1;
             }
             "http" => assert_eq!(
                 http(town_auth_address, &decode(&operation["Body"])),
@@ -646,6 +660,10 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     assert_eq!(
         history_cases, 3,
         "old native records actually selected over TCP"
+    );
+    assert_eq!(
+        history_checks, 3,
+        "each existing character state was committed before exit"
     );
     assert!(
         town_compared >= 250,
