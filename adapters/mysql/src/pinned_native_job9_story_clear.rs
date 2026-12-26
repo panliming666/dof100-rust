@@ -4,6 +4,7 @@ use super::super::adventure_account::{
     project_existing_adventure_progress, read_existing_adventure_account,
 };
 use super::*;
+use dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection;
 use dof100_storage::{
     native_adventure_account_codec::ValidatedAdventureAccount,
     native_adventure_account_progress::ObservedAdventureAccountProgress,
@@ -243,10 +244,12 @@ impl MysqlPinnedJob9QuestRepository {
         let progress = project_existing_adventure_progress(
             &actual_account,
             &after,
-            self.inner.realm(),
-            caller,
-            id,
-            revision,
+            NativePinnedLiveSelection {
+                realm: self.inner.realm(),
+                owner: caller,
+                character: id,
+                expected_role_revision: revision,
+            },
             prior.paid_witness().run(),
             self.inner.base.config.generation,
         )?;
@@ -310,10 +313,12 @@ impl MysqlPinnedJob9QuestRepository {
             let before_progress = project_existing_adventure_progress(
                 &account,
                 &state,
-                self.inner.realm(),
-                caller,
-                current.role.identity().id,
-                current.role.revision(),
+                NativePinnedLiveSelection {
+                    realm: self.inner.realm(),
+                    owner: caller,
+                    character: current.role.identity().id,
+                    expected_role_revision: current.role.revision(),
+                },
                 generation,
                 self.inner.base.config.generation,
             )?;

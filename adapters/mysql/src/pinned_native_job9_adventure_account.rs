@@ -3,10 +3,11 @@
 use super::super::super::LockedRealm;
 use super::*;
 use dof100_domain::{
-    CharacterId, NativeRealmKey,
+    NativeRealmKey,
     native_adventure_gain_gold::AdventureChallengeScope,
     native_adventure_progress::{AdventureProgressScope, ObservedAdventureMember},
 };
+use dof100_storage::native_pinned_live_codec::NativePinnedLiveSelection;
 use dof100_storage::{
     native_adventure_account_codec::{NativeAdventureAccountCodec, ValidatedAdventureAccount},
     native_adventure_account_progress::{
@@ -59,13 +60,16 @@ pub(in super::super) fn read_existing_adventure_account(
 pub(in super::super) fn project_existing_adventure_progress(
     account: &ValidatedAdventureAccount,
     state: &LockedRealm<CurrentJob9Payload>,
-    realm: NativeRealmKey,
-    owner: AccountId,
-    selected_role: CharacterId,
-    expected_role_revision: u64,
+    selection: NativePinnedLiveSelection,
     selection_generation: NonZeroU64,
     rules_generation: NonZeroU64,
 ) -> Result<ObservedAdventureAccountProgress, E> {
+    let NativePinnedLiveSelection {
+        realm,
+        owner,
+        character: selected_role,
+        expected_role_revision,
+    } = selection;
     if account.scope().realm != realm || account.scope().owner != owner {
         return Err(E::InvalidRecord);
     }
