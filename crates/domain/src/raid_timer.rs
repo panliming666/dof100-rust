@@ -107,11 +107,13 @@ impl RaidTimer {
     }
 }
 
-/// Numeric countdown display for an already known Cosmo Fiend War time difference.
-/// Source: C# 997f246, CosmoFiendWarRun.cs, Remaining (active case).
-/// This calculates only the displayed seconds; it creates no deadline or run state.
-pub const fn cosmo_fiend_remaining_display_seconds(remaining_ticks: i64) -> u32 {
-    clamped_ceil_positive_ticks(remaining_ticks, 3600)
+impl RaidTimerView {
+    /// Numeric countdown display for an already known Cosmo Fiend War time difference.
+    /// Source: C# 997f246, CosmoFiendWarRun.cs, Remaining (active case).
+    /// This calculates only the displayed seconds; it creates no deadline or run state.
+    pub const fn cosmo_fiend_remaining_display_seconds(remaining_ticks: i64) -> u32 {
+        clamped_ceil_positive_ticks(remaining_ticks, 3600)
+    }
 }
 
 const fn clamped_ceil_positive_ticks(ticks: i64, cap: u32) -> u32 {

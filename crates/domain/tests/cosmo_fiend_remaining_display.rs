@@ -1,4 +1,4 @@
-use dof100_domain::raid_timer::cosmo_fiend_remaining_display_seconds;
+use dof100_domain::raid_admission::RaidTimerView;
 
 #[test]
 fn remaining_ticks_match_every_source_second_boundary() {
@@ -9,7 +9,10 @@ fn remaining_ticks_match_every_source_second_boundary() {
             let remaining = ticks + offset;
             let raw = remaining as f64 / TICKS_PER_SECOND as f64;
             let source = raw.ceil().clamp(0.0, 3600.0) as u32;
-            assert_eq!(cosmo_fiend_remaining_display_seconds(remaining), source);
+            assert_eq!(
+                RaidTimerView::cosmo_fiend_remaining_display_seconds(remaining),
+                source
+            );
         }
     }
 }
@@ -28,6 +31,9 @@ fn remaining_ticks_saturate_without_overflow() {
         (36_000_000_000, 3600),
         (i64::MAX, 3600),
     ] {
-        assert_eq!(cosmo_fiend_remaining_display_seconds(ticks), expected);
+        assert_eq!(
+            RaidTimerView::cosmo_fiend_remaining_display_seconds(ticks),
+            expected
+        );
     }
 }
