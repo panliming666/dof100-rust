@@ -101,3 +101,42 @@ fn punctuation_is_not_the_same_as_symbol() {
     assert_eq!(rank("色\u{2003}天", "蓝色天空", 137), Some(AllWords));
     assert_eq!(rank("zw", "　中文", 137), Some(InitialsInside));
 }
+
+#[test]
+fn verified_thirteen_cjk_punctuation_points_match_the_original_oracle() {
+    use Rank::*;
+    let points = [
+        '\u{3001}', '\u{3002}', '\u{3008}', '\u{3009}', '\u{300a}', '\u{300b}', '\u{300c}',
+        '\u{300d}', '\u{300e}', '\u{300f}', '\u{3010}', '\u{3011}', '\u{00b7}',
+    ];
+    for c in points {
+        let text = format!("中{c}文");
+        assert_eq!(rank("zw", &text, 137), Some(InitialsPrefix));
+        assert_eq!(rank("zw", &format!("{c}中文"), 137), Some(InitialsInside));
+        assert_eq!(rank(&text, &text, 137), Some(NameExact));
+        assert_eq!(rank(&text, &format!("{text}尾"), 137), Some(NamePrefix));
+        assert_eq!(rank("中 文", &text, 137), Some(AllWords));
+        assert_eq!(
+            rank(&format!("A{c}"), &format!("a{c}"), 137),
+            Some(NameExact)
+        );
+        assert_eq!(rank(&format!("A{c}"), "a+", 137), None);
+    }
+    assert_eq!(rank("zw", "中+文", 137), None);
+    assert_eq!(rank("中。文", "中+文", 137), None);
+}
+
+#[test]
+fn nearby_unverified_code_points_remain_unsupported() {
+    for c in ['\u{3003}', '\u{3007}', '\u{3012}', '\u{ff61}'] {
+        let text = format!("中{c}文");
+        assert!(matches!(
+            SearchQuery::new(&text),
+            Err(SearchError::UnsupportedQuery(value)) if value == c
+        ));
+        assert!(matches!(
+            SearchQuery::new("zw").unwrap().rank(137, &text),
+            Err(SearchError::UnsupportedName(value)) if value == c
+        ));
+    }
+}

@@ -163,6 +163,7 @@ fn supported(c: char) -> bool {
         || ('\u{4e00}'..='\u{9fff}').contains(&c)
         || c == '\u{1f600}'
         || dotnet_space(c)
+        || verified_cjk_punctuation(c)
 }
 
 fn dotnet_space(c: char) -> bool {
@@ -209,10 +210,16 @@ fn fold_literal(text: &str) -> String {
         .collect()
 }
 
+// Exact finite punctuation set checked with the original helper on
+// .NET SDK 10.0.404 (13 code points, no general category inference).
+fn verified_cjk_punctuation(c: char) -> bool {
+    matches!(c, '\u{00b7}' | '\u{3001}' | '\u{3002}' | '\u{3008}'..='\u{3011}')
+}
+
 fn punctuation(c: char) -> bool {
     // .NET distinguishes punctuation from symbols: e.g. '+' is a break.
     const ASCII_PUNCTUATION: &str = "!\"#%&'()*,-./:;?@[\\]_{}";
-    ASCII_PUNCTUATION.contains(query_character(c))
+    ASCII_PUNCTUATION.contains(query_character(c)) || verified_cjk_punctuation(c)
 }
 
 static HAN: OnceLock<BTreeMap<char, u8>> = OnceLock::new();
