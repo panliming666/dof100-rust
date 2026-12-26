@@ -8,7 +8,7 @@ use dof100_native_host::{
         AccountRecord, AccountRepository, CharacterRecord, NativeMysqlConfig, NativeMysqlStore,
     },
 };
-use dof100_wire::native_creation5::{NativeCreation5Accepted, NativeCreation5Reply};
+use dof100_wire::{NativeCreation5Accepted, NativeCreation5Reply};
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::Value;
 
