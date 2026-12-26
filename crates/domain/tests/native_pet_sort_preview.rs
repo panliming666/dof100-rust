@@ -1,5 +1,5 @@
 use dof100_domain::native_pet_sort_preview::{
-    preview_pet_positions, PreviewError as E, PreviewEvidence, PreviewRow, RowEvidence,
+    PreviewError as E, PreviewEvidence, PreviewRow, RowEvidence, preview_pet_positions,
 };
 
 const COMPLETE: PreviewEvidence = PreviewEvidence::CompleteWithoutExternalReferences;
@@ -61,9 +61,11 @@ fn empty_and_already_compacted_synthetic_projection() {
         .map(|slot| row(slot, 63000, u32::from(slot) + 1, RowEvidence::Plain))
         .collect();
     let full_preview = preview_pet_positions(COMPLETE, &complete).unwrap();
-    assert!(full_preview
-        .iter()
-        .all(|r| r.preview_slot == r.original_slot));
+    assert!(
+        full_preview
+            .iter()
+            .all(|r| r.preview_slot == r.original_slot)
+    );
 }
 
 #[test]
@@ -87,10 +89,7 @@ fn unknown_layout_reference_or_row_evidence_is_rejected() {
     );
     let mut bad = input;
     bad[0].slot = 900;
-    assert_eq!(
-        preview_pet_positions(COMPLETE, &bad),
-        Err(E::InvalidSlot)
-    );
+    assert_eq!(preview_pet_positions(COMPLETE, &bad), Err(E::InvalidSlot));
 }
 
 #[test]
@@ -98,10 +97,7 @@ fn duplicate_creature_identity_and_invalid_labels_are_rejected() {
     let input = fixture();
     let mut bad = input;
     bad[0].slot = 9;
-    assert_eq!(
-        preview_pet_positions(COMPLETE, &bad),
-        Err(E::DuplicateSlot)
-    );
+    assert_eq!(preview_pet_positions(COMPLETE, &bad), Err(E::DuplicateSlot));
     let mut bad = input;
     bad[0].serial_label = 101;
     assert_eq!(

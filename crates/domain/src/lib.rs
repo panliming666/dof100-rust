@@ -563,7 +563,7 @@ pub mod native_personal_cargo_layout;
 pub mod native_sirocco_raid_route_metadata;
 pub mod native_town_aeterna_source_metadata;
 
-pub mod native_ozma_raid_route_metadata;
 pub mod native_binding_text;
-pub mod native_pet_sort_preview;
 pub mod native_devil_stamina_day_display;
+pub mod native_ozma_raid_route_metadata;
+pub mod native_pet_sort_preview;

@@ -157,8 +157,7 @@ pub fn original_pet_experience_display(
     if form.egg || start == 0 || start > maximum {
         return None;
     }
-    let thresholds =
-        ORIGINAL_PET_RAW_EXPERIENCE_THRESHOLDS.get(..usize::from(maximum - 1))?;
+    let thresholds = ORIGINAL_PET_RAW_EXPERIENCE_THRESHOLDS.get(..usize::from(maximum - 1))?;
     let floor = |level: u8| {
         if level == 1 {
             Some(0)
