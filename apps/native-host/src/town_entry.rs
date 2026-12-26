@@ -148,7 +148,7 @@ fn fresh_reward_counts() -> Result<Vec<u8>, StoreError> {
     }
     // Original OculusRules mode order, then Exile and BlackCrow keys.
     for id in [
-        100000007, 400000389, 100002669, 100000213, 100000381, 100000386, 100002668, 100000522,
+        100000007, 400000389, 100002669, 100000213, 100002668, 100000386, 100000381, 100000522,
         100000523, 100000524, 100000525, 100000521, 100000526, 100000527, 100002663,
     ] {
         if let Some(row) = rows.iter_mut().find(|r| r.0 == id) {

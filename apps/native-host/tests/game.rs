@@ -98,9 +98,14 @@ fn compare_entry_frame(mut actual: Vec<u8>, expected: Vec<u8>, label: &str) {
         // independent original-source vectors in the transport suite.
         actual[7..11].copy_from_slice(&expected[7..11]);
     }
-    for (at, (&a, &e)) in actual.iter().zip(&expected).enumerate() {
+    for (at, (&a, &e)) in actual.iter().zip(&expected).enumerate().skip(16) {
         assert_eq!(a, e, "entry byte {at} {label} opcode {opcode}");
     }
+    assert_eq!(
+        &actual[..16],
+        &expected[..16],
+        "entry header {label} opcode {opcode}"
+    );
 }
 fn http(address: SocketAddr, body: &[u8]) -> Vec<u8> {
     let mut stream = TcpStream::connect(address).unwrap();
@@ -286,6 +291,87 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
             .pass(Some(std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap())),
     )
     .unwrap();
+    sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>entry["BeforeWorld"]["Revision"].as_i64().unwrap(),"globals"=>entry["BeforeWorld"]["Globals"].to_string()}).unwrap();
+    let fresh = store
+        .prepare_pristine_town_entry(&actual[0], entry_now, true, true)
+        .unwrap();
+    assert_eq!(fresh.packets.len(), expected_frames.len());
+    let mut fresh_writer = dof100_wire::NativeServerWriter::new(Vec::new());
+    for packet in &fresh.packets {
+        fresh_writer
+            .write_packet(
+                dof100_wire::MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                &packet.body,
+                packet.compressed,
+            )
+            .unwrap();
+    }
+    let mut fresh_cursor = std::io::Cursor::new(fresh_writer.into_inner());
+    let mut deterministic = 0;
+    for (index, (packet, expected)) in fresh.packets.iter().zip(expected_frames).enumerate() {
+        let mut header = [0; 16];
+        fresh_cursor.read_exact(&mut header).unwrap();
+        let size = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
+        let mut frame = vec![0; size];
+        frame[..16].copy_from_slice(&header);
+        fresh_cursor.read_exact(&mut frame[16..]).unwrap();
+        // Daily attributes/formations are independently sampled from the
+        // complete original catalog. Their source domains have separate
+        // differential tests; do not seed production RNG from an oracle.
+        if !matches!(packet.opcode, 1881 | 1969) {
+            compare_entry_frame(frame, decode(expected), &format!("first admission {index}"));
+            deterministic += 1;
+        }
+    }
+    let fresh_reopened = NativeMysqlStore::open(config()).unwrap();
+    assert_eq!(
+        fresh_reopened.world_globals().unwrap(),
+        fresh.snapshot.globals,
+        "first initialized Arad state is durable"
+    );
+    assert!(fresh.snapshot.revision > entry["BeforeWorld"]["Revision"].as_i64().unwrap());
+    let mut fresh_globals = fresh.snapshot.globals.clone();
+    let mut original_globals = entry["AfterWorld"]["Globals"].clone();
+    for globals in [&mut fresh_globals, &mut original_globals] {
+        let data = &mut globals["AdventureAccounts"]["tcp_account"];
+        for field in ["AradState", "ChallengeState"] {
+            data[field] = serde_json::from_str(data[field].as_str().unwrap()).unwrap();
+        }
+        let campaign = &mut data["AradState"]["Campaign"];
+        for field in ["DailyAttributes", "LimitRegion", "Formation"] {
+            campaign.as_object_mut().unwrap().remove(field);
+        }
+    }
+    let original_finished = original_globals["AdventureAccounts"]["tcp_account"]["ChallengeState"]
+        ["Finished"]
+        .as_object()
+        .unwrap()
+        .clone();
+    for (key, at) in original_finished {
+        let actual_at =
+            fresh_globals["AdventureAccounts"]["tcp_account"]["ChallengeState"]["Finished"][&key]
+                .as_i64()
+                .unwrap();
+        assert!(
+            actual_at.abs_diff(at.as_i64().unwrap()) <= 3,
+            "first entry challenge timestamp {key}"
+        );
+        fresh_globals["AdventureAccounts"]["tcp_account"]["ChallengeState"]["Finished"][&key] =
+            serde_json::json!(0);
+        original_globals["AdventureAccounts"]["tcp_account"]["ChallengeState"]["Finished"][&key] =
+            serde_json::json!(0);
+    }
+    assert_eq!(
+        fresh_globals, original_globals,
+        "first entry source state outside independent random values and bounded timestamps"
+    );
+    println!(
+        "NATIVE_FRESH_ENTRY_PASS frames={} source-identical={deterministic} random=independent-source-catalog reopen=durable",
+        fresh.packets.len()
+    );
     sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1", params!{"revision"=>prep["Before"]["Revision"].as_i64().unwrap(),"globals"=>prep["Before"]["Globals"].to_string()}).unwrap();
     let prepared = store
         .prepare_arad_overview(&actual[0], prep["Now"].as_i64().unwrap(), true, 0)

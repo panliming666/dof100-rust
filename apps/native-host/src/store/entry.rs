@@ -100,6 +100,29 @@ impl NativeMysqlStore {
             account,
             characters,
         };
+        let wallet = snapshot
+            .characters
+            .iter()
+            .try_fold(0i64, |sum, row| {
+                let state = row.state()?;
+                let amount = state
+                    .get("cera")
+                    .and_then(Value::as_i64)
+                    .filter(|v| *v >= 0)
+                    .ok_or_else(invalid)?;
+                sum.checked_add(amount).ok_or_else(invalid)
+            })?
+            .min(i64::from(i32::MAX));
+        snapshot
+            .globals
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .entry("AccountCera")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .entry(expected.account_id.clone())
+            .or_insert_with(|| json!(wallet));
         let prior = snapshot
             .globals
             .get("AdventureAccounts")
