@@ -1,5 +1,5 @@
-//! Original 100CN pet form and food numeric metadata only.
-//! No egg hatching, pet progression, feeding, XP credit, consumption,
+//! Original 100CN pet form, food metadata and read-only XP display.
+//! No egg hatching, pet growth, feeding, XP credit, consumption,
 //! equipment, quest, state mutation or network implementation.
 
 /// Raw eight-field source row plus its original source-array ordinal. Zero
@@ -133,6 +133,50 @@ pub const ORIGINAL_PET_RAW_EXPERIENCE_THRESHOLDS: [u32; 55] = [
     1642, 1759, 1879, 2011, 2151, 2301, 2464, 2639, 2829, 3049, 3294, 3564, 3879, 4229, 4629, 5079,
     5579,
 ];
+
+/// Read-only display derived from a given cumulative XP and the current
+/// original form. This is not a saved level, growth transaction or evolution.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OriginalPetExperienceDisplay {
+    pub level: u8,
+    pub level_floor: u32,
+    pub next_level_threshold: Option<u32>,
+}
+
+/// Derive the displayed level and cumulative thresholds for a known non-egg
+/// form with an explicit start and maximum. Values below its starting floor
+/// are outside this display contract; unknown metadata is not repaired.
+/// XP beyond the maximum never opens additional levels or changes the XP.
+pub fn original_pet_experience_display(
+    template: u32,
+    cumulative_exp: u32,
+) -> Option<OriginalPetExperienceDisplay> {
+    let form = original_pet_form_raw_metadata(template)?;
+    let start = form.raw_start_level;
+    let maximum = form.observed_maximum_level()?;
+    if form.egg || start == 0 || start > maximum {
+        return None;
+    }
+    let thresholds =
+        ORIGINAL_PET_RAW_EXPERIENCE_THRESHOLDS.get(..usize::from(maximum - 1))?;
+    let floor = |level: u8| {
+        if level == 1 {
+            Some(0)
+        } else {
+            thresholds.get(usize::from(level - 2)).copied()
+        }
+    };
+    if cumulative_exp < floor(start)? {
+        return None;
+    }
+    let reached = thresholds.partition_point(|&threshold| threshold <= cumulative_exp);
+    let level = u8::try_from(reached + 1).ok()?;
+    Some(OriginalPetExperienceDisplay {
+        level,
+        level_floor: floor(level)?,
+        next_level_threshold: thresholds.get(reached).copied(),
+    })
+}
 
 /// Original GiftCatalog static pet consumable IDs only. No quantity
 /// consumption, nutritional value or actual food effect inferred.
