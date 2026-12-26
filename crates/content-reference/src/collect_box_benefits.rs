@@ -226,3 +226,17 @@ pub fn observed_benefits(selected: u8, supplied_ids: &[u32]) -> CollectionBoxBon
     }
     bonus
 }
+
+/// Source Ordered (CollectBoxCN.Pvf.cs, lines 54–55) for a supplied ID set.
+/// Retains positive slot order, not input order. Group zero is an empty
+/// source layout; out-of-range groups have no source layout.
+pub fn observed_ordered_ids(selected: u8, supplied_ids: &[u32]) -> Option<Vec<u32>> {
+    let slots = LAYOUT.get(usize::from(selected))?;
+    let mut ids = Vec::new();
+    for &(id, _) in *slots {
+        if supplied_ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Some(ids)
+}
