@@ -24,6 +24,6 @@ internal static class NativeStaticMetadata
                     skins.Add(new{Type=type,Job=job,Trained=trained,Ids=SkinUnlocks.ListForJob(job,type,trained)});
         return new{Schema=1,Source="panliming666/dof100",Branch="dev",Commit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
             AradRoster=roster,Campaign=new{Areas=Field(typeof(AradCampaignData),"Areas"),Raids=Field(typeof(AradCampaignData),"Raids"),Enemies=Field(typeof(AradCampaignData),"Enemies"),
-                Cooldown=Field(typeof(AradCampaignData),"Cooldown"),LimitedItems=Field(typeof(AradCampaignData),"LimitedItems")},Skins=skins};
+                Cooldown=Field(typeof(AradCampaignData),"Cooldown"),LimitedItems=Field(typeof(AradCampaignData),"LimitedItems"),Formations=Field(typeof(AradCampaignData),"Formations")},Skins=skins};
     }
 }

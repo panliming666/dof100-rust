@@ -6,6 +6,7 @@ use dof100_native_host::{
     adventure::NativeAdventureProfile,
     arad_catalog::AradCatalog,
     arad_packets::AradOverview,
+    arad_progress::{advance_campaign, rollover_gabriel},
     arad_state::AradAccountState,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
     inventory::main_bag_body,
@@ -179,6 +180,74 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     }
     println!(
         "NATIVE_ARAD_PACKETS_CSHARP_PASS cases=9 notifications=9 active-and-ready-raid=true render=read-only"
+    );
+    let progress_cases = source["Game"]["AradProgressCases"].as_array().unwrap();
+    assert_eq!(progress_cases.len(), 10);
+    for case in progress_cases {
+        let mut state: AradAccountState = serde_json::from_value(case["Before"].clone()).unwrap();
+        let before = state.clone();
+        rollover_gabriel(&mut state, case["Today"].as_i64().unwrap() as i32);
+        state.campaign = advance_campaign(
+            &state.campaign,
+            &catalog,
+            case["Now"].as_i64().unwrap(),
+            case["Online"].as_bool().unwrap(),
+        )
+        .unwrap();
+        let mut actual = serde_json::to_value(&state).unwrap();
+        let mut expected = case["After"].clone();
+        if case["Randomized"].as_bool().unwrap() {
+            // Independent draws; compare every deterministic receipt/reward field.
+            assert!(
+                catalog
+                    .campaign
+                    .areas
+                    .iter()
+                    .any(|a| a.mode == 2 && a.region == state.campaign.limit_region)
+            );
+            for area in catalog.campaign.areas.iter().filter(|a| a.mode == 0) {
+                assert_eq!(state.campaign.daily_attributes[&area.region].len(), 3);
+            }
+            for raid in &catalog.campaign.raids {
+                assert_eq!(
+                    state.campaign.daily_attributes[&raid.id].len(),
+                    raid.attributes
+                );
+            }
+            for traits in state.campaign.daily_attributes.values() {
+                assert!((1..15).contains(&traits[0]));
+                assert!((15..20).contains(&traits[1]));
+                assert!((20..24).contains(&traits[2]));
+                assert!(traits.iter().all(|v| (1..24).contains(v)));
+                assert_eq!(
+                    traits
+                        .iter()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len(),
+                    traits.len()
+                );
+            }
+            for (&area, &index) in &state.campaign.formation {
+                assert!(index >= 0 && (index as usize) < catalog.campaign.formations[&area].len());
+            }
+            for field in ["LimitRegion", "DailyAttributes", "Formation"] {
+                actual["Campaign"].as_object_mut().unwrap().remove(field);
+                expected["Campaign"].as_object_mut().unwrap().remove(field);
+            }
+        }
+        assert_eq!(
+            actual, expected,
+            "actual source Arad advance case {}",
+            case["Index"]
+        );
+        assert_eq!(
+            state.roster, before.roster,
+            "overview cannot credit or recruit"
+        );
+        assert_eq!(state.skills, before.skills);
+    }
+    println!(
+        "NATIVE_ARAD_PROGRESS_CSHARP_PASS cases=10 online-offline=true rollover=day,week rewards=unchanged"
     );
     assert_eq!(
         serde_json::to_value(&restored).unwrap(),

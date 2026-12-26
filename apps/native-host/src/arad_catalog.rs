@@ -51,6 +51,8 @@ pub struct AradCampaignCatalog {
     pub enemies: BTreeMap<i32, Value>,
     pub cooldown: Vec<i32>,
     pub limited_items: Vec<i32>,
+    #[serde(default)]
+    pub formations: BTreeMap<i32, Vec<Vec<i32>>>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -67,10 +69,13 @@ pub struct AradRaid {
     pub area: i32,
     pub id: i32,
     pub power: i32,
+    pub excess_power: i32,
+    pub monster: i32,
     pub scene: i32,
     pub position: usize,
     pub duration: i32,
     pub party_size: usize,
+    pub attributes: usize,
     pub reward_group: i32,
     pub reward: i32,
     pub ruby: i32,
@@ -78,6 +83,7 @@ pub struct AradRaid {
     pub reward_box: i32,
     pub quantity: i32,
     pub rubies: i32,
+    pub thresholds: Vec<i32>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]

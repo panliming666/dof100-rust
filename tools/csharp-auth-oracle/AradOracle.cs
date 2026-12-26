@@ -5,6 +5,42 @@ using FreshRoot;
 // Variations are disposable input fixtures, never runtime response tables.
 internal static class NativeAradOracle
 {
+    internal static object[] Advance(string saved)
+    {
+        const long now=1798300200;
+        int day=(int)((now+7200)/86400),today=day+719162;
+        var cases=new List<object>();
+        for(int index=0;index<10;index++)
+        {
+            var state=JsonSerializer.Deserialize<AradAccount>(saved)!;
+            var campaign=state.Campaign;campaign.Day=day;campaign.Week=day/7;
+            var raid=AradCampaignData.Raids.First(r=>AradCampaign.CanShowSoryun(r));
+            campaign.Runs.Clear();campaign.Cleared.Add(raid.Id);campaign.Cleared.Add(-123);
+            campaign.Claims[raid.RewardGroup]=2;campaign.ConquerArea=raid.Area;
+            campaign.RestUntil[999]=now;campaign.RestUntil[-999]=now+1;
+            var run=new AradRun{Dungeon=raid.Id,Power=raid.Power+1000,Matches=2,Monster=AradCampaign.Soryun,
+                StartedAt=now-200,LastAt=now-100,EndsAt=now+500,OnlineSeconds=60,
+                Seats=[new(1,0,7),new(0,1,0)],Attributes=[1,15,20]};
+            if(index==2)run.EndsAt=now-50;
+            if(index==3)run.EndsAt=run.LastAt+1;
+            if(index==4)run.LastAt=now+100;
+            if(index==5)run.Ready=true;
+            if(index==6)run.Dungeon=1;
+            if(index==7){campaign.Day=day+1;campaign.Week=day/7+1;}
+            if(index==8){campaign.Day=day-1;}
+            if(index==9){campaign.Day=day-7;campaign.Week=day/7-1;}
+            campaign.Runs.Add(run);campaign.RestCount[1]=2;
+            state.Gabriel.Day=today-(index%3==0?7:1);state.Gabriel.Item=index==7?123u:10316619u;
+            state.Gabriel.Opens=4;state.Gabriel.Sold=true;
+            var before=JsonSerializer.SerializeToElement(state);
+            bool online=index!=1;
+            AradGabriel.RollOver(state.Gabriel,today);
+            AradCampaign.Advance(campaign,DateTimeOffset.FromUnixTimeSeconds(now),online);
+            cases.Add(new{Index=index,Before=before,After=state,Now=now,Today=today,Online=online,Randomized=index>=8});
+        }
+        Console.WriteLine($"CSHARP_ARAD_PROGRESS_SOURCE_PASS cases={cases.Count} rollover=day,week online-and-offline=true");
+        return cases.ToArray();
+    }
     internal static object[] Read(CharRow player, string saved)
     {
         int today=CharStore.AdventureServiceDay();
@@ -20,7 +56,7 @@ internal static class NativeAradOracle
                 state.Roster.Capsules=42;state.Roster.LastGoldDay=today;
                 state.Roster.Heroes[0].Exp=100000;state.Roster.Heroes[0].RewardLevel=5;
                 for(int grade=1;grade<=4;grade++)state.Roster.Mercenaries.Add(new AradUnit{Id=grade,Job=0,Grow=1,Grade=grade,Exp=grade*250000,RewardLevel=grade,BasePower=-1});
-                AradSeat[] seats=[new(player.Id,0,region),new(0,1,255),new(uint.MaxValue,uint.MaxValue,9),new(player.Id,2,5)];
+                AradSeat[] seats=[new((uint)player.Id,0,region),new(0,1,255),new(uint.MaxValue,uint.MaxValue,9),new((uint)player.Id,2,5)];
                 state.Current=new(0,"上次队伍😀",seats);
                 state.Roster.Presets=[new(1,"中文队伍😀一二三四五六七八九十",seats),new(10,"末位",[default,default,default,default])];
                 state.Campaign.RestUntil[player.Id]=long.MaxValue;

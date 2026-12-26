@@ -114,9 +114,10 @@ internal static class NativeGameOracle
             aradSaved=root.RootElement.GetProperty("AdventureAccounts").GetProperty(role.AccountId).GetProperty("AradState").GetString()!;
         }
         var aradCases=NativeAradOracle.Read(role,aradSaved);
+        var aradProgressCases=NativeAradOracle.Advance(aradSaved);
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={operations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
-        return new{InitialAccount=initial,Operations=operations,Role=role,AradCases=aradCases,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
+        return new{InitialAccount=initial,Operations=operations,Role=role,AradCases=aradCases,AradProgressCases=aradProgressCases,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
     }
     private sealed record HttpResult(byte[] Body,byte[] Response);
 }
