@@ -1,0 +1,50 @@
+name: CSharp dev transport parity
+
+on:
+  push:
+    branches: [dev, 'integration/**']
+    paths:
+      - 'crates/wire/**'
+      - 'tools/csharp-wire-oracle/**'
+      - '.github/workflows/rust-csharp-transport.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 997f24698a39d48e2255490689b611549309528e
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run actual CSharp dev Wire implementation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = 997f24698a39d48e2255490689b611549309528e
+          mkdir -p artifacts/transport
+          dotnet run --project tools/csharp-wire-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- "$GITHUB_WORKSPACE/artifacts/transport/source.tsv"
+      - name: Compare Rust responses with actual CSharp frames
+        env:
+          DOF100_CSHARP_TRANSPORT_VECTORS: ${{ github.workspace }}/artifacts/transport/source.tsv
+        run: cargo test -p dof100-wire --test native_transport --locked --offline exact_csharp_dev_frames -- --ignored --exact --nocapture
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: source-transport-${{ github.sha }}
+          path: artifacts/transport/
+          if-no-files-found: error
