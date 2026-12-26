@@ -1,0 +1,74 @@
+name: Rust dev integration
+
+on:
+  push:
+    branches: [dev, 'integration/**']
+    paths:
+      - 'crates/**'
+      - 'apps/server/**'
+      - 'adapters/mysql/**'
+      - 'scripts/mysql_contract.py'
+      - 'Cargo.*'
+      - '.github/workflows/rust-integration.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Identify toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustc +stable -Vv
+          git rev-parse HEAD
+      - run: cargo +stable fmt --all --check
+      - run: cargo +stable test --workspace --locked --offline
+      - run: cargo +stable clippy --workspace --all-targets --locked --offline -- -D warnings
+
+  mysql:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        case: [room, disassembly, first-combat, seria, combat, clear]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Independent adapter minimum toolchain
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          git rev-parse HEAD
+          cargo +1.88.0 fetch --locked --manifest-path adapters/mysql/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path adapters/mysql/Cargo.toml --check
+          cargo +1.88.0 test --manifest-path adapters/mysql/Cargo.toml --locked --offline
+          cargo +1.88.0 clippy --manifest-path adapters/mysql/Cargo.toml --all-targets --locked --offline -- -D warnings
+      - name: Exact transaction, rollback and real restart
+        run: python3 scripts/mysql_contract.py '${{ matrix.case }}'
+      - name: Save exact contract evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mysql-${{ matrix.case }}-${{ github.sha }}
+          path: artifacts/mysql/
+          if-no-files-found: ignore
