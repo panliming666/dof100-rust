@@ -306,7 +306,7 @@ fn fatigue_self_test() -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
         [flag] if flag == "--self-test" => match self_test() {
             Ok(()) => ExitCode::SUCCESS,
