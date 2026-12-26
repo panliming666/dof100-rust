@@ -4,6 +4,8 @@
 pub const REFERENCE_SOURCE_VERSION: &str = "100CN 1.2";
 
 pub mod danjin_journey_period_goals;
+// Independent accepted C# snapshot; see this module's source reference.
+pub mod evildom_clear_bonus;
 pub mod guild_dungeon_summary;
 pub mod lost_land_chest_description;
 // Independent accepted C# snapshot; see this module's source reference.
