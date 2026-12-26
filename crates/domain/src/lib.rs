@@ -567,3 +567,5 @@ pub mod native_binding_text;
 pub mod native_devil_stamina_day_display;
 pub mod native_ozma_raid_route_metadata;
 pub mod native_pet_sort_preview;
+
+pub mod native_title_history_display;
