@@ -41,7 +41,12 @@ impl SearchQuery {
             return Err(SearchError::UnsupportedQuery(c));
         }
         for c in raw.trim_matches(dotnet_space).chars() {
-            normalized.push(query_character(c));
+            if c == '\u{2026}' {
+                // The verified FormKC mapping expands the query only.
+                normalized.push_str("...");
+            } else {
+                normalized.push(query_character(c));
+            }
         }
         if !(1..=60).contains(&normalized.encode_utf16().count()) {
             return Err(SearchError::QueryLength);
@@ -211,12 +216,12 @@ fn fold_literal(text: &str) -> String {
 }
 
 // Exact finite punctuation set checked with the original helper on
-// .NET SDK 10.0.404 (13 code points, no general category inference).
+// .NET SDK 10.0.404 (17 code points, no general category inference).
 fn verified_cjk_punctuation(c: char) -> bool {
     matches!(
         c,
         '\u{00b7}' | '\u{3001}' | '\u{3002}' | '\u{3008}'..='\u{3011}'
-    )
+    ) || matches!(c, '\u{2014}' | '\u{2026}' | '\u{3014}' | '\u{3015}')
 }
 
 fn punctuation(c: char) -> bool {

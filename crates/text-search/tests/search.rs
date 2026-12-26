@@ -140,3 +140,65 @@ fn nearby_unverified_code_points_remain_unsupported() {
         ));
     }
 }
+
+#[test]
+fn four_additional_verified_punctuation_points_match_original_rank() {
+    use Rank::*;
+    for (c, normalized) in [
+        ('\u{2026}', "..."),
+        ('\u{2014}', "—"),
+        ('\u{3014}', "〔"),
+        ('\u{3015}', "〕"),
+    ] {
+        let raw = format!("中{c}文");
+        let literal = format!("中{normalized}文");
+        assert_eq!(rank("zw", &raw, 137), Some(InitialsPrefix));
+        assert_eq!(rank("zw", &format!("{c}中文"), 137), Some(InitialsInside));
+        assert_eq!(rank(&raw, &literal, 137), Some(NameExact));
+        assert_eq!(rank(&raw, &format!("{literal}尾"), 137), Some(NamePrefix));
+        assert_eq!(rank("中 文", &raw, 137), Some(AllWords));
+        assert_eq!(
+            rank(&format!("A{c}"), &format!("a{normalized}"), 137),
+            Some(NameExact)
+        );
+        assert_eq!(
+            rank(&format!("A{c}"), &format!("a{c}"), 137),
+            if c == '\u{2026}' {
+                None
+            } else {
+                Some(NameExact)
+            }
+        );
+    }
+    assert_eq!(rank("zw", "中+文", 137), None);
+    assert_eq!(rank("中…文", "中+文", 137), None);
+}
+
+#[test]
+fn ellipsis_normalizes_query_only_and_expansion_counts_utf16() {
+    use Rank::*;
+    assert_eq!(rank("中…文", "中…文", 137), None);
+    assert_eq!(rank("中…文", "中...文", 137), Some(NameExact));
+    assert_eq!(rank("…", "...", 137), Some(NameExact));
+    assert_eq!(rank("…", "…", 137), None);
+    assert_eq!(rank(&"…".repeat(20), &".".repeat(60), 137), Some(NameExact));
+    assert!(matches!(
+        SearchQuery::new(&"…".repeat(21)),
+        Err(SearchError::QueryLength)
+    ));
+}
+
+#[test]
+fn adjacent_unverified_punctuation_remains_unsupported() {
+    for c in ['\u{2013}', '\u{2025}', '\u{3013}', '\u{3016}'] {
+        let raw = format!("中{c}文");
+        assert!(matches!(
+            SearchQuery::new(&raw),
+            Err(SearchError::UnsupportedQuery(value)) if value == c
+        ));
+        assert!(matches!(
+            SearchQuery::new("zw").unwrap().rank(137, &raw),
+            Err(SearchError::UnsupportedName(value)) if value == c
+        ));
+    }
+}
