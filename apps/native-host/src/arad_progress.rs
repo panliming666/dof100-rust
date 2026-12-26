@@ -109,15 +109,15 @@ pub fn advance_campaign(
             if raid.scene == 2 {
                 continue;
             }
-            if !state.formation.contains_key(&raid.area) {
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                state.formation.entry(raid.area)
+            {
                 let pool = catalog
                     .campaign
                     .formations
                     .get(&raid.area)
                     .ok_or_else(invalid)?;
-                state
-                    .formation
-                    .insert(raid.area, random(pool.len())? as i32);
+                entry.insert(random(pool.len())? as i32);
             }
         }
     }
