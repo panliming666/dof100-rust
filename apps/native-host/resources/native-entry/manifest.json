@@ -1,7 +1,7 @@
 {
   "repository": "panliming666/dof100",
   "purpose": "Original C# literal templates and complete numeric durability metadata. Dynamic role fields come from committed native records.",
-  "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/S100LogBytes.cs",
+  "source": "100CN/02-\u5F00\u53D1\u6E90\u7801/\u7CBE\u7075\u7684\u8BD7\u6B4C/src/FreshRoot/S100LogBytes.cs",
   "assets": [
     {
       "size": 637,
@@ -22,7 +22,7 @@
   "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
   "catalog": {
     "source_sha256": "7715ba7e3391311d08cea6c8e595d9ce27361816675840c395f7e8c9c5806ef5",
-    "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/equipment-repair.json",
+    "source": "100CN/02-\u5F00\u53D1\u6E90\u7801/\u7CBE\u7075\u7684\u8BD7\u6B4C/src/FreshRoot/equipment-repair.json",
     "name": "DurabilityCatalog",
     "sha256": "4fca8d02bae8830c52e7e89d76bcb14fc70bb3f763a3dd089866a6f7573dcf39",
     "size": 356502,
@@ -30,8 +30,8 @@
   },
   "branch": "dev",
   "numeric_catalog": {
-    "workflow_run": 51988898946,
-    "sha256": "989cb55a381cec13c91c7ded5ae0fdab8f674aad52958951be9d8a2360b0c85e",
+    "workflow_run": 51991851973,
+    "sha256": "7bdc33c8a7892b39f5a5d5cf4b4a692d6ae1445005b1d4bf02fc38bc4169c361",
     "file": "arad-catalog.json",
     "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
   }

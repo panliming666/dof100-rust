@@ -4,6 +4,7 @@ use dof100_domain::native_encoded_name::{
 };
 use dof100_native_host::{
     adventure::NativeAdventureProfile,
+    adventure_account::{normalized_account, note_login},
     arad_catalog::AradCatalog,
     arad_packets::AradOverview,
     arad_progress::{advance_campaign, rollover_gabriel},
@@ -93,6 +94,54 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let entry = &source["Game"]["Entry"];
+    let account_cases = source["AdventureAccountCases"].as_array().unwrap();
+    assert_eq!(account_cases.len(), 8);
+    for case in account_cases {
+        let previous = (!case["Input"].is_null()).then_some(&case["Input"]);
+        let now = case["Now"].as_i64().unwrap();
+        assert_eq!(
+            normalized_account(previous, now).unwrap(),
+            case["Normalized"],
+            "source AdventureAccount period case {}",
+            case["Index"]
+        );
+        let mut actual = note_login(previous, now).unwrap();
+        let mut expected = case["After"].clone();
+        for data in [&mut actual, &mut expected] {
+            let text = data["ChallengeState"].as_str().unwrap();
+            if !text.is_empty() {
+                data["ChallengeState"] = serde_json::from_str(text).unwrap();
+            }
+        }
+        if actual["ChallengeState"].is_object() {
+            let old_text = previous
+                .and_then(|v| v["ChallengeState"].as_str())
+                .unwrap_or("");
+            let old: Value = if old_text.is_empty() {
+                serde_json::json!({})
+            } else {
+                serde_json::from_str(old_text).unwrap()
+            };
+            for (id, date) in expected["ChallengeState"]["Finished"]
+                .as_object_mut()
+                .unwrap()
+            {
+                if old["Finished"].get(id).is_none() {
+                    let time = date.as_i64().unwrap();
+                    assert!(time >= case["Before"].as_i64().unwrap() && time <= now);
+                    *date = serde_json::json!(now);
+                }
+            }
+        }
+        assert_eq!(
+            actual, expected,
+            "source native login/account save case {}",
+            case["Index"]
+        );
+    }
+    println!(
+        "NATIVE_ADVENTURE_ACCOUNT_CSHARP_PASS cases=8 login-save=actual balance-and-receipts=preserved"
+    );
     assert_eq!(
         serde_json::to_value(AradAccountState::read_native(None).unwrap()).unwrap(),
         entry["AradDefaults"]
