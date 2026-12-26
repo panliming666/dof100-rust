@@ -72,7 +72,7 @@ pub fn roster_body(rows: &[CharacterRecord], slots: u16, now: i64) -> Result<Vec
     Ok(body)
 }
 
-fn equipment_for_client(state: &Value, now: i64) -> Result<Vec<(u8, u32)>, StoreError> {
+pub(crate) fn equipment_for_client(state: &Value, now: i64) -> Result<Vec<(u8, u32)>, StoreError> {
     let mut result = Vec::new();
     if let Some(rows) = state.get("equipment").and_then(Value::as_array) {
         for row in rows {

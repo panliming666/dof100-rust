@@ -189,16 +189,16 @@ fn projected_inventory(
     Ok(rows)
 }
 
-fn apply_seal(attributes: &mut [u8; 143], state: &Value, slot: i32) {
+pub(crate) fn apply_seal(attributes: &mut [u8; 143], state: &Value, slot: i32) -> bool {
     let Some(seal) = state.get("unsealed").and_then(|v| v.get(slot.to_string())) else {
-        return;
+        return false;
     };
     let Some(count) = seal
         .get("count")
         .and_then(Value::as_i64)
         .filter(|&n| (1..=3).contains(&n))
     else {
-        return;
+        return false;
     };
     let fields = ["ids", "w1", "w2"];
     let mut values = Vec::new();
@@ -208,7 +208,7 @@ fn apply_seal(attributes: &mut [u8; 143], state: &Value, slot: i32) {
             .and_then(Value::as_array)
             .filter(|a| a.len() == count as usize)
         else {
-            return;
+            return false;
         };
         let Some(array) = array
             .iter()
@@ -219,7 +219,7 @@ fn apply_seal(attributes: &mut [u8; 143], state: &Value, slot: i32) {
             })
             .collect::<Option<Vec<_>>>()
         else {
-            return;
+            return false;
         };
         values.push(array);
     }
@@ -228,6 +228,7 @@ fn apply_seal(attributes: &mut [u8; 143], state: &Value, slot: i32) {
     for (field, values) in values.iter().enumerate() {
         attributes[62 + field * 3..62 + field * 3 + values.len()].copy_from_slice(values);
     }
+    true
 }
 
 /// Main N13 from the actual account pool and stored role, preserving the two

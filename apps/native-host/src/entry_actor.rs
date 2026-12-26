@@ -238,8 +238,9 @@ pub fn detailed_actor(
         let current = state
             .get("durability")
             .and_then(|v| v.get((65536 + u32::from(slot)).to_string()))
-            .map_or(Some(i64::from(maximum)), Value::as_i64)
-            .ok_or(StoreError::InvalidRecord)?;
+            .and_then(Value::as_i64)
+            .filter(|&n| (0..=i64::from(i32::MAX)).contains(&n))
+            .unwrap_or(i64::from(maximum));
         record[10..12]
             .copy_from_slice(&(current.clamp(0, i64::from(maximum)) as u16).to_le_bytes());
         body.extend(record);

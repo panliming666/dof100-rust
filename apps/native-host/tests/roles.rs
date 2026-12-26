@@ -16,6 +16,7 @@ use dof100_native_host::{
     entry_selection::ordinary_selection_bodies,
     entry_static::{TownLiteral, channel1_body, town86_body},
     inventory::{arad_inventory_body, main_bag_body},
+    pet_inventory::{pet_bag_body, pet_details_body, read_pets},
     quests::{NativeQuestCatalog, QuestEnvironment},
     roster::roster_body,
     skills::{NativeTpCatalog, skill19_body},
@@ -24,6 +25,7 @@ use dof100_native_host::{
         AccountRecord, AccountRepository, CharacterRecord, NativeAccountSnapshot,
         NativeMysqlConfig, NativeMysqlStore,
     },
+    worn_inventory::ordinary_worn13_and_weapon14,
 };
 use dof100_wire::{NativeCreation5Accepted, NativeCreation5Reply};
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
@@ -102,6 +104,31 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let worn_cases = source["WornCases"].as_array().unwrap();
+    assert!(worn_cases.len() >= 94);
+    for (index, case) in worn_cases.iter().enumerate() {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let (worn, weapon) =
+            ordinary_worn13_and_weapon14(&row, case["Now"].as_i64().unwrap()).unwrap();
+        let pets = read_pets(&row).unwrap();
+        for (key, actual) in [
+            ("Worn", worn),
+            ("Weapon", weapon),
+            ("PetBag", pet_bag_body(&pets).unwrap()),
+            ("PetDetails", pet_details_body(&pets).unwrap()),
+        ] {
+            assert_eq!(
+                actual,
+                STANDARD.decode(case[key].as_str().unwrap()).unwrap(),
+                "actual original {key} case {index} job{}",
+                row.job
+            );
+        }
+    }
+    println!(
+        "NATIVE_WORN_PET_CSHARP_PASS cases={} cache=13,14 seals=canonical-and-legacy durability=source pets=actual",
+        worn_cases.len()
+    );
     let challenge_catalog = ChallengeCatalog::pinned().unwrap();
     let pinned_rules: Value = serde_json::from_slice(include_bytes!(
         "../resources/native-entry/challenge-rules.json"
