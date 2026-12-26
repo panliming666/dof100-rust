@@ -1,4 +1,7 @@
 /target/
+/.csharp-reference/
+/tools/csharp-wire-oracle/bin/
+/tools/csharp-wire-oracle/obj/
 /artifacts/
 .env
 .env.*

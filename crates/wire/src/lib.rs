@@ -1,8 +1,14 @@
-//! C# 基线中观察到的通用帧布局及少量普通业务消息体。
-//! 只做独立离线解析、普通完整性校验及有限业务帧编码；不认证输入、不建立连接、无登录或加密处理。
+//! C# dev 帧布局、业务消息体和实际流式传输。
+//! native_transport 对齐 Wire.cs 的登录/频道普通帧与压缩标记；身份验证由上层完成。
+//! 原有 transport API 保留其普通离线范围，供既有业务合同使用。
 use std::{error::Error, fmt};
 
+mod native_transport;
 mod transport;
+pub use native_transport::{
+    NativeClientPacket, NativeServerWriter, decode_native_client_packet,
+    encode_native_server_packet, read_native_client_packet,
+};
 pub use transport::{
     CheckedFrame, CheckedOwnedFrame, FrameAssembler, check_exact, check_prefix, checksum,
     encode_c19_fixture, encode_inventory_frame, encode_server_body_frame,
