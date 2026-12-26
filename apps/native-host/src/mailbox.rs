@@ -173,6 +173,17 @@ pub fn prepare_mail(
     for (key, value) in defaults.as_object().ok_or_else(invalid)? {
         map.entry(key.clone()).or_insert_with(|| value.clone());
     }
+    if doc["Level100Deliveries"].is_null() {
+        doc["Level100Deliveries"] = json!([]);
+    }
+    let next = doc["NextId"].as_u64().ok_or_else(invalid)?.max(1);
+    doc["NextId"] = json!(next);
+    if doc["BotGoldPool"].as_i64().ok_or_else(invalid)? <= 0
+        && doc["BotListedCount"].as_i64().ok_or_else(invalid)? == 0
+        && doc["BotBoughtCount"].as_i64().ok_or_else(invalid)? == 0
+    {
+        doc["BotGoldPool"] = json!(5_000_000_000i64);
+    }
     if doc.get("Pending").is_some_and(|v| !v.is_null()) {
         return Err(invalid());
     }

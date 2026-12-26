@@ -224,7 +224,8 @@ internal static class NativeGameOracle
                     if(history>=5)state["level100_highest_mail_sent"]=false;
                     if(history==6||history==7){
                         var mailbox=JsonNode.Parse(store.ReadNativeDocument("auction-mailbox")!)!.AsObject();
-                        mailbox[history==6?"Level100Deliveries":"Mails"]=new JsonArray();
+                        if(history==6){mailbox["Level100Deliveries"]=null;mailbox["NextId"]=0;mailbox["BotGoldPool"]=0;}
+                        else mailbox["Mails"]=new JsonArray();
                         store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(mailbox));
                         typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);
                     }
