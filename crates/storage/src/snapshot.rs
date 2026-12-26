@@ -126,7 +126,7 @@ impl<'a> SnapshotCodec<'a> {
                 out.push(0);
             }
             Some(fatigue) => {
-                ensure_space(&out, 14)?;
+                ensure_space(&out, if fatigue.day().is_some() { 14 } else { 6 })?;
                 out.push(1);
                 out.extend_from_slice(&fatigue.limit().to_le_bytes());
                 out.extend_from_slice(&fatigue.remaining().to_le_bytes());
