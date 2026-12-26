@@ -7,6 +7,7 @@ use dof100_native_host::{
     arad_catalog::AradCatalog,
     arad_packets::AradOverview,
     arad_progress::{advance_campaign, rollover_gabriel},
+    arad_roster::synchronize_owned,
     arad_state::AradAccountState,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
     inventory::main_bag_body,
@@ -182,6 +183,23 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
         "NATIVE_ARAD_PACKETS_CSHARP_PASS cases=9 notifications=9 active-and-ready-raid=true render=read-only"
     );
     let progress_cases = source["Game"]["AradProgressCases"].as_array().unwrap();
+    let sync_cases = source["Game"]["AradSyncCases"].as_array().unwrap();
+    assert_eq!(sync_cases.len(), 6);
+    for case in sync_cases {
+        let state: AradAccountState = serde_json::from_value(case["Before"].clone()).unwrap();
+        let characters: Vec<CharacterRecord> =
+            serde_json::from_value(case["Characters"].clone()).unwrap();
+        let actual =
+            synchronize_owned(&state, &characters, &catalog, case["Now"].as_i64().unwrap())
+                .unwrap();
+        assert_eq!(
+            serde_json::to_value(actual).unwrap(),
+            case["After"],
+            "actual original Arad roster sync case {}",
+            case["Index"]
+        );
+    }
+    println!("NATIVE_ARAD_SYNC_CSHARP_PASS cases=6 progress-preserved=true avatars-and-jade=true");
     assert_eq!(progress_cases.len(), 10);
     for case in progress_cases {
         let mut state: AradAccountState = serde_json::from_value(case["Before"].clone()).unwrap();

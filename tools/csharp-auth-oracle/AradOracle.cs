@@ -5,6 +5,43 @@ using FreshRoot;
 // Variations are disposable input fixtures, never runtime response tables.
 internal static class NativeAradOracle
 {
+    internal static object[] Synchronize(CharRow player,string saved)
+    {
+        var cases=new List<object>();
+        for(int index=0;index<6;index++)
+        {
+            var state=JsonSerializer.Deserialize<AradAccount>(saved)!;
+            var hero=state.Roster.Heroes[0];hero.Exp=123456;hero.RewardLevel=10;
+            state.Roster.Heroes.Add(new AradUnit{Id=hero.Id,Job=0,Grow=1,Grade=5,Exp=999999,RewardLevel=30});
+            state.Roster.Heroes.Add(new AradUnit{Id=65500,Job=0,Grow=1,Grade=5,Exp=99});
+            state.Roster.Mercenaries.Add(new AradUnit{Id=1,Job=0,Grow=1,Grade=1});
+            AradSeat[] seats=[new((uint)player.Id,0,7),new(65500,0,8),new(0,1,9),new((uint)player.Id,1,10)];
+            state.Roster.Presets=[new(1,"保留队名",seats)];
+            state.Current=new(0,"",seats.ToArray());
+            var json=System.Text.Json.Nodes.JsonNode.Parse(player.StateJson)!.AsObject();
+            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if(index==1){
+                json["worn_avatars"]=JsonSerializer.SerializeToNode(new long[][]{[0,100,3,0,0],[0,101,3,0,0],[1,102,1,now-8*86400,0],[2,103,2,now,0],[3,104,0,0,0]});
+                json["jade_inventory"]=JsonSerializer.SerializeToNode(new[]{new JadeItem(200,490016000,new byte[153])});
+            }
+            if(index==2){
+                var equipment=CharStore.GetEquipment(player).Select(e=>new long[]{e.EquipSlot,e.ItemId}).ToList();
+                equipment.AddRange(equipment.Select(e=>e.ToArray()).ToArray());
+                json["equipment"]=JsonSerializer.SerializeToNode(equipment);
+                var first=equipment[0];json["equipment_craft"]=JsonSerializer.SerializeToNode(new Dictionary<string,object>{{(65536+first[0]).ToString(),new{Item=first[1],GrowthUntil=now-1}}});
+            }
+            if(index==3)json["equipment"]=new System.Text.Json.Nodes.JsonArray();
+            if(index==5)json["grow_type"]=0x31;
+            var row=player with{StateJson=json.ToJsonString()};
+            CharRow[] rows=index==4?[]:[row];
+            var before=JsonSerializer.SerializeToElement(state);
+            AradRoster.Sync(state.Roster,rows);
+            for(int j=0;j<state.Current.Seats.Length;j++)if(AradRoster.Resolve(state.Roster,state.Current.Seats[j])==null)state.Current.Seats[j]=default;
+            cases.Add(new{Index=index,Before=before,After=state,Characters=rows,Now=now});
+        }
+        Console.WriteLine($"CSHARP_ARAD_SYNC_SOURCE_PASS cases={cases.Count} progress-preserved=true avatars-and-jade=true");
+        return cases.ToArray();
+    }
     internal static object[] Advance(string saved)
     {
         const long now=1798300200;
