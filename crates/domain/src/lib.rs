@@ -397,6 +397,7 @@ pub mod native_dgn3_xp;
 pub mod native_disassembly_activity;
 pub mod native_job9_tutorial_starter_wear;
 pub mod native_job9_tutorial_wear_scope;
+pub mod native_observed_gitee_experience;
 pub mod native_shared_collection;
 pub mod native_shared_handin3622;
 pub mod native_shared_npc_materials;
