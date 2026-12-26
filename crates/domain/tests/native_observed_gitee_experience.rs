@@ -35,7 +35,10 @@ fn raw_type_and_event_saturate_independently_without_wrap() {
     assert_eq!(estimate(max, 200, 100, 3, 100), (max, max));
     assert_eq!(estimate(max, max, 112, 0, 1), (max, max));
     assert_eq!(estimate(2_147_483_648, 100, 100, 1, 1), (max, max));
-    assert_eq!(estimate(2_147_483_648, 100, 100, 0, 2), (2_147_483_648, max));
+    assert_eq!(
+        estimate(2_147_483_648, 100, 100, 0, 2),
+        (2_147_483_648, max)
+    );
 }
 
 #[test]
