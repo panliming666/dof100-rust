@@ -1,5 +1,6 @@
 //! Original AdventureAccount defaults and period/login updates. Unknown data survives.
 use crate::store::{StoreError, fatigue_day};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_domain::FatigueDay;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -7,6 +8,24 @@ use std::collections::{BTreeMap, BTreeSet};
 
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
+}
+pub fn weekly_dungeons_body(account: &Value) -> Result<[u8; 5], StoreError> {
+    const DEFAULT: [u8; 5] = [27, 26, 19, 22, 24];
+    let Some(stored) = account.get("WeeklyDungeons").filter(|v| !v.is_null()) else {
+        return Ok(DEFAULT);
+    };
+    let bytes = STANDARD
+        .decode(stored.as_str().ok_or_else(invalid)?)
+        .map_err(|_| invalid())?;
+    let mut seen = BTreeSet::new();
+    if bytes.len() != 5
+        || !bytes
+            .iter()
+            .all(|&id| id == 255 || matches!(id,0|1|4|6..=15|17|19..=27) && seen.insert(id))
+    {
+        return Ok(DEFAULT);
+    }
+    bytes.try_into().map_err(|_| invalid())
 }
 fn int(value: &Value, name: &str) -> Result<i32, StoreError> {
     value

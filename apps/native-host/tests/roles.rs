@@ -4,12 +4,13 @@ use dof100_domain::native_encoded_name::{
 };
 use dof100_native_host::{
     adventure::NativeAdventureProfile,
-    adventure_account::{normalized_account, note_login},
+    adventure_account::{normalized_account, note_login, weekly_dungeons_body},
     arad_catalog::AradCatalog,
     arad_packets::AradOverview,
     arad_progress::{advance_campaign, rollover_gabriel},
     arad_roster::synchronize_owned,
     arad_state::AradAccountState,
+    elite::elite1762_body,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
     entry_selection::ordinary_selection_bodies,
     entry_static::{TownLiteral, channel1_body, town86_body},
@@ -19,7 +20,8 @@ use dof100_native_host::{
     skills::{NativeTpCatalog, skill19_body},
     skins::{InstantEmotes, skin_packets},
     store::{
-        AccountRecord, AccountRepository, CharacterRecord, NativeMysqlConfig, NativeMysqlStore,
+        AccountRecord, AccountRepository, CharacterRecord, NativeAccountSnapshot,
+        NativeMysqlConfig, NativeMysqlStore,
     },
 };
 use dof100_wire::{NativeCreation5Accepted, NativeCreation5Reply};
@@ -99,6 +101,40 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let elite_cases = source["EliteCases"].as_array().unwrap();
+    assert_eq!(elite_cases.len(), 6);
+    for case in elite_cases {
+        let account = case["Account"].as_str().unwrap().to_owned();
+        let snapshot = NativeAccountSnapshot {
+            revision: 0,
+            globals: serde_json::json!({"AdventureAccounts":{account.clone():{"EliteState":case["EliteState"]}}}),
+            account: AccountRecord {
+                id: account,
+                created: 0,
+                password_hash: None,
+                other: Default::default(),
+            },
+            characters: serde_json::from_value(case["Rows"].clone()).unwrap(),
+        };
+        assert_eq!(
+            elite1762_body(&snapshot, case["Now"].as_i64().unwrap()).unwrap(),
+            STANDARD.decode(case["Body"].as_str().unwrap()).unwrap(),
+            "actual original elite party case {}",
+            case["Index"]
+        );
+    }
+    let weekly_cases = source["WeeklyCases"].as_array().unwrap();
+    assert_eq!(weekly_cases.len(), 6);
+    for (index, case) in weekly_cases.iter().enumerate() {
+        assert_eq!(
+            weekly_dungeons_body(&case["Account"]).unwrap().as_slice(),
+            STANDARD.decode(case["Body"].as_str().unwrap()).unwrap(),
+            "actual weekly read case {index}"
+        );
+    }
+    println!(
+        "NATIVE_ELITE_WEEKLY_CSHARP_PASS elite=6 weekly=6 holes=preserved deployed=source reset=view-only"
+    );
     let skin_cases = source["SkinCases"].as_array().unwrap();
     assert_eq!(skin_cases.len(), 25);
     let skin_catalog = AradCatalog::pinned().unwrap();
