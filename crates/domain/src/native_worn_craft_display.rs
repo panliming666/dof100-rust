@@ -114,3 +114,58 @@ pub fn original_forge_success_raw(rank_index: u8) -> Option<u16> {
     const SUCCESS: [u16; 8] = [10000, 5000, 5000, 3000, 3000, 1500, 1500, 750];
     SUCCESS.get(usize::from(rank_index)).copied()
 }
+
+/// Original non-remodel craft-only fame contribution from
+/// GrowthDungeons.WornFame.cs (accepted C# blob
+/// f7730e5efe8b6a33bcfb72c6ae9604e9355febc8, lines 10–43).
+///
+/// All inputs are independent, supplied numeric observations. Only source
+/// slots 11–23, rarity 0–7, upgrade rank 0–31 and forge rank 0–8 are
+/// supported; no unknown template/rank is inferred. This is not total
+/// fame, item selection, equipment mutation, or any admission decision.
+/// Other contribution sources and remodel conversion are excluded.
+pub fn observed_nonremodel_craft_fame(
+    slot: u8,
+    rarity: u8,
+    upgrade_type: i32,
+    rank: u8,
+    forge: u8,
+) -> Option<u32> {
+    if !(11..=23).contains(&slot) || rarity > 7 || rank > 31 || forge > 8 {
+        return None;
+    }
+    if slot == 17 {
+        return Some(0);
+    }
+    const WEIGHTS: [u32; 8] = [100, 100, 130, 156, 190, 100, 180, 200];
+    const FORGE_FAME: [[u8; 8]; 8] = [
+        [5, 5, 7, 8, 10, 5, 10, 11],
+        [11, 11, 14, 17, 20, 11, 19, 21],
+        [19, 19, 24, 29, 35, 19, 34, 37],
+        [21, 21, 28, 33, 41, 21, 38, 43],
+        [27, 27, 35, 42, 51, 27, 48, 53],
+        [29, 29, 38, 46, 56, 29, 53, 59],
+        [32, 32, 42, 50, 61, 32, 58, 64],
+        [35, 35, 45, 54, 66, 35, 62, 69],
+    ];
+    let part = match slot {
+        11 => 8,
+        12..=16 => 3,
+        18..=20 => 4,
+        21..=23 => 5,
+        _ => return None,
+    };
+    let rarity_index = usize::from(rarity);
+    let ordinary = if (0..=4).contains(&upgrade_type) && rank > 0 {
+        (4 * u32::from(rank) * part * WEIGHTS[rarity_index] + 600) / 1200
+    } else {
+        0
+    };
+    let separate_forge = if slot == 11 && forge > 0 {
+        u32::from(FORGE_FAME[usize::from(forge - 1)][rarity_index])
+    } else {
+        0
+    };
+    // The two corresponding weapon contributions are not cumulative.
+    Some(ordinary.max(separate_forge))
+}
