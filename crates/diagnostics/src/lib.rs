@@ -110,3 +110,99 @@ pub fn comparison_scores(input: ComparisonInput) -> Result<ComparisonScores, Com
         independent_intelligence: score(intelligence, independent, input.has_weapon)?,
     })
 }
+
+/// Finite synthetic list bound for this diagnostics calculation, not a
+/// gameplay or equipment limit.
+pub const COMPARISON_FACTOR_LIMIT: usize = 64;
+const DECIMAL_COEFFICIENT_MAX: i128 = (1_i128 << 96) - 1;
+const DECIMAL_SCALE_MAX: u8 = 28;
+
+/// Exact signed decimal value: coefficient / 10^scale, without trailing
+/// fractional zeros. This restricted value is not a generic Decimal type.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExactComparisonFactor {
+    pub coefficient: i128,
+    pub scale: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CompoundComparisonError {
+    TooManyFactors,
+    UnrepresentableDecimal,
+    ArithmeticOverflow,
+}
+
+const COMPARISON_ONE: ExactComparisonFactor = ExactComparisonFactor {
+    coefficient: 1,
+    scale: 0,
+};
+
+fn normalize_product(
+    mut left: i128,
+    mut right: i128,
+    mut scale: u8,
+) -> Result<ExactComparisonFactor, CompoundComparisonError> {
+    use CompoundComparisonError::{ArithmeticOverflow, UnrepresentableDecimal};
+    if left == 0 || right == 0 {
+        return Ok(ExactComparisonFactor {
+            coefficient: 0,
+            scale: 0,
+        });
+    }
+
+    // Cancel decimal trailing-zero factors before multiplying. Cross
+    // cancellation also handles products whose operands separately have
+    // no trailing zero, without risking an avoidable wide overflow.
+    while scale > 0 {
+        if left % 10 == 0 {
+            left /= 10;
+        } else if right % 10 == 0 {
+            right /= 10;
+        } else if left % 2 == 0 && right % 5 == 0 {
+            left /= 2;
+            right /= 5;
+        } else if left % 5 == 0 && right % 2 == 0 {
+            left /= 5;
+            right /= 2;
+        } else {
+            break;
+        }
+        scale -= 1;
+    }
+    if scale > DECIMAL_SCALE_MAX {
+        return Err(UnrepresentableDecimal);
+    }
+    let coefficient = left.checked_mul(right).ok_or(ArithmeticOverflow)?;
+    if !(-DECIMAL_COEFFICIENT_MAX..=DECIMAL_COEFFICIENT_MAX).contains(&coefficient) {
+        return Err(UnrepresentableDecimal);
+    }
+    Ok(ExactComparisonFactor { coefficient, scale })
+}
+
+/// Compound explicitly supplied, synthetic percentage observations, in
+/// their original order. Disabled effects return exactly one without
+/// examining the list. Enabled effects require every intermediate result
+/// to fit the exact signed .NET Decimal coefficient/scale domain; this
+/// intentionally rejects cases that would require Decimal rounding.
+/// No skill state, actual combat effects or authority is represented.
+pub fn compound_comparison_percentages(
+    include_effects: bool,
+    observed_percentages: &[i32],
+) -> Result<ExactComparisonFactor, CompoundComparisonError> {
+    use CompoundComparisonError as E;
+    if !include_effects {
+        return Ok(COMPARISON_ONE);
+    }
+    if observed_percentages.len() > COMPARISON_FACTOR_LIMIT {
+        return Err(E::TooManyFactors);
+    }
+    let mut current = COMPARISON_ONE;
+    for &percent in observed_percentages {
+        let factor = i128::from(percent)
+            .checked_add(100)
+            .ok_or(E::ArithmeticOverflow)?;
+        let scale = current.scale.checked_add(2).ok_or(E::ArithmeticOverflow)?;
+        current = normalize_product(current.coefficient, factor, scale)?;
+    }
+    Ok(current)
+}
