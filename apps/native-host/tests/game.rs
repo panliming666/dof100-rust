@@ -582,6 +582,25 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                 let row: CharacterRecord =
                     serde_json::from_value(operation["Row"].clone()).unwrap();
                 assert_eq!((row.id, row.account_id.as_str()), (1, "tcp_account"));
+                for (index, account) in operation["OtherAccounts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                {
+                    sql.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,:ordinal,:record) AS incoming ON DUPLICATE KEY UPDATE snapshot_json=incoming.snapshot_json", params!{"id"=>account["Id"].as_str().unwrap(),"ordinal"=>index+1,"record"=>account.to_string()}).unwrap();
+                }
+                sql.query_drop("DELETE FROM cn100_characters WHERE account_id<>'tcp_account'")
+                    .unwrap();
+                for (index, other) in operation["OtherRows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                {
+                    let other: CharacterRecord = serde_json::from_value(other.clone()).unwrap();
+                    sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:account,:slot,:name,:ordinal,:record)", params!{"id"=>other.id,"account"=>&other.account_id,"slot"=>other.slot,"name"=>&other.name,"ordinal"=>index+1,"record"=>serde_json::to_string(&other).unwrap()}).unwrap();
+                }
                 sql.exec_drop("UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=1 AND account_id='tcp_account'",params!{"row"=>serde_json::to_string(&row).unwrap()}).unwrap();
                 sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>operation["World"]["Revision"].as_i64().unwrap(),"globals"=>operation["World"]["Globals"].to_string()}).unwrap();
                 sql.query_drop("DELETE FROM cn100_documents").unwrap();
@@ -870,7 +889,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "reconciled existing character state"
     );
     println!(
-        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=31 history=2,50,99,100 guild=14 first,repeat,period,future expiry=partial,locked,empty circles=ordered,normalized readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
+        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=32 history=2,50,99,100 guild=14 cross-account=true first,repeat,period,future expiry=partial,locked,empty circles=ordered,normalized,cached readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
     );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"

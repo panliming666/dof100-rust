@@ -9,10 +9,14 @@ internal static class NativeGuildOracle
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     private static object File(CharStore store)=>typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;
     internal static GuildBook? Book(CharStore store)=>(GuildBook?)File(store).GetType().GetProperty("Guilds")!.GetValue(File(store));
+    internal static CharRow[] OtherRows(CharStore store,string owner)=>((List<CharRow>)File(store).GetType().GetProperty("Characters")!.GetValue(File(store))!).Where(r=>r.AccountId!=owner).ToArray();
+    internal static object OtherAccounts(CharStore store,string owner)=>((IEnumerable<AccountRow>)File(store).GetType().GetProperty("Accounts")!.GetValue(File(store))!).Where(a=>a.Id!=owner).ToArray();
     private static void Save(CharStore store,GuildBook? book,List<CharRow> rows){
         var old=File(store);var next=old.GetType().GetMethod("StageRoster")!.Invoke(old,null)!;
         next.GetType().GetProperty("Guilds")!.SetValue(next,book);
         next.GetType().GetProperty("Characters")!.SetValue(next,rows);
+        var nextId=next.GetType().GetProperty("NextCharId")!;
+        nextId.SetValue(next,Math.Max((int)nextId.GetValue(next)!,rows.Select(r=>r.Id).DefaultIfEmpty(0).Max()+1));
         typeof(CharStore).GetMethod("SaveFile",Private)!.Invoke(store,[next]);
     }
     internal static CharRow Seed(CharStore store,CharRow row,int variant,bool peers=false){
