@@ -570,6 +570,8 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let mut history_cases = 0;
     let mut history_checks = 0;
     let mut mail_rollback_checked = false;
+    let mut grave_rollback_checked = false;
+    let mut festival_checks = 0;
     for (step, operation) in town["Operations"].as_array().unwrap().iter().enumerate() {
         clock
             .0
@@ -614,6 +616,36 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     assert_eq!(store.world_globals().unwrap(), before);
                     mail_rollback_checked = true;
                 }
+                let owes_grave = operation["Documents"].as_array().unwrap().iter().any(|d| {
+                    let debt = &d["Payload"]["Festivals"]["tcp_account"]["Grave"]["Due"]
+                        [row.id.to_string()];
+                    debt["Amount"].as_i64().is_some_and(|v| v > 0)
+                        || debt["Jar"].as_u64().is_some_and(|v| v > 0)
+                });
+                if owes_grave && !grave_rollback_checked {
+                    let before = store.world_globals().unwrap();
+                    let mailbox = store.native_document("auction-mailbox").unwrap();
+                    sql.query_drop("CREATE TRIGGER reject_grave_admission BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='expected grave recovery rollback'").unwrap();
+                    assert!(matches!(
+                        store.prepare_ordinary_town_entry(
+                            &row,
+                            (clock.0.load(Ordering::SeqCst) / 1000) as i64,
+                            true,
+                            false
+                        ),
+                        Err(StoreError::Unavailable)
+                    ));
+                    sql.query_drop("DROP TRIGGER reject_grave_admission")
+                        .unwrap();
+                    assert_eq!(
+                        store.native_document("auction-mailbox").unwrap(),
+                        mailbox,
+                        "debt removal and reward mail both rolled back"
+                    );
+                    assert_eq!(store.characters("tcp_account").unwrap()[0], row);
+                    assert_eq!(store.world_globals().unwrap(), before);
+                    grave_rollback_checked = true;
+                }
                 history_cases += 1;
             }
             "native-check" => {
@@ -642,6 +674,12 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                             .unwrap(),
                         &document["Payload"],
                     );
+                    if document["Payload"]["Festivals"]
+                        .get("tcp_account")
+                        .is_some()
+                    {
+                        festival_checks += 1;
+                    }
                 }
             }
             "http" => assert_eq!(
@@ -738,16 +776,27 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "actual source competing-character case executed"
     );
     assert_eq!(
-        history_cases, 8,
+        history_cases, 15,
         "old native records actually selected over TCP"
     );
     assert_eq!(
-        history_checks, 8,
+        history_checks, 15,
         "each existing character state was committed before exit"
     );
     assert!(
         mail_rollback_checked,
         "level100 mail and character transaction rollback executed"
+    );
+    assert!(
+        grave_rollback_checked,
+        "actual grave debt and mail rollback executed"
+    );
+    assert_eq!(
+        festival_checks, 7,
+        "all shared activity entry checkpoints executed"
+    );
+    println!(
+        "NATIVE_FESTIVAL_TRANSACTION_PASS cases=7 period=current,past,future debt=owed,repeat,empty,other-owner rollback=actual state=durable"
     );
     println!(
         "NATIVE_LEVEL100_MAIL_TRANSACTION_PASS rollback=actual receipt=atomic cases=new,repeat,repair,legacy,deleted"
@@ -779,7 +828,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "reconciled existing character state"
     );
     println!(
-        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=10 history=2,50,99,100 mail=new,repeat,repair,legacy,deleted readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
+        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=17 history=2,50,99,100 mail=new,repeat,repair,legacy,deleted festival=current,past,future,owed,repeat,empty,other-owner readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
     );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"

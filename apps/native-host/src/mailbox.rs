@@ -1,5 +1,8 @@
 //! Original level-100 delivery and unread count, planned before admission commits.
-use crate::store::{CharacterRecord, StoreError};
+use crate::{
+    festival::NativeFestivalCatalog,
+    store::{CharacterRecord, StoreError},
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -12,11 +15,82 @@ pub struct TownMailbox {
     pub before: u16,
     pub after: u16,
     pub created: bool,
+    pub festival: Option<Value>,
+    pub grave: Option<GraveNotice>,
+}
+pub struct GraveNotice {
+    pub after: u16,
+    pub text: String,
+    pub pending: bool,
 }
 pub struct MailPlan {
     pub document: Option<Value>,
     pub character: CharacterRecord,
     pub notifications: TownMailbox,
+}
+fn recover_grave(
+    doc: &mut Value,
+    account: &mut Value,
+    row: &CharacterRecord,
+    now: i64,
+    catalog: &NativeFestivalCatalog,
+) -> Result<Option<GraveNotice>, StoreError> {
+    if row.level < 100 {
+        return Ok(None);
+    }
+    let key = row.id.to_string();
+    let Some(due) = account["Grave"]["Due"].get(&key) else {
+        return Ok(None);
+    };
+    let amount = due["Amount"]
+        .as_i64()
+        .and_then(|v| i32::try_from(v).ok())
+        .ok_or_else(invalid)?;
+    let jar = due["Jar"]
+        .as_u64()
+        .and_then(|v| u32::try_from(v).ok())
+        .ok_or_else(invalid)?;
+    if amount <= 0 && jar == 0 {
+        return Ok(Some(GraveNotice {
+            after: 0,
+            text: "冥灵之塔奖励已保留，重新进入角色时会再次投递。".into(),
+            pending: true,
+        }));
+    }
+    let mut items = Vec::new();
+    let mut receipt = Vec::new();
+    if amount > 0 {
+        items.push((490020926u32, i64::from(amount)));
+        receipt.push(format!("古旧的金色硬币 ×{amount}"));
+    }
+    if jar > 0 {
+        items.push((jar, 1));
+        receipt.push(format!(
+            "{} ×1",
+            catalog
+                .jar_name(jar)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("物品 {}", jar as i32))
+        ));
+    }
+    let id = doc["NextId"].as_u64().ok_or_else(invalid)?;
+    doc["NextId"] = json!(id.checked_add(1).ok_or_else(invalid)?);
+    let attachments=items.into_iter().map(|(id,count)|json!({"RawItem":null,"Transfer":null,"ItemId":id,"Count":count,"Claimed":false})).collect::<Vec<_>>();
+    let mail = json!({"Id":id,"ToCharId":row.id,"ToAccount":row.account_id,"Sender":"希莫娜","Title":"冥灵之塔","Body":"冥灵之塔通关奖励已送达， 请查收~","Gold":0,"Cera":0,"Items":attachments,"CreatedAt":now,"ExpiresAt":now.checked_add(30*86400).ok_or_else(invalid)?,"Read":false,"Claimed":false,"GoldClaimed":false,"Saved":false});
+    doc["Mails"].as_array_mut().ok_or_else(invalid)?.push(mail);
+    account["Grave"]["Due"]
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .remove(&key);
+    let history = doc["History"].as_array_mut().ok_or_else(invalid)?;
+    if history.len() > 2000 {
+        history.drain(..history.len() - 2000);
+    }
+    Ok(Some(GraveNotice {
+        after: unread(doc, row, now)?,
+        text: format!("冥灵之塔 · {} 已寄至本角色邮箱。", receipt.join("、")),
+        pending: false,
+    }))
 }
 fn default_document() -> Value {
     json!({"NextId":1,"Listings":[],"Bids":[],"History":[],"Mails":[],"GmDeliveries":{},
@@ -192,15 +266,15 @@ pub fn prepare_mail(
             return Err(invalid());
         }
     }
-    // The remaining festival publishers require their original account views.
-    // Unrelated owners' documents and all unknown fields remain untouched.
-    if doc
-        .get("Festivals")
-        .and_then(|v| v.get(&row.account_id))
-        .is_some_and(|v| !v.is_null())
-    {
-        return Err(invalid());
-    }
+    let catalog = NativeFestivalCatalog::pinned()?;
+    let saved_festival = doc["Festivals"]
+        .as_object()
+        .ok_or_else(invalid)?
+        .get(&row.account_id)
+        .filter(|v| !v.is_null());
+    let has_festival = saved_festival.is_some();
+    let mut festival = catalog.normalize_account(saved_festival)?;
+    catalog.require_supported(&festival)?;
     let before = unread(&doc, row, now)?;
     let mut character = row.clone();
     let mut created = false;
@@ -257,6 +331,14 @@ pub fn prepare_mail(
         character.state_json = state.to_string();
     }
     let after = unread(&doc, &character, now)?;
+    let grave = recover_grave(&mut doc, &mut festival, &character, now, catalog)?;
+    changed |= grave.as_ref().is_some_and(|g| !g.pending);
+    if changed && has_festival {
+        doc["Festivals"]
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .insert(row.account_id.clone(), festival.clone());
+    }
     Ok(MailPlan {
         document: if changed {
             Some(doc)
@@ -268,6 +350,8 @@ pub fn prepare_mail(
             before,
             after,
             created,
+            festival: Some(festival),
+            grave,
         },
     })
 }

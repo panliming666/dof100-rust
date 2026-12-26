@@ -41,10 +41,6 @@ jobs:
       - name: Build and check independent native host
         run: |
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          # Bootstrap the newly selected JSON map feature in Actions only.
-          cargo +1.88.0 metadata --format-version 1 --manifest-path apps/native-host/Cargo.toml > /dev/null
-          mkdir -p artifacts/auth
-          cp apps/native-host/Cargo.lock artifacts/auth/native-Cargo.lock
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
           cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline
@@ -132,6 +128,7 @@ jobs:
           grep -F 'NATIVE_DAILY_FATIGUE_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'NATIVE_LEVEL100_MAIL_ITEMS_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'NATIVE_OZMA_DRAFT_CSHARP_PASS' artifacts/auth/roles.log
+          grep -F 'NATIVE_FESTIVAL_VIEW_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'NATIVE_SELECTION_COMPONENTS_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'NATIVE_SKILL_PANEL_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'NATIVE_SKIN_CSHARP_PASS' artifacts/auth/roles.log
@@ -148,6 +145,7 @@ jobs:
           grep -F 'NATIVE_COMPLETE_ENTRY_CSHARP_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_TCP_TOWN_CSHARP_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_LEVEL100_MAIL_TRANSACTION_PASS' artifacts/auth/game.log
+          grep -F 'NATIVE_FESTIVAL_TRANSACTION_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_FRESH_ENTRY_PASS' artifacts/auth/game.log
           git -C .csharp-reference rev-parse HEAD > artifacts/auth/source-dev-commit.txt

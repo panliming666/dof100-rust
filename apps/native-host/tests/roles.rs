@@ -495,6 +495,60 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
         );
     }
     println!("NATIVE_OZMA_DRAFT_CSHARP_PASS cases=10 view=2071 mutations=none");
+    let festival = &source["Game"]["Festivals"];
+    let metadata: Value = serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/festival-defaults.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        metadata, festival["Metadata"],
+        "complete original festival defaults and grave jar names"
+    );
+    let catalog = dof100_native_host::festival::NativeFestivalCatalog::pinned().unwrap();
+    let cases = festival["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 10);
+    for case in cases {
+        let account = catalog.normalize_account(Some(&case["Input"])).unwrap();
+        assert_eq!(
+            account, case["Account"],
+            "canonical original account {}",
+            case["Name"]
+        );
+        catalog.require_supported(&account).unwrap();
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let roster: Vec<CharacterRecord> = serde_json::from_value(case["Roster"].clone()).unwrap();
+        let packets = dof100_native_host::festival::roster_packets(
+            &account,
+            &row,
+            &roster,
+            case["Now"].as_i64().unwrap(),
+        )
+        .unwrap();
+        let expected = case["Frames"].as_array().unwrap();
+        assert_eq!(
+            packets.len(),
+            expected.len(),
+            "original festival notification count {}",
+            case["Name"]
+        );
+        for (packet, expected) in packets.iter().zip(expected) {
+            let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
+            assert_eq!(
+                packet.opcode,
+                u16::from_le_bytes([expected[1], expected[2]])
+            );
+            assert_eq!(
+                packet.body,
+                expected[16..],
+                "original festival body {} opcode {}",
+                case["Name"],
+                packet.opcode
+            );
+        }
+    }
+    println!(
+        "NATIVE_FESTIVAL_VIEW_CSHARP_PASS cases=10 defaults=56 jars=40 insertion-order=original names=utf8 period=day,week mutation=none"
+    );
     assert!(quest_cases.len() >= 93);
     for case in quest_cases {
         let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();

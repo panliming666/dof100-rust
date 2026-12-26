@@ -189,8 +189,8 @@ internal static class NativeGameOracle
                 await Exchange(stream,3,[0],1);
                 await Task.Delay(50);
                 var commitCharacter=typeof(CharStore).GetMethod("CommitCharacterState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic,null,new[]{typeof(CharRow),typeof(string)},null)!;
-                for(int history=0;history<8;history++){
-                    int level=new[]{2,50,99,100,100,100,100,100}[history];
+                for(int history=0;history<15;history++){
+                    int level=history<3?new[]{2,50,99}[history]:100;
                     var current=store.ListCharacters("tcp_account").Single();
                     ulong target=CharStore.TotalExpForLevel(level);ulong saved=CharStore.GetExp(current);
                     store.AddExp("tcp_account",current.Id,target>saved?target-saved:0);
@@ -222,11 +222,17 @@ internal static class NativeGameOracle
                                     new{Item=10307439,Count=1,ClaimedSlot=0}}}}});
                     }
                     if(history==3)state["ozma_compound_v1"]=JsonSerializer.SerializeToNode(new{Result=EpicChoiceCN.CompoundPool[^1],Excluded=EpicChoiceCN.CompoundPool.Take(6).ToArray()});
-                    if(history>=5)state["level100_highest_mail_sent"]=false;
+                    if(history>=5&&history<8)state["level100_highest_mail_sent"]=false;
                     if(history==6||history==7){
                         var mailbox=JsonNode.Parse(store.ReadNativeDocument("auction-mailbox")!)!.AsObject();
                         if(history==6){mailbox["Level100Deliveries"]=null;mailbox["NextId"]=0;mailbox["BotGoldPool"]=0;}
                         else mailbox["Mails"]=new JsonArray();
+                        store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(mailbox));
+                        typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);
+                    }
+                    if(history>=8&&history!=12){
+                        var mailbox=JsonNode.Parse(store.ReadNativeDocument("auction-mailbox")!)!.AsObject();
+                        mailbox["Festivals"]!.AsObject()[current.AccountId]=NativeFestivalOracle.FullAccount(NativeFestivalOracle.EntryAccount(history-8));
                         store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(mailbox));
                         typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);
                     }
@@ -262,7 +268,7 @@ internal static class NativeGameOracle
             }finally{townAuth.Stop();townStop.Cancel();townListener.Stop();await townAuthLoop;await townGameLoop;}
         }
         var townTrace=new{Before=townBefore,After=World(),Operations=operations,FinalRole=store.ListCharacters("tcp_account").Single()};
-        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entries=10 history=2,50,99,100 mail=new,repeat,repair,legacy,deleted ready=valid,empty,repeated roster-return=true competing=reject");
+        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entries=17 history=2,50,99,100 mail=new,repeat,repair,legacy,deleted festival=current,past,future,owed,repeat,empty,other-owner ready=valid,empty,repeated roster-return=true competing=reject");
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={loginOperations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
         var festivals=await NativeFestivalOracle.Read(store,cfg,log,role);

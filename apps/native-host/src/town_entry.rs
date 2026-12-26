@@ -13,6 +13,7 @@ use crate::{
     entry_dungeons::{altar_counts, dazzlement_window, land_count, ozma_draft_body},
     entry_selection::ordinary_selection_bodies,
     entry_static::{TownLiteral, channel1_body, town86_body},
+    festival::{NativeFestivalCatalog, abaddon_packets, dazzle_roster, grave_body},
     inventory::{arad_inventory_body, main_bag_body},
     mailbox::TownMailbox,
     pet_inventory::{pet_bag_body, pet_details_body, read_pets},
@@ -47,6 +48,19 @@ fn packet(opcode: u16, body: impl Into<Vec<u8>>) -> EntryPacket {
         body: body.into(),
         compressed: false,
     }
+}
+fn activity_body(text: &str, short: bool) -> Result<Vec<u8>, StoreError> {
+    let bytes = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
+        .map_err(|_| invalid())?
+        .encode_text(text)
+        .map_err(|_| invalid())?;
+    if bytes.len() > 1000 {
+        return Err(invalid());
+    }
+    let mut body = vec![if short { 3 } else { 2 }];
+    body.extend((bytes.len() as u32).to_le_bytes());
+    body.extend(bytes);
+    Ok(body)
 }
 pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), StoreError> {
     let state = row.state()?;
@@ -490,16 +504,30 @@ pub fn ordinary_entry_packets(
     privilege[0] = 2;
     privilege[17..21].copy_from_slice(&8u32.to_le_bytes());
     out.push(packet(1632, privilege));
-    // Auction documents are still excluded by admission. With no shared
-    // festival record the original account rosters are empty, even when the
-    // character has an outstanding personal tower box.
+    let default_festival = NativeFestivalCatalog::pinned()?.normalize_account(None)?;
+    let festival = mailbox.festival.as_ref().unwrap_or(&default_festival);
     if row.level >= 95 {
-        out.push(packet(1722, vec![0]));
-        out.push(packet(1772, vec![0, 0]));
-        if row.level >= 100 {
-            out.push(packet(2052, vec![0; 243]));
+        for notification in abaddon_packets(festival, row, &snapshot.characters, now)? {
+            out.push(packet(notification.opcode, notification.body));
         }
-        out.push(packet(1596, vec![0]));
+        if row.level >= 100 {
+            if let Some(grave) = &mailbox.grave {
+                if grave.pending {
+                    out.push(packet(488, activity_body(&grave.text, false)?));
+                    out.push(packet(488, activity_body(&grave.text, true)?));
+                } else {
+                    out.push(packet(99, grave.after.to_le_bytes().to_vec()));
+                    out.push(packet(488, activity_body(&grave.text, false)?));
+                }
+            }
+            if let Some(body) = grave_body(festival, row, now)? {
+                out.push(packet(2052, body));
+            }
+        }
+        out.push(packet(
+            1596,
+            dazzle_roster(festival, row, &snapshot.characters, now)?,
+        ));
         out.push(packet(1593, dazzlement_window(row, now)?));
     }
     if let Some(body) = land_count(row, now)? {
