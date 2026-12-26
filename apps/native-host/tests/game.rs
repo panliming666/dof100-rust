@@ -130,7 +130,7 @@ fn compare_entry_frame(mut actual: Vec<u8>, expected: Vec<u8>, label: &str) {
         // independent original-source vectors in the transport suite.
         actual[7..11].copy_from_slice(&expected[7..11]);
     }
-    if actual[0] == 0 && ((opcode == 2 && actual[16] == 1) || (opcode == 13 && actual[16] == 1)) {
+    if actual[0] == 0 && matches!(opcode, 2 | 13) && actual.get(16) == Some(&1) {
         let before = dof100_wire::checksum(&actual[11..]);
         assert_eq!(
             before,
@@ -947,7 +947,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "reconciled existing character state"
     );
     println!(
-        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=52 history=2,50,99,100 guild=14 appearance=20 avatars=bag,worn,aura,dye,expiry,repair pets=equipped,skin,artifacts,food readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
+        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=54 history=2,50,99,100 guild=14 appearance=20 avatars=bag,worn,aura,dye,expiry,repair pets=equipped,skin,artifacts,food readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
     );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"

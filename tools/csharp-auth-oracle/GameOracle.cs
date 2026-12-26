@@ -247,12 +247,12 @@ internal static class NativeGameOracle
                     var previewSession=new GameSession{Authed=true,Account=current.AccountId,Roster=probe.Store.ListCharacters(current.AccountId),Stream=preview,GamePort=10019};
                     await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"history-count",(ushort)4,new byte[]{0,0}])!;
                     preview.Position=0;var previewFrames=new List<byte[]>();while(preview.Position<preview.Length)previewFrames.Add(await Wire.ReadServerFrameAsync(preview,CancellationToken.None));
-                    int guildReentryCount=0;
-                    if(history==26){
-                        await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"guild-return-count",(ushort)7,Array.Empty<byte>()])!;
+                    int reentryCount=0;
+                    if(history is 26 or 35 or 48){
+                        await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"roster-return-count",(ushort)7,Array.Empty<byte>()])!;
                         preview.SetLength(0);preview.Position=0;
-                        await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"guild-return-count",(ushort)4,new byte[]{0,0}])!;
-                        preview.Position=0;while(preview.Position<preview.Length){await Wire.ReadServerFrameAsync(preview,CancellationToken.None);guildReentryCount++;}
+                        await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"roster-return-count",(ushort)4,new byte[]{0,0}])!;
+                        preview.Position=0;while(preview.Position<preview.Length){await Wire.ReadServerFrameAsync(preview,CancellationToken.None);reentryCount++;}
                     }
                     try{await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"history-count",(ushort)3,new byte[]{0}])!;}catch(IOException error) when(error.Message=="client exit (op3)"){}
                     // Direct dispatch has no network HandleAsync finally.
@@ -271,14 +271,14 @@ internal static class NativeGameOracle
                     int count=previewFrames.Count-1; // C8 already sent N173.
                     if(count<117||count>250)throw new InvalidOperationException("Original history entry frame count");
                     await Exchange(historyStream,4,[0,0],count);await Exchange(historyStream,1715,heartbeat,17);
-                    if(history==26){await Exchange(historyStream,7,[],7);await Exchange(historyStream,4,[0,0],guildReentryCount);await Exchange(historyStream,1715,heartbeat,17);}
+                    if(history is 26 or 35 or 48){await Exchange(historyStream,7,[],7);await Exchange(historyStream,4,[0,0],reentryCount);await Exchange(historyStream,1715,heartbeat,17);}
                     operations.Add(new{Kind="native-check",AppearanceVariant=history>=29?history-29:-1,Row=store.ListCharacters("tcp_account").Single(),World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
                     await Exchange(historyStream,3,[0],1);await Task.Delay(50);
                 }
             }finally{townAuth.Stop();townStop.Cancel();townListener.Stop();await townAuthLoop;await townGameLoop;}
         }
         var townTrace=new{Before=townBefore,After=World(),Operations=operations,FinalRole=store.ListCharacters("tcp_account").Single()};
-        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entries=52 history=2,50,99,100 guild=14 appearance=20 avatars=bag,worn,aura,dye,expiry,repair pets=equipped,skin,artifacts,food ready=valid,empty,repeated roster-return=true competing=reject");
+        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entries=54 history=2,50,99,100 guild=14 appearance=20 avatars=bag,worn,aura,dye,expiry,repair pets=equipped,skin,artifacts,food ready=valid,empty,repeated roster-return=true competing=reject");
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={loginOperations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
         var festivals=await NativeFestivalOracle.Read(store,cfg,log,role);
