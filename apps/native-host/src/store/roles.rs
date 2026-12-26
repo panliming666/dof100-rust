@@ -41,7 +41,7 @@ impl CharacterRecord {
 }
 
 type SqlRole = (u16, String, u16, String, String);
-fn read_roles<Q: Queryable>(sql: &mut Q) -> Result<Vec<CharacterRecord>, StoreError> {
+pub(super) fn read_roles<Q: Queryable>(sql: &mut Q) -> Result<Vec<CharacterRecord>, StoreError> {
     let rows: Vec<SqlRole> = sql.query(
         "SELECT character_id,account_id,slot_value,character_name,snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id"
     ).map_err(|_| StoreError::Unavailable)?;

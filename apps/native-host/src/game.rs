@@ -363,8 +363,9 @@ fn publish_roster(
         .account
         .as_deref()
         .ok_or_else(|| io::Error::other("unbound roster"))?;
-    let rows = services.store.characters(account).map_err(db)?;
-    let globals = services.store.world_globals().map_err(db)?;
+    let snapshot = services.store.account_snapshot(account).map_err(db)?;
+    let rows = snapshot.characters;
+    let globals = snapshot.globals;
     let group = globals
         .get("AdventureGroups")
         .and_then(|v| v.get(account))

@@ -32,6 +32,13 @@ pub struct AccountRecord {
     pub other: BTreeMap<String, Value>,
 }
 
+pub struct NativeAccountSnapshot {
+    pub revision: i64,
+    pub globals: Value,
+    pub account: AccountRecord,
+    pub characters: Vec<CharacterRecord>,
+}
+
 pub trait AccountRepository: Send + Sync {
     fn account(&self, account: &str) -> Result<Option<AccountRecord>, StoreError>;
     fn create_account(
@@ -167,6 +174,45 @@ impl NativeMysqlStore {
             .map_err(|_| StoreError::Unavailable)?;
         raw.map(|raw| serde_json::from_str(&raw).map_err(|_| StoreError::InvalidRecord))
             .transpose()
+    }
+    /// One repeatable-read view of the native world and exact owner roster.
+    /// Packet producers cannot join an old list with a newer account ledger.
+    pub fn account_snapshot(&self, account: &str) -> Result<NativeAccountSnapshot, StoreError> {
+        let mut sql = Self::connection(&self.config)?;
+        Self::require_schema(&mut sql)?;
+        let mut tx = sql
+            .start_transaction(TxOpts::default())
+            .map_err(|_| StoreError::Unavailable)?;
+        let (revision, globals): (i64, String) = tx
+            .query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or(StoreError::InvalidRecord)?;
+        let raw: String = tx
+            .exec_first(
+                "SELECT snapshot_json FROM cn100_accounts WHERE account_id=:id",
+                params! {"id"=>account},
+            )
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or(StoreError::InvalidRecord)?;
+        let record: AccountRecord =
+            serde_json::from_str(&raw).map_err(|_| StoreError::InvalidRecord)?;
+        if record.id != account || revision < 0 {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut characters = roles::read_roles(&mut tx)?;
+        characters.retain(|r| r.account_id == account);
+        characters.sort_by_key(|r| r.slot);
+        let globals: Value =
+            serde_json::from_str(&globals).map_err(|_| StoreError::InvalidRecord)?;
+        if !globals.is_object() {
+            return Err(StoreError::InvalidRecord);
+        }
+        Ok(NativeAccountSnapshot {
+            revision,
+            globals,
+            account: record,
+            characters,
+        })
     }
 }
 impl AccountRepository for NativeMysqlStore {

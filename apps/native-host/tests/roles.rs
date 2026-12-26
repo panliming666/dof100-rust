@@ -189,14 +189,28 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
             ("Selected", detailed_actor(&row, &context, false)),
             ("Town", detailed_actor(&row, &context, true)),
         ] {
+            let body = body.unwrap_or_else(|e| {
+                panic!(
+                    "{label} projection failed for {} job{} level{}: {e}",
+                    row.name, row.job, row.level
+                )
+            });
+            let expected = STANDARD.decode(vector[label].as_str().unwrap()).unwrap();
             assert_eq!(
-                body.unwrap(),
-                STANDARD.decode(vector[label].as_str().unwrap()).unwrap(),
-                "actual {label} actor {} job{} level{}",
+                body.len(),
+                expected.len(),
+                "{label} length {} job{} level{}",
                 row.name,
                 row.job,
                 row.level
             );
+            for (at, (&actual, &expected)) in body.iter().zip(&expected).enumerate() {
+                assert_eq!(
+                    actual, expected,
+                    "{label} byte {at} {} job{} level{}",
+                    row.name, row.job, row.level
+                );
+            }
         }
     }
     println!(

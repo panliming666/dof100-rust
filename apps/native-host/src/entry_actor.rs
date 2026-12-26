@@ -308,7 +308,9 @@ pub fn detailed_actor(
         .to_le_bytes(),
     );
     body[40..132].copy_from_slice(
-        NativeOriginalBaseStats::new(row.job, row.level, grow)
+        // CharacterStats resolves the low career nibble. Awakening is retained
+        // in the scene's growth byte, but does not change the numeric base row.
+        NativeOriginalBaseStats::new(row.job, row.level, grow & 15)
             .map_err(|_| StoreError::InvalidRecord)?
             .body(),
     );
