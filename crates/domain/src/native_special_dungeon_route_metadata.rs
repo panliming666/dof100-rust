@@ -485,17 +485,20 @@ pub fn source_boss_display_coordinate(dungeon: u32) -> Option<(u8, u8)> {
 mod display_tests {
     use super::*;
 
+    static ABSENT_ROOMS: [RoomMetadata; 1] = [room(2, 0, 0)];
+    static AMBIGUOUS_ROOMS: [RoomMetadata; 3] = [room(2, 0, 0), room(3, 1, 0), room(3, 2, 0)];
+
     #[test]
     fn absent_or_ambiguous_source_boss_has_no_display_coordinate() {
         let absent = LayoutMetadata {
             dungeon: 1,
             first_map: 2,
             boss_map: 3,
-            rooms: &[room(2, 0, 0)],
+            rooms: &ABSENT_ROOMS,
         };
         assert_eq!(unique_boss_display_coordinate(&absent), None);
         let ambiguous = LayoutMetadata {
-            rooms: &[room(2, 0, 0), room(3, 1, 0), room(3, 2, 0)],
+            rooms: &AMBIGUOUS_ROOMS,
             ..absent
         };
         assert_eq!(unique_boss_display_coordinate(&ambiguous), None);
