@@ -55,13 +55,12 @@ impl SearchQuery {
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .collect();
-        let initials = if normalized.len() >= 2
-            && normalized.bytes().all(|b| b.is_ascii_alphabetic())
-        {
-            normalized.as_bytes().to_vec()
-        } else {
-            Vec::new()
-        };
+        let initials =
+            if normalized.len() >= 2 && normalized.bytes().all(|b| b.is_ascii_alphabetic()) {
+                normalized.as_bytes().to_vec()
+            } else {
+                Vec::new()
+            };
         let mut prefix = vec![0; initials.len()];
         let mut matched = 0;
         for i in 1..initials.len() {
@@ -125,8 +124,7 @@ impl SearchQuery {
             let prev = previous.replace(c);
             let token = if c.is_ascii_alphabetic() {
                 if prev.is_some_and(|p| {
-                    p.is_ascii_alphabetic()
-                        && !(p.is_ascii_lowercase() && c.is_ascii_uppercase())
+                    p.is_ascii_alphabetic() && !(p.is_ascii_lowercase() && c.is_ascii_uppercase())
                 }) {
                     continue;
                 }
@@ -263,8 +261,8 @@ mod tests {
         assert_eq!(
             counts,
             [
-                36, 184, 233, 184, 22, 125, 155, 181, 295, 100, 248, 151, 81, 8, 122, 157, 59,
-                286, 156, 120, 223, 306, 323
+                36, 184, 233, 184, 22, 125, 155, 181, 295, 100, 248, 151, 81, 8, 122, 157, 59, 286,
+                156, 120, 223, 306, 323
             ]
         );
         assert_eq!(hash, 0xd9e4ad26c4268292);
