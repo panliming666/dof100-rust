@@ -6,6 +6,8 @@ pub const REFERENCE_SOURCE_VERSION: &str = "100CN 1.2";
 // Independent accepted C# snapshot; see this module's source reference.
 pub mod aeterna_equipment_book;
 // Independent accepted C# snapshot; see this module's source reference.
+pub mod anton_raid_dungeon_names;
+// Independent accepted C# snapshot; see this module's source reference.
 pub mod collect_box_benefits;
 pub mod danjin_journey_period_goals;
 // Independent accepted C# snapshot; see this module's source reference.
