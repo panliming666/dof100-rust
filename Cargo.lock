@@ -31,5 +31,9 @@ dependencies = [
 ]
 
 [[package]]
+name = "dof100-text-search"
+version = "0.1.0"
+
+[[package]]
 name = "dof100-wire"
 version = "0.1.0"
