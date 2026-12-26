@@ -149,6 +149,7 @@ struct Session {
     roster: Vec<CharacterRecord>,
     selected: Option<CharacterRecord>,
     entry_quest_pending: bool,
+    guild_circles: Value,
 }
 fn db(error: StoreError) -> io::Error {
     io::Error::other(error)
@@ -210,6 +211,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         roster: Vec::new(),
         selected: None,
         entry_quest_pending: false,
+        guild_circles: Value::Null,
     };
     while !services.stop.load(Ordering::Acquire) {
         let now = services.clock.unix_millis()?;
@@ -357,11 +359,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         "character already online",
                     ));
                 }
-                let prepared = match services.store.prepare_ordinary_town_entry(
+                let guild_runtime = crate::guild::GuildRuntime {
+                    online: online
+                        .keys()
+                        .copied()
+                        .filter(|id| online[id] != peer)
+                        .collect(),
+                    circles: session.guild_circles.clone(),
+                };
+                let prepared = match services.store.prepare_ordinary_town_entry_with_guild(
                     &selected,
                     (now / 1000) as i64,
                     true,
                     !session.options_sent,
+                    &guild_runtime,
                 ) {
                     Ok(prepared) => prepared,
                     Err(StoreError::InvalidRecord | StoreError::RevisionConflict) => {
@@ -376,6 +387,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.roster = prepared.snapshot.characters;
                 session.options_sent = true;
                 session.entry_quest_pending = true;
+                session.guild_circles = prepared.guild_circles;
                 for packet in prepared.packets {
                     writer.write_packet(
                         MessageKey {

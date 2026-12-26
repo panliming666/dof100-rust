@@ -660,6 +660,11 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     expected.level
                 );
                 history_checks += 1;
+                assert_eq!(
+                    store.world_globals().unwrap().get("Guilds"),
+                    operation["World"]["Globals"].get("Guilds"),
+                    "durable guild entry checkpoint"
+                );
                 let documents = operation["Documents"].as_array().unwrap();
                 let count: u64 = sql
                     .query_first("SELECT COUNT(*) FROM cn100_documents")
@@ -776,11 +781,11 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "actual source competing-character case executed"
     );
     assert_eq!(
-        history_cases, 15,
+        history_cases, 29,
         "old native records actually selected over TCP"
     );
     assert_eq!(
-        history_checks, 15,
+        history_checks, 29,
         "each existing character state was committed before exit"
     );
     assert!(
@@ -792,7 +797,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "actual grave debt and mail rollback executed"
     );
     assert_eq!(
-        festival_checks, 7,
+        festival_checks, 21,
         "all shared activity entry checkpoints executed"
     );
     println!(
@@ -828,7 +833,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "reconciled existing character state"
     );
     println!(
-        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=17 history=2,50,99,100 mail=new,repeat,repair,legacy,deleted festival=current,past,future,owed,repeat,empty,other-owner readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
+        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=31 history=2,50,99,100 guild=14 first,repeat,period,future expiry=partial,locked,empty circles=ordered,normalized readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
     );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"

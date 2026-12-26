@@ -91,7 +91,7 @@ pub fn arad_inventory_body(materials: &Value) -> Result<Vec<u8>, StoreError> {
     out[1..3].copy_from_slice(&count.to_le_bytes());
     Ok(out)
 }
-fn rows(state: &Value) -> Result<Vec<(i32, i64, i64)>, StoreError> {
+pub(crate) fn rows(state: &Value) -> Result<Vec<(i32, i64, i64)>, StoreError> {
     let Some(raw) = state.get("inventory") else {
         return Ok(Vec::new());
     };

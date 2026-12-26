@@ -14,6 +14,7 @@ use crate::{
     entry_selection::ordinary_selection_bodies,
     entry_static::{TownLiteral, channel1_body, pc_room_buff_body, town86_body},
     festival::{NativeFestivalCatalog, abaddon_packets, dazzle_roster, grave_body},
+    guild::{GuildRuntime, NativeGuildEntry},
     inventory::{arad_inventory_body, main_bag_body},
     mailbox::TownMailbox,
     pet_inventory::{pet_bag_body, pet_details_body, read_pets},
@@ -119,6 +120,9 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "tower_dazzlement",
         "level100_highest_mail_sent",
         "ozma_compound_v1",
+        "equipment_lock",
+        "inventory_locks",
+        "sort_lock",
     ];
     if !(1..=100).contains(&row.level)
         || row.job > 15
@@ -147,19 +151,6 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
     Ok(())
 }
 fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> {
-    if snapshot
-        .globals
-        .get("Guilds")
-        .and_then(|v| v.get("People"))
-        .is_some_and(|members| {
-            snapshot
-                .characters
-                .iter()
-                .any(|r| members.get(r.id.to_string()).is_some())
-        })
-    {
-        return Err(invalid());
-    }
     for key in [
         "SocialAccounts",
         "DevilServices",
@@ -224,6 +215,32 @@ pub fn ordinary_entry_packets(
     account_options_due: bool,
     mailbox: &TownMailbox,
 ) -> Result<Vec<EntryPacket>, StoreError> {
+    let guild = NativeGuildEntry::prepare(
+        &snapshot.globals,
+        row,
+        &snapshot.characters,
+        now,
+        &GuildRuntime::default(),
+    )?;
+    ordinary_entry_packets_with_guild(
+        snapshot,
+        row,
+        now,
+        legacy_room,
+        account_options_due,
+        mailbox,
+        guild,
+    )
+}
+pub(crate) fn ordinary_entry_packets_with_guild(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+    legacy_room: bool,
+    account_options_due: bool,
+    mailbox: &TownMailbox,
+    guild: NativeGuildEntry,
+) -> Result<Vec<EntryPacket>, StoreError> {
     validate_ordinary_entry_character(row)?;
     pristine_account(snapshot)?;
     if row.account_id != snapshot.account.id || !snapshot.characters.iter().any(|r| r == row) {
@@ -268,8 +285,8 @@ pub fn ordinary_entry_packets(
         black_diamond: false,
         skill_contract: false,
         speech_standing: 0,
-        guild_id: 0,
-        guild_group: 0,
+        guild_id: guild.scene_guild,
+        guild_group: guild.scene_circle,
     };
     let quests = NativeQuestCatalog::pinned()?;
     let events = BTreeSet::new();
@@ -484,14 +501,7 @@ pub fn ordinary_entry_packets(
     }
     out.push(packet(183, vec![0, 0]));
     out.push(packet(183, vec![1, 0]));
-    out.push(packet(308, vec![0]));
-    if row.level >= 10 {
-        let text=VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).map_err(|_|invalid())?.encode_text("公会 · 城镇普通聊天输入“创建公会 会名”，确认后扣 30 万金币。输入“公会帮助”查看说明。").map_err(|_|invalid())?;
-        let mut notice = vec![2];
-        notice.extend((text.len() as u32).to_le_bytes());
-        notice.extend(text);
-        out.push(packet(488, notice));
-    }
+    out.extend(guild.packets);
     out.push(packet(273, vec![0; 8]));
     let mut privilege = vec![0; 26];
     privilege[0] = 2;

@@ -78,6 +78,32 @@ fn u64_at(out: &mut [u8], at: usize, value: u64) {
     out[at..at + 8].copy_from_slice(&value.to_le_bytes());
 }
 
+pub(crate) fn team_balance(
+    globals: &Value,
+    account: &str,
+    roster: &[CharacterRecord],
+) -> Result<u64, StoreError> {
+    let empty = json!({});
+    let data = globals
+        .get("AdventureAccounts")
+        .and_then(|v| v.get(account))
+        .unwrap_or(&empty);
+    let mut base = unsigned(data, "Retired", 0)?.saturating_add(unsigned(data, "Extra", 0)?);
+    for row in roster.iter().filter(|r| r.account_id == account) {
+        base = base.saturating_add(row.effective_experience()?);
+    }
+    let earned = base.saturating_sub(unsigned(data, "Redeemed", 0)?);
+    Ok(earned / 100 * 30 + earned % 100 * 30 / 100)
+}
+pub(crate) fn team_level(mut balance: u64) -> u8 {
+    let mut level = 1usize;
+    while level < 40 && balance >= ADVENTURE_REQUIRED[level + 1] {
+        level += 1;
+        balance -= ADVENTURE_REQUIRED[level];
+    }
+    level as u8
+}
+
 impl NativeAdventureProfile {
     pub fn from_snapshot(snapshot: &NativeAccountSnapshot, now: i64) -> Result<Self, StoreError> {
         if !(0..=253_402_271_999).contains(&now)
@@ -117,12 +143,7 @@ impl NativeAdventureProfile {
         } else {
             0
         };
-        let mut base = unsigned(data, "Retired", 0)?.saturating_add(unsigned(data, "Extra", 0)?);
-        for row in &snapshot.characters {
-            base = base.saturating_add(row.effective_experience()?);
-        }
-        let earned = base.saturating_sub(unsigned(data, "Redeemed", 0)?);
-        let mut balance = earned / 100 * 30 + earned % 100 * 30 / 100;
+        let mut balance = team_balance(&snapshot.globals, account, &snapshot.characters)?;
         let units = balance / ADVENTURE_POINT_INTERVAL;
         let held = integer(data, "Crystals", 0)?;
         if !(0..=ADVENTURE_POINT_LIMIT).contains(&held) {

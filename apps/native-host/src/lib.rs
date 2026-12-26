@@ -18,6 +18,8 @@ pub mod entry_selection;
 pub mod entry_static;
 pub mod festival;
 pub mod game;
+pub mod guild;
+pub mod guild_packets;
 pub mod inventory;
 pub mod mailbox;
 pub mod pet_inventory;

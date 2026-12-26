@@ -566,6 +566,93 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
         );
     }
     println!("NATIVE_PC_BUFF_CLOCK_CSHARP_PASS cases=12 expiry=next-CN06 grades=1249,1250");
+    let guild = &source["Game"]["Guilds"];
+    assert_eq!(
+        guild["Defaults"]["Member"],
+        dof100_native_host::guild::member_defaults()
+    );
+    assert_eq!(
+        guild["Defaults"]["Group"],
+        dof100_native_host::guild::group_defaults()
+    );
+    assert_eq!(
+        guild["Defaults"]["Book"],
+        dof100_native_host::guild::book_defaults()
+    );
+    assert_eq!(
+        guild["Goals"],
+        serde_json::json!(dof100_native_host::guild_packets::GOALS.to_vec())
+    );
+    assert_eq!(
+        guild["BenefitNpcs"],
+        serde_json::json!(dof100_native_host::guild_packets::benefit_npcs())
+    );
+    let cases = guild["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 14);
+    for case in cases {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let roster: Vec<CharacterRecord> = serde_json::from_value(case["Roster"].clone()).unwrap();
+        let globals = serde_json::json!({"Guilds":case["Before"],"AdventureAccounts":case["AdventureAccounts"]});
+        let plan = dof100_native_host::guild::NativeGuildEntry::prepare(
+            &globals,
+            &row,
+            &roster,
+            case["Now"].as_i64().unwrap(),
+            &dof100_native_host::guild::GuildRuntime::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::json!(plan.scene_guild),
+            case["SceneGuild"],
+            "guild scene {}",
+            case["Name"]
+        );
+        assert_eq!(
+            serde_json::json!(plan.scene_circle),
+            case["SceneCircle"],
+            "circle scene {}",
+            case["Name"]
+        );
+        assert_eq!(
+            plan.book.as_ref().unwrap_or(&case["Before"]),
+            &case["After"],
+            "guild ledger {}",
+            case["Name"]
+        );
+        let final_row: CharacterRecord = serde_json::from_value(case["FinalRow"].clone()).unwrap();
+        assert_eq!(
+            plan.row.state().unwrap(),
+            final_row.state().unwrap(),
+            "guild cleanup {}",
+            case["Name"]
+        );
+        let frames = case["Frames"].as_array().unwrap();
+        assert_eq!(
+            plan.packets.len(),
+            frames.len(),
+            "guild frame count {}",
+            case["Name"]
+        );
+        for (packet, frame) in plan.packets.iter().zip(frames) {
+            let expected = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+            assert_eq!(
+                packet.opcode,
+                u16::from_le_bytes([expected[1], expected[2]]),
+                "guild opcode {}",
+                case["Name"]
+            );
+            assert_eq!(
+                packet.body,
+                expected[16..],
+                "guild body {} opcode {}",
+                case["Name"],
+                packet.opcode
+            );
+        }
+    }
+    println!(
+        "NATIVE_GUILD_LOGIN_CSHARP_PASS cases=14 owner=cross-account ledger=actual expiry=partial,locked,empty circles=ordered,normalized facilities=advance,contract"
+    );
     assert!(quest_cases.len() >= 93);
     for case in quest_cases {
         let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();

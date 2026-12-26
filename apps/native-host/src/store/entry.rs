@@ -9,8 +9,11 @@ use crate::{
     arad_state::AradAccountState,
     challenges::ChallengeCatalog,
     daily_fatigue::normalize_fatigue,
+    guild::{GuildRuntime, NativeGuildEntry},
     mailbox::prepare_mail,
-    town_entry::{EntryPacket, ordinary_entry_packets, validate_ordinary_entry_character},
+    town_entry::{
+        EntryPacket, ordinary_entry_packets_with_guild, validate_ordinary_entry_character,
+    },
 };
 use dof100_domain::FatigueDay;
 use mysql::{TxOpts, params, prelude::Queryable};
@@ -20,6 +23,7 @@ pub struct PreparedTownEntry {
     pub snapshot: NativeAccountSnapshot,
     pub character: CharacterRecord,
     pub packets: Vec<EntryPacket>,
+    pub guild_circles: Value,
 }
 impl NativeMysqlStore {
     /// Every admission body is validated before the single durable commit.
@@ -30,6 +34,22 @@ impl NativeMysqlStore {
         now: i64,
         legacy_room: bool,
         options_due: bool,
+    ) -> Result<PreparedTownEntry, StoreError> {
+        self.prepare_ordinary_town_entry_with_guild(
+            expected,
+            now,
+            legacy_room,
+            options_due,
+            &GuildRuntime::default(),
+        )
+    }
+    pub fn prepare_ordinary_town_entry_with_guild(
+        &self,
+        expected: &CharacterRecord,
+        now: i64,
+        legacy_room: bool,
+        options_due: bool,
+        guild_runtime: &GuildRuntime,
     ) -> Result<PreparedTownEntry, StoreError> {
         validate_ordinary_entry_character(expected)?;
         let invalid = || StoreError::InvalidRecord;
@@ -75,7 +95,8 @@ impl NativeMysqlStore {
                 serde_json::from_str(raw).map_err(|_| invalid())
             })
             .transpose()?;
-        let mut characters = roles::read_roles(&mut tx)?;
+        let mut all_characters = roles::read_roles(&mut tx)?;
+        let mut characters = all_characters.clone();
         characters.retain(|r| r.account_id == account.id);
         characters.sort_by_key(|r| (r.slot, r.id));
         let index = characters
@@ -154,13 +175,29 @@ impl NativeMysqlStore {
         rollover_gabriel(&mut arad, today);
         arad.campaign = advance_campaign(&arad.campaign, catalog, now, false)?;
         data["AradState"] = json!(serde_json::to_string(&arad).map_err(|_| invalid())?);
-        let mut packets = ordinary_entry_packets(
+        for r in &mut all_characters {
+            if r.id == character.id {
+                *r = character.clone();
+            }
+        }
+        let guild = NativeGuildEntry::prepare(
+            &snapshot.globals,
+            &character,
+            &all_characters,
+            now,
+            guild_runtime,
+        )?;
+        let final_character = guild.row.clone();
+        let guild_book = guild.book.clone();
+        let guild_circles = guild.circles.clone();
+        let mut packets = ordinary_entry_packets_with_guild(
             &snapshot,
             &character,
             now,
             legacy_room,
             options_due,
             &mail.notifications,
+            guild,
         )?;
         if reset {
             let fatigue =
@@ -175,6 +212,11 @@ impl NativeMysqlStore {
                     compressed: false,
                 },
             );
+        }
+        character = final_character;
+        snapshot.characters[index] = character.clone();
+        if let Some(book) = guild_book {
+            snapshot.globals["Guilds"] = book;
         }
         let mailbox_changed = mail.document != prior_mailbox;
         let changed =
@@ -208,6 +250,7 @@ impl NativeMysqlStore {
             snapshot,
             character,
             packets,
+            guild_circles,
         })
     }
 }
