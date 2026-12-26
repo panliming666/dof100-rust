@@ -535,6 +535,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     .unwrap();
     let mut connection: Option<TcpStream> = None;
     let mut town_compared = 0;
+    let mut competing_rejected = false;
     for (step, operation) in town["Operations"].as_array().unwrap().iter().enumerate() {
         clock
             .0
@@ -572,12 +573,67 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     }
                 }
             }
+            "competing" => {
+                let mut duplicate: Option<TcpStream> = None;
+                for operation in operation["Operations"].as_array().unwrap() {
+                    clock
+                        .0
+                        .store(operation["Now"].as_u64().unwrap(), Ordering::SeqCst);
+                    match operation["Kind"].as_str().unwrap() {
+                        "http" => assert_eq!(
+                            http(town_auth_address, &decode(&operation["Body"])),
+                            decode(&operation["Response"])
+                        ),
+                        "connect" => {
+                            let stream = TcpStream::connect(town_address).unwrap();
+                            stream
+                                .set_read_timeout(Some(Duration::from_secs(10)))
+                                .unwrap();
+                            stream.set_nodelay(true).unwrap();
+                            duplicate = Some(stream);
+                            for expected in operation["Responses"].as_array().unwrap() {
+                                assert_eq!(response(duplicate.as_mut().unwrap()), decode(expected));
+                                town_compared += 1;
+                            }
+                        }
+                        "send" | "exchange" => {
+                            let stream = duplicate.as_mut().unwrap();
+                            for chunk in decode(&operation["Request"]).chunks(3) {
+                                stream.write_all(chunk).unwrap();
+                            }
+                            if let Some(frames) = operation["Responses"].as_array() {
+                                for frame in frames {
+                                    compare_entry_frame(
+                                        response(stream),
+                                        decode(frame),
+                                        "competing native connection",
+                                    );
+                                    town_compared += 1;
+                                }
+                            }
+                        }
+                        "eof" => {
+                            assert_eq!(
+                                duplicate.as_mut().unwrap().read(&mut [0]).unwrap(),
+                                0,
+                                "already-online character closes the competing connection"
+                            );
+                            competing_rejected = true;
+                        }
+                        kind => panic!("unknown competing operation {kind}"),
+                    }
+                }
+            }
             kind => panic!("unknown town operation {kind}"),
         }
     }
     drop(connection);
     town_game.stop();
     town_auth.stop();
+    assert!(
+        competing_rejected,
+        "actual source competing-character case executed"
+    );
     assert!(
         town_compared >= 250,
         "both complete native entries and readiness executed"
@@ -597,7 +653,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "durable complete native town state"
     );
     println!(
-        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=2 readiness=valid,empty,repeated roster-return=true durable=true"
+        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=2 readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
     );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"

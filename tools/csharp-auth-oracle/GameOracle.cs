@@ -147,6 +147,21 @@ internal static class NativeGameOracle
                 var mid=new List<byte>();Wire.PutU32(mid,11);mid.AddRange("tcp_account"u8.ToArray());mid.Add(0);Wire.PutU32(mid,0);mid.Add(0);Wire.PutU32(mid,0);Wire.PutU32(mid,512);mid.AddRange(new byte[512+12+2]);
                 await Exchange(stream,1,mid.ToArray(),1);
                 await Exchange(stream,4,[0,0],117);
+                var primaryOperations=operations;operations=new List<object>();
+                var duplicateLogin=await Login();operations.Add(new{Kind="http",duplicateLogin.Body,duplicateLogin.Response,Now=Now()});
+                using(var duplicate=new TcpClient()){
+                    await duplicate.ConnectAsync((IPEndPoint)townListener.LocalEndpoint);using var other=duplicate.GetStream();
+                    operations.Add(new{Kind="connect",Responses=await Read(other,1),Now=Now()});
+                    byte[] wait=Packet(8,[]);await other.WriteAsync(wait);operations.Add(new{Kind="send",Request=wait,Now=Now()});await Task.Delay(100);
+                    await Exchange(other,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),7);
+                    byte[] attempt=Packet(4,[0,0]);await other.WriteAsync(attempt);
+                    operations.Add(new{Kind="send",Request=attempt,Now=Now()});
+                    using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    if(await other.ReadAsync(new byte[1],timeout.Token)!=0)throw new InvalidOperationException("Duplicate native character was admitted");
+                    operations.Add(new{Kind="eof",Now=Now()});
+                }
+                var duplicateOperations=operations;operations=primaryOperations;
+                operations.Add(new{Kind="competing",Operations=duplicateOperations,Now=Now()});
                 await Exchange(stream,143,[],1);await Exchange(stream,1715,[],0);
                 await Exchange(stream,1715,heartbeat,17);await Exchange(stream,1715,heartbeat,1);
                 await Exchange(stream,7,[],7);
@@ -155,7 +170,7 @@ internal static class NativeGameOracle
             }finally{townAuth.Stop();townStop.Cancel();townListener.Stop();await townAuthLoop;await townGameLoop;}
         }
         var townTrace=new{Before=townBefore,After=World(),Operations=operations};
-        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entry=twice ready=valid,empty,repeated roster-return=true");
+        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entry=twice ready=valid,empty,repeated roster-return=true competing=reject");
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={loginOperations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
         return new{InitialAccount=initial,Operations=loginOperations,Role=role,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
