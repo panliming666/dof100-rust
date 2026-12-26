@@ -26,6 +26,23 @@ foreach($name in @('TownUserInfo637','TownUserInfo549','DungeonOp2_549')){
     [System.IO.File]::WriteAllBytes($path,$bytes)
     $assets+=@{name=$name;size=$bytes.Length;sha256=[System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()}
 }
-$manifest=@{repository='panliming666/dof100';branch='dev';commit=$actual;source=$relative;purpose='Original C# literal actor templates. Dynamic role fields must be rendered from committed native records.';assets=$assets}
+$repairRelative='100CN/02-开发源码/精灵的诗歌/src/FreshRoot/equipment-repair.json'
+$repairBytes=[System.IO.File]::ReadAllBytes((Join-Path $CSharpRepository $repairRelative))
+$repair=[System.Text.Json.JsonDocument]::Parse([string][System.Text.Encoding]::UTF8.GetString($repairBytes),[System.Text.Json.JsonDocumentOptions]::new())
+$rules=[System.Collections.Generic.SortedDictionary[uint32,uint16]]::new()
+foreach($entry in $repair.RootElement.EnumerateObject()){
+    $id=[uint32]::Parse($entry.Name,[System.Globalization.CultureInfo]::InvariantCulture)
+    $maximum=$entry.Value[2].GetInt32()
+    if($maximum -lt 0 -or $maximum -gt [uint16]::MaxValue){throw 'Durability out of range'}
+    $rules.Add($id,[uint16]$maximum)
+}
+$buffer=[System.IO.MemoryStream]::new()
+$writer=[System.IO.BinaryWriter]::new($buffer)
+$writer.Write([byte[]](78,68,82,49));$writer.Write([uint32]1);$writer.Write([uint32]$rules.Count)
+foreach($entry in $rules.GetEnumerator()){$writer.Write([uint32]$entry.Key);$writer.Write([uint16]$entry.Value)}
+$writer.Flush();[byte[]]$durability=$buffer.ToArray();$writer.Dispose();$repair.Dispose()
+[System.IO.File]::WriteAllBytes((Join-Path $OutputDirectory 'DurabilityCatalog.bin'),$durability)
+$catalog=@{name='DurabilityCatalog';size=$durability.Length;rows=$rules.Count;sha256=[System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($durability)).ToLowerInvariant();source=$repairRelative;source_sha256=[System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($repairBytes)).ToLowerInvariant()}
+$manifest=@{repository='panliming666/dof100';branch='dev';commit=$actual;source=$relative;purpose='Original C# literal templates and complete numeric durability metadata. Dynamic role fields come from committed native records.';assets=$assets;catalog=$catalog}
 [System.IO.File]::WriteAllText((Join-Path $OutputDirectory 'manifest.json'),($manifest|ConvertTo-Json -Depth 5)+"`n",[System.Text.UTF8Encoding]::new($false))
 Write-Output ('Exported literal actor templates: '+$assets.Count)

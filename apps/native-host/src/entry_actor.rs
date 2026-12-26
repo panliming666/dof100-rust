@@ -1,10 +1,12 @@
 //! Live-record actor projections. Literal templates are the same input data
 //! used by current C# dev; identities, skills, stats and wear come from SQL.
-use crate::store::{CharacterRecord, StoreError};
+use crate::{
+    repair_catalog::max_durability,
+    store::{CharacterRecord, StoreError},
+};
 use dof100_domain::{
     native_encoded_name::{VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile},
     native_fixed_skill_display::{ObservedLearnedSkillRow, display_observed_skill},
-    native_starter_equipment::starter_equipment_metadata,
 };
 use dof100_wire::NativeOriginalBaseStats;
 use serde_json::Value;
@@ -218,9 +220,10 @@ pub fn detailed_actor(
     let mut body = template[..133].to_vec();
     body.push(worn.len() as u8);
     for (slot, item) in worn {
-        let meta = starter_equipment_metadata(item)
-            .filter(|m| m.slot.internal_slot() == slot)
-            .ok_or(StoreError::InvalidRecord)?;
+        if slot < 11 || slot == 24 || slot > 25 {
+            return Err(StoreError::InvalidRecord);
+        }
+        let maximum = max_durability(item)?;
         let at = if slot == 15 {
             364
         } else if matches!(slot, 11 | 25) {
@@ -235,11 +238,10 @@ pub fn detailed_actor(
         let current = state
             .get("durability")
             .and_then(|v| v.get((65536 + u32::from(slot)).to_string()))
-            .map_or(Some(i64::from(meta.max_durability)), Value::as_i64)
+            .map_or(Some(i64::from(maximum)), Value::as_i64)
             .ok_or(StoreError::InvalidRecord)?;
-        record[10..12].copy_from_slice(
-            &(current.clamp(0, i64::from(meta.max_durability)) as u16).to_le_bytes(),
-        );
+        record[10..12]
+            .copy_from_slice(&(current.clamp(0, i64::from(maximum)) as u16).to_le_bytes());
         body.extend(record);
     }
     body.extend(&template[479..505]);

@@ -103,7 +103,10 @@ internal static class NativeGameOracle
             return new{Opcode=opcode,Body=body,Frames=frames,BeforeMillis=before,AfterMillis=Now(),entrySession.Phase,entrySession.EntryQuestSyncPending};
         }
         var beforeWorld=World();var entry=await EntryCommand(4,[0,0]);var afterWorld=World();
-        var ready143=await EntryCommand(143,[]);var ready1715=await EntryCommand(1715,[]);var repeated=await EntryCommand(143,[]);
+        var heartbeat=new byte[16];heartbeat[13]=0x12;heartbeat[14]=0x34;heartbeat[15]=0x56;
+        var ready143=await EntryCommand(143,[]);var ready1715=await EntryCommand(1715,heartbeat);
+        if(entrySession.EntryQuestSyncPending)throw new InvalidOperationException("Actual entry quest readiness did not complete");
+        var repeated=await EntryCommand(1715,heartbeat);
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={operations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
         return new{InitialAccount=initial,Operations=operations,Role=role,Entry=new{BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};

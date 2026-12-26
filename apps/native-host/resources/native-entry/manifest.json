@@ -1,24 +1,32 @@
 {
-  "branch": "dev",
   "repository": "panliming666/dof100",
-  "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
-  "purpose": "Original C# literal actor templates. Dynamic role fields must be rendered from committed native records.",
+  "purpose": "Original C# literal templates and complete numeric durability metadata. Dynamic role fields come from committed native records.",
+  "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/S100LogBytes.cs",
   "assets": [
     {
-      "name": "TownUserInfo637",
       "size": 637,
-      "sha256": "b9b988876f496d5b9c4975b2e416d90a3affb762c716622c598e6c854fbdf111"
+      "sha256": "b9b988876f496d5b9c4975b2e416d90a3affb762c716622c598e6c854fbdf111",
+      "name": "TownUserInfo637"
     },
     {
-      "name": "TownUserInfo549",
       "size": 549,
-      "sha256": "c4a13219de6b74e3582815476dc539ec4ffe7c1d421a7f39125b6c4331785fcd"
+      "sha256": "c4a13219de6b74e3582815476dc539ec4ffe7c1d421a7f39125b6c4331785fcd",
+      "name": "TownUserInfo549"
     },
     {
-      "name": "DungeonOp2_549",
       "size": 549,
-      "sha256": "bc07851d6e2e5cf69edd372145cb20642df313258c34c0128addce3c168c487e"
+      "sha256": "bc07851d6e2e5cf69edd372145cb20642df313258c34c0128addce3c168c487e",
+      "name": "DungeonOp2_549"
     }
   ],
-  "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/S100LogBytes.cs"
+  "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+  "catalog": {
+    "source_sha256": "7715ba7e3391311d08cea6c8e595d9ce27361816675840c395f7e8c9c5806ef5",
+    "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/equipment-repair.json",
+    "name": "DurabilityCatalog",
+    "sha256": "4fca8d02bae8830c52e7e89d76bcb14fc70bb3f763a3dd089866a6f7573dcf39",
+    "size": 356502,
+    "rows": 59415
+  },
+  "branch": "dev"
 }
