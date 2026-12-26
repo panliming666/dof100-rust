@@ -65,8 +65,24 @@ $tpEnvelope=[ordered]@{Schema=1;Source='panliming666/dof100';Branch='dev';Commit
 [System.IO.File]::WriteAllText($tpPath,($tpEnvelope|ConvertTo-Json -Depth 8 -Compress),[System.Text.UTF8Encoding]::new($false))
 $skillData.Dispose()
 $tpCatalog=@{file='tp-costs.json';source=$skillRelative;source_sha256=[System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($skillBytes)).ToLowerInvariant();sha256=(Get-FileHash -LiteralPath $tpPath -Algorithm SHA256).Hash.ToLowerInvariant();commit=$actual}
+$challengeRelative='100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AdventureChallenges.Pvf.cs'
+$challengeSource=[System.IO.File]::ReadAllText((Join-Path $CSharpRepository $challengeRelative))
+$challengePattern='new\((?<Id>\d+),\s*(?<Category>\d+),\s*"(?<Kind>[^"]*)",\s*(?<Goal>-?\d+),\s*(?<Main>-?\d+),\s*(?<Sub>-?\d+),\s*\[(?<Conditions>[\d,\s-]*)\],\s*\[(?<Requires>[\d,\s-]*)\],\s*(?<Item>-?\d+),\s*(?<Quantity>-?\d+),\s*(?<Emotion>-?\d+)\)'
+$challengeRules=@([regex]::Matches($challengeSource,$challengePattern)|ForEach-Object{
+    $row=[ordered]@{}
+    foreach($field in @('Id','Category','Goal','Main','Sub','Item','Quantity','Emotion')){$row[$field]=[int]::Parse($_.Groups[$field].Value,[System.Globalization.CultureInfo]::InvariantCulture)}
+    $row['Kind']=$_.Groups['Kind'].Value
+    foreach($field in @('Conditions','Requires')){$row[$field]=@($_.Groups[$field].Value.Split(',',[System.StringSplitOptions]::RemoveEmptyEntries)|ForEach-Object{[int]::Parse($_.Trim(),[System.Globalization.CultureInfo]::InvariantCulture)})}
+    $row
+})
+if($challengeRules.Count -ne 178){throw 'Expected the complete pinned challenge rules'}
+$challengePath=Join-Path $OutputDirectory 'challenge-rules.json'
+$challengeEnvelope=[ordered]@{Schema=1;Source='panliming666/dof100';Branch='dev';Commit=$actual;Rules=$challengeRules}
+[System.IO.File]::WriteAllText($challengePath,($challengeEnvelope|ConvertTo-Json -Depth 8 -Compress),[System.Text.UTF8Encoding]::new($false))
+$challengeCatalog=@{file='challenge-rules.json';source=$challengeRelative;sha256=(Get-FileHash -LiteralPath $challengePath -Algorithm SHA256).Hash.ToLowerInvariant();commit=$actual}
 $manifest=@{repository='panliming666/dof100';branch='dev';commit=$actual;source=$relative;purpose='Original C# literal templates and complete numeric durability metadata. Dynamic role fields come from committed native records.';assets=$assets;catalog=$catalog}
 $manifest['tp_catalog']=$tpCatalog
+$manifest['challenge_catalog']=$challengeCatalog
 $oldManifest=Join-Path $OutputDirectory 'manifest.json'
 if(Test-Path -LiteralPath $oldManifest){
     $previous=Get-Content -LiteralPath $oldManifest -Raw|ConvertFrom-Json -AsHashtable

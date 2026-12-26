@@ -90,23 +90,32 @@ pub fn normalized_account(input: Option<&Value>, now: i64) -> Result<Value, Stor
     Ok(result)
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "PascalCase")]
-struct ChallengeLedger {
-    counts: BTreeMap<i32, i32>,
-    finished: BTreeMap<i32, i32>,
-    claimed: BTreeSet<i32>,
-    distinct: BTreeMap<i32, BTreeSet<i32>>,
-    daily_day: i32,
-    daily_streak: i32,
-    gathering_teams: BTreeMap<i32, BTreeSet<i32>>,
-    gathering_week: i32,
-    gathering_streak: i32,
+pub(crate) struct ChallengeLedger {
+    pub(crate) counts: BTreeMap<i32, i32>,
+    pub(crate) finished: BTreeMap<i32, i32>,
+    pub(crate) claimed: BTreeSet<i32>,
+    pub(crate) distinct: BTreeMap<i32, BTreeSet<i32>>,
+    pub(crate) daily_day: i32,
+    pub(crate) daily_streak: i32,
+    pub(crate) gathering_teams: BTreeMap<i32, BTreeSet<i32>>,
+    pub(crate) gathering_week: i32,
+    pub(crate) gathering_streak: i32,
     #[serde(flatten)]
     other: BTreeMap<String, Value>,
 }
 impl ChallengeLedger {
-    fn observe(&mut self, id: i32, goal: i32, value: i32, at: i32) -> bool {
+    pub(crate) fn read_native(text: &str) -> Result<Self, StoreError> {
+        if text.is_empty() {
+            Ok(Self::default())
+        } else {
+            serde_json::from_str::<Option<Self>>(text)
+                .map_err(|_| invalid())
+                .map(Option::unwrap_or_default)
+        }
+    }
+    pub(crate) fn observe(&mut self, id: i32, goal: i32, value: i32, at: i32) -> bool {
         if self.finished.contains_key(&id) {
             return false;
         }
@@ -162,11 +171,7 @@ pub fn account_challenges(
         return Ok(next.clone());
     }
     let text = next["ChallengeState"].as_str().ok_or_else(invalid)?;
-    let mut ledger: ChallengeLedger = if text.is_empty() {
-        ChallengeLedger::default()
-    } else {
-        serde_json::from_str(text).map_err(|_| invalid())?
-    };
+    let mut ledger = ChallengeLedger::read_native(text)?;
     let at = i32::try_from(now).map_err(|_| invalid())?;
     let mut changed = false;
     changed |= ledger.observe(57, 10, capsules, at);

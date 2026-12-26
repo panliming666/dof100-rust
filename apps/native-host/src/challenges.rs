@@ -1,0 +1,446 @@
+//! Original challenge roster observations and owner/visitor notifications.
+//! No claims, item grants, currency credit or persisted write occurs here.
+use crate::{
+    adventure::NativeAdventureProfile,
+    adventure_account::{ChallengeLedger, normalized_account},
+    arad_catalog::AradCatalog,
+    arad_state::AradAccountState,
+    store::{NativeAccountSnapshot, StoreError},
+};
+use dof100_domain::{FatigueDay, native_adventure_mastery_level_display::observe_mastery_level};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
+
+static PINNED: OnceLock<Result<ChallengeCatalog, StoreError>> = OnceLock::new();
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct ChallengeCatalog {
+    schema: u32,
+    source: String,
+    branch: String,
+    commit: String,
+    rules: Vec<Rule>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Rule {
+    id: i32,
+    category: i32,
+    kind: String,
+    goal: i32,
+    main: i32,
+    sub: i32,
+    conditions: Vec<i32>,
+    requires: Vec<i32>,
+    item: i32,
+    emotion: i32,
+}
+pub struct RefreshedChallenges {
+    pub account: Value,
+    pub changed: bool,
+}
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+fn int(value: &Value, key: &str) -> Result<i32, StoreError> {
+    value
+        .get(key)
+        .map_or(Some(0), Value::as_i64)
+        .and_then(|n| i32::try_from(n).ok())
+        .ok_or_else(invalid)
+}
+fn tab(category: i32) -> Result<u8, StoreError> {
+    match category {
+        1001..=1018 => Ok(1),
+        2001..=2026 | 10000 | 10001 => Ok(2),
+        3001..=3018 => Ok(3),
+        4001..=4022 => Ok(4),
+        _ => Err(invalid()),
+    }
+}
+fn ledger(data: &Value) -> Result<ChallengeLedger, StoreError> {
+    ChallengeLedger::read_native(
+        data.get("ChallengeState")
+            .map_or(Some(""), Value::as_str)
+            .ok_or_else(invalid)?,
+    )
+}
+fn enabled(state: &ChallengeLedger, rule: &Rule) -> bool {
+    !state.finished.contains_key(&rule.id)
+        && rule
+            .requires
+            .iter()
+            .all(|id| state.finished.contains_key(id))
+}
+fn observe(state: &mut ChallengeLedger, rule: &Rule, value: i32, at: i32) -> bool {
+    enabled(state, rule) && state.observe(rule.id, rule.goal, value, at)
+}
+fn remember(state: &mut ChallengeLedger, rule: &Rule, key: i32, at: i32) -> bool {
+    if !enabled(state, rule) {
+        return false;
+    }
+    let distinct = state.distinct.entry(rule.id).or_default();
+    if !distinct.insert(key) {
+        return false;
+    }
+    let count = distinct.len();
+    state.observe(rule.id, rule.goal, count.min(i32::MAX as usize) as i32, at);
+    true
+}
+impl ChallengeCatalog {
+    pub fn pinned() -> Result<&'static Self, StoreError> {
+        PINNED
+            .get_or_init(|| {
+                Self::from_source_json(include_bytes!(
+                    "../resources/native-entry/challenge-rules.json"
+                ))
+            })
+            .as_ref()
+            .map_err(|e| *e)
+    }
+    pub fn from_source_json(bytes: &[u8]) -> Result<Self, StoreError> {
+        if bytes.len() > 1_048_576 {
+            return Err(invalid());
+        }
+        let value: Self = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        if value.schema != 1
+            || value.source != "panliming666/dof100"
+            || value.branch != "dev"
+            || value.commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+            || value.rules.len() != 178
+            || value
+                .rules
+                .iter()
+                .map(|r| r.id)
+                .collect::<BTreeSet<_>>()
+                .len()
+                != value.rules.len()
+            || value.rules.iter().any(|r| {
+                r.id <= 0 || r.id > i32::from(i16::MAX) || r.goal < 1 || tab(r.category).is_err()
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(value)
+    }
+    pub fn notification1763(&self, data: &Value, visitor: bool) -> Result<Vec<u8>, StoreError> {
+        let state = ledger(data)?;
+        let mut out = vec![5];
+        for current_tab in 1..5 {
+            let rules = self
+                .rules
+                .iter()
+                .filter(|r| tab(r.category) == Ok(current_tab))
+                .collect::<Vec<_>>();
+            out.push(current_tab);
+            out.extend(
+                i16::try_from(rules.len())
+                    .map_err(|_| invalid())?
+                    .to_le_bytes(),
+            );
+            for rule in rules {
+                out.extend((rule.id as i16).to_le_bytes());
+                if !visitor {
+                    out.extend(
+                        state
+                            .counts
+                            .get(&rule.id)
+                            .copied()
+                            .unwrap_or(0)
+                            .to_le_bytes(),
+                    );
+                }
+                out.push(u8::from(state.finished.contains_key(&rule.id)));
+            }
+        }
+        let mut recent = BTreeMap::new();
+        for rule in &self.rules {
+            if let Some(&date) = state.finished.get(&rule.id) {
+                recent
+                    .entry(rule.category)
+                    .and_modify(|old: &mut i32| *old = (*old).max(date))
+                    .or_insert(date);
+            }
+        }
+        let mut recent = recent.into_iter().collect::<Vec<_>>();
+        recent.sort_by_key(|&(category, date)| (date, category));
+        out.extend(
+            i16::try_from(recent.len())
+                .map_err(|_| invalid())?
+                .to_le_bytes(),
+        );
+        for (category, _) in recent {
+            out.extend(
+                i16::try_from(category)
+                    .map_err(|_| invalid())?
+                    .to_le_bytes(),
+            );
+        }
+        out.extend(int(data, "FeaturedChallenge")?.to_le_bytes());
+        Ok(out)
+    }
+    pub fn has_unclaimed_awards(&self, data: &Value) -> Result<bool, StoreError> {
+        let state = ledger(data)?;
+        Ok(self.rules.iter().any(|rule| {
+            state.finished.contains_key(&rule.id)
+                && !state.claimed.contains(&rule.id)
+                && (rule.item != 0 || rule.emotion != 0)
+        }))
+    }
+    pub fn refresh_roster(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        now: i64,
+        arad_catalog: &AradCatalog,
+    ) -> Result<RefreshedChallenges, StoreError> {
+        if snapshot
+            .characters
+            .iter()
+            .any(|r| r.account_id != snapshot.account.id)
+        {
+            return Err(invalid());
+        }
+        let old = snapshot
+            .globals
+            .get("AdventureAccounts")
+            .and_then(|v| v.get(&snapshot.account.id));
+        let mut data = normalized_account(old, now)?;
+        let mut state = ledger(&data)?;
+        let at = i32::try_from(now).map_err(|_| invalid())?;
+        let today = i32::try_from(FatigueDay::from_unix_seconds(now).ordinal() + 719_162)
+            .map_err(|_| invalid())?;
+        let profile = NativeAdventureProfile::from_snapshot(snapshot, now)?;
+        let arad = data
+            .get("AradState")
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .and_then(|v| AradAccountState::read_native(Some(v)).ok());
+        let mut changed = false;
+        if let Some(arad) = &arad {
+            let campaign = &arad.campaign;
+            let settled =
+                |id: &i32| campaign.settled_conquests.contains(id) || campaign.cleared.contains(id);
+            for rule in &self.rules {
+                if state.finished.contains_key(&rule.id) {
+                    continue;
+                }
+                if rule.category == 3014 && rule.kind == "arad adventure multi conquer clear" {
+                    for id in &rule.conditions {
+                        if settled(id) {
+                            changed |= remember(&mut state, rule, *id, at);
+                        }
+                    }
+                } else if matches!(rule.category, 3014 | 3017)
+                    && rule.kind == "arad adventure conquer clear"
+                    && rule.goal == 1
+                    && settled(&rule.main)
+                {
+                    changed |= observe(&mut state, rule, 1, at);
+                } else if rule.kind == "arad adventure dungeon clear"
+                    && rule.goal == 1
+                    && rule.conditions.len() == 3
+                {
+                    let (area, floor, mode) =
+                        (rule.conditions[0], rule.conditions[1], rule.conditions[2]);
+                    if matches!(mode, 0 | 1) {
+                        let best = campaign
+                            .best
+                            .get(&(area + if mode == 1 { 10000 } else { 0 }))
+                            .copied()
+                            .unwrap_or(0);
+                        if floor > 0
+                            && best >= floor
+                            && arad_catalog.campaign.areas.iter().any(|a| {
+                                a.region == area
+                                    && a.mode == mode
+                                    && best > 0
+                                    && (best as usize) <= a.powers.len()
+                            })
+                        {
+                            changed |= observe(&mut state, rule, 1, at);
+                        }
+                    }
+                }
+            }
+        }
+        let rows = &snapshot.characters;
+        let capped = rows.iter().filter(|r| r.level == 100).count() as i32;
+        let mut mastery = Vec::new();
+        let mut raw_states = Vec::new();
+        let mut done = Vec::new();
+        const COUNTS: [u8; 16] = [6, 5, 6, 6, 5, 5, 5, 5, 6, 1, 1, 6, 5, 5, 5, 5];
+        for row in rows {
+            let raw = row.state()?;
+            let grow = raw
+                .get("grow_type")
+                .map_or(Some(0), Value::as_u64)
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or_else(invalid)?;
+            let branch = if matches!(row.job, 9 | 10) {
+                1
+            } else {
+                grow & 15
+            };
+            let eligible = row.level == 100
+                && if matches!(row.job, 9 | 10) {
+                    grow >> 4 & 7 >= 1
+                } else {
+                    branch > 0
+                        && COUNTS
+                            .get(usize::from(row.job))
+                            .is_some_and(|&n| branch < n)
+                };
+            if eligible {
+                let exp = data
+                    .get("MasteryByCharacter")
+                    .filter(|v| !v.is_null())
+                    .and_then(|v| v.get(row.id.to_string()))
+                    .map_or(Some(0), Value::as_u64)
+                    .ok_or_else(invalid)?;
+                let level = observe_mastery_level(Some(exp))
+                    .map_err(|_| invalid())?
+                    .displayed_level;
+                mastery.push((i32::from(row.job), i32::from(branch), level as i32));
+            }
+            let completed = raw
+                .get("completed_quests")
+                .map(|v| v.as_array().ok_or_else(invalid))
+                .transpose()?
+                .map(|v| {
+                    v.iter()
+                        .map(|n| {
+                            n.as_u64()
+                                .and_then(|n| u32::try_from(n).ok())
+                                .ok_or_else(invalid)
+                        })
+                        .collect::<Result<BTreeSet<_>, _>>()
+                })
+                .transpose()?
+                .unwrap_or_default();
+            done.push(completed);
+            raw_states.push(raw);
+        }
+        for rule in &self.rules {
+            if state.finished.contains_key(&rule.id) {
+                continue;
+            }
+            let value = match rule.kind.as_str() {
+                "evildom war clear" if rule.category == 2008 && rule.main == 3 => Some(
+                    if state.gathering_week > 0 && state.gathering_week >= (today - 3) / 7 - 1 {
+                        state.gathering_streak
+                    } else {
+                        0
+                    },
+                ),
+                "arad adventure continuous limit dungeon clear" => {
+                    Some(if state.daily_day > 0 && state.daily_day >= today - 1 {
+                        state.daily_streak
+                    } else {
+                        0
+                    })
+                }
+                "arad adventure mercenary pick" => {
+                    if let Some(arad) = &arad {
+                        for unit in &arad.roster.mercenaries {
+                            if unit.id > 0
+                                && unit.grade == rule.main + 1
+                                && (1..=3).contains(&unit.grade)
+                                && let Some(actor) = arad_catalog.template(unit)
+                            {
+                                changed |=
+                                    remember(&mut state, rule, actor.job * 16 + actor.grow, at);
+                            }
+                        }
+                    }
+                    None
+                }
+                "quest clear" => {
+                    let mut count = 0;
+                    for raw in &raw_states {
+                        if let Some(value) = raw
+                            .get("challenge_handins")
+                            .and_then(|v| v.get(rule.sub.to_string()))
+                            && value.as_bool().ok_or_else(invalid)?
+                        {
+                            count += 1;
+                        }
+                    }
+                    Some(count)
+                }
+                "create character" => Some(capped),
+                "job master" => Some(
+                    rule.conditions
+                        .iter()
+                        .filter(|&&branch| {
+                            mastery.iter().any(|&(job, b, level)| {
+                                job == rule.main && b == branch && level >= rule.sub
+                            })
+                        })
+                        .count() as i32,
+                ),
+                "multi job master" => Some(
+                    rule.conditions
+                        .iter()
+                        .filter(|&&job| {
+                            mastery
+                                .iter()
+                                .any(|&(j, _, level)| j == job && level >= rule.sub)
+                        })
+                        .count() as i32,
+                ),
+                "charac honor level" => Some(
+                    mastery
+                        .iter()
+                        .filter(|&&(_, _, level)| level >= rule.main)
+                        .count() as i32,
+                ),
+                "get title" => Some(
+                    rows.iter()
+                        .zip(&done)
+                        .filter(|(row, done)| {
+                            (rule.category != 2001 || row.level == 100)
+                                && rule
+                                    .conditions
+                                    .iter()
+                                    .all(|&id| done.contains(&(id as u32)))
+                        })
+                        .count() as i32,
+                ),
+                "expert job master" => {
+                    for (row, raw) in rows.iter().zip(&raw_states) {
+                        if let Some(job) = raw.get("expert_job").filter(|v| v.is_object())
+                            && int(job, "level")? >= rule.main
+                        {
+                            let generation = int(job, "giveups")?.clamp(0, 255);
+                            changed |= remember(
+                                &mut state,
+                                rule,
+                                (i32::from(row.id) << 8) | generation,
+                                at,
+                            );
+                        }
+                    }
+                    None
+                }
+                "adventure level" => Some(i32::from(profile.level)),
+                "adventure capsule" => Some((profile.capsule / 11_691_495) as i32),
+                "continuous login" => Some(int(&data, "LoginDays")?),
+                _ => None,
+            };
+            if let Some(value) = value {
+                changed |= observe(&mut state, rule, value, at);
+            }
+        }
+        if changed {
+            data["ChallengeState"] = json!(serde_json::to_string(&state).map_err(|_| invalid())?);
+        }
+        Ok(RefreshedChallenges {
+            account: data,
+            changed,
+        })
+    }
+}

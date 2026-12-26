@@ -10,6 +10,7 @@ use dof100_native_host::{
     arad_progress::{advance_campaign, rollover_gabriel},
     arad_roster::synchronize_owned,
     arad_state::AradAccountState,
+    challenges::ChallengeCatalog,
     elite::elite1762_body,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
     entry_selection::ordinary_selection_bodies,
@@ -101,6 +102,103 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let challenge_catalog = ChallengeCatalog::pinned().unwrap();
+    let pinned_rules: Value = serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/challenge-rules.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        pinned_rules, source["ChallengeMetadata"],
+        "complete original 178 challenge rules"
+    );
+    let challenge_cases = source["ChallengeCases"].as_array().unwrap();
+    assert_eq!(challenge_cases.len(), 6);
+    for case in challenge_cases {
+        let account = case["Account"].as_str().unwrap().to_owned();
+        let snapshot = NativeAccountSnapshot {
+            revision: 0,
+            globals: serde_json::json!({"AdventureAccounts":{account.clone():case["Input"]}}),
+            account: AccountRecord {
+                id: account,
+                created: 0,
+                password_hash: None,
+                other: Default::default(),
+            },
+            characters: serde_json::from_value(case["Rows"].clone()).unwrap(),
+        };
+        let result = challenge_catalog
+            .refresh_roster(
+                &snapshot,
+                case["Now"].as_i64().unwrap(),
+                AradCatalog::pinned().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            result.changed,
+            case["Changed"].as_bool().unwrap(),
+            "source challenge dirty flag case {}",
+            case["Index"]
+        );
+        let mut actual = result.account.clone();
+        let mut expected = case["After"].clone();
+        let original: Value = serde_json::from_str(
+            case["Input"]["ChallengeState"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("{}"),
+        )
+        .unwrap();
+        for data in [&mut actual, &mut expected] {
+            let text = data["ChallengeState"].as_str().unwrap();
+            data["ChallengeState"] = serde_json::from_str(text).unwrap();
+            let ledger = &mut data["ChallengeState"];
+            ledger["Claimed"]
+                .as_array_mut()
+                .unwrap()
+                .sort_by_key(Value::as_i64);
+            for field in ["Distinct", "GatheringTeams"] {
+                for value in ledger[field].as_object_mut().unwrap().values_mut() {
+                    value.as_array_mut().unwrap().sort_by_key(Value::as_i64);
+                }
+            }
+        }
+        for (id, date) in expected["ChallengeState"]["Finished"]
+            .as_object_mut()
+            .unwrap()
+        {
+            if original["Finished"].get(id).is_none() {
+                assert!(
+                    date.as_i64().unwrap() >= case["Before"].as_i64().unwrap()
+                        && date.as_i64().unwrap() <= case["Now"].as_i64().unwrap()
+                );
+                *date = case["Now"].clone();
+            }
+        }
+        assert_eq!(
+            actual, expected,
+            "actual source roster challenge case {}",
+            case["Index"]
+        );
+        assert_eq!(
+            challenge_catalog
+                .has_unclaimed_awards(&result.account)
+                .unwrap(),
+            case["Unclaimed"].as_bool().unwrap()
+        );
+        for (visitor, key) in [(false, "Owner"), (true, "Visitor")] {
+            assert_eq!(
+                challenge_catalog
+                    .notification1763(&result.account, visitor)
+                    .unwrap(),
+                STANDARD.decode(case[key].as_str().unwrap()).unwrap(),
+                "original challenge notification case {} visitor={visitor}",
+                case["Index"]
+            );
+        }
+    }
+    println!(
+        "NATIVE_CHALLENGE_CSHARP_PASS cases=6 rules=178 owner-and-visitor=true observations=source claims=none"
+    );
     let elite_cases = source["EliteCases"].as_array().unwrap();
     assert_eq!(elite_cases.len(), 6);
     for case in elite_cases {

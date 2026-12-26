@@ -8,6 +8,7 @@ pub mod arad_roster;
 pub mod arad_state;
 pub mod auth;
 pub mod auth_http;
+pub mod challenges;
 pub mod elite;
 pub mod entry_actor;
 pub mod entry_selection;
