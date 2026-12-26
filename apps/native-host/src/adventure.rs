@@ -28,7 +28,7 @@ fn unsigned(v: &Value, key: &str, default: u64) -> Result<u64, StoreError> {
 }
 fn integer(v: &Value, key: &str, default: i32) -> Result<i32, StoreError> {
     v.get(key)
-        .map_or(Some(default), Value::as_i64)
+        .map_or(Some(i64::from(default)), Value::as_i64)
         .and_then(|n| i32::try_from(n).ok())
         .ok_or(StoreError::InvalidRecord)
 }
@@ -301,22 +301,20 @@ impl NativeAdventureProfile {
                 0
             },
         );
-        if same_month {
-            if let Some(purchases) = data.get("Purchases").filter(|v| !v.is_null()) {
-                let mut entries = BTreeMap::new();
-                for (key, count) in purchases.as_object().ok_or(StoreError::InvalidRecord)? {
-                    entries.insert(
-                        key.parse::<i32>().map_err(|_| StoreError::InvalidRecord)?,
-                        count
-                            .as_i64()
-                            .and_then(|v| i32::try_from(v).ok())
-                            .ok_or(StoreError::InvalidRecord)?,
-                    );
-                }
-                for (index, (id, count)) in entries.into_iter().take(256).enumerate() {
-                    i32_at(&mut block, 0x14c0 + index * 8, id);
-                    i32_at(&mut block, 0x14c4 + index * 8, count);
-                }
+        if let Some(purchases) = data.get("Purchases").filter(|v| same_month && !v.is_null()) {
+            let mut entries = BTreeMap::new();
+            for (key, count) in purchases.as_object().ok_or(StoreError::InvalidRecord)? {
+                entries.insert(
+                    key.parse::<i32>().map_err(|_| StoreError::InvalidRecord)?,
+                    count
+                        .as_i64()
+                        .and_then(|v| i32::try_from(v).ok())
+                        .ok_or(StoreError::InvalidRecord)?,
+                );
+            }
+            for (index, (id, count)) in entries.into_iter().take(256).enumerate() {
+                i32_at(&mut block, 0x14c0 + index * 8, id);
+                i32_at(&mut block, 0x14c4 + index * 8, count);
             }
         }
         for i in 0..20u8 {

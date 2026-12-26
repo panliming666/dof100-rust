@@ -84,8 +84,27 @@ internal static class NativeGameOracle
             }
         }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
         var role=store.ListCharacters("tcp_account").Single();
+        // Capture original final-entry state separately from the already
+        // verified TCP login trace. Runtime Rust never consumes this evidence.
+        object World(){using var sql=new MySqlConnection(options.ConnectionString);sql.Open();using var cmd=new MySqlCommand("SELECT revision,globals_json FROM cn100_world WHERE singleton=1",sql);using var r=cmd.ExecuteReader();if(!r.Read())throw new InvalidOperationException("Entry world");return new{Revision=r.GetInt64(0),Globals=JsonSerializer.Deserialize<JsonElement>(r.GetString(1))};}
+        using var entryStream=new MemoryStream();
+        var entrySession=new GameSession{Authed=true,Account=role.AccountId,Roster=store.ListCharacters(role.AccountId),Stream=entryStream,GamePort=10019};
+        var dispatch=typeof(GameServer).GetMethod("DispatchAsync",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+        var appearance=typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+        async Task<object> EntryCommand(ushort opcode,byte[] body){
+            entryStream.SetLength(0);entryStream.Position=0;long before=Now();
+            await (Task)dispatch.Invoke(game,new object[]{entryStream,entrySession,"source-entry-fixture",opcode,body})!;
+            await (Task)appearance.Invoke(game,new object[]{entryStream,entrySession,opcode,body})!;
+            entryStream.Position=0;var frames=new List<byte[]>();
+            while(entryStream.Position<entryStream.Length)frames.Add(await Wire.ReadServerFrameAsync(entryStream,CancellationToken.None));
+            if(frames.Count>256)throw new InvalidOperationException("Entry frame bound");
+            return new{Opcode=opcode,Body=body,Frames=frames,BeforeMillis=before,AfterMillis=Now(),entrySession.Phase,entrySession.EntryQuestSyncPending};
+        }
+        var beforeWorld=World();var entry=await EntryCommand(4,[0,0]);var afterWorld=World();
+        var ready143=await EntryCommand(143,[]);var ready1715=await EntryCommand(1715,[]);var repeated=await EntryCommand(143,[]);
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={operations.Count} role={role.Id}");
-        return new{InitialAccount=initial,Operations=operations,Role=role};
+        Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
+        return new{InitialAccount=initial,Operations=operations,Role=role,Entry=new{BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
     }
     private sealed record HttpResult(byte[] Body,byte[] Response);
 }
