@@ -42,11 +42,26 @@ fn original_quick_multiplier_and_known_reinforcement_boundaries() {
 
 #[test]
 fn unsupported_input_does_not_produce_a_quote() {
-    assert_eq!(repair_quote_from_observed_rule(1680, 3, 0, 0, 0, false), None);
-    assert_eq!(repair_quote_from_observed_rule(1680, 3, 45, 46, 0, false), None);
-    assert_eq!(repair_quote_from_observed_rule(1680, 3, 45, 0, 108, false), None);
-    assert_eq!(repair_quote_from_observed_rule(u32::MAX, 3, 45, 0, 0, false), None);
-    assert_eq!(repair_quote_from_observed_rule(1680, u32::MAX, 45, 0, 0, false), None);
+    assert_eq!(
+        repair_quote_from_observed_rule(1680, 3, 0, 0, 0, false),
+        None
+    );
+    assert_eq!(
+        repair_quote_from_observed_rule(1680, 3, 45, 46, 0, false),
+        None
+    );
+    assert_eq!(
+        repair_quote_from_observed_rule(1680, 3, 45, 0, 108, false),
+        None
+    );
+    assert_eq!(
+        repair_quote_from_observed_rule(u32::MAX, 3, 45, 0, 0, false),
+        None
+    );
+    assert_eq!(
+        repair_quote_from_observed_rule(1680, u32::MAX, 45, 0, 0, false),
+        None
+    );
     assert_eq!(
         repair_quote_from_observed_rule(i32::MAX as u32, 3, 45, 0, 0, true),
         None

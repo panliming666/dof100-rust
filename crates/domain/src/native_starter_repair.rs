@@ -49,9 +49,7 @@ pub fn repair_quote_from_observed_rule(
     // product before converting to double. Reject unverified overflow.
     let grade_plus_five = i32::try_from(grade).ok()?.checked_add(5)?;
     let price_grade = i32::try_from(price).ok()?.checked_mul(grade_plus_five)?;
-    let mut cost = (f64::from(price_grade) / 10.0)
-        * f64::from(REPAIR_RATE)
-        / f64::from(maximum)
+    let mut cost = (f64::from(price_grade) / 10.0) * f64::from(REPAIR_RATE) / f64::from(maximum)
         * f64::from(maximum - current);
     // All 108 verified reinforcement multipliers are exactly one.
     if quick {

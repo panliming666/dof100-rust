@@ -91,7 +91,7 @@ fn non_count_and_unknown_rows_not_inferred_as_one_unit_objectives() {
 #[test]
 fn original_count_difference_matches_explicit_integer_observations() {
     use dof100_domain::native_title_count_metadata::{
-        synthetic_title_count_remaining, SyntheticTitleCountObservation as O,
+        SyntheticTitleCountObservation as O, synthetic_title_count_remaining,
     };
 
     for (observation, expected) in [
@@ -105,14 +105,17 @@ fn original_count_difference_matches_explicit_integer_observations() {
         (O::Value(1001), 0),
         (O::Value(i32::MAX), 0),
     ] {
-        assert_eq!(synthetic_title_count_remaining(6575, observation), Some(expected));
+        assert_eq!(
+            synthetic_title_count_remaining(6575, observation),
+            Some(expected)
+        );
     }
 }
 
 #[test]
 fn every_declared_count_uses_its_own_goal_and_unknown_never_defaults() {
     use dof100_domain::native_title_count_metadata::{
-        synthetic_title_count_remaining, SyntheticTitleCountObservation as O,
+        SyntheticTitleCountObservation as O, synthetic_title_count_remaining,
     };
 
     for row in title_count_source_rows() {
@@ -124,10 +127,16 @@ fn every_declared_count_uses_its_own_goal_and_unknown_never_defaults() {
             synthetic_title_count_remaining(row.title_quest, O::Value(1)),
             Some(row.source_goal_count.saturating_sub(1))
         );
-        assert_eq!(synthetic_title_count_remaining(row.title_quest, O::UnknownSource), None);
+        assert_eq!(
+            synthetic_title_count_remaining(row.title_quest, O::UnknownSource),
+            None
+        );
     }
     for id in [0, 6501, 6511, 6582, 8925, u32::MAX] {
         assert_eq!(synthetic_title_count_remaining(id, O::Value(0)), None);
-        assert_eq!(synthetic_title_count_remaining(id, O::KnownAbsentOrNonInt), None);
+        assert_eq!(
+            synthetic_title_count_remaining(id, O::KnownAbsentOrNonInt),
+            None
+        );
     }
 }

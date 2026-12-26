@@ -119,7 +119,11 @@ fn requires_complete_period_and_time_evidence() {
     let mut slots = permanent(UNIQUE);
     for (raw_period, purchased_at_unix, error) in [
         (None, Some(NOW), AvatarPeriodDisplayError::UnknownPeriod),
-        (Some(4), Some(NOW), AvatarPeriodDisplayError::UnsupportedPeriod),
+        (
+            Some(4),
+            Some(NOW),
+            AvatarPeriodDisplayError::UnsupportedPeriod,
+        ),
         (Some(3), None, AvatarPeriodDisplayError::UnknownPurchasedAt),
         (Some(3), Some(-1), AvatarPeriodDisplayError::InvalidTime),
         (
