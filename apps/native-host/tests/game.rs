@@ -165,6 +165,76 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         (expected.id, expected.slot, &expected.name)
     );
     assert_eq!(actual[0].state().unwrap(), expected.state().unwrap());
+    let entry = &source["Entry"];
+    let entry_snapshot = dof100_native_host::store::NativeAccountSnapshot {
+        revision: entry["AfterWorld"]["Revision"].as_i64().unwrap(),
+        globals: entry["AfterWorld"]["Globals"].clone(),
+        account: account.clone(),
+        characters: actual.clone(),
+    };
+    let entry_now = entry["Initial"]["BeforeMillis"].as_i64().unwrap() / 1000;
+    let packets = dof100_native_host::town_entry::pristine_entry_packets(
+        &entry_snapshot,
+        &actual[0],
+        entry_now,
+        true,
+        true,
+    )
+    .unwrap();
+    let expected_frames = entry["Initial"]["Frames"].as_array().unwrap();
+    assert_eq!(
+        packets.len(),
+        expected_frames.len(),
+        "complete original entry count"
+    );
+    assert!(packets.len() >= 117);
+    for (index, (packet, expected)) in packets.iter().zip(expected_frames).enumerate() {
+        let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
+        writer
+            .write_packet(
+                dof100_wire::MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                &packet.body,
+                packet.compressed,
+            )
+            .unwrap();
+        let mut wire = writer.into_inner();
+        let expected = decode(expected);
+        if packet.opcode == 342 {
+            let mut rust = Vec::new();
+            let mut csharp = Vec::new();
+            flate2::read::ZlibDecoder::new(&wire[16..])
+                .read_to_end(&mut rust)
+                .unwrap();
+            flate2::read::ZlibDecoder::new(&expected[16..])
+                .read_to_end(&mut csharp)
+                .unwrap();
+            assert_eq!(rust, csharp, "entry compressed contents at {index}");
+        } else {
+            if packet.class == 0 && packet.opcode == 1 {
+                wire[29..34].copy_from_slice(&expected[29..34]);
+            }
+            assert_eq!(
+                wire.len(),
+                expected.len(),
+                "entry size at {index} opcode {}",
+                packet.opcode
+            );
+            for (at, (&rust, &csharp)) in wire.iter().zip(&expected).enumerate() {
+                assert_eq!(
+                    rust, csharp,
+                    "entry byte {at} at {index} opcode {}",
+                    packet.opcode
+                );
+            }
+        }
+    }
+    println!(
+        "NATIVE_COMPLETE_ENTRY_CSHARP_PASS frames={} pristine-role=true ordering=actual",
+        packets.len()
+    );
     assert!(
         pending
             .take("aabbccddee10", None, clock.0.load(Ordering::SeqCst))

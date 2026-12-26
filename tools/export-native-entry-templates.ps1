@@ -10,7 +10,7 @@ $relative='100CN/02-开发源码/精灵的诗歌/src/FreshRoot/S100LogBytes.cs'
 $source=[System.IO.File]::ReadAllText((Join-Path $CSharpRepository $relative))
 [System.IO.Directory]::CreateDirectory($OutputDirectory)|Out-Null
 $assets=@()
-foreach($name in @('TownUserInfo637','TownUserInfo549','DungeonOp2_549','ItemHead13','Town1437','Town537_0','Town537_1','Town537_2','Town537_3','Town1617','Town86','Town251','TownParty105','TownOp120Noti','Town172','Town174','Town528','SelectOp1_28')){
+foreach($name in @('TownUserInfo637','TownUserInfo549','DungeonOp2_549','ItemHead13','Town1437','Town537_0','Town537_1','Town537_2','Town537_3','Town1617','Town86','Town251','TownParty105','TownOp120Noti','Town172','Town174','Town528','SelectOp1_28','Select376','Select440','Select402','Select397','Select1372','Select344_0','Select344_1','Select344_2','Select344_3','Select344_4','Select1585','Select362','ItemUpdate14A','ItemUpdate14B','ExitOp1734')){
     $pattern='(?s)public\s+static\s+readonly\s+byte\[\]\s+'+[regex]::Escape($name)+'\s*=\s*new\s+byte\[(?<size>\d+)\]\s*\{(?<bytes>[^}]*)\};'
     $match=[regex]::Match($source,$pattern)
     if($match.Success){

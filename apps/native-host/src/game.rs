@@ -478,7 +478,7 @@ fn roster_images(festival: Option<&Value>, now: i64) -> io::Result<Vec<u8>> {
     Ok(body)
 }
 
-fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
+pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
     let bytes = |name: &str| -> io::Result<Option<Vec<u8>>> {
         saved
             .and_then(|v| v.get(name))

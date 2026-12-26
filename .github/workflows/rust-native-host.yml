@@ -129,6 +129,7 @@ jobs:
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/game.log
           grep -F 'NATIVE_TCP_CSHARP_MYSQL_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_ARAD_TRANSACTION_CSHARP_PASS' artifacts/auth/game.log
+          grep -F 'NATIVE_COMPLETE_ENTRY_CSHARP_PASS' artifacts/auth/game.log
           git -C .csharp-reference rev-parse HEAD > artifacts/auth/source-dev-commit.txt
       - name: Save actual source and Rust evidence
         if: always()

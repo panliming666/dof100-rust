@@ -1,132 +1,207 @@
 {
-  "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/S100LogBytes.cs",
   "tp_catalog": {
-    "file": "tp-costs.json",
-    "sha256": "0bb4d55d295c0ef156f5ef267b08cd67103a366b521bbed5d7a6e0a1fa7f4f4e",
     "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "sha256": "0bb4d55d295c0ef156f5ef267b08cd67103a366b521bbed5d7a6e0a1fa7f4f4e",
     "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/all-job-skills.json",
-    "source_sha256": "b3be92796defd4f2c2c1e7b589f9ae4dc541edc1178b41f84287441e7d453bd6"
+    "source_sha256": "b3be92796defd4f2c2c1e7b589f9ae4dc541edc1178b41f84287441e7d453bd6",
+    "file": "tp-costs.json"
   },
-  "catalog": {
-    "size": 356502,
-    "source_sha256": "7715ba7e3391311d08cea6c8e595d9ce27361816675840c395f7e8c9c5806ef5",
-    "sha256": "4fca8d02bae8830c52e7e89d76bcb14fc70bb3f763a3dd089866a6f7573dcf39",
-    "rows": 59415,
-    "name": "DurabilityCatalog",
-    "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/equipment-repair.json"
+  "repository": "panliming666/dof100",
+  "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/S100LogBytes.cs",
+  "branch": "dev",
+  "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+  "challenge_catalog": {
+    "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "sha256": "772fb5808f84eb15d978eedf41dbebd0a69b5ba4fac079c3ace0876a62d92f29",
+    "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AdventureChallenges.Pvf.cs",
+    "file": "challenge-rules.json"
   },
+  "numeric_catalog": {
+    "workflow_run": 51991851973,
+    "sha256": "7bdc33c8a7892b39f5a5d5cf4b4a692d6ae1445005b1d4bf02fc38bc4169c361",
+    "file": "arad-catalog.json",
+    "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+  },
+  "assets": [
+    {
+      "name": "TownUserInfo637",
+      "sha256": "b9b988876f496d5b9c4975b2e416d90a3affb762c716622c598e6c854fbdf111",
+      "size": 637
+    },
+    {
+      "name": "TownUserInfo549",
+      "sha256": "c4a13219de6b74e3582815476dc539ec4ffe7c1d421a7f39125b6c4331785fcd",
+      "size": 549
+    },
+    {
+      "name": "DungeonOp2_549",
+      "sha256": "bc07851d6e2e5cf69edd372145cb20642df313258c34c0128addce3c168c487e",
+      "size": 549
+    },
+    {
+      "name": "ItemHead13",
+      "sha256": "957b88b12730e646e0f33d3618b77dfa579e8231e3c59c7104be7165611c8027",
+      "size": 5
+    },
+    {
+      "name": "Town1437",
+      "sha256": "d0a94a88b67e12328be00bd1dfb1e768bb504a466d8a1a92e466b556aa8fb906",
+      "size": 34
+    },
+    {
+      "name": "Town537_0",
+      "sha256": "d7a84225b0b76b4f061bf0c18d4feca7fae5d234ddba5d112b041304742e70b2",
+      "size": 6
+    },
+    {
+      "name": "Town537_1",
+      "sha256": "4977ee3d9ec4afc6c60bc0b0dac6ff37c73d750f63b402ff562c7959e1cefb53",
+      "size": 6
+    },
+    {
+      "name": "Town537_2",
+      "sha256": "ef767f6d79239aeaa9c35fed7fae1a4ada3eee533a1687c0e37e2d0e9b7f4062",
+      "size": 6
+    },
+    {
+      "name": "Town537_3",
+      "sha256": "ae5ec01fa550418d084c58ef0df5a324320e9e3169dcc2e741cb4e3f484fa0cc",
+      "size": 6
+    },
+    {
+      "name": "Town1617",
+      "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119",
+      "size": 4
+    },
+    {
+      "name": "Town86",
+      "sha256": "436211d3cd490602096271d2b548b70589ed7f8c3015a5543dce71f03253df5a",
+      "size": 5
+    },
+    {
+      "name": "Town251",
+      "sha256": "96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7",
+      "size": 2
+    },
+    {
+      "name": "TownParty105",
+      "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "size": 1
+    },
+    {
+      "name": "TownOp120Noti",
+      "sha256": "96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7",
+      "size": 2
+    },
+    {
+      "name": "Town172",
+      "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "size": 1
+    },
+    {
+      "name": "Town174",
+      "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "size": 1
+    },
+    {
+      "name": "Town528",
+      "sha256": "709e80c88487a2411e1ee4dfb9f22a861492d20c4765150c0c794abd70f8147c",
+      "size": 3
+    },
+    {
+      "name": "SelectOp1_28",
+      "sha256": "c8a0d7fb559ec48faf293aed63621609c4d0558574f1e39ec3e0a22f0de895ce",
+      "size": 28
+    },
+    {
+      "name": "Select376",
+      "sha256": "deba4382b037a695cd7df577694f55f3d894147057b1a66cf337ea7d8351ffab",
+      "size": 516
+    },
+    {
+      "name": "Select440",
+      "sha256": "8855508aade16ec573d21e6a485dfd0a7624085c1a14b5ecdd6485de0c6839a4",
+      "size": 5
+    },
+    {
+      "name": "Select402",
+      "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "size": 1
+    },
+    {
+      "name": "Select397",
+      "sha256": "d7192782b4b2e00cfe66154880590f8b006fcf4a9b1504b08cafbe46d1b1615a",
+      "size": 1366
+    },
+    {
+      "name": "Select1372",
+      "sha256": "834a709ba2534ebe3ee1397fd4f7bd288b2acc1d20a08d6c862dcd99b6f04400",
+      "size": 72
+    },
+    {
+      "name": "Select344_0",
+      "sha256": "71b6c1d53832f789a7f2435a7c629245fa3761ad8487775ebf4957330213a706",
+      "size": 11
+    },
+    {
+      "name": "Select344_1",
+      "sha256": "873858eefd6a0562c83c31abfbaaa77ae713352ff9e67c8fccb5bf17fa224d90",
+      "size": 11
+    },
+    {
+      "name": "Select344_2",
+      "sha256": "c978a9433f5877549f2401b5d8f0e591531f798eae5bf7f0e421f2039ca3d482",
+      "size": 11
+    },
+    {
+      "name": "Select344_3",
+      "sha256": "ea3069b17ee55eb8c6aa65ff0cca5966ab65185dc8867a9149c499d41666b193",
+      "size": 11
+    },
+    {
+      "name": "Select344_4",
+      "sha256": "35ce915d8527ad18167729727601e0517419b6398bb00083b32d9624ea51235c",
+      "size": 11
+    },
+    {
+      "name": "Select1585",
+      "sha256": "688948f63b5e88f7b0ec470ba454e2c4f4fb54b167b50062d92daf7a148b0393",
+      "size": 14
+    },
+    {
+      "name": "Select362",
+      "sha256": "709e80c88487a2411e1ee4dfb9f22a861492d20c4765150c0c794abd70f8147c",
+      "size": 3
+    },
+    {
+      "name": "ItemUpdate14A",
+      "sha256": "a11f9ace6a63d3eded2a29fa9425a1e69cbffbeab7819d819b8879b891441962",
+      "size": 462
+    },
+    {
+      "name": "ItemUpdate14B",
+      "sha256": "3d566b765fa84283a9573ed893d7eca4232f7a15befdc7ae0ecd8e25144eb02a",
+      "size": 156
+    },
+    {
+      "name": "ExitOp1734",
+      "sha256": "b695c8490d2324cfdd032ea983530e880767ae867b4d3d7f3408900afb2199a1",
+      "size": 46
+    }
+  ],
+  "purpose": "Original C# literal templates and complete numeric durability metadata. Dynamic role fields come from committed native records.",
   "quest_catalog": {
     "workflow_run": 51994058300,
     "file": "quest-catalog.json",
     "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
     "sha256": "471a7025f22095c0b2b29788c1083623459f425f65b48c06a1df3a9910132170"
   },
-  "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
-  "challenge_catalog": {
-    "file": "challenge-rules.json",
-    "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
-    "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AdventureChallenges.Pvf.cs",
-    "sha256": "772fb5808f84eb15d978eedf41dbebd0a69b5ba4fac079c3ace0876a62d92f29"
-  },
-  "repository": "panliming666/dof100",
-  "assets": [
-    {
-      "size": 637,
-      "name": "TownUserInfo637",
-      "sha256": "b9b988876f496d5b9c4975b2e416d90a3affb762c716622c598e6c854fbdf111"
-    },
-    {
-      "size": 549,
-      "name": "TownUserInfo549",
-      "sha256": "c4a13219de6b74e3582815476dc539ec4ffe7c1d421a7f39125b6c4331785fcd"
-    },
-    {
-      "size": 549,
-      "name": "DungeonOp2_549",
-      "sha256": "bc07851d6e2e5cf69edd372145cb20642df313258c34c0128addce3c168c487e"
-    },
-    {
-      "size": 5,
-      "name": "ItemHead13",
-      "sha256": "957b88b12730e646e0f33d3618b77dfa579e8231e3c59c7104be7165611c8027"
-    },
-    {
-      "size": 34,
-      "name": "Town1437",
-      "sha256": "d0a94a88b67e12328be00bd1dfb1e768bb504a466d8a1a92e466b556aa8fb906"
-    },
-    {
-      "size": 6,
-      "name": "Town537_0",
-      "sha256": "d7a84225b0b76b4f061bf0c18d4feca7fae5d234ddba5d112b041304742e70b2"
-    },
-    {
-      "size": 6,
-      "name": "Town537_1",
-      "sha256": "4977ee3d9ec4afc6c60bc0b0dac6ff37c73d750f63b402ff562c7959e1cefb53"
-    },
-    {
-      "size": 6,
-      "name": "Town537_2",
-      "sha256": "ef767f6d79239aeaa9c35fed7fae1a4ada3eee533a1687c0e37e2d0e9b7f4062"
-    },
-    {
-      "size": 6,
-      "name": "Town537_3",
-      "sha256": "ae5ec01fa550418d084c58ef0df5a324320e9e3169dcc2e741cb4e3f484fa0cc"
-    },
-    {
-      "size": 4,
-      "name": "Town1617",
-      "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
-    },
-    {
-      "size": 5,
-      "name": "Town86",
-      "sha256": "436211d3cd490602096271d2b548b70589ed7f8c3015a5543dce71f03253df5a"
-    },
-    {
-      "size": 2,
-      "name": "Town251",
-      "sha256": "96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7"
-    },
-    {
-      "size": 1,
-      "name": "TownParty105",
-      "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
-    },
-    {
-      "size": 2,
-      "name": "TownOp120Noti",
-      "sha256": "96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7"
-    },
-    {
-      "size": 1,
-      "name": "Town172",
-      "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
-    },
-    {
-      "size": 1,
-      "name": "Town174",
-      "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
-    },
-    {
-      "size": 3,
-      "name": "Town528",
-      "sha256": "709e80c88487a2411e1ee4dfb9f22a861492d20c4765150c0c794abd70f8147c"
-    },
-    {
-      "size": 28,
-      "name": "SelectOp1_28",
-      "sha256": "c8a0d7fb559ec48faf293aed63621609c4d0558574f1e39ec3e0a22f0de895ce"
-    }
-  ],
-  "branch": "dev",
-  "purpose": "Original C# literal templates and complete numeric durability metadata. Dynamic role fields come from committed native records.",
-  "numeric_catalog": {
-    "workflow_run": 51991851973,
-    "sha256": "7bdc33c8a7892b39f5a5d5cf4b4a692d6ae1445005b1d4bf02fc38bc4169c361",
-    "file": "arad-catalog.json",
-    "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+  "catalog": {
+    "rows": 59415,
+    "sha256": "4fca8d02bae8830c52e7e89d76bcb14fc70bb3f763a3dd089866a6f7573dcf39",
+    "size": 356502,
+    "source": "100CN/02-开发源码/精灵的诗歌/src/FreshRoot/equipment-repair.json",
+    "source_sha256": "7715ba7e3391311d08cea6c8e595d9ce27361816675840c395f7e8c9c5806ef5",
+    "name": "DurabilityCatalog"
   }
 }

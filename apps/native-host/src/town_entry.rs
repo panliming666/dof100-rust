@@ -1,0 +1,438 @@
+//! Complete ordinary entry ordering for pristine native characters. Each
+//! dynamic body comes from the current owner snapshot, never a response trace.
+use crate::{
+    adventure::NativeAdventureProfile,
+    adventure_account::{normalized_account, weekly_dungeons_body},
+    arad_catalog::AradCatalog,
+    arad_packets::AradOverview,
+    arad_state::AradAccountState,
+    challenges::ChallengeCatalog,
+    character_options::character_options,
+    elite::elite1762_body,
+    entry_actor::{ActorContext, detailed_actor, scene_actor},
+    entry_selection::ordinary_selection_bodies,
+    entry_static::{TownLiteral, channel1_body, town86_body},
+    inventory::{arad_inventory_body, main_bag_body},
+    pet_inventory::{pet_bag_body, pet_details_body, read_pets},
+    quests::{NativeQuestCatalog, QuestEnvironment},
+    skills::{NativeTpCatalog, skill19_body},
+    skins::skin_packets,
+    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+    worn_inventory::ordinary_worn13_and_weapon14,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_domain::FatigueDay;
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+pub struct EntryPacket {
+    pub class: u8,
+    pub opcode: u16,
+    pub body: Vec<u8>,
+    pub compressed: bool,
+}
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+fn packet(opcode: u16, body: impl Into<Vec<u8>>) -> EntryPacket {
+    EntryPacket {
+        class: 0,
+        opcode,
+        body: body.into(),
+        compressed: false,
+    }
+}
+pub fn require_pristine_character(row: &CharacterRecord) -> Result<(), StoreError> {
+    let state = row.state()?;
+    // Deferred systems must never be represented by empty inventory or receipts.
+    const KNOWN: &[&str] = &[
+        "job",
+        "grow_type",
+        "level",
+        "town_id",
+        "area_id",
+        "pos_x",
+        "pos_y",
+        "exp",
+        "gold",
+        "cera",
+        "fatigue",
+        "fatigue_limit",
+        "fatigue_day",
+        "tutorial_finished",
+        "accepted_quests",
+        "completed_quests",
+        "skills",
+        "sp_spent",
+        "equipment",
+        "inventory",
+        "avatar_inventory",
+        "inventory_expansion_stage",
+        "personal_cargo_expansion_stage",
+        "created",
+    ];
+    if row.level != 1
+        || row.job > 15
+        || state
+            .as_object()
+            .ok_or_else(invalid)?
+            .keys()
+            .any(|k| !KNOWN.contains(&k.as_str()))
+    {
+        return Err(invalid());
+    }
+    for key in [
+        "exp",
+        "grow_type",
+        "sp_spent",
+        "inventory_expansion_stage",
+        "personal_cargo_expansion_stage",
+    ] {
+        if state.get(key).map_or(Some(0), Value::as_i64) != Some(0) {
+            return Err(invalid());
+        }
+    }
+    for key in [
+        "accepted_quests",
+        "completed_quests",
+        "inventory",
+        "avatar_inventory",
+    ] {
+        if !state
+            .get(key)
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> {
+    for key in [
+        "SocialAccounts",
+        "DevilServices",
+        "PcRoomClaims",
+        "AccountTutorialFlags",
+        "AccountCargoItems",
+        "AccountCargoCapacity",
+        "PremiumExpirations",
+        "BattlePass",
+        "BladeSong",
+        "RubyChests",
+    ] {
+        if snapshot
+            .globals
+            .get(key)
+            .and_then(|v| v.get(&snapshot.account.id))
+            .is_some_and(|v| !v.is_null())
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+fn fresh_reward_counts() -> Result<Vec<u8>, StoreError> {
+    let original = include_bytes!("../resources/native-entry/ExitOp1734.bin");
+    let mut rows = original[1..]
+        .chunks_exact(5)
+        .map(|r| {
+            (
+                u32::from_le_bytes(r[..4].try_into().expect("four bytes")),
+                r[4],
+            )
+        })
+        .collect::<Vec<_>>();
+    if rows.len() != usize::from(original[0]) {
+        return Err(invalid());
+    }
+    // Original OculusRules mode order, then Exile and BlackCrow keys.
+    for id in [
+        100000007, 400000389, 100002669, 100000213, 100000381, 100000386, 100002668, 100000522,
+        100000523, 100000524, 100000525, 100000521, 100000526, 100000527, 100002663,
+    ] {
+        if let Some(row) = rows.iter_mut().find(|r| r.0 == id) {
+            row.1 = 1;
+        } else {
+            rows.push((id, 1));
+        }
+    }
+    let mut out = vec![u8::try_from(rows.len()).map_err(|_| invalid())?];
+    for (id, count) in rows {
+        out.extend(id.to_le_bytes());
+        out.push(count);
+    }
+    Ok(out)
+}
+pub fn pristine_entry_packets(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+    legacy_room: bool,
+    account_options_due: bool,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    require_pristine_character(row)?;
+    pristine_account(snapshot)?;
+    if row.account_id != snapshot.account.id || !snapshot.characters.iter().any(|r| r == row) {
+        return Err(invalid());
+    }
+    let profile = NativeAdventureProfile::from_snapshot(snapshot, now)?;
+    let account = normalized_account(
+        snapshot
+            .globals
+            .get("AdventureAccounts")
+            .and_then(|v| v.get(&row.account_id)),
+        now,
+    )?;
+    let catalog = AradCatalog::pinned()?;
+    let challenge = ChallengeCatalog::pinned()?;
+    if challenge.has_unclaimed_awards(&account)? {
+        return Err(invalid());
+    }
+    let arad = AradAccountState::read_native(account["AradState"].as_str())?;
+    let coins = account["Coins"]
+        .as_i64()
+        .and_then(|v| i32::try_from(v).ok())
+        .ok_or_else(invalid)?;
+    let today = i32::try_from(FatigueDay::from_unix_seconds(now).ordinal() + 719_162)
+        .map_err(|_| invalid())?;
+    let overview = AradOverview {
+        state: &arad,
+        characters: &snapshot.characters,
+        team_level: i32::from(profile.level),
+        team_coins: coins,
+        today,
+        region: 99,
+    }
+    .initial_notifications(catalog)?;
+    let location = ordinary_selection_bodies(row, now, legacy_room)?;
+    let context = ActorContext {
+        region: 99,
+        channel: 14,
+        adventure_name: &profile.name,
+        adventure_level: profile.level,
+        has_room: legacy_room,
+        black_diamond: false,
+        skill_contract: false,
+        speech_standing: 0,
+        guild_id: 0,
+        guild_group: 0,
+    };
+    let quests = NativeQuestCatalog::pinned()?;
+    let events = BTreeSet::new();
+    let environment = QuestEnvironment {
+        visible_events: &events,
+        sanctuary_week: -1,
+    };
+    let quest_view = quests.entry_view(row, &environment)?;
+    let (options, keys) = character_options(snapshot, row)?;
+    let (worn, weapon) = ordinary_worn13_and_weapon14(row, now)?;
+    let pets = read_pets(row)?;
+    let mut out = vec![EntryPacket {
+        class: 1,
+        opcode: 4,
+        body: location.reply4,
+        compressed: false,
+    }];
+    out.push(EntryPacket {
+        class: 0,
+        opcode: 108,
+        body: STANDARD
+            .decode("eJxjYZjHyMiABM6hch+hcidyonAZAHHzAvQ=")
+            .map_err(|_| invalid())?,
+        compressed: true,
+    });
+    if account_options_due {
+        out.push(packet(
+            173,
+            crate::game::account_options(
+                snapshot
+                    .globals
+                    .get("NativeOptions")
+                    .and_then(|v| v.get(&row.account_id)),
+            )
+            .map_err(|_| invalid())?,
+        ));
+    }
+    out.push(packet(376, options));
+    out.push(packet(440, keys));
+    out.push(packet(1141, vec![0; 6]));
+    out.push(packet(
+        402,
+        include_bytes!("../resources/native-entry/Select402.bin").to_vec(),
+    ));
+    out.push(packet(426, vec![0]));
+    out.push(packet(
+        397,
+        include_bytes!("../resources/native-entry/Select397.bin").to_vec(),
+    ));
+    out.push(packet(
+        1372,
+        include_bytes!("../resources/native-entry/Select1372.bin").to_vec(),
+    ));
+    out.push(packet(715, vec![0]));
+    out.push(packet(2086, vec![0; 4]));
+    let mut service = vec![0; 77];
+    service[0] = 1;
+    service[1] = 1;
+    out.push(EntryPacket {
+        class: 1,
+        opcode: 897,
+        body: service,
+        compressed: false,
+    });
+    out.push(packet(99, vec![0; 2]));
+    out.push(packet(36, location.fatigue36.to_vec()));
+    for body in [
+        include_bytes!("../resources/native-entry/Select344_0.bin"),
+        include_bytes!("../resources/native-entry/Select344_1.bin"),
+        include_bytes!("../resources/native-entry/Select344_2.bin"),
+        include_bytes!("../resources/native-entry/Select344_3.bin"),
+        include_bytes!("../resources/native-entry/Select344_4.bin"),
+    ] {
+        out.push(packet(344, body.to_vec()));
+    }
+    out.push(packet(
+        1585,
+        include_bytes!("../resources/native-entry/Select1585.bin").to_vec(),
+    ));
+    out.push(packet(
+        362,
+        include_bytes!("../resources/native-entry/Select362.bin").to_vec(),
+    ));
+    out.push(packet(1, channel1_body(99, 14, now)?));
+    out.push(packet(105, vec![0]));
+    out.push(packet(2, scene_actor(row, &context)?));
+    out.push(packet(2, detailed_actor(row, &context, false)?));
+    out.push(packet(345, vec![0; 20]));
+    out.push(packet(561, vec![0; 4]));
+    out.push(EntryPacket {
+        class: 0,
+        opcode: 342,
+        body: quests.completed342_body(row)?,
+        compressed: true,
+    });
+    out.push(packet(1370, u32::from(row.level).to_le_bytes().to_vec()));
+    out.push(packet(21, quest_view.available_quest21().to_vec()));
+    out.push(packet(124, u32::from(row.id).to_le_bytes().to_vec()));
+    out.push(packet(23, location.area23));
+    out.push(packet(24, location.self24));
+    out.push(packet(9, vec![1, 0, 15, 39, 0, 0, 99, 14, 0, 3, 0]));
+    out.push(packet(105, TownLiteral::Party105.body()));
+    out.push(packet(2, scene_actor(row, &context)?));
+    out.push(packet(1763, challenge.notification1763(&account, false)?));
+    out.push(packet(13, arad_inventory_body(&account["Materials"])?));
+    out.push(packet(1331, profile.info_body(row.id, false)?));
+    out.push(packet(1762, elite1762_body(snapshot, now)?));
+    out.push(packet(13, TownLiteral::ItemHead13.body()));
+    out.push(packet(1437, TownLiteral::N1437.body()));
+    out.push(packet(13, vec![47, 0, 0]));
+    out.push(packet(2, detailed_actor(row, &context, true)?));
+    out.push(packet(13, main_bag_body(snapshot, row)?));
+    out.push(packet(733, vec![0]));
+    out.push(packet(13, vec![1, 0, 0, 0, 0]));
+    out.push(packet(105, pet_details_body(&pets)?));
+    out.push(packet(13, pet_bag_body(&pets)?));
+    out.push(packet(13, worn));
+    out.push(packet(14, weapon));
+    out.push(packet(13, vec![31, 0, 0]));
+    out.push(packet(707, Vec::new()));
+    out.push(packet(708, weekly_dungeons_body(&account)?.to_vec()));
+    out.push(packet(13, arad_inventory_body(&account["Materials"])?));
+    for notification in overview {
+        out.push(packet(notification.opcode, notification.body));
+    }
+    for container in [38, 46, 47, 48] {
+        out.push(packet(13, vec![container, 0, 0]));
+    }
+    out.push(packet(13, vec![2, 8, 0, 0, 0, 0]));
+    out.push(packet(13, vec![12, 0, 0, 0, 0, 0, 0, 0, 0]));
+    out.push(packet(205, vec![0, 0]));
+    for literal in [
+        TownLiteral::Dungeon537Part0,
+        TownLiteral::Dungeon537Part1,
+        TownLiteral::Dungeon537Part2,
+        TownLiteral::Dungeon537Part3,
+    ] {
+        out.push(packet(literal.opcode(), literal.body()));
+    }
+    let mut blackcrow = 100000521u32.to_le_bytes().to_vec();
+    blackcrow.extend([1, 2]);
+    out.push(packet(537, blackcrow));
+    out.push(packet(1734, fresh_reward_counts()?));
+    let mut raid = vec![4];
+    for id in [2, 3, 6, 7] {
+        raid.push(id);
+        raid.extend([0; 13]);
+    }
+    out.push(packet(1434, raid));
+    out.push(packet(
+        1295,
+        vec![1, 0, 10, 0, 2, 0, 10, 0, 3, 0, 10, 0, 4, 0, 10, 0],
+    ));
+    for (opcode, limit) in [(1448, 4000u32), (1449, 650)] {
+        let mut song = vec![1, 0];
+        song.extend(10308807u32.to_le_bytes());
+        song.extend(0u32.to_le_bytes());
+        song.extend(limit.to_le_bytes());
+        out.push(packet(opcode, song));
+    }
+    out.push(packet(1947, vec![0; 3]));
+    out.push(packet(
+        14,
+        include_bytes!("../resources/native-entry/ItemUpdate14A.bin").to_vec(),
+    ));
+    out.push(packet(
+        14,
+        include_bytes!("../resources/native-entry/ItemUpdate14B.bin").to_vec(),
+    ));
+    out.push(packet(
+        1755,
+        if legacy_room {
+            vec![1, 128, 255, 255, 255, 255, 0, 0, 0, 0]
+        } else {
+            vec![0]
+        },
+    ));
+    out.push(packet(1505, vec![0, 0, 0, 0, u8::from(!legacy_room)]));
+    out.push(packet(1627, vec![u8::from(!legacy_room)]));
+    out.push(packet(1740, vec![u8::from(legacy_room)]));
+    out.push(packet(1617, TownLiteral::N1617.body()));
+    out.push(packet(86, town86_body(row.id)));
+    out.push(packet(251, TownLiteral::N251.body()));
+    for skin in skin_packets(row, catalog, None)? {
+        out.push(packet(skin.opcode, skin.body));
+    }
+    out.push(packet(
+        19,
+        skill19_body(row, NativeTpCatalog::pinned()?, false)?,
+    ));
+    out.push(packet(120, TownLiteral::N120.body()));
+    out.push(packet(1140, vec![0; 5]));
+    out.push(packet(1361, vec![0; 3]));
+    for literal in [TownLiteral::N172, TownLiteral::N174, TownLiteral::N528] {
+        out.push(packet(literal.opcode(), literal.body()));
+    }
+    if legacy_room {
+        let reset = now.div_euclid(86400) * 86400 - 7200;
+        let reset = if reset > now { reset } else { reset + 86400 };
+        let mut buff = vec![1];
+        buff.extend(1249u32.to_le_bytes());
+        buff.extend(u32::try_from(reset).map_err(|_| invalid())?.to_le_bytes());
+        buff.extend(0u32.to_le_bytes());
+        buff.extend(1u32.to_le_bytes());
+        out.push(packet(473, buff));
+    }
+    out.push(packet(183, vec![0, 0]));
+    out.push(packet(183, vec![1, 0]));
+    out.push(packet(308, vec![0]));
+    out.push(packet(273, vec![0; 8]));
+    let mut privilege = vec![0; 26];
+    privilege[0] = 2;
+    privilege[17..21].copy_from_slice(&8u32.to_le_bytes());
+    out.push(packet(1632, privilege));
+    out.push(packet(1605, vec![0; 14]));
+    out.push(packet(1606, vec![0; 12]));
+    out.push(packet(1, channel1_body(99, 14, now)?));
+    Ok(out)
+}
