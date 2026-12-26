@@ -88,3 +88,31 @@ pub fn metadata(item_template: u32) -> Option<MedalMetadata> {
         .ok()?;
     Some(describe(ROWS[index]))
 }
+
+/// Numeric result of an explicitly observed medal fallback branch.
+/// `missing` reports only whether this fallback marks missing; it does not
+/// clear or authorize any other observation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MedalFameFallback {
+    pub points: i32,
+    pub missing: bool,
+}
+
+/// C# GrowthDungeons.WornFame.cs (f7730e5e), lines 76–78.
+/// The caller already established that the fallback branch was reached.
+/// Only the raw rarity-to-points value is described here.
+pub const fn observed_medal_fame_fallback(rarity: i32) -> MedalFameFallback {
+    let points = match rarity {
+        0 => 20,
+        1 => 40,
+        2 => 60,
+        3 => 80,
+        6 => 100,
+        4 => 120,
+        _ => 0,
+    };
+    MedalFameFallback {
+        points,
+        missing: points == 0,
+    }
+}
