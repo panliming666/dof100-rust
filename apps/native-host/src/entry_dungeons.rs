@@ -1,5 +1,5 @@
 //! Read-only town notifications from the original character dungeon records.
-use crate::store::{CharacterRecord, StoreError, roles::fatigue_day};
+use crate::store::{CharacterRecord, StoreError, fatigue_day};
 use dof100_domain::FatigueDay;
 use serde::Deserialize;
 use serde_json::Value;
