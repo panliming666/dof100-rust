@@ -9,6 +9,9 @@ on:
     paths:
       - Cargo.toml
       - Cargo.lock
+      - rust-toolchain.toml
+      - rust-toolchain
+      - '.cargo/**'
       - 'crates/**/*.rs'
       - 'crates/**/Cargo.toml'
       - 'apps/server/**/*.rs'
@@ -32,7 +35,7 @@ jobs:
     # field does not count as public. Cancel outstanding public-event runs
     # before switching the repository to private: queued events retain the
     # visibility snapshot from their original push.
-    if: ${{ github.event.repository.private == false && toJSON(github.event.repository.private) == 'false' }}
+    if: ${{ github.event_name == 'push' && github.repository == 'panliming666/dof100-rust' && toJSON(github.event.repository.private) == 'false' && toJSON(github.event.deleted) == 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -68,7 +71,7 @@ jobs:
   minimum:
     name: Rust 1.85.0 - format and full core tests
     # Same public-event guard as above; no minimum-toolchain Clippy gate.
-    if: ${{ github.event.repository.private == false && toJSON(github.event.repository.private) == 'false' }}
+    if: ${{ github.event_name == 'push' && github.repository == 'panliming666/dof100-rust' && toJSON(github.event.repository.private) == 'false' && toJSON(github.event.deleted) == 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
