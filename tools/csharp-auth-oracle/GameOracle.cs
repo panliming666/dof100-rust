@@ -107,9 +107,16 @@ internal static class NativeGameOracle
         var ready143=await EntryCommand(143,[]);var ready1715=await EntryCommand(1715,heartbeat);
         if(entrySession.EntryQuestSyncPending)throw new InvalidOperationException("Actual entry quest readiness did not complete");
         var repeated=await EntryCommand(1715,heartbeat);
+        string aradSaved;
+        using(var sql=new MySqlConnection(options.ConnectionString)){
+            sql.Open();using var cmd=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",sql);
+            using var root=JsonDocument.Parse((string)cmd.ExecuteScalar()!);
+            aradSaved=root.RootElement.GetProperty("AdventureAccounts").GetProperty(role.AccountId).GetProperty("AradState").GetString()!;
+        }
+        var aradCases=NativeAradOracle.Read(role,aradSaved);
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={operations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
-        return new{InitialAccount=initial,Operations=operations,Role=role,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
+        return new{InitialAccount=initial,Operations=operations,Role=role,AradCases=aradCases,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
     }
     private sealed record HttpResult(byte[] Body,byte[] Response);
 }

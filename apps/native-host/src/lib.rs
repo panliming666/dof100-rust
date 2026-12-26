@@ -1,6 +1,7 @@
 //! Native host services, using the actual C# dev MySQL schema and credentials.
 pub mod adventure;
 pub mod arad_catalog;
+pub mod arad_packets;
 pub mod arad_state;
 pub mod auth;
 pub mod auth_http;

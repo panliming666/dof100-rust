@@ -5,6 +5,7 @@ use dof100_domain::native_encoded_name::{
 use dof100_native_host::{
     adventure::NativeAdventureProfile,
     arad_catalog::AradCatalog,
+    arad_packets::AradOverview,
     arad_state::AradAccountState,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
     inventory::main_bag_body,
@@ -132,6 +133,53 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     );
     assert_eq!(catalog.unit_level(&restored.roster.heroes[0]), 1);
     assert!(catalog.template(&restored.roster.heroes[0]).is_some());
+    let arad_cases = source["Game"]["AradCases"].as_array().unwrap();
+    assert_eq!(arad_cases.len(), 9);
+    for case in arad_cases {
+        let state: AradAccountState = serde_json::from_value(case["State"].clone()).unwrap();
+        let before = state.clone();
+        let characters: Vec<CharacterRecord> =
+            serde_json::from_value(case["Characters"].clone()).unwrap();
+        let view = AradOverview {
+            state: &state,
+            characters: &characters,
+            team_level: case["TeamLevel"].as_i64().unwrap() as i32,
+            team_coins: case["TeamCoins"].as_i64().unwrap() as i32,
+            today: case["Today"].as_i64().unwrap() as i32,
+            region: case["Region"].as_u64().unwrap() as u8,
+        };
+        let actual = view.initial_notifications(pinned).unwrap();
+        let expected = case["Packets"].as_array().unwrap();
+        assert_eq!(actual.len(), 9);
+        for (packet, expected) in actual.iter().zip(expected) {
+            assert_eq!(
+                u64::from(packet.opcode),
+                expected["Opcode"].as_u64().unwrap()
+            );
+            assert_eq!(
+                packet.body,
+                STANDARD.decode(expected["Body"].as_str().unwrap()).unwrap(),
+                "Arad case {} opcode {}",
+                case["Index"],
+                packet.opcode
+            );
+        }
+        for (heroes, key) in [(true, "HeroUpdate"), (false, "MercenaryUpdate")] {
+            assert_eq!(
+                view.members(pinned, heroes, true).unwrap(),
+                STANDARD.decode(case[key].as_str().unwrap()).unwrap(),
+                "Arad update case {}",
+                case["Index"]
+            );
+        }
+        assert_eq!(
+            state, before,
+            "rendering preserves run, reward and wallet state"
+        );
+    }
+    println!(
+        "NATIVE_ARAD_PACKETS_CSHARP_PASS cases=9 notifications=9 active-and-ready-raid=true render=read-only"
+    );
     assert_eq!(
         serde_json::to_value(&restored).unwrap(),
         serde_json::from_str::<Value>(raw).unwrap(),

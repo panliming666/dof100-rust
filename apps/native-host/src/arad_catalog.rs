@@ -46,11 +46,38 @@ pub struct AradActorTemplate {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct AradCampaignCatalog {
-    pub areas: Vec<Value>,
-    pub raids: Vec<Value>,
+    pub areas: Vec<AradArea>,
+    pub raids: Vec<AradRaid>,
     pub enemies: BTreeMap<i32, Value>,
     pub cooldown: Vec<i32>,
     pub limited_items: Vec<i32>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct AradArea {
+    pub region: i32,
+    pub previous_region: i32,
+    pub mode: i32,
+    pub start: i32,
+    pub powers: Vec<i32>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct AradRaid {
+    pub area: i32,
+    pub id: i32,
+    pub power: i32,
+    pub scene: i32,
+    pub position: usize,
+    pub duration: i32,
+    pub party_size: usize,
+    pub reward_group: i32,
+    pub reward: i32,
+    pub ruby: i32,
+    #[serde(rename = "Box")]
+    pub reward_box: i32,
+    pub quantity: i32,
+    pub rubies: i32,
 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]

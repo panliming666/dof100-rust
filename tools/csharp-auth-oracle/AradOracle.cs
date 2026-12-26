@@ -1,0 +1,61 @@
+using System.Text.Json;
+using FreshRoot;
+
+// Exercise original packet producers on the same actual saved account state.
+// Variations are disposable input fixtures, never runtime response tables.
+internal static class NativeAradOracle
+{
+    internal static object[] Read(CharRow player, string saved)
+    {
+        int today=CharStore.AdventureServiceDay();
+        var cases=new List<object>();
+        for(int index=0;index<9;index++)
+        {
+            var state=JsonSerializer.Deserialize<AradAccount>(saved)!;
+            int coins=0,level=1;byte region=0;
+            if(index>0)
+            {
+                level=40;region=7;coins=index==2?10000:9999;
+                state.Skills=[2,3,4,5];state.FirstAdventure=1;state.Recruited=true;
+                state.Roster.Capsules=42;state.Roster.LastGoldDay=today;
+                state.Roster.Heroes[0].Exp=100000;state.Roster.Heroes[0].RewardLevel=5;
+                for(int grade=1;grade<=4;grade++)state.Roster.Mercenaries.Add(new AradUnit{Id=grade,Job=0,Grow=1,Grade=grade,Exp=grade*250000,RewardLevel=grade,BasePower=-1});
+                AradSeat[] seats=[new(player.Id,0,region),new(0,1,255),new(uint.MaxValue,uint.MaxValue,9),new(player.Id,2,5)];
+                state.Current=new(0,"上次队伍😀",seats);
+                state.Roster.Presets=[new(1,"中文队伍😀一二三四五六七八九十",seats),new(10,"末位",[default,default,default,default])];
+                state.Campaign.RestUntil[player.Id]=long.MaxValue;
+                state.Campaign.RestUntil[-1]=-1;state.Campaign.RestUntil[-2]=123456789;
+                var area=AradCampaignData.Areas.First(a=>a.Mode==0);
+                state.Campaign.Best[area.Region]=50;state.Campaign.Best[area.Region+10000]=49;
+                state.Campaign.LimitClears=2;
+                state.Gabriel.Day=index==2?today-1:today;state.Gabriel.Opens=3;
+                state.Gabriel.Item=10319286;state.Gabriel.Sold=index==2;
+            }
+            if(index==3){state.Roster.LoginPartialDay=today;state.Roster.LoginPaid=40;}
+            if(index==4)state.ConnectDay=today;
+            if(index==5)state.Roster.LoginPartialDay=today+1;
+            if(index>=6)
+            {
+                var raid=AradCampaignData.Raids.First(r=>AradCampaign.CanShowSoryun(r));
+                state.Campaign.ConquerArea=raid.Area;state.Campaign.Claims[raid.RewardGroup]=2;
+                state.Campaign.Cleared.Add(raid.Id);
+                var seats=Enumerable.Range(1,raid.PartySize).Select(id=>new AradSeat(0,(uint)id,0)).ToArray();
+                if(index==8)seats[^1]=seats[0];
+                state.Campaign.Runs.Add(new AradRun{Dungeon=raid.Id,Power=raid.Power,Monster=AradCampaign.Soryun,
+                    StartedAt=1798300000,LastAt=1798300100,EndsAt=1798310000,OnlineSeconds=100,Score=150,
+                    Ready=index>=7,Seats=seats,Attributes=[1,15,20,2,3]});
+            }
+            var team=new AdventureProgress(level,0,0,0,0,0,Coins:coins);
+            var view=new AradView(player,[player],state,team,today);
+            var packets=new[]{new{Opcode=1878,Body=Packets.AradSkills(view)},new{Opcode=1879,Body=Packets.AradPresets(view)},
+                new{Opcode=1880,Body=Packets.AradMembers(view,region,true,false)},new{Opcode=1882,Body=Packets.AradMembers(view,0,false,false)},
+                new{Opcode=1881,Body=AradBattleWire.Progress(state.Campaign)},new{Opcode=1883,Body=Packets.AradStatus(view)},
+                new{Opcode=1884,Body=Packets.AradGabrielShop(state.Gabriel)},new{Opcode=1970,Body=Packets.AradConquestCounts(view)},
+                new{Opcode=1969,Body=Packets.AradConquest(view,region)}};
+            cases.Add(new{Index=index,State=state,Characters=new[]{player},TeamLevel=level,TeamCoins=coins,Today=today,Region=region,Packets=packets,
+                HeroUpdate=Packets.AradMembers(view,region,true,true),MercenaryUpdate=Packets.AradMembers(view,0,false,true)});
+        }
+        Console.WriteLine($"CSHARP_ARAD_PACKETS_SOURCE_PASS cases={cases.Count} notifications=9 active-and-ready-raid=true");
+        return cases.ToArray();
+    }
+}
