@@ -12,6 +12,7 @@ pub mod challenges;
 pub mod character_options;
 pub mod elite;
 pub mod entry_actor;
+pub mod entry_dungeons;
 pub mod entry_selection;
 pub mod entry_static;
 pub mod game;

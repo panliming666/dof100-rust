@@ -10,6 +10,7 @@ use crate::{
     character_options::character_options,
     elite::elite1762_body,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
+    entry_dungeons::{altar_counts, dazzlement_window, land_count},
     entry_selection::ordinary_selection_bodies,
     entry_static::{TownLiteral, channel1_body, town86_body},
     inventory::{arad_inventory_body, main_bag_body},
@@ -96,6 +97,11 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "quest_last_clear_day",
         "quest_reward_receipts",
         "quest_daily_day",
+        "altar_entry_day",
+        "infinite_altar_entries",
+        "ultimate_altar_entries",
+        "lost_land_day",
+        "tower_dazzlement",
     ];
     if !(1..=99).contains(&row.level)
         || row.job > 15
@@ -389,6 +395,9 @@ pub fn ordinary_entry_packets(
     ] {
         out.push(packet(literal.opcode(), literal.body()));
     }
+    for body in altar_counts(row, now)? {
+        out.push(packet(537, body));
+    }
     let mut blackcrow = 100000521u32.to_le_bytes().to_vec();
     blackcrow.extend([1, 2]);
     out.push(packet(537, blackcrow));
@@ -471,6 +480,18 @@ pub fn ordinary_entry_packets(
     privilege[0] = 2;
     privilege[17..21].copy_from_slice(&8u32.to_le_bytes());
     out.push(packet(1632, privilege));
+    // Auction documents are still excluded by admission. With no shared
+    // festival record the original account rosters are empty, even when the
+    // character has an outstanding personal tower box.
+    if row.level >= 95 {
+        out.push(packet(1722, vec![0]));
+        out.push(packet(1772, vec![0, 0]));
+        out.push(packet(1596, vec![0]));
+        out.push(packet(1593, dazzlement_window(row, now)?));
+    }
+    if let Some(body) = land_count(row, now)? {
+        out.push(packet(537, body));
+    }
     out.push(packet(1605, vec![0; 14]));
     out.push(packet(1606, vec![0; 12]));
     out.push(packet(1, channel1_body(99, 14, now)?));

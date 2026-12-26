@@ -181,6 +181,20 @@ internal static class NativeGameOracle
                     state["npc_quest_ready"]=JsonSerializer.SerializeToNode(new Dictionary<uint,bool>{{3145,true}});
                     state["epic_hunt_counts"]=JsonSerializer.SerializeToNode(new Dictionary<uint,int[]>{{3147,[1]}});
                     state["inventory"]=JsonSerializer.SerializeToNode(new[]{new[]{177L,1065L,5L}});
+                    if(history==2){
+                        var stamp=DateTimeOffset.UtcNow;
+                        int day=DateOnly.FromDateTime(stamp.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber;
+                        int week=(day-3)/7;
+                        state["altar_entry_day"]=CharStore.DungeonCountsDay(stamp);
+                        state["infinite_altar_entries"]=2;state["ultimate_altar_entries"]=3;
+                        state["lost_land_day"]=JsonSerializer.SerializeToNode(new{day,used=true,ticket=true});
+                        state["tower_dazzlement"]=JsonSerializer.SerializeToNode(new{
+                            Last=day,Tasks=Array.Empty<uint>(),Boxes=new Dictionary<int,object>{
+                                [week]=new{LastDay=day,Depth=3,Fixed=4,Items=Array.Empty<object>()},
+                                [week-1]=new{LastDay=day-7,Depth=7,Fixed=9,Items=new[]{
+                                    new{Item=10307460,Count=2,ClaimedSlot=1},
+                                    new{Item=10307439,Count=1,ClaimedSlot=0}}}}});
+                    }
                     current=(CharRow)commitCharacter.Invoke(store,[current,state.ToJsonString()])!;
                     string coldState=current.StateJson;
                     // Count all original level-specific notices, then restore
