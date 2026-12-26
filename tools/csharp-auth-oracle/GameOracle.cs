@@ -287,7 +287,8 @@ internal static class NativeGameOracle
         var guilds=await NativeGuildOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
         var appearanceViews=await NativeAppearanceOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
         var craftViews=await NativeCraftOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
-        return new{InitialAccount=initial,Operations=loginOperations,Role=role,MailItems=NativeMailOracle.Items(role),OzmaCases=NativeMailOracle.OzmaCases(role),Festivals=festivals,Guilds=guilds,Appearance=appearanceViews,Craft=craftViews,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
+        var medalRune=await NativeMedalRuneOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
+        return new{MedalRune=medalRune,InitialAccount=initial,Operations=loginOperations,Role=role,MailItems=NativeMailOracle.Items(role),OzmaCases=NativeMailOracle.OzmaCases(role),Festivals=festivals,Guilds=guilds,Appearance=appearanceViews,Craft=craftViews,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
     }
     private sealed record HttpResult(byte[] Body,byte[] Response);
 }
