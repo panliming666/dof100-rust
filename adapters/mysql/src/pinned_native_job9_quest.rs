@@ -46,6 +46,7 @@ pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterial
 #[path = "pinned_native_job9_room_session.rs"]
 mod room_session;
 pub use room_session::{
+    MysqlPinnedStoryClearCommitted, MysqlPinnedStoryClearCurrentRole, MysqlPinnedStoryClearObservation, SyntheticMysqlPinnedStoryClearConfig,
     MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
     MysqlPinnedJob9FullCombatCurrentRole, MysqlPinnedJob9RoomObservation,
     SyntheticMysqlPinnedCombatConfig, SyntheticMysqlPinnedFullCombatConfig,
@@ -560,7 +561,7 @@ impl MysqlPinnedJob9QuestRepository {
     > {
         if matches!(
             self.inner.base.config.namespace,
-            PinnedSkillNamespace::Combat17 | PinnedSkillNamespace::FullCombat19
+            PinnedSkillNamespace::Combat17 | PinnedSkillNamespace::FullCombat19 | PinnedSkillNamespace::StoryClear20
         ) && effects.is_none()
         {
             return Err(E::StageUnsupportedScope);
@@ -571,6 +572,7 @@ impl MysqlPinnedJob9QuestRepository {
                 PinnedSkillNamespace::Material15
                     | PinnedSkillNamespace::Combat17
                     | PinnedSkillNamespace::FullCombat19
+                    | PinnedSkillNamespace::StoryClear20
             )
         {
             return Err(E::StageUnsupportedScope);
@@ -592,9 +594,10 @@ impl MysqlPinnedJob9QuestRepository {
             let entry=current.entry.role_record();
             let paid=entry.plan_paid(role.identity(),role.birth().profile(),observed.day,observed.run)?;
             let world=before.revision.checked_add(1).ok_or(E::InvalidRecord)?;
-            if self.inner.base.config.namespace==PinnedSkillNamespace::FullCombat19 {
+            if matches!(self.inner.base.config.namespace,PinnedSkillNamespace::FullCombat19|PinnedSkillNamespace::StoryClear20) {
                 self.inner.full_combat_codec.as_ref().ok_or(E::StageUnsupportedScope)?.prepare_observed(plan.after_bytes(),role.identity(),paid.state(),&[]).map_err(E::Job9FullCombat)?;
             }
+            let adventure=if self.inner.base.config.namespace==PinnedSkillNamespace::StoryClear20 {Some(room_session::read_existing_adventure_account(tx,&before,self.inner.realm(),caller,self.inner.base.config.generation)?)}else{None};
             let prepared=if let Some(effects)=effects {
                 let materials=materials::read_materials(tx,&before,self.inner.realm(),caller)?;
                 let room=room_session::prepare_after_debit(&current,plan.after(),paid.state(),world,&materials,effects)?;
@@ -626,7 +629,13 @@ impl MysqlPinnedJob9QuestRepository {
             let session=if let Some((old_materials,staged,effects))=prepared{
                 let materials=materials::read_materials(tx,&after,self.inner.realm(),caller)?;
                 if materials!=old_materials{return Err(E::InvalidRecord);}
-                Some(room_session::verify_committed_candidate(&actual,materials,staged,effects)?)
+                let mut anchor=room_session::verify_committed_candidate(&actual,materials,staged,effects)?;
+                if let Some(expected)=adventure {
+                    let observed=room_session::read_existing_adventure_account(tx,&after,self.inner.realm(),caller,self.inner.base.config.generation)?;
+                    if expected!=observed{return Err(E::InvalidRecord);}
+                    anchor.adventure=Some(observed);
+                }
+                Some(anchor)
             }else{None};
             Ok((MysqlPinnedJob9QuestCurrentRole::from_current(actual)?,session))
         })

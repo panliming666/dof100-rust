@@ -100,6 +100,7 @@ impl MysqlPinnedJob9QuestRepository {
             PinnedSkillNamespace::Material15
                 | PinnedSkillNamespace::Combat17
                 | PinnedSkillNamespace::FullCombat19
+                | PinnedSkillNamespace::StoryClear20
         ) {
             return Err(E::StageUnsupportedScope);
         }

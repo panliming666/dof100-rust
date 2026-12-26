@@ -105,6 +105,11 @@ const FULL_COMBAT_USER: &str = "dof100_rust_full_combat_test";
 const FULL_COMBAT_AUTH_USER: &str = "dof100_rust_full_combat_test@localhost";
 const FULL_COMBAT_SCHEMA_VERSION: u32 = 19;
 const FULL_COMBAT_NAME_MODE: u8 = 15;
+const STORY_CLEAR_DB: &str = "dof100_rust_pinned_story_clear_test";
+const STORY_CLEAR_USER: &str = "dof100_rust_story_clear_test";
+const STORY_CLEAR_AUTH_USER: &str = "dof100_rust_story_clear_test@localhost";
+const STORY_CLEAR_SCHEMA_VERSION: u32 = 20;
+const STORY_CLEAR_NAME_MODE: u8 = 16;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PinnedSkillNamespace {
@@ -119,6 +124,7 @@ enum PinnedSkillNamespace {
     Combat17,
     SeriaMaterial18,
     FullCombat19,
+    StoryClear20,
 }
 impl PinnedSkillNamespace {
     fn db(self) -> &'static str {
@@ -134,6 +140,7 @@ impl PinnedSkillNamespace {
             Self::Combat17 => COMBAT_DB,
             Self::SeriaMaterial18 => SERIA_MATERIAL_DB,
             Self::FullCombat19 => FULL_COMBAT_DB,
+            Self::StoryClear20 => STORY_CLEAR_DB,
         }
     }
     fn user(self) -> &'static str {
@@ -149,6 +156,7 @@ impl PinnedSkillNamespace {
             Self::Combat17 => COMBAT_USER,
             Self::SeriaMaterial18 => SERIA_MATERIAL_USER,
             Self::FullCombat19 => FULL_COMBAT_USER,
+            Self::StoryClear20 => STORY_CLEAR_USER,
         }
     }
     fn auth_user(self) -> &'static str {
@@ -164,6 +172,7 @@ impl PinnedSkillNamespace {
             Self::Combat17 => COMBAT_AUTH_USER,
             Self::SeriaMaterial18 => SERIA_MATERIAL_AUTH_USER,
             Self::FullCombat19 => FULL_COMBAT_AUTH_USER,
+            Self::StoryClear20 => STORY_CLEAR_AUTH_USER,
         }
     }
     fn schema_version(self) -> u32 {
@@ -179,6 +188,7 @@ impl PinnedSkillNamespace {
             Self::Combat17 => COMBAT_SCHEMA_VERSION,
             Self::SeriaMaterial18 => SERIA_MATERIAL_SCHEMA_VERSION,
             Self::FullCombat19 => FULL_COMBAT_SCHEMA_VERSION,
+            Self::StoryClear20 => STORY_CLEAR_SCHEMA_VERSION,
         }
     }
     fn has_shared_document(self) -> bool {
@@ -196,6 +206,7 @@ impl PinnedSkillNamespace {
                 | Self::Combat17
                 | Self::SeriaMaterial18
                 | Self::FullCombat19
+                | Self::StoryClear20
         )
     }
     fn name_mode(self) -> u8 {
@@ -211,6 +222,7 @@ impl PinnedSkillNamespace {
             Self::Combat17 => COMBAT_NAME_MODE,
             Self::SeriaMaterial18 => SERIA_MATERIAL_NAME_MODE,
             Self::FullCombat19 => FULL_COMBAT_NAME_MODE,
+            Self::StoryClear20 => STORY_CLEAR_NAME_MODE,
         }
     }
 }
@@ -230,6 +242,7 @@ pub use entry_state::{
 #[path = "pinned_native_job9_stage.rs"]
 mod job9_stage;
 pub use job9_stage::MysqlC31PreparedContinuation;
+pub use job9_stage::{MysqlPinnedStoryClearCommitted, MysqlPinnedStoryClearCurrentRole, MysqlPinnedStoryClearObservation, SyntheticMysqlPinnedStoryClearConfig};
 pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
     MysqlPinnedJob9CurrentRole, MysqlPinnedJob9DisassemblyRepository,
@@ -331,6 +344,7 @@ pub enum MysqlPinnedSkillError {
     Job9FullCombat(
         dof100_storage::native_pinned_job9_story_combat_codec::NativePinnedJob9StoryCombatError,
     ),
+    Job9StoryClear(dof100_storage::native_pinned_job9_story_clear_codec::NativePinnedJob9StoryClearError),
     Job9StoryRoomPlan(
         dof100_server::native_job9_story_room_session_plan::NativeJob9StoryRoomPlanError,
     ),
@@ -1138,6 +1152,7 @@ impl MysqlPinnedSkillRepository {
                             | PinnedSkillNamespace::Combat17
                             | PinnedSkillNamespace::SeriaMaterial18
                             | PinnedSkillNamespace::FullCombat19
+                            | PinnedSkillNamespace::StoryClear20
                     ) {
                         E::CommitOutcomeUnknown
                     } else {
