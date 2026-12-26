@@ -4,6 +4,7 @@ use dof100_domain::native_encoded_name::{
 };
 use dof100_native_host::{
     adventure::NativeAdventureProfile,
+    arad_state::AradAccountState,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
     inventory::main_bag_body,
     roster::roster_body,
@@ -87,6 +88,30 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let entry = &source["Game"]["Entry"];
+    assert_eq!(
+        serde_json::to_value(AradAccountState::read_native(None).unwrap()).unwrap(),
+        entry["AradDefaults"]
+    );
+    let raw = entry["AfterWorld"]["Globals"]["AdventureAccounts"]["tcp_account"]["AradState"]
+        .as_str()
+        .unwrap();
+    let restored = AradAccountState::read_native(Some(raw)).unwrap();
+    assert_eq!(
+        serde_json::to_value(&restored).unwrap(),
+        serde_json::from_str::<Value>(raw).unwrap(),
+        "preserve actual C# randomized campaign and roster"
+    );
+    for bad in [
+        "null",
+        "{",
+        "{\"Skills\":[0,0]}",
+        "{\"Campaign\":null}",
+        "{\"Roster\":null}",
+    ] {
+        assert!(AradAccountState::read_native(Some(bad)).is_err());
+    }
+    println!("NATIVE_ARAD_RESTORE_CSHARP_PASS defaults=actual randomized=preserved corrupt=reject");
     let store = NativeMysqlStore::initialize_empty(config()).unwrap();
     for raw in source["Accounts"].as_array().unwrap() {
         let account: AccountRecord = serde_json::from_value(raw.clone()).unwrap();
