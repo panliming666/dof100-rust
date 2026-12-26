@@ -19,8 +19,6 @@ pbkdf2 = "=0.12.2"
 sha2 = "=0.10.9"
 subtle = "=2.6.1"
 getrandom = "=0.3.4"
-encoding_rs = "=0.8.44"
-icu_casemap = "=2.2.0"
 
 [lints.rust]
 unsafe_code = "forbid"

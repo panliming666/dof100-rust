@@ -64,7 +64,7 @@ jobs:
           trap cleanup EXIT
           docker pull "$image"
           cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
-            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF)"
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
           sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
           ready=0
           for _ in $(seq 1 90); do
