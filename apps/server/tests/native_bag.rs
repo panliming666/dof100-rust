@@ -1,10 +1,11 @@
 use dof100_domain::{
-    AccountId, Character, CharacterId, EquipmentInstance, FatigueDay, FatigueState, Inventory,
-    InventoryError, InventoryRules, ItemChange, ItemId, NativeBagError, NativeBagState,
-    NativeBagView, NativeStack, Product, ProductCatalog, ProductId, PurchaseError, PurchaseLine,
-    QuestCatalog, QuestDefinition, QuestError, QuestId, QuestSignal, QuestStep, SeriaOffer,
-    SeriaRoom, VerifiedQuestEvent,
+    AccountId, Character, CharacterId, EquipmentInstance, Inventory, InventoryError,
+    InventoryRules, ItemChange, ItemId, NativeBagError, NativeBagState, NativeBagView, NativeStack,
+    Product, ProductCatalog, ProductId, PurchaseError, PurchaseLine, QuestCatalog, QuestDefinition,
+    QuestError, QuestId, QuestSignal, QuestStep, SeriaOffer, SeriaRoom, VerifiedQuestEvent,
 };
+#[cfg(unix)]
+use dof100_domain::{FatigueDay, FatigueState};
 use dof100_server::{ErrorCode, SeriaShopContext, SeriaShopService};
 use dof100_storage::{
     CharacterNativeBagRepository, CharacterRepository, CharacterVersion, MemoryCharacterRepository,

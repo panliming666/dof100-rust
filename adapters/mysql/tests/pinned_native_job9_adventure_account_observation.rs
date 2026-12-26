@@ -1,13 +1,20 @@
 //! Actual original isolated before-C46 observed account fixture, not genesis.
 use dof100_domain::{
     AccountId, NativeRealmKey,
-    native_adventure_gain_gold::{AdventureChallengeScope, CompleteChallengeObservation, ObservedChallengeLedger},
-    native_adventure_progress::{ObservedAdventureMaterials,ObservedAdventureProgressFields,ObservedFestivalMaterials},
+    native_adventure_gain_gold::{
+        AdventureChallengeScope, CompleteChallengeObservation, ObservedChallengeLedger,
+    },
+    native_adventure_progress::{
+        ObservedAdventureMaterials, ObservedAdventureProgressFields, ObservedFestivalMaterials,
+    },
 };
 use dof100_storage::native_adventure_account_codec::*;
-use std::{collections::{BTreeMap,BTreeSet},num::NonZeroU64};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU64,
+};
 
-fn observed_progress()->ObservedAdventureProgressFields {
+fn observed_progress() -> ObservedAdventureProgressFields {
     ObservedAdventureProgressFields {
         retired: 0,
         extra: 0,
@@ -17,7 +24,7 @@ fn observed_progress()->ObservedAdventureProgressFields {
         crystals: 0,
         glory: 0,
         coins: 0,
-        materials:ObservedAdventureMaterials {
+        materials: ObservedAdventureMaterials {
             event_ticket: 0,
             special_ticket: 0,
             ticket: 0,
@@ -28,7 +35,7 @@ fn observed_progress()->ObservedAdventureProgressFields {
             compass_s: 0,
             compass_ss: 0,
             compass_sss: 0,
-            festival:ObservedFestivalMaterials {
+            festival: ObservedFestivalMaterials {
                 leaves: 0,
                 opal: 0,
                 emerald: 0,
@@ -49,11 +56,11 @@ fn observed_progress()->ObservedAdventureProgressFields {
                 world_tree_fruit: 0,
                 neo_essence: 0,
                 neo_fragments: 0,
-            }
-        }
+            },
+        },
     }
 }
-fn observed_retained()->ObservedAdventureRetainedFields {
+fn observed_retained() -> ObservedAdventureRetainedFields {
     // Original raw and normalized each contained all42 fields, with no
     // differences in values. Opaque string is retained byte-for-byte.
     ObservedAdventureRetainedFields {
@@ -97,60 +104,114 @@ fn observed_retained()->ObservedAdventureRetainedFields {
         journey_dismantled:0,
     }
 }
-fn observed_challenge()->ObservedChallengeLedger {
+fn observed_challenge() -> ObservedChallengeLedger {
     ObservedChallengeLedger {
-        counts:BTreeMap::from([(54,1),(55,1),(56,1),(61,1),(62,1),(63,1),(64,1),(65,1)]),
-        finished:BTreeMap::new(),claimed:BTreeSet::new(),distinct:BTreeMap::new(),
-        daily_day:0, daily_streak:0,
-        gathering_teams:BTreeMap::new(),gathering_week:0,gathering_streak:0,
+        counts: BTreeMap::from([
+            (54, 1),
+            (55, 1),
+            (56, 1),
+            (61, 1),
+            (62, 1),
+            (63, 1),
+            (64, 1),
+            (65, 1),
+        ]),
+        finished: BTreeMap::new(),
+        claimed: BTreeSet::new(),
+        distinct: BTreeMap::new(),
+        daily_day: 0,
+        daily_streak: 0,
+        gathering_teams: BTreeMap::new(),
+        gathering_week: 0,
+        gathering_streak: 0,
     }
 }
-fn scope(owner:u64)->AdventureChallengeScope {
+fn scope(owner: u64) -> AdventureChallengeScope {
     // Synthetic fixture scope, not the real C# identity or version.
-    AdventureChallengeScope {realm:NativeRealmKey::new(NonZeroU64::new(20001).unwrap()),
-        owner:AccountId::new(owner).unwrap(),revision:1}
+    AdventureChallengeScope {
+        realm: NativeRealmKey::new(NonZeroU64::new(20001).unwrap()),
+        owner: AccountId::new(owner).unwrap(),
+        revision: 1,
+    }
 }
-fn decode_hex(s:&str)->Vec<u8> {
-    let s=s.trim();
-    assert_eq!(s.len()%2,0);
-    (0..s.len()).step_by(2).map(|i|u8::from_str_radix(&s[i..i+2],16).unwrap()).collect()
+fn decode_hex(s: &str) -> Vec<u8> {
+    let s = s.trim();
+    assert_eq!(s.len() % 2, 0);
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
 }
 
 #[test]
 fn source_exact_explicit_existing_accounts_are_independently_scope_encoded() {
-    let codec=NativeAdventureAccountCodec::new(NonZeroU64::new(1).unwrap());
-    let progress=observed_progress(); let retained=observed_retained();let ledger=observed_challenge();
+    let codec = NativeAdventureAccountCodec::new(NonZeroU64::new(1).unwrap());
+    let progress = observed_progress();
+    let retained = observed_retained();
+    let ledger = observed_challenge();
     for (owner, hex) in [
-        (1, include_str!("fixture_pinned_job9_adventure_v20_owner1.hex")),
-        (5, include_str!("fixture_pinned_job9_adventure_v20_owner5.hex")),
+        (
+            1,
+            include_str!("fixture_pinned_job9_adventure_v20_owner1.hex"),
+        ),
+        (
+            5,
+            include_str!("fixture_pinned_job9_adventure_v20_owner5.hex"),
+        ),
     ] {
-        let expected=scope(owner);
-        let raw_bytes=decode_hex(hex);
-        assert_eq!(raw_bytes.len(),1533);
-        let observed=CompleteAdventureAccountObservation {scope:expected,complete:true,source_period_normalized:true,
-            progress:Some(&progress),retained:Some(&retained),
-            challenge:CompleteChallengeObservation{scope:expected,complete:true,ledger:Some(&ledger)}};
-        assert_eq!(codec.encode_observed(expected,observed).unwrap(),raw_bytes);
-        let decoded=codec.decode(&raw_bytes,expected).unwrap();
-        assert_eq!(decoded.scope(),expected);
-        assert_eq!(decoded.progress(),&progress);
-        assert_eq!(decoded.retained(),&retained);
-        assert_eq!(decoded.challenge().ledger(),&ledger);
-        assert_eq!(decoded.canonical_bytes(),raw_bytes);
-        let foreign=scope(if owner==1 {5} else {1});
-        assert_eq!(codec.decode(&raw_bytes,foreign),Err(AdventureAccountCodecError::WrongScope));
+        let expected = scope(owner);
+        let raw_bytes = decode_hex(hex);
+        assert_eq!(raw_bytes.len(), 1533);
+        let observed = CompleteAdventureAccountObservation {
+            scope: expected,
+            complete: true,
+            source_period_normalized: true,
+            progress: Some(&progress),
+            retained: Some(&retained),
+            challenge: CompleteChallengeObservation {
+                scope: expected,
+                complete: true,
+                ledger: Some(&ledger),
+            },
+        };
+        assert_eq!(
+            codec.encode_observed(expected, observed).unwrap(),
+            raw_bytes
+        );
+        let decoded = codec.decode(&raw_bytes, expected).unwrap();
+        assert_eq!(decoded.scope(), expected);
+        assert_eq!(decoded.progress(), &progress);
+        assert_eq!(decoded.retained(), &retained);
+        assert_eq!(decoded.challenge().ledger(), &ledger);
+        assert_eq!(decoded.canonical_bytes(), raw_bytes);
+        let foreign = scope(if owner == 1 { 5 } else { 1 });
+        assert_eq!(
+            codec.decode(&raw_bytes, foreign),
+            Err(AdventureAccountCodecError::WrongScope)
+        );
     }
 }
 
 #[test]
 fn missing_optional_pair_is_not_the_original_fixture_or_an_initial_account() {
-    let codec=NativeAdventureAccountCodec::new(NonZeroU64::new(1).unwrap());
+    let codec = NativeAdventureAccountCodec::new(NonZeroU64::new(1).unwrap());
     // Owner7 SQL fixture is intentionally NULL pair. No codec invocation
     // can synthesize a value: the read-side transaction must reject it.
-    let observed=CompleteAdventureAccountObservation {
-        scope:scope(7),complete:false,source_period_normalized:false,progress:None,retained:None,
-        challenge:CompleteChallengeObservation{scope:scope(7),complete:false,ledger:None},
+    let observed = CompleteAdventureAccountObservation {
+        scope: scope(7),
+        complete: false,
+        source_period_normalized: false,
+        progress: None,
+        retained: None,
+        challenge: CompleteChallengeObservation {
+            scope: scope(7),
+            complete: false,
+            ledger: None,
+        },
     };
-    assert_eq!(codec.encode_observed(scope(7),observed),Err(AdventureAccountCodecError::UnknownObservation));
-    assert!(codec.decode(&[],scope(7)).is_err());
+    assert_eq!(
+        codec.encode_observed(scope(7), observed),
+        Err(AdventureAccountCodecError::UnknownObservation)
+    );
+    assert!(codec.decode(&[], scope(7)).is_err());
 }

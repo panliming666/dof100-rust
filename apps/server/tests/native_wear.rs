@@ -1,9 +1,13 @@
 use dof100_domain::{
-    AccountId, Character, CharacterId, EquipmentInstance, ExpectedNativeSlot, FatigueDay,
-    FatigueState, Inventory, InventoryRules, ItemId, NativeBagState, NativeStack,
-    NativeTitleInstance, NativeWearError, NativeWearState, QuestCatalog, QuestDefinition, QuestId,
-    QuestSignal, QuestStep, SeriaOffer, TITLE_ACTOR_SLOT, TITLE_ITEM, TitleBagPosition,
-    TitleExchangeRequest, VerifiedQuestEvent, VerifiedTitleEligibility,
+    AccountId, Character, CharacterId, EquipmentInstance, ExpectedNativeSlot, Inventory,
+    InventoryRules, ItemId, NativeBagState, NativeStack, NativeTitleInstance, NativeWearError,
+    NativeWearState, SeriaOffer, TITLE_ACTOR_SLOT, TITLE_ITEM, TitleBagPosition,
+    TitleExchangeRequest, VerifiedTitleEligibility,
+};
+#[cfg(unix)]
+use dof100_domain::{
+    FatigueDay, FatigueState, QuestCatalog, QuestDefinition, QuestId, QuestSignal, QuestStep,
+    VerifiedQuestEvent,
 };
 use dof100_server::{ErrorCode, NativeWearContext, NativeWearService};
 use dof100_storage::{

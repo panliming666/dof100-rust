@@ -478,14 +478,43 @@ impl NativePinnedJob9StoryClearCodec {
     }
     /// Extract prior immutable paid source only; actual physical entry and
     /// complete current payload still require the external locked check.
-    pub fn inspect_historical_paid_witness(&self,bytes:&[u8],identity:&NativePinnedRosterMember)->Result<crate::native_pinned_job9_story_entry_codec::ValidatedNativePinnedJob9StoryEntryPayload,E>{
-        if bytes.len()<62||bytes.len()>MAX_NATIVE_PINNED_JOB9_STORY_CLEAR_BYTES{return Err(E::InvalidPayload);}
-        let(data,checksum)=bytes.split_at(bytes.len()-4);if crc32(data).to_le_bytes()!=checksum{return Err(E::InvalidPayload);}
-        let mut c=Cursor{bytes:data,at:0};
-        if c.take(4)?!=MAGIC||c.u16()?!=3||c.u64()?!=self.generation.get(){return Err(E::WrongScope);}
-        c.u64()?;c.u8()?;c.u64()?;let marker=c.u64()?;let entered=c.u64()?;if marker!=entered||entered==0{return Err(E::WrongScope);}
-        c.u32()?;c.u32()?;let prior=c.blob()?;c.blob()?;if c.at!=data.len(){return Err(E::InvalidPayload);}
-        self.prior.inspect_historical_paid_witness(prior,identity).map_err(|_|E::Prior)
+    pub fn inspect_historical_paid_witness(
+        &self,
+        bytes: &[u8],
+        identity: &NativePinnedRosterMember,
+    ) -> Result<
+        crate::native_pinned_job9_story_entry_codec::ValidatedNativePinnedJob9StoryEntryPayload,
+        E,
+    > {
+        if bytes.len() < 62 || bytes.len() > MAX_NATIVE_PINNED_JOB9_STORY_CLEAR_BYTES {
+            return Err(E::InvalidPayload);
+        }
+        let (data, checksum) = bytes.split_at(bytes.len() - 4);
+        if crc32(data).to_le_bytes() != checksum {
+            return Err(E::InvalidPayload);
+        }
+        let mut c = Cursor { bytes: data, at: 0 };
+        if c.take(4)? != MAGIC || c.u16()? != 3 || c.u64()? != self.generation.get() {
+            return Err(E::WrongScope);
+        }
+        c.u64()?;
+        c.u8()?;
+        c.u64()?;
+        let marker = c.u64()?;
+        let entered = c.u64()?;
+        if marker != entered || entered == 0 {
+            return Err(E::WrongScope);
+        }
+        c.u32()?;
+        c.u32()?;
+        let prior = c.blob()?;
+        c.blob()?;
+        if c.at != data.len() {
+            return Err(E::InvalidPayload);
+        }
+        self.prior
+            .inspect_historical_paid_witness(prior, identity)
+            .map_err(|_| E::Prior)
     }
     pub fn decode(
         &self,

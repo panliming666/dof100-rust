@@ -1,8 +1,12 @@
 use dof100_domain::{
-    AccountId, Character, CharacterId, EquipmentInstance, ExpectedNativeSlot, FatigueDay,
-    FatigueState, Inventory, InventoryError, InventoryRules, ItemChange, ItemId, NativeBagState,
-    NativeMoveRequest, NativeSlotIdentity, NativeStack, QuestCatalog, QuestDefinition, QuestId,
-    QuestSignal, QuestStep, SeriaOffer, VerifiedQuestEvent,
+    AccountId, Character, CharacterId, EquipmentInstance, ExpectedNativeSlot, Inventory,
+    InventoryError, InventoryRules, ItemChange, ItemId, NativeBagState, NativeMoveRequest,
+    NativeSlotIdentity, NativeStack, SeriaOffer,
+};
+#[cfg(unix)]
+use dof100_domain::{
+    FatigueDay, FatigueState, QuestCatalog, QuestDefinition, QuestId, QuestSignal, QuestStep,
+    VerifiedQuestEvent,
 };
 use dof100_server::{ErrorCode, NativeMoveContext, NativeMoveService};
 use dof100_storage::{

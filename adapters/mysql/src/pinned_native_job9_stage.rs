@@ -39,7 +39,9 @@ use dof100_storage::{
     native_pinned_job9_quest_codec::{
         NativePinnedJob9QuestCodec, ValidatedNativePinnedJob9QuestPayload,
     },
-    native_pinned_job9_story_clear_codec::{NativePinnedJob9StoryClearCodec, ValidatedNativePinnedJob9StoryClear},
+    native_pinned_job9_story_clear_codec::{
+        NativePinnedJob9StoryClearCodec, ValidatedNativePinnedJob9StoryClear,
+    },
     native_pinned_job9_story_combat_codec::{
         NativePinnedJob9StoryCombatCodec, ValidatedNativePinnedJob9StoryCombat,
     },
@@ -182,7 +184,10 @@ impl CurrentPinnedRole for CurrentJob9Payload {
             Self::StoryEntry(p) => Some((p.day(), p.run())),
             Self::Combat(p) => Some((p.paid_witness().day(), p.paid_witness().run())),
             Self::FullCombat(p) => Some((p.paid_witness().day(), p.paid_witness().run())),
-            Self::StoryClear(p) => Some((p.prior_ready_witness().paid_witness().day(), p.prior_ready_witness().paid_witness().run())),
+            Self::StoryClear(p) => Some((
+                p.prior_ready_witness().paid_witness().day(),
+                p.prior_ready_witness().paid_witness().run(),
+            )),
             _ => None,
         }
     }
@@ -200,7 +205,6 @@ pub use disassembly::{
 #[path = "pinned_native_job9_quest.rs"]
 mod quest;
 pub use quest::MysqlC31PreparedContinuation;
-pub use quest::{MysqlPinnedStoryClearCommitted, MysqlPinnedStoryClearCurrentRole, MysqlPinnedStoryClearObservation, SyntheticMysqlPinnedStoryClearConfig};
 pub use quest::{
     MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome, MysqlPinnedJob9QuestReceipt,
@@ -213,6 +217,10 @@ pub use quest::{
 pub use quest::{
     MysqlPinnedJob9FullCombatCurrentRole, SyntheticMysqlPinnedFullCombatConfig,
     SyntheticSqlJob9FullCombatSession,
+};
+pub use quest::{
+    MysqlPinnedStoryClearCommitted, MysqlPinnedStoryClearCurrentRole,
+    MysqlPinnedStoryClearObservation, SyntheticMysqlPinnedStoryClearConfig,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -574,7 +582,10 @@ impl MysqlPinnedJob9StageRepository {
         } else {
             None
         };
-        let full_combat_codec = if matches!(config.namespace,PinnedSkillNamespace::FullCombat19 | PinnedSkillNamespace::StoryClear20) {
+        let full_combat_codec = if matches!(
+            config.namespace,
+            PinnedSkillNamespace::FullCombat19 | PinnedSkillNamespace::StoryClear20
+        ) {
             Some(
                 NativePinnedJob9StoryCombatCodec::new(config.generation, config.profile.id())
                     .map_err(E::Job9FullCombat)?,
@@ -582,7 +593,14 @@ impl MysqlPinnedJob9StageRepository {
         } else {
             None
         };
-        let story_clear_codec=if config.namespace==PinnedSkillNamespace::StoryClear20 {Some(NativePinnedJob9StoryClearCodec::new(config.generation,config.profile.id()).map_err(E::Job9StoryClear)?)}else{None};
+        let story_clear_codec = if config.namespace == PinnedSkillNamespace::StoryClear20 {
+            Some(
+                NativePinnedJob9StoryClearCodec::new(config.generation, config.profile.id())
+                    .map_err(E::Job9StoryClear)?,
+            )
+        } else {
+            None
+        };
         let store = Self {
             base: MysqlPinnedSkillRepository::open_config(config)?,
             codec,
@@ -613,10 +631,19 @@ impl MysqlPinnedJob9StageRepository {
     fn decode_role(&self, row: SqlRole) -> Result<CurrentJob9Payload, E> {
         let (identity, birth, revision, bytes) = self.base.decode_role_parts(row)?;
         let role = if bytes.starts_with(b"NPD3") {
-            let codec=self.story_clear_codec.as_ref().ok_or(E::StageUnsupportedScope)?;
-            let paid=codec.inspect_historical_paid_witness(&bytes,&identity).map_err(E::Job9StoryClear)?;
+            let codec = self
+                .story_clear_codec
+                .as_ref()
+                .ok_or(E::StageUnsupportedScope)?;
+            let paid = codec
+                .inspect_historical_paid_witness(&bytes, &identity)
+                .map_err(E::Job9StoryClear)?;
             let entry=dof100_domain::native_entry_state::NativeEntryRoleState::validate_first_story_entry(paid.quest().birth().profile(),paid.day(),156,155,paid.run()).map_err(|_|E::EntryStateInvalid)?;
-            CurrentJob9Payload::StoryClear(Box::new(codec.decode(&bytes,&identity,revision,&entry).map_err(E::Job9StoryClear)?))
+            CurrentJob9Payload::StoryClear(Box::new(
+                codec
+                    .decode(&bytes, &identity, revision, &entry)
+                    .map_err(E::Job9StoryClear)?,
+            ))
         } else if bytes.starts_with(b"NPD2") {
             let codec = self
                 .full_combat_codec
@@ -1031,7 +1058,10 @@ impl MysqlPinnedJob9StageRepository {
         {
             return Err(E::EntryStateInvalid);
         }
-        if matches!(&role,CurrentJob9Payload::StoryClear(p) if p.prior_ready_witness().paid_entry_witness()!=entry.role()){return Err(E::EntryStateInvalid);}
+        if matches!(&role,CurrentJob9Payload::StoryClear(p) if p.prior_ready_witness().paid_entry_witness()!=entry.role())
+        {
+            return Err(E::EntryStateInvalid);
+        }
         let document = self.present_document(tx, stage.stage)?;
         Ok(Job9CurrentRow {
             role,

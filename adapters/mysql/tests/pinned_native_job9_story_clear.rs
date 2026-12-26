@@ -15,9 +15,10 @@ use dof100_mysql_adapter::pinned_native_skill::{
     MysqlPinnedJob9CreationOutcome as C5, MysqlPinnedJob9FullCombatCurrentRole,
     MysqlPinnedJob9QuestCurrentRole, MysqlPinnedJob9QuestOutcome as Q,
     MysqlPinnedJob9QuestRepository as Repo, MysqlPinnedJob9QuestSelection,
-    MysqlPinnedSkillError as E, SyntheticMysqlPinnedStoryClearConfig, MysqlPinnedStoryClearObservation,
-    SyntheticSqlJob9FirstCombatHostObservation, SyntheticSqlJob9FullCombatSession,
-    SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9TutorialSession,
+    MysqlPinnedSkillError as E, MysqlPinnedStoryClearObservation,
+    SyntheticMysqlPinnedStoryClearConfig, SyntheticSqlJob9FirstCombatHostObservation,
+    SyntheticSqlJob9FullCombatSession, SyntheticSqlJob9RoomHostObservation,
+    SyntheticSqlJob9TutorialSession,
 };
 use dof100_server::{
     HostContentStageConfig, native_job9_story_room_session_plan::NativeJob9StoryRoomEffects,
@@ -502,85 +503,234 @@ fn full(
     }
 }
 
-use dof100_domain::native_dgn3_xp::{NativeDgn3ClearXpFacts,NativeDgn3RoleXpFacts};
-use dof100_storage::native_pinned_job9_story_clear_codec::{ObservedOrdinaryStoryClear,ObservedOrdinaryFrozenRound,ObservedOrdinaryClearEffects};
-fn observed_clear(ready:&MysqlPinnedJob9FullCombatCurrentRole,session:&SyntheticSqlJob9FullCombatSession<'_>,free:u32,paid:u32,gold:u32)->ObservedOrdinaryStoryClear{
-    let p=ready.payload();let visit=session.visit();let role=RoleVersion{owner:p.identity().owner,character:p.identity().id,revision:p.revision()};let entered=p.paid_witness().run();
-    ObservedOrdinaryStoryClear{
-        terminal:TerminalObservation{visit,role,original_end_confirmed:true,settlement_started:true,settlement_published:false,entered,last_story_clear_entry:None},
-        facts:NativeDgn3ClearXpFacts{role:NativeDgn3RoleXpFacts{entry:Some(visit.entry),job:Some(9),raw_grow:Some(0),progression:Some(p.live_progression()),difficulty:Some(0),opal_active:Some(false)},settlement_started:Some(true),settlement_published:Some(false),story_end_confirmed:Some(true),adventure_level:Some(1),reward_grade:Some(true),black_diamond:Some(false),summer_clear_elixir:Some(false),assault_potion_active:Some(false),joann_bonus:Some(false)},
-        effects:ObservedOrdinaryClearEffects{complete_account_unchanged_candidate:Some(true),quest_title_or_pet_side_effects_possible:Some(false),activity_or_recommended_side_effects_possible:Some(false),adventure_refresh_due:Some(false)},
-        round:ObservedOrdinaryFrozenRound{entry:visit.entry,entered_utc_ticks:entered,role,pre_level:5,observed_free_item:free,observed_paid_item:paid,observed_gold:gold,frozen_round_confirmed:Some(true),ordinary_solo_confirmed:Some(true),inactive_mod_rules:Some(true),ordinary_paid_card_enabled:Some(true)},
+use dof100_domain::native_dgn3_xp::{NativeDgn3ClearXpFacts, NativeDgn3RoleXpFacts};
+use dof100_storage::native_pinned_job9_story_clear_codec::{
+    ObservedOrdinaryClearEffects, ObservedOrdinaryFrozenRound, ObservedOrdinaryStoryClear,
+};
+fn observed_clear(
+    ready: &MysqlPinnedJob9FullCombatCurrentRole,
+    session: &SyntheticSqlJob9FullCombatSession<'_>,
+    free: u32,
+    paid: u32,
+    gold: u32,
+) -> ObservedOrdinaryStoryClear {
+    let p = ready.payload();
+    let visit = session.visit();
+    let role = RoleVersion {
+        owner: p.identity().owner,
+        character: p.identity().id,
+        revision: p.revision(),
+    };
+    let entered = p.paid_witness().run();
+    ObservedOrdinaryStoryClear {
+        terminal: TerminalObservation {
+            visit,
+            role,
+            original_end_confirmed: true,
+            settlement_started: true,
+            settlement_published: false,
+            entered,
+            last_story_clear_entry: None,
+        },
+        facts: NativeDgn3ClearXpFacts {
+            role: NativeDgn3RoleXpFacts {
+                entry: Some(visit.entry),
+                job: Some(9),
+                raw_grow: Some(0),
+                progression: Some(p.live_progression()),
+                difficulty: Some(0),
+                opal_active: Some(false),
+            },
+            settlement_started: Some(true),
+            settlement_published: Some(false),
+            story_end_confirmed: Some(true),
+            adventure_level: Some(1),
+            reward_grade: Some(true),
+            black_diamond: Some(false),
+            summer_clear_elixir: Some(false),
+            assault_potion_active: Some(false),
+            joann_bonus: Some(false),
+        },
+        effects: ObservedOrdinaryClearEffects {
+            complete_account_unchanged_candidate: Some(true),
+            quest_title_or_pet_side_effects_possible: Some(false),
+            activity_or_recommended_side_effects_possible: Some(false),
+            adventure_refresh_due: Some(false),
+        },
+        round: ObservedOrdinaryFrozenRound {
+            entry: visit.entry,
+            entered_utc_ticks: entered,
+            role,
+            pre_level: 5,
+            observed_free_item: free,
+            observed_paid_item: paid,
+            observed_gold: gold,
+            frozen_round_confirmed: Some(true),
+            ordinary_solo_confirmed: Some(true),
+            inactive_mod_rules: Some(true),
+            ordinary_paid_card_enabled: Some(true),
+        },
     }
 }
-fn from_hex(s:&str)->Vec<u8>{s.trim().as_bytes().chunks_exact(2).map(|p|u8::from_str_radix(std::str::from_utf8(p).unwrap(),16).unwrap()).collect()}
-const ACCOUNT1:&str=include_str!("fixture_pinned_job9_adventure_v20_owner1.hex");
+fn from_hex(s: &str) -> Vec<u8> {
+    s.trim()
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap())
+        .collect()
+}
+const ACCOUNT1: &str = include_str!("fixture_pinned_job9_adventure_v20_owner1.hex");
 #[test]
-#[ignore="requires separate actual schema20 disposable socket fixture"]
-fn mysql_pinned_job9_story_clear_contract(){
-    let repo=open();let doc=repo.observe_shared_document().unwrap();repo.commit_shared_genesis(&doc).unwrap();
-    create(&repo,1,CJK,id(100));let(paid,mut session)=paid_loaded(&repo,1,id(100),7,639_337_942_332_072_449);
-    let day=paid.entry_state().role().fatigue().day().unwrap();
-    let ready=full(&repo,1,&paid,&mut session,true,true);assert_eq!(ready.payload().revision(),56);
-    let materials=repo.observe_account_materials(owner(1)).unwrap();
-    let first_clear=observed_clear(&ready,&session,400290164,400150177,975);
-    let h=host_for(&session,day).room;
-    let mut bad=first_clear;bad.effects.activity_or_recommended_side_effects_possible=None;
-    assert!(repo.observe_full_story_clear(owner(1),&mut session,h,Some(bad)).is_err());
-    bad=first_clear;bad.round.observed_free_item=100270550;
-    assert!(repo.observe_full_story_clear(owner(1),&mut session,h,Some(bad)).is_err());
-    bad=first_clear;bad.facts.adventure_level=Some(2);
-    assert!(repo.observe_full_story_clear(owner(1),&mut session,h,Some(bad)).is_err());
-    assert_eq!(repo.load_full_combat_role(owner(1),id(100)).unwrap(),ready);
-    let MysqlPinnedStoryClearObservation::Committed(receipt)=repo.observe_full_story_clear(owner(1),&mut session,h,Some(first_clear)).unwrap() else{panic!("actual clear result");};
-    let actual=receipt.current;
-    assert_eq!(actual.payload().revision(),57);assert_eq!(actual.payload().live_progression().total_exp(),7972);
-    assert_eq!(actual.payload().live_progression().natural_points().sp,120);
-    assert_eq!(actual.payload().live_assets().gear(),ready.payload().live_assets().gear());
-    assert_eq!(actual.payload().live_assets().scope().asset_revision,1);
-    assert_eq!(actual.payload().live_assets().gold(),0);
-    assert_eq!(actual.payload().pending_free_card().gold,975);
-    assert_eq!(actual.payload().pending_free_card().item,400290164);
-    assert_eq!(actual.payload().story_clear_entry().get(),639_337_942_332_072_449);
-    assert!(actual.payload().quest_ready());assert_eq!(actual.payload().raw_accepted_quests(),&[3145]);
-    assert_eq!(actual.roster_account().world_revision,ready.account().world_revision+1);
-    assert_eq!(actual.account().canonical_bytes(),&from_hex(ACCOUNT1));
-    assert_eq!(receipt.before_progress.progress().experience,1981);
-    assert_eq!(receipt.after_progress.progress().experience,2391);
-    assert_eq!(receipt.observed_frozen_round,first_clear.round);
-    assert_eq!(actual.entry_state(),ready.entry_state());
-    assert_eq!(repo.observe_account_materials(owner(1)).unwrap(),materials);
-    let replay_host=host_for(&session,day).room;
-    assert!(matches!(repo.observe_full_story_clear(owner(1),&mut session,replay_host,None).unwrap(),MysqlPinnedStoryClearObservation::ReplayNoNewResult));
-    assert!(repo.observe_full_story_clear(owner(1),&mut session,replay_host,Some(first_clear)).is_err());
-    assert_eq!(repo.load_story_clear_role(owner(1),id(100)).unwrap(),actual);
-    create(&repo,5,NON_BMP,id(101));let(paid5,mut s5)=paid_loaded(&repo,5,id(101),8,639_337_942_332_072_450);
-    let ready5=full(&repo,5,&paid5,&mut s5,false,true);assert_eq!(ready5.payload().revision(),55);
-    let day5=paid5.entry_state().role().fatigue().day().unwrap();let h5=host_for(&s5,day5).room;
-    let o5=observed_clear(&ready5,&s5,27800,35903,1038);
-    let materials5=repo.observe_account_materials(owner(5)).unwrap();
-    assert!(repo.observe_full_story_clear(owner(5),&mut s5,h5,Some(o5)).is_err());
-    let mut changed=o5;changed.round.observed_free_item=17201;
-    assert_eq!(repo.observe_full_story_clear(owner(5),&mut s5,h5,Some(changed)).err(),Some(E::StaleRole));
-    assert_eq!(repo.load_full_combat_role(owner(5),id(101)).unwrap(),ready5);
-    assert_eq!(repo.observe_account_materials(owner(5)).unwrap(),materials5);
+#[ignore = "requires separate actual schema20 disposable socket fixture"]
+fn mysql_pinned_job9_story_clear_contract() {
+    let repo = open();
+    let doc = repo.observe_shared_document().unwrap();
+    repo.commit_shared_genesis(&doc).unwrap();
+    create(&repo, 1, CJK, id(100));
+    let (paid, mut session) = paid_loaded(&repo, 1, id(100), 7, 639_337_942_332_072_449);
+    let day = paid.entry_state().role().fatigue().day().unwrap();
+    let ready = full(&repo, 1, &paid, &mut session, true, true);
+    assert_eq!(ready.payload().revision(), 56);
+    let materials = repo.observe_account_materials(owner(1)).unwrap();
+    let first_clear = observed_clear(&ready, &session, 400290164, 400150177, 975);
+    let h = host_for(&session, day).room;
+    let mut bad = first_clear;
+    bad.effects.activity_or_recommended_side_effects_possible = None;
+    assert!(
+        repo.observe_full_story_clear(owner(1), &mut session, h, Some(bad))
+            .is_err()
+    );
+    bad = first_clear;
+    bad.round.observed_free_item = 100270550;
+    assert!(
+        repo.observe_full_story_clear(owner(1), &mut session, h, Some(bad))
+            .is_err()
+    );
+    bad = first_clear;
+    bad.facts.adventure_level = Some(2);
+    assert!(
+        repo.observe_full_story_clear(owner(1), &mut session, h, Some(bad))
+            .is_err()
+    );
+    assert_eq!(
+        repo.load_full_combat_role(owner(1), id(100)).unwrap(),
+        ready
+    );
+    let MysqlPinnedStoryClearObservation::Committed(receipt) = repo
+        .observe_full_story_clear(owner(1), &mut session, h, Some(first_clear))
+        .unwrap()
+    else {
+        panic!("actual clear result");
+    };
+    let actual = receipt.current;
+    assert_eq!(actual.payload().revision(), 57);
+    assert_eq!(actual.payload().live_progression().total_exp(), 7972);
+    assert_eq!(actual.payload().live_progression().natural_points().sp, 120);
+    assert_eq!(
+        actual.payload().live_assets().gear(),
+        ready.payload().live_assets().gear()
+    );
+    assert_eq!(actual.payload().live_assets().scope().asset_revision, 1);
+    assert_eq!(actual.payload().live_assets().gold(), 0);
+    assert_eq!(actual.payload().pending_free_card().gold, 975);
+    assert_eq!(actual.payload().pending_free_card().item, 400290164);
+    assert_eq!(
+        actual.payload().story_clear_entry().get(),
+        639_337_942_332_072_449
+    );
+    assert!(actual.payload().quest_ready());
+    assert_eq!(actual.payload().raw_accepted_quests(), &[3145]);
+    assert_eq!(
+        actual.roster_account().world_revision,
+        ready.account().world_revision + 1
+    );
+    assert_eq!(actual.account().canonical_bytes(), &from_hex(ACCOUNT1));
+    assert_eq!(receipt.before_progress.progress().experience, 1981);
+    assert_eq!(receipt.after_progress.progress().experience, 2391);
+    assert_eq!(receipt.observed_frozen_round, first_clear.round);
+    assert_eq!(actual.entry_state(), ready.entry_state());
+    assert_eq!(repo.observe_account_materials(owner(1)).unwrap(), materials);
+    let replay_host = host_for(&session, day).room;
+    assert!(matches!(
+        repo.observe_full_story_clear(owner(1), &mut session, replay_host, None)
+            .unwrap(),
+        MysqlPinnedStoryClearObservation::ReplayNoNewResult
+    ));
+    assert!(
+        repo.observe_full_story_clear(owner(1), &mut session, replay_host, Some(first_clear))
+            .is_err()
+    );
+    assert_eq!(
+        repo.load_story_clear_role(owner(1), id(100)).unwrap(),
+        actual
+    );
+    create(&repo, 5, NON_BMP, id(101));
+    let (paid5, mut s5) = paid_loaded(&repo, 5, id(101), 8, 639_337_942_332_072_450);
+    let ready5 = full(&repo, 5, &paid5, &mut s5, false, true);
+    assert_eq!(ready5.payload().revision(), 55);
+    let day5 = paid5.entry_state().role().fatigue().day().unwrap();
+    let h5 = host_for(&s5, day5).room;
+    let o5 = observed_clear(&ready5, &s5, 27800, 35903, 1038);
+    let materials5 = repo.observe_account_materials(owner(5)).unwrap();
+    assert!(
+        repo.observe_full_story_clear(owner(5), &mut s5, h5, Some(o5))
+            .is_err()
+    );
+    let mut changed = o5;
+    changed.round.observed_free_item = 17201;
+    assert_eq!(
+        repo.observe_full_story_clear(owner(5), &mut s5, h5, Some(changed))
+            .err(),
+        Some(E::StaleRole)
+    );
+    assert_eq!(
+        repo.load_full_combat_role(owner(5), id(101)).unwrap(),
+        ready5
+    );
+    assert_eq!(
+        repo.observe_account_materials(owner(5)).unwrap(),
+        materials5
+    );
     // A provisioned synthetic account with no observed account pair does
     // not gain one through a read or debit; no actual role/entry change.
-    create(&repo,7,b"NoAdv7",id(102));let a7=admit_ready(&repo,7,id(102),9);let h7=select(&repo,7,&a7);
-    assert!(repo.accept_c16_with_full_combat(owner(7),&h7,observed(&a7,639_337_942_332_072_451),&C16,CLOSED).is_err());
-    assert_eq!(repo.load_role(owner(7),id(102)).unwrap(),a7);
+    create(&repo, 7, b"NoAdv7", id(102));
+    let a7 = admit_ready(&repo, 7, id(102), 9);
+    let h7 = select(&repo, 7, &a7);
+    assert!(
+        repo.accept_c16_with_full_combat(
+            owner(7),
+            &h7,
+            observed(&a7, 639_337_942_332_072_451),
+            &C16,
+            CLOSED
+        )
+        .is_err()
+    );
+    assert_eq!(repo.load_role(owner(7), id(102)).unwrap(), a7);
     println!("MYSQL84_V20_PINNED_JOB9_STORY_CLEAR_CONTRACT_PASS");
 }
 #[test]
-#[ignore="requires actual schema20 contract then server restart"]
-fn mysql_pinned_job9_story_clear_restart(){
-    let repo=open();let clear=repo.load_story_clear_role(owner(1),id(100)).unwrap();
-    assert_eq!(clear.payload().revision(),57);assert_eq!(clear.payload().story_clear_entry().get(),639_337_942_332_072_449);
-    assert_eq!(clear.payload().pending_free_card().item,400290164);assert_eq!(clear.payload().pending_free_card().gold,975);
-    assert_eq!(clear.payload().live_progression().total_exp(),7972);assert_eq!(clear.account().canonical_bytes(),&from_hex(ACCOUNT1));
+#[ignore = "requires actual schema20 contract then server restart"]
+fn mysql_pinned_job9_story_clear_restart() {
+    let repo = open();
+    let clear = repo.load_story_clear_role(owner(1), id(100)).unwrap();
+    assert_eq!(clear.payload().revision(), 57);
+    assert_eq!(
+        clear.payload().story_clear_entry().get(),
+        639_337_942_332_072_449
+    );
+    assert_eq!(clear.payload().pending_free_card().item, 400290164);
+    assert_eq!(clear.payload().pending_free_card().gold, 975);
+    assert_eq!(clear.payload().live_progression().total_exp(), 7972);
+    assert_eq!(clear.account().canonical_bytes(), &from_hex(ACCOUNT1));
     // Reopened role does not restore any paid/live round or session.
-    let ready=repo.load_full_combat_role(owner(5),id(101)).unwrap();assert_eq!(ready.payload().revision(),55);assert_eq!(ready.payload().live_progression().total_exp(),6604);assert!(ready.payload().quest_ready());
-    assert!(repo.load_story_clear_role(owner(5),id(101)).is_err());
-    let absent=repo.load_role(owner(7),id(102)).unwrap();assert_eq!(absent.revision(),25);assert_eq!(absent.entry_state().role().fatigue().remaining(),156);
+    let ready = repo.load_full_combat_role(owner(5), id(101)).unwrap();
+    assert_eq!(ready.payload().revision(), 55);
+    assert_eq!(ready.payload().live_progression().total_exp(), 6604);
+    assert!(ready.payload().quest_ready());
+    assert!(repo.load_story_clear_role(owner(5), id(101)).is_err());
+    let absent = repo.load_role(owner(7), id(102)).unwrap();
+    assert_eq!(absent.revision(), 25);
+    assert_eq!(absent.entry_state().role().fatigue().remaining(), 156);
     println!("MYSQL84_V20_PINNED_JOB9_STORY_CLEAR_RESTART_PASS");
 }

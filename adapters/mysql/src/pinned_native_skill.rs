@@ -242,7 +242,6 @@ pub use entry_state::{
 #[path = "pinned_native_job9_stage.rs"]
 mod job9_stage;
 pub use job9_stage::MysqlC31PreparedContinuation;
-pub use job9_stage::{MysqlPinnedStoryClearCommitted, MysqlPinnedStoryClearCurrentRole, MysqlPinnedStoryClearObservation, SyntheticMysqlPinnedStoryClearConfig};
 pub use job9_stage::{
     MysqlPinnedJob9BirthReceipt, MysqlPinnedJob9CreationOutcome, MysqlPinnedJob9CreationSelection,
     MysqlPinnedJob9CurrentRole, MysqlPinnedJob9DisassemblyRepository,
@@ -266,6 +265,10 @@ pub use job9_stage::{
 pub use job9_stage::{
     MysqlPinnedJob9SeriaMaterialRepository, SyntheticMysqlPinnedSeriaMaterialConfig,
     TrustedSyntheticSeriaMaterialExchange,
+};
+pub use job9_stage::{
+    MysqlPinnedStoryClearCommitted, MysqlPinnedStoryClearCurrentRole,
+    MysqlPinnedStoryClearObservation, SyntheticMysqlPinnedStoryClearConfig,
 };
 
 const SOCKET_PREFIX: &str = "dof100-rust-mysql-";
@@ -344,7 +347,9 @@ pub enum MysqlPinnedSkillError {
     Job9FullCombat(
         dof100_storage::native_pinned_job9_story_combat_codec::NativePinnedJob9StoryCombatError,
     ),
-    Job9StoryClear(dof100_storage::native_pinned_job9_story_clear_codec::NativePinnedJob9StoryClearError),
+    Job9StoryClear(
+        dof100_storage::native_pinned_job9_story_clear_codec::NativePinnedJob9StoryClearError,
+    ),
     Job9StoryRoomPlan(
         dof100_server::native_job9_story_room_session_plan::NativeJob9StoryRoomPlanError,
     ),

@@ -55,6 +55,7 @@ impl<'a> SnapshotCodec<'a> {
         }
     }
 
+    #[cfg(unix)]
     pub(crate) fn generation(&self) -> u64 {
         self.generation.get()
     }

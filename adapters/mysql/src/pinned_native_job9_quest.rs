@@ -46,10 +46,11 @@ pub use materials::{MysqlPinnedMaterialObservation, SyntheticMysqlPinnedMaterial
 #[path = "pinned_native_job9_room_session.rs"]
 mod room_session;
 pub use room_session::{
-    MysqlPinnedStoryClearCommitted, MysqlPinnedStoryClearCurrentRole, MysqlPinnedStoryClearObservation, SyntheticMysqlPinnedStoryClearConfig,
     MysqlPinnedJob9FirstWearReceipt, MysqlPinnedJob9FirstXpReceipt,
     MysqlPinnedJob9FullCombatCurrentRole, MysqlPinnedJob9RoomObservation,
-    SyntheticMysqlPinnedCombatConfig, SyntheticMysqlPinnedFullCombatConfig,
+    MysqlPinnedStoryClearCommitted, MysqlPinnedStoryClearCurrentRole,
+    MysqlPinnedStoryClearObservation, SyntheticMysqlPinnedCombatConfig,
+    SyntheticMysqlPinnedFullCombatConfig, SyntheticMysqlPinnedStoryClearConfig,
     SyntheticSqlJob9FirstCombatHostObservation, SyntheticSqlJob9FullCombatSession,
     SyntheticSqlJob9RoomHostObservation, SyntheticSqlJob9StoryRoomSession,
 };
@@ -561,7 +562,9 @@ impl MysqlPinnedJob9QuestRepository {
     > {
         if matches!(
             self.inner.base.config.namespace,
-            PinnedSkillNamespace::Combat17 | PinnedSkillNamespace::FullCombat19 | PinnedSkillNamespace::StoryClear20
+            PinnedSkillNamespace::Combat17
+                | PinnedSkillNamespace::FullCombat19
+                | PinnedSkillNamespace::StoryClear20
         ) && effects.is_none()
         {
             return Err(E::StageUnsupportedScope);

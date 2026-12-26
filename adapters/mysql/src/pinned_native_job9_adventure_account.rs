@@ -41,7 +41,14 @@ pub(in super::super) fn read_existing_adventure_account(
         _ => return Err(E::InvalidRecord),
     };
     NativeAdventureAccountCodec::new(rules_generation)
-        .decode(&bytes, AdventureChallengeScope { realm, owner, revision })
+        .decode(
+            &bytes,
+            AdventureChallengeScope {
+                realm,
+                owner,
+                revision,
+            },
+        )
         .map_err(|_| E::InvalidRecord)
 }
 
@@ -63,30 +70,50 @@ pub(in super::super) fn project_existing_adventure_progress(
         return Err(E::InvalidRecord);
     }
     let observed = state.observe(realm, owner)?;
-    if observed.realm != realm || observed.owner != owner
-        || observed.roster.len() != state.caller_roles.len() {
+    if observed.realm != realm
+        || observed.owner != owner
+        || observed.roster.len() != state.caller_roles.len()
+    {
         return Err(E::InvalidRecord);
     }
     let scope = AdventureProgressScope {
-        realm, owner, world_revision: observed.world_revision,
-        roster_revision: observed.roster_revision, account_revision: account.scope().revision,
+        realm,
+        owner,
+        world_revision: observed.world_revision,
+        roster_revision: observed.roster_revision,
+        account_revision: account.scope().revision,
     };
     let mut rows = Vec::with_capacity(observed.roster.len());
     for identity in &observed.roster {
-        let current = state.caller_roles.get(&identity.id).ok_or(E::InvalidRecord)?;
+        let current = state
+            .caller_roles
+            .get(&identity.id)
+            .ok_or(E::InvalidRecord)?;
         if current.identity() != identity || identity.realm != realm || identity.owner != owner {
             return Err(E::InvalidRecord);
         }
         rows.push(ObservedAdventureMember {
-            scope, role: identity.id, role_revision: current.revision(),
+            scope,
+            role: identity.id,
+            role_revision: current.revision(),
             cumulative_experience: current.live_progression().total_exp(),
         });
     }
     let expected = AdventureAccountProgressReadScope {
-        account: scope, rules_generation, role: selected_role,
-        role_revision: expected_role_revision, selection_generation,
+        account: scope,
+        rules_generation,
+        role: selected_role,
+        role_revision: expected_role_revision,
+        selection_generation,
     };
-    project_observed_adventure_account_progress(expected, account,
-        CompleteAdventureRosterRead { scope: expected, complete: true, members: Some(&rows) })
-        .map_err(|_| E::InvalidRecord)
+    project_observed_adventure_account_progress(
+        expected,
+        account,
+        CompleteAdventureRosterRead {
+            scope: expected,
+            complete: true,
+            members: Some(&rows),
+        },
+    )
+    .map_err(|_| E::InvalidRecord)
 }
