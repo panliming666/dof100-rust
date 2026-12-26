@@ -203,7 +203,10 @@ fn bag(state: &Value) -> Vec<(i32, i64, i64)> {
             10099776 => 374,
             _ => slot,
         };
-        if (369..=374).contains(&fixed) && fixed != slot {
+        if matches!(
+            item,
+            10100115 | 10100116 | 10099773 | 10099774 | 10099775 | 10099776
+        ) {
             if let Some(old) = out.iter_mut().find(|r| r.0 == fixed && r.1 == item) {
                 old.2 = old.2.wrapping_add(quantity).min(i64::from(i32::MAX));
             } else {
@@ -502,6 +505,7 @@ impl<'a> NativeQuestProgressView<'a> {
                     || !craft.is_some_and(|v| {
                         matches!(v[0], 3 | 4)
                             && v[2] == slot as i32
+                            && self.row.job < 16
                             && (v[1] & (1 << self.row.job)) != 0
                     })
                 {

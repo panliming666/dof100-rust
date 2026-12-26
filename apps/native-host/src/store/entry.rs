@@ -8,7 +8,7 @@ use crate::{
     arad_roster::synchronize_owned,
     arad_state::AradAccountState,
     challenges::ChallengeCatalog,
-    town_entry::{EntryPacket, pristine_entry_packets, require_pristine_character},
+    town_entry::{EntryPacket, ordinary_entry_packets, validate_ordinary_entry_character},
 };
 use dof100_domain::FatigueDay;
 use mysql::{TxOpts, params, prelude::Queryable};
@@ -22,14 +22,14 @@ pub struct PreparedTownEntry {
 impl NativeMysqlStore {
     /// Every admission body is validated before the single durable commit.
     /// The caller owns the online-session gate until the returned batch is sent.
-    pub fn prepare_pristine_town_entry(
+    pub fn prepare_ordinary_town_entry(
         &self,
         expected: &CharacterRecord,
         now: i64,
         legacy_room: bool,
         options_due: bool,
     ) -> Result<PreparedTownEntry, StoreError> {
-        require_pristine_character(expected)?;
+        validate_ordinary_entry_character(expected)?;
         let invalid = || StoreError::InvalidRecord;
         let mut sql = Self::connection(&self.config)?;
         Self::require_schema(&mut sql)?;
@@ -73,7 +73,9 @@ impl NativeMysqlStore {
             return Err(StoreError::RevisionConflict);
         }
         let raw_character:String=tx.exec_first("SELECT snapshot_json FROM cn100_characters WHERE character_id=:id AND account_id=:account",params!{"id"=>expected.id,"account"=>&expected.account_id}).map_err(|_|StoreError::Unavailable)?.ok_or_else(invalid)?;
-        let mut state = expected.state()?;
+        let reconciled =
+            crate::quests::NativeQuestCatalog::pinned()?.reconcile_accepted(expected)?;
+        let mut state = reconciled.state()?;
         let today = roles::fatigue_day(FatigueDay::from_unix_seconds(now).ordinal());
         let old_day = state.get("fatigue_day").and_then(Value::as_str);
         if old_day.is_none_or(|d| d < today.as_str()) {
@@ -148,7 +150,7 @@ impl NativeMysqlStore {
         rollover_gabriel(&mut arad, today);
         arad.campaign = advance_campaign(&arad.campaign, catalog, now, false)?;
         data["AradState"] = json!(serde_json::to_string(&arad).map_err(|_| invalid())?);
-        let packets = pristine_entry_packets(&snapshot, &character, now, legacy_room, options_due)?;
+        let packets = ordinary_entry_packets(&snapshot, &character, now, legacy_room, options_due)?;
         let changed = snapshot.globals != original_globals || character != *expected;
         if changed {
             let next = revision.checked_add(1).ok_or_else(invalid)?;

@@ -167,10 +167,49 @@ internal static class NativeGameOracle
                 await Exchange(stream,7,[],7);
                 await Exchange(stream,4,[0,0],117);await Exchange(stream,1715,heartbeat,17);
                 await Exchange(stream,3,[0],1);
+                await Task.Delay(50);
+                var commitCharacter=typeof(CharStore).GetMethod("CommitCharacterState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic,null,new[]{typeof(CharRow),typeof(string)},null)!;
+                for(int history=0;history<3;history++){
+                    int level=new[]{2,50,99}[history];
+                    var current=store.ListCharacters("tcp_account").Single();
+                    ulong target=CharStore.TotalExpForLevel(level);ulong saved=CharStore.GetExp(current);
+                    store.AddExp("tcp_account",current.Id,target>saved?target-saved:0);
+                    current=store.ListCharacters("tcp_account").Single();
+                    var state=System.Text.Json.Nodes.JsonNode.Parse(current.StateJson)!.AsObject();
+                    state["accepted_quests"]=JsonSerializer.SerializeToNode(history==0?new uint[]{3145}:history==1?new uint[]{3146}:new uint[]{3146,3147});
+                    state["completed_quests"]=JsonSerializer.SerializeToNode(history==0?Array.Empty<uint>():history==1?new uint[]{3145}:new uint[]{3145,3147});
+                    state["npc_quest_ready"]=JsonSerializer.SerializeToNode(new Dictionary<uint,bool>{{3145,true}});
+                    state["epic_hunt_counts"]=JsonSerializer.SerializeToNode(new Dictionary<uint,int[]>{{3147,[1]}});
+                    state["inventory"]=JsonSerializer.SerializeToNode(new[]{new[]{177L,1065L,5L}});
+                    current=(CharRow)commitCharacter.Invoke(store,[current,state.ToJsonString()])!;
+                    string coldState=current.StateJson;
+                    // Count all original level-specific notices, then restore
+                    // the native row before the actual TCP selection.
+                    using var preview=new MemoryStream();
+                    var previewSession=new GameSession{Authed=true,Account=current.AccountId,Roster=store.ListCharacters(current.AccountId),Stream=preview,GamePort=10019};
+                    await (Task)dispatch.Invoke(townGame,[preview,previewSession,"history-count",(ushort)4,new byte[]{0,0}])!;
+                    preview.Position=0;var previewFrames=new List<byte[]>();while(preview.Position<preview.Length)previewFrames.Add(await Wire.ReadServerFrameAsync(preview,CancellationToken.None));
+                    try{await (Task)dispatch.Invoke(townGame,[preview,previewSession,"history-count",(ushort)3,new byte[]{0}])!;}catch(IOException error) when(error.Message=="client exit (op3)"){}
+                    current=store.ListCharacters("tcp_account").Single();
+                    current=(CharRow)commitCharacter.Invoke(store,[current,coldState])!;
+                    JsonElement nativeRow;
+                    using(var sql=new MySqlConnection(options.ConnectionString)){sql.Open();using var command=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=1",sql);nativeRow=JsonSerializer.Deserialize<JsonElement>((string)command.ExecuteScalar()!);}
+                    operations.Add(new{Kind="native-record",Row=nativeRow,World=World(),Now=Now()});
+                    var historyLogin=await Login();operations.Add(new{Kind="http",historyLogin.Body,historyLogin.Response,Now=Now()});
+                    using var historyClient=new TcpClient();await historyClient.ConnectAsync((IPEndPoint)townListener.LocalEndpoint);using var historyStream=historyClient.GetStream();
+                    operations.Add(new{Kind="connect",Responses=await Read(historyStream,1),Now=Now()});
+                    byte[] historyWait=Packet(8,[]);await historyStream.WriteAsync(historyWait);operations.Add(new{Kind="send",Request=historyWait,Now=Now()});await Task.Delay(100);
+                    await Exchange(historyStream,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),7);
+                    await Exchange(historyStream,1,mid.ToArray(),1);
+                    int count=previewFrames.Count-1; // C8 already sent N173.
+                    if(count<117||count>250)throw new InvalidOperationException("Original history entry frame count");
+                    await Exchange(historyStream,4,[0,0],count);await Exchange(historyStream,1715,heartbeat,17);
+                    await Exchange(historyStream,3,[0],1);await Task.Delay(50);
+                }
             }finally{townAuth.Stop();townStop.Cancel();townListener.Stop();await townAuthLoop;await townGameLoop;}
         }
-        var townTrace=new{Before=townBefore,After=World(),Operations=operations};
-        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entry=twice ready=valid,empty,repeated roster-return=true competing=reject");
+        var townTrace=new{Before=townBefore,After=World(),Operations=operations,FinalRole=store.ListCharacters("tcp_account").Single()};
+        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entries=5 history=2,50,99 ready=valid,empty,repeated roster-return=true competing=reject");
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={loginOperations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
         return new{InitialAccount=initial,Operations=loginOperations,Role=role,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};

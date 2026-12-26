@@ -226,7 +226,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         characters: actual.clone(),
     };
     let entry_now = entry["Initial"]["BeforeMillis"].as_i64().unwrap() / 1000;
-    let packets = dof100_native_host::town_entry::pristine_entry_packets(
+    let packets = dof100_native_host::town_entry::ordinary_entry_packets(
         &entry_snapshot,
         &actual[0],
         entry_now,
@@ -293,7 +293,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     .unwrap();
     sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>entry["BeforeWorld"]["Revision"].as_i64().unwrap(),"globals"=>entry["BeforeWorld"]["Globals"].to_string()}).unwrap();
     let fresh = store
-        .prepare_pristine_town_entry(&actual[0], entry_now, true, true)
+        .prepare_ordinary_town_entry(&actual[0], entry_now, true, true)
         .unwrap();
     assert_eq!(fresh.packets.len(), expected_frames.len());
     let mut fresh_writer = dof100_wire::NativeServerWriter::new(Vec::new());
@@ -481,7 +481,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let town_now = town["Operations"][0]["Now"].as_i64().unwrap() / 1000;
     sql.query_drop("CREATE TRIGGER entry_rollback BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated entry rollback fixture'").unwrap();
     assert!(matches!(
-        store.prepare_pristine_town_entry(&actual[0], town_now, true, false),
+        store.prepare_ordinary_town_entry(&actual[0], town_now, true, false),
         Err(StoreError::Unavailable)
     ));
     sql.query_drop("DROP TRIGGER entry_rollback").unwrap();
@@ -501,7 +501,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     state["gold"] = serde_json::json!(1);
     stale_entry.state_json = state.to_string();
     assert!(matches!(
-        store.prepare_pristine_town_entry(&stale_entry, town_now, true, false),
+        store.prepare_ordinary_town_entry(&stale_entry, town_now, true, false),
         Err(StoreError::RevisionConflict)
     ));
     assert_eq!(store.world_revision().unwrap(), before_entry_rollback);
@@ -536,11 +536,20 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let mut connection: Option<TcpStream> = None;
     let mut town_compared = 0;
     let mut competing_rejected = false;
+    let mut history_cases = 0;
     for (step, operation) in town["Operations"].as_array().unwrap().iter().enumerate() {
         clock
             .0
             .store(operation["Now"].as_u64().unwrap(), Ordering::SeqCst);
         match operation["Kind"].as_str().unwrap() {
+            "native-record" => {
+                let row: CharacterRecord =
+                    serde_json::from_value(operation["Row"].clone()).unwrap();
+                assert_eq!((row.id, row.account_id.as_str()), (1, "tcp_account"));
+                sql.exec_drop("UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=1 AND account_id='tcp_account'",params!{"row"=>serde_json::to_string(&row).unwrap()}).unwrap();
+                sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>operation["World"]["Revision"].as_i64().unwrap(),"globals"=>operation["World"]["Globals"].to_string()}).unwrap();
+                history_cases += 1;
+            }
             "http" => assert_eq!(
                 http(town_auth_address, &decode(&operation["Body"])),
                 decode(&operation["Response"])
@@ -634,6 +643,10 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         competing_rejected,
         "actual source competing-character case executed"
     );
+    assert_eq!(
+        history_cases, 3,
+        "old native records actually selected over TCP"
+    );
     assert!(
         town_compared >= 250,
         "both complete native entries and readiness executed"
@@ -652,8 +665,16 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         rust_globals, source_globals,
         "durable complete native town state"
     );
+    let final_role: CharacterRecord = serde_json::from_value(town["FinalRole"].clone()).unwrap();
+    let final_rows = store.characters("tcp_account").unwrap();
+    assert_eq!(final_rows.len(), 1);
+    assert_eq!(
+        final_rows[0].state().unwrap(),
+        final_role.state().unwrap(),
+        "reconciled existing character state"
+    );
     println!(
-        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=2 readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
+        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=5 history=2,50,99 readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
     );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"

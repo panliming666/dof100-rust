@@ -357,7 +357,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         "character already online",
                     ));
                 }
-                let prepared = match services.store.prepare_pristine_town_entry(
+                let prepared = match services.store.prepare_ordinary_town_entry(
                     &selected,
                     (now / 1000) as i64,
                     true,

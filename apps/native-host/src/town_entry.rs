@@ -1,4 +1,4 @@
-//! Complete ordinary entry ordering for pristine native characters. Each
+//! Complete ordinary entry ordering from supported native character state. Each
 //! dynamic body comes from the current owner snapshot, never a response trace.
 use crate::{
     adventure::NativeAdventureProfile,
@@ -43,7 +43,7 @@ fn packet(opcode: u16, body: impl Into<Vec<u8>>) -> EntryPacket {
         compressed: false,
     }
 }
-pub fn require_pristine_character(row: &CharacterRecord) -> Result<(), StoreError> {
+pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), StoreError> {
     let state = row.state()?;
     // Deferred systems must never be represented by empty inventory or receipts.
     const KNOWN: &[&str] = &[
@@ -71,8 +71,30 @@ pub fn require_pristine_character(row: &CharacterRecord) -> Result<(), StoreErro
         "inventory_expansion_stage",
         "personal_cargo_expansion_stage",
         "created",
+        "gm_sp",
+        "gm_tp",
+        "tp_spent",
+        "ex_equip_slot_stat",
+        "skill_commands",
+        "npc_quest_ready",
+        "epic_hunt_counts",
+        "quest_clear_counts",
+        "wisdom_map_ready",
+        "quest_hunt_ready",
+        "story_map_ready",
+        "story_books",
+        "faction_choice",
+        "faction_question_answers",
+        "quest_airship_used",
+        "solo_duel_grade",
+        "solo_duel_drills",
+        "solo_duel_wins",
+        "duel_4745",
+        "quest_last_clear_day",
+        "quest_reward_receipts",
+        "quest_daily_day",
     ];
-    if row.level != 1
+    if !(1..=99).contains(&row.level)
         || row.job > 15
         || state
             .as_object()
@@ -82,30 +104,19 @@ pub fn require_pristine_character(row: &CharacterRecord) -> Result<(), StoreErro
     {
         return Err(invalid());
     }
-    for key in [
-        "exp",
-        "grow_type",
-        "sp_spent",
-        "inventory_expansion_stage",
-        "personal_cargo_expansion_stage",
-    ] {
-        if state.get(key).map_or(Some(0), Value::as_i64) != Some(0) {
-            return Err(invalid());
-        }
+    if state
+        .get("personal_cargo_expansion_stage")
+        .map_or(Some(0), Value::as_i64)
+        != Some(0)
+    {
+        return Err(invalid());
     }
-    for key in [
-        "accepted_quests",
-        "completed_quests",
-        "inventory",
-        "avatar_inventory",
-    ] {
-        if !state
-            .get(key)
-            .and_then(Value::as_array)
-            .is_some_and(Vec::is_empty)
-        {
-            return Err(invalid());
-        }
+    if !state
+        .get("avatar_inventory")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty)
+    {
+        return Err(invalid());
     }
     Ok(())
 }
@@ -166,14 +177,14 @@ fn fresh_reward_counts() -> Result<Vec<u8>, StoreError> {
     }
     Ok(out)
 }
-pub fn pristine_entry_packets(
+pub fn ordinary_entry_packets(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     now: i64,
     legacy_room: bool,
     account_options_due: bool,
 ) -> Result<Vec<EntryPacket>, StoreError> {
-    require_pristine_character(row)?;
+    validate_ordinary_entry_character(row)?;
     pristine_account(snapshot)?;
     if row.account_id != snapshot.account.id || !snapshot.characters.iter().any(|r| r == row) {
         return Err(invalid());
