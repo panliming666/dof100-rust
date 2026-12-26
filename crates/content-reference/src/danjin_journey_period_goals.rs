@@ -19,11 +19,7 @@ pub struct DanjinPeriodGoal {
 use DanjinSourcePeriod::{Daily, ThursdayWeekly};
 
 const fn row(slot: u32, goal: u32, period: DanjinSourcePeriod) -> DanjinPeriodGoal {
-    DanjinPeriodGoal {
-        slot,
-        goal,
-        period,
-    }
+    DanjinPeriodGoal { slot, goal, period }
 }
 
 static ROWS: [DanjinPeriodGoal; 9] = [

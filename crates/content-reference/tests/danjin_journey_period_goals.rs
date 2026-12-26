@@ -24,11 +24,7 @@ fn all_nine_period_goals_match_the_original_source_order() {
     let rows = danjin_journey_period_goals();
     assert_eq!(rows.len(), expected.len());
     for (row, (slot, goal, period)) in rows.iter().zip(expected) {
-        let declared = DanjinPeriodGoal {
-            slot,
-            goal,
-            period,
-        };
+        let declared = DanjinPeriodGoal { slot, goal, period };
         assert_eq!(*row, declared);
         assert_eq!(source_danjin_goal(slot), Some(declared));
     }
