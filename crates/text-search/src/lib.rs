@@ -213,7 +213,10 @@ fn fold_literal(text: &str) -> String {
 // Exact finite punctuation set checked with the original helper on
 // .NET SDK 10.0.404 (13 code points, no general category inference).
 fn verified_cjk_punctuation(c: char) -> bool {
-    matches!(c, '\u{00b7}' | '\u{3001}' | '\u{3002}' | '\u{3008}'..='\u{3011}')
+    matches!(
+        c,
+        '\u{00b7}' | '\u{3001}' | '\u{3002}' | '\u{3008}'..='\u{3011}'
+    )
 }
 
 fn punctuation(c: char) -> bool {
