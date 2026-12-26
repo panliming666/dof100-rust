@@ -572,6 +572,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let mut mail_rollback_checked = false;
     let mut grave_rollback_checked = false;
     let mut festival_checks = 0;
+    let mut guild_rollback_checked = false;
     for (step, operation) in town["Operations"].as_array().unwrap().iter().enumerate() {
         clock
             .0
@@ -645,6 +646,38 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     assert_eq!(store.characters("tcp_account").unwrap()[0], row);
                     assert_eq!(store.world_globals().unwrap(), before);
                     grave_rollback_checked = true;
+                }
+                if operation["World"]["Globals"]["Guilds"]["People"]["1"]["ElixirUntil"]
+                    .as_i64()
+                    .is_some_and(|until| until > 0)
+                    && !guild_rollback_checked
+                {
+                    let before = store.world_globals().unwrap();
+                    let mailbox = store.native_document("auction-mailbox").unwrap();
+                    sql.query_drop("CREATE TRIGGER reject_guild_admission BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='expected guild admission rollback'").unwrap();
+                    assert!(matches!(
+                        store.prepare_ordinary_town_entry(
+                            &row,
+                            (clock.0.load(Ordering::SeqCst) / 1000) as i64,
+                            true,
+                            false
+                        ),
+                        Err(StoreError::Unavailable)
+                    ));
+                    sql.query_drop("DROP TRIGGER reject_guild_admission")
+                        .unwrap();
+                    assert_eq!(
+                        store.characters("tcp_account").unwrap()[0],
+                        row,
+                        "expired guild bag removal rolled back"
+                    );
+                    assert_eq!(
+                        store.world_globals().unwrap(),
+                        before,
+                        "guild contribution and ledgers rolled back"
+                    );
+                    assert_eq!(store.native_document("auction-mailbox").unwrap(), mailbox);
+                    guild_rollback_checked = true;
                 }
                 history_cases += 1;
             }
@@ -805,6 +838,10 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     );
     println!(
         "NATIVE_LEVEL100_MAIL_TRANSACTION_PASS rollback=actual receipt=atomic cases=new,repeat,repair,legacy,deleted"
+    );
+    assert!(guild_rollback_checked);
+    println!(
+        "NATIVE_GUILD_TRANSACTION_PASS rollback=actual contribution=atomic expiry=atomic checkpoints=14"
     );
     assert!(
         town_compared >= 250,

@@ -150,6 +150,7 @@ jobs:
           grep -F 'NATIVE_TCP_TOWN_CSHARP_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_LEVEL100_MAIL_TRANSACTION_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_FESTIVAL_TRANSACTION_PASS' artifacts/auth/game.log
+          grep -F 'NATIVE_GUILD_TRANSACTION_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_FRESH_ENTRY_PASS' artifacts/auth/game.log
           git -C .csharp-reference rev-parse HEAD > artifacts/auth/source-dev-commit.txt

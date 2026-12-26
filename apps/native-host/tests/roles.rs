@@ -649,9 +649,51 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
                 packet.opcode
             );
         }
+        let repeat_globals = serde_json::json!({"Guilds":case["After"],"AdventureAccounts":case["AdventureAccounts"]});
+        let repeat = dof100_native_host::guild::NativeGuildEntry::prepare(
+            &repeat_globals,
+            &plan.row,
+            &roster,
+            case["Now"].as_i64().unwrap(),
+            &dof100_native_host::guild::GuildRuntime {
+                online: Default::default(),
+                circles: plan.circles,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            repeat.book.as_ref().unwrap_or(&case["After"]),
+            &case["RepeatAfter"],
+            "repeated guild ledger {}",
+            case["Name"]
+        );
+        let repeat_row: CharacterRecord =
+            serde_json::from_value(case["RepeatRow"].clone()).unwrap();
+        assert_eq!(repeat.row.state().unwrap(), repeat_row.state().unwrap());
+        let frames = case["RepeatFrames"].as_array().unwrap();
+        assert_eq!(
+            repeat.packets.len(),
+            frames.len(),
+            "repeated guild frame count {}",
+            case["Name"]
+        );
+        for (packet, frame) in repeat.packets.iter().zip(frames) {
+            let expected = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+            assert_eq!(
+                packet.opcode,
+                u16::from_le_bytes([expected[1], expected[2]])
+            );
+            assert_eq!(
+                packet.body,
+                expected[16..],
+                "repeated guild body {} opcode {}",
+                case["Name"],
+                packet.opcode
+            );
+        }
     }
     println!(
-        "NATIVE_GUILD_LOGIN_CSHARP_PASS cases=14 owner=cross-account ledger=actual expiry=partial,locked,empty circles=ordered,normalized facilities=advance,contract"
+        "NATIVE_GUILD_LOGIN_CSHARP_PASS cases=28 owner=cross-account ledger=actual expiry=partial,locked,empty circles=ordered,normalized,cached facilities=advance,contract"
     );
     assert!(quest_cases.len() >= 93);
     for case in quest_cases {

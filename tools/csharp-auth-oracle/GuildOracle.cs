@@ -72,7 +72,11 @@ internal static class NativeGuildOracle
             try{
                 await (Task)typeof(GameServer).GetMethod("GuildLoginAsync",Private)!.Invoke(game,[stream,session])!;
                 stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
-                cases.Add(new{Name=$"guild-{variant}",Variant=variant,Now=now.ToUnixTimeSeconds(),Row=row,Roster=roster,AdventureAccounts=File(fixture.Store).GetType().GetProperty("AdventureAccounts")!.GetValue(File(fixture.Store)),Before=before,After=Book(fixture.Store),FinalRow=session.Selected,SceneGuild=view?.Group.Id??0,SceneCircle=view==null?0:GuildExtensionRules.Group(view.Group,row.Id),Frames=frames});
+                var after=JsonSerializer.SerializeToElement(Book(fixture.Store));var finalRow=session.Selected;
+                stream.SetLength(0);stream.Position=0;
+                await (Task)typeof(GameServer).GetMethod("GuildLoginAsync",Private)!.Invoke(game,[stream,session])!;
+                stream.Position=0;var repeatFrames=new List<byte[]>();while(stream.Position<stream.Length)repeatFrames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
+                cases.Add(new{Name=$"guild-{variant}",Variant=variant,Now=now.ToUnixTimeSeconds(),Row=row,Roster=roster,AdventureAccounts=File(fixture.Store).GetType().GetProperty("AdventureAccounts")!.GetValue(File(fixture.Store)),Before=before,After=after,FinalRow=finalRow,RepeatAfter=Book(fixture.Store),RepeatRow=session.Selected,RepeatFrames=repeatFrames,SceneGuild=view?.Group.Id??0,SceneCircle=view==null?0:GuildExtensionRules.Group(view.Group,row.Id),Frames=frames});
             }finally{session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);}
         }
         Console.WriteLine($"CSHARP_GUILD_LOGIN_SOURCE_PASS cases={cases.Count} accounts=cross-owner login=first,repeat,period,future expiry=partial,locked,empty circles=ordered,normalized facilities=advance,contract");
