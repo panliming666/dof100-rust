@@ -213,7 +213,9 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
         )
         .unwrap();
         let mut actual = serde_json::to_value(&state).unwrap();
-        let mut expected = case["After"].clone();
+        let expected_state: AradAccountState =
+            serde_json::from_value(case["After"].clone()).unwrap();
+        let mut expected = serde_json::to_value(expected_state).unwrap();
         if case["Randomized"].as_bool().unwrap() {
             // Independent draws; compare every deterministic receipt/reward field.
             assert!(
