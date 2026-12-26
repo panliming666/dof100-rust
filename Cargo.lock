@@ -15,6 +15,10 @@ name = "dof100-domain"
 version = "0.1.0"
 
 [[package]]
+name = "dof100-launcher-layout"
+version = "0.1.0"
+
+[[package]]
 name = "dof100-server"
 version = "0.1.0"
 dependencies = [
