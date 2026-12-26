@@ -5,4 +5,5 @@ pub const REFERENCE_SOURCE_VERSION: &str = "100CN 1.2";
 
 pub mod danjin_journey_period_goals;
 pub mod guild_dungeon_summary;
+pub mod lost_land_chest_description;
 pub mod title_book_page_cells;

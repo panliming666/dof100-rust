@@ -114,6 +114,13 @@ impl RaidTimerView {
     pub const fn cosmo_fiend_remaining_display_seconds(remaining_ticks: i64) -> u32 {
         clamped_ceil_positive_ticks(remaining_ticks, 3600)
     }
+
+    /// Display seconds for an already known Evildom time difference.
+    /// C# 997f246, EvildomRun.cs, Remaining (active case).
+    /// This does not establish a deadline or determine completion.
+    pub const fn evildom_remaining_display_seconds(remaining_ticks: i64) -> u32 {
+        clamped_ceil_positive_ticks(remaining_ticks, 3000)
+    }
 }
 
 const fn clamped_ceil_positive_ticks(ticks: i64, cap: u32) -> u32 {
