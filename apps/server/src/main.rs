@@ -305,22 +305,37 @@ fn fatigue_self_test() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn cli_output(message: std::fmt::Arguments<'_>) -> ExitCode {
+    use std::io::Write;
+
+    let mut stdout = io::stdout().lock();
+    match writeln!(stdout, "{message}").and_then(|()| stdout.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let _ = writeln!(io::stderr().lock(), "failed to write CLI output: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cli_usage_error(message: std::fmt::Arguments<'_>) -> ExitCode {
+    use std::io::Write;
+
+    // Even if stderr is unavailable, invalid input remains a usage error.
+    let _ = writeln!(io::stderr().lock(), "{message}");
+    ExitCode::from(2)
+}
+
 fn content_stage_check() -> ExitCode {
     match HostContentStageConfig::from_environment() {
-        Ok(config) => {
-            println!(
-                "CONTENT_STAGE_CHECK_PASS requested={} level_cap={} configuration_only=true network=disabled",
-                config.requested().max_level(),
-                config.requested_policy().max_level()
-            );
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!(
-                "{CONTENT_STAGE_ENV}: invalid configuration ({error:?}); expected 86, 90, 95 or 100"
-            );
-            ExitCode::from(2)
-        }
+        Ok(config) => cli_output(format_args!(
+            "CONTENT_STAGE_CHECK_PASS requested={} level_cap={} configuration_only=true network=disabled",
+            config.requested().max_level(),
+            config.requested_policy().max_level()
+        )),
+        Err(error) => cli_usage_error(format_args!(
+            "{CONTENT_STAGE_ENV}: invalid configuration ({error:?}); expected 86, 90, 95 or 100"
+        )),
     }
 }
 
@@ -371,24 +386,14 @@ fn main() -> ExitCode {
         },
         [flag] if flag == "--content-stage-check" => content_stage_check(),
         [flag] if flag == "--version" => {
-            println!("dof100-server {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
+            cli_output(format_args!("dof100-server {}", env!("CARGO_PKG_VERSION")))
         }
-        [] => {
-            println!(
-                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test, --quest-self-test, --fatigue-self-test, --content-stage-check or --version."
-            );
-            ExitCode::SUCCESS
-        }
-        [flag] if flag == "--help" || flag == "-h" => {
-            println!(
-                "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test, --quest-self-test, --fatigue-self-test, --content-stage-check or --version."
-            );
-            ExitCode::SUCCESS
-        }
-        _ => {
-            eprintln!("unsupported arguments; use --help");
-            ExitCode::from(2)
-        }
+        [] => cli_output(format_args!(
+            "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test, --quest-self-test, --fatigue-self-test, --content-stage-check or --version."
+        )),
+        [flag] if flag == "--help" || flag == "-h" => cli_output(format_args!(
+            "dof100-server: foundation only. Use --self-test, --inventory-self-test, --purchase-self-test, --service-self-test, --quest-self-test, --fatigue-self-test, --content-stage-check or --version."
+        )),
+        _ => cli_usage_error(format_args!("unsupported arguments; use --help")),
     }
 }
