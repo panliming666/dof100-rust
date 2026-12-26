@@ -185,6 +185,7 @@ dependencies = [
  "base64 0.22.1",
  "dof100-domain",
  "dof100-wire",
+ "flate2",
  "getrandom",
  "mysql",
  "pbkdf2",

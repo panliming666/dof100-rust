@@ -4,6 +4,7 @@ use dof100_wire::{OrdinaryEntryQuestFacts, PreparedOrdinaryEntryQuestView};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 use std::sync::OnceLock;
 
 static PINNED: OnceLock<Result<NativeQuestCatalog, StoreError>> = OnceLock::new();
@@ -236,6 +237,36 @@ impl NativeQuestCatalog {
             }
         }
         Ok(result)
+    }
+    pub fn completed342_plain(&self, row: &CharacterRecord) -> Result<Vec<u8>, StoreError> {
+        let state = row.state()?;
+        let mut out = vec![0; 30004];
+        out[..4].copy_from_slice(&30000u32.to_le_bytes());
+        for id in self.effective_completed(row)? {
+            if id == 0 || id >= 30000 {
+                continue;
+            }
+            let answer = if matches!(id, 3868 | 3869) {
+                state
+                    .get("faction_question_answers")
+                    .and_then(|v| v.get(id.to_string()))
+                    .and_then(Value::as_u64)
+                    .filter(|&a| faction_choice(id, a) != 0)
+                    .map_or(1, |a| a as u8 + 1)
+            } else {
+                1
+            };
+            out[4 + id as usize] = answer;
+        }
+        Ok(out)
+    }
+    pub fn completed342_body(&self, row: &CharacterRecord) -> Result<Vec<u8>, StoreError> {
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder
+            .write_all(&self.completed342_plain(row)?)
+            .map_err(|_| StoreError::Unavailable)?;
+        encoder.finish().map_err(|_| StoreError::Unavailable)
     }
     fn eligible(
         &self,

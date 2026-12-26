@@ -108,13 +108,24 @@ foreach(var (level,grow,favorite,rename) in new[]{(100,0x31,3,2682290),(85,0x20,
 actorRows.AddRange(new[]{"existing","new_account","p32"}.SelectMany(store.ListCharacters));
 var actors=new List<object>();var actorGame=new GameServer(cfg,store,log);
 var questCases=new List<object>();var questActivities=new ActivityControl(Path.Combine(Path.GetDirectoryName(output)!,"quest-activities"));
+void QuestView(CharRow row){
+    var available=QuestCatalog.Available(row,questActivities);
+    var active=QuestCatalog.EffectiveAccepted(row,CharStore.GetAcceptedQuests(row));
+    questCases.Add(new{Row=row,Available=available,Body21=Packets.QuestList(row.Level,available),CompletedIds=QuestCatalog.EffectiveCompleted(row),Completed=QuestCatalog.Completed(row),ActiveIds=active,Active=Packets.ActiveQuestList(active,row)});
+}
 foreach(var row in actorRows){
     var session=new GameSession{Authed=true,Account=row.AccountId,Selected=row,Perks=SoloPerks.Legacy,Phase="Selected",GamePort=10019};
     byte[] Invoke(string name,params object[] extra)=>(byte[])typeof(GameServer).GetMethod(name,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(actorGame,new object[]{session}.Concat(extra).ToArray())!;
     actors.Add(new{Row=row,AdventureLevel=store.AdventureFor(row.AccountId).Level,Scene=Invoke("UserInfo637For",(byte)1,false),Selected=Invoke("SelectedUserInfo549For"),Town=Invoke("TownUserInfo549For")});
-    var available=QuestCatalog.Available(row,questActivities);
-    var active=QuestCatalog.EffectiveAccepted(row,CharStore.GetAcceptedQuests(row));
-    questCases.Add(new{Row=row,Available=available,Body21=Packets.QuestList(row.Level,available),CompletedIds=QuestCatalog.EffectiveCompleted(row),Completed=QuestCatalog.Completed(row),ActiveIds=active,Active=Packets.ActiveQuestList(active,row)});
+    QuestView(row);
+}
+for(int variant=0;variant<6;variant++){
+    var state=System.Text.Json.Nodes.JsonNode.Parse(representative.StateJson)!.AsObject();
+    uint[] completed=variant switch{0=>[6211,6308,6352],1=>[12384],2=>[12401],3=>[3868,3869],4=>[0,29999,30000,40000,3145,3156],_=>[3868,3873]};
+    state["completed_quests"]=JsonSerializer.SerializeToNode(completed);
+    if(variant==3)state["faction_question_answers"]=JsonSerializer.SerializeToNode(new Dictionary<string,int>{{"3868",2},{"3869",1}});
+    if(variant==5)state["faction_question_answers"]=JsonSerializer.SerializeToNode(new Dictionary<string,int>{{"3868",99}});
+    QuestView(representative with{StateJson=state.ToJsonString()});
 }
 var profiles=new List<object>();
 void Profile(string account){

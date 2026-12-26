@@ -11,6 +11,7 @@ use dof100_native_host::{
     arad_roster::synchronize_owned,
     arad_state::AradAccountState,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
+    entry_selection::ordinary_selection_bodies,
     entry_static::{TownLiteral, channel1_body, town86_body},
     inventory::{arad_inventory_body, main_bag_body},
     quests::{NativeQuestCatalog, QuestEnvironment},
@@ -22,6 +23,7 @@ use dof100_native_host::{
 use dof100_wire::{NativeCreation5Accepted, NativeCreation5Reply};
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::Value;
+use std::io::Read;
 
 fn name(text: &str) -> NativeEncodedRoleName {
     NativeEncodedRoleName::from_decoded(
@@ -96,6 +98,35 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let entry = &source["Game"]["Entry"];
+    let selected_row: CharacterRecord =
+        serde_json::from_value(source["Game"]["Role"].clone()).unwrap();
+    let selection = ordinary_selection_bodies(
+        &selected_row,
+        entry["Initial"]["BeforeMillis"].as_i64().unwrap() / 1000,
+        true,
+    )
+    .unwrap();
+    let initial_frames = entry["Initial"]["Frames"].as_array().unwrap();
+    for (class, opcode, body) in [
+        (1, 4, selection.reply4.as_slice()),
+        (0, 36, selection.fatigue36.as_slice()),
+        (0, 23, selection.area23.as_slice()),
+        (0, 24, selection.self24.as_slice()),
+    ] {
+        let frame = initial_frames
+            .iter()
+            .map(|v| STANDARD.decode(v.as_str().unwrap()).unwrap())
+            .find(|f| f[0] == class && u16::from_le_bytes([f[1], f[2]]) == opcode)
+            .unwrap();
+        assert_eq!(
+            body,
+            &frame[16..],
+            "actual source admission component opcode {opcode}"
+        );
+    }
+    println!(
+        "NATIVE_SELECTION_COMPONENTS_CSHARP_PASS reply=4 fatigue=36 location=23,24 source=actual"
+    );
     let quest_catalog = NativeQuestCatalog::from_source_json(
         &serde_json::to_vec(&source["QuestMetadata"]).unwrap(),
     )
@@ -115,7 +146,7 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
         sanctuary_week: -1,
     };
     let quest_cases = source["QuestCases"].as_array().unwrap();
-    assert!(quest_cases.len() >= 79);
+    assert!(quest_cases.len() >= 93);
     for case in quest_cases {
         let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
         let actual = quest_catalog.available(&row, &quest_environment).unwrap();
@@ -135,6 +166,26 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
         );
         let completed: Vec<u32> = serde_json::from_value(case["CompletedIds"].clone()).unwrap();
         assert_eq!(quest_catalog.effective_completed(&row).unwrap(), completed);
+        let mut source_plain = Vec::new();
+        flate2::read::ZlibDecoder::new(
+            STANDARD
+                .decode(case["Completed"].as_str().unwrap())
+                .unwrap()
+                .as_slice(),
+        )
+        .read_to_end(&mut source_plain)
+        .unwrap();
+        assert_eq!(
+            quest_catalog.completed342_plain(&row).unwrap(),
+            source_plain,
+            "source completed flags for {}",
+            row.name
+        );
+        let mut roundtrip = Vec::new();
+        flate2::read::ZlibDecoder::new(quest_catalog.completed342_body(&row).unwrap().as_slice())
+            .read_to_end(&mut roundtrip)
+            .unwrap();
+        assert_eq!(roundtrip, source_plain, "native compressed completion view");
         let wire = quest_catalog.entry_view(&row, &quest_environment).unwrap();
         assert_eq!(
             wire.available_quest21(),
