@@ -11,7 +11,7 @@ use dof100_native_host::{
     arad_roster::synchronize_owned,
     arad_state::AradAccountState,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
-    inventory::main_bag_body,
+    inventory::{arad_inventory_body, main_bag_body},
     roster::roster_body,
     store::{
         AccountRecord, AccountRepository, CharacterRecord, NativeMysqlConfig, NativeMysqlStore,
@@ -185,6 +185,17 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     assert_eq!(catalog.unit_level(&restored.roster.heroes[0]), 1);
     assert!(catalog.template(&restored.roster.heroes[0]).is_some());
     let arad_cases = source["Game"]["AradCases"].as_array().unwrap();
+    let material_cases = source["Game"]["AradMaterialCases"].as_array().unwrap();
+    assert_eq!(material_cases.len(), 4);
+    for case in material_cases {
+        assert_eq!(
+            arad_inventory_body(&case["Materials"]).unwrap(),
+            STANDARD.decode(case["Body"].as_str().unwrap()).unwrap(),
+            "original account material case {}",
+            case["Index"]
+        );
+    }
+    println!("NATIVE_ARAD_MATERIALS_CSHARP_PASS cases=4 slots=original balances=distinct");
     assert_eq!(arad_cases.len(), 9);
     for case in arad_cases {
         let state: AradAccountState = serde_json::from_value(case["State"].clone()).unwrap();

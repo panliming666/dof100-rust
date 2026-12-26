@@ -5,6 +5,20 @@ using FreshRoot;
 // Variations are disposable input fixtures, never runtime response tables.
 internal static class NativeAradOracle
 {
+    internal static object[] Materials()
+    {
+        var cases=new List<object>();
+        for(int index=0;index<4;index++){
+            var value=JsonSerializer.SerializeToNode(default(AradMaterials))!.AsObject();
+            foreach(var property in value.ToArray())if(property.Key!="Festival")value[property.Key]=index==0?0:index==2?int.MaxValue:index==3?-1:17;
+            var festival=value["Festival"]!.AsObject();
+            foreach(var property in festival.ToArray())festival[property.Key]=index==0?0:index==2?int.MaxValue:index==3?-1:property.Key=="DestinyOwned"?0x800001:23;
+            var wallet=value.Deserialize<AradMaterials>();
+            cases.Add(new{Index=index,Materials=wallet,Body=Packets.AradInventory(wallet)});
+        }
+        Console.WriteLine($"CSHARP_ARAD_MATERIALS_SOURCE_PASS cases={cases.Count} slots=original");
+        return cases.ToArray();
+    }
     internal static object[] Synchronize(CharRow player,string saved)
     {
         var cases=new List<object>();

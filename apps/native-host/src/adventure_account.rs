@@ -32,7 +32,7 @@ pub fn normalized_account(input: Option<&Value>, now: i64) -> Result<Value, Stor
     if !(0..=253_402_271_999).contains(&now) {
         return Err(invalid());
     }
-    let mut result = json!({
+    let mut result: Value = serde_json::from_str(r#"{
         "Retired":0,"Extra":0,"Capsule":0,"Display":null,"CapsuleWeek":0,"Redeemed":0,
         "Settled":0,"Crystals":0,"Month":0,"Purchases":null,"LoginDay":0,"LoginDays":0,"CreatedDate":0,
         "MasteryByCharacter":null,"Glory":0,"Coins":0,"ChallengeState":"","AradState":"","Materials":{},
@@ -41,7 +41,7 @@ pub fn normalized_account(input: Option<&Value>, now: i64) -> Result<Value, Stor
         "SongEarned":0,"RevelationEntries":-1,"HopeAlbumWeek":"","PalacePurchases":null,"TreeQuests":0,
         "SanctuaryQuests":0,"SanctuaryDay":-1,"SanctuaryEntries":0,"SanctuaryKills":0,"NeoQuests":0,
         "Expedition":null,"Emotes":null,"FestivalRaidWins":null,"RecommendedWins":null,"JourneyDismantled":0,"EpicPieces":null
-    });
+    }"#).map_err(|_| invalid())?;
     if let Some(input) = input {
         overlay(&mut result, input)?;
     }

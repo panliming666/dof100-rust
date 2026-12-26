@@ -9,6 +9,88 @@ use serde_json::Value;
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
+/// Native account container 44. Recruitment, song, compass and festival
+/// balances retain their original display positions and distinct item IDs.
+pub fn arad_inventory_body(materials: &Value) -> Result<Vec<u8>, StoreError> {
+    fn count(data: &Value, field: &str) -> Result<i32, StoreError> {
+        if !data.is_object() {
+            return Err(invalid());
+        }
+        data.get(field)
+            .map_or(Some(0), Value::as_i64)
+            .and_then(|v| i32::try_from(v).ok())
+            .ok_or_else(invalid)
+    }
+    const BASE: [(u32, &str); 10] = [
+        (10319277, "EventTicket"),
+        (10316892, "SpecialTicket"),
+        (10316385, "Ticket"),
+        (10316361, "Gem"),
+        (10316410, "OtherGem"),
+        (10308807, "Undying"),
+        (490017334, "CompassA"),
+        (490017335, "CompassS"),
+        (490017336, "CompassSS"),
+        (490017337, "CompassSSS"),
+    ];
+    const FESTIVAL: [(u32, &str); 16] = [
+        (490025698, "Leaves"),
+        (490025741, "Opal"),
+        (490025742, "Emerald"),
+        (490025743, "Topaz"),
+        (490025744, "Sapphire"),
+        (490025745, "Ruby"),
+        (490025746, "Amethyst"),
+        (490025758, "Diamond"),
+        (490026073, "DanjinCoin"),
+        (490020712, "PixelPieces"),
+        (490022037, "AnniversarySeals"),
+        (490023498, "ChaosSeals"),
+        (490026238, "PandaCoin"),
+        (490026239, "BambooCoin"),
+        (490026290, "JarFragment"),
+        (490026303, "SanctuaryMark"),
+    ];
+    let mut rows = Vec::new();
+    for (id, field) in BASE {
+        rows.push((id, count(materials, field)?));
+    }
+    let empty = serde_json::json!({});
+    let festival = materials.get("Festival").unwrap_or(&empty);
+    for (id, field) in FESTIVAL {
+        rows.push((id, count(festival, field)?));
+    }
+    let owned = count(festival, "DestinyOwned")?;
+    for i in 0..24 {
+        rows.push((490023189 + i, i32::from(owned & (1 << i) != 0)));
+    }
+    for (id, field) in [
+        (490710872, "WorldTreeFruit"),
+        (490024517, "NeoEssence"),
+        (490024518, "NeoFragments"),
+    ] {
+        rows.push((id, count(festival, field)?));
+    }
+    let mut out = vec![44, 0, 0];
+    let mut count = 0u16;
+    for (slot, (template, quantity)) in rows.into_iter().enumerate() {
+        if quantity < 1 {
+            continue;
+        }
+        out.extend(
+            InventoryRow153 {
+                slot: slot as u16,
+                template,
+                quantity: quantity as u32,
+                attributes: [0; 143],
+            }
+            .encode(),
+        );
+        count += 1;
+    }
+    out[1..3].copy_from_slice(&count.to_le_bytes());
+    Ok(out)
+}
 fn rows(state: &Value) -> Result<Vec<(i32, i64, i64)>, StoreError> {
     let Some(raw) = state.get("inventory") else {
         return Ok(Vec::new());
