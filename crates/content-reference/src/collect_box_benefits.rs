@@ -198,7 +198,10 @@ const LAYOUT: [&[(u32, usize)]; 13] = [
 /// Original positive slot observations: (template ID, effect index).
 /// The slice excludes empty placeholders and is empty for unknown groups.
 pub fn positive_slots(selected: u8) -> &'static [(u32, usize)] {
-    LAYOUT.get(usize::from(selected)).copied().unwrap_or_default()
+    LAYOUT
+        .get(usize::from(selected))
+        .copied()
+        .unwrap_or_default()
 }
 
 /// Original static effect values, including the zero effect.
