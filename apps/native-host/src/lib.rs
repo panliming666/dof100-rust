@@ -17,4 +17,5 @@ pub mod quests;
 mod repair_catalog;
 pub mod roster;
 pub mod skills;
+pub mod skins;
 pub mod store;

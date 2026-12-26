@@ -17,6 +17,7 @@ use dof100_native_host::{
     quests::{NativeQuestCatalog, QuestEnvironment},
     roster::roster_body,
     skills::{NativeTpCatalog, skill19_body},
+    skins::{InstantEmotes, skin_packets},
     store::{
         AccountRecord, AccountRepository, CharacterRecord, NativeMysqlConfig, NativeMysqlStore,
     },
@@ -98,6 +99,37 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let skin_cases = source["SkinCases"].as_array().unwrap();
+    assert_eq!(skin_cases.len(), 25);
+    let skin_catalog = AradCatalog::pinned().unwrap();
+    for case in skin_cases {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let old: Option<InstantEmotes> = serde_json::from_value(case["Emotes"].clone()).unwrap();
+        let before = row.state_json.clone();
+        let actual = skin_packets(&row, skin_catalog, old.as_ref()).unwrap();
+        assert_eq!(actual.len(), 10);
+        for (packet, expected) in actual.iter().zip(case["Packets"].as_array().unwrap()) {
+            assert_eq!(
+                u64::from(packet.opcode),
+                expected["Opcode"].as_u64().unwrap()
+            );
+            assert_eq!(
+                packet.body,
+                STANDARD.decode(expected["Body"].as_str().unwrap()).unwrap(),
+                "actual native skins case {} job{} opcode{}",
+                case["Index"],
+                row.job,
+                packet.opcode
+            );
+        }
+        assert_eq!(
+            row.state_json, before,
+            "view never rewrites retired choices"
+        );
+    }
+    println!(
+        "NATIVE_SKIN_CSHARP_PASS cases=25 notifications=10 jobs=16 selection-and-legacy=preserved"
+    );
     let tp_catalog = NativeTpCatalog::pinned().unwrap();
     let pinned_tp: Value =
         serde_json::from_slice(include_bytes!("../resources/native-entry/tp-costs.json")).unwrap();

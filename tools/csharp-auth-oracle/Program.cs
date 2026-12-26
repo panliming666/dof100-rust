@@ -207,8 +207,9 @@ for(int index=0;index<4;index++){
     bags.Add(new{Raw=raw,Globals=bagGlobals,Revision=revisionBag,Body=Packets.ItemMain13Town((uint)CharStore.GetGold(projected),CharStore.GetInventory(projected),(ushort)CharStore.GetExpansionExtraSlots(projected),CharStore.GetUnsealed(projected),CharStore.GetDurability(projected))});
 }
 var accountCases=NativeAdventureAccountOracle.Read(store,store.ListCharacters("existing")[0]);
+var skinCases=NativeSkinOracle.Read(representative,actorRows);
 var gameResult=await NativeGameOracle.Run(connection,Path.GetDirectoryName(output)!);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=JsonSerializer.Deserialize<JsonElement>(InitialAccountJson),Password=password,InitialClock=1798300000000L,Operations=operations,Accounts=accounts,WorldRevision=revision,Globals=JsonSerializer.Deserialize<JsonElement>(globals),RoleSteps=roleSteps,Projections=projections,Actors=actors,Profiles=profiles,Bags=bags,AdventureAccountCases=accountCases,Game=gameResult,Metadata=NativeStaticMetadata.Read(),QuestMetadata=NativeQuestMetadata.Read(),QuestCases=questCases,SkillMetadata=NativeSkillMetadata.Read(),SkillCases=skillCases}));
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=JsonSerializer.Deserialize<JsonElement>(InitialAccountJson),Password=password,InitialClock=1798300000000L,Operations=operations,Accounts=accounts,WorldRevision=revision,Globals=JsonSerializer.Deserialize<JsonElement>(globals),RoleSteps=roleSteps,Projections=projections,Actors=actors,Profiles=profiles,Bags=bags,AdventureAccountCases=accountCases,Game=gameResult,Metadata=NativeStaticMetadata.Read(),QuestMetadata=NativeQuestMetadata.Read(),QuestCases=questCases,SkillMetadata=NativeSkillMetadata.Read(),SkillCases=skillCases,SkinCases=skinCases}));
 Console.WriteLine($"CSHARP_AUTH_SOURCE_PASS operations={operations.Count} accounts={accounts.Length} world={revision}");
 Console.WriteLine($"CSHARP_ROLE_SOURCE_PASS steps={roleSteps.Count} projections={projections.Count}");
 Console.WriteLine($"CSHARP_ACTOR_SOURCE_PASS rows={actors.Count}");
