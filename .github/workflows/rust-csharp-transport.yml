@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: panliming666/dof100
-          ref: 997f24698a39d48e2255490689b611549309528e
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
           path: .csharp-reference
           persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
@@ -33,7 +33,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C .csharp-reference rev-parse HEAD)" = 997f24698a39d48e2255490689b611549309528e
+          test "$(git -C .csharp-reference rev-parse HEAD)" = 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
           mkdir -p artifacts/transport
           dotnet run --project tools/csharp-wire-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
