@@ -250,3 +250,31 @@ impl LostLandSourceLayout {
         self.cells().find(|cell| cell.coordinate == point)
     }
 }
+
+/// Original CN100 Lost Land elapsed-time display; not run or phase state.
+/// C# 246b876 LostLandCN.cs ca3f9fbf (duration and period) and
+/// GameServer.LostLand.cs 71adac90 (integer remaining-minute display).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedElapsedDisplay {
+    pub source_period: u8,
+    pub phase_label: &'static str,
+    pub remaining_minutes: u8,
+}
+
+/// Pure display for a synthetic elapsed millisecond observation in the
+/// source's valid 30-minute interval. Outside observations have no display;
+/// this does not determine expiration, notifications or actual gameplay.
+pub const fn observed_elapsed_display(elapsed_ms: i64) -> Option<ObservedElapsedDisplay> {
+    const DURATION_MS: i64 = 30 * 60_000;
+    const PERIOD_MS: i64 = 120_000;
+    if elapsed_ms < 0 || elapsed_ms >= DURATION_MS {
+        return None;
+    }
+    let period = (elapsed_ms / PERIOD_MS) as u8;
+    Some(ObservedElapsedDisplay {
+        source_period: period,
+        phase_label: if period % 2 == 1 { "夜晚" } else { "白天" },
+        // Ceiling(30 - elapsed_ms/60000) for this bounded interval.
+        remaining_minutes: (30 - elapsed_ms / 60_000) as u8,
+    })
+}
