@@ -105,6 +105,7 @@ jobs:
             | tee artifacts/auth/roles.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/roles.log
           grep -F 'NATIVE_ROLES_CSHARP_MYSQL_PASS' artifacts/auth/roles.log
+          grep -F 'NATIVE_ACTOR_CSHARP_PASS' artifacts/auth/roles.log
           grep -F 'CSHARP_TCP_GAME_SOURCE_PASS' artifacts/auth/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test game \
             actual_csharp_tcp_http_pending_roster_and_creation -- --ignored --exact --nocapture --test-threads=1 \

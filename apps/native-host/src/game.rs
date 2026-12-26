@@ -410,7 +410,51 @@ fn publish_roster(
         &[255, 255, 255, 255, 2, 0, 0, 0, 0, 0, 0, 0],
     )?;
     send(writer, 0, 1363, &[0, 0, 0, 0, 1])?;
-    send(writer, 0, 1767, &[0; 4])
+    let shared = services
+        .store
+        .native_document("auction-mailbox")
+        .map_err(db)?;
+    let festival = shared
+        .as_ref()
+        .and_then(|v| v.get("Festivals"))
+        .and_then(|v| v.get(account));
+    send(
+        writer,
+        0,
+        1767,
+        &roster_images(festival, (now / 1000) as i64)?,
+    )
+}
+
+fn roster_images(festival: Option<&Value>, now: i64) -> io::Result<Vec<u8>> {
+    let number = |key: &str| {
+        festival
+            .and_then(|v| v.get(key))
+            .map_or(Some(0), Value::as_i64)
+            .ok_or_else(|| io::Error::other("roster image record"))
+    };
+    let until = number("DestinyImageUntil")?;
+    let destiny = until > now && until <= i64::from(i32::MAX);
+    let forest = festival
+        .and_then(|v| v.get("HasForestImage"))
+        .map_or(Some(false), Value::as_bool)
+        .ok_or_else(|| io::Error::other("roster forest image"))?;
+    let group = u8::try_from(number("RosterImageGroup")?).map_err(io::Error::other)?;
+    let image = u16::try_from(number("RosterImageNumber")?).map_err(io::Error::other)?;
+    let mut body = vec![0; 4];
+    if group == 0 && image <= 5 || group == 1 && (image == 5 && destiny || image == 8 && forest) {
+        body[0] = group;
+        body[1..3].copy_from_slice(&image.to_le_bytes());
+    }
+    for (number, end, include) in [(5u16, until as i32, destiny), (8, i32::MAX, forest)] {
+        if include {
+            body[3] += 1;
+            body.push(1);
+            body.extend(number.to_le_bytes());
+            body.extend(end.to_le_bytes());
+        }
+    }
+    Ok(body)
 }
 
 fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {

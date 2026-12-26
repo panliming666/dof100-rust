@@ -1,6 +1,7 @@
 //! Native host services, using the actual C# dev MySQL schema and credentials.
 pub mod auth;
 pub mod auth_http;
+pub mod entry_actor;
 pub mod game;
 pub mod roster;
 pub mod store;

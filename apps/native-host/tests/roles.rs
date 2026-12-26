@@ -3,6 +3,7 @@ use dof100_domain::native_encoded_name::{
     NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
 };
 use dof100_native_host::{
+    entry_actor::{ActorContext, detailed_actor, scene_actor},
     roster::roster_body,
     store::{
         AccountRecord, AccountRepository, CharacterRecord, NativeMysqlConfig, NativeMysqlStore,
@@ -167,6 +168,41 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
                 .unwrap()
         );
     }
+    let actors = source["Actors"].as_array().unwrap();
+    assert!(actors.len() >= 79);
+    for vector in actors {
+        let row: CharacterRecord = serde_json::from_value(vector["Row"].clone()).unwrap();
+        let context = ActorContext {
+            region: 99,
+            channel: 14,
+            adventure_name: "",
+            adventure_level: vector["AdventureLevel"].as_u64().unwrap() as u8,
+            has_room: true,
+            black_diamond: false,
+            skill_contract: false,
+            speech_standing: 0,
+            guild_id: 0,
+            guild_group: 0,
+        };
+        for (label, body) in [
+            ("Scene", scene_actor(&row, &context)),
+            ("Selected", detailed_actor(&row, &context, false)),
+            ("Town", detailed_actor(&row, &context, true)),
+        ] {
+            assert_eq!(
+                body.unwrap(),
+                STANDARD.decode(vector[label].as_str().unwrap()).unwrap(),
+                "actual {label} actor {} job{} level{}",
+                row.name,
+                row.job,
+                row.level
+            );
+        }
+    }
+    println!(
+        "NATIVE_ACTOR_CSHARP_PASS rows={} views=3 source=current-role",
+        actors.len()
+    );
     let revision = store.world_revision().unwrap();
     let before = store.characters("existing").unwrap();
     sql.query_drop("CREATE TRIGGER reject_role_world BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated role rollback'").unwrap();

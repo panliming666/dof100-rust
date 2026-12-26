@@ -156,6 +156,18 @@ impl NativeMysqlStore {
             .ok_or(StoreError::InvalidRecord)?;
         serde_json::from_str(&raw).map_err(|_| StoreError::InvalidRecord)
     }
+    pub fn native_document(&self, key: &str) -> Result<Option<Value>, StoreError> {
+        let mut connection = Self::connection(&self.config)?;
+        Self::require_schema(&mut connection)?;
+        let raw: Option<String> = connection
+            .exec_first(
+                "SELECT payload FROM cn100_documents WHERE document_key=:key",
+                params! {"key"=>key},
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        raw.map(|raw| serde_json::from_str(&raw).map_err(|_| StoreError::InvalidRecord))
+            .transpose()
+    }
 }
 impl AccountRepository for NativeMysqlStore {
     fn account(&self, account: &str) -> Result<Option<AccountRecord>, StoreError> {
