@@ -1,7 +1,10 @@
 /target/
+/apps/native-host/target/
 /.csharp-reference/
 /tools/csharp-wire-oracle/bin/
 /tools/csharp-wire-oracle/obj/
+/tools/csharp-auth-oracle/bin/
+/tools/csharp-auth-oracle/obj/
 /artifacts/
 .env
 .env.*

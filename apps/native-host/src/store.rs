@@ -1,0 +1,262 @@
+use mysql::{Conn, Opts, OptsBuilder, TxOpts, params, prelude::Queryable};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Duration};
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum StoreError {
+    Unavailable,
+    InvalidRecord,
+    InvalidConfig,
+    AlreadyInitialized,
+    RevisionConflict,
+    CommitOutcomeUnknown,
+}
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "native store: {self:?}")
+    }
+}
+impl Error for StoreError {}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct AccountRecord {
+    pub id: String,
+    pub created: i64,
+    pub password_hash: Option<String>,
+    #[serde(flatten)]
+    pub other: BTreeMap<String, Value>,
+}
+
+pub trait AccountRepository: Send + Sync {
+    fn account(&self, account: &str) -> Result<Option<AccountRecord>, StoreError>;
+    fn create_account(
+        &self,
+        account: &str,
+        hash: &str,
+        now_seconds: i64,
+    ) -> Result<bool, StoreError>;
+}
+
+/// Password is supplied separately, never serialized or included in diagnostics.
+pub struct NativeMysqlConfig {
+    options: Opts,
+}
+impl NativeMysqlConfig {
+    pub fn local(
+        address: SocketAddr,
+        database: &str,
+        user: &str,
+        password: String,
+    ) -> Result<Self, StoreError> {
+        if !address.ip().is_loopback()
+            || address.port() == 0
+            || database.is_empty()
+            || user.is_empty()
+            || !database
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(StoreError::InvalidConfig);
+        }
+        let options: Opts = OptsBuilder::new()
+            .ip_or_hostname(Some(address.ip().to_string()))
+            .tcp_port(address.port())
+            .db_name(Some(database))
+            .user(Some(user))
+            .pass(Some(password))
+            .prefer_socket(false)
+            .tcp_connect_timeout(Some(Duration::from_secs(5)))
+            .read_timeout(Some(Duration::from_secs(10)))
+            .write_timeout(Some(Duration::from_secs(10)))
+            .into();
+        Ok(Self { options })
+    }
+}
+
+/// Actual cn100_* storage. It does not use synthetic adapter fixtures or fall back to memory.
+pub struct NativeMysqlStore {
+    config: NativeMysqlConfig,
+}
+impl NativeMysqlStore {
+    fn connection(config: &NativeMysqlConfig) -> Result<Conn, StoreError> {
+        Conn::new(config.options.clone()).map_err(|_| StoreError::Unavailable)
+    }
+    pub fn open(config: NativeMysqlConfig) -> Result<Self, StoreError> {
+        let mut connection = Self::connection(&config)?;
+        Self::require_schema(&mut connection)?;
+        Ok(Self { config })
+    }
+    fn require_schema(connection: &mut Conn) -> Result<(), StoreError> {
+        let version: Option<i32> = connection
+            .query_first("SELECT version FROM cn100_schema WHERE singleton=1")
+            .map_err(|_| StoreError::Unavailable)?;
+        if version != Some(1) {
+            return Err(StoreError::InvalidRecord);
+        }
+        let world: Option<(i64, String)> = connection
+            .query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
+            .map_err(|_| StoreError::Unavailable)?;
+        let (revision, globals) = world.ok_or(StoreError::InvalidRecord)?;
+        if revision < 0 {
+            return Err(StoreError::InvalidRecord);
+        }
+        let value: Value = serde_json::from_str(&globals).map_err(|_| StoreError::InvalidRecord)?;
+        if !value.is_object()
+            || value.get("Accounts").is_some()
+            || value.get("Characters").is_some()
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+        Ok(())
+    }
+    /// Explicit initialization is separate from open and accepts an empty selected schema only.
+    pub fn initialize_empty(config: NativeMysqlConfig) -> Result<Self, StoreError> {
+        let mut connection = Self::connection(&config)?;
+        let tables: Option<u64> = connection
+            .query_first(
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()",
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        if tables != Some(0) {
+            return Err(StoreError::AlreadyInitialized);
+        }
+        for sql in SCHEMA {
+            connection
+                .query_drop(sql)
+                .map_err(|_| StoreError::Unavailable)?;
+        }
+        let mut tx = connection
+            .start_transaction(TxOpts::default())
+            .map_err(|_| StoreError::Unavailable)?;
+        tx.query_drop("INSERT INTO cn100_schema VALUES (1,1)")
+            .map_err(|_| StoreError::Unavailable)?;
+        tx.query_drop("INSERT INTO cn100_world VALUES (1,0,'{}')")
+            .map_err(|_| StoreError::Unavailable)?;
+        tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
+        Self::open(config)
+    }
+    pub fn world_revision(&self) -> Result<i64, StoreError> {
+        let mut connection = Self::connection(&self.config)?;
+        connection
+            .query_first("SELECT revision FROM cn100_world WHERE singleton=1")
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or(StoreError::InvalidRecord)
+    }
+}
+impl AccountRepository for NativeMysqlStore {
+    fn account(&self, account: &str) -> Result<Option<AccountRecord>, StoreError> {
+        let mut connection = Self::connection(&self.config)?;
+        Self::require_schema(&mut connection)?;
+        let raw: Option<String> = connection
+            .exec_first(
+                "SELECT snapshot_json FROM cn100_accounts WHERE account_id=:id",
+                params! {"id"=>account},
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        let Some(raw) = raw else {
+            return Ok(None);
+        };
+        let record: AccountRecord =
+            serde_json::from_str(&raw).map_err(|_| StoreError::InvalidRecord)?;
+        if record.id != account {
+            return Err(StoreError::InvalidRecord);
+        }
+        Ok(Some(record))
+    }
+    fn create_account(
+        &self,
+        account: &str,
+        hash: &str,
+        now_seconds: i64,
+    ) -> Result<bool, StoreError> {
+        if account.is_empty()
+            || account.len() > 30
+            || !account.bytes().all(|b| (b'!'..=b'~').contains(&b))
+            || now_seconds < 0
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut connection = Self::connection(&self.config)?;
+        Self::require_schema(&mut connection)?;
+        let mut tx = connection
+            .start_transaction(TxOpts::default())
+            .map_err(|_| StoreError::Unavailable)?;
+        let world: Option<(i64, String)> = tx
+            .query_first(
+                "SELECT revision,globals_json FROM cn100_world WHERE singleton=1 FOR UPDATE",
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        let (revision, globals) = world.ok_or(StoreError::InvalidRecord)?;
+        let existing: Option<u8> = tx
+            .exec_first(
+                "SELECT 1 FROM cn100_accounts WHERE account_id=:id",
+                params! {"id"=>account},
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        if existing.is_some() {
+            return Ok(false);
+        }
+        let next = revision.checked_add(1).ok_or(StoreError::InvalidRecord)?;
+        let mut globals: Value =
+            serde_json::from_str(&globals).map_err(|_| StoreError::InvalidRecord)?;
+        let map = globals.as_object_mut().ok_or(StoreError::InvalidRecord)?;
+        // Match FileDb defaults serialized by the first original account commit.
+        // All existing values, including unrelated gameplay state, are retained.
+        map.entry("NextCharId").or_insert(json!(1));
+        map.entry("LatestAuctionChange")
+            .or_insert(json!("00000000-0000-0000-0000-000000000000"));
+        for name in [
+            "BattlePass",
+            "BladeSong",
+            "DevilServices",
+            "PcRoomClaims",
+            "RubyChests",
+            "PremiumExpirations",
+            "AccountCargoItems",
+            "AccountCera",
+            "OperatingLimits",
+            "AccountCargoCapacity",
+            "AdventureGroups",
+            "AdventureAccounts",
+            "SocialAccounts",
+            "AccountTutorialFlags",
+        ] {
+            map.entry(name).or_insert_with(|| json!({}));
+        }
+        let pools = map
+            .entry("AccountFixedMaterials")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?;
+        pools
+            .entry(account)
+            .or_insert(json!({"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}));
+        let ordinal: Option<i32> = tx
+            .query_first("SELECT COALESCE(MAX(ordinal_value),-1)+1 FROM cn100_accounts")
+            .map_err(|_| StoreError::Unavailable)?;
+        let record = AccountRecord {
+            id: account.to_owned(),
+            created: now_seconds,
+            password_hash: Some(hash.to_owned()),
+            other: BTreeMap::new(),
+        };
+        let snapshot = serde_json::to_string(&record).map_err(|_| StoreError::InvalidRecord)?;
+        tx.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,:ordinal,:snapshot)", params! {"id"=>account,"ordinal"=>ordinal.ok_or(StoreError::InvalidRecord)?,"snapshot"=>snapshot}).map_err(|_| StoreError::Unavailable)?;
+        tx.exec_drop("UPDATE cn100_world SET revision=:next,globals_json=:globals WHERE singleton=1 AND revision=:old", params! {"next"=>next,"old"=>revision,"globals"=>globals.to_string()}).map_err(|_| StoreError::Unavailable)?;
+        if tx.affected_rows() != 1 {
+            return Err(StoreError::RevisionConflict);
+        }
+        tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
+        Ok(true)
+    }
+}
+
+const SCHEMA: &[&str] = &[
+    "CREATE TABLE cn100_schema(singleton TINYINT NOT NULL PRIMARY KEY,version INT NOT NULL,CHECK(singleton=1)) ENGINE=InnoDB",
+    "CREATE TABLE cn100_world(singleton TINYINT NOT NULL PRIMARY KEY,revision BIGINT NOT NULL,globals_json LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,CHECK(singleton=1),CHECK(JSON_VALID(globals_json))) ENGINE=InnoDB",
+    "CREATE TABLE cn100_accounts(account_id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,ordinal_value INT NOT NULL,snapshot_json LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,CHECK(JSON_VALID(snapshot_json))) ENGINE=InnoDB",
+    "CREATE TABLE cn100_characters(character_id INT NOT NULL PRIMARY KEY,account_id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,slot_value INT NOT NULL,character_name VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,ordinal_value INT NOT NULL,snapshot_json LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,UNIQUE KEY account_slot(account_id,slot_value),CONSTRAINT cn100_character_owner FOREIGN KEY(account_id) REFERENCES cn100_accounts(account_id),CHECK(character_id BETWEEN 1 AND 65535),CHECK(JSON_VALID(snapshot_json))) ENGINE=InnoDB",
+    "CREATE TABLE cn100_documents(document_key VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,revision BIGINT NOT NULL,payload LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,CHECK(JSON_VALID(payload))) ENGINE=InnoDB",
+];
