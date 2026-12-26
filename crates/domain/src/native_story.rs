@@ -299,3 +299,23 @@ pub fn plan_settlement_commit(
     }
     Ok(snapshot.entry)
 }
+
+/// Original raw grid-cell number from a complete synthetic character grid.
+/// C# StoryRouteDoors.Pvf.cs 79031d18 L714-715: known out-of-range
+/// coordinates return 0; in-range cells are the original letter minus A.
+/// Only the source alphabet A..P is accepted. Unknown or invalid grids
+/// are not interpreted as empty. No door semantics or movement rule.
+pub fn raw_story_grid_cell(grid: Option<&[&str]>, x: u8, y: u8) -> Option<u8> {
+    let rows = grid?;
+    if rows
+        .iter()
+        .any(|row| !row.bytes().all(|byte| (b'A'..=b'P').contains(&byte)))
+    {
+        return None;
+    }
+    Some(
+        rows.get(usize::from(y))
+            .and_then(|row| row.as_bytes().get(usize::from(x)))
+            .map_or(0, |&byte| byte - b'A'),
+    )
+}

@@ -466,3 +466,41 @@ pub const LAYOUTS: [LayoutMetadata; 28] = [
 pub fn layout(dungeon: u32) -> Option<&'static LayoutMetadata> {
     LAYOUTS.iter().find(|row| row.dungeon == dungeon)
 }
+
+fn unique_boss_display_coordinate(row: &LayoutMetadata) -> Option<(u8, u8)> {
+    let mut matches = row.rooms.iter().filter(|room| room.map == row.boss_map);
+    let boss = matches.next()?;
+    matches.next().is_none().then_some((boss.x, boss.y))
+}
+
+/// Exact static boss coordinates in the base 28-source catalogue only.
+/// C# 246b876 SpecialDungeons.cs 2a61a0e5 selects the unique room whose
+/// map ID equals Boss. This display query does not create a route or
+/// choose a room based on list order, and does not search other resources.
+pub fn source_boss_display_coordinate(dungeon: u32) -> Option<(u8, u8)> {
+    unique_boss_display_coordinate(layout(dungeon)?)
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+
+    static ABSENT_ROOMS: [RoomMetadata; 1] = [room(2, 0, 0)];
+    static AMBIGUOUS_ROOMS: [RoomMetadata; 3] = [room(2, 0, 0), room(3, 1, 0), room(3, 2, 0)];
+
+    #[test]
+    fn absent_or_ambiguous_source_boss_has_no_display_coordinate() {
+        let absent = LayoutMetadata {
+            dungeon: 1,
+            first_map: 2,
+            boss_map: 3,
+            rooms: &ABSENT_ROOMS,
+        };
+        assert_eq!(unique_boss_display_coordinate(&absent), None);
+        let ambiguous = LayoutMetadata {
+            rooms: &AMBIGUOUS_ROOMS,
+            ..absent
+        };
+        assert_eq!(unique_boss_display_coordinate(&ambiguous), None);
+    }
+}
