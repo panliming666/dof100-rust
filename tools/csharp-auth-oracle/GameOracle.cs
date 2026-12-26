@@ -190,6 +190,10 @@ internal static class NativeGameOracle
                     await (Task)dispatch.Invoke(townGame,[preview,previewSession,"history-count",(ushort)4,new byte[]{0,0}])!;
                     preview.Position=0;var previewFrames=new List<byte[]>();while(preview.Position<preview.Length)previewFrames.Add(await Wire.ReadServerFrameAsync(preview,CancellationToken.None));
                     try{await (Task)dispatch.Invoke(townGame,[preview,previewSession,"history-count",(ushort)3,new byte[]{0}])!;}catch(IOException error) when(error.Message=="client exit (op3)"){}
+                    // Direct dispatch has no network HandleAsync finally.
+                    // Perform that same original cleanup for the count probe.
+                    previewSession.Stream=null;
+                    typeof(GameServer).GetMethod("UnregisterOnline",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(townGame,[previewSession]);
                     current=store.ListCharacters("tcp_account").Single();
                     current=(CharRow)commitCharacter.Invoke(store,[current,coldState])!;
                     JsonElement nativeRow;

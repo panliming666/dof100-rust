@@ -23,6 +23,9 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_domain::FatigueDay;
+use dof100_domain::native_encoded_name::{
+    VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -121,6 +124,19 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
     Ok(())
 }
 fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> {
+    if snapshot
+        .globals
+        .get("Guilds")
+        .and_then(|v| v.get("People"))
+        .is_some_and(|members| {
+            snapshot
+                .characters
+                .iter()
+                .any(|r| members.get(r.id.to_string()).is_some())
+        })
+    {
+        return Err(invalid());
+    }
     for key in [
         "SocialAccounts",
         "DevilServices",
@@ -443,6 +459,13 @@ pub fn ordinary_entry_packets(
     out.push(packet(183, vec![0, 0]));
     out.push(packet(183, vec![1, 0]));
     out.push(packet(308, vec![0]));
+    if row.level >= 10 {
+        let text=VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).map_err(|_|invalid())?.encode_text("公会 · 城镇普通聊天输入“创建公会 会名”，确认后扣 30 万金币。输入“公会帮助”查看说明。").map_err(|_|invalid())?;
+        let mut notice = vec![2];
+        notice.extend((text.len() as u32).to_le_bytes());
+        notice.extend(text);
+        out.push(packet(488, notice));
+    }
     out.push(packet(273, vec![0; 8]));
     let mut privilege = vec![0; 26];
     privilege[0] = 2;
