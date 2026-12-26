@@ -1,5 +1,7 @@
-//! Non-authoritative comparison arithmetic for pre-aggregated synthetic inputs.
+//! Non-authoritative comparison arithmetic and pure display text utilities.
 //! No role, equipment lookup, actual damage, state, storage or message integration.
+
+pub mod display_text;
 
 /// Deliberately finite diagnostic input domain, not an original gameplay cap.
 /// It admits exact integer equivalents of the original decimal arithmetic.
