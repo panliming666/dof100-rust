@@ -64,3 +64,16 @@ pub fn raw_awakening_skill_vector(
         .get(usize::from(rows[index] & 63))
         .ok_or(E::InvalidSourceData)
 }
+
+/// Read one raw numeric cell from the original 18-value vector.
+/// The source uses stage-major indexing: stages 1..=3, branches 0..=5.
+/// An existing zero is Some(0); unknown keys or indices are None.
+/// This is not a skill maximum, eligibility, or actual role observation.
+pub fn raw_awakening_skill_cell(job: u8, skill: u16, raw_branch: u8, raw_stage: u8) -> Option<u8> {
+    if !(1..=3).contains(&raw_stage) || raw_branch > 5 {
+        return None;
+    }
+    let vector = raw_awakening_skill_vector(job, skill).ok()?;
+    let index = usize::from(raw_stage - 1) * 6 + usize::from(raw_branch);
+    Some(vector[index])
+}
