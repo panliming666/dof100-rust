@@ -147,6 +147,15 @@ impl NativeMysqlStore {
             .map_err(|_| StoreError::Unavailable)?
             .ok_or(StoreError::InvalidRecord)
     }
+    pub fn world_globals(&self) -> Result<Value, StoreError> {
+        let mut connection = Self::connection(&self.config)?;
+        Self::require_schema(&mut connection)?;
+        let raw: String = connection
+            .query_first("SELECT globals_json FROM cn100_world WHERE singleton=1")
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or(StoreError::InvalidRecord)?;
+        serde_json::from_str(&raw).map_err(|_| StoreError::InvalidRecord)
+    }
 }
 impl AccountRepository for NativeMysqlStore {
     fn account(&self, account: &str) -> Result<Option<AccountRecord>, StoreError> {

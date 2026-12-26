@@ -42,6 +42,22 @@ impl VerifiedNativeNameProfile {
         VERIFIED_NATIVE_NAME_PROFILE_ID
     }
 
+    /// General national-text encoding for server strings, without role-name
+    /// normalization or replacement. The packet producer owns its byte limit.
+    pub fn encode_text(self, text: &str) -> Result<Vec<u8>, NativeEncodedNameError> {
+        let t = table()?;
+        let mut raw = Vec::new();
+        for point in text.chars() {
+            let packed = t.inverse[point as usize];
+            if packed == INVALID {
+                return Err(NativeEncodedNameError::NonCanonicalEncoding);
+            }
+            let (bytes, start) = packed_bytes(packed);
+            raw.extend_from_slice(&bytes[start..]);
+        }
+        Ok(raw)
+    }
+
     /// Compare existing SQL names and reserved spellings, including imported
     /// names longer than the new-role byte limit, using the pinned .NET relation.
     pub fn ordinal_ignore_case_equal(

@@ -1,0 +1,176 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_native_host::{
+    auth::{AuthService, PendingLogins},
+    auth_http::{AuthHttpServer, HostClock},
+    game::{NativeGameConfig, NativeGameServer},
+    store::{
+        AccountRecord, AccountRepository, CharacterRecord, NativeMysqlConfig, NativeMysqlStore,
+    },
+};
+use serde_json::Value;
+use std::{
+    io::{self, Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+struct Clock(AtomicU64);
+impl HostClock for Clock {
+    fn unix_millis(&self) -> io::Result<u64> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+fn config() -> NativeMysqlConfig {
+    let database = std::env::var("RUST_GAME_TEST_DATABASE").unwrap();
+    assert!(
+        database
+            .strip_prefix("dnf100_game_rust_")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    );
+    NativeMysqlConfig::local(
+        "127.0.0.1:33360".parse().unwrap(),
+        &database,
+        "cn100_audit",
+        std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap(),
+    )
+    .unwrap()
+}
+fn decode(value: &Value) -> Vec<u8> {
+    STANDARD.decode(value.as_str().unwrap()).unwrap()
+}
+fn response(stream: &mut TcpStream) -> Vec<u8> {
+    let mut header = [0; 16];
+    stream.read_exact(&mut header).unwrap();
+    let size = i32::from_le_bytes(header[3..7].try_into().unwrap());
+    assert!((16..=1_048_576).contains(&size));
+    let mut bytes = vec![0; size as usize];
+    bytes[..16].copy_from_slice(&header);
+    stream.read_exact(&mut bytes[16..]).unwrap();
+    bytes
+}
+fn http(address: SocketAddr, body: &[u8]) -> Vec<u8> {
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    write!(stream,"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len()).unwrap();
+    stream.write_all(body).unwrap();
+    let mut reply = Vec::new();
+    stream.read_to_end(&mut reply).unwrap();
+    reply
+}
+
+#[test]
+#[ignore = "actual C# TCP server, HTTP authentication and separate fresh native schema; GitHub Actions only"]
+fn actual_csharp_tcp_http_pending_roster_and_creation() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let source = &source["Game"];
+    let account: AccountRecord = serde_json::from_value(source["InitialAccount"].clone()).unwrap();
+    let store = Arc::new(NativeMysqlStore::initialize_empty(config()).unwrap());
+    assert!(
+        store
+            .create_account(
+                &account.id,
+                account.password_hash.as_deref().unwrap(),
+                account.created
+            )
+            .unwrap()
+    );
+    let pending = Arc::new(PendingLogins::default());
+    let clock = Arc::new(Clock(AtomicU64::new(
+        source["Operations"][0]["Now"].as_u64().unwrap(),
+    )));
+    let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let auth_address = auth_listener.local_addr().unwrap();
+    let auth = AuthHttpServer::start_with_clock(
+        auth_listener,
+        Arc::new(AuthService::new(Arc::clone(&store), Arc::clone(&pending))),
+        clock.clone(),
+    )
+    .unwrap();
+    let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let game_address = game_listener.local_addr().unwrap();
+    let game = NativeGameServer::start_with_clock(
+        game_listener,
+        Arc::clone(&store),
+        Arc::clone(&pending),
+        NativeGameConfig {
+            public_address: std::net::Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        clock.clone(),
+    )
+    .unwrap();
+    let mut stream: Option<TcpStream> = None;
+    let mut compared = 0;
+    for (step, operation) in source["Operations"].as_array().unwrap().iter().enumerate() {
+        clock
+            .0
+            .store(operation["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        match operation["Kind"].as_str().unwrap() {
+            "http" => assert_eq!(
+                http(auth_address, &decode(&operation["Body"])),
+                decode(&operation["Response"])
+            ),
+            "connect" => {
+                stream = Some(TcpStream::connect(game_address).unwrap());
+                let connection = stream.as_mut().unwrap();
+                connection
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                connection.set_nodelay(true).unwrap();
+                for frame in operation["Responses"].as_array().unwrap() {
+                    assert_eq!(response(connection), decode(frame), "welcome frame {step}");
+                    compared += 1;
+                }
+            }
+            "send" | "exchange" => {
+                let connection = stream.as_mut().unwrap();
+                let request = decode(&operation["Request"]);
+                // Exercise the same production reader with fragmented headers and bodies.
+                for part in request.chunks(3) {
+                    connection.write_all(part).unwrap();
+                }
+                if let Some(frames) = operation["Responses"].as_array() {
+                    for frame in frames {
+                        assert_eq!(
+                            response(connection),
+                            decode(frame),
+                            "actual source TCP frame at step {step}"
+                        );
+                        compared += 1;
+                    }
+                }
+            }
+            kind => panic!("unknown actual game operation {kind}"),
+        }
+    }
+    drop(stream);
+    game.stop();
+    auth.stop();
+    let expected: CharacterRecord = serde_json::from_value(source["Role"].clone()).unwrap();
+    let actual = store.characters("tcp_account").unwrap();
+    assert_eq!(actual.len(), 1);
+    assert_eq!(
+        (actual[0].id, actual[0].slot, &actual[0].name),
+        (expected.id, expected.slot, &expected.name)
+    );
+    assert_eq!(actual[0].state().unwrap(), expected.state().unwrap());
+    assert!(
+        pending
+            .take("aabbccddee10", None, clock.0.load(Ordering::SeqCst))
+            .unwrap()
+            .is_none()
+    );
+    assert!(compared >= 30, "all source stream cases executed");
+    println!(
+        "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"
+    );
+}

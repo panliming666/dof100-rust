@@ -1,0 +1,91 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using FreshRoot;
+using MySqlConnector;
+
+internal static class NativeGameOracle
+{
+    internal static async Task<object> Run(string sourceConnection,string output)
+    {
+        var options=new MySqlConnectionStringBuilder(sourceConnection);
+        options.Database=options.Database.Replace("dnf100_auth_source_","dnf100_game_source_",StringComparison.Ordinal);
+        if(!options.Database.StartsWith("dnf100_game_source_",StringComparison.Ordinal))throw new InvalidOperationException("Game source schema");
+        Environment.SetEnvironmentVariable("CN100_MYSQL_CONNECTION",options.ConnectionString);
+        var cfg=new AppConfig();CharStore.InitializeMySql(cfg);
+        var log=new FileLog(Path.Combine(output,"game-log"));
+        var store=new CharStore(cfg,log,Path.Combine(output,"game-world"));
+        if(store.Counts()!=(0,0)||!store.CreateAccount("tcp_account","tcp-test-only"))throw new InvalidOperationException("Game source seed");
+        JsonElement initial;
+        using(var sql=new MySqlConnection(options.ConnectionString)){
+            sql.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id='tcp_account'",sql);
+            initial=JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);
+        }
+        var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
+        using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
+        var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+        var game=new GameServer(cfg,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
+        var operations=new List<object>();
+        long Now()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        async Task<HttpResult> Login(){
+            byte[] body=JsonSerializer.SerializeToUtf8Bytes(new{account="tcp_account",password="tcp-test-only",mac="aabbccddee10"});
+            using var client=new TcpClient();await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);
+            using var stream=client.GetStream();byte[] head=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+            await stream.WriteAsync(head);await stream.WriteAsync(body);using var result=new MemoryStream();await stream.CopyToAsync(result);
+            return new(body,result.ToArray());
+        }
+        async Task<byte[][]> Read(NetworkStream stream,int count){
+            var frames=new List<byte[]>();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            for(int i=0;i<count;i++)frames.Add(await Wire.ReadServerFrameAsync(stream,timeout.Token));
+            return frames.ToArray();
+        }
+        ushort sequence=0;
+        byte[] Packet(ushort op,byte[] body){
+            var frame=new byte[13+body.Length];frame[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(1),op);
+            BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(3),frame.Length);
+            BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(11),sequence++);body.CopyTo(frame,13);
+            BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(7),Wire.Checksum(frame.AsSpan(11)));return frame;
+        }
+        async Task Exchange(NetworkStream stream,ushort op,byte[] body,int count){
+            byte[] request=Packet(op,body);await stream.WriteAsync(request);var frames=await Read(stream,count);
+            long now=Now();
+            if(op==5&&frames[0][16]==1)now=CharStore.GetCreated(store.ListCharacters("tcp_account").Single())*1000;
+            operations.Add(new{Kind="exchange",Request=request,Responses=frames,Now=now});
+        }
+        try{
+            var login=await Login();operations.Add(new{Kind="http",login.Body,login.Response,Now=Now()});
+            using(var client=new TcpClient()){
+                await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);using var stream=client.GetStream();
+                operations.Add(new{Kind="connect",Responses=await Read(stream,1),Now=Now()});
+                // A real early C8 stays pending on this connection until the verified report.
+                byte[] early=Packet(8,[]);await stream.WriteAsync(early);
+                operations.Add(new{Kind="send",Request=early,Now=Now()});await Task.Delay(100);
+                await Exchange(stream,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),7);
+                var mid=new List<byte>();Wire.PutU32(mid,11);mid.AddRange("tcp_account"u8.ToArray());mid.Add(0);Wire.PutU32(mid,0);mid.Add(0);Wire.PutU32(mid,0);Wire.PutU32(mid,512);mid.AddRange(new byte[512+12+2]);
+                await Exchange(stream,1,mid.ToArray(),1);
+                byte[] name=CharacterRenameRequest.Codec.GetBytes("联网角色");
+                var probe=new List<byte>();Wire.PutU32(probe,(uint)name.Length);probe.AddRange(name);
+                await Exchange(stream,684,probe.ToArray(),1);
+                var create=new List<byte>{9};create.AddRange(probe);create.AddRange(new byte[]{0,0,255,0,1,0,0,0});
+                await Exchange(stream,5,create.ToArray(),7);
+                await Exchange(stream,5,create.ToArray(),1);
+                await Exchange(stream,684,probe.ToArray(),1);
+                await Exchange(stream,637,[],1);
+                await Exchange(stream,3,[0],1);
+            }
+            using(var client=new TcpClient()){
+                await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);using var stream=client.GetStream();
+                operations.Add(new{Kind="connect",Responses=await Read(stream,1),Now=Now()});
+                await Exchange(stream,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),3);
+                await Exchange(stream,5,[0],4);await Exchange(stream,8,[],1);
+                await Exchange(stream,3,[0],1);
+            }
+        }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
+        var role=store.ListCharacters("tcp_account").Single();
+        Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={operations.Count} role={role.Id}");
+        return new{InitialAccount=initial,Operations=operations,Role=role};
+    }
+    private sealed record HttpResult(byte[] Body,byte[] Response);
+}

@@ -1,0 +1,463 @@
+use crate::{
+    auth::PendingLogins,
+    auth_http::{HostClock, SystemHostClock},
+    roster::roster_body,
+    store::{CharacterRecord, NativeMysqlStore, StoreError},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_domain::native_encoded_name::{
+    NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+};
+use dof100_wire::{
+    MessageKey, NativeCreation5Accepted, NativeCreation5Reply, NativeCreation5Request,
+    NativeLogin1Layout, NativeLogin585Layout, NativeServerWriter, read_native_client_packet,
+};
+use serde_json::Value;
+use std::{
+    io,
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+#[derive(Clone)]
+pub struct NativeGameConfig {
+    pub public_address: Ipv4Addr,
+    pub relay_port: u16,
+    pub roster_slots: u16,
+}
+
+pub struct NativeGameServer {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+struct Services {
+    store: Arc<NativeMysqlStore>,
+    pending: Arc<PendingLogins>,
+    clock: Arc<dyn HostClock>,
+    config: NativeGameConfig,
+    stop: Arc<AtomicBool>,
+}
+impl NativeGameServer {
+    pub fn start(
+        listener: TcpListener,
+        store: Arc<NativeMysqlStore>,
+        pending: Arc<PendingLogins>,
+        config: NativeGameConfig,
+    ) -> io::Result<Self> {
+        Self::start_with_clock(listener, store, pending, config, Arc::new(SystemHostClock))
+    }
+    pub fn start_with_clock(
+        listener: TcpListener,
+        store: Arc<NativeMysqlStore>,
+        pending: Arc<PendingLogins>,
+        config: NativeGameConfig,
+        clock: Arc<dyn HostClock>,
+    ) -> io::Result<Self> {
+        if !listener.local_addr()?.ip().is_loopback()
+            || config.relay_port == 0
+            || config.roster_slots > 50
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "native local listener configuration",
+            ));
+        }
+        listener.set_nonblocking(true)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let services = Arc::new(Services {
+            store,
+            pending,
+            clock,
+            config,
+            stop: Arc::clone(&stop),
+        });
+        let handle = thread::spawn(move || {
+            let peers = AtomicU32::new(0);
+            let mut clients = Vec::new();
+            while !services.stop.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((stream, peer)) if peer.ip().is_loopback() => {
+                        clients.retain(|h: &JoinHandle<()>| !h.is_finished());
+                        if clients.len() >= 64 {
+                            continue;
+                        }
+                        let peer = peers.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+                        let shared = Arc::clone(&services);
+                        clients.push(thread::spawn(move || {
+                            let _ = connection(stream, peer, &shared);
+                        }));
+                    }
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(10))
+                    }
+                    Err(_) => break,
+                }
+            }
+            for client in clients {
+                let _ = client.join();
+            }
+        });
+        Ok(Self {
+            stop,
+            thread: Some(handle),
+        })
+    }
+    pub fn stop(mut self) {
+        self.shutdown();
+    }
+    fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+impl Drop for NativeGameServer {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+struct Session {
+    account: Option<String>,
+    rejected: bool,
+    list_due: Option<u64>,
+    options_sent: bool,
+    roster: Vec<CharacterRecord>,
+}
+fn db(error: StoreError) -> io::Error {
+    io::Error::other(error)
+}
+fn profile() -> io::Result<VerifiedNativeNameProfile> {
+    VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "national text profile"))
+}
+fn send(
+    writer: &mut NativeServerWriter<TcpStream>,
+    class: u8,
+    opcode: u16,
+    body: &[u8],
+) -> io::Result<()> {
+    writer.write_packet(MessageKey { class, opcode }, body, false)
+}
+pub fn login_body(peer: u32, config: &NativeGameConfig) -> Vec<u8> {
+    let mut body = vec![1, 1, 1, 22, 1];
+    body.extend(peer.to_le_bytes());
+    let address = config.public_address.to_string();
+    body.extend((address.len() as u32).to_le_bytes());
+    body.extend(address.as_bytes());
+    body.extend(u32::from(config.relay_port).to_le_bytes());
+    body.extend(0u32.to_le_bytes());
+    body.extend([0, 0, 1, 1]);
+    body.extend([0; 20]);
+    body
+}
+fn retry(writer: &mut NativeServerWriter<TcpStream>, session: &mut Session) -> io::Result<()> {
+    session.list_due = Some(0);
+    send(writer, 1, 8, &[0, 1, 0])?;
+    let text = profile()?
+        .encode_text("未能确认本次登录，请退出游戏后在启动器重新点击“开始游戏”。")
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "login message"))?;
+    for kind in [2, 3] {
+        let mut body = vec![kind];
+        body.extend((text.len() as u32).to_le_bytes());
+        body.extend(&text);
+        send(writer, 0, 488, &body)?;
+    }
+    Ok(())
+}
+fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let mut writer = NativeServerWriter::new(stream.try_clone()?);
+    send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
+    let mut session = Session {
+        account: None,
+        rejected: false,
+        list_due: None,
+        options_sent: false,
+        roster: Vec::new(),
+    };
+    while !services.stop.load(Ordering::Acquire) {
+        let now = services.clock.unix_millis()?;
+        if session.account.is_none() && session.list_due.is_some_and(|due| due > 0 && now >= due) {
+            retry(&mut writer, &mut session)?;
+        }
+        // Only an idle peek may time out and retry. Once even one frame byte
+        // is consumed, any short read closes the connection instead of losing
+        // framing and treating the remainder as a fresh packet header.
+        match stream.peek(&mut [0]) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let Some(packet) = read_native_client_packet(&mut stream)? else {
+            break;
+        };
+        stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+        let now = services.clock.unix_millis()?;
+        match packet.key.opcode {
+            585 => {
+                if session.account.is_some() || session.rejected {
+                    continue;
+                }
+                let report = NativeLogin585Layout::decode(&packet.body)
+                    .ok()
+                    .and_then(|v| v.report_observation());
+                session.account = if let Some(report) = report {
+                    services.pending.take(&report, None, now).map_err(db)?
+                } else {
+                    None
+                };
+                if session.account.is_none() {
+                    session.rejected = true;
+                    retry(&mut writer, &mut session)?;
+                } else if session.list_due.is_some() {
+                    session.list_due = None;
+                    publish_roster(&mut writer, &mut session, services, now)?;
+                }
+            }
+            1 => {
+                let Ok(login) = NativeLogin1Layout::decode(&packet.body) else {
+                    send(&mut writer, 1, 1, &[0, 1, 0])?;
+                    continue;
+                };
+                if session.account.as_deref() != Some(login.account_observation().as_str()) {
+                    send(&mut writer, 1, 1, &[0, 1, 0])?;
+                    retry(&mut writer, &mut session)?;
+                    break;
+                }
+                send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
+                if session.list_due.is_some() {
+                    session.list_due = None;
+                    publish_roster(&mut writer, &mut session, services, now)?;
+                }
+            }
+            8 => {
+                if session.account.is_some() {
+                    session.list_due = None;
+                    publish_roster(&mut writer, &mut session, services, now)?;
+                } else if session.list_due == Some(0) {
+                    send(&mut writer, 1, 8, &[0, 1, 0])?;
+                } else if session.rejected {
+                    retry(&mut writer, &mut session)?;
+                } else if session.list_due.is_none() {
+                    session.list_due = Some(now.saturating_add(1500));
+                }
+            }
+            5 => {
+                let Some(account) = session.account.as_deref() else {
+                    send(&mut writer, 1, 5, &[0, 1, 0])?;
+                    retry(&mut writer, &mut session)?;
+                    continue;
+                };
+                let request = NativeCreation5Request::decode(&packet.body).ok();
+                let encoded = request
+                    .as_ref()
+                    .and_then(|r| NativeEncodedRoleName::new(profile().ok()?, r.name()).ok());
+                let row = if let (Some(request), Some(name)) = (&request, &encoded) {
+                    services
+                        .store
+                        .create_character(
+                            account,
+                            name,
+                            request.job(),
+                            request.raw_branch(),
+                            services.config.roster_slots,
+                            i64::try_from(now / 1000).map_err(io::Error::other)?,
+                        )
+                        .map_err(db)?
+                } else {
+                    None
+                };
+                if let Some(row) = row {
+                    let roster = services.store.characters(account).map_err(db)?;
+                    let index = roster
+                        .iter()
+                        .position(|r| r.id == row.id)
+                        .ok_or_else(|| io::Error::other("created role missing"))?;
+                    let ack = NativeCreation5Reply::Accepted(
+                        NativeCreation5Accepted::new(
+                            index as u16,
+                            encoded.as_ref().expect("created name").raw(),
+                        )
+                        .map_err(io::Error::other)?,
+                    )
+                    .encode();
+                    send(&mut writer, 1, 5, &ack)?;
+                    publish_roster(&mut writer, &mut session, services, now)?;
+                } else {
+                    send(&mut writer, 1, 5, &[0, 20, 0])?;
+                }
+            }
+            684 => {
+                let name = packet
+                    .body
+                    .get(..4)
+                    .and_then(|v| <[u8; 4]>::try_from(v).ok())
+                    .and_then(|v| {
+                        packet
+                            .body
+                            .get(4..4usize.checked_add(u32::from_le_bytes(v) as usize)?)
+                    })
+                    .and_then(|raw| NativeEncodedRoleName::new(profile().ok()?, raw).ok());
+                let allowed = if session.account.is_some() {
+                    if let Some(name) = name {
+                        services
+                            .store
+                            .character_name_available(&name, (now / 1000) as i64)
+                            .map_err(db)?
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                send(&mut writer, 1, 684, if allowed { &[1] } else { &[0, 1, 0] })?;
+            }
+            637 => {
+                send(
+                    &mut writer,
+                    1,
+                    637,
+                    if session.account.is_some() && packet.body.is_empty() {
+                        &[1, 0]
+                    } else {
+                        &[0, 1, 0]
+                    },
+                )?;
+            }
+            3 => {
+                send(&mut writer, 1, 3, &[1, 0, 0, 0, 0])?;
+                break;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn publish_roster(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    let account = session
+        .account
+        .as_deref()
+        .ok_or_else(|| io::Error::other("unbound roster"))?;
+    let rows = services.store.characters(account).map_err(db)?;
+    let globals = services.store.world_globals().map_err(db)?;
+    let group = globals
+        .get("AdventureGroups")
+        .and_then(|v| v.get(account))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    // Populated adventure profiles are rendered by the next entry subsystem;
+    // don't label them empty or publish a synthetic account cache.
+    if !group.is_empty() {
+        return Err(io::Error::other("adventure profile renderer required"));
+    }
+    let body = roster_body(&rows, services.config.roster_slots, (now / 1000) as i64).map_err(db)?;
+    send(writer, 0, 2, &body)?;
+    session.roster = rows;
+    if !session.options_sent {
+        send(
+            writer,
+            0,
+            173,
+            &account_options(globals.get("NativeOptions").and_then(|v| v.get(account)))?,
+        )?;
+        session.options_sent = true;
+    }
+    // Invariant compressed VisibilityPacket when the original master is off:
+    // permanent raid IDs 414,462,482,2449, enabled=1, three zero U32s each,
+    // followed by zero U8 activity extras. This is one static protocol datum,
+    // never a replay of an observed account response sequence.
+    let display = STANDARD
+        .decode("eJxjYZjHyMiABM6hch+hcidyonAZAHHzAvQ=")
+        .map_err(io::Error::other)?;
+    writer.write_packet(
+        MessageKey {
+            class: 0,
+            opcode: 108,
+        },
+        &display,
+        true,
+    )?;
+    send(writer, 0, 1588, &[0, 0, 255, 255, 255, 255, 0, 0, 0])?;
+    send(
+        writer,
+        0,
+        1631,
+        &[255, 255, 255, 255, 2, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    send(writer, 0, 1363, &[0, 0, 0, 0, 1])?;
+    send(writer, 0, 1767, &[0; 4])
+}
+
+fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
+    let bytes = |name: &str| -> io::Result<Option<Vec<u8>>> {
+        saved
+            .and_then(|v| v.get(name))
+            .filter(|v| !v.is_null())
+            .map(|v| {
+                STANDARD
+                    .decode(
+                        v.as_str()
+                            .ok_or_else(|| io::Error::other("account options encoding"))?,
+                    )
+                    .map_err(io::Error::other)
+            })
+            .transpose()
+    };
+    let mut main = bytes("Main")?
+        .filter(|v| {
+            v.len() == 394
+                && matches!(u16::from_le_bytes([v[82], v[83]]), 0..=2 | 0x7fff)
+                && matches!(u16::from_le_bytes([v[6], v[7]]), 0..=3 | 0x7fff)
+        })
+        .unwrap_or_else(|| [255, 127].repeat(197));
+    let mut body = 394u32.to_le_bytes().to_vec();
+    body.append(&mut main);
+    for page in ["FirstPage", "SecondPage"] {
+        let mut output = vec![0; 300];
+        if let Some(page) =
+            bytes(page)?.filter(|p| p.len() == 300 && p.chunks_exact(60).all(|s| s.contains(&0)))
+        {
+            for (destination, source) in output.chunks_exact_mut(60).zip(page.chunks_exact(60)) {
+                let end = source
+                    .iter()
+                    .position(|&b| b == 0)
+                    .expect("validated terminator");
+                destination[..end].copy_from_slice(&source[..end]);
+            }
+        }
+        body.extend(300u32.to_le_bytes());
+        body.extend(output);
+    }
+    let flags = saved
+        .and_then(|v| v.get("Flags"))
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .ok_or_else(|| io::Error::other("account options flags"))?;
+    body.extend(flags.to_le_bytes());
+    Ok(body)
+}

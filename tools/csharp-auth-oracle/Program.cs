@@ -103,7 +103,8 @@ foreach(var (level,grow,favorite,rename) in new[]{(100,0x31,3,2682290),(85,0x20,
     var row=representative with{Level=level,StateJson=state.ToJsonString(),FavoriteSlot=(byte)favorite};
     projections.Add(new{Row=row,Roster=Packets.Roster(new[]{row},50)});
 }
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=JsonSerializer.Deserialize<JsonElement>(InitialAccountJson),Password=password,InitialClock=1798300000000L,Operations=operations,Accounts=accounts,WorldRevision=revision,Globals=JsonSerializer.Deserialize<JsonElement>(globals),RoleSteps=roleSteps,Projections=projections}));
+var gameResult=await NativeGameOracle.Run(connection,Path.GetDirectoryName(output)!);
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=JsonSerializer.Deserialize<JsonElement>(InitialAccountJson),Password=password,InitialClock=1798300000000L,Operations=operations,Accounts=accounts,WorldRevision=revision,Globals=JsonSerializer.Deserialize<JsonElement>(globals),RoleSteps=roleSteps,Projections=projections,Game=gameResult}));
 Console.WriteLine($"CSHARP_AUTH_SOURCE_PASS operations={operations.Count} accounts={accounts.Length} world={revision}");
 Console.WriteLine($"CSHARP_ROLE_SOURCE_PASS steps={roleSteps.Count} projections={projections.Count}");
 

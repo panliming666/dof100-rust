@@ -75,8 +75,14 @@ jobs:
           source_db="dnf100_auth_source_$GITHUB_RUN_ID"
           rust_db="dnf100_auth_rust_$GITHUB_RUN_ID"
           roles_db="dnf100_roles_rust_$GITHUB_RUN_ID"
-          printf "CREATE DATABASE %s; CREATE DATABASE %s; CREATE DATABASE %s; CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s'; GRANT ALL ON %s.* TO 'cn100_audit'@'%%'; GRANT ALL ON %s.* TO 'cn100_audit'@'%%'; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" \
-            "$source_db" "$rust_db" "$roles_db" "$password" "$source_db" "$rust_db" "$roles_db" | sql
+          game_source_db="dnf100_game_source_$GITHUB_RUN_ID"
+          game_rust_db="dnf100_game_rust_$GITHUB_RUN_ID"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$rust_db" "$roles_db" "$game_source_db" "$game_rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
           export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
           mkdir -p artifacts/auth
           dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
@@ -87,6 +93,7 @@ jobs:
           export RUST_AUTH_TEST_DATABASE="$rust_db"
           export RUST_AUTH_TEST_PASSWORD="$password"
           export RUST_ROLES_TEST_DATABASE="$roles_db"
+          export RUST_GAME_TEST_DATABASE="$game_rust_db"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test auth \
             actual_csharp_http_mysql_and_one_use_login_contract -- --ignored --exact --nocapture --test-threads=1 \
             | tee artifacts/auth/rust.log
@@ -98,6 +105,12 @@ jobs:
             | tee artifacts/auth/roles.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/roles.log
           grep -F 'NATIVE_ROLES_CSHARP_MYSQL_PASS' artifacts/auth/roles.log
+          grep -F 'CSHARP_TCP_GAME_SOURCE_PASS' artifacts/auth/source.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test game \
+            actual_csharp_tcp_http_pending_roster_and_creation -- --ignored --exact --nocapture --test-threads=1 \
+            | tee artifacts/auth/game.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/game.log
+          grep -F 'NATIVE_TCP_CSHARP_MYSQL_PASS' artifacts/auth/game.log
           git -C .csharp-reference rev-parse HEAD > artifacts/auth/source-dev-commit.txt
       - name: Save actual source and Rust evidence
         if: always()
