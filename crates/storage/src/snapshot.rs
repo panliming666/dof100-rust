@@ -727,8 +727,14 @@ mod codec_tests {
         assert_eq!(bytes.len(), MAX_SNAPSHOT_BYTES);
         assert_eq!(&bytes[4..6], &LEGACY_WRITE_VERSION.to_le_bytes());
         let recovered = codec.decode(&bytes).unwrap();
-        assert!(recovered == row, "exact-budget snapshot differs after decoding");
-        println!("exact synthetic snapshot: {} bytes, roundtrip equal", bytes.len());
+        assert!(
+            recovered == row,
+            "exact-budget snapshot differs after decoding"
+        );
+        println!(
+            "exact synthetic snapshot: {} bytes, roundtrip equal",
+            bytes.len()
+        );
     }
 
     #[test]
