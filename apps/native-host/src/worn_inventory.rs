@@ -61,7 +61,7 @@ pub fn ordinary_worn13_and_weapon14(
     now: i64,
 ) -> Result<(Vec<u8>, Vec<u8>), StoreError> {
     let state = row.state()?;
-    for key in ["worn_avatars", "worn_talismans", "talismans"] {
+    for key in ["worn_talismans", "talismans"] {
         if state.get(key).is_some_and(|v| {
             !v.is_null()
                 && !v.as_array().is_some_and(|v| v.is_empty())
@@ -72,12 +72,8 @@ pub fn ordinary_worn13_and_weapon14(
     }
     let mut equipment = equipment_for_client(&state, now)?
         .into_iter()
-        .filter(|&(slot, _)| internal_slot(slot) >= 11)
+        .filter(|&(slot, _)| internal_slot(slot) >= 11 && internal_slot(slot) != 24)
         .collect::<Vec<_>>();
-    // Title/avatar and mod flag rows need their specialized native readers.
-    if equipment.iter().any(|&(slot, _)| internal_slot(slot) == 24) {
-        return Err(invalid());
-    }
     equipment.sort_by_key(|&(slot, _)| slot);
     let pets = read_pets(row)?;
     let flags = state

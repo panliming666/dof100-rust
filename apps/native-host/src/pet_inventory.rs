@@ -42,6 +42,68 @@ pub fn read_pets(row: &CharacterRecord) -> Result<Vec<PetItem>, StoreError> {
         .transpose()
         .map(Option::unwrap_or_default)
 }
+pub(crate) fn actor_rows(pets: &[PetItem]) -> Result<Vec<Vec<u8>>, StoreError> {
+    let mut out = Vec::new();
+    for (key, slot) in [(1000, 26), (1001, 33)] {
+        let mut found = pets.iter().filter(|p| p.slot == key);
+        if let Some(p) = found.next() {
+            let mut bytes = include_bytes!("../resources/native-entry/PetActor119.bin").to_vec();
+            bytes[0] = slot;
+            bytes[1..5].copy_from_slice(&p.item.to_le_bytes());
+            bytes[5..9].copy_from_slice(&p.serial.to_le_bytes());
+            bytes[13..17].copy_from_slice(&p.enchant_card.to_le_bytes());
+            bytes[17] = p.enchant_stage;
+            bytes[30..34].fill(255);
+            out.push(bytes);
+        }
+        if found.next().is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(out)
+}
+pub(crate) fn scene(bytes: &mut Vec<u8>, pets: &[PetItem]) -> Result<(), StoreError> {
+    let mut main = pets.iter().filter(|p| p.slot == 1000);
+    let Some(pet) = main.next() else {
+        return Ok(());
+    };
+    if main.next().is_some() {
+        return Err(invalid());
+    }
+    let mut skins = pets.iter().filter(|p| p.slot == 1001);
+    let visual = skins.next().unwrap_or(pet);
+    if skins.next().is_some() {
+        return Err(invalid());
+    }
+    let rows =
+        151 + u32::from_le_bytes(bytes[147..151].try_into().map_err(|_| invalid())?) as usize + 6;
+    let aura = rows + 9 * 25 + 12;
+    if aura + 4 > bytes.len() {
+        return Err(invalid());
+    }
+    let tail = rows
+        + 350
+        + if u32::from_le_bytes(bytes[aura..aura + 4].try_into().map_err(|_| invalid())?) > 0 {
+            4
+        } else {
+            0
+        };
+    let at = tail + 34;
+    if at + 9 > bytes.len() || bytes[at + 4..at + 8] != [0; 4] {
+        return Err(invalid());
+    }
+    bytes[at..at + 4].copy_from_slice(&visual.item.to_le_bytes());
+    bytes[at + 8] = 1;
+    let name = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
+        .map_err(|_| invalid())?
+        .encode_text(&pet.name)
+        .map_err(|_| invalid())?;
+    if !name.is_empty() && name.len() <= 30 {
+        bytes[at + 4..at + 8].copy_from_slice(&(name.len() as u32).to_le_bytes());
+        bytes.splice(at + 8..at + 8, name);
+    }
+    Ok(())
+}
 fn creature(slot: i32) -> bool {
     matches!(slot, 0..=159 | 1000 | 1001)
 }

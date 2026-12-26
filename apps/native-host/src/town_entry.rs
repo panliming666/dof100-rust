@@ -123,6 +123,12 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "equipment_lock",
         "inventory_locks",
         "sort_lock",
+        "worn_avatars",
+        "avatar_dyes",
+        "avatar_expansion_stage",
+        "pet_inventory",
+        "unsealed",
+        "durability",
     ];
     if !(1..=100).contains(&row.level)
         || row.job > 15
@@ -138,13 +144,6 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         .get("personal_cargo_expansion_stage")
         .map_or(Some(0), Value::as_i64)
         != Some(0)
-    {
-        return Err(invalid());
-    }
-    if !state
-        .get("avatar_inventory")
-        .and_then(Value::as_array)
-        .is_some_and(Vec::is_empty)
     {
         return Err(invalid());
     }
@@ -373,7 +372,7 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     out.push(packet(1, channel1_body(99, 14, now)?));
     out.push(packet(105, vec![0]));
     out.push(packet(2, scene_actor(row, &context)?));
-    out.push(packet(2, detailed_actor(row, &context, false)?));
+    out.push(packet(2, detailed_actor(row, &context, false, now)?));
     out.push(packet(345, vec![0; 20]));
     out.push(packet(
         561,
@@ -404,13 +403,13 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     out.push(packet(13, TownLiteral::ItemHead13.body()));
     out.push(packet(1437, TownLiteral::N1437.body()));
     out.push(packet(13, vec![47, 0, 0]));
-    out.push(packet(2, detailed_actor(row, &context, true)?));
+    out.push(packet(2, detailed_actor(row, &context, true, now)?));
     if mailbox.created {
         out.push(packet(99, mailbox.after.to_le_bytes().to_vec()));
     }
     out.push(packet(13, main_bag_body(snapshot, row)?));
     out.push(packet(733, vec![0]));
-    out.push(packet(13, vec![1, 0, 0, 0, 0]));
+    out.push(packet(13, crate::avatar_inventory::bag_body(row, now)?));
     out.push(packet(105, pet_details_body(&pets)?));
     out.push(packet(13, pet_bag_body(&pets)?));
     out.push(packet(13, worn));

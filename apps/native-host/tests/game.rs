@@ -1,4 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
+#[path = "support/appearance.rs"]
+mod appearance;
 use dof100_native_host::{
     auth::{AuthService, PendingLogins},
     auth_http::{AuthHttpServer, HostClock},
@@ -127,6 +129,17 @@ fn compare_entry_frame(mut actual: Vec<u8>, expected: Vec<u8>, label: &str) {
         // The timestamp participates in native integrity; its encoder has
         // independent original-source vectors in the transport suite.
         actual[7..11].copy_from_slice(&expected[7..11]);
+    }
+    if actual[0] == 0 && ((opcode == 2 && actual[16] == 1) || (opcode == 13 && actual[16] == 1)) {
+        let before = dof100_wire::checksum(&actual[11..]);
+        assert_eq!(
+            before,
+            u32::from_le_bytes(actual[7..11].try_into().unwrap()),
+            "native appearance frame checksum"
+        );
+        if appearance::normalize(&mut actual[16..], &expected[16..], opcode == 2) {
+            actual[7..11].copy_from_slice(&expected[7..11]);
+        }
     }
     for (at, (&a, &e)) in actual.iter().zip(&expected).enumerate().skip(16) {
         assert_eq!(a, e, "entry byte {at} {label} opcode {opcode}");
@@ -573,6 +586,8 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let mut grave_rollback_checked = false;
     let mut festival_checks = 0;
     let mut guild_rollback_checked = false;
+    let mut appearance_rollback_checked = false;
+    let mut appearance_checks = 0;
     for (step, operation) in town["Operations"].as_array().unwrap().iter().enumerate() {
         clock
             .0
@@ -698,6 +713,38 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     assert_eq!(store.native_document("auction-mailbox").unwrap(), mailbox);
                     guild_rollback_checked = true;
                 }
+                if operation["AppearanceVariant"].as_i64() == Some(6)
+                    && !appearance_rollback_checked
+                {
+                    assert_ne!(
+                        dof100_native_host::avatar_inventory::AvatarOptionCatalog::pinned()
+                            .unwrap()
+                            .normalize(&row)
+                            .unwrap()
+                            .state()
+                            .unwrap(),
+                        row.state().unwrap(),
+                        "original zero option needs repair"
+                    );
+                    let before = store.world_globals().unwrap();
+                    let mailbox = store.native_document("auction-mailbox").unwrap();
+                    sql.query_drop("CREATE TRIGGER reject_avatar_admission BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='expected avatar normalization rollback'").unwrap();
+                    assert!(matches!(
+                        store.prepare_ordinary_town_entry(
+                            &row,
+                            (clock.0.load(Ordering::SeqCst) / 1000) as i64,
+                            true,
+                            false
+                        ),
+                        Err(StoreError::Unavailable)
+                    ));
+                    sql.query_drop("DROP TRIGGER reject_avatar_admission")
+                        .unwrap();
+                    assert_eq!(store.characters("tcp_account").unwrap()[0], row);
+                    assert_eq!(store.world_globals().unwrap(), before);
+                    assert_eq!(store.native_document("auction-mailbox").unwrap(), mailbox);
+                    appearance_rollback_checked = true;
+                }
                 history_cases += 1;
             }
             "native-check" => {
@@ -712,6 +759,12 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     expected.level
                 );
                 history_checks += 1;
+                if operation["AppearanceVariant"]
+                    .as_i64()
+                    .is_some_and(|v| v >= 0)
+                {
+                    appearance_checks += 1;
+                }
                 assert_eq!(
                     store.world_globals().unwrap().get("Guilds"),
                     operation["World"]["Globals"].get("Guilds"),
@@ -833,11 +886,11 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "actual source competing-character case executed"
     );
     assert_eq!(
-        history_cases, 29,
+        history_cases, 49,
         "old native records actually selected over TCP"
     );
     assert_eq!(
-        history_checks, 29,
+        history_checks, 49,
         "each existing character state was committed before exit"
     );
     assert!(
@@ -849,7 +902,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "actual grave debt and mail rollback executed"
     );
     assert_eq!(
-        festival_checks, 21,
+        festival_checks, 41,
         "all shared activity entry checkpoints executed"
     );
     println!(
@@ -861,6 +914,11 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     assert!(guild_rollback_checked);
     println!(
         "NATIVE_GUILD_TRANSACTION_PASS rollback=actual contribution=atomic expiry=atomic checkpoints=14"
+    );
+    assert!(appearance_rollback_checked);
+    assert_eq!(appearance_checks, 20);
+    println!(
+        "NATIVE_APPEARANCE_TRANSACTION_PASS cases=20 repair=atomic rollback=actual preserved=expiry,dye,pet,seal checkpoints=durable"
     );
     assert!(
         town_compared >= 250,
@@ -889,7 +947,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "reconciled existing character state"
     );
     println!(
-        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=32 history=2,50,99,100 guild=14 cross-account=true first,repeat,period,future expiry=partial,locked,empty circles=ordered,normalized,cached readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
+        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=52 history=2,50,99,100 guild=14 appearance=20 avatars=bag,worn,aura,dye,expiry,repair pets=equipped,skin,artifacts,food readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
     );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"

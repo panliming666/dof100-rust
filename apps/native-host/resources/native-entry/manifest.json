@@ -210,5 +210,20 @@
     "sha256": "7743103614fbe56b2e3a894c054e7449177ba4b1a68e536a8b8499cecd9f4529",
     "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
     "source": "tools/csharp-auth-oracle/QuestProgressOracle.cs"
+  },
+  "avatar_option_repairs": {
+    "sha256": "0564a97f31017abdf83e823f404818b4114561e5959a44c7360f86e44e2b8fd3",
+    "file": "avatar-option-repairs.json",
+    "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "entries": 859,
+    "workflow_run": 52022148813,
+    "source": "AvatarOptionRules.cs actual Rules.Value; derived source metadata"
+  },
+  "pet_actor": {
+    "file": "PetActor119.bin",
+    "sha256": "b88be1af9132a61b15eefa4f5ba8379d30786b73ec5247136f5cf41b88b545bd",
+    "size": 119,
+    "source": "PetInventory.cs ActorRow literal",
+    "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
   }
 }

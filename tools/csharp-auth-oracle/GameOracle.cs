@@ -189,7 +189,7 @@ internal static class NativeGameOracle
                 await Exchange(stream,3,[0],1);
                 await Task.Delay(50);
                 var commitCharacter=typeof(CharStore).GetMethod("CommitCharacterState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic,null,new[]{typeof(CharRow),typeof(string)},null)!;
-                for(int history=0;history<29;history++){
+                for(int history=0;history<49;history++){
                     int level=history<3?new[]{2,50,99}[history]:100;
                     var current=store.ListCharacters("tcp_account").Single();
                     ulong target=CharStore.TotalExpForLevel(level);ulong saved=CharStore.GetExp(current);
@@ -237,7 +237,8 @@ internal static class NativeGameOracle
                         typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);
                     }
                     current=(CharRow)commitCharacter.Invoke(store,[current,state.ToJsonString()])!;
-                    if(history>=15)current=NativeGuildOracle.Seed(store,current,history-15,history>=26);
+                    if(history>=15&&history<29)current=NativeGuildOracle.Seed(store,current,history-15,history>=26);
+                    if(history>=29)current=(CharRow)commitCharacter.Invoke(store,[current,NativeAppearanceOracle.Row(current,history-29).StateJson])!;
                     // Count on a complete clone. The actual original store,
                     // world, character and mailbox remain cold for real TCP.
                     var probe=PreviewStore(options.ConnectionString,log,Path.Combine(output,"game-preview"));
@@ -260,7 +261,7 @@ internal static class NativeGameOracle
                     typeof(GameServer).GetMethod("UnregisterOnline",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(probeGame,[previewSession]);
                     JsonElement nativeRow;
                     using(var sql=new MySqlConnection(options.ConnectionString)){sql.Open();using var command=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=1",sql);nativeRow=JsonSerializer.Deserialize<JsonElement>((string)command.ExecuteScalar()!);}
-                    operations.Add(new{Kind="native-record",Row=nativeRow,OtherRows=NativeGuildOracle.OtherRows(store,current.AccountId),OtherAccounts=NativeGuildOracle.OtherAccounts(store,current.AccountId),World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
+                    operations.Add(new{Kind="native-record",AppearanceVariant=history>=29?history-29:-1,Row=nativeRow,OtherRows=NativeGuildOracle.OtherRows(store,current.AccountId),OtherAccounts=NativeGuildOracle.OtherAccounts(store,current.AccountId),World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
                     var historyLogin=await Login();operations.Add(new{Kind="http",historyLogin.Body,historyLogin.Response,Now=Now()});
                     using var historyClient=new TcpClient();await historyClient.ConnectAsync((IPEndPoint)townListener.LocalEndpoint);using var historyStream=historyClient.GetStream();
                     operations.Add(new{Kind="connect",Responses=await Read(historyStream,1),Now=Now()});
@@ -271,13 +272,13 @@ internal static class NativeGameOracle
                     if(count<117||count>250)throw new InvalidOperationException("Original history entry frame count");
                     await Exchange(historyStream,4,[0,0],count);await Exchange(historyStream,1715,heartbeat,17);
                     if(history==26){await Exchange(historyStream,7,[],7);await Exchange(historyStream,4,[0,0],guildReentryCount);await Exchange(historyStream,1715,heartbeat,17);}
-                    operations.Add(new{Kind="native-check",Row=store.ListCharacters("tcp_account").Single(),World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
+                    operations.Add(new{Kind="native-check",AppearanceVariant=history>=29?history-29:-1,Row=store.ListCharacters("tcp_account").Single(),World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
                     await Exchange(historyStream,3,[0],1);await Task.Delay(50);
                 }
             }finally{townAuth.Stop();townStop.Cancel();townListener.Stop();await townAuthLoop;await townGameLoop;}
         }
         var townTrace=new{Before=townBefore,After=World(),Operations=operations,FinalRole=store.ListCharacters("tcp_account").Single()};
-        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entries=32 history=2,50,99,100 guild=14 cross-account=true login=first,repeat,period,future expiry=partial,locked,empty circles=ordered,normalized,cached ready=valid,empty,repeated roster-return=true competing=reject");
+        Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entries=52 history=2,50,99,100 guild=14 appearance=20 avatars=bag,worn,aura,dye,expiry,repair pets=equipped,skin,artifacts,food ready=valid,empty,repeated roster-return=true competing=reject");
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={loginOperations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
         var festivals=await NativeFestivalOracle.Read(store,cfg,log,role);

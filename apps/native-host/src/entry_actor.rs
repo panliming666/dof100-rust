@@ -1,6 +1,9 @@
 //! Live-record actor projections. Literal templates are the same input data
 //! used by current C# dev; identities, skills, stats and wear come from SQL.
 use crate::{
+    avatar_inventory,
+    inventory::apply_seal,
+    pet_inventory,
     repair_catalog::max_durability,
     store::{CharacterRecord, StoreError},
 };
@@ -44,15 +47,12 @@ fn grow(row: &CharacterRecord, state: &Value) -> Result<u8, StoreError> {
 }
 fn plain_state(row: &CharacterRecord) -> Result<Value, StoreError> {
     let state = row.state()?;
-    // The fresh and ordinary uncrafted path has no variable wear records.
-    // Remaining codecs must handle actual saved records before this producer
-    // accepts them; they are never silently removed from an actor response.
+    // Avatar, dye, pet and ordinary seal records use their native layouts.
+    // Crafted equipment and remaining appearance systems need their codecs
+    // before admission; never discard their saved actor fields.
     for key in [
-        "unsealed",
         "equipment_craft",
         "change_ability",
-        "pet_inventory",
-        "avatar_inventory",
         "skin_choices_cn",
         "talismans",
         "worn_talismans",
@@ -175,16 +175,28 @@ pub fn scene_actor(
     if let Some((_, item)) = worn.iter().find(|&&(slot, _)| slot == 17) {
         body[487..491].copy_from_slice(&item.to_le_bytes());
     }
+    let mut avatars = BTreeMap::new();
+    for &(internal, item) in &worn {
+        if internal <= 11 || matches!(internal, 17 | 24) {
+            avatars.insert(actor_slot(internal), item);
+        }
+    }
+    for a in avatar_inventory::read_worn(&state) {
+        if (0..=11).contains(&a.slot) && a.item < i64::from(u32::MAX) {
+            avatars.insert(a.slot as u8, a.item as u32);
+        }
+    }
     for slot in 0..14u8 {
-        let item = worn
-            .iter()
-            .find(|&&(internal, _)| {
-                ((internal <= 11) || matches!(internal, 17 | 24)) && actor_slot(internal) == slot
-            })
-            .map_or(u32::MAX, |&(_, item)| item);
+        let item = avatars.get(&slot).copied().unwrap_or(u32::MAX);
         let offset = 162 + usize::from(slot) * 25;
         body[offset..offset + 4].copy_from_slice(&item.to_le_bytes());
     }
+    if let Some(&aura) = avatars.get(&9).filter(|&&item| item > 0 && item < u32::MAX) {
+        body[161 + 9 * 25 + 12..161 + 9 * 25 + 16].copy_from_slice(&aura.to_le_bytes());
+        body.splice(161 + 9 * 25 + 20..161 + 9 * 25 + 20, [0; 4]);
+    }
+    pet_inventory::scene(&mut body, &pet_inventory::read_pets(row)?)?;
+    avatar_inventory::color_scene(&mut body, &state)?;
     // Rename the variable field last, as in FillActorName. No fixed-width
     // truncation or sample identity can survive this expansion.
     let name = codec()?
@@ -209,6 +221,7 @@ pub fn detailed_actor(
     row: &CharacterRecord,
     context: &ActorContext<'_>,
     town: bool,
+    now: i64,
 ) -> Result<Vec<u8>, StoreError> {
     let state = plain_state(row)?;
     let grow = grow(row, &state)?;
@@ -217,10 +230,31 @@ pub fn detailed_actor(
     if worn.len() > 255 {
         return Err(StoreError::InvalidRecord);
     }
+    let pets = if town {
+        pet_inventory::actor_rows(&pet_inventory::read_pets(row)?)?
+    } else {
+        Vec::new()
+    };
     let mut body = template[..133].to_vec();
-    body.push(worn.len() as u8);
+    body.push(u8::try_from(worn.len() + pets.len()).map_err(|_| StoreError::InvalidRecord)?);
+    let avatars = avatar_inventory::read_worn(&state);
+    let colors = avatar_inventory::tints(&state)?;
     for (slot, item) in worn {
-        if slot < 11 || slot == 24 || slot > 25 {
+        if slot <= 10 || slot == 24 {
+            let a = avatars.iter().find(|a| a.slot == i32::from(slot));
+            let mut record = avatar_inventory::actor_row(
+                actor_slot(slot),
+                item,
+                a.map_or(3, |a| a.period),
+                a.map_or(0, |a| a.started),
+                a.map_or(0, |a| a.ability),
+                now,
+            )?;
+            avatar_inventory::color_actor(&mut record, &colors);
+            body.extend(record);
+            continue;
+        }
+        if slot > 25 {
             return Err(StoreError::InvalidRecord);
         }
         let maximum = max_durability(item)?;
@@ -243,7 +277,25 @@ pub fn detailed_actor(
             .unwrap_or(i64::from(maximum));
         record[10..12]
             .copy_from_slice(&(current.clamp(0, i64::from(maximum)) as u16).to_le_bytes());
-        body.extend(record);
+        let mut attributes = [0; 143];
+        let sealed = apply_seal(&mut attributes, &state, 65536 + i32::from(slot))
+            || apply_seal(&mut attributes, &state, i32::from(slot));
+        if sealed {
+            let count = attributes[61] as usize;
+            let mut expanded = record[..38].to_vec();
+            expanded.push(count as u8);
+            for i in 0..count {
+                expanded.extend([attributes[62 + i], attributes[65 + i], attributes[68 + i]]);
+            }
+            expanded.extend([0, 255]);
+            expanded.extend(&record[39..]);
+            body.extend(expanded);
+        } else {
+            body.extend(record);
+        }
+    }
+    for pet in pets {
+        body.extend(pet);
     }
     body.extend(&template[479..505]);
     let mut skills = BTreeMap::new();

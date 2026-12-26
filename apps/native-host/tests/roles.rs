@@ -1,4 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
+#[path = "support/appearance.rs"]
+mod appearance;
 use dof100_domain::native_encoded_name::{
     NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
 };
@@ -695,6 +697,117 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     println!(
         "NATIVE_GUILD_LOGIN_CSHARP_PASS cases=28 owner=cross-account ledger=actual expiry=partial,locked,empty circles=ordered,normalized,cached facilities=advance,contract"
     );
+    let source_appearance = &source["Game"]["Appearance"];
+    use dof100_native_host::avatar_inventory::{Avatar, AvatarOptionCatalog};
+    assert_eq!(
+        AvatarOptionCatalog::metadata().unwrap(),
+        source_appearance["Metadata"]
+    );
+    let catalog = AvatarOptionCatalog::pinned().unwrap();
+    let profiles = source_appearance["Cases"].as_array().unwrap();
+    assert_eq!(profiles.len(), 20);
+    for case in profiles {
+        let input: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let now = case["Now"].as_i64().unwrap();
+        assert_eq!(
+            catalog.normalize(&input).unwrap().state().unwrap(),
+            row.state().unwrap(),
+            "actual avatar repair {}",
+            case["Name"]
+        );
+        let context = ActorContext {
+            region: 99,
+            channel: 14,
+            adventure_name: "",
+            adventure_level: case["AdventureLevel"].as_u64().unwrap() as u8,
+            has_room: true,
+            black_diamond: false,
+            skill_contract: false,
+            speech_standing: 0,
+            guild_id: 0,
+            guild_group: 0,
+        };
+        for (key, mut actual) in [
+            ("Scene", scene_actor(&row, &context).unwrap()),
+            (
+                "Selected",
+                detailed_actor(&row, &context, false, now).unwrap(),
+            ),
+            ("Town", detailed_actor(&row, &context, true, now).unwrap()),
+            (
+                "AvatarBag",
+                dof100_native_host::avatar_inventory::bag_body(&row, now).unwrap(),
+            ),
+        ] {
+            let expected = STANDARD.decode(case[key].as_str().unwrap()).unwrap();
+            if key == "AvatarBag" || matches!(key, "Town" | "Selected") {
+                appearance::normalize(&mut actual, &expected, key != "AvatarBag");
+                assert_eq!(
+                    actual, expected,
+                    "original appearance {} {key}",
+                    case["Name"]
+                );
+            } else {
+                assert_eq!(actual, expected, "original scene {}", case["Name"]);
+            }
+        }
+        let (worn, _) = ordinary_worn13_and_weapon14(&row, now).unwrap();
+        assert_eq!(
+            worn,
+            STANDARD.decode(case["Worn"].as_str().unwrap()).unwrap(),
+            "original avatar-excluding worn cache {}",
+            case["Name"]
+        );
+        let pets = read_pets(&row).unwrap();
+        assert_eq!(
+            pet_bag_body(&pets).unwrap(),
+            STANDARD.decode(case["PetBag"].as_str().unwrap()).unwrap()
+        );
+        assert_eq!(
+            pet_details_body(&pets).unwrap(),
+            STANDARD
+                .decode(case["PetDetails"].as_str().unwrap())
+                .unwrap()
+        );
+        assert_eq!(
+            roster_body(&[row], 50, now).unwrap(),
+            STANDARD.decode(case["Roster"].as_str().unwrap()).unwrap()
+        );
+    }
+    let expiries = source_appearance["ExpiryCases"].as_array().unwrap();
+    assert_eq!(expiries.len(), 25);
+    for case in expiries {
+        let period = case["Period"].as_i64().unwrap() as i32;
+        let started = case["Started"].as_i64().unwrap();
+        let now = case["Now"].as_i64().unwrap();
+        let (value, end) =
+            dof100_native_host::avatar_inventory::expiry(period, started, now).unwrap();
+        assert_eq!(u64::from(value), case["AvatarValue"].as_u64().unwrap());
+        assert_eq!(u64::from(end), case["ExpiresAt"].as_u64().unwrap());
+        let a = Avatar {
+            slot: 3,
+            item: 101500001,
+            period,
+            started,
+            count: 1,
+            ability: 65537,
+        };
+        assert_eq!(
+            dof100_native_host::avatar_inventory::bag_row(&a, now).unwrap(),
+            STANDARD.decode(case["Bag"].as_str().unwrap()).unwrap()
+        );
+        assert_eq!(
+            dof100_native_host::avatar_inventory::actor_row(
+                3, 101500001, period, started, 65537, now
+            )
+            .unwrap(),
+            STANDARD.decode(case["Actor"].as_str().unwrap()).unwrap()
+        );
+    }
+    println!(
+        "NATIVE_APPEARANCE_CSHARP_PASS profiles=20 expiry=25 repair=complete-source scene=variable aura=dye pets=real inventory=actual"
+    );
     assert!(quest_cases.len() >= 93);
     for case in quest_cases {
         let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
@@ -1129,8 +1242,8 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
         };
         for (label, body) in [
             ("Scene", scene_actor(&row, &context)),
-            ("Selected", detailed_actor(&row, &context, false)),
-            ("Town", detailed_actor(&row, &context, true)),
+            ("Selected", detailed_actor(&row, &context, false, 0)),
+            ("Town", detailed_actor(&row, &context, true, 0)),
         ] {
             let body = body.unwrap_or_else(|e| {
                 panic!(

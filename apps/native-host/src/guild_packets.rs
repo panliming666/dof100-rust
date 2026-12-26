@@ -312,11 +312,29 @@ pub(crate) fn login(
         if a == b {
             continue;
         }
-        let mut delta = vec![0; 156];
-        delta[1] = 1;
-        delta[3..5].copy_from_slice(&(slot as u16).to_le_bytes());
-        delta[5..9].copy_from_slice(&(b.map_or(u32::MAX, |(_, id, _)| *id as u32)).to_le_bytes());
-        delta[9..13].copy_from_slice(&(b.map_or(0, |(_, _, count)| *count as u32)).to_le_bytes());
+        let mut attributes = [0; 143];
+        let state = after.state()?;
+        inventory::apply_seal(&mut attributes, &state, slot);
+        let template = b.map_or(u32::MAX, |(_, id, _)| *id as u32);
+        let maximum = crate::repair_catalog::max_durability(template)?;
+        let current = state
+            .get("durability")
+            .and_then(|v| v.get(slot.to_string()))
+            .and_then(Value::as_i64)
+            .filter(|n| (0..=i64::from(i32::MAX)).contains(n))
+            .unwrap_or(i64::from(maximum))
+            .min(i64::from(maximum)) as u16;
+        attributes[1..3].copy_from_slice(&current.to_le_bytes());
+        let mut delta = vec![0, 1, 0];
+        delta.extend(
+            dof100_wire::InventoryRow153 {
+                slot: slot as u16,
+                template,
+                quantity: b.map_or(0, |(_, _, count)| *count as u32),
+                attributes,
+            }
+            .encode(),
+        );
         out.push(p(14, delta));
     }
     let g = &v.group;

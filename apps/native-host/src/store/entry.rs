@@ -107,8 +107,10 @@ impl NativeMysqlStore {
             return Err(StoreError::RevisionConflict);
         }
         let raw_character:String=tx.exec_first("SELECT snapshot_json FROM cn100_characters WHERE character_id=:id AND account_id=:account",params!{"id"=>expected.id,"account"=>&expected.account_id}).map_err(|_|StoreError::Unavailable)?.ok_or_else(invalid)?;
+        let normalized =
+            crate::avatar_inventory::AvatarOptionCatalog::pinned()?.normalize(expected)?;
         let reconciled =
-            crate::quests::NativeQuestCatalog::pinned()?.reconcile_accepted(expected)?;
+            crate::quests::NativeQuestCatalog::pinned()?.reconcile_accepted(&normalized)?;
         let before_reset = reconciled.state()?;
         let state = normalize_fatigue(&before_reset, now)?;
         let reset = state != before_reset;
