@@ -48,6 +48,15 @@ cargo run -p dof100-server --release --locked --offline -- --self-test
 SELF_TEST_PASS revision=1 gold=75 backend=memory network=disabled
 ```
 
+部署前可单独检查宿主阶段配置值（不启动服务，不读取或修改存档）：
+
+```sh
+DOF100_CONTENT_STAGE=86 cargo run -p dof100-server --locked --offline -- --content-stage-check
+```
+
+预期输出：`CONTENT_STAGE_CHECK_PASS requested=86 level_cap=86 configuration_only=true network=disabled`。
+仅接受原四档字符串 `86`、`90`、`95`、`100`；环境变量未设置时默认 100，空值、非法值或非 Unicode 值返回退出码 2。此标记只表明**配置数值解析成功**，不证明持久化阶段兼容、实际角色等级限制、玩法开放或实际部署。
+
 合成测试不读取真实客户端或现有玩家数据库。早期里程碑当时尚无 MySQL 持久化及游戏协议；当前进展以顶部为准，客户端端到端验收仍待实现。详细路线见 [架构与里程碑](docs/ARCHITECTURE.md)。
 
 当前已增加合成跨角色金币事务契约（内存参考实现）：检查两侧账号与版本，资产扣减和增加必须一起提交，溢出、余额不足或并发冲突时均不改动存储。它不是原版交易功能验收。
