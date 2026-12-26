@@ -38,10 +38,7 @@ fn source_width_and_complete_input_are_checked_even_after_the_cap() {
     assert_eq!(project_npc_missing_count(&[max_required + 1], &[0]), None);
     assert_eq!(project_npc_missing_count(&[1], &[max_held + 1]), None);
     assert_eq!(project_npc_missing_count(&[1], &[u64::MAX]), None);
-    assert_eq!(
-        project_npc_missing_count(&[max_required, 0], &[0, 0]),
-        None
-    );
+    assert_eq!(project_npc_missing_count(&[max_required, 0], &[0, 0]), None);
     assert_eq!(
         project_npc_missing_count(&[max_required, 1], &[0, u64::MAX]),
         None
