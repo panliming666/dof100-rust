@@ -672,3 +672,22 @@ pub const LAYOUTS: [LayoutMetadata; 123] = [
 pub fn layout(dungeon: u32) -> Option<&'static LayoutMetadata> {
     LAYOUTS.iter().find(|row| row.dungeon == dungeon)
 }
+
+/// Exact source display name for the separate Sirocco conquest catalogue.
+/// C# 246b876, sirocco-challenge-layouts.json (21d442b1bd7ba3dc2730e6f067160d7c91852af4).
+/// These labels are not part of the 123 raid layouts above and do not
+/// express availability, route order, mode selection or gameplay authority.
+pub const fn conquest_source_display_name(dungeon: u32) -> Option<&'static str> {
+    match dungeon {
+        100000531 => Some("法则之境"),
+        100000532 => Some("知性之境"),
+        100000533 => Some("苦难之境"),
+        100000534 => Some("悬空之城"),
+        100000535 => Some("真理的无欲之棺"),
+        100000536 => Some("真理的意识之棺 : 莱斯特"),
+        100000537 => Some("真理的意识之棺 : 拉维茜"),
+        100000538 => Some("真理的意识之棺 : 吉里"),
+        100000539 => Some("阴影之棺"),
+        _ => None,
+    }
+}
