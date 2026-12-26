@@ -78,13 +78,15 @@ jobs:
           roles_db="dnf100_roles_rust_$GITHUB_RUN_ID"
           game_source_db="dnf100_game_source_$GITHUB_RUN_ID"
           game_rust_db="dnf100_game_rust_$GITHUB_RUN_ID"
+          game_preview_db="dnf100_game_preview_$GITHUB_RUN_ID"
           {
             printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
-            for database in "$source_db" "$rust_db" "$roles_db" "$game_source_db" "$game_rust_db"; do
+            for database in "$source_db" "$rust_db" "$roles_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
             done
           } | sql
           export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_GAME_PREVIEW_DATABASE="$game_preview_db"
           mkdir -p artifacts/auth
           dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \

@@ -15,12 +15,18 @@ internal static class NativeGameOracle
         while(reader.Read())rows.Add(JsonSerializer.SerializeToElement(new{Key=reader.GetString(0),Revision=reader.GetInt64(1),Payload=JsonSerializer.Deserialize<JsonElement>(reader.GetString(2))}));
         return rows.ToArray();
     }
-    private static void RestoreDocuments(string connection,JsonElement[] rows){
-        if(!new MySqlConnectionStringBuilder(connection).Database.StartsWith("dnf100_game_source_",StringComparison.Ordinal))throw new InvalidOperationException("Isolated source fixture required");
-        using var db=new MySqlConnection(connection);db.Open();using var tx=db.BeginTransaction();
-        using(var clear=new MySqlCommand("DELETE FROM cn100_documents",db,tx))clear.ExecuteNonQuery();
-        foreach(var row in rows){using var insert=new MySqlCommand("INSERT INTO cn100_documents(document_key,revision,payload) VALUES(@key,@revision,@payload)",db,tx);insert.Parameters.AddWithValue("@key",row.GetProperty("Key").GetString());insert.Parameters.AddWithValue("@revision",row.GetProperty("Revision").GetInt64());insert.Parameters.AddWithValue("@payload",row.GetProperty("Payload").GetRawText());insert.ExecuteNonQuery();}
-        tx.Commit();
+    private static (AppConfig Config,CharStore Store) PreviewStore(string connection,FileLog log,string directory){
+        var options=new MySqlConnectionStringBuilder(connection);string source=options.Database;
+        string preview=Environment.GetEnvironmentVariable("CSHARP_GAME_PREVIEW_DATABASE")??"";
+        bool Fixture(string name,string prefix)=>name.StartsWith(prefix,StringComparison.Ordinal)&&name.Length>prefix.Length&&name[prefix.Length..].All(char.IsAsciiDigit);
+        if(!Fixture(source,"dnf100_game_source_")||!Fixture(preview,"dnf100_game_preview_"))throw new InvalidOperationException("Isolated source/preview fixtures required");
+        options.Database=preview;Environment.SetEnvironmentVariable("CN100_PREVIEW_CONNECTION",options.ConnectionString);
+        var cfg=new AppConfig{MySql=new(){ConnectionStringEnvironment="CN100_PREVIEW_CONNECTION"}};CharStore.InitializeMySql(cfg);
+        using(var db=new MySqlConnection(connection)){db.Open();using var tx=db.BeginTransaction();
+            foreach(string table in new[]{"cn100_characters","cn100_accounts","cn100_world","cn100_documents"}){using var clear=new MySqlCommand($"DELETE FROM `{preview}`.{table}",db,tx);clear.ExecuteNonQuery();}
+            foreach(string table in new[]{"cn100_world","cn100_accounts","cn100_characters","cn100_documents"}){using var copy=new MySqlCommand($"INSERT INTO `{preview}`.{table} SELECT * FROM `{source}`.{table}",db,tx);copy.ExecuteNonQuery();}
+            tx.Commit();}
+        return (cfg,new CharStore(cfg,log,directory));
     }
     internal static async Task<object> Run(string sourceConnection,string output)
     {
@@ -223,24 +229,19 @@ internal static class NativeGameOracle
                         typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);
                     }
                     current=(CharRow)commitCharacter.Invoke(store,[current,state.ToJsonString()])!;
-                    string coldState=current.StateJson;
-                    var coldDocuments=ReadDocuments(options.ConnectionString);
-                    // Count all original level-specific notices, then restore
-                    // the native row before the actual TCP selection.
+                    // Count on a complete clone. The actual original store,
+                    // world, character and mailbox remain cold for real TCP.
+                    var probe=PreviewStore(options.ConnectionString,log,Path.Combine(output,"game-preview"));
+                    var probeGame=new GameServer(probe.Config,probe.Store,log,new AuthPending());
                     using var preview=new MemoryStream();
-                    var previewSession=new GameSession{Authed=true,Account=current.AccountId,Roster=store.ListCharacters(current.AccountId),Stream=preview,GamePort=10019};
-                    await (Task)dispatch.Invoke(townGame,[preview,previewSession,"history-count",(ushort)4,new byte[]{0,0}])!;
+                    var previewSession=new GameSession{Authed=true,Account=current.AccountId,Roster=probe.Store.ListCharacters(current.AccountId),Stream=preview,GamePort=10019};
+                    await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"history-count",(ushort)4,new byte[]{0,0}])!;
                     preview.Position=0;var previewFrames=new List<byte[]>();while(preview.Position<preview.Length)previewFrames.Add(await Wire.ReadServerFrameAsync(preview,CancellationToken.None));
-                    try{await (Task)dispatch.Invoke(townGame,[preview,previewSession,"history-count",(ushort)3,new byte[]{0}])!;}catch(IOException error) when(error.Message=="client exit (op3)"){}
+                    try{await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"history-count",(ushort)3,new byte[]{0}])!;}catch(IOException error) when(error.Message=="client exit (op3)"){}
                     // Direct dispatch has no network HandleAsync finally.
                     // Perform that same original cleanup for the count probe.
                     previewSession.Stream=null;
-                    typeof(GameServer).GetMethod("UnregisterOnline",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(townGame,[previewSession]);
-                    RestoreDocuments(options.ConnectionString,coldDocuments);
-                    _=store.ReadNativeDocument("auction-mailbox");
-                    typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);
-                    current=store.ListCharacters("tcp_account").Single();
-                    current=(CharRow)commitCharacter.Invoke(store,[current,coldState])!;
+                    typeof(GameServer).GetMethod("UnregisterOnline",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(probeGame,[previewSession]);
                     JsonElement nativeRow;
                     using(var sql=new MySqlConnection(options.ConnectionString)){sql.Open();using var command=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=1",sql);nativeRow=JsonSerializer.Deserialize<JsonElement>((string)command.ExecuteScalar()!);}
                     operations.Add(new{Kind="native-record",Row=nativeRow,World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
