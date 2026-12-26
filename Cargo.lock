@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "dof100-diagnostics"
+version = "0.1.0"
+
+[[package]]
 name = "dof100-domain"
 version = "0.1.0"
 
