@@ -1,0 +1,76 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FreshRoot;
+
+internal static class NativeAppearanceOracle
+{
+    private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+    private static Dictionary<long,AvatarOptionRules.Rule> Rules=>((Lazy<Dictionary<long,AvatarOptionRules.Rule>>)typeof(AvatarOptionRules).GetField("Rules",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!).Value;
+    internal static object Metadata()=>new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Repairs=Rules.Where(p=>p.Value.Options.Length>0&&!p.Value.Options.Contains(0)).ToDictionary(p=>p.Key,p=>p.Value.Options.Min())};
+    private static long[] Parts(CharRow row)=>Enumerable.Range(0,11).Select(part=>Rules.Keys.Where(id=>CharStore.AvatarWornSlot(id)==part&&AvatarOptionRules.CanWear(row,id,AvatarOptionRules.Default(id))).Order().First()).ToArray();
+    internal static CharRow Row(CharRow prototype,int variant){
+        var state=JsonNode.Parse(prototype.StateJson)!.AsObject();
+        foreach(string key in new[]{"worn_avatars","avatar_dyes","avatar_expansion_stage","pet_inventory","unsealed","durability","equipment_lock","inventory_locks","sort_lock"})state.Remove(key);
+        var equipment=CharStore.StarterEquipmentForJob(prototype.Job).Select(e=>new long[]{e.EquipSlot,e.ItemId}).ToList();
+        state["equipment"]=JsonSerializer.SerializeToNode(equipment);state["avatar_inventory"]=new JsonArray();state["ex_equip_slot_stat"]=0;
+        if(variant==0)return prototype with{StateJson=state.ToJsonString()};
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var parts=Parts(prototype);
+        var bag=new List<long[]>();var worn=new List<long[]>();
+        if(variant is <=7 or >=11){
+            for(int part=0;part<parts.Length;part++){
+                int period=variant is 3 or 4?part%2+1:variant==5?1:3;
+                long purchased=variant==5?now-8*86400:now-400;
+                int ability=AvatarOptionRules.Default(parts[part]);
+                bag.Add([part,parts[part],period,purchased,part==0?2:1,ability]);
+                if(variant is 2 or 4 or 5 or 7 or 11 or 17 or 18 or 19){equipment.Add([part,parts[part]]);worn.Add([part,parts[part],period,purchased,ability]);}
+            }
+        }
+        if(variant==6){
+            long id=Rules.Keys.Where(id=>CharStore.AvatarWornSlot(id) is >=0 and <=10&&AvatarOptionRules.Repair(id,0)!=0&&AvatarOptionRules.CanWear(prototype,id,AvatarOptionRules.Repair(id,0))).Order().First();
+            int part=CharStore.AvatarWornSlot(id);bag.Clear();bag.Add([7,id,3,now-400,1,0]);equipment.Add([part,id]);worn.Add([part,id,3,now-400,0]);
+        }
+        if(variant is 7 or 11 or 17){
+            var dyes=new JsonObject();
+            for(int part=0;part<8;part++){int color=variant==17?(part==0?0:48):part+1;dyes[part.ToString()]=JsonSerializer.SerializeToNode(new{Item=parts[part],Period=3,Started=now-400,Color=color});dyes[(65536+part).ToString()]=dyes[part.ToString()]!.DeepClone();}
+            dyes["8"]=JsonSerializer.SerializeToNode(new{Item=1,Period=3,Started=now-400,Color=2});state["avatar_dyes"]=dyes;
+        }
+        if(variant==12){bag.Clear();bag.Add([201,parts[0],3,now-400,1,AvatarOptionRules.Default(parts[0])]);state["avatar_expansion_stage"]=0;}
+        if(variant==13){bag.Clear();bag.Add([479,parts[0],3,now-400,1,AvatarOptionRules.Default(parts[0])]);state["avatar_expansion_stage"]=45;}
+        if(variant==14){equipment.Add([0,parts[0]]);worn.Clear();}
+        if(variant==15){bag.Clear();bag.Add([0,parts[0],3,now-400,1,0]);state["avatar_expansion_stage"]=46;}
+        if(variant==16){bag.Clear();bag.Add([0,parts[0],3,now-400,1,65537]);equipment.Add([0,parts[0]]);worn.Add([0,parts[0],3,now-400,65537]);}
+        if(variant==18){equipment.Add([24,parts[9]]);worn.Add([24,parts[9],3,now-400,AvatarOptionRules.Default(parts[9])]);state["ex_equip_slot_stat"]=8;}
+        if(variant is >=8 and <=11 or 19){
+            var pets=new List<PetItem>();
+            if(variant!=9)pets.Add(new(1000,400990651,101,variant==10?"名字很长超过三十字节的宠物ABCDEFG😀":"宠物😀",10,12345,75,2749454,2){ExpHundredths=99});
+            pets.AddRange([new(1001,400990652,102,"外观",5,0,90),new(0,400990651,103,"背包宠物"),new(159,400990651,104,"末格宠物"),new(160,111,105),new(215,222,106),new(216,333,30),new(271,444,50),new(1027,555,107),new(1029,666,108)]);
+            state["pet_inventory"]=JsonSerializer.SerializeToNode(pets);state["ex_equip_slot_stat"]=(variant==9?0:32);
+        }
+        if(variant==19){state["unsealed"]=JsonSerializer.SerializeToNode(new Dictionary<string,object>{{"65547",new{count=3,ids=new[]{1,2,3},w1=new[]{10,20,30},w2=new[]{40,50,60}}}});state["durability"]=new JsonObject{["65547"]=0};}
+        state["equipment"]=JsonSerializer.SerializeToNode(equipment);state["avatar_inventory"]=JsonSerializer.SerializeToNode(bag);if(worn.Count>0)state["worn_avatars"]=JsonSerializer.SerializeToNode(worn);
+        return prototype with{StateJson=state.ToJsonString()};
+    }
+    internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype){
+        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"appearance-preview"));
+        NativeGuildOracle.Seed(fixture.Store,prototype,0);var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());var cases=new List<object>();
+        var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
+        for(int variant=0;variant<20;variant++){
+            var row=Row(prototype,variant);var current=fixture.Store.ListCharacters(row.AccountId).Single();
+            current=(CharRow)commit.Invoke(fixture.Store,[current,row.StateJson])!;var normalized=fixture.Store.NormalizeAvatarOptions(current)!;
+            using var stream=new MemoryStream();var session=new GameSession{Authed=true,Account=row.AccountId,Selected=normalized,Roster=fixture.Store.ListCharacters(row.AccountId),Perks=SoloPerks.Legacy,Phase="Town",GamePort=10019,Stream=stream};
+            byte[] Invoke(string name,params object[] extra)=>(byte[])typeof(GameServer).GetMethod(name,Private)!.Invoke(game,new object[]{session}.Concat(extra).ToArray())!;
+            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var scene=Invoke("UserInfo637For",(byte)1,false);var selected=Invoke("SelectedUserInfo549For");var town=Invoke("TownUserInfo549For");
+            await (Task)typeof(GameServer).GetMethod("SendAvatarInventoryAsync",Private)!.Invoke(game,[stream,session])!;stream.Position=0;var frame=await Wire.ReadServerFrameAsync(stream,CancellationToken.None);
+            cases.Add(new{Name=$"appearance-{variant}",Variant=variant,Now=now,Input=current,Row=normalized,AdventureLevel=fixture.Store.AdventureFor(row.AccountId).Level,Scene=scene,Selected=selected,Town=town,AvatarBag=frame.AsSpan(16).ToArray(),Worn=Packets.WornSnapshot13(normalized),PetBag=PetInventory.Bag(PetInventory.Read(normalized)),PetDetails=PetInventory.Details(PetInventory.Read(normalized)),Roster=Packets.Roster([normalized],50)});
+        }
+        var expiries=new List<object>();
+        foreach(int period in new[]{0,1,2,3,4})foreach(long remaining in new[]{-1L,0L,1L,86400L,2147483648L}){
+            const long now=1798300000;long start=now-(period==1?7:30)*86400L+remaining;var expiry=Packets.AvatarExpiry(period,start,now);
+            expiries.Add(new{Period=period,Started=start,Now=now,expiry.AvatarValue,expiry.ExpiresAt,Bag=Packets.AvatarRow168(3,101500001,period,start,65537,now),Actor=Packets.AvatarRow123(3,101500001,expiry.AvatarValue,65537,expiry.ExpiresAt)});
+        }
+        Console.WriteLine($"CSHARP_APPEARANCE_SOURCE_PASS profiles={cases.Count} expiry={expiries.Count} repair=actual avatars=bag,worn,aura,dye pets=scene,actor,inventory");
+        return new{Metadata=Metadata(),Cases=cases,ExpiryCases=expiries};
+    }
+}
