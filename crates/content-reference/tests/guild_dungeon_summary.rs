@@ -47,7 +47,9 @@ fn unique_source_keys_and_aggregate_counts() {
     assert_eq!(keys.len(), 8);
     assert_eq!(dungeons.len(), 6);
     assert_eq!(
-        rows.iter().map(|row| u16::from(row.room_count)).sum::<u16>(),
+        rows.iter()
+            .map(|row| u16::from(row.room_count))
+            .sum::<u16>(),
         55
     );
 }
