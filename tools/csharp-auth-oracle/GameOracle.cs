@@ -221,6 +221,7 @@ internal static class NativeGameOracle
                                     new{Item=10307460,Count=2,ClaimedSlot=1},
                                     new{Item=10307439,Count=1,ClaimedSlot=0}}}}});
                     }
+                    if(history==3)state["ozma_compound_v1"]=JsonSerializer.SerializeToNode(new{Result=EpicChoiceCN.CompoundPool[^1],Excluded=EpicChoiceCN.CompoundPool.Take(6).ToArray()});
                     if(history>=5)state["level100_highest_mail_sent"]=false;
                     if(history==6||history==7){
                         var mailbox=JsonNode.Parse(store.ReadNativeDocument("auction-mailbox")!)!.AsObject();
@@ -264,7 +265,7 @@ internal static class NativeGameOracle
         Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entries=10 history=2,50,99,100 mail=new,repeat,repair,legacy,deleted ready=valid,empty,repeated roster-return=true competing=reject");
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={loginOperations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
-        return new{InitialAccount=initial,Operations=loginOperations,Role=role,MailItems=NativeMailOracle.Items(role),AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
+        return new{InitialAccount=initial,Operations=loginOperations,Role=role,MailItems=NativeMailOracle.Items(role),OzmaCases=NativeMailOracle.OzmaCases(role),AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
     }
     private sealed record HttpResult(byte[] Body,byte[] Response);
 }

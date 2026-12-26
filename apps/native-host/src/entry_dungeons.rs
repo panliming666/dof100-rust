@@ -13,6 +13,62 @@ fn count_body(dungeon: u32, left: u8) -> Vec<u8> {
     body.extend([left, 255]);
     body
 }
+/// Original N2071, including its empty view for invalid saved drafts.
+pub fn ozma_draft_body(row: &CharacterRecord) -> Result<Vec<u8>, StoreError> {
+    const POOL: [u32; 25] = [
+        400170163, 400220163, 400270167, 400300504, 400350506, 400150172, 400200172, 400250178,
+        400300505, 400350507, 400180178, 400230176, 400280183, 400300506, 400350508, 400190156,
+        400240156, 400290162, 400300507, 400350509, 400160185, 400210186, 400260192, 400300508,
+        400350510,
+    ];
+    let mut body = vec![0; 630];
+    for i in 0..5 {
+        body[i * 126] = 255;
+    }
+    let state = row.state()?;
+    let Some(draft) = state.get("ozma_compound_v1").and_then(Value::as_object) else {
+        return Ok(body);
+    };
+    let Some(result) = draft
+        .get("Result")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|v| POOL.contains(v))
+    else {
+        return Ok(body);
+    };
+    let Some(raw) = draft
+        .get("Excluded")
+        .and_then(Value::as_array)
+        .filter(|v| matches!(v.len(), 6 | 12 | 18 | 24))
+    else {
+        return Ok(body);
+    };
+    let Some(excluded) = raw
+        .iter()
+        .map(|v| v.as_u64().and_then(|v| u32::try_from(v).ok()))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(body);
+    };
+    let unique = excluded
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    if unique.len() != excluded.len()
+        || excluded.contains(&result)
+        || excluded.iter().any(|v| !POOL.contains(v))
+    {
+        return Ok(body);
+    }
+    body[0] = 0;
+    body[1] = (excluded.len() / 6) as u8;
+    body[2..6].copy_from_slice(&result.to_le_bytes());
+    for (i, id) in excluded.iter().enumerate() {
+        body[6 + i * 4..10 + i * 4].copy_from_slice(&id.to_le_bytes());
+    }
+    Ok(body)
+}
 pub fn altar_counts(row: &CharacterRecord, now: i64) -> Result<Vec<Vec<u8>>, StoreError> {
     let state = row.state()?;
     let today = fatigue_day(FatigueDay::from_unix_seconds(now).ordinal());

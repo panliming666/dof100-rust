@@ -10,7 +10,7 @@ use crate::{
     character_options::character_options,
     elite::elite1762_body,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
-    entry_dungeons::{altar_counts, dazzlement_window, land_count},
+    entry_dungeons::{altar_counts, dazzlement_window, land_count, ozma_draft_body},
     entry_selection::ordinary_selection_bodies,
     entry_static::{TownLiteral, channel1_body, town86_body},
     inventory::{arad_inventory_body, main_bag_body},
@@ -104,6 +104,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "lost_land_day",
         "tower_dazzlement",
         "level100_highest_mail_sent",
+        "ozma_compound_v1",
     ];
     if !(1..=100).contains(&row.level)
         || row.job > 15
@@ -357,6 +358,9 @@ pub fn ordinary_entry_packets(
     out.push(packet(1370, u32::from(row.level).to_le_bytes().to_vec()));
     out.push(packet(21, quest_view.available_quest21().to_vec()));
     out.push(packet(124, u32::from(row.id).to_le_bytes().to_vec()));
+    if row.level >= 100 {
+        out.push(packet(2071, ozma_draft_body(row)?));
+    }
     out.push(packet(23, location.area23));
     out.push(packet(24, location.self24));
     out.push(packet(9, vec![1, 0, 15, 39, 0, 0, 99, 14, 0, 3, 0]));

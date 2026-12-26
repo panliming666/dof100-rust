@@ -483,6 +483,18 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     println!(
         "NATIVE_LEVEL100_MAIL_ITEMS_CSHARP_PASS cases=260 jobs=16 branches=16 exorcist=actual"
     );
+    let ozma_cases = source["Game"]["OzmaCases"].as_array().unwrap();
+    assert_eq!(ozma_cases.len(), 10);
+    for case in ozma_cases {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        assert_eq!(
+            dof100_native_host::entry_dungeons::ozma_draft_body(&row).unwrap(),
+            STANDARD.decode(case["Body"].as_str().unwrap()).unwrap(),
+            "original Ozma draft {}",
+            case["Name"]
+        );
+    }
+    println!("NATIVE_OZMA_DRAFT_CSHARP_PASS cases=10 view=2071 mutations=none");
     assert!(quest_cases.len() >= 93);
     for case in quest_cases {
         let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
