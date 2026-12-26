@@ -54,14 +54,21 @@ fn original_month_changes_at_beijing_first_day_06_not_midnight_utc() {
 #[test]
 fn month_keys_reject_unsupported_dates_without_overflow() {
     assert_eq!(
-        ServiceMonth::from_unix_seconds(-62_135_596_800).unwrap(),
+        ServiceMonth::from_unix_seconds(-62_135_575_200).unwrap(),
         month(1, 1)
     );
     assert_eq!(
         ServiceMonth::from_unix_seconds(253_402_271_999).unwrap(),
         month(9999, 12)
     );
-    for invalid in [i64::MIN, -62_135_596_801, 253_402_272_000, i64::MAX] {
+    for invalid in [
+        i64::MIN,
+        -62_135_596_801,
+        -62_135_596_800,
+        -62_135_575_201,
+        253_402_272_000,
+        i64::MAX,
+    ] {
         assert_eq!(
             ServiceMonth::from_unix_seconds(invalid),
             Err(E::InvalidDate)

@@ -126,7 +126,7 @@ impl<'a> SnapshotCodec<'a> {
                 out.push(0);
             }
             Some(fatigue) => {
-                ensure_space(&out, 14)?;
+                ensure_space(&out, if fatigue.day().is_some() { 14 } else { 6 })?;
                 out.push(1);
                 out.extend_from_slice(&fatigue.limit().to_le_bytes());
                 out.extend_from_slice(&fatigue.remaining().to_le_bytes());
@@ -696,6 +696,39 @@ mod codec_tests {
             recovered.state.quests().progress(quest(2)),
             Some(QuestProgress::Completed)
         );
+    }
+
+    #[test]
+    fn undated_optional_snapshot_fills_exact_byte_budget() {
+        // Single-byte synthetic name, empty quests, and no native tails.
+        // 64-byte prefix + 16 bytes per item + 10 undated fatigue bytes
+        // + two absent-tail tags + four CRC bytes = exactly 16 MiB.
+        const ITEMS: u32 = 1_048_571;
+        assert_eq!(64 + 16 * ITEMS as usize + 10 + 2 + 4, MAX_SNAPSHOT_BYTES);
+        let counts = || (1..=u64::from(ITEMS)).map(|id| (item(id), 1));
+        let rules = InventoryRules::new(ITEMS, counts()).unwrap();
+        let catalog = QuestCatalog::new([]).unwrap();
+        let inventory = Inventory::from_counts(&rules, counts()).unwrap();
+        let mut state = Character::restore_with_inventory(
+            CharacterId::new(1).unwrap(),
+            AccountId::new(2).unwrap(),
+            "x".into(),
+            1,
+            0,
+            inventory,
+        )
+        .unwrap();
+        state
+            .initialize_fatigue(FatigueState::restore(156, 12, None, []).unwrap())
+            .unwrap();
+        let row = VersionedCharacter { state, revision: 1 };
+        let codec = SnapshotCodec::new(nz(1), &rules, &catalog);
+        let bytes = codec.encode(&row).expect("legal exact 16 MiB snapshot");
+        assert_eq!(bytes.len(), MAX_SNAPSHOT_BYTES);
+        assert_eq!(&bytes[4..6], &LEGACY_WRITE_VERSION.to_le_bytes());
+        let recovered = codec.decode(&bytes).unwrap();
+        assert!(recovered == row, "exact-budget snapshot differs after decoding");
+        println!("exact synthetic snapshot: {} bytes, roundtrip equal", bytes.len());
     }
 
     #[test]
