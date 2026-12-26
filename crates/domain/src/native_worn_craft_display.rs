@@ -169,3 +169,62 @@ pub fn observed_nonremodel_craft_fame(
     // The two corresponding weapon contributions are not cumulative.
     Some(ordinary.max(separate_forge))
 }
+
+/// Pure synthetic occupancy and supplied color observation. The marker is
+/// used only to distinguish the source's two empty sentinels; no item lookup
+/// or equipment identity is performed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedSocketColor<'a> {
+    pub occupancy_marker: u32,
+    /// None means the color metadata is unknown, not an empty socket.
+    pub colors: Option<&'a [&'a str]>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedSocketFameSubtotal {
+    pub subtotal: u32,
+    pub missing: bool,
+}
+
+fn socket_marker_is_occupied(stone: &ObservedSocketColor<'_>) -> bool {
+    !matches!(stone.occupancy_marker, 0 | u32::MAX)
+}
+
+/// Independent synthetic socket contribution from accepted
+/// GrowthDungeons.WornFame.cs blob
+/// f7730e5efe8b6a33bcfb72c6ae9604e9355febc8, lines 44–63.
+///
+/// The optional layout and color lists are pre-observed data. Each occupied
+/// exact-color or universal-color match contributes twenty once. Missing or
+/// conflicting metadata marks an incomplete contribution without removing
+/// other compatible contributions. This is not item eligibility, actual
+/// socket operation, total fame or admission. None means numeric overflow.
+pub fn observed_socket_fame_subtotal(
+    layout: Option<&[&str]>,
+    stones: &[ObservedSocketColor<'_>],
+    initial_missing: bool,
+) -> Option<ObservedSocketFameSubtotal> {
+    let mut missing = initial_missing;
+    let mut subtotal = 0_i32;
+    if let Some(holes) = layout.filter(|holes| holes.len() == stones.len()) {
+        for (hole, stone) in holes.iter().copied().zip(stones) {
+            if !socket_marker_is_occupied(stone) {
+                continue;
+            }
+            if stone
+                .colors
+                .is_some_and(|colors| colors.contains(&hole) || colors.contains(&"[M socket]"))
+            {
+                subtotal = subtotal.checked_add(20)?;
+            } else {
+                missing = true;
+            }
+        }
+    } else {
+        missing |= stones.iter().any(socket_marker_is_occupied);
+    }
+    Some(ObservedSocketFameSubtotal {
+        subtotal: u32::try_from(subtotal).ok()?,
+        missing,
+    })
+}
