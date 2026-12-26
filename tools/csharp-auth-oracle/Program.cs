@@ -112,11 +112,49 @@ foreach(var row in actorRows){
     byte[] Invoke(string name,params object[] extra)=>(byte[])typeof(GameServer).GetMethod(name,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(actorGame,new object[]{session}.Concat(extra).ToArray())!;
     actors.Add(new{Row=row,AdventureLevel=store.AdventureFor(row.AccountId).Level,Scene=Invoke("UserInfo637For",(byte)1,false),Selected=Invoke("SelectedUserInfo549For"),Town=Invoke("TownUserInfo549For")});
 }
+var profiles=new List<object>();
+void Profile(string account){
+    using var sql=new MySqlConnection(connection);sql.Open();using var cmd=new MySqlCommand("SELECT revision,globals_json FROM cn100_world WHERE singleton=1",sql);
+    long rev;JsonElement data;using(var reader=cmd.ExecuteReader()){if(!reader.Read())throw new InvalidOperationException("Profile world");rev=reader.GetInt64(0);data=JsonSerializer.Deserialize<JsonElement>(reader.GetString(1));}
+    long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var profile=store.GetAdventureProfile(account);
+    profiles.Add(new{Account=account,Now=now,Revision=rev,Globals=data,Rows=store.ListCharacters(account),Body=Packets.AdventureInfo(0,profile,false),NameBody=Packets.AdventureName(profile.Name),Level=profile.Progress.Level});
+}
+foreach(var account in new[]{"existing","new_account","p32"})Profile(account);
+if(!store.RegisterAdventureName("existing","联调冒险团",false))throw new InvalidOperationException("Source registered adventure name");
+Profile("existing");
+// Native-state fixture import exercises the actual original read path for
+// collection pins, mastery, saturated progress and service-period rollover.
+using(var sql=new MySqlConnection(connection)){
+    sql.Open();using var world=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",sql);
+    var root=System.Text.Json.Nodes.JsonNode.Parse((string)world.ExecuteScalar()!)!.AsObject();
+    var team=root["AdventureAccounts"]!["existing"]!.AsObject();
+    var rows=store.ListCharacters("existing").Take(2).ToArray();
+    for(int i=0;i<rows.Length;i++){
+        var state=System.Text.Json.Nodes.JsonNode.Parse(rows[i].StateJson)!.AsObject();state["level"]=100;state["grow_type"]=i==0?0x31:0x21;state["exp"]=5317313722UL;
+        var row=rows[i] with{Level=100,StateJson=state.ToJsonString()};using var update=new MySqlCommand("UPDATE cn100_characters SET snapshot_json=@json WHERE character_id=@id",sql);
+        update.Parameters.AddWithValue("@json",JsonSerializer.Serialize(row));update.Parameters.AddWithValue("@id",row.Id);update.ExecuteNonQuery();
+    }
+    var today=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).AddHours(-6).Date;
+    team["Retired"]=2000000000UL;team["Extra"]=4000000000UL;team["Redeemed"]=1000000000UL;team["Capsule"]=100000000UL;
+    team["CapsuleWeek"]=(today-new DateTime(2018,2,22)).Days/7;team["Settled"]=2UL;team["Crystals"]=42;team["Month"]=today.Year*100+today.Month;
+    team["Glory"]=18;team["Coins"]=27;team["LoginDays"]=15;
+    team["Display"]=JsonSerializer.SerializeToNode(new Dictionary<int,int>{{1,rows[1].Id}});
+    team["MasteryByCharacter"]=JsonSerializer.SerializeToNode(new Dictionary<int,ulong>{{rows[0].Id,1000000UL},{rows[1].Id,2040000UL}});
+    team["Purchases"]=JsonSerializer.SerializeToNode(new Dictionary<int,int>{{10303912,3},{10303908,1}});
+    team["Record"]=JsonSerializer.SerializeToNode(new AdventureRecord(7,9,3,2,4));
+    using var save=new MySqlCommand("UPDATE cn100_world SET revision=revision+1,globals_json=@json WHERE singleton=1",sql);save.Parameters.AddWithValue("@json",root.ToJsonString());save.ExecuteNonQuery();
+}
+store=new CharStore(cfg,log,Path.Combine(Path.GetDirectoryName(output)!,"source-world"));Profile("existing");
+using(var sql=new MySqlConnection(connection)){
+    sql.Open();using var update=new MySqlCommand("UPDATE cn100_world SET revision=revision+1,globals_json=JSON_SET(globals_json,'$.AdventureAccounts.existing.Month',0,'$.AdventureAccounts.existing.CapsuleWeek',-1) WHERE singleton=1",sql);update.ExecuteNonQuery();
+}
+store=new CharStore(cfg,log,Path.Combine(Path.GetDirectoryName(output)!,"source-world"));Profile("existing");
 var gameResult=await NativeGameOracle.Run(connection,Path.GetDirectoryName(output)!);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=JsonSerializer.Deserialize<JsonElement>(InitialAccountJson),Password=password,InitialClock=1798300000000L,Operations=operations,Accounts=accounts,WorldRevision=revision,Globals=JsonSerializer.Deserialize<JsonElement>(globals),RoleSteps=roleSteps,Projections=projections,Actors=actors,Game=gameResult}));
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=JsonSerializer.Deserialize<JsonElement>(InitialAccountJson),Password=password,InitialClock=1798300000000L,Operations=operations,Accounts=accounts,WorldRevision=revision,Globals=JsonSerializer.Deserialize<JsonElement>(globals),RoleSteps=roleSteps,Projections=projections,Actors=actors,Profiles=profiles,Game=gameResult}));
 Console.WriteLine($"CSHARP_AUTH_SOURCE_PASS operations={operations.Count} accounts={accounts.Length} world={revision}");
 Console.WriteLine($"CSHARP_ROLE_SOURCE_PASS steps={roleSteps.Count} projections={projections.Count}");
 Console.WriteLine($"CSHARP_ACTOR_SOURCE_PASS rows={actors.Count}");
+Console.WriteLine($"CSHARP_ADVENTURE_PROFILE_SOURCE_PASS cases={profiles.Count}");
 
 sealed class FixtureClock:TimeProvider{
     public long Milliseconds=1798300000000L;

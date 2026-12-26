@@ -30,6 +30,18 @@ fn is_zero(value: &u8) -> bool {
 }
 
 impl CharacterRecord {
+    /// Original GetExp projects at least the row level's cumulative threshold
+    /// without rewriting an old saved experience value during a read.
+    pub fn effective_experience(&self) -> Result<u64, StoreError> {
+        let saved = self
+            .state()?
+            .get("exp")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let minimum = dof100_domain::native_level_progression::experience_for_level(self.level)
+            .map_err(|_| StoreError::InvalidRecord)?;
+        Ok(saved.max(minimum))
+    }
     pub fn state(&self) -> Result<Value, StoreError> {
         let state: Value =
             serde_json::from_str(&self.state_json).map_err(|_| StoreError::InvalidRecord)?;
@@ -269,7 +281,7 @@ impl NativeMysqlStore {
     }
 }
 
-fn fatigue_day(day: i64) -> String {
+pub(crate) fn fatigue_day(day: i64) -> String {
     // Gregorian civil date, with ordinal zero at 1970-01-01; the caller has
     // already applied the original China 06:00 boundary in FatigueDay.
     let z = day + 719_468;

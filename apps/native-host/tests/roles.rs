@@ -3,6 +3,7 @@ use dof100_domain::native_encoded_name::{
     NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
 };
 use dof100_native_host::{
+    adventure::NativeAdventureProfile,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
     roster::roster_body,
     store::{
@@ -216,6 +217,48 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     println!(
         "NATIVE_ACTOR_CSHARP_PASS rows={} views=3 source=current-role",
         actors.len()
+    );
+    let profiles = source["Profiles"].as_array().unwrap();
+    assert_eq!(profiles.len(), 6);
+    for (case, profile) in profiles.iter().enumerate() {
+        let account = profile["Account"].as_str().unwrap();
+        // Import actual source snapshots only into this disposable test schema;
+        // the runtime continues to read ordinary native SQL records itself.
+        let mut tx = sql.start_transaction(mysql::TxOpts::default()).unwrap();
+        for raw in profile["Rows"].as_array().unwrap() {
+            let row: CharacterRecord = serde_json::from_value(raw.clone()).unwrap();
+            assert_eq!(row.account_id, account);
+            tx.exec_drop("UPDATE cn100_characters SET snapshot_json=:snapshot WHERE character_id=:id AND account_id=:owner",
+                params!{"snapshot"=>serde_json::to_string(&row).unwrap(),"id"=>row.id,"owner"=>account}).unwrap();
+        }
+        tx.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",
+            params!{"revision"=>profile["Revision"].as_i64().unwrap(),"globals"=>profile["Globals"].to_string()}).unwrap();
+        tx.commit().unwrap();
+        let snapshot = store.account_snapshot(account).unwrap();
+        let view =
+            NativeAdventureProfile::from_snapshot(&snapshot, profile["Now"].as_i64().unwrap())
+                .unwrap();
+        assert_eq!(u64::from(view.level), profile["Level"].as_u64().unwrap());
+        let body = view.info_body(0, false).unwrap();
+        let expected = STANDARD.decode(profile["Body"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            body.len(),
+            expected.len(),
+            "adventure profile {case} length"
+        );
+        for (at, (&actual, &expected)) in body.iter().zip(&expected).enumerate() {
+            assert_eq!(actual, expected, "adventure profile {case} byte {at}");
+        }
+        assert_eq!(
+            view.name_body().unwrap(),
+            STANDARD
+                .decode(profile["NameBody"].as_str().unwrap())
+                .unwrap()
+        );
+    }
+    println!(
+        "NATIVE_ADVENTURE_PROFILE_CSHARP_PASS cases={} source=native-world",
+        profiles.len()
     );
     let revision = store.world_revision().unwrap();
     let before = store.characters("existing").unwrap();

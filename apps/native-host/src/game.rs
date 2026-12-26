@@ -1,4 +1,5 @@
 use crate::{
+    adventure::NativeAdventureProfile,
     auth::PendingLogins,
     auth_http::{HostClock, SystemHostClock},
     roster::roster_body,
@@ -129,6 +130,7 @@ struct Session {
     rejected: bool,
     list_due: Option<u64>,
     options_sent: bool,
+    adventure_sent: bool,
     roster: Vec<CharacterRecord>,
 }
 fn db(error: StoreError) -> io::Error {
@@ -183,6 +185,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         rejected: false,
         list_due: None,
         options_sent: false,
+        adventure_sent: false,
         roster: Vec::new(),
     };
     while !services.stop.load(Ordering::Acquire) {
@@ -364,18 +367,16 @@ fn publish_roster(
         .as_deref()
         .ok_or_else(|| io::Error::other("unbound roster"))?;
     let snapshot = services.store.account_snapshot(account).map_err(db)?;
+    let adventure =
+        NativeAdventureProfile::from_snapshot(&snapshot, (now / 1000) as i64).map_err(db)?;
+    let primed = !session.adventure_sent && !adventure.name.is_empty();
+    if primed {
+        send(writer, 0, 1363, &adventure.name_body().map_err(db)?)?;
+        send(writer, 0, 1331, &adventure.info_body(0, false).map_err(db)?)?;
+        session.adventure_sent = true;
+    }
     let rows = snapshot.characters;
     let globals = snapshot.globals;
-    let group = globals
-        .get("AdventureGroups")
-        .and_then(|v| v.get(account))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    // Populated adventure profiles are rendered by the next entry subsystem;
-    // don't label them empty or publish a synthetic account cache.
-    if !group.is_empty() {
-        return Err(io::Error::other("adventure profile renderer required"));
-    }
     let body = roster_body(&rows, services.config.roster_slots, (now / 1000) as i64).map_err(db)?;
     send(writer, 0, 2, &body)?;
     session.roster = rows;
@@ -410,7 +411,9 @@ fn publish_roster(
         1631,
         &[255, 255, 255, 255, 2, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    send(writer, 0, 1363, &[0, 0, 0, 0, 1])?;
+    if !primed {
+        send(writer, 0, 1363, &adventure.name_body().map_err(db)?)?;
+    }
     let shared = services
         .store
         .native_document("auction-mailbox")

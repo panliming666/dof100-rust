@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Durat
 
 mod roles;
 pub use roles::CharacterRecord;
+pub(crate) use roles::fatigue_day;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum StoreError {

@@ -1,0 +1,360 @@
+//! Actual C# AdventureAccount and complete native owner-roster read model.
+use crate::store::{CharacterRecord, NativeAccountSnapshot, StoreError, fatigue_day};
+use dof100_domain::{
+    FatigueDay,
+    native_adventure_mastery_level_display::observe_mastery_level,
+    native_adventure_progress::{
+        ADVENTURE_CAPSULE_CAP, ADVENTURE_POINT_INTERVAL, ADVENTURE_POINT_LIMIT, ADVENTURE_REQUIRED,
+    },
+    native_encoded_name::{VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile},
+};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+pub struct NativeAdventureProfile {
+    pub name: String,
+    pub level: u8,
+    pub experience: u64,
+    pub next: u64,
+    pub capsule: u64,
+    pub points: i32,
+    since: u32,
+    block: Vec<u8>,
+}
+fn unsigned(v: &Value, key: &str, default: u64) -> Result<u64, StoreError> {
+    v.get(key)
+        .map_or(Some(default), Value::as_u64)
+        .ok_or(StoreError::InvalidRecord)
+}
+fn integer(v: &Value, key: &str, default: i32) -> Result<i32, StoreError> {
+    v.get(key)
+        .map_or(Some(default), Value::as_i64)
+        .and_then(|n| i32::try_from(n).ok())
+        .ok_or(StoreError::InvalidRecord)
+}
+fn raw_growth(row: &CharacterRecord) -> Result<u8, StoreError> {
+    let mut grow = u8::try_from(unsigned(&row.state()?, "grow_type", 0)?)
+        .map_err(|_| StoreError::InvalidRecord)?;
+    if matches!(row.job, 9 | 10) && grow & 15 == 1 {
+        grow &= 0xf0;
+    }
+    Ok(grow)
+}
+fn branch(row: &CharacterRecord) -> Result<u8, StoreError> {
+    Ok(if matches!(row.job, 9 | 10) {
+        1
+    } else {
+        raw_growth(row)? & 15
+    })
+}
+fn stage(row: &CharacterRecord) -> Result<u8, StoreError> {
+    Ok(raw_growth(row)? >> 4 & 7)
+}
+fn codec() -> Result<VerifiedNativeNameProfile, StoreError> {
+    VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
+        .map_err(|_| StoreError::InvalidRecord)
+}
+fn encoded_prefix(text: &str, limit: usize) -> Result<Vec<u8>, StoreError> {
+    let codec = codec()?;
+    let mut bytes = Vec::new();
+    for c in text.chars() {
+        let encoded = codec
+            .encode_text(c.encode_utf8(&mut [0; 4]))
+            .map_err(|_| StoreError::InvalidRecord)?;
+        if bytes.len() + encoded.len() > limit {
+            break;
+        }
+        bytes.extend(encoded);
+    }
+    Ok(bytes)
+}
+fn i32_at(out: &mut [u8], at: usize, value: i32) {
+    out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+fn u32_at(out: &mut [u8], at: usize, value: u32) {
+    out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+fn u64_at(out: &mut [u8], at: usize, value: u64) {
+    out[at..at + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+impl NativeAdventureProfile {
+    pub fn from_snapshot(snapshot: &NativeAccountSnapshot, now: i64) -> Result<Self, StoreError> {
+        if !(0..=253_402_271_999).contains(&now)
+            || snapshot
+                .characters
+                .iter()
+                .any(|r| r.account_id != snapshot.account.id)
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+        let account = &snapshot.account.id;
+        let name = snapshot
+            .globals
+            .get("AdventureGroups")
+            .and_then(|v| v.get(account))
+            .map_or(Some(""), Value::as_str)
+            .ok_or(StoreError::InvalidRecord)?
+            .to_owned();
+        let empty = json!({});
+        let data = snapshot
+            .globals
+            .get("AdventureAccounts")
+            .and_then(|v| v.get(account))
+            .unwrap_or(&empty);
+        if !data.is_object() {
+            return Err(StoreError::InvalidRecord);
+        }
+        let day = FatigueDay::from_unix_seconds(now).ordinal();
+        let service_date = fatigue_day(day)
+            .parse::<i32>()
+            .map_err(|_| StoreError::InvalidRecord)?;
+        let month = service_date / 100;
+        let same_month = integer(data, "Month", 0)? == month;
+        let week = (day - FatigueDay::from_unix_seconds(1_519_257_600).ordinal()) / 7;
+        let capsule = if i64::from(integer(data, "CapsuleWeek", 0)?) == week {
+            unsigned(data, "Capsule", 0)?.min(ADVENTURE_CAPSULE_CAP)
+        } else {
+            0
+        };
+        let mut base = unsigned(data, "Retired", 0)?.saturating_add(unsigned(data, "Extra", 0)?);
+        for row in &snapshot.characters {
+            base = base.saturating_add(row.effective_experience()?);
+        }
+        let earned = base.saturating_sub(unsigned(data, "Redeemed", 0)?);
+        let mut balance = earned / 100 * 30 + earned % 100 * 30 / 100;
+        let units = balance / ADVENTURE_POINT_INTERVAL;
+        let held = integer(data, "Crystals", 0)?;
+        if !(0..=ADVENTURE_POINT_LIMIT).contains(&held) {
+            return Err(StoreError::InvalidRecord);
+        }
+        let points = ADVENTURE_POINT_LIMIT
+            .min(held + units.saturating_sub(unsigned(data, "Settled", 0)?).min(250) as i32);
+        let mut level = 1usize;
+        while level < 40 && balance >= ADVENTURE_REQUIRED[level + 1] {
+            level += 1;
+            balance -= ADVENTURE_REQUIRED[level];
+        }
+        let experience = if level == 40 { 0 } else { balance };
+        let next = if level == 40 {
+            0
+        } else {
+            ADVENTURE_REQUIRED[level + 1]
+        };
+        let mut since = integer(data, "CreatedDate", 0)?;
+        if since == 0 {
+            let mut first = if snapshot.account.created > 0 && snapshot.account.created <= now {
+                snapshot.account.created
+            } else {
+                now
+            };
+            for row in &snapshot.characters {
+                let created = row
+                    .state()?
+                    .get("created")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                if created > 0 && created <= now {
+                    first = first.min(created);
+                }
+            }
+            // Adventure registration date uses China midnight, not the fatigue boundary.
+            since = fatigue_day(FatigueDay::from_unix_seconds(first + 6 * 3600).ordinal())
+                .parse()
+                .map_err(|_| StoreError::InvalidRecord)?;
+        }
+        let mut block = vec![0; 0x1d68];
+        i32_at(&mut block, 0, level as i32);
+        u64_at(&mut block, 8, experience);
+        let record = data
+            .get("Record")
+            .filter(|v| !v.is_null())
+            .unwrap_or(&empty);
+        for (field, at) in [
+            ("Recommended", 0x10),
+            ("Fiend", 0x20),
+            ("Prey", 0x24),
+            ("Sirocco", 0x1d0c),
+            ("Ozma", 0x1d10),
+        ] {
+            i32_at(&mut block, at, integer(record, field, 0)?);
+        }
+        i32_at(&mut block, 0x14, integer(data, "LoginDays", 0)?);
+        let mut mastery = BTreeMap::new();
+        const COUNTS: [u8; 16] = [6, 5, 6, 6, 5, 5, 5, 5, 6, 1, 1, 6, 5, 5, 5, 5];
+        for row in &snapshot.characters {
+            let b = branch(row)?;
+            let eligible = row.level >= 100
+                && if matches!(row.job, 9 | 10) {
+                    stage(row)? >= 1
+                } else {
+                    b > 0 && COUNTS.get(usize::from(row.job)).is_some_and(|&n| b < n)
+                };
+            if eligible {
+                let raw = data
+                    .get("MasteryByCharacter")
+                    .and_then(|v| v.get(row.id.to_string()))
+                    .map_or(Some(0), Value::as_u64)
+                    .ok_or(StoreError::InvalidRecord)?;
+                mastery.insert(
+                    row.id,
+                    observe_mastery_level(Some(raw))
+                        .map_err(|_| StoreError::InvalidRecord)?
+                        .displayed_level,
+                );
+            }
+        }
+        let mut members = Vec::new();
+        const FLAGS: [u8; 16] = [62, 30, 62, 62, 30, 30, 30, 30, 62, 2, 2, 62, 30, 30, 30, 30];
+        for row in &snapshot.characters {
+            let b = branch(row)?;
+            let s = stage(row)?;
+            if row.level >= 90
+                && matches!(s, 2 | 3)
+                && b < 8
+                && FLAGS
+                    .get(usize::from(row.job))
+                    .is_some_and(|&v| v & (1 << b) != 0)
+            {
+                members.push((row, s));
+            }
+        }
+        members.sort_by(|(a, sa), (b, sb)| {
+            sb.cmp(sa)
+                .then(b.level.cmp(&a.level))
+                .then(a.slot.cmp(&b.slot))
+                .then(a.id.cmp(&b.id))
+        });
+        let mut best = members.iter().map(|&(row, _)| row).collect::<Vec<_>>();
+        best.sort_by_key(|row| {
+            (
+                std::cmp::Reverse(mastery.get(&row.id).copied().unwrap_or(0)),
+                row.id,
+            )
+        });
+        if let Some(row) = best.first() {
+            let value = mastery.get(&row.id).copied().unwrap_or(0);
+            if value > 0 {
+                block[0x38] = row.job;
+                block[0x39] = branch(row)?;
+                u32_at(&mut block, 0x3c, value);
+            }
+        }
+        let mut collection: BTreeMap<u16, Vec<&CharacterRecord>> = BTreeMap::new();
+        for (row, _) in members {
+            collection
+                .entry(u16::from(row.job) * 16 + u16::from(branch(row)?))
+                .or_default()
+                .push(row);
+        }
+        block[0x44..0x46].copy_from_slice(
+            &(snapshot.characters.len().min(usize::from(u16::MAX)) as u16).to_le_bytes(),
+        );
+        for (index, (key, rows)) in collection.iter().take(100).enumerate() {
+            let chosen = data
+                .get("Display")
+                .and_then(|v| v.get(key.to_string()))
+                .and_then(Value::as_u64);
+            let row = rows
+                .iter()
+                .copied()
+                .find(|r| Some(u64::from(r.id)) == chosen)
+                .unwrap_or(rows[0]);
+            let entry = &mut block[0x48 + index * 52..0x48 + (index + 1) * 52];
+            entry[0] = row.job;
+            entry[1] = branch(row)?;
+            let state = row.state()?;
+            let weapon = state
+                .get("equipment")
+                .and_then(Value::as_array)
+                .and_then(|rows| {
+                    rows.iter()
+                        .find(|r| r.get(0).and_then(Value::as_i64) == Some(11))
+                })
+                .and_then(|r| r.get(1))
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u32;
+            u32_at(entry, 4, weapon);
+            i32_at(entry, 8, i32::from(row.id));
+            let name = encoded_prefix(&row.name, 29)?;
+            entry[12..12 + name.len()].copy_from_slice(&name);
+            entry[42] = row.level.clamp(1, 100);
+            entry[44..46].copy_from_slice(&u16::from(stage(row)?).to_le_bytes());
+            u32_at(entry, 48, mastery.get(&row.id).copied().unwrap_or(0));
+        }
+        u64_at(&mut block, 0x1498, points as u64);
+        u64_at(
+            &mut block,
+            0x14a0,
+            if same_month {
+                integer(data, "Glory", 0)? as u64
+            } else {
+                0
+            },
+        );
+        u64_at(
+            &mut block,
+            0x14b0,
+            if same_month {
+                integer(data, "Coins", 0)? as u64
+            } else {
+                0
+            },
+        );
+        if same_month {
+            if let Some(purchases) = data.get("Purchases").filter(|v| !v.is_null()) {
+                let mut entries = BTreeMap::new();
+                for (key, count) in purchases.as_object().ok_or(StoreError::InvalidRecord)? {
+                    entries.insert(
+                        key.parse::<i32>().map_err(|_| StoreError::InvalidRecord)?,
+                        count
+                            .as_i64()
+                            .and_then(|v| i32::try_from(v).ok())
+                            .ok_or(StoreError::InvalidRecord)?,
+                    );
+                }
+                for (index, (id, count)) in entries.into_iter().take(256).enumerate() {
+                    i32_at(&mut block, 0x14c0 + index * 8, id);
+                    i32_at(&mut block, 0x14c4 + index * 8, count);
+                }
+            }
+        }
+        for i in 0..20u8 {
+            block[0x1cc0 + usize::from(i) * 3] = i;
+        }
+        u64_at(&mut block, 0x1d00, capsule);
+        Ok(Self {
+            name,
+            level: level as u8,
+            experience,
+            next,
+            capsule,
+            points,
+            since: since as u32,
+            block,
+        })
+    }
+    pub fn info_body(&self, actor: u16, reply: bool) -> Result<Vec<u8>, StoreError> {
+        let mut out = Vec::new();
+        if reply {
+            out.push(1);
+        }
+        out.extend(actor.to_le_bytes());
+        out.extend(self.since.to_le_bytes());
+        out.extend([0; 8]);
+        out.extend((self.block.len() as u32).to_le_bytes());
+        out.extend(&self.block);
+        let name = encoded_prefix(&self.name, 16)?;
+        out.extend((name.len() as u32).to_le_bytes());
+        out.extend(name);
+        out.extend([0; 9]);
+        Ok(out)
+    }
+    pub fn name_body(&self) -> Result<Vec<u8>, StoreError> {
+        let name = encoded_prefix(&self.name, 16)?;
+        let mut out = (name.len() as u32).to_le_bytes().to_vec();
+        out.extend(name);
+        out.push(1);
+        Ok(out)
+    }
+}

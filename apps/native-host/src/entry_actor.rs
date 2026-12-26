@@ -295,10 +295,7 @@ pub fn detailed_actor(
     body[3] = context.region;
     body[4] = context.channel;
     body[26..28].copy_from_slice(&row.id.to_le_bytes());
-    let exp = state
-        .get("exp")
-        .and_then(Value::as_u64)
-        .ok_or(StoreError::InvalidRecord)?;
+    let exp = row.effective_experience()?;
     body[28..36].copy_from_slice(
         &(if row.level >= 100 {
             5_317_313_722u64
