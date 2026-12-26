@@ -101,6 +101,7 @@ jobs:
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/rust.log
           grep -F 'NATIVE_AUTH_CSHARP_HTTP_MYSQL_PASS' artifacts/auth/rust.log
           grep -F 'CSHARP_ROLE_SOURCE_PASS' artifacts/auth/source.log
+          grep -F 'CSHARP_QUEST_PROGRESS_SOURCE_PASS' artifacts/auth/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test roles \
             actual_csharp_creation_roster_and_atomic_native_records -- --ignored --exact --nocapture --test-threads=1 \
             | tee artifacts/auth/roles.log

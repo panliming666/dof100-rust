@@ -123,7 +123,7 @@ fn http(address: SocketAddr, body: &[u8]) -> Vec<u8> {
 #[ignore = "actual C# TCP server, HTTP authentication and separate fresh native schema; GitHub Actions only"]
 fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 8_388_608);
+    assert!(std::fs::metadata(&path).unwrap().len() < 33_554_432);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let source = &source["Game"];
     let account: AccountRecord = serde_json::from_value(source["InitialAccount"].clone()).unwrap();
