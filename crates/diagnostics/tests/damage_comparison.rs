@@ -1,6 +1,6 @@
 use dof100_diagnostics::{
-    AttackInput, AttributeInput, COMPONENT_LIMIT, ComparisonError, ComparisonInput, ComparisonScores,
-    comparison_scores,
+    AttackInput, AttributeInput, COMPONENT_LIMIT, ComparisonError, ComparisonInput,
+    ComparisonScores, comparison_scores,
 };
 
 fn attribute(base_tenths: i32, flat: i32, percent: i32) -> AttributeInput {
