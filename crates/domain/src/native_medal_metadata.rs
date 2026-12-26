@@ -175,7 +175,10 @@ pub fn observed_medal_gem_fame_subtotal(
         if attributes.len() > MEDAL_GEM_ATTRIBUTE_LIMIT {
             return None;
         }
-        if attributes.iter().any(|attribute| accepted.contains(*attribute)) {
+        if attributes
+            .iter()
+            .any(|attribute| accepted.contains(*attribute))
+        {
             missing = true;
             continue;
         }

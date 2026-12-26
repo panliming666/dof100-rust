@@ -34,7 +34,10 @@ fn empty_markers_ignore_classification_and_preserve_initial_missing() {
         observed_medal_gem_fame_subtotal(&observations, true),
         result(0, true)
     );
-    assert_eq!(observed_medal_gem_fame_subtotal(&[], false), result(0, false));
+    assert_eq!(
+        observed_medal_gem_fame_subtotal(&[], false),
+        result(0, false)
+    );
 }
 
 #[test]
