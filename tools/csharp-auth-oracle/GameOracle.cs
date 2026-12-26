@@ -148,9 +148,9 @@ internal static class NativeGameOracle
                 await Exchange(stream,1,mid.ToArray(),1);
                 await Exchange(stream,4,[0,0],117);
                 await Exchange(stream,143,[],1);await Exchange(stream,1715,[],0);
-                await Exchange(stream,1715,heartbeat,5);await Exchange(stream,1715,heartbeat,1);
+                await Exchange(stream,1715,heartbeat,17);await Exchange(stream,1715,heartbeat,1);
                 await Exchange(stream,7,[],7);
-                await Exchange(stream,4,[0,0],117);await Exchange(stream,1715,heartbeat,5);
+                await Exchange(stream,4,[0,0],117);await Exchange(stream,1715,heartbeat,17);
                 await Exchange(stream,3,[0],1);
             }finally{townAuth.Stop();townStop.Cancel();townListener.Stop();await townAuthLoop;await townGameLoop;}
         }

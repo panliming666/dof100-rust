@@ -120,6 +120,7 @@ fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> 
         "BattlePass",
         "BladeSong",
         "RubyChests",
+        "SharedCollectBoxes",
     ] {
         if snapshot
             .globals

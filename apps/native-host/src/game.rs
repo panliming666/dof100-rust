@@ -418,6 +418,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                     send(&mut writer, 0, 21, view.available_quest21())?;
                     send(&mut writer, 0, 1370, &u32::from(row.level).to_le_bytes())?;
+                    // Source RestoreCollectBoxes sends all twelve grids after
+                    // task sync, with the selected default theme (12) last.
+                    // Pristine admission has no personal/shared box entries.
+                    for group in 1..=12 {
+                        send(
+                            &mut writer,
+                            0,
+                            1018,
+                            &[group, u8::from(group == 12), 0, 0, 0, 0, 1, 0],
+                        )?;
+                    }
                     session.entry_quest_pending = false;
                 }
             }
