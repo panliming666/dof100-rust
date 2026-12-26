@@ -116,3 +116,77 @@ pub const fn observed_medal_fame_fallback(rarity: i32) -> MedalFameFallback {
         missing: points == 0,
     }
 }
+
+/// Explicit resource bounds for this synthetic subtotal tool, not original
+/// gameplay socket or item limits.
+pub const MEDAL_GEM_OBSERVATION_LIMIT: usize = 64;
+pub const MEDAL_GEM_ATTRIBUTE_LIMIT: usize = 64;
+
+/// Caller-supplied classification only. This does not perform, imply or
+/// observe an actual item lookup or compatibility decision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreclassifiedMedalAttributes<'a> {
+    Unknown,
+    Incompatible,
+    Compatible(&'a [&'a str]),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedMedalGem<'a> {
+    /// Synthetic marker used only for the original nonpositive empty case.
+    pub occupancy_marker: i32,
+    pub attributes: PreclassifiedMedalAttributes<'a>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedMedalGemFameSubtotal {
+    pub subtotal: u32,
+    pub missing: bool,
+}
+
+/// Synthetic subtotal from accepted GrowthDungeons.WornFame.cs blob
+/// f7730e5efe8b6a33bcfb72c6ae9604e9355febc8, lines 83–94.
+///
+/// Process only preclassified observations, in order. A rejected or unknown
+/// observation does not change the set of already accepted attributes.
+/// Compare the supplied strings exactly (ordinal equality for valid text).
+/// Duplicates within a single observation do not count twice; only overlap
+/// with an earlier accepted observation excludes the new contribution.
+/// None means the finite tool input domain or numeric range was exceeded.
+/// This neither models nor authorizes any equipment or role operation.
+pub fn observed_medal_gem_fame_subtotal(
+    observations: &[ObservedMedalGem<'_>],
+    initial_missing: bool,
+) -> Option<ObservedMedalGemFameSubtotal> {
+    if observations.len() > MEDAL_GEM_OBSERVATION_LIMIT {
+        return None;
+    }
+    let mut accepted = std::collections::BTreeSet::<&str>::new();
+    let mut missing = initial_missing;
+    let mut subtotal = 0_i32;
+    for observation in observations {
+        if observation.occupancy_marker <= 0 {
+            continue;
+        }
+        let PreclassifiedMedalAttributes::Compatible(attributes) = observation.attributes else {
+            missing = true;
+            continue;
+        };
+        if attributes.len() > MEDAL_GEM_ATTRIBUTE_LIMIT {
+            return None;
+        }
+        if attributes
+            .iter()
+            .any(|attribute| accepted.contains(*attribute))
+        {
+            missing = true;
+            continue;
+        }
+        subtotal = subtotal.checked_add(20)?;
+        accepted.extend(attributes.iter().copied());
+    }
+    Some(ObservedMedalGemFameSubtotal {
+        subtotal: u32::try_from(subtotal).ok()?,
+        missing,
+    })
+}

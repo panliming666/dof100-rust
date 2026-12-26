@@ -121,6 +121,19 @@ impl RaidTimerView {
     pub const fn evildom_remaining_display_seconds(remaining_ticks: i64) -> u32 {
         clamped_ceil_positive_ticks(remaining_ticks, 3000)
     }
+
+    /// Display seconds from supplied Evildom observations (C# 997f246, Remaining).
+    /// Completion takes precedence; this does not determine whether a run completed.
+    pub const fn evildom_observed_remaining_display_seconds(
+        completed: bool,
+        remaining_ticks: i64,
+    ) -> u32 {
+        if completed {
+            0
+        } else {
+            Self::evildom_remaining_display_seconds(remaining_ticks)
+        }
+    }
 }
 
 const fn clamped_ceil_positive_ticks(ticks: i64, cap: u32) -> u32 {
