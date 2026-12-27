@@ -272,6 +272,21 @@ jobs:
           require_marker 'NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS mode=cross-role-fault selections=' artifacts/auth/selection-cross-role-tcp.log
           require_marker 'CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant=0' artifacts/auth/source.log
           require_marker 'CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant=1' artifacts/auth/source.log
+          parity selection_session_transaction actual_csharp_selection_all_stale_roster_native_tcp selection-stale-family-tcp NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=0 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=0' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=1 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=1' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=2 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=2' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=3 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=3' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=4 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=4' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=5 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=5' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=6 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=6' artifacts/auth/source.log
           require_marker CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_STALE_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS
