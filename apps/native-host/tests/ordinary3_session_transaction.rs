@@ -211,11 +211,25 @@ fn clear_faults(sql: &mut Conn) {
         sql.query_drop(format!("DROP TRIGGER IF EXISTS {name}"))
             .unwrap();
     }
+    sql.query_drop("DROP TABLE IF EXISTS ordinary_service_fault_audit")
+        .unwrap();
 }
-fn install_fault(sql: &mut Conn, case: &Value) {
+fn fault_hits(sql: &mut Conn) -> u64 {
+    sql.query_first("SELECT COUNT(*) FROM ordinary_service_fault_audit")
+        .unwrap()
+        .unwrap()
+}
+fn install_fault(sql: &mut Conn, case: &Value) -> String {
     let target = case["Target"].as_str().unwrap();
     let field = case["Field"].as_str();
     let id = case["PhysicalBeforeRow"]["Id"].as_u64().unwrap();
+    // Like the original Source audit, MyISAM retains a trigger hit when the
+    // signalled InnoDB update rolls back. An arbitrary SQL error is not a hit.
+    sql.query_drop(
+        "CREATE TABLE ordinary_service_fault_audit (field_name VARCHAR(32) NOT NULL) ENGINE=MyISAM",
+    )
+    .unwrap();
+    let mut legacy_comparison = "unconditional target".to_owned();
     let condition = if let Some(field) = field {
         let extract = |raw: &str| {
             format!(
@@ -236,6 +250,22 @@ fn install_fault(sql: &mut Conn, case: &Value) {
             hex.push(char::from(DIGITS[usize::from(byte & 15)]));
         }
         let literal = format!("CONVERT(0x{hex} USING utf8mb4)");
+        // Keep the former expression visible in Actions diagnostics. CAST AS
+        // CHAR inherits the connection collation, whereas CONVERT USING uses
+        // utf8mb4's default; a comparison error must not impersonate our fault.
+        legacy_comparison = match sql.query_first::<u8, _>(format!(
+            "SELECT {} <> {literal} FROM cn100_characters WHERE character_id={id}",
+            extract("snapshot_json")
+        )) {
+            Ok(value) => format!("unchanged-field={value:?}"),
+            Err(error) => format!("{error}"),
+        };
+        let extract = |raw: &str| {
+            format!(
+                "(COALESCE(CAST(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT({raw},'$.StateJson')),'$.{field}') AS CHAR CHARACTER SET utf8mb4),'null') COLLATE utf8mb4_bin)"
+            )
+        };
+        let literal = format!("({literal} COLLATE utf8mb4_bin)");
         if target == "role" {
             format!(
                 "NEW.character_id={id} AND {} <> {literal}",
@@ -258,7 +288,9 @@ fn install_fault(sql: &mut Conn, case: &Value) {
         "document" => "cn100_documents",
         _ => panic!("source fault target"),
     };
-    sql.query_drop(format!("CREATE TRIGGER ordinary_service_{target}_fault BEFORE UPDATE ON {table} FOR EACH ROW BEGIN IF {condition} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='real ordinary staged service failure'; END IF; END")).unwrap();
+    let field = field.unwrap_or("pickup");
+    sql.query_drop(format!("CREATE TRIGGER ordinary_service_{target}_fault BEFORE UPDATE ON {table} FOR EACH ROW BEGIN IF {condition} THEN INSERT INTO ordinary_service_fault_audit VALUES ('{field}'); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='real ordinary staged service failure'; END IF; END")).unwrap();
+    legacy_comparison
 }
 
 #[test]
@@ -454,7 +486,13 @@ fn actual_csharp_ordinary_three_session_sql_failures_partial_commits_and_disconn
             for wear in CombatEntropy::legal_outcomes() {
                 seed(&mut db, &account, case);
                 if actual_fault {
-                    install_fault(&mut db, case);
+                    let legacy = install_fault(&mut db, case);
+                    if example.is_none() {
+                        println!(
+                            "ORDINARY3_FAILURE_FIXTURE_DIAGNOSTIC case={} target={} field={} legacy-comparison={legacy}",
+                            case["Name"], case["Target"], case["Field"]
+                        );
+                    }
                 }
                 let initial = state(&store, &account, case);
                 let mut events = Vec::new();
@@ -465,13 +503,29 @@ fn actual_csharp_ordinary_three_session_sql_failures_partial_commits_and_disconn
                     &OrdinaryObservedCombat { loot: &loot, wear },
                     || now,
                     |batch| {
+                        if actual_fault
+                            && case["Field"] == "durability"
+                            && matches!(
+                                batch.stage,
+                                OrdinaryStage::Ground38 | OrdinaryStage::Experience37
+                            )
+                        {
+                            assert_eq!(
+                                fault_hits(&mut db),
+                                0,
+                                "durability fault must follow N38 and the committed N37: {}",
+                                case["Name"]
+                            );
+                        }
                         events.push(observe(batch));
                         Ok(())
                     },
                 );
+                let hits = if actual_fault { fault_hits(&mut db) } else { 0 };
                 clear_faults(&mut db);
                 let packets = flatten(events);
                 let same = result.close_transport == should_close
+                    && hits == u64::from(actual_fault)
                     && result.caught.is_empty() != expected_caught
                     && result.state.character.state().unwrap() == expected.state().unwrap()
                     && row(&mut db, expected.id).state().unwrap() == expected.state().unwrap()
@@ -495,7 +549,7 @@ fn actual_csharp_ordinary_three_session_sql_failures_partial_commits_and_disconn
                     && revision(&mut db) == case["AfterRevision"].as_i64().unwrap();
                 if example.is_none() {
                     example = Some(
-                        json!({"role":result.state.character,"runtime":result.state.runtime,"world":result.state.snapshot.globals,"revision":result.state.snapshot.revision,"close":result.close_transport,"caught":result.caught.iter().map(|e|format!("{:?}/{:?}",e.stage,e.error)).collect::<Vec<_>>(),"failure":result.failure.map(|e|format!("{:?}/{:?}",e.stage,e.error)),"packets":packets.iter().map(|p|json!([p.class,p.opcode,p.body])).collect::<Vec<_>>()}),
+                        json!({"role":result.state.character,"runtime":result.state.runtime,"world":result.state.snapshot.globals,"revision":result.state.snapshot.revision,"faultHits":hits,"close":result.close_transport,"caught":result.caught.iter().map(|e|format!("{:?}/{:?}",e.stage,e.error)).collect::<Vec<_>>(),"failure":result.failure.map(|e|format!("{:?}/{:?}",e.stage,e.error)),"packets":packets.iter().map(|p|json!([p.class,p.opcode,p.body])).collect::<Vec<_>>()}),
                     );
                 }
                 if same {
@@ -574,6 +628,6 @@ fn actual_csharp_ordinary_three_session_sql_failures_partial_commits_and_disconn
     }
     assert_eq!((count, closed, caught, disconnected), (26, 8, 8, 2));
     println!(
-        "NATIVE_ORDINARY3_SESSION_FAILURE_TRANSACTION_PASS cases={count} close-after-prefix={closed} source-caught-saves={caught} publisher-disconnects={disconnected} no-atomic-XP-wear=true"
+        "NATIVE_ORDINARY3_SESSION_FAILURE_TRANSACTION_PASS cases={count} close-after-prefix={closed} source-caught-saves={caught} publisher-disconnects={disconnected} no-atomic-XP-wear=true selective-fault-audit=exact durability-follows-N37=true"
     );
 }
