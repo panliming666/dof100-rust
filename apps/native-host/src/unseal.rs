@@ -386,9 +386,11 @@ pub fn execute(
     };
     // Source CommitCharacterState compares the exact old state JSON, not just
     // semantic JSON equality. The store's world/row CAS closes a concurrent race.
-    if physical.state_json != selected.state_json {
+    let selected_physical = crate::selection_switch::source_selected_physical(&snapshot, selected)?;
+    if physical.state_json != selected_physical.state_json {
         return Ok(None);
     }
+    next = crate::selection_switch::source_selected_physical(&snapshot, &next)?;
     next = crate::selection_switch::commit_projection(&snapshot, physical, &next, now)?;
     let mut prepared =
         match store.save_native_world_stage(&snapshot, &next, &snapshot.globals, true) {
