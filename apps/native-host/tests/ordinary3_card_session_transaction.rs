@@ -420,7 +420,13 @@ fn actual_csharp_ordinary_three_card_service_independent_sql_stages() {
             }
             let all = published
                 .iter()
-                .flat_map(|p| p.packets.clone())
+                .flat_map(|p| p.packets.iter())
+                .map(|packet| EntryPacket {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                    body: packet.body.clone(),
+                    compressed: packet.compressed,
+                })
                 .collect::<Vec<_>>();
             if case["CacheBefore"] != case["MailboxBefore"] {
                 input_split += 1;
