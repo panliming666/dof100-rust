@@ -44,9 +44,9 @@ internal static class NativeSelectionWarmOracle
     // the same isolated preview schema, leaving their original seed untouched.
     // C469/N402 is a real serialized dispatcher barrier, so no guessed C4
     // frame count or timeout-as-success is required.
-    private static async Task<object> ReadTcp(string connection,FileLog log,string output,CharRow prototype,bool reconnect=false)
+    private static async Task<object> ReadTcp(string connection,FileLog log,string output,CharRow prototype,bool reconnect=false,bool landing=false)
     {
-        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,reconnect?"selection-reconnect-tcp-preview":"selection-warm-tcp-preview"));
+        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,landing?"selection-reconnect-landing-tcp-preview":reconnect?"selection-reconnect-tcp-preview":"selection-warm-tcp-preview"));
         var store=fixture.Store;string preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
         var row=NativeSelectionMutationsOracle.Seed(store,prototype,0);
         var clean=JsonNode.Parse(CharStore.NewState(0,20,1))!.AsObject();
@@ -126,10 +126,45 @@ internal static class NativeSelectionWarmOracle
             if(reconnect){
                 async Task Exit(NetworkStream stream,byte reason){await Exchange(stream,3,[reason],1);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));byte[] end=new byte[1];if(await stream.ReadAsync(end,timeout.Token)!=0)throw new InvalidDataException("Original C3 did not retire old session");}
                 async Task<TcpClient> ChannelConnect(){sequence=0;var client=new TcpClient();await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);var wire=client.GetStream();operations.Add(new{Kind="connect",Responses=await Read(wire,1),Now=Now(),Tick=Environment.TickCount64});byte[] report=new byte[31];BinaryPrimitives.WriteInt32LittleEndian(report.AsSpan(15),12);Encoding.ASCII.GetBytes("aabbccddee10").CopyTo(report,19);await Exchange(wire,2,report,1);return client;}
+                if(landing){
+                    async Task<TcpClient> Login585(string mac,bool expected){sequence=0;var client=new TcpClient();await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);var wire=client.GetStream();operations.Add(new{Kind="connect",Responses=await Read(wire,1),Now=Now(),Tick=Environment.TickCount64});byte[] early=Packet(8,[]);await wire.WriteAsync(early);operations.Add(new{Kind="send",Request=early,Now=Now(),Tick=Environment.TickCount64});await Task.Delay(100);await Exchange(wire,585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray(),expected?7:3);return client;}
+                    async Task<byte[][]> Command(NetworkStream wire,ushort op,byte[] input){byte[] request=Packet(op,input).Concat(Packet(469,[])).ToArray();long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(request);var frames=new List<byte[]>();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));for(int i=0;i<600;i++){var frame=await Wire.ReadServerFrameAsync(wire,timeout.Token);frames.Add(frame);if(frame[0]==0&&BitConverter.ToUInt16(frame,1)==402)break;}if(frames[^1][0]!=0||BitConverter.ToUInt16(frames[^1],1)!=402)throw new InvalidDataException("Original landing command did not reach its actual dispatcher barrier");operations.Add(new{Kind="exchange",Request=request,Responses=frames,Now=now,Tick=tick});return frames.ToArray();}
+                    byte[] Area(){var input=new byte[10];BitConverter.GetBytes(38u).CopyTo(input,0);input[4]=2;BitConverter.GetBytes((ushort)300).CopyTo(input,5);BitConverter.GetBytes((ushort)250).CopyTo(input,7);input[9]=5;return input;}
+                    byte[] Move(){var input=new byte[7];BitConverter.GetBytes((ushort)450).CopyTo(input,0);BitConverter.GetBytes((ushort)234).CopyTo(input,2);input[4]=5;return input;}
+                    void Checkpoint(string label){var w=World(preview);operations.Add(new{Kind="landing-checkpoint",Label=label,w.Revision,w.Globals,Row=Physical(preview,row.Id),Now=Now(),Tick=Environment.TickCount64});}
+                    await Exit(tcp,1);Checkpoint("handoff-issued");
+                    // Wrong verified MAC cannot take the existing handoff; the actual
+                    // matching C585 is subsequently allowed, without a new HTTP login.
+                    using(var wrong=await Login585("aabbccddee99",false)){await Exchange(wrong.GetStream(),4,BitConverter.GetBytes(index),4);}Checkpoint("mismatched-no-write");
+                    using(var first=await Login585("aabbccddee10",true)){
+                        await Select(first.GetStream(),index);
+                        var resetArea=await Command(first.GetStream(),36,Area());
+                        if(!resetArea.Any(p=>p[0]==0&&BitConverter.ToUInt16(p,1)==23&&BitConverter.ToUInt32(p,18)==38&&p[22]==1&&BitConverter.ToUInt16(p,23)==450&&BitConverter.ToUInt16(p,25)==234))throw new InvalidDataException("Original reconnect did not publish corrected area");
+                        var denied=await Command(first.GetStream(),16,[3,0,0,0,0]);
+                        if(!denied.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==16&&p[16]==0))throw new InvalidDataException("Original stale area replay wrongly admitted ordinary3");
+                        Checkpoint("replay-c36-keeps-login-room");
+                        // Repeating C585 cannot reuse the consumed ticket, even while
+                        // the authorized selected owner remains online.
+                        using(var repeated=await Login585("aabbccddee10",false)){await Exchange(repeated.GetStream(),4,BitConverter.GetBytes(index),4);}Checkpoint("used-no-write");
+                        await Exit(first.GetStream(),1);
+                    }
+                    using(var second=await Login585("aabbccddee10",true)){
+                        await Select(second.GetStream(),index);
+                        var moved=await Command(second.GetStream(),35,Move());if(moved.Length!=1)throw new InvalidDataException("Original C35 must be silent here");
+                        var movedArea=await Command(second.GetStream(),36,Area());if(!movedArea.Any(p=>p[0]==0&&BitConverter.ToUInt16(p,1)==23&&BitConverter.ToUInt32(p,18)==38&&p[22]==2&&BitConverter.ToUInt16(p,23)==300&&BitConverter.ToUInt16(p,25)==250))throw new InvalidDataException("Original movement clear did not restore ordinary gate");Checkpoint("c35-clears-replay-then-area");
+                        var beforeEntry=Physical(preview,row.Id);var entry=await Command(second.GetStream(),16,[3,0,0,0,0]);
+                        if(!entry.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==16&&p[16]==1)||CharStore.GetFatigue(Physical(preview,row.Id))!=CharStore.GetFatigue(beforeEntry)-1)throw new InvalidDataException("Original reconnect route did not enter ordinary3/debit exactly one fatigue");
+                        Checkpoint("ordinary3-entered");await Exit(second.GetStream(),1);
+                    }
+                    Checkpoint("expiry-issued");await Task.Delay(30500);
+                    using(var expired=await Login585("aabbccddee10",false)){await Exchange(expired.GetStream(),4,BitConverter.GetBytes(index),4);}Checkpoint("expired-no-write");
+                    final=Physical(preview,row.Id);after=World(preview);
+                }else{
                 await Exit(tcp,1);
                 using(var reconnected=await ChannelConnect()){await Select(reconnected.GetStream(),index);await Exit(reconnected.GetStream(),0);}
                 var old=World(preview);using(var noTicket=await ChannelConnect()){await Exchange(noTicket.GetStream(),4,BitConverter.GetBytes(index),4);}
                 final=Physical(preview,row.Id);after=World(preview);if(after.Revision!=old.Revision)throw new InvalidDataException("Unapproved reconnect changed original world");
+                }
                 requestedFixed=null;currentFixed=null;
             }else{
             var selected=store.ListCharacters(row.AccountId).Single(r=>r.Id==row.Id);
@@ -148,7 +183,7 @@ internal static class NativeSelectionWarmOracle
                 throw new InvalidOperationException("Stale original C4 improperly saved old elapsed rest");
             }
         } finally {auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-        Console.WriteLine(reconnect?"CSHARP_SELECTION_RECONNECT_TCP_SOURCE_PASS ordinary=true authorized-switch=true normal-exit-no-ticket=true actual-network=true":"CSHARP_SELECTION_STALE_TCP_SOURCE_PASS positive-pool=true raw-equal-stale=true original-network=true");
+        Console.WriteLine(landing?"CSHARP_SELECTION_RECONNECT_LANDING_TCP_SOURCE_PASS c585=authorized c35=clears-replay c36=area-corrected c16=ordinary3-entry no-write-mismatch-used-expired=true":reconnect?"CSHARP_SELECTION_RECONNECT_TCP_SOURCE_PASS ordinary=true authorized-switch=true normal-exit-no-ticket=true actual-network=true":"CSHARP_SELECTION_STALE_TCP_SOURCE_PASS positive-pool=true raw-equal-stale=true original-network=true");
         return new{Account=account,AllAccounts=accounts,AllCharacters=all,InputRoster=all.Where(r=>r.AccountId==row.AccountId).OrderBy(r=>r.Slot).ToArray(),InputRevision=before.Revision,InputGlobals=before.Globals,DocumentsBefore=docs,Operations=operations,RequestedFixedRevision=requestedFixed,CurrentFixedRevision=currentFixed,Final=final,AfterRevision=after.Revision,AfterGlobals=after.Globals};
     }
     private static async Task<object> ReadColdTcp(string connection,FileLog log,string output)
@@ -233,6 +268,6 @@ internal static class NativeSelectionWarmOracle
                 stream.Observe=null;var after=World(preview);var saves=Saves(preview);var item=new{Name=$"selection-warm-{variant}",Variant=variant,FaultInjected=variant==4,BeforeMillis=started,AfterMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),TickBefore=tick,TickAfter=Environment.TickCount64,PostTick=postTick,Account=owner,AllAccounts=accounts,AllCharacters=all,InputSequence=inputSequence,Input=input,InputRevision=world.Revision,InputGlobals=world.Globals,InputRoster=all.Where(role=>role.AccountId==row.AccountId).OrderBy(role=>role.Slot).ToArray(),InputRequestedFixedRevision=requestedFixed,InputCurrentFixedRevision=currentFixed,InputSelected=inputSelected,InputSessionRoster=inputSessionRoster,InputRuntime=inputRuntime,InputAdventure=inputAdventure,InputAuctionCache=inputAuction,InputOptionsDue=options,InputQuestPending=pending,InputRestCache=rest,DocumentsBefore=documents,DocumentsAfter=Documents(preview),Captures=captures,Frames=frames.ToArray(),CoreFrames=core.ToArray(),PostFrames=post.ToArray(),WorldSaves=saves,Final=Physical(preview,row.Id),AfterCharacters=Rows(preview,store),AfterRevision=after.Revision,AfterGlobals=after.Globals,Runtime=NativeRoomLoadingOracle.View(s),AdventureAfter=Adventure(s),RestAfter=Rest(game,s),EntryQuestSyncPending=s.EntryQuestSyncPending,Scene=Scene(store,s),Error=error};cases.Add(item);Audit(preview,row.Id,false);
             } finally {stream.Observe=null;LeaveFault(preview,oldId,false);Audit(preview,row.Id,false);s.Stream=null;unregister.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).Take(2).ToArray(),HeaderCases=cases.Skip(9).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype),ColdTcpCase=await ReadColdTcp(connection,log,output),ReconnectTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true)};
+        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).Take(2).ToArray(),HeaderCases=cases.Skip(9).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype),ColdTcpCase=await ReadColdTcp(connection,log,output),ReconnectTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true),ReconnectLandingTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true,landing:true)};
     }
 }

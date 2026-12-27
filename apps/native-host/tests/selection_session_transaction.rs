@@ -1147,9 +1147,16 @@ fn actual_csharp_selection_ordinary_reconnect_native_tcp() {
     run_native_selection_tcp("reconnect");
 }
 
+#[test]
+#[ignore = "C585 trusted handoff and real C36/C35/C16 area boundary; GitHub Actions only"]
+fn actual_csharp_selection_reconnect_landing_native_tcp() {
+    run_native_selection_tcp("landing");
+}
+
 fn run_native_selection_tcp(mode: &str) {
     let cold = mode == "cold";
-    let reconnect = mode == "reconnect";
+    let landing = mode == "landing";
+    let reconnect = mode == "reconnect" || landing;
     use dof100_native_host::{
         auth::{AuthService, PendingLogins},
         auth_http::{AuthHttpServer, HostClock},
@@ -1208,6 +1215,7 @@ fn run_native_selection_tcp(mode: &str) {
     let case = &source["Game"]["SelectionWarm"][match mode {
         "cold" => "ColdTcpCase",
         "reconnect" => "ReconnectTcpCase",
+        "landing" => "ReconnectLandingTcpCase",
         _ => "TcpCase",
     }];
     if cold {
@@ -1252,6 +1260,7 @@ fn run_native_selection_tcp(mode: &str) {
     let mut selections = 0;
     let mut mutations = 0;
     let mut checkpoints = 0;
+    let mut last_landing_checkpoint: Option<(i64, Value, CharacterRecord)> = None;
     let mut exits = 0;
     let mut first_arad = None;
     let operations = case["Operations"].as_array().unwrap();
@@ -1404,6 +1413,49 @@ fn run_native_selection_tcp(mode: &str) {
                 }
                 checkpoints += 1;
             }
+            "landing-checkpoint" => {
+                assert!(landing);
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                let row: CharacterRecord =
+                    serde_json::from_value(operation["Row"].clone()).unwrap();
+                let physical = snapshot.characters.iter().find(|v| v.id == row.id).unwrap();
+                equal(physical, &row, "reconnect landing durable character");
+                let label = operation["Label"].as_str().unwrap();
+                assert_eq!(
+                    snapshot.revision,
+                    operation["Revision"].as_i64().unwrap(),
+                    "{label} actual revision"
+                );
+                assert_eq!(
+                    snapshot.globals, operation["Globals"],
+                    "{label} actual globals"
+                );
+                if let Some((revision, globals, previous)) = &last_landing_checkpoint {
+                    if label.ends_with("no-write") || label == "replay-c36-keeps-login-room" {
+                        assert_eq!(snapshot.revision, *revision, "{label} must not save");
+                        assert_eq!(&snapshot.globals, globals);
+                        equal(
+                            physical,
+                            previous,
+                            "rejected/mismatched/expired handoff cannot mutate role",
+                        );
+                    }
+                    if label == "ordinary3-entered" {
+                        assert_eq!(
+                            physical.state().unwrap()["fatigue"].as_i64().unwrap() + 1,
+                            previous.state().unwrap()["fatigue"].as_i64().unwrap()
+                        );
+                        assert_eq!(
+                            snapshot.revision,
+                            *revision + 1,
+                            "ordinary3 fatigue debit exactly one write"
+                        );
+                    }
+                }
+                last_landing_checkpoint =
+                    Some((snapshot.revision, snapshot.globals, physical.clone()));
+                checkpoints += 1;
+            }
             "mutation" => {
                 let expected: CharacterRecord =
                     serde_json::from_value(operation["Row"].clone()).unwrap();
@@ -1450,7 +1502,9 @@ fn run_native_selection_tcp(mode: &str) {
         );
         return;
     }
-    if reconnect {
+    if landing {
+        assert_eq!((selections, mutations, exits, checkpoints), (6, 0, 3, 8));
+    } else if reconnect {
         assert_eq!((selections, mutations, exits), (3, 0, 2));
     } else {
         assert_eq!((selections, mutations), (2, 1));
@@ -1472,6 +1526,12 @@ fn run_native_selection_tcp(mode: &str) {
     drop(connection);
     game.stop();
     auth.stop();
+    if landing {
+        println!(
+            "NATIVE_SELECTION_RECONNECT_LANDING_TCP_CSHARP_PASS selections={selections} frames={compared} checkpoints={checkpoints} c585=authorized c35=clears-replay c36=area-corrected c16=ordinary3-entry no-write-mismatch-used-expired=true"
+        );
+        return;
+    }
     if reconnect {
         println!(
             "NATIVE_SELECTION_RECONNECT_TCP_CSHARP_PASS selections={selections} frames={compared} ordinary=true authorized-exit=true normal-exit-no-ticket=true"
