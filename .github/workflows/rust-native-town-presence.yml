@@ -227,3 +227,5 @@ jobs:
           name: native-town-presence-${{ github.sha }}-${{ github.run_attempt }}
           path: artifacts/town-presence
           if-no-files-found: error
+
+# Endpoint parity retry retaining source C4 empty party frame.
