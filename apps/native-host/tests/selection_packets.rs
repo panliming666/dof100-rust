@@ -805,7 +805,7 @@ fn actual_csharp_selection_stale_roster_refreshes_only_after_unregistration() {
     let cases = source["Game"]["SelectionWarm"]["StaleCases"]
         .as_array()
         .unwrap();
-    assert_eq!(cases.len(), 1);
+    assert_eq!(cases.len(), 2);
     let mut frames = 0;
     for case in cases {
         assert!(case["Error"].is_null());
@@ -816,10 +816,22 @@ fn actual_csharp_selection_stale_roster_refreshes_only_after_unregistration() {
         let old: CharacterRecord = serde_json::from_value(case["InputSelected"].clone()).unwrap();
         let physical: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
         assert_eq!(old.id, physical.id);
-        assert_eq!(
-            old.state().unwrap()["gold"].as_i64().unwrap() + 1,
-            physical.state().unwrap()["gold"].as_i64().unwrap()
-        );
+        if case["Variant"] == 5 {
+            assert_eq!(
+                old.state().unwrap()["gold"].as_i64().unwrap() + 1,
+                physical.state().unwrap()["gold"].as_i64().unwrap()
+            );
+        } else {
+            assert_eq!(case["Variant"], 6);
+            assert_eq!(
+                old, physical,
+                "public role metadata and literal JSON can match while source's hidden fixed token is stale"
+            );
+            assert_ne!(
+                case["InputRequestedFixedRevision"],
+                case["InputCurrentFixedRevision"]
+            );
+        }
         let roster = case["InputSessionRoster"]
             .as_array()
             .unwrap()
@@ -845,8 +857,19 @@ fn actual_csharp_selection_stale_roster_refreshes_only_after_unregistration() {
         let current =
             dof100_native_host::selection_switch::source_selected_runtime(&snapshot, &physical)
                 .unwrap();
-        dof100_native_host::selection_session::validate_requested_roster(&snapshot, &current)
-            .unwrap();
+        let pool = &snapshot.globals["AccountFixedMaterials"][snapshot.account.id.as_str()];
+        if !pool.is_null() && pool["Revision"] != 0 {
+            assert_eq!(
+                dof100_native_host::selection_session::validate_requested_roster(
+                    &snapshot, &current
+                ),
+                Err(dof100_native_host::store::StoreError::RevisionConflict),
+                "the host has no serialized token proving this current nonzero source view version"
+            );
+        } else {
+            dof100_native_host::selection_session::validate_requested_roster(&snapshot, &current)
+                .unwrap();
+        }
         let mut same_values = current.clone();
         same_values.state_json =
             serde_json::to_string_pretty(&same_values.state().unwrap()).unwrap();
