@@ -30,7 +30,6 @@ use dof100_domain::FatigueDay;
 use dof100_domain::native_encoded_name::{
     VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
 };
-use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub struct EntryPacket {
