@@ -78,6 +78,7 @@ mails.Add(Letter(91,foreign.Id,foreignOwner,created,expire,items:1));
 var wireDoc=new JsonObject{["NextId"]=100,["Mails"]=mails,["BotGoldPool"]=5000000000L};
 var auctionType=typeof(GameServer).GetNestedType("AuctionState",BindingFlags.NonPublic)!;
 var typed=JsonSerializer.Deserialize(wireDoc.ToJsonString(),auctionType)!;
+if(source.ReadNativeDocument("auction-mailbox")!=null)throw new InvalidOperationException("Fresh inbox document required");
 source.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(typed,auctionType));
 
 var pending=new AuthPending();var game=new GameServer(cfg,source,log,pending);
