@@ -1,0 +1,23 @@
+# 普通 3 完整派发与独立保存边界
+
+固定权威为 C# dev `68d38fbd5e2a26e6cbef6a500325a27299ddac1f`。这里只增加组件、实际源派发证据和装配契约；宿主路由及数据库服务由主线接入，核心通过不代表完整网络路由已通过。
+
+## 源入口与证据
+
+`NativeOrdinaryThreeNetworkOracle.Read(connection, log, output, prototype)` 输出 `Game.OrdinaryThreeNetwork`。16 个 family 每组先走实际 C4→C16 普通3→C37，再实际完整 `DispatchAsync` 执行 C39 首报/复报及 C43 金币、装备首报/复报，共96条命令。等级包括1、10、17、69→70、99→100、100和49/59副职业升级边界。C43新增地面项标记 `InjectedGroundAuthority=true`，为受信任服务端地面权威夹具，不冒充本轮C39随机生成的物品；C39的 `ObservedLoot` 则为实际随机掉落。
+
+每条命令记录实际 SQL `PhysicalBeforeRow/PhysicalAfterRow`、`BeforeWorld/AfterWorld`、`BeforeRevision/AfterRevision`，运行态 `SelectedBefore/SelectedAfter`、`RuntimeBefore/RuntimeAfter`，完整 `SourceOwnerRoster`，`AdventureBefore/AdventureAfter`（含实际 `ChallengeMasteryLevel`、`LastMasteryExperience`、挑战缓存与刷新时钟），`MailboxBefore/MailboxAfter`，实际活动和拾取规则、时间范围及原始 `Frames`。
+
+`PublishTrace` 由源会话的观察流在每次实际写帧之后采样：保留完整原帧以及当时物理角色、Selected、世界 revision、房间和冒险团缓存。这是观察，不替换源派发方法、SQL保存或随机数。原默认活动配置保持原样，不把活动可见性伪设为关闭。
+
+## C39先后关系
+
+`GameServer.cs` C39：合法首次敌人先更新 Kills、任务/冒险团相关源处理，生成地面项并发 N38；之后低等级 `CharStore.AddExp` 经 `SaveRosterRow→SaveFile` 保存，满级走 `CreditMaxLevelAdventure`；重新从 store 读取 Selected 和名单，然后 N37、可能的 N19；再登记 RoomKills/KilledByMap；本房首次击杀才抽耐久并经独立 `CommitCharacterState` 保存，成功才发耐久N14。房间完成、事件与任务钩子继续其后原逻辑。
+
+经验保存抛异常时，之前N38与地面/击杀运行态已经发生，尚未登记房间已死集合；复报不等同于成功命令的幂等重报。耐久 `CommitCharacterState` 保存异常被该方法捕获并返回 null，已保存经验、N38/N37与已死集合保留，耐久N14省略，完整派发后置仍继续。两项不是一个原子事务。
+
+## 完整派发后置
+
+`GameServer.cs::DispatchTestSerializedAsync` 在 Core 返回后依序 ObserveTownTitle、UpdateTownRest、普通场景相关恢复、活动计时；跨100先 `EnsureLevel100MailAsync`，副职业等级变化再N205，然后共用 `SyncAdventureAfterCommandAsync`。C39/C43都使用该同一源后置方法，不存在教程专用的冒险团后置分支。纯装配可复用 `adventure_session::after_tutorial_command`，但必须比较实际完整派发帧、角色、邮箱和缓存后才开放范围。
+
+默认活动实际值随 Source case 导出；已启用且尚未实现的活动不能悄悄丢弃。Journey是C43核心内独立文档保存，先角色资产再Journey再ACK；不挪到全派发尾部。跨100邮件同样按原文档和角色保存边界处理，不并入C39经验/耐久的一次大事务。
