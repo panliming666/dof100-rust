@@ -254,6 +254,73 @@ impl ChallengeCatalog {
                 && (rule.item != 0 || rule.emotion != 0)
         }))
     }
+    /// Only the original capsule-cap challenge is admitted by the staged
+    /// source emotion-only claim. Other item/emotion grants retain their
+    /// existing conservative guard; this is not a generic reward bypass.
+    fn capsule_emotion57(rule: &Rule) -> bool {
+        rule.id == 57
+            && rule.kind == "adventure capsule"
+            && rule.goal == 10
+            && rule.item == 0
+            && rule.emotion == 38
+    }
+    pub(crate) fn has_unsupported_unclaimed_awards(
+        &self,
+        data: &Value,
+    ) -> Result<bool, StoreError> {
+        let state = ledger(data)?;
+        Ok(self.rules.iter().any(|rule| {
+            state.finished.contains_key(&rule.id)
+                && !state.claimed.contains(&rule.id)
+                && (rule.item != 0 || rule.emotion != 0)
+                && !Self::capsule_emotion57(rule)
+        }))
+    }
+
+    /// Original CharStore.ClaimAdventureChallenge emotion branch:
+    /// completed/unclaimed ledger entry -> independent SaveAdventureData,
+    /// no character inventory, no item grant, no Emotes-column rewrite.
+    pub(crate) fn claim_capsule_emotion57(
+        &self,
+        data: &Value,
+    ) -> Result<Option<Value>, StoreError> {
+        if !self.rules.iter().any(Self::capsule_emotion57) {
+            return Err(invalid());
+        }
+        let mut state = ledger(data)?;
+        if !state.finished.contains_key(&57) || !state.claimed.insert(57) {
+            return Ok(None);
+        }
+        let text = data["ChallengeState"].as_str().ok_or_else(invalid)?;
+        let mut encoded: Value =
+            serde_json::from_str(&state.serialize_with_order(text)?).map_err(|_| invalid())?;
+        let claimed = encoded["Claimed"].as_array_mut().ok_or_else(invalid)?;
+        // Source HashSet preserves the insertion order of existing distinct
+        // claims. Append only the verified 57; never sort/claim other rewards.
+        let mut seen = BTreeSet::new();
+        claimed.retain(|value| value.as_i64().is_some_and(|id| seen.insert(id)));
+        if !claimed.contains(&json!(57)) {
+            claimed.push(json!(57));
+        }
+        let mut next = data.clone();
+        next["ChallengeState"] = json!(encoded.to_string());
+        Ok(Some(next))
+    }
+
+    /// Source AdventureEmotions is a projection of claimed challenge rules,
+    /// not an independently persisted Emotes array.
+    pub fn claimed_emotions(&self, data: &Value) -> Result<Vec<i32>, StoreError> {
+        let state = ledger(data)?;
+        let mut emotions = self
+            .rules
+            .iter()
+            .filter(|rule| rule.emotion > 0 && state.claimed.contains(&rule.id))
+            .map(|rule| rule.emotion)
+            .collect::<Vec<_>>();
+        emotions.sort_unstable();
+        Ok(emotions)
+    }
+
     pub fn refresh_roster(
         &self,
         snapshot: &NativeAccountSnapshot,

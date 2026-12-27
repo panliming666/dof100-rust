@@ -65,6 +65,7 @@ impl NativeMysqlStore {
             return Err(StoreError::RevisionConflict);
         }
         let mut globals: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        let prior_globals = globals.clone();
         let previous = globals
             .get("AdventureAccounts")
             .and_then(|v| v.get(&account.id))
@@ -94,6 +95,7 @@ impl NativeMysqlStore {
             .as_object_mut()
             .ok_or_else(invalid)?;
         owner.insert(account.id.clone(), data.clone());
+        crate::legacy_fixed::preserve_globals(&prior_globals, &globals)?;
         let changed = previous.as_ref() != Some(&data);
         let next_revision = if changed {
             revision.checked_add(1).ok_or_else(invalid)?

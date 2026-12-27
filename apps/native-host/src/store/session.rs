@@ -661,6 +661,8 @@ impl NativeMysqlStore {
         if !with_mailbox && mailbox.is_some() {
             return Err(invalid());
         }
+        crate::legacy_fixed::preserve_globals(&snapshot.globals, &globals)?;
+        crate::legacy_fixed::preserve_row(&snapshot.globals, expected, &character)?;
         let mailbox_changed = mailbox != prior_mailbox;
         let changed = globals != snapshot.globals || character != *expected || mailbox_changed;
         if changed {

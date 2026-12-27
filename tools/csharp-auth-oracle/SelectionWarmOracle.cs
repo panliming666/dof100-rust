@@ -44,18 +44,27 @@ internal static class NativeSelectionWarmOracle
     // the same isolated preview schema, leaving their original seed untouched.
     // C469/N402 is a real serialized dispatcher barrier, so no guessed C4
     // frame count or timeout-as-success is required.
-    private static async Task<object> ReadTcp(string connection,FileLog log,string output,CharRow prototype,bool reconnect=false,bool landing=false,int opaque=-1)
+    private static async Task<object> ReadTcp(string connection,FileLog log,string output,CharRow prototype,bool reconnect=false,bool landing=false,int opaque=-1,int warm=-1,bool onlineOwner=false,int cross=-1)
     {
-        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,opaque>=0?$"selection-opaque-tcp-preview-{opaque}":landing?"selection-reconnect-landing-tcp-preview":reconnect?"selection-reconnect-tcp-preview":"selection-warm-tcp-preview"));
+        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,cross>=0?$"selection-cross-role-tcp-preview-{cross}":onlineOwner?"selection-online-owner-tcp-preview":warm>=0?$"selection-same-role-warm-tcp-preview-{warm}":opaque>=0?$"selection-opaque-tcp-preview-{opaque}":landing?"selection-reconnect-landing-tcp-preview":reconnect?"selection-reconnect-tcp-preview":"selection-warm-tcp-preview"));
         var store=fixture.Store;string preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
         CharRow row;
         if(opaque>=0){const string owner="opaque_ext";if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("New opaque extension account rejected");row=store.CreateCharacter(owner,"存档扩展测试",0,0,1)??throw new InvalidDataException("Original opaque extension character rejected");}
         else row=NativeSelectionMutationsOracle.Seed(store,prototype,0);
         var clean=JsonNode.Parse(CharStore.NewState(0,20,1))!.AsObject();
-        clean["tutorial_finished"]=true;clean["town_rest_seconds"]=reconnect||(opaque>=0&&opaque!=3)?0:600;clean["gold"]=100000;
-        clean["inventory"]=new JsonArray(new JsonArray(65,8474,1));
+        clean["tutorial_finished"]=true;clean["town_rest_seconds"]=reconnect||onlineOwner||(opaque>=0&&opaque!=3)?0:600;clean["gold"]=100000;
+        clean["inventory"]=onlineOwner?new JsonArray(new JsonArray(65,8474,1),new JsonArray(66,1065,1)):new JsonArray(new JsonArray(65,8474,1));
         clean[SkillSwitchCN.Key]=JsonSerializer.SerializeToNode(new SkillSwitchCN.Loadout(38,[new SkillSwitchCN.Part(12,0,65,8474,0,0,0)]));
         row=row with{Job=0,Level=20,StateJson=clean.ToJsonString()};Replace(store,row);
+        CharRow? peerRow=null;
+        if(cross>=0){
+            peerRow=store.CreateCharacter(row.AccountId,"同账号切换乙",0,1,1)??throw new InvalidDataException("Original cross-role peer creation failed");
+            var other=JsonNode.Parse(CharStore.NewState(0,25,1))!.AsObject();
+            other["tutorial_finished"]=true;other["town_rest_seconds"]=300;other["gold"]=200000;
+            other["inventory"]=new JsonArray(new JsonArray(65,1065,2));
+            other["accepted_quests"]=new JsonArray(3146);other["completed_quests"]=new JsonArray(3145);
+            peerRow=peerRow with{Job=0,Level=25,StateJson=other.ToJsonString()};Replace(store,peerRow);
+        }
         if(opaque<0||opaque==3)ChangeFixed(store,row,true);
         // Prime the real Arad/day/account data before the network fixture.
         // All random output is already durably owned by its original Source.
@@ -67,10 +76,27 @@ internal static class NativeSelectionWarmOracle
             await(Task)typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",Private)!.Invoke(prime,[stream,session,(ushort)4,BitConverter.GetBytes(index)])!;
             session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(prime,[session]);
         }
+        if(peerRow!=null){
+            using var stream=new MemoryStream();int primedPeerId=peerRow.Id;
+            var session=new GameSession{Authed=true,Account=row.AccountId,Roster=store.ListCharacters(row.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            var index=checked((ushort)session.Roster.FindIndex(role=>role.Id==primedPeerId));
+            await(Task)typeof(GameServer).GetMethod("DispatchAsync",Private)!.Invoke(prime,[stream,session,"selection-cross-peer-prime",(ushort)4,BitConverter.GetBytes(index)])!;
+            await(Task)typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",Private)!.Invoke(prime,[stream,session,(ushort)4,BitConverter.GetBytes(index)])!;
+            session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(prime,[session]);
+            peerRow=store.ListCharacters(row.AccountId).Single(r=>r.Id==primedPeerId);
+        }
         row=store.ListCharacters(row.AccountId).Single(r=>r.Id==row.Id);
-        var reset=JsonNode.Parse(row.StateJson)!.AsObject();reset["town_rest_seconds"]=reconnect||(opaque>=0&&opaque!=3)?0:600;
+        if(warm>=0||onlineOwner||peerRow!=null){
+            // The actual original mailbox implementation persists the
+            // initial unread message before starting the live host.
+            var field=typeof(GameServer).GetField("_auctionState",Private)!;var book=field.GetValue(prime)!;
+            typeof(GameServer).GetMethod("AppendAuctionMail",Private)!.Invoke(prime,[book,row.Id,row.AccountId,"赛丽亚",onlineOwner?"在线唯一领取见证":peerRow!=null?"跨角甲信":"选角缓存见证",onlineOwner?"仅当前角色持有者领取":peerRow!=null?"跨角共享邮箱":"同角色重选保留共享邮箱",onlineOwner?1234L:0L,0L,null,null,false]);
+            if(peerRow!=null)for(int n=0;n<2;n++)typeof(GameServer).GetMethod("AppendAuctionMail",Private)!.Invoke(prime,[book,peerRow.Id,row.AccountId,"赛丽亚",$"跨角乙信{n}","不同角色的未读计数",0L,0L,null,null,false]);
+        }
+        var reset=JsonNode.Parse(row.StateJson)!.AsObject();reset["town_rest_seconds"]=reconnect||onlineOwner||(opaque>=0&&opaque!=3)?0:600;
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
         row=(CharRow?)commit.Invoke(store,[row,reset.ToJsonString()])??throw new InvalidOperationException("TCP rest fixture rejected");
+        if(peerRow!=null){var other=JsonNode.Parse(peerRow.StateJson)!.AsObject();other["town_rest_seconds"]=300;peerRow=(CharRow?)commit.Invoke(store,[peerRow,other.ToJsonString()])??throw new InvalidOperationException("Original cross-role peer rest fixture rejected");}
         if(opaque>=0){
             var updated=JsonNode.Parse(row.StateJson)!.AsObject();if(opaque==1){updated["fatigue_day"]="20000101";updated["fatigue"]=12;}updated["last_public_town"]="bad-type-legacy-value";if(opaque==2){updated["hope_maze"]=4;updated["hope_ticket_123"]="bad-known-type";}
             // The original state keeps unknown nested properties, including
@@ -156,7 +182,102 @@ internal static class NativeSelectionWarmOracle
                 requestedFixed=null;currentFixed=null;
             }else{
             await Select(tcp,index);
-            if(reconnect){
+            if(cross>=0){
+                if(peerRow==null)throw new InvalidDataException("Original missing cross role");
+                int peerId=peerRow.Id;ushort peerIndex=checked((ushort)store.ListCharacters(row.AccountId).FindIndex(role=>role.Id==peerId));
+                var cacheField=typeof(GameServer).GetField("_auctionState",Private)!;var cached=cacheField.GetValue(game)!;
+                string initialCache=JsonSerializer.Serialize(cached,cached.GetType());
+                var initialized=World(preview);var initialA=Physical(preview,row.Id);var initialB=Physical(preview,peerId);
+                string documents=JsonSerializer.Serialize(Documents(preview));
+                string arad=initialized.Globals.GetProperty("AdventureAccounts").GetProperty(row.AccountId).GetProperty("AradState").GetString()!;
+                void Checkpoint(string label,int active){
+                    var w=World(preview);var rows=Rows(preview,store);var physical=rows.Where(r=>r.AccountId==row.AccountId).OrderBy(r=>r.Slot).ToArray();
+                    var logical=store.ListCharacters(row.AccountId);
+                    if(physical.Length!=2||logical.Count!=2||physical.Any(r=>CharStore.GetInventory(r).Any(i=>i.ItemId==3033))||logical.Any(r=>!CharStore.GetInventory(r).Any(i=>i.ItemId==3033)))throw new InvalidDataException("Original cross-role shared fixed pool is not logical-only");
+                    if(!game.IsOnline(active)||physical.Any(r=>r.Id!=active&&game.IsOnline(r.Id)))throw new InvalidDataException("Original cross-role owner adoption differs");
+                    if(w.Globals.GetProperty("AdventureAccounts").GetProperty(row.AccountId).GetProperty("AradState").GetString()!=arad||!ReferenceEquals(cached,cacheField.GetValue(game))||JsonSerializer.Serialize(cacheField.GetValue(game),cached.GetType())!=initialCache||JsonSerializer.Serialize(Documents(preview))!=documents)throw new InvalidDataException("Original cross role invalidated shared Arad/mailbox");
+                    operations.Add(new{Kind="cross-checkpoint",Label=label,Active=active,w.Revision,w.Globals,Rows=rows,Documents=Documents(preview),Cache=JsonSerializer.SerializeToElement(cached,cached.GetType()),WorldSaves=Saves(preview),Now=Now(),Tick=Environment.TickCount64});
+                }
+                if(CharStore.GetGold(initialA)!=100000||CharStore.GetGold(initialB)!=200000||!CharStore.GetInventory(initialA).Any(i=>i.ItemId==8474)||!CharStore.GetInventory(initialB).Any(i=>i.ItemId==1065))throw new InvalidDataException("Original cross-role private initial states were not distinct");
+                Audit(preview,row.Id,true);operations.Add(new{Kind="warm-audit-on",Now=Now(),Tick=Environment.TickCount64});Checkpoint("first-a",row.Id);
+                if(cross==1){LeaveFault(preview,row.Id,true);operations.Add(new{Kind="warm-fault-on",Now=Now(),Tick=Environment.TickCount64});}
+                await Task.Delay(2250);await Select(tcp,peerIndex);Checkpoint(cross==1?"a-fault-then-b":"a-saved-then-b",peerId);
+                var afterA=Physical(preview,row.Id);var afterB=Physical(preview,peerId);int left=JsonNode.Parse(afterA.StateJson)!["town_rest_seconds"]!.GetValue<int>();int otherLeft=JsonNode.Parse(afterB.StateJson)!["town_rest_seconds"]!.GetValue<int>();
+                if(cross==1?(left!=600||World(preview).Revision!=initialized.Revision):(left>=600||left<595||World(preview).Revision!=initialized.Revision+1))throw new InvalidDataException("Original cross-role A rest save boundary differs");
+                if(otherLeft!=300||CharStore.GetGold(afterB)!=200000||!CharStore.GetInventory(afterB).Any(i=>i.ItemId==1065)||CharStore.GetInventory(afterB).Any(i=>i.ItemId==8474))throw new InvalidDataException("Original B inherited A private state");
+                var privateA=JsonNode.Parse(initialA.StateJson)!.AsObject();var privateB=JsonNode.Parse(initialB.StateJson)!.AsObject();var adoptedB=JsonNode.Parse(afterB.StateJson)!.AsObject();
+                if(JsonNode.DeepEquals(privateA["accepted_quests"],privateB["accepted_quests"])&&JsonNode.DeepEquals(privateA["completed_quests"],privateB["completed_quests"]))throw new InvalidDataException("Original cross-role quests were not distinct");
+                foreach(string key in new[]{"accepted_quests","completed_quests",SkillSwitchCN.Key})if(!JsonNode.DeepEquals(privateB[key],adoptedB[key]))throw new InvalidDataException("Original B private quest/skill data should retain its own state: "+key);
+                if(cross==1){LeaveFault(preview,row.Id,false);operations.Add(new{Kind="warm-fault-off",Now=Now(),Tick=Environment.TickCount64});}
+                async Task Exit(NetworkStream wire){await Exchange(wire,3,[0],1);byte[] tail=new byte[1];using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));if(await wire.ReadAsync(tail,timeout.Token)!=0)throw new InvalidDataException("Original cross-role connection did not retire");}
+                await Exit(tcp);
+                using(var client=new TcpClient()){await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var wire=client.GetStream();byte[] header=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(header);await wire.WriteAsync(body);using var response=new MemoryStream();await wire.CopyToAsync(response);operations.Add(new{Kind="http",Body=body,Response=response.ToArray(),Now=now,Tick=tick});}
+                sequence=0;using(var client=new TcpClient()){await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);var wire=client.GetStream();operations.Add(new{Kind="connect",Responses=await Read(wire,1),Now=Now(),Tick=Environment.TickCount64});byte[] req=Packet(8,[]);await wire.WriteAsync(req);operations.Add(new{Kind="send",Request=req,Now=Now(),Tick=Environment.TickCount64});await Task.Delay(100);await Exchange(wire,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),7);await Exchange(wire,1,mid.ToArray(),1);await Select(wire,index);Checkpoint("relogin-a",row.Id);await Select(wire,peerIndex);Checkpoint("relogin-b",peerId);await Exit(wire);}
+                final=Physical(preview,row.Id);after=World(preview);requestedFixed=null;currentFixed=null;Audit(preview,row.Id,false);
+            }else if(onlineOwner){
+                var mailbox=JsonNode.Parse(store.ReadNativeDocument("auction-mailbox")!)!.AsObject();
+                ulong claimId=mailbox["Mails"]!.AsArray().Single(m=>m!["Title"]!.GetValue<string>()=="在线唯一领取见证")!["Id"]!.GetValue<ulong>();
+                byte[] Claim(){var data=new byte[12];BitConverter.GetBytes(1u).CopyTo(data,0);BitConverter.GetBytes(claimId).CopyTo(data,4);return data;}
+                byte[] Move(bool deposit){var data=new byte[28];data[0]=deposit?(byte)0:(byte)2;BitConverter.GetBytes(deposit?(ushort)66:(ushort)0).CopyTo(data,1);BitConverter.GetBytes(1065u).CopyTo(data,3);BitConverter.GetBytes(1u).CopyTo(data,7);data[11]=deposit?(byte)2:(byte)0;BitConverter.GetBytes(deposit?(ushort)0:(ushort)66).CopyTo(data,12);return data;}
+                byte[] Trade(){var data=new byte[11];BitConverter.GetBytes((ushort)row.Id).CopyTo(data,0);data[2]=1;BitConverter.GetBytes(456u).CopyTo(data,3);return data;}
+                byte[] TradeAnswer()=>Trade()[..7];byte[] TradeMove(){var data=Move(false);data[0]=4;return data;}
+                byte[] Area(){var input=new byte[10];BitConverter.GetBytes(38u).CopyTo(input,0);input[4]=2;BitConverter.GetBytes((ushort)300).CopyTo(input,5);BitConverter.GetBytes((ushort)250).CopyTo(input,7);input[9]=5;return input;}
+                async Task<TcpClient> LoginPeer(){using(var client=new TcpClient()){await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var wire=client.GetStream();byte[] header=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(header);await wire.WriteAsync(body);using var response=new MemoryStream();await wire.CopyToAsync(response);operations.Add(new{Kind="http",Body=body,Response=response.ToArray(),Now=now,Tick=tick});}
+                    sequence=0;var clientTcp2=new TcpClient();await clientTcp2.ConnectAsync((IPEndPoint)listener.LocalEndpoint);var wire2=clientTcp2.GetStream();operations.Add(new{Kind="connect",Responses=await Read(wire2,1),Now=Now(),Tick=Environment.TickCount64});byte[] req=Packet(8,[]);await wire2.WriteAsync(req);operations.Add(new{Kind="send",Request=req,Now=Now(),Tick=Environment.TickCount64});await Task.Delay(100);await Exchange(wire2,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),7);await Exchange(wire2,1,mid.ToArray(),1);return clientTcp2;}
+                async Task<byte[][]> Command(NetworkStream wire,ushort op,byte[] input){byte[] request=Packet(op,input).Concat(Packet(469,[])).ToArray();long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(request);var frames=new List<byte[]>();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));for(int i=0;i<600;i++){var p=await Wire.ReadServerFrameAsync(wire,timeout.Token);frames.Add(p);if(p[0]==0&&BitConverter.ToUInt16(p,1)==402)break;}if(frames[^1][0]!=0||BitConverter.ToUInt16(frames[^1],1)!=402)throw new InvalidDataException("Original online-owner command barrier not reached");operations.Add(new{Kind="exchange",Request=request,Responses=frames,Now=now,Tick=tick});return frames.ToArray();}
+                async Task Exit(NetworkStream wire){await Exchange(wire,3,[0],1);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));if(await wire.ReadAsync(new byte[1],timeout.Token)!=0)throw new InvalidDataException("Original owner connection did not retire");}
+                void Checkpoint(string label,bool online){if(game.IsOnline(row.Id)!=online)throw new InvalidDataException("Original online authority mismatch "+label);var w=World(preview);operations.Add(new{Kind="owner-checkpoint",Label=label,Online=online,w.Revision,w.Globals,Row=Physical(preview,row.Id),Documents=Documents(preview),Now=Now(),Tick=Environment.TickCount64});}
+                var original=World(preview);var originalRow=Physical(preview,row.Id);string originalDocs=JsonSerializer.Serialize(Documents(preview));Checkpoint("primary-online",true);
+                ushort primarySequence=sequence;operations.Add(new{Kind="suspend-connection",Now=Now(),Tick=Environment.TickCount64});
+                using(var duplicate=await LoginPeer()){
+                    var wire=duplicate.GetStream();byte[] queued=Packet(4,BitConverter.GetBytes(index)).Concat(Packet(95,Claim())).Concat(Packet(19,Move(true))).Concat(Packet(10,Trade())).Concat(Packet(36,Area())).ToArray();
+                    long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(queued);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));int read;
+                    try{read=await wire.ReadAsync(new byte[1],timeout.Token);}catch(IOException ex)when(ex.InnerException is SocketException){read=0;}
+                    if(read!=0)throw new InvalidDataException("Original competing C4 published or accepted delayed commands");operations.Add(new{Kind="owner-duplicate-close",Request=queued,Now=now,Tick=tick});
+                }
+                if(World(preview).Revision!=original.Revision||Physical(preview,row.Id).StateJson!=originalRow.StateJson||JsonSerializer.Serialize(Documents(preview))!=originalDocs)throw new InvalidDataException("Original competing queued traffic touched owner state");Checkpoint("competing-no-write",true);
+                operations.Add(new{Kind="resume-connection",Now=Now(),Tick=Environment.TickCount64});sequence=primarySequence;
+                var deposited=await Command(tcp,19,Move(true));if(!deposited.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==19&&p[16]==1)||CharStore.GetInventory(Physical(preview,row.Id)).Any(item=>item.Slot==66&&item.ItemId==1065))throw new InvalidDataException("Original primary lost legitimate asset move after competing failure");Checkpoint("primary-moved",true);
+                await Exchange(tcp,7,[],7);Checkpoint("primary-returned-roster",false);
+                primarySequence=sequence;operations.Add(new{Kind="suspend-connection",Now=Now(),Tick=Environment.TickCount64});
+                using(var newPeer=await LoginPeer()){
+                    var wire=newPeer.GetStream();await Select(wire,index);Checkpoint("new-authorized-owner",true);
+                    ushort currentSequence=sequence;operations.Add(new{Kind="owner-swap",Now=Now(),Tick=Environment.TickCount64});sequence=primarySequence;
+                    var prior=World(preview);var priorRow=Physical(preview,row.Id);string priorDocs=JsonSerializer.Serialize(Documents(preview));
+                    foreach(var late in new[]{(Op:(ushort)95,Body:Claim()),(Op:(ushort)19,Body:Move(false)),(Op:(ushort)10,Body:Trade()),(Op:(ushort)11,Body:TradeAnswer()),(Op:(ushort)19,Body:TradeMove()),(Op:(ushort)24,Body:Array.Empty<byte>()),(Op:(ushort)36,Body:Area())}){var response=await Command(tcp,late.Op,late.Body);if(!response.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==late.Op&&p[16]==0))throw new InvalidDataException("Original old roster socket lacked required denial "+late.Op);}
+                    await Exchange(tcp,7,[],7);await Exit(tcp);if(World(preview).Revision!=prior.Revision||Physical(preview,row.Id).StateJson!=priorRow.StateJson||JsonSerializer.Serialize(Documents(preview))!=priorDocs)throw new InvalidDataException("Original old socket altered the new owner");Checkpoint("old-late-and-exit-no-write",true);
+                    operations.Add(new{Kind="resume-connection",Now=Now(),Tick=Environment.TickCount64});sequence=currentSequence;
+                    var moved=await Command(wire,19,Move(false));if(!moved.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==19&&p[16]==1)||!CharStore.GetInventory(Physical(preview,row.Id)).Any(item=>item.Slot==66&&item.ItemId==1065))throw new InvalidDataException("Original new owner could not move actual cargo after old exit");
+                    long previousGold=CharStore.GetGold(Physical(preview,row.Id));var claimed=await Command(wire,95,Claim());if(!claimed.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==95&&p[16]==1)||CharStore.GetGold(Physical(preview,row.Id))!=previousGold+1234)throw new InvalidDataException("Original new owner could not claim actual mail after old exit");Checkpoint("new-owner-assets-claimed",true);await Exit(wire);
+                }
+                using(var fresh=await LoginPeer()){await Select(fresh.GetStream(),index);Checkpoint("durable-fresh-relogin",true);await Exit(fresh.GetStream());}
+                final=Physical(preview,row.Id);after=World(preview);requestedFixed=null;currentFixed=null;
+            }else if(warm>=0){
+                var field=typeof(GameServer).GetField("_auctionState",Private)!;var cached=field.GetValue(game)!;
+                string initialCache=JsonSerializer.Serialize(cached,cached.GetType());
+                var initialPhysical=Physical(preview,row.Id);var initialized=World(preview);
+                if(JsonNode.Parse(initialPhysical.StateJson)!["town_rest_seconds"]!.GetValue<int>()!=600)throw new InvalidDataException("Original warm first role rest not initialized");
+                void Checkpoint(string label){var w=World(preview);var physical=Physical(preview,row.Id);operations.Add(new{Kind="warm-checkpoint",Label=label,w.Revision,w.Globals,Row=physical,Documents=Documents(preview),Cache=JsonSerializer.SerializeToElement(field.GetValue(game),cached.GetType()),WorldSaves=Saves(preview),Now=Now(),Tick=Environment.TickCount64});}
+                Audit(preview,row.Id,true);operations.Add(new{Kind="warm-audit-on",Now=Now(),Tick=Environment.TickCount64});Checkpoint("first");
+                // A legitimate independent document write changes durable
+                // unread status while the live server keeps its shared cache.
+                var document=JsonNode.Parse(store.ReadNativeDocument("auction-mailbox")!)!.AsObject();
+                var mail=document["Mails"]!.AsArray().Single(m=>m!["Title"]!.GetValue<string>()=="选角缓存见证")!;
+                mail["Read"]=true;store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(document));
+                operations.Add(new{Kind="warm-document",Documents=Documents(preview),Now=Now(),Tick=Environment.TickCount64});
+                if(warm==1){LeaveFault(preview,row.Id,true);operations.Add(new{Kind="warm-fault-on",Now=Now(),Tick=Environment.TickCount64});}
+                await Task.Delay(2250);await Select(tcp,index);Checkpoint(warm==1?"rejected-rest":"saved-rest");
+                var next=Physical(preview,row.Id);var nextWorld=World(preview);int left=JsonNode.Parse(next.StateJson)!["town_rest_seconds"]!.GetValue<int>();
+                if(warm==1?(left!=600||nextWorld.Revision!=initialized.Revision):(left>=600||left<595||nextWorld.Revision!=initialized.Revision+1))throw new InvalidDataException("Original same-role rest save boundary differs");
+                if(!ReferenceEquals(cached,field.GetValue(game))||JsonSerializer.Serialize(field.GetValue(game),cached.GetType())!=initialCache)throw new InvalidDataException("Original repeat C4 replaced cached mailbox");
+                if(warm==1){LeaveFault(preview,row.Id,false);operations.Add(new{Kind="warm-fault-off",Now=Now(),Tick=Environment.TickCount64});}
+                async Task Exit(NetworkStream wire){await Exchange(wire,3,[0],1);byte[] tail=new byte[1];using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));if(await wire.ReadAsync(tail,timeout.Token)!=0)throw new InvalidDataException("Original warm connection did not retire");}
+                await Exit(tcp);
+                using(var client=new TcpClient()){await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var wire=client.GetStream();byte[] header=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(header);await wire.WriteAsync(body);using var response=new MemoryStream();await wire.CopyToAsync(response);operations.Add(new{Kind="http",Body=body,Response=response.ToArray(),Now=now,Tick=tick});}
+                sequence=0;using(var client=new TcpClient()){await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);var wire=client.GetStream();operations.Add(new{Kind="connect",Responses=await Read(wire,1),Now=Now(),Tick=Environment.TickCount64});byte[] req=Packet(8,[]);await wire.WriteAsync(req);operations.Add(new{Kind="send",Request=req,Now=Now(),Tick=Environment.TickCount64});await Task.Delay(100);await Exchange(wire,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),7);await Exchange(wire,1,mid.ToArray(),1);await Select(wire,index);Checkpoint("relogin");await Exit(wire);}
+                final=Physical(preview,row.Id);after=World(preview);requestedFixed=null;currentFixed=null;
+                Audit(preview,row.Id,false);
+            }else if(reconnect){
                 async Task Exit(NetworkStream stream,byte reason){await Exchange(stream,3,[reason],1);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));byte[] end=new byte[1];if(await stream.ReadAsync(end,timeout.Token)!=0)throw new InvalidDataException("Original C3 did not retire old session");}
                 async Task<TcpClient> ChannelConnect(){sequence=0;var client=new TcpClient();await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);var wire=client.GetStream();operations.Add(new{Kind="connect",Responses=await Read(wire,1),Now=Now(),Tick=Environment.TickCount64});byte[] report=new byte[31];BinaryPrimitives.WriteInt32LittleEndian(report.AsSpan(15),12);Encoding.ASCII.GetBytes("aabbccddee10").CopyTo(report,19);await Exchange(wire,2,report,1);return client;}
                 if(landing){
@@ -219,8 +340,8 @@ internal static class NativeSelectionWarmOracle
             if(opaque==3){var original=JsonNode.Parse(row.StateJson)!.AsObject();var saved=JsonNode.Parse(final.StateJson)!.AsObject();foreach(string key in new[]{"unknown_test","unknown_escaped","unknown_bad_type","last_public_town"})if(!JsonNode.DeepEquals(original[key],saved[key]))throw new InvalidDataException("Original positive pool stale save lost opaque data "+key);}
             }
             }
-        } finally {auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;if(opaque==1){using var db=new MySqlConnection(preview);db.Open();using var cmd=new MySqlCommand("DROP TRIGGER IF EXISTS selection_opaque_fatigue_fault",db);cmd.ExecuteNonQuery();}}
-        Console.WriteLine(opaque==3?"CSHARP_SELECTION_OPAQUE_POSITIVE_TCP_SOURCE_PASS raw-equal-hidden-stale=true opaque-preserved=true physical-pool-separated=true":opaque>=0?$"CSHARP_SELECTION_OPAQUE_TCP_SOURCE_PASS variant={opaque} raw-preserved=true verified-relogin=true fault={opaque==1}":landing?"CSHARP_SELECTION_RECONNECT_LANDING_TCP_SOURCE_PASS c585=authorized c35=clears-replay c36=area-corrected c16=ordinary3-entry no-write-mismatch-used-expired=true":reconnect?"CSHARP_SELECTION_RECONNECT_TCP_SOURCE_PASS ordinary=true authorized-switch=true normal-exit-no-ticket=true actual-network=true":"CSHARP_SELECTION_STALE_TCP_SOURCE_PASS positive-pool=true raw-equal-stale=true original-network=true");
+        } finally {auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;if(warm>=0||cross>=0){LeaveFault(preview,row.Id,false);Audit(preview,row.Id,false);}if(opaque==1){using var db=new MySqlConnection(preview);db.Open();using var cmd=new MySqlCommand("DROP TRIGGER IF EXISTS selection_opaque_fatigue_fault",db);cmd.ExecuteNonQuery();}}
+        Console.WriteLine(cross>=0?$"CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant={cross} private-isolated=true shared-pool=true shared-arad=true mailbox-owner-count=true relogin=true":onlineOwner?"CSHARP_SELECTION_ONLINE_OWNER_TCP_SOURCE_PASS competing-queued-denied=true primary-preserved=true legal-new-owner=true old-late-denied=true old-exit-safe=true actual-assets=true actual-mail=true fresh-relogin=true":warm>=0?$"CSHARP_SELECTION_SAME_ROLE_WARM_TCP_SOURCE_PASS variant={warm} same-role=true rest-write={warm==0} shared-cache=true relogin=true":opaque==3?"CSHARP_SELECTION_OPAQUE_POSITIVE_TCP_SOURCE_PASS raw-equal-hidden-stale=true opaque-preserved=true physical-pool-separated=true":opaque>=0?$"CSHARP_SELECTION_OPAQUE_TCP_SOURCE_PASS variant={opaque} raw-preserved=true verified-relogin=true fault={opaque==1}":landing?"CSHARP_SELECTION_RECONNECT_LANDING_TCP_SOURCE_PASS c585=authorized c35=clears-replay c36=area-corrected c16=ordinary3-entry no-write-mismatch-used-expired=true":reconnect?"CSHARP_SELECTION_RECONNECT_TCP_SOURCE_PASS ordinary=true authorized-switch=true normal-exit-no-ticket=true actual-network=true":"CSHARP_SELECTION_STALE_TCP_SOURCE_PASS positive-pool=true raw-equal-stale=true original-network=true");
         return new{Account=account,AllAccounts=accounts,AllCharacters=all,InputRoster=all.Where(r=>r.AccountId==row.AccountId).OrderBy(r=>r.Slot).ToArray(),InputRevision=before.Revision,InputGlobals=before.Globals,DocumentsBefore=docs,Operations=operations,RequestedFixedRevision=requestedFixed,CurrentFixedRevision=currentFixed,Final=final,AfterRevision=after.Revision,AfterGlobals=after.Globals};
     }
     private static async Task<object> ReadColdTcp(string connection,FileLog log,string output,bool injectFailure=true)
@@ -440,6 +561,6 @@ internal static class NativeSelectionWarmOracle
                 stream.Observe=null;var after=World(preview);var saves=Saves(preview);var item=new{Name=$"selection-warm-{variant}",Variant=variant,FaultInjected=variant==4,BeforeMillis=started,AfterMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),TickBefore=tick,TickAfter=Environment.TickCount64,PostTick=postTick,Account=owner,AllAccounts=accounts,AllCharacters=all,InputSequence=inputSequence,Input=input,InputRevision=world.Revision,InputGlobals=world.Globals,InputRoster=all.Where(role=>role.AccountId==row.AccountId).OrderBy(role=>role.Slot).ToArray(),InputRequestedFixedRevision=requestedFixed,InputCurrentFixedRevision=currentFixed,InputSelected=inputSelected,InputSessionRoster=inputSessionRoster,InputRuntime=inputRuntime,InputAdventure=inputAdventure,InputAuctionCache=inputAuction,InputOptionsDue=options,InputQuestPending=pending,InputRestCache=rest,DocumentsBefore=documents,DocumentsAfter=Documents(preview),Captures=captures,Frames=frames.ToArray(),CoreFrames=core.ToArray(),PostFrames=post.ToArray(),WorldSaves=saves,Final=Physical(preview,row.Id),AfterCharacters=Rows(preview,store),AfterRevision=after.Revision,AfterGlobals=after.Globals,Runtime=NativeRoomLoadingOracle.View(s),AdventureAfter=Adventure(s),RestAfter=Rest(game,s),EntryQuestSyncPending=s.EntryQuestSyncPending,Scene=Scene(store,s),Error=error};cases.Add(item);Audit(preview,row.Id,false);
             } finally {stream.Observe=null;LeaveFault(preview,oldId,false);Audit(preview,row.Id,false);s.Stream=null;unregister.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).Take(2).ToArray(),HeaderCases=cases.Skip(9).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype),ColdTcpCase=await ReadColdTcp(connection,log,output),ColdCleanTcpCase=await ReadColdTcp(connection,log,output,injectFailure:false),LoginWaitTcpCase=await ReadLoginWaitTcp(connection,log,output),LoginReplayRaceTcpCase=await ReadLoginWaitTcp(connection,log,output,race:true),ReconnectTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true),ReconnectLandingTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true,landing:true),OpaqueRawTcpCase=await ReadTcp(connection,log,output,prototype,opaque:0),OpaqueFaultTcpCase=await ReadTcp(connection,log,output,prototype,opaque:1),OpaqueReservedTcpCase=await ReadTcp(connection,log,output,prototype,opaque:2),OpaquePositiveTcpCase=await ReadTcp(connection,log,output,prototype,opaque:3),PcRewardTcpCase=await ReadPcRewardTcp(connection,log,output),PcRewardGrades=ReadPcRewardGrades(connection,log,output)};
+        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).Take(2).ToArray(),HeaderCases=cases.Skip(9).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype),SameRoleWarmTcpCase=await ReadTcp(connection,log,output,prototype,warm:0),SameRoleWarmFaultTcpCase=await ReadTcp(connection,log,output,prototype,warm:1),OnlineOwnerTcpCase=await ReadTcp(connection,log,output,prototype,onlineOwner:true),CrossRoleTcpCase=await ReadTcp(connection,log,output,prototype,cross:0),CrossRoleFaultTcpCase=await ReadTcp(connection,log,output,prototype,cross:1),ColdTcpCase=await ReadColdTcp(connection,log,output),ColdCleanTcpCase=await ReadColdTcp(connection,log,output,injectFailure:false),LoginWaitTcpCase=await ReadLoginWaitTcp(connection,log,output),LoginReplayRaceTcpCase=await ReadLoginWaitTcp(connection,log,output,race:true),ReconnectTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true),ReconnectLandingTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true,landing:true),OpaqueRawTcpCase=await ReadTcp(connection,log,output,prototype,opaque:0),OpaqueFaultTcpCase=await ReadTcp(connection,log,output,prototype,opaque:1),OpaqueReservedTcpCase=await ReadTcp(connection,log,output,prototype,opaque:2),OpaquePositiveTcpCase=await ReadTcp(connection,log,output,prototype,opaque:3),PcRewardTcpCase=await ReadPcRewardTcp(connection,log,output),PcRewardGrades=ReadPcRewardGrades(connection,log,output)};
     }
 }

@@ -95,6 +95,9 @@ pub(crate) fn commit_view(
 ) -> Result<Value, StoreError> {
     use dof100_domain::native_shared_materials::SharedMaterialKind;
     let mut state = row.state()?;
+    if crate::legacy_fixed::eligible_row(snapshot, row)? {
+        return Ok(state);
+    }
     validate_fixed_slot_metadata(&state)?;
     let pool = snapshot
         .globals

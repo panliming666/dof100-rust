@@ -201,6 +201,21 @@ jobs:
               assert coverage['login_race_tcp_frames'] >= 30
               assert sum(op['Kind']=='login-race-report' for op in race)==1
               assert sum(op['Kind']=='login-wait-checkpoint' for op in race)==3
+              for key in ('SameRoleWarmTcpCase','SameRoleWarmFaultTcpCase'):
+                  ops=warm[key]['Operations']
+                  coverage[key+'_frames']=sum(len(op.get('Responses', [])) for op in ops)
+                  assert coverage[key+'_frames']>300 and sum(op['Kind']=='warm-checkpoint' for op in ops)==3
+              online=warm['OnlineOwnerTcpCase']['Operations']
+              coverage.update(online_owner_tcp_operations=len(online),online_owner_tcp_frames=sum(len(op.get('Responses', [])) for op in online))
+              assert coverage['online_owner_tcp_frames']>300 and sum(op['Kind']=='owner-checkpoint' for op in online)==8
+              assert sum(op['Kind']=='owner-duplicate-close' for op in online)==1
+              for key in ('CrossRoleTcpCase','CrossRoleFaultTcpCase'):
+                  ops=warm[key]['Operations']
+                  coverage[key+'_frames']=sum(len(op.get('Responses', [])) for op in ops)
+                  assert coverage[key+'_frames']>400 and sum(op['Kind']=='cross-checkpoint' for op in ops)==4
+
+
+
               assert coverage['selection_transport_cases'] == 7
               daily = game['DailySession']
               assert daily['SourceCommit'] == os.environ['SOURCE_COMMIT']
@@ -307,6 +322,23 @@ jobs:
               parity selection_session_transaction actual_csharp_selection_cold_arad_clean_relogin_tcp selection-arad-cold-clean-relogin-tcp NATIVE_SELECTION_ARAD_COLD_CLEAN_RELOGIN_TCP_CSHARP_PASS CSHARP_SELECTION_ARAD_COLD_CLEAN_RELOGIN_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_early_roster_wait_tcp selection-login-wait-tcp NATIVE_SELECTION_LOGIN_WAIT_TCP_CSHARP_PASS CSHARP_SELECTION_LOGIN_WAIT_TCP_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_login_replay_race_tcp selection-login-race-tcp NATIVE_SELECTION_LOGIN_REPLAY_RACE_TCP_CSHARP_PASS CSHARP_SELECTION_LOGIN_REPLAY_RACE_TCP_SOURCE_PASS
+              parity selection_session_transaction actual_csharp_selection_unique_online_owner_tcp selection-online-owner-tcp NATIVE_SELECTION_ONLINE_OWNER_TCP_CSHARP_PASS CSHARP_SELECTION_ONLINE_OWNER_TCP_SOURCE_PASS
+              parity selection_session_transaction actual_csharp_selection_cross_role_native_tcp selection-cross-role-tcp NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS
+              for variant in cross-role cross-role-fault; do
+                if ! grep -F "NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS mode=$variant selections=" "$evidence/selection-cross-role-tcp.log"; then parity_failures=1; fi
+              done
+              for variant in 0 1; do
+                if ! grep -F "CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant=$variant" "$evidence/source.log"; then parity_failures=1; fi
+              done
+
+              parity selection_session_transaction actual_csharp_selection_same_role_warm_native_tcp selection-same-role-warm-tcp NATIVE_SELECTION_SAME_ROLE_WARM_TCP_CSHARP_PASS CSHARP_SELECTION_SAME_ROLE_WARM_TCP_SOURCE_PASS
+              for variant in same-role-warm same-role-warm-fault; do
+                if ! grep -F "NATIVE_SELECTION_SAME_ROLE_WARM_TCP_CSHARP_PASS mode=$variant selections=" "$evidence/selection-same-role-warm-tcp.log"; then parity_failures=1; fi
+              done
+              for variant in 0 1; do
+                if ! grep -F "CSHARP_SELECTION_SAME_ROLE_WARM_TCP_SOURCE_PASS variant=$variant" "$evidence/source.log"; then parity_failures=1; fi
+              done
+
               parity daily_session actual_csharp_daily_precommand_sql_frames_and_runtime_order daily-precommand-transaction NATIVE_DAILY_SESSION_SQL_CSHARP_PASS CSHARP_DAILY_SESSION_SOURCE_PASS
               parity daily_session actual_csharp_daily_precommand_transport_failure_retains_saved_role daily-transport-transaction NATIVE_DAILY_SESSION_TRANSPORT_CSHARP_PASS CSHARP_DAILY_SESSION_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_session_sql_transport_prefix_and_durable_cache selection-transport-transaction NATIVE_SELECTION_TRANSPORT_SQL_CSHARP_PASS CSHARP_SELECTION_TRANSPORT_SOURCE_PASS
@@ -321,7 +353,7 @@ jobs:
               parity selection_allowance actual_csharp_selection_room_and_diamond_allowance_ledgers selection-allowance NATIVE_SELECTION_ALLOWANCE_CSHARP_PASS CSHARP_SELECTION_ALLOWANCE_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_complete_catalogue selection-sync-catalogue NATIVE_SELECTION_SYNC_CATALOGUE_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_physical_plan_and_commit_boundary selection-sync NATIVE_SELECTION_SYNC_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
-              test "$parity_count" = 42
+              test "$parity_count" = 45
               ;;
             combat)
               parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS
@@ -363,6 +395,8 @@ jobs:
               parity ordinary3_card_dispatch_transaction full_dispatch::actual_csharp_ordinary_three_card_direct_exit_and_idle_retry_boundaries ordinary3-card-boundary-source NATIVE_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_card_exit_and_idle_retry_real_tcp ordinary3-card-boundary-tcp NATIVE_ORDINARY3_CARD_BOUNDARY_TCP_PASS CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_card_mail_relog_real_tcp ordinary3-card-mail-relog-tcp NATIVE_ORDINARY3_CARD_MAIL_RELOG_TCP_PASS CSHARP_ORDINARY3_CARD_MAIL_RELOG_SOURCE_PASS
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_maximum_level_mastery_host_tcp ordinary3-mastery-host-tcp NATIVE_ORDINARY_MASTERY_HOST_TCP_PASS CSHARP_ORDINARY_MASTERY_HOST_SOURCE_PASS
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_toby_object_host_tcp ordinary3-toby-host-tcp NATIVE_ORDINARY_TOBY_HOST_TCP_PASS CSHARP_ORDINARY_TOBY_HOST_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_loading_lifecycle_tcp ordinary3-loading-lifecycle-tcp NATIVE_ORDINARY_LOAD_LIFECYCLE_TCP_PASS CSHARP_ORDINARY_LOAD_LIFECYCLE_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_two_rounds_and_partial_mail_tcp ordinary3-card-multi-mail-tcp NATIVE_ORDINARY3_CARD_MULTI_MAIL_TCP_PASS CSHARP_ORDINARY3_CARD_MULTI_MAIL_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_five_complete_tcp ordinary-dungeon5-tcp NATIVE_ORDINARY_DUNGEON5_TCP_PASS CSHARP_ORDINARY_DUNGEON5_TCP_SOURCE_PASS
@@ -384,7 +418,7 @@ jobs:
               grep -F CSHARP_ORDINARY_DUNGEON9_LOW_SOURCE_PASS "$evidence/source.log"
               grep -F CSHARP_ORDINARY_DUNGEON9_FATIGUE_SOURCE_PASS "$evidence/source.log"
               grep -F CSHARP_ORDINARY_DUNGEON9_LOOT_SOURCE_PASS "$evidence/source.log"
-              test "$parity_count" = 28
+              test "$parity_count" = 30
               ;;
             *) exit 2 ;;
           esac

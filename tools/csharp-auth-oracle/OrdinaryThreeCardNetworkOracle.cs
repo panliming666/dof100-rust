@@ -96,7 +96,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 cases.Add(new{Name=$"ordinary3-card-network-{variant}",Variant=variant,FixtureKind="actual-six-room-clear-46-69-70",KillerCommands=killed,JourneyVisible=variant==3,PickupRules=fixture.Store.OperatingRules().Pickup,EntrySeed=entrySeed,Setup=setup,Initial=initial,Commands=commands,Final=View(),TrustedDeadlineAdvance=variant==1,InjectedGroundAuthority=variant==3?new{Key=60000,Scene=60000,Item=0,Count=1}:null});
             }finally{TitleFault(sql,seed.Id,false);s.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype),MailCases=await ReadMail(connection,log,output,prototype),LoadingLifecycle=await ReadLoadingLifecycle(connection,log,output,prototype),MultiMail=await ReadMultiMail(connection,log,output,prototype),DungeonFive=await ReadDungeonBase(connection,log,output,prototype,5,[0,1,2,3,4,1,6,5,7],50),DungeonSix=await ReadDungeonBase(connection,log,output,prototype,6,[0,1,3,4,2,4,5,6],63),DungeonSixLow=await ReadDungeonLow(connection,log,output,prototype,6),DungeonSeven=await ReadDungeonBase(connection,log,output,prototype,7,[0,1,2,1,3,4,5,6],52),DungeonSevenLow=await ReadDungeonLow(connection,log,output,prototype,7),DungeonEight=await ReadDungeonBase(connection,log,output,prototype,8,[0,1,2,1,3,4,5,6],61),DungeonEightLow=await ReadDungeonLow(connection,log,output,prototype,8),DungeonNine=await ReadDungeonBase(connection,log,output,prototype,9,[0,1,2,1,3,4,5,6],55),DungeonNineLow=await ReadDungeonLow(connection,log,output,prototype,9),DungeonNineFatigue=await ReadDungeonLow(connection,log,output,prototype,9,true)};
+        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype),MailCases=await ReadMail(connection,log,output,prototype),MasteryHost=await ReadMasteryHost(connection,log,output,prototype),TobyHost=await ReadTobyHost(connection,log,output,prototype),LoadingLifecycle=await ReadLoadingLifecycle(connection,log,output,prototype),MultiMail=await ReadMultiMail(connection,log,output,prototype),DungeonFive=await ReadDungeonBase(connection,log,output,prototype,5,[0,1,2,3,4,1,6,5,7],50),DungeonSix=await ReadDungeonBase(connection,log,output,prototype,6,[0,1,3,4,2,4,5,6],63),DungeonSixLow=await ReadDungeonLow(connection,log,output,prototype,6),DungeonSeven=await ReadDungeonBase(connection,log,output,prototype,7,[0,1,2,1,3,4,5,6],52),DungeonSevenLow=await ReadDungeonLow(connection,log,output,prototype,7),DungeonEight=await ReadDungeonBase(connection,log,output,prototype,8,[0,1,2,1,3,4,5,6],61),DungeonEightLow=await ReadDungeonLow(connection,log,output,prototype,8),DungeonNine=await ReadDungeonBase(connection,log,output,prototype,9,[0,1,2,1,3,4,5,6],55),DungeonNineLow=await ReadDungeonLow(connection,log,output,prototype,9),DungeonNineFatigue=await ReadDungeonLow(connection,log,output,prototype,9,true)};
     }
 
     // Test-only observation: a nontransactional counter retains proof that the
@@ -275,6 +275,140 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
             Console.WriteLine("CSHARP_ORDINARY3_CARD_MULTI_MAIL_SOURCE_PASS actual-kills=64 C42-direct=true C4-C7-retain=true C16-reset=true two-receipts=true partial-queue=true independent-time=true same-host-id-gap=true restart-no-duplicate=true");
             return new{EntrySeed=entrySeed,Steps=steps,KillerCommands=killed,FirstReceipt=first,SecondReceipt=second,Attempts=attempts.Select(x=>new{x.Id,x.Time}).ToArray()};
         }finally{Fault(null);BoundarySql(sql,"DROP TABLE IF EXISTS card_multi_attempts");Disconnect();}
+    }
+
+    private static async Task<object> ReadTobyHost(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();
+        for(int variant=0;variant<6;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-toby-host-{variant}"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeObjectOracle.Seed(fixture.Store,prototype,0);
+            long? FixedVersion(CharRow? row)=>row==null?null:(long?)typeof(CharRow).GetProperty("FixedMaterialRevision",Private)!.GetValue(row);
+            void ChangeFixed(bool credit){
+                var current=fixture.Store.ListCharacters(seed.AccountId).Single(r=>r.Id==seed.Id);var bag=CharStore.GetInventory(current);bag.RemoveAll(item=>item.ItemId==3033);if(credit)bag.Add((363,3033,1));
+                var write=typeof(CharStore).GetMethod("WithInventory",BindingFlags.Static|BindingFlags.NonPublic,null,[typeof(string),typeof(List<(int,long,long)>)],null)!;
+                var state=(string)write.Invoke(null,[current.StateJson,bag])!;
+                if(typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!.Invoke(fixture.Store,[current,state])==null)throw new InvalidDataException("Actual Toby fixed credit/debit rejected");
+            }
+            if(variant>=3)ChangeFixed(true);
+            var entrySeed=new{SelectedId=seed.Id,Rows=Roster(sql,seed.AccountId),World=World(sql),Revision=Revision(sql),Mailbox=Document(fixture.Store),DocumentRevision=Revision(sql,true)};
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new NativeOrdinaryThreeCardFlowOracle.CheckpointStream();
+            GameSession NewSession()=>new(){Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            var session=NewSession();byte[] Select()=>BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==seed.Id)));
+            void Disconnect(){session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);}
+            JsonElement View()=>JsonSerializer.SerializeToElement(new{Physical=Roster(sql,seed.AccountId).Single(row=>row.Id==seed.Id),Revision=Revision(sql),World=World(sql),DocumentRevision=Revision(sql,true),Runtime=NativeRoomLoadingOracle.View(session),SelectedRaw=session.Selected?.StateJson,SelectedFixed=FixedVersion(session.Selected),CurrentFixed=FixedVersion(fixture.Store.ListCharacters(seed.AccountId).Single(r=>r.Id==seed.Id))});
+            var steps=new List<JsonElement>();
+            async Task Step(string name,ushort op,byte[] body,bool fault=false){var before=View();stream.Reset();if(fault)BoundaryFault(sql,true);try{await(Task)typeof(GameServer).GetMethod("DispatchAsync",Private)!.Invoke(game,[stream,session,"ordinary-toby-host",op,body])!;}finally{if(fault)BoundaryFault(sql,false);}steps.Add(JsonSerializer.SerializeToElement(new{Name=name,Opcode=op,Body=body,Before=before,After=View(),Frames=stream.Seen.Select(f=>f.ToArray()).ToArray(),Fault=fault}));}
+            byte[] ObjectBody(int size=70){var b=new byte[size];BitConverter.GetBytes(13099u).CopyTo(b,0);b[4]=b[5]=255;b[37]=1;if(size>70)b[size-1]=255;return b;}
+            async Task Entry(string name){await Step(name,4,Select());await Step("town",1715,[]);await Step("area",36,[38,0,0,0,1,194,1,234,0,5]);await Step("movement",35,[194,1,74,1,2,0,0]);await Step("gate",36,[38,0,0,0,2,44,1,250,0,5]);await Step("entry",16,[3,0,0,0,0]);if(session.ActiveDungeonRoute?.Quest!=3146||session.MapId!=76131||session.Phase!="DungeonSelect")throw new InvalidDataException("Source Toby live entry wrong route");}
+            void MutatePool(){
+                var raw=session.Selected!.StateJson;var old=FixedVersion(session.Selected);
+                foreach(bool credit in new[]{false,true}){var before=View();ChangeFixed(credit);var after=View();steps.Add(JsonSerializer.SerializeToElement(new{Name=credit?"pool-credit":"pool-debit",Opcode=0,Body=Array.Empty<byte>(),Before=before,After=after,Frames=Array.Empty<byte[]>(),Fault=false}));}
+                var current=fixture.Store.ListCharacters(seed.AccountId).Single(r=>r.Id==seed.Id);
+                if(old==null||old==FixedVersion(current)||raw!=current.StateJson||!RawMatchesCurrent(fixture.Store,session.Selected))throw new InvalidDataException("Actual Toby same-value stale fixed token not established");
+            }
+            void CheckPool(){
+                if(variant<3)return;
+                var physical=Roster(sql,seed.AccountId).Single(r=>r.Id==seed.Id);
+                var logical=fixture.Store.ListCharacters(seed.AccountId).Single(r=>r.Id==seed.Id);
+                if(CharStore.GetInventory(physical).Any(i=>i.ItemId==3033)||!CharStore.GetInventory(logical).Any(i=>i.ItemId==3033&&i.Count==1)||FixedVersion(logical)==null)throw new InvalidDataException("Actual Toby positive pool leaked or vanished");
+            }
+            try{
+                BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");BoundarySql(sql,"CREATE TABLE card_boundary_attempts(marker INT NOT NULL) ENGINE=MyISAM");
+                await Entry("select");CheckPool();
+                if(variant is 1 or 2 or 5){await Step("early",39,ObjectBody(100));await Step("early-repeat",39,ObjectBody());if(session.PendingStoryObject==null||CharStore.GetCompletedQuests(fixture.Store.FindCharacter(seed.Id)!).Contains(3157))throw new InvalidDataException("Source early passive object should wait for C37");}
+                if(variant==5)MutatePool();
+                await Step("load",37,[],variant==1);
+                if(variant==4)MutatePool();
+                byte[] door=new byte[64];door[1]=1;
+                if(variant is 0 or 1){
+                    if(CharStore.GetCompletedQuests(fixture.Store.FindCharacter(seed.Id)!).Contains(3157))throw new InvalidDataException("Source rejected early save must retain task");
+                    await Step("door-before-object",45,door);
+                    await Step("bad-object",39,ObjectBody()[..69]);
+                    if(variant==0)await Step("object-save-fault",39,ObjectBody(),true);
+                    if(Attempts(sql)!=1)throw new InvalidDataException("Source Toby SQL failure must try one physical save");
+                    await Step("object-retry",39,ObjectBody());
+                }else if(variant==3){
+                    await Step("positive-object",39,ObjectBody());
+                }else if(variant>=4){
+                    if(variant==4)await Step("stale-token-direct",39,ObjectBody());else await Step("stale-token-repeat",39,ObjectBody());
+                    if(CharStore.GetCompletedQuests(fixture.Store.FindCharacter(seed.Id)!).Contains(3157)||session.PendingStoryObject!=null)throw new InvalidDataException("Original stale Toby fixed token incorrectly saved");
+                    var rejected=steps.Last().GetProperty("After");var before=steps.Last().GetProperty("Before");if(rejected.GetProperty("Revision").GetInt64()!=before.GetProperty("Revision").GetInt64())throw new InvalidDataException("Original stale-token C39 changed world");
+                    CheckPool();Disconnect();game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());session=NewSession();await Entry("recovery-select");await Step("recovery-load",37,[]);await Step("positive-object",39,ObjectBody());
+                }
+                CheckPool();
+                if(!CharStore.GetCompletedQuests(fixture.Store.FindCharacter(seed.Id)!).Contains(3157)||!session.AcceptedQuests.Contains(3054)||session.PendingStoryObject!=null)throw new InvalidDataException("Source Toby task completion must advance 3054");
+                await Step("object-repeat",39,ObjectBody());await Step("door-after-object",45,door);if(session.MapId==76131)throw new InvalidDataException("Source Toby object must unlock door");await Step("next-load",37,[]);await Step("stale-object",39,ObjectBody());
+                await Step("return",42,[]);Disconnect();game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());session=NewSession();await Step("restart-select",4,Select());await Step("town-object-stale",39,ObjectBody());
+                if(!CharStore.GetCompletedQuests(fixture.Store.FindCharacter(seed.Id)!).Contains(3157))throw new InvalidDataException("Source Toby completed task lost on restart");CheckPool();
+                cases.Add(new{Variant=variant,EntrySeed=entrySeed,Steps=steps,SqlAttempts=Attempts(sql),Now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()});
+            }finally{BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");Disconnect();}
+        }
+        Console.WriteLine("CSHARP_ORDINARY_TOBY_HOST_SOURCE_PASS families=6 positive-pool=3 same-value-stale-token=2 actual-C16=true early-C39-deferred=true source-C37-resume=true direct/early-SQL-failure=2 door-deny/open=true duplicate/stale=true restart-preserved=true");return cases;
+    }
+
+    private sealed class MasteryFaultStream:MemoryStream {
+        internal ushort? Reject;
+        internal int Rejected;
+        internal readonly List<byte[]> Frames=new();
+        internal void Reset(){SetLength(0);Position=0;Frames.Clear();Reject=null;Rejected=0;}
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){token.ThrowIfCancellationRequested();if(Reject is {} op&&buffer.Span[0]==0&&BitConverter.ToUInt16(buffer.Span[1..3])==op){Rejected++;throw new IOException("original mastery publication failed");}Frames.Add(buffer.ToArray());return base.WriteAsync(buffer,token);}
+    }
+    private static async Task<object> ReadMasteryHost(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();
+        for(int variant=0;variant<3;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-mastery-host-{variant}"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeSettlementOracle.Seed(fixture.Store,prototype,5);
+            if(!AdventureMastery.Eligible(seed))throw new InvalidDataException("Actual full-level role must qualify for personal mastery");
+            var read=typeof(CharStore).GetMethod("AdventureData",Private)!;
+            var original=read.Invoke(fixture.Store,[seed.AccountId])!;
+            if(variant==1){var account=JsonSerializer.SerializeToNode(original)!.AsObject();account["Extra"]=ulong.MaxValue-1;account["Capsule"]=(ulong)AdventureRules.CapsuleCapacity-1;account["MasteryByCharacter"]=new JsonObject{[seed.Id.ToString()]=AdventureMastery.Limit-1};typeof(CharStore).GetMethod("SaveAdventureData",Private)!.Invoke(fixture.Store,[seed.AccountId,account.Deserialize(original.GetType())]);}
+            var entrySeed=new{SelectedId=seed.Id,Rows=Roster(sql,seed.AccountId),World=World(sql),Revision=Revision(sql),Mailbox=Document(fixture.Store),DocumentRevision=Revision(sql,true)};
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());var stream=new MasteryFaultStream();
+            GameSession NewSession()=>new(){Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            var session=NewSession();byte[] Select()=>BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==seed.Id)));
+            void Disconnect(){session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);}
+            JsonElement View(){var row=fixture.Store.FindCharacter(seed.Id)!;var account=JsonSerializer.SerializeToElement(read.Invoke(fixture.Store,[seed.AccountId]));return JsonSerializer.SerializeToElement(new{Physical=Roster(sql,seed.AccountId).Single(r=>r.Id==seed.Id),Revision=Revision(sql),World=World(sql),DocumentRevision=Revision(sql,true),Runtime=NativeRoomLoadingOracle.View(session),Mastery=fixture.Store.CharacterMastery(row),LastMastery=session.LastMasteryExperience,RoleExp=CharStore.GetExp(row),Extra=account.GetProperty("Extra").GetUInt64(),Capsule=account.GetProperty("Capsule").GetUInt64(),Emotions=fixture.Store.AdventureEmotions(seed.AccountId)});}
+            var steps=new List<JsonElement>();
+            void EmotionFault(bool enabled){
+                BoundarySql(sql,"DROP TRIGGER IF EXISTS mastery_capsule_emotion_fault");if(!enabled)return;
+                string path=$"$.AdventureAccounts.{JsonSerializer.Serialize(seed.AccountId)}.ChallengeState";
+                string Claimed(string value)=>$"COALESCE(JSON_CONTAINS(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT({value}.globals_json,'{path}')),'$.Claimed'),'57'),0)";
+                BoundarySql(sql,$"CREATE TRIGGER mastery_capsule_emotion_fault BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN IF {Claimed("NEW")}=1 AND {Claimed("OLD")}=0 THEN INSERT INTO card_boundary_attempts VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='original capsule emotion57 save rejection'; END IF; END");
+            }
+            async Task Step(string name,ushort op,byte[] body,bool fault=false,ushort? reject=null,bool emotionFault=false){
+                var before=View();stream.Reset();stream.Reject=reject;string? error=null;
+                if(fault)BoundaryFault(sql,true);if(emotionFault)EmotionFault(true);
+                try{await(Task)typeof(GameServer).GetMethod("DispatchAsync",Private)!.Invoke(game,[stream,session,"ordinary-mastery-host",op,body])!;}catch(Exception e)when(fault||reject.HasValue||emotionFault){error=e.GetBaseException().GetType().Name;}finally{if(fault)BoundaryFault(sql,false);if(emotionFault)EmotionFault(false);}
+                var after=View();steps.Add(JsonSerializer.SerializeToElement(new{Name=name,Opcode=op,Body=body,Before=before,After=after,Frames=stream.Frames.ToArray(),Fault=fault,Rejected=stream.Rejected,Error=error}));
+                if((op==39||op==46)&&before.GetProperty("RoleExp").GetUInt64()!=after.GetProperty("RoleExp").GetUInt64())throw new InvalidDataException("Original full-level role EXP changed");
+                if(fault&&(error==null||Attempts(sql)!=1||before.GetProperty("Mastery").GetUInt64()!=after.GetProperty("Mastery").GetUInt64()))throw new InvalidDataException("Original mastery world rejection did not preserve authority");
+                if(emotionFault&&(error==null||Attempts(sql)!=1||after.GetProperty("Emotions").EnumerateArray().Any(e=>e.GetInt32()==38)||stream.Frames.Any(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==1763)))throw new InvalidDataException("Original emotion57 save failure must stop before N1763 and not claim");
+                if(reject.HasValue&&(error==null||stream.Rejected!=1||after.GetProperty("Mastery").GetUInt64()<=before.GetProperty("Mastery").GetUInt64()||after.GetProperty("LastMastery").GetUInt64()!=after.GetProperty("Mastery").GetUInt64()))throw new InvalidDataException("Original mastery publication fault must leave authority and display cache at awarded amount");
+            }
+            async Task Enter(string name){await Step(name,4,Select());await Step("town",1715,[]);await Step("area",36,[38,0,0,0,1,194,1,234,0,5]);await Step("movement",35,[194,1,74,1,2,0,0]);await Step("gate",36,[38,0,0,0,2,44,1,250,0,5]);await Step("entry",16,[3,0,0,0,0]);await Step("load",37,[]);if(session.Phase!="Dungeon"||session.DungeonId!=3)throw new InvalidDataException("Original mastery live dungeon denied");}
+            void Restart(){Disconnect();stream.Dispose();stream=new MasteryFaultStream();game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());session=NewSession();}
+            try{
+                BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");BoundarySql(sql,"CREATE TABLE card_boundary_attempts(marker INT NOT NULL) ENGINE=MyISAM");
+                await Enter("select");
+                if(variant==0){var actor=Packets.BaseRoomMonsters(session.MapId).First();await Step("kill-save-fault",39,BitConverter.GetBytes((uint)actor.Item1),true);Restart();await Enter("recovery-select");}
+                int killed=0;
+                foreach(int index in new[]{0,1,3,4,2,4,5}){uint map=Packets.DungeonRooms(3)[index];if(session.MapId!=map){Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);await Step("move",45,[x,y]);await Step("load",37,[]);if(session.MapId!=map||session.Phase!="Dungeon")throw new InvalidDataException("Original mastery room denied");}foreach(var actor in Packets.BaseRoomMonsters(map)){if(session.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor.Item1))continue;await Step("kill",39,BitConverter.GetBytes((uint)actor.Item1));killed++;if(killed==1)await Step("repeat-kill",39,BitConverter.GetBytes((uint)actor.Item1));}}
+                if(killed!=32||!session.SettlementStarted||session.SettlementPublished)throw new InvalidDataException("Original mastery route must be real 32 kills");
+                await Step(variant==2?"settle-send-fault":"settle",46,[],reject:variant==2?(ushort)37:null);
+                var total=fixture.Store.CharacterMastery(fixture.Store.FindCharacter(seed.Id)!);
+                if(variant==1&&(total!=AdventureMastery.Limit||View().GetProperty("Extra").GetUInt64()!=ulong.MaxValue||View().GetProperty("Capsule").GetUInt64()!=(ulong)AdventureRules.CapsuleCapacity))throw new InvalidDataException("Original cap fixture must saturate all authorities");
+                if(variant!=2)await Step("repeat-settle",46,[]);
+                if(variant==1){
+                    if(fixture.Store.AdventureEmotions(seed.AccountId).Contains(38))throw new InvalidDataException("Dungeon source must not claim emotion57");
+                    Restart();await Step("roster-before-claim-fault",8,[]);await Step("restart-claim-fault",4,Select(),emotionFault:true);
+                }
+                Restart();if(variant==1)await Step("roster-before-restart",8,[]);await Step("restart-select",4,Select());if(fixture.Store.CharacterMastery(fixture.Store.FindCharacter(seed.Id)!)!=total)throw new InvalidDataException("Original mastery relog lost authority");
+                if(variant==1){
+                    if(!fixture.Store.AdventureEmotions(seed.AccountId).SequenceEqual(new[]{38})||steps.Last().GetProperty("After").GetProperty("Revision").GetInt64()!=steps.Last().GetProperty("Before").GetProperty("Revision").GetInt64()+1)throw new InvalidDataException("Original town emotion57 claim must be one independent save");
+                    Restart();await Step("roster-before-repeat",8,[]);await Step("restart-repeat",4,Select());if(steps.Last().GetProperty("After").GetProperty("Revision").GetInt64()!=steps.Last().GetProperty("Before").GetProperty("Revision").GetInt64()||!fixture.Store.AdventureEmotions(seed.AccountId).SequenceEqual(new[]{38}))throw new InvalidDataException("Original repeated emotion57 login wrote twice");
+                }
+                cases.Add(new{Variant=variant,EntrySeed=entrySeed,Steps=steps,KillerCommands=killed,Limit=AdventureMastery.Limit,CapsuleLimit=AdventureRules.CapsuleCapacity,FinalMastery=total,Now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()});
+            }finally{EmotionFault(false);BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");Disconnect();stream.Dispose();}
+        }
+        Console.WriteLine("CSHARP_ORDINARY_MASTERY_HOST_SOURCE_PASS families=3 actual-kills=96 eligible100=true saturated=true C39-world-fault=true C46-N37-send-fault=true source-cache-distinct=true emotion57-independent-reject-retry=true restart=true");return cases;
     }
 
     private static CharRow Level(CharStore store,CharRow row,int level){

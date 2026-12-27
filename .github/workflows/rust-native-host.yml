@@ -203,6 +203,10 @@ jobs:
           parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_card_exit_and_idle_retry_real_tcp ordinary3-card-boundary-tcp NATIVE_ORDINARY3_CARD_BOUNDARY_TCP_PASS
           require_marker CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS artifacts/auth/source.log
           parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_card_mail_relog_real_tcp ordinary3-card-mail-relog-tcp NATIVE_ORDINARY3_CARD_MAIL_RELOG_TCP_PASS
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_maximum_level_mastery_host_tcp ordinary3-mastery-host-tcp NATIVE_ORDINARY_MASTERY_HOST_TCP_PASS
+          require_marker CSHARP_ORDINARY_MASTERY_HOST_SOURCE_PASS artifacts/auth/source.log
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_toby_object_host_tcp ordinary3-toby-host-tcp NATIVE_ORDINARY_TOBY_HOST_TCP_PASS
+          require_marker CSHARP_ORDINARY_TOBY_HOST_SOURCE_PASS artifacts/auth/source.log
           parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_loading_lifecycle_tcp ordinary3-loading-lifecycle-tcp NATIVE_ORDINARY_LOAD_LIFECYCLE_TCP_PASS
           parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_two_rounds_and_partial_mail_tcp ordinary3-card-multi-mail-tcp NATIVE_ORDINARY3_CARD_MULTI_MAIL_TCP_PASS
           require_marker CSHARP_ORDINARY3_CARD_MULTI_MAIL_SOURCE_PASS artifacts/auth/source.log
@@ -283,6 +287,18 @@ jobs:
           require_marker CSHARP_SELECTION_LOGIN_WAIT_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_session_transaction actual_csharp_selection_login_replay_race_tcp selection-login-race-tcp NATIVE_SELECTION_LOGIN_REPLAY_RACE_TCP_CSHARP_PASS
           require_marker CSHARP_SELECTION_LOGIN_REPLAY_RACE_TCP_SOURCE_PASS artifacts/auth/source.log
+          parity selection_session_transaction actual_csharp_selection_same_role_warm_native_tcp selection-same-role-warm-tcp NATIVE_SELECTION_SAME_ROLE_WARM_TCP_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_SAME_ROLE_WARM_TCP_CSHARP_PASS mode=same-role-warm selections=' artifacts/auth/selection-same-role-warm-tcp.log
+          require_marker 'NATIVE_SELECTION_SAME_ROLE_WARM_TCP_CSHARP_PASS mode=same-role-warm-fault selections=' artifacts/auth/selection-same-role-warm-tcp.log
+          require_marker 'CSHARP_SELECTION_SAME_ROLE_WARM_TCP_SOURCE_PASS variant=0' artifacts/auth/source.log
+          require_marker 'CSHARP_SELECTION_SAME_ROLE_WARM_TCP_SOURCE_PASS variant=1' artifacts/auth/source.log
+          parity selection_session_transaction actual_csharp_selection_unique_online_owner_tcp selection-online-owner-tcp NATIVE_SELECTION_ONLINE_OWNER_TCP_CSHARP_PASS
+          require_marker CSHARP_SELECTION_ONLINE_OWNER_TCP_SOURCE_PASS artifacts/auth/source.log
+          parity selection_session_transaction actual_csharp_selection_cross_role_native_tcp selection-cross-role-tcp NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS mode=cross-role selections=' artifacts/auth/selection-cross-role-tcp.log
+          require_marker 'NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS mode=cross-role-fault selections=' artifacts/auth/selection-cross-role-tcp.log
+          require_marker 'CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant=0' artifacts/auth/source.log
+          require_marker 'CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant=1' artifacts/auth/source.log
           require_marker CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_STALE_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS

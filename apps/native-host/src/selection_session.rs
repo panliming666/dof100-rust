@@ -123,6 +123,7 @@ pub enum SelectionServiceStage {
     TownSuffix,
     Complete,
     ChallengeRoster,
+    ChallengeCapsuleEmotion57,
     GraveDocument,
     GravePublish,
 }
@@ -1113,6 +1114,7 @@ fn simulated_role(
         .iter_mut()
         .find(|row| row.id == next.id && row.account_id == next.account_id)
         .ok_or(StoreError::InvalidRecord)?;
+    crate::legacy_fixed::preserve_row(&snapshot.globals, current, &next)?;
     *current = next;
     Ok(())
 }
@@ -1125,12 +1127,8 @@ pub fn validate_admission(
     context: &SelectionContext<'_>,
     now: i64,
 ) -> Result<(), StoreError> {
-    if state
-        .snapshot
-        .globals
-        .get("AccountFixedMaterialBlocks")
-        .and_then(|v| v.get(&target.account_id))
-        .is_some()
+    if crate::legacy_fixed::blocked(&state.snapshot.globals, &target.account_id)
+        && !crate::legacy_fixed::eligible_row(&state.snapshot, target)?
     {
         return Err(StoreError::InvalidRecord);
     }
@@ -1188,6 +1186,7 @@ pub fn validate_admission(
     }
     let fragments = crate::selection_fragments::collect_legacy_fragments(&snapshot, &row, now)?;
     row = fragments.character;
+    crate::legacy_fixed::preserve_globals(&snapshot.globals, &fragments.globals)?;
     snapshot.globals = fragments.globals;
     simulated_role(&mut snapshot, row.clone())?;
     for stage in [
@@ -1219,7 +1218,7 @@ pub fn validate_admission(
     let catalog = crate::challenges::ChallengeCatalog::pinned()?;
     let challenge =
         catalog.refresh_roster(&snapshot, now, crate::arad_catalog::AradCatalog::pinned()?)?;
-    if catalog.has_unclaimed_awards(&challenge.account)? {
+    if catalog.has_unsupported_unclaimed_awards(&challenge.account)? {
         return Err(StoreError::InvalidRecord);
     }
     Ok(())
@@ -1605,10 +1604,11 @@ where
                 .map_err(|e| fault(SelectionServiceStage::ChallengeRoster, e))?,
         )
         .map_err(|e| fault(SelectionServiceStage::ChallengeRoster, e))?;
-    // Auto-grants need their own original item/emotion commits. The current
-    // explicit admission does not replace a due grant with an empty reward.
+    // Only the pinned capsule emotion57 branch can be committed by this
+    // service. All remaining unimplemented item/emotion rewards retain the
+    // original admission guard instead of being faked as empty awards.
     if catalog
-        .has_unclaimed_awards(&plan.account)
+        .has_unsupported_unclaimed_awards(&plan.account)
         .map_err(|e| fault(SelectionServiceStage::ChallengeRoster, e))?
     {
         return Err(fault(
@@ -1632,7 +1632,36 @@ where
         &globals,
         plan.changed,
         publisher,
-    )
+    )?;
+    // Source RefreshChallengeRoster's SaveAdventureData is complete before
+    // SyncAdventureChallenges attempts its independent town-only reward.
+    // Emotion57 returns the same role, and a failed SaveAdventureData
+    // unwinds before the adventure HUD/N1763 is published.
+    let stage = SelectionServiceStage::ChallengeCapsuleEmotion57;
+    let row = selected(result)?.clone();
+    if result.state.runtime.phase != "Town"
+        || !crate::ordinary3_card_session::selected_matches_current(&result.state.snapshot, &row)
+            .map_err(|e| fault(stage, e))?
+    {
+        return Ok(());
+    }
+    let globals = &result.state.snapshot.globals;
+    let Some(account) = globals
+        .get("AdventureAccounts")
+        .and_then(|accounts| accounts.get(&row.account_id))
+    else {
+        return Ok(());
+    };
+    let Some(claimed) = catalog
+        .claim_capsule_emotion57(account)
+        .map_err(|e| fault(stage, e))?
+    else {
+        return Ok(());
+    };
+    let mut next = globals.clone();
+    next["AdventureAccounts"][&row.account_id] = claimed;
+    let physical = cached(result)?.clone();
+    world_save(store, result, stage, &physical, &next, true, publisher)
 }
 fn initialize_arad<P>(
     store: &NativeMysqlStore,

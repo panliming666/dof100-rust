@@ -756,7 +756,10 @@ fn guild_packets(
     if legacy_room {
         out.push(packet(473, pc_room_buff_body(1249, now)?));
     }
-    out.push(packet(183, vec![0, 0]));
+    out.push(packet(
+        183,
+        vec![0, u8::from(crate::closed_market::MARKET_ENABLED)],
+    ));
     out.push(packet(183, vec![1, 0]));
     let craft = crate::craft::NativeCraftView::read(&row.state()?)?;
     for p in &mut out {

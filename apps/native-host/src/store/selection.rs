@@ -443,6 +443,7 @@ impl NativeMysqlStore {
             }
         }
         let next_globals = &staged_globals;
+        crate::legacy_fixed::preserve_globals(&expected.globals, next_globals)?;
         let mut after = before.clone();
         let mut serialization = expected.clone();
         serialization.globals = next_globals.clone();
@@ -482,6 +483,7 @@ impl NativeMysqlStore {
                 | CeraSaveMode::MirrorDebitedOwner => {}
             }
             *row = physical_fixed_row(&serialization, row)?;
+            crate::legacy_fixed::preserve_row(&expected.globals, &previous, row)?;
             if *row != previous {
                 let raw_before: String = tx
                     .exec_first(

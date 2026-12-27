@@ -10,7 +10,7 @@ use crate::{
     town_entry::EntryPacket,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 // Original EpicQuests.Objectives.Locked, pinned source epic-quests-meta.json.
 const LOCKED: [u32; 33] = [
@@ -160,7 +160,7 @@ pub fn plan(
         remove_object_key(&mut state, "pet_quest_serial", &id.to_string());
     }
     if id == 5654 {
-        let mut bag = crate::inventory::rows_at(&row.state()?, now)?;
+        let mut bag = crate::period_inventory::effective_inventory(&row.state()?, now);
         if bag.iter().any(|i| i.1 == 4365) {
             let Some(index) = bag
                 .iter()
@@ -173,7 +173,7 @@ pub fn plan(
             } else {
                 bag[index].2 -= 1;
             }
-            state = crate::period_inventory::write_remaining_inventory(&state, &bag, now)?;
+            state = crate::period_inventory::write_effective_inventory(&state, &bag, now)?;
         }
     }
     let mut next = row.clone();
@@ -194,6 +194,38 @@ pub fn execute(
     body: &[u8],
     now: i64,
 ) -> Result<AbandonResult, StoreError> {
+    execute_scoped(
+        store,
+        AbandonScope {
+            row,
+            account,
+            body,
+            now,
+            authority: None,
+        },
+    )
+}
+
+pub struct AbandonScope<'a> {
+    pub row: Option<&'a CharacterRecord>,
+    pub account: Option<&'a str>,
+    pub body: &'a [u8],
+    pub now: i64,
+    pub authority: Option<&'a crate::selection_session::RequestedRoster>,
+}
+
+pub fn execute_scoped(
+    store: &NativeMysqlStore,
+    scope: AbandonScope<'_>,
+) -> Result<AbandonResult, StoreError> {
+    use crate::selection_switch::source_selected_physical;
+    let AbandonScope {
+        row,
+        account,
+        body,
+        now,
+        authority,
+    } = scope;
     let fail = |error| {
         Ok(AbandonResult {
             quest: None,
@@ -209,13 +241,27 @@ pub fn execute(
     }
     let attempt = (|| {
         let snapshot = store.account_snapshot(account)?;
-        if !snapshot.characters.iter().any(|physical| physical == row) {
+        if crate::selection_session::fixed_view_revision(&snapshot, account)?
+            != authority.and_then(|a| a.fixed_revision)
+        {
             return Err(StoreError::RevisionConflict);
         }
-        let Some(next) = plan(row, id, now)? else {
+        let before = snapshot
+            .characters
+            .iter()
+            .find(|p| p.id == row.id)
+            .ok_or(StoreError::RevisionConflict)?;
+        let logical = authority.map_or(row, |a| &a.row);
+        if source_selected_physical(&snapshot, logical)? != *before
+            || (row != before && source_selected_physical(&snapshot, row)? != *before)
+        {
+            return Err(StoreError::RevisionConflict);
+        }
+        let Some(next) = plan(logical, id, now)? else {
             return Ok(None);
         };
-        let next = crate::selection_switch::commit_projection(&snapshot, row, &next, now)?;
+        let next = source_selected_physical(&snapshot, &next)?;
+        let next = crate::selection_switch::commit_projection(&snapshot, before, &next, now)?;
         store
             .save_native_character_no_cera_delta_stage(&snapshot, &next)
             .map(Some)
@@ -243,10 +289,18 @@ pub fn publish(
     mut send: impl FnMut(EntryPacket) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     if quest == 5654 {
-        let old = crate::inventory::rows_at(&before.state().map_err(std::io::Error::other)?, now)
+        let old = crate::selection_switch::source_selected_runtime(snapshot, before)
             .map_err(std::io::Error::other)?;
-        let new = crate::inventory::rows_at(&row.state().map_err(std::io::Error::other)?, now)
+        let new = crate::selection_switch::source_selected_runtime(snapshot, row)
             .map_err(std::io::Error::other)?;
+        let old = crate::period_inventory::effective_inventory(
+            &old.state().map_err(std::io::Error::other)?,
+            now,
+        );
+        let new = crate::period_inventory::effective_inventory(
+            &new.state().map_err(std::io::Error::other)?,
+            now,
+        );
         let slots = old
             .iter()
             .chain(new.iter())
@@ -275,8 +329,8 @@ pub fn publish(
     send(packet(1, 32, ack, false))?;
     send(packet(0, 345, vec![0; 20], false))?;
     let catalog = NativeQuestCatalog::pinned().map_err(std::io::Error::other)?;
-    let runtime =
-        crate::inventory::runtime_row(snapshot, row, now).map_err(std::io::Error::other)?;
+    let runtime = crate::selection_switch::source_selected_runtime(snapshot, row)
+        .map_err(std::io::Error::other)?;
     let progress = NativeQuestProgressView::new(
         &runtime,
         catalog,
@@ -326,4 +380,147 @@ pub fn packets(
         Ok(())
     })?;
     Ok(packets)
+}
+
+/// The source clears the story walk after optional chalice N14, even when
+/// the subsequent ACK or another quest snapshot write fails.
+pub struct AbandonPublication<'a> {
+    pub before: &'a CharacterRecord,
+    pub snapshot: &'a NativeAccountSnapshot,
+    pub row: &'a CharacterRecord,
+    pub quest: u32,
+    pub now: i64,
+    pub environment: &'a QuestEnvironment<'a>,
+    pub pending: &'a mut Option<Value>,
+}
+
+pub fn publish_session(
+    publication: AbandonPublication<'_>,
+    mut send: impl FnMut(EntryPacket) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let AbandonPublication {
+        before,
+        snapshot,
+        row,
+        quest,
+        now,
+        environment,
+        pending,
+    } = publication;
+    publish(before, snapshot, row, quest, now, environment, |packet| {
+        if packet.class == 1 && packet.opcode == 32 {
+            *pending = None;
+        }
+        send(packet)
+    })
+}
+
+pub struct AbandonCache<'a> {
+    pub selected: &'a mut Option<CharacterRecord>,
+    pub owner_snapshot: &'a mut Option<NativeAccountSnapshot>,
+    pub roster: &'a mut [CharacterRecord],
+    pub authority: &'a mut BTreeMap<u16, crate::selection_session::RequestedRoster>,
+    pub accepted: &'a mut Vec<u32>,
+}
+
+/// ApplyTicketRow changes the current Selected and its matching old Roster
+/// entry, not an unrelated character's cached raw/hidden material authority.
+pub fn adopt_saved(
+    saved: PreparedSessionCommand,
+    cache: AbandonCache<'_>,
+) -> Result<(), StoreError> {
+    let row = saved.character;
+    let view = crate::selection_session::RequestedRoster::from_physical(&saved.snapshot, &row)?;
+    *cache.accepted = accepted_ids(&row.state()?)?;
+    if let Some(cached) = cache.roster.iter_mut().find(|cached| cached.id == row.id) {
+        *cached = row.clone();
+    }
+    cache.authority.insert(row.id, view);
+    *cache.selected = Some(row);
+    *cache.owner_snapshot = Some(saved.snapshot);
+    Ok(())
+}
+
+/// Only the pinned QuestCatalog's show-on-event IDs are relevant to C32 N21.
+/// This is not the general N108 activity HUD or permission to execute events.
+const OFFER_EVENT_IDS: [u16; 10] = [364, 368, 455, 2245, 2301, 2631, 2646, 4171, 9999, 10003];
+
+pub struct ConfiguredQuestActivity {
+    pub visible_events: BTreeSet<u16>,
+    pub sanctuary_week: i32,
+}
+impl ConfiguredQuestActivity {
+    pub fn view(&self) -> QuestEnvironment<'_> {
+        QuestEnvironment {
+            visible_events: &self.visible_events,
+            sanctuary_week: self.sanctuary_week,
+        }
+    }
+}
+
+/// Source ActivityControl constructor appends missing legacy entries in order
+/// while a slot remains. The present (even disabled) 2107 setting replaces
+/// standalone 368/851; the full-capacity old file can lack that setting.
+/// Sanctuary's original MayPeriod returns day 14 whenever explicitly enabled.
+pub fn configured_quest_activity(
+    file: Option<&std::path::Path>,
+) -> Result<ConfiguredQuestActivity, StoreError> {
+    let disabled = || ConfiguredQuestActivity {
+        visible_events: BTreeSet::new(),
+        sanctuary_week: -1,
+    };
+    let Some(file) = file else {
+        return Ok(disabled());
+    };
+    let raw = match std::fs::read(file) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(disabled()),
+        Err(_) => return Err(StoreError::Unavailable),
+    };
+    let value: Value = serde_json::from_slice(&raw).map_err(|_| invalid())?;
+    if value["Revision"].as_i64().is_none_or(|r| r < 0) {
+        return Err(invalid());
+    }
+    let master = value["MasterEnabled"].as_bool().ok_or_else(invalid)?;
+    let entries = value["Events"]
+        .as_array()
+        .filter(|entries| entries.len() <= 256)
+        .ok_or_else(invalid)?;
+    let mut present = BTreeSet::new();
+    let mut visible = BTreeSet::new();
+    for entry in entries {
+        let id = entry["Id"]
+            .as_u64()
+            .and_then(|id| u16::try_from(id).ok())
+            .filter(|id| *id > 0)
+            .ok_or_else(invalid)?;
+        if !present.insert(id)
+            || entry["Name"]
+                .as_str()
+                .is_none_or(|name| name.trim().is_empty() || name.encode_utf16().count() > 80)
+        {
+            return Err(invalid());
+        }
+        if entry["Enabled"].as_bool().ok_or_else(invalid)? && master {
+            visible.insert(id);
+        }
+    }
+    // Missing entries after 2107 never change whether the alias exists.
+    for id in [10003, 320, 313, 2107] {
+        if present.len() < 256 {
+            present.insert(id);
+        }
+    }
+    if present.contains(&2107) {
+        visible.remove(&368);
+        if visible.contains(&2107) {
+            visible.insert(368);
+        }
+    }
+    visible.retain(|id| OFFER_EVENT_IDS.contains(id));
+    let sanctuary_week = if visible.contains(&2646) { 2 } else { -1 };
+    Ok(ConfiguredQuestActivity {
+        visible_events: visible,
+        sanctuary_week,
+    })
 }

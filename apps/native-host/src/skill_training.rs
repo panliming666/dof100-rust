@@ -433,6 +433,42 @@ pub fn execute(
     body: &[u8],
     now: i64,
 ) -> Result<TrainingResult, StoreError> {
+    execute_scoped(
+        store,
+        TrainingScope {
+            row,
+            account,
+            phase,
+            body,
+            now,
+            authority: None,
+        },
+    )
+}
+
+pub struct TrainingScope<'a> {
+    pub row: Option<&'a CharacterRecord>,
+    pub account: Option<&'a str>,
+    pub phase: &'a str,
+    pub body: &'a [u8],
+    pub now: i64,
+    /// Source Selected's logical row and hidden fixed-material revision.
+    pub authority: Option<&'a crate::selection_session::RequestedRoster>,
+}
+
+pub fn execute_scoped(
+    store: &NativeMysqlStore,
+    scope: TrainingScope<'_>,
+) -> Result<TrainingResult, StoreError> {
+    use crate::selection_switch::source_selected_physical;
+    let TrainingScope {
+        row,
+        account,
+        phase,
+        body,
+        now,
+        authority,
+    } = scope;
     let fail = || TrainingResult {
         ack: vec![0, 217, 0],
         saved: None,
@@ -443,15 +479,29 @@ pub fn execute(
     };
     let attempt = (|| {
         let snapshot = store.account_snapshot(&row.account_id)?;
-        if !snapshot.characters.iter().any(|r| r == row) {
+        if crate::selection_session::fixed_view_revision(&snapshot, &row.account_id)?
+            != authority.and_then(|a| a.fixed_revision)
+        {
+            return Err(StoreError::RevisionConflict);
+        }
+        let before = snapshot
+            .characters
+            .iter()
+            .find(|p| p.id == row.id)
+            .ok_or(StoreError::RevisionConflict)?;
+        let logical = authority.map_or(row, |a| &a.row);
+        if source_selected_physical(&snapshot, logical)? != *before
+            || (row != before && source_selected_physical(&snapshot, row)? != *before)
+        {
             return Err(StoreError::RevisionConflict);
         }
         let contract = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?
             .skill_contract(now);
-        let Some(plan) = plan(row, body, contract)? else {
+        let Some(plan) = plan(logical, body, contract)? else {
             return Ok(None);
         };
-        let next = crate::selection_switch::commit_projection(&snapshot, row, &plan.next, now)?;
+        let next = source_selected_physical(&snapshot, &plan.next)?;
+        let next = crate::selection_switch::commit_projection(&snapshot, before, &next, now)?;
         let saved = store.save_native_character_no_cera_delta_stage(&snapshot, &next)?;
         let ack = ack(&plan, &saved.character)?;
         Ok(Some(TrainingResult {
@@ -461,8 +511,63 @@ pub fn execute(
     })();
     match attempt {
         Ok(Some(result)) => Ok(result),
-        Ok(None) | Err(StoreError::Unavailable | StoreError::RevisionConflict) => Ok(fail()),
-        Err(e) => Err(e),
+        Ok(None)
+        | Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            Ok(fail())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub struct TrainingPublication<'a> {
+    pub store: &'a NativeMysqlStore,
+    pub selected: &'a mut Option<CharacterRecord>,
+    pub owner_snapshot: &'a mut Option<crate::store::NativeAccountSnapshot>,
+    pub roster: &'a mut Vec<CharacterRecord>,
+    pub account: Option<&'a str>,
+    pub now: i64,
+}
+
+impl TrainingResult {
+    /// C29 commits and publishes the selected row, ACK first then N19.
+    pub fn publish_training(
+        self,
+        publication: TrainingPublication<'_>,
+        mut send: impl FnMut(u8, u16, &[u8]) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        let TrainingPublication {
+            store,
+            selected,
+            owner_snapshot,
+            roster,
+            account,
+            now,
+        } = publication;
+        if let Some(saved) = self.saved {
+            *selected = Some(saved.character);
+            *roster = saved.snapshot.characters.clone();
+            *owner_snapshot = Some(saved.snapshot);
+        }
+        send(1, 29, &self.ack)?;
+        if let Some(row) = selected
+            .as_ref()
+            .filter(|r| account == Some(r.account_id.as_str()))
+        {
+            let snapshot = store
+                .account_snapshot(&row.account_id)
+                .map_err(std::io::Error::other)?;
+            let premium =
+                crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)
+                    .map_err(std::io::Error::other)?;
+            let panel = crate::skills::skill19_body(
+                row,
+                NativeTpCatalog::pinned().map_err(std::io::Error::other)?,
+                premium.skill_contract(now),
+            )
+            .map_err(std::io::Error::other)?;
+            send(0, 19, &panel)?;
+        }
+        Ok(())
     }
 }
 

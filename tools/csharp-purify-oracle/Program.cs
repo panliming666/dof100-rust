@@ -51,7 +51,7 @@ Console.WriteLine("PURIFY_CATEGORIES "+string.Join(",",categories.Where(c=>c.Ran
 var activities=store.ActivitySwitches;
 var metadata=((Lazy<Dictionary<int,int[]>>)typeof(EquipmentMetadata).GetField("Data",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!).Value;
 var eligibleTargets=metadata.Where(entry=>entry.Value[0]>=2&&entry.Value[1]>=55).Select(entry=>(uint)entry.Key).Order().ToArray();
-async Task Case(string name,int target=9,uint item=10000,int material=65,long code=1183,int count=2,int kind=129,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false,bool expected=true,int failAfter=-1,bool eventEnabled=false,bool master=true,bool special=false,bool blocked=false,bool expired=false,byte[]? retryBody=null,bool resetRetry=false,string rawCase="",bool replaced=false,bool staleFixed=false,bool successRetry=false){
+async Task Case(string name,int target=9,uint item=10000,int material=65,long code=1183,int count=2,int kind=129,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false,bool expected=true,int failAfter=-1,bool eventEnabled=false,bool master=true,bool special=false,bool blocked=false,bool expired=false,byte[]? retryBody=null,bool resetRetry=false,string rawCase="",bool replaced=false,bool staleFixed=false,bool successRetry=false,bool reselectRetry=false){
     ushort eventId=FestivalSupplies.EventOf(code);
     var enabled=eventEnabled&&eventId!=0;
     var prior=activities.Read();
@@ -120,6 +120,17 @@ async Task Case(string name,int target=9,uint item=10000,int material=65,long co
     sink.Add(await Call("first",fault));
     if(retry)sink.Add(await Call("retry",false));
     if(resetRetry){s.PotionReadyAt.Clear();sink.Add(await Call("reset",false));}
+    if(reselectRetry){
+        // Prove source clears its actual timer by same-ID C4, not by
+        // waiting for the one-second interval to expire.
+        s.PotionReadyAt[checked(-(int)code)]=Environment.TickCount64+60_000;
+        var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
+        stream.SetLength(0);stream.Position=0;
+        await (Task)dispatch.Invoke(game,[stream,s,"purify-same-role-reselect",(ushort)4,new byte[]{0,0}])!;
+        if(s.Selected?.Id!=seeded.Id||s.Phase!="Town"||s.PotionReadyAt.ContainsKey(checked(-(int)code)))
+            throw new InvalidDataException("Source same-role C4 did not clear portable cooldown");
+        sink.Add(await Call("reset",false));
+    }
     online.TryRemove(seeded.Id,out _);
 }
 foreach(var material in categories)await Case($"material-{material.Item}",code:material.Item,expected:material.Event==0);
@@ -178,6 +189,7 @@ await Case("long-body",body:[..Body(9,10000,65,1183),0],expected:false);
 await Case("shared-fixed-positive-tcp",clean:true,edit:s=>{SecondTarget(s);((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3));},retry:true,retryBody:Body(10,10136,65,1183),successRetry:true);
 await Case("shared-fixed-stale-same-count",edit:s=>((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3)),staleFixed:true,expected:false);
 
+await Case("tcp-event-same-role",item:10135,code:490710301,eventEnabled:true,clean:true,edit:SecondTarget,retry:true,retryBody:Body(10,10136,65,490710301),reselectRetry:true);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,OpenCases=openCases,Rules=rules,Categories=categories,EligibleTargets=eligibleTargets}));
 Console.WriteLine($"CSHARP_PURIFY_SOURCE_PASS cases={cases.Count} rules={rules.Count} open={openCases.Count} eligible={eligibleTargets.Length}");
 
