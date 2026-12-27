@@ -338,6 +338,8 @@ struct Session {
     owner_snapshot: Option<crate::store::NativeAccountSnapshot>,
     rest_cache: Option<crate::town_rest::TownRestCache>,
     purify_ready_at: BTreeMap<i64, i64>,
+    paid_skill_cubes: Option<crate::event_skill::Receipt>,
+    previous_event_skill: Option<crate::event_skill::Previous>,
 }
 impl Session {
     /// Retain the source's logical fixed-material view alongside the physical
@@ -2520,6 +2522,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         owner_snapshot: None,
         rest_cache: None,
         purify_ready_at: BTreeMap::new(),
+        paid_skill_cubes: None,
+        previous_event_skill: None,
     };
     let mut command_guard = None;
     let result = (|| -> io::Result<()> {
@@ -2776,6 +2780,92 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         },
                         |body| send(&mut writer, 1, packet.key.opcode, body),
                     )?;
+                }
+                18 => {
+                    session.paid_skill_cubes = None;
+                    let context = crate::bag_delete::Context {
+                        current_owner: current_town_owner(&session, services)?,
+                        active_skill_payment_context: session.room_runtime.phase == "Dungeon"
+                            && session.room_runtime.dungeon_id != 0
+                            && session.room_runtime.map_id != 0
+                            && !session.room_runtime.player_dead
+                            && !session.room_runtime.settlement_started,
+                        now: (now / 1000) as i64,
+                    };
+                    let result = crate::bag_delete::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result.saved {
+                        if let Some(count) = result.paid_skill_cubes {
+                            session.paid_skill_cubes = Some(crate::event_skill::Receipt {
+                                character: saved.character.id,
+                                dungeon: session.room_runtime.dungeon_id,
+                                map: session.room_runtime.map_id,
+                                tick: services.clock.monotonic_millis()?,
+                                count,
+                            });
+                        }
+                        session.selected = Some(saved.character.clone());
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    crate::bag_delete::publish(&result.packets, |packet| {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )
+                    })?;
+                }
+                38 => {
+                    let context = crate::event_skill::Context {
+                        current_owner: current_town_owner(&session, services)?,
+                        phase: &session.room_runtime.phase,
+                        dungeon: session.room_runtime.dungeon_id,
+                        map: session.room_runtime.map_id,
+                        player_dead: session.room_runtime.player_dead,
+                        settlement_started: session.room_runtime.settlement_started,
+                        tick: services.clock.monotonic_millis()?,
+                        now: (now / 1000) as i64,
+                        battle_pass_open: crate::skin_slot_unlock::visible_configured_events(
+                            services.activity_file.as_deref(),
+                        )
+                        .map_err(db)?
+                        .contains(&2520),
+                        accepted: &session.room_runtime.accepted_quests,
+                    };
+                    let result = crate::event_skill::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        session.owner_snapshot.as_ref(),
+                        &packet.body,
+                        &mut session.paid_skill_cubes,
+                        &mut session.previous_event_skill,
+                        &context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result.saved {
+                        session.selected = Some(saved.character.clone());
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    crate::event_skill::publish(&result.packets, |packet| {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )
+                    })?;
                 }
                 680 if packet.body.get(..4).is_some_and(|v| {
                     matches!(
@@ -5178,3 +5268,11 @@ mod game_guild_ranking_detail_proof;
 #[cfg(test)]
 #[path = "game_quest_abandon_owner_proof.rs"]
 mod game_quest_abandon_owner_proof;
+
+#[cfg(test)]
+#[path = "game_bag_delete_proof.rs"]
+mod game_bag_delete_proof;
+
+#[cfg(test)]
+#[path = "game_event_skill_proof.rs"]
+mod game_event_skill_proof;

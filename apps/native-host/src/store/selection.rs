@@ -329,6 +329,38 @@ impl NativeMysqlStore {
         })
     }
 
+    /// Original C18 removes only from the selected owner's fresh bag and its
+    /// canonical fixed-material pool. This boundary cannot mint a balance.
+    pub(crate) fn save_native_bag_delete_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        remaining: &[i64; 12],
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|r| r.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if source_cera(before)? != source_cera(next)? {
+            return Err(StoreError::InvalidRecord);
+        }
+        let globals = crate::bag_delete::remaining_globals(expected, &next.account_id, remaining)?;
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     /// Source regular C34's selected character + exact colorless cube delta
     /// in one world CAS. Cera is still reconciled without a Cera delta.
     pub(crate) fn save_native_quest_cube_stage(
