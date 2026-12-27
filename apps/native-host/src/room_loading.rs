@@ -103,6 +103,10 @@ pub struct RoomRuntime {
     pub pc_room_buff: u32,
     pub privilege_buff_entry: i64,
     pub room_load: bool,
+    pub need_town_avatar_resend: bool,
+    pub town_avatar_refresh_pending: bool,
+    pub potion_ready_at: BTreeMap<i32, i64>,
+    pub pending_story_object: Option<Value>,
 }
 impl From<&TutorialRuntime> for RoomRuntime {
     fn from(source: &TutorialRuntime) -> Self {
