@@ -1,0 +1,1257 @@
+{
+  "tested_implementation": "b67974d028067910433aa568779f82035676fcda",
+  "repository": "https://github.com/panliming666/dof100-rust.git",
+  "authorization": "User explicitly confirmed deleting the 247 branches in MERGED_BRANCH_CLEANUP_20261227.json",
+  "after_heads": 38,
+  "before_heads": 285,
+  "deleted": [
+    {
+      "branch": "docs/deferred-awakening-ticket-history",
+      "sha": "4f6f415f1a1562ed860eda1837c6ac98bebd555e"
+    },
+    {
+      "branch": "docs/native-gift-feedback-coverage",
+      "sha": "1a37ce67d7ab59d911ba3747e000ce6e378b84ba"
+    },
+    {
+      "branch": "docs/v5-12-feedback-coverage",
+      "sha": "50be283b70ad68f12e8e15128d216faf8cd8e33c"
+    },
+    {
+      "branch": "feature/aeterna-equipment-book-reference",
+      "sha": "3222997a1c9bd645464cb3525a924afe827b2430"
+    },
+    {
+      "branch": "feature/anton-raid-dungeon-names",
+      "sha": "132d7cb064bcedb78cf3c7a057e96d6ca4f5e643"
+    },
+    {
+      "branch": "feature/cli-output-failure",
+      "sha": "c512f61cea8c3b6c2bfce01c41602a027123260c"
+    },
+    {
+      "branch": "feature/collect-box-benefits",
+      "sha": "45eeb2d00b5458b47e654a579158eab89251b1b2"
+    },
+    {
+      "branch": "feature/collect-box-ordered-ids",
+      "sha": "05cdde5b36162e4a373f07b9a0bba093e91b5539"
+    },
+    {
+      "branch": "feature/content-stage-86-evidence",
+      "sha": "afaea203f1088f489c9c6aeb4ca344433b7f837f"
+    },
+    {
+      "branch": "feature/content-stage-abaddon-despair-evidence",
+      "sha": "ded39b339e937519a50f3e8e25ddfe1171262c48"
+    },
+    {
+      "branch": "feature/content-stage-account-cargo-evidence",
+      "sha": "0cbc9970c69022d5767874f2a69b65de9a3da2f2"
+    },
+    {
+      "branch": "feature/content-stage-adventure-collection-evidence",
+      "sha": "1e7aa43209e6a724d92cd79ceaef83cba27ca982"
+    },
+    {
+      "branch": "feature/content-stage-awakening-evidence",
+      "sha": "da8faf5cc3e259340bb541a9f2a0ab48d8f540f7"
+    },
+    {
+      "branch": "feature/content-stage-cli-check",
+      "sha": "a2838e4ce32e9fa6503dc0b7cdb5e77fb9a4b4a7"
+    },
+    {
+      "branch": "feature/content-stage-dazzlement-evidence",
+      "sha": "d35199a25fa6d5d8a76f5f5da33cd31caff7735e"
+    },
+    {
+      "branch": "feature/content-stage-evidence-docs",
+      "sha": "7b4afd56e2d2bd090f0b7d81ba22d2da9519c5a7"
+    },
+    {
+      "branch": "feature/content-stage-grief-tower-evidence",
+      "sha": "4b2e6fe6be03ab51f20243b9af2c83430d689330"
+    },
+    {
+      "branch": "feature/content-stage-level-evidence",
+      "sha": "66479203337b9c4f45e85879b26380ac7705eb7f"
+    },
+    {
+      "branch": "feature/content-stage-prey-normal-evidence",
+      "sha": "4ebf86eb80616f5794005c66015164a2fd8b2c1a"
+    },
+    {
+      "branch": "feature/content-stage-support-evidence-matrix",
+      "sha": "38dadbf6f02d9f9fed349384cf7d852419fbf2ff"
+    },
+    {
+      "branch": "feature/content-stage-wedding-trial-evidence",
+      "sha": "f2c5ee595f76b13a1dc9a964fea8d19ab43781b8"
+    },
+    {
+      "branch": "feature/cosmo-fiend-remaining-display",
+      "sha": "9a617a3bb7ecef4f8bbf5732f81e7a000627a85f"
+    },
+    {
+      "branch": "feature/diagnostic-display-size",
+      "sha": "6da6e1e66ca50348d01bf06d134c808b793fd633"
+    },
+    {
+      "branch": "feature/diagnostic-display-text",
+      "sha": "c2b45ec26b9a5873b1d59a9c9bdf193aa1c4b614"
+    },
+    {
+      "branch": "feature/evildom-clear-bonus-reference",
+      "sha": "2017b0dc20b093c0a45fe745b18ad58ee0ebe98d"
+    },
+    {
+      "branch": "feature/evildom-completed-display",
+      "sha": "43eb7cf0dba1a527864b8c309ce80d0228526f27"
+    },
+    {
+      "branch": "feature/evildom-medal-display-integration",
+      "sha": "ed85f139fd692ab9425b4c22d859e994ab1b12f7"
+    },
+    {
+      "branch": "feature/evildom-remaining-display",
+      "sha": "c9b07ce20bca8b5b0733d628fc83c2616bf39394"
+    },
+    {
+      "branch": "feature/game-display-reference-integration",
+      "sha": "7e6382399c928d0f683ac875f15a21a3745b0e98"
+    },
+    {
+      "branch": "feature/independent-text-search",
+      "sha": "37e6a37403e19b4f46c5f89acfa2536b921102f3"
+    },
+    {
+      "branch": "feature/launcher-layout-bounds",
+      "sha": "b518d76c2a65f5e796ae20b4bdb622f18bda8dbe"
+    },
+    {
+      "branch": "feature/launcher-layout-text-search-batch",
+      "sha": "9a51c12b51e0972604b2e47394cec0c992473a5e"
+    },
+    {
+      "branch": "feature/mysql-pinned-job9-full-combat-integrated",
+      "sha": "938d0a1b516487ce5238405993c766697afe6e7f"
+    },
+    {
+      "branch": "feature/mysql-pinned-job9-story-clear",
+      "sha": "011af29dff82ed45732707a23510db1d73d85b91"
+    },
+    {
+      "branch": "feature/native-12-guild-content-reference",
+      "sha": "6960af5924e0b8e8289e61f4e8bc9ecb7f6ad5ac"
+    },
+    {
+      "branch": "feature/native-abaddon-route-metadata",
+      "sha": "379731b6566328101df153ae6423d16cf6b77f1a"
+    },
+    {
+      "branch": "feature/native-adventure-account-codec",
+      "sha": "ddb16e0be41a8988b5f54f9a700451f0f2a567e5"
+    },
+    {
+      "branch": "feature/native-adventure-account-progress",
+      "sha": "74f1b581fe712f685b0b34bcd6c54d0fd8f2524f"
+    },
+    {
+      "branch": "feature/native-adventure-challenge-codec",
+      "sha": "5f936123a1eeb02b57c99a14a9144dee3a5d7c4f"
+    },
+    {
+      "branch": "feature/native-adventure-challenge-metadata",
+      "sha": "8379c047ba4b156923f0d31c873bf1b5a1ee434b"
+    },
+    {
+      "branch": "feature/native-adventure-mastery-level-display",
+      "sha": "bbfdaf61ee72b698df412ee53a04b78afa3581c1"
+    },
+    {
+      "branch": "feature/native-adventure-progress",
+      "sha": "5b87e78c796c8c812aeaf27e7f43cade9743a7af"
+    },
+    {
+      "branch": "feature/native-aeterna-recipe-metadata",
+      "sha": "06ba643db18fb4a0be32d5c95f0a6b09479991fb"
+    },
+    {
+      "branch": "feature/native-all-raw0-base-stats",
+      "sha": "86b5ef8f4a2e306512bc0877853be15e8170f60a"
+    },
+    {
+      "branch": "feature/native-avatar-dye-metadata",
+      "sha": "a43acfe1a99c031fe157ca66056e0948e9c7349f"
+    },
+    {
+      "branch": "feature/native-avatar-period-display",
+      "sha": "64a3268961cc3c8541244aa12da73f48c16e9c5d"
+    },
+    {
+      "branch": "feature/native-awakening-raw-cell",
+      "sha": "e0d99975f616e51bac15596ad104e91e4113e9d5"
+    },
+    {
+      "branch": "feature/native-awakening-sirocco-display-integration",
+      "sha": "55cd14a34796b27570ca5cd779ab66e06cc63d28"
+    },
+    {
+      "branch": "feature/native-awakening-source-metadata",
+      "sha": "e7c5093316de61c4dfef870e163623d440644a17"
+    },
+    {
+      "branch": "feature/native-basic-mood-display",
+      "sha": "e12900c26aaa18b6f0cb208c08af4df14220cd4e"
+    },
+    {
+      "branch": "feature/native-binding-text",
+      "sha": "9d3ac95edb2f5f5db4857e6ffcf3b0a98136df7d"
+    },
+    {
+      "branch": "feature/native-black-crow-522-route-metadata",
+      "sha": "92cb533db005fd032cbb3cc0d1522c55cb102ee3"
+    },
+    {
+      "branch": "feature/native-black-crow-countdown-display",
+      "sha": "f63aab0936c15d595459f66d62836a734ce440f1"
+    },
+    {
+      "branch": "feature/native-black-crow-npc-display-integration",
+      "sha": "4435a55c7be6a40f8eb508f8304b194514a36759"
+    },
+    {
+      "branch": "feature/native-blade-song-route-metadata",
+      "sha": "6d871fedc97e1eeb4865317ebd14fd0b92f438d4"
+    },
+    {
+      "branch": "feature/native-blade-song-source-display",
+      "sha": "3d52e5116162468408fefe57ecaa0dca47e50bbb"
+    },
+    {
+      "branch": "feature/native-closed-clone-display",
+      "sha": "4229c410eba10739238d894f84a3bae5d66e259f"
+    },
+    {
+      "branch": "feature/native-closed-starter-main-bag",
+      "sha": "84a487d7793a429146904dc08853d4ff687a567c"
+    },
+    {
+      "branch": "feature/native-complete-skill-source-metadata",
+      "sha": "582430d27095ae8314cf3bb4d2a677259bd7c169"
+    },
+    {
+      "branch": "feature/native-creator-awakening-base-stats",
+      "sha": "28671d208843bf100c0b17016a31cb226b375259"
+    },
+    {
+      "branch": "feature/native-current-role-assets-codec",
+      "sha": "4e2814866eb655323aafe1d313fa3289f494b50d"
+    },
+    {
+      "branch": "feature/native-danjin-cosmo-text-search-integration",
+      "sha": "f6e1a368d012ff3a94ebe0e93f057850e621923f"
+    },
+    {
+      "branch": "feature/native-dark-courtyard-route-metadata",
+      "sha": "2014002a95eae0c4c1493b89505a128b8a2d3029"
+    },
+    {
+      "branch": "feature/native-dark-knight-awakening-base-stats",
+      "sha": "cdb90e0f058e4ffe95d8e65bb9c9a4f0d9d6232f"
+    },
+    {
+      "branch": "feature/native-demonic-lancer-branch-stats",
+      "sha": "0153a42d3f27244dc1fb4602a9e6672648c7113b"
+    },
+    {
+      "branch": "feature/native-devil-stamina-day-display",
+      "sha": "a5ade9917c70800c5cb8b42e5ca970ee091ba60d"
+    },
+    {
+      "branch": "feature/native-dgn3-manual-card-observation",
+      "sha": "58ed0e124c89a32eb701242b7650d7fffd01dfb7"
+    },
+    {
+      "branch": "feature/native-dgn3-stage-arithmetic",
+      "sha": "bed92d24cce00b2ced1a5115dd0ea95c0ea892b1"
+    },
+    {
+      "branch": "feature/native-diagnostic-comparison",
+      "sha": "c7c2427ae9e42b046f17df136f667b2990ae2f4a"
+    },
+    {
+      "branch": "feature/native-diagnostic-compound-percent",
+      "sha": "651bfa6ec0c18a939df631a75355eb4fdfb0d9bc"
+    },
+    {
+      "branch": "feature/native-dungeon-display-projections",
+      "sha": "52b6cc41280e61d98760fef29a5293c650f7a8f7"
+    },
+    {
+      "branch": "feature/native-durability-display",
+      "sha": "72c536c5f21df7cdb0adbc42f6b09cd99d1708be"
+    },
+    {
+      "branch": "feature/native-early-accept3145-stage",
+      "sha": "80b41c13f755f38ac7f7267f068c40e8a005acf2"
+    },
+    {
+      "branch": "feature/native-early-handin-sequence-oracle",
+      "sha": "55bc85451ef3b7a0dacf62c0a682e57aa1858002"
+    },
+    {
+      "branch": "feature/native-early-handin-wire-oracle",
+      "sha": "2c501bb666776490832f8e99e56b313af6360ac6"
+    },
+    {
+      "branch": "feature/native-earring-collection-progress",
+      "sha": "8ab74fff6047a97359406b4fd3e515e5df65e4ce"
+    },
+    {
+      "branch": "feature/native-ekern-route-metadata",
+      "sha": "0aabc19601bf963a593eb359733a3e156a2a58cf"
+    },
+    {
+      "branch": "feature/native-emblem-supplemental-colors",
+      "sha": "104ab5150e909c7bc104469fb95ecf255e4a27d4"
+    },
+    {
+      "branch": "feature/native-end-rift-route-metadata",
+      "sha": "756d6d6e5ea922bf0f929ae4299b4863ef25e0a6"
+    },
+    {
+      "branch": "feature/native-epic-piece-metadata",
+      "sha": "df40dbefe1434d0736f73a56417b4f7dc1a08414"
+    },
+    {
+      "branch": "feature/native-epic-production-material-metadata",
+      "sha": "9d4640012275f242e245360c56c0179c9475b1d0"
+    },
+    {
+      "branch": "feature/native-equipment-slot-display",
+      "sha": "aa66d19ae3a8442d2b7fa60bb57d7096533b746e"
+    },
+    {
+      "branch": "feature/native-equipment-source-cross-catalog",
+      "sha": "799d10423b415aed82235f0f6ff64e2275c866a8"
+    },
+    {
+      "branch": "feature/native-experience37-data",
+      "sha": "bad9b6c5f682df0ce3be65515d2b6231ed4e9346"
+    },
+    {
+      "branch": "feature/native-expert-rank-numeric-view",
+      "sha": "9220514f74034ffab87113268ba70fa24f145809"
+    },
+    {
+      "branch": "feature/native-expert-recipe-metadata",
+      "sha": "310ad75945ac3da81d936392112fde2d009b43d1"
+    },
+    {
+      "branch": "feature/native-expert-shared-recipe-2600141",
+      "sha": "7b57e5c3b01e6fbf6fe26aa3acd250e1e2258b0a"
+    },
+    {
+      "branch": "feature/native-extra-slot-display",
+      "sha": "81e5cb64968d9b124fd45661539911967ea2fba2"
+    },
+    {
+      "branch": "feature/native-extractor-metadata",
+      "sha": "f9c674b53c2fd3a7a5bcedefcc1270047361a07c"
+    },
+    {
+      "branch": "feature/native-fatigue-potion-metadata",
+      "sha": "2c3da6bc1a430c8f8dbfd2f4246e7e22f53bf679"
+    },
+    {
+      "branch": "feature/native-female-gunner-branch-stats",
+      "sha": "b0da1b43ce0e61507988aa060cfd726b525dd526"
+    },
+    {
+      "branch": "feature/native-female-mage-branch-stats",
+      "sha": "12fbe0f9d9a181776eb4c4e794a3d8430761c351"
+    },
+    {
+      "branch": "feature/native-female-priest-branch-stats",
+      "sha": "9f6a07f4a593fb0157a1490b11d104548a3c6e60"
+    },
+    {
+      "branch": "feature/native-female-swordman-branch-stats",
+      "sha": "ac145665ffe240e6bcce8b844f63adbf2e535151"
+    },
+    {
+      "branch": "feature/native-fighter-branch-base-stats",
+      "sha": "3927ddf8288d9aec1e0c9825fc98709943c4a178"
+    },
+    {
+      "branch": "feature/native-fighter-gunner-base-stats",
+      "sha": "337842a81f95df21c77d5ae850d76a1f5e916b76"
+    },
+    {
+      "branch": "feature/native-first-combat-repair-view",
+      "sha": "da2671e04439c1b40cafdfc91cbb9d1eb0929ed5"
+    },
+    {
+      "branch": "feature/native-fixed-skill-display",
+      "sha": "0bcb8f502d3993f620fa4dc6c4e128888887b0b0"
+    },
+    {
+      "branch": "feature/native-forge-success-display",
+      "sha": "54cd214f991bd902c71d3a3a4b8b0c0c94cb63c2"
+    },
+    {
+      "branch": "feature/native-four-display-quote-integration",
+      "sha": "17746e84ece5e79f1bd49c79a2bcc87e4d1d9f46"
+    },
+    {
+      "branch": "feature/native-free-card71-data",
+      "sha": "d47d089fc83e04f97545921100a859b4915f439e"
+    },
+    {
+      "branch": "feature/native-free-card71-request",
+      "sha": "82d7b168b8acd2c47d7f75316cf5398de400963f"
+    },
+    {
+      "branch": "feature/native-full-combat-repair-view",
+      "sha": "e10ea0d90b0c00f3cb4f75598a7205b316fc6bc1"
+    },
+    {
+      "branch": "feature/native-ghost-train-metadata",
+      "sha": "24c18713e3e83a95c01698d12568df92ee82d8a4"
+    },
+    {
+      "branch": "feature/native-growing-relic-metadata",
+      "sha": "1a7e60360cd9713a3c651633e481d521a9a1dd94"
+    },
+    {
+      "branch": "feature/native-growth-support-route-metadata",
+      "sha": "4c22b3749fa11103a338cc4ff205445b7dd2e640"
+    },
+    {
+      "branch": "feature/native-gunblader-branch-stats",
+      "sha": "1150ac9bfecda68f2bae489a6ac592be067cb2e1"
+    },
+    {
+      "branch": "feature/native-high-nonweapon-metadata",
+      "sha": "0e866a06d63d2fcd7c984f556c44550f02761ec3"
+    },
+    {
+      "branch": "feature/native-hunt-multiple-wire-vectors",
+      "sha": "14eed6d3a8df660ccf488af7501ea95c2b16a1dc"
+    },
+    {
+      "branch": "feature/native-initial-awakening-source-cross-table",
+      "sha": "3af969a238452bb7c72603f5a9256f7293012724"
+    },
+    {
+      "branch": "feature/native-initial-skill-source-metadata",
+      "sha": "ec87b72d1b9810afe3fc82e8c8ffd0861445a398"
+    },
+    {
+      "branch": "feature/native-instant-emote-metadata",
+      "sha": "5abb01a8ee92f7a9aee9b8b06ea468d68410cd79"
+    },
+    {
+      "branch": "feature/native-job0-free-skill-metadata",
+      "sha": "37e047a55875363906c2bd9c070be2331cf3b9d5"
+    },
+    {
+      "branch": "feature/native-job1-free-skill-metadata",
+      "sha": "71fbce74572a597b25d61921c9e93c2de2550ad2"
+    },
+    {
+      "branch": "feature/native-job10-free-skill-metadata",
+      "sha": "ceb15c1d6bd052230059f50909b7fddac58cfb54"
+    },
+    {
+      "branch": "feature/native-job10-tp-display",
+      "sha": "061ccccf396ed75833bfe62184213ddcd24c8b2b"
+    },
+    {
+      "branch": "feature/native-job12-free-skill-metadata",
+      "sha": "cd2e0687cdb1d5ebbb7e4116e5b801c28ffd1763"
+    },
+    {
+      "branch": "feature/native-job3-free-skill-metadata",
+      "sha": "2407d388f3e02fc8fbcecdce4dacaf964aec2f98"
+    },
+    {
+      "branch": "feature/native-job4-free-skill-metadata",
+      "sha": "196a195076664198f90494fc4cc2db13128e1b7d"
+    },
+    {
+      "branch": "feature/native-job5-free-skill-metadata",
+      "sha": "940582892ca682913e6b605a3ce84b70bbb10a4c"
+    },
+    {
+      "branch": "feature/native-job6-free-skill-metadata",
+      "sha": "8dd638f4b9fae1dc47d40d69c4e0d31081ca2ce5"
+    },
+    {
+      "branch": "feature/native-job8-free-skill-metadata",
+      "sha": "ec1cb9df99106d731022d1986fed2722d7811652"
+    },
+    {
+      "branch": "feature/native-job9-adventure-account-observation",
+      "sha": "9125bff4ecb89c6391ce9c48eafb626fa7e30fbc"
+    },
+    {
+      "branch": "feature/native-job9-seria-material-v18",
+      "sha": "2ac8f6d5b2ac39958249c41867c0754ffc3d8844"
+    },
+    {
+      "branch": "feature/native-job9-tp-display",
+      "sha": "8cbb4a1b44b2822f556d6a140055677eae6f8145"
+    },
+    {
+      "branch": "feature/native-kiri-current-assets",
+      "sha": "402544fd2f6c47a11d39ceb77e2bd60823d23663"
+    },
+    {
+      "branch": "feature/native-kiri-first-reply-shape",
+      "sha": "7678e0dec6538e3017024224000146927f9d5901"
+    },
+    {
+      "branch": "feature/native-knight-branch-base-stats",
+      "sha": "4746a99bb4db956d29407818318ce60a6dc60d2c"
+    },
+    {
+      "branch": "feature/native-kurun-route-metadata",
+      "sha": "e386d2faa34c8a140e72a5ecfe4ef341be52ac52"
+    },
+    {
+      "branch": "feature/native-level100-nonweapon-metadata",
+      "sha": "98e5954294b7cff1a7d0d6e34ef249b2f08d1a88"
+    },
+    {
+      "branch": "feature/native-lost-land-route-metadata",
+      "sha": "d3047baaf9cac72212c92f11b15619bcaade7e7f"
+    },
+    {
+      "branch": "feature/native-low-nonweapon-metadata",
+      "sha": "679c2a02c7b34a4ed0eb458fb9c7bbf8266e7988"
+    },
+    {
+      "branch": "feature/native-mage-priest-base-stats",
+      "sha": "95166007d8e18d6a3707e55c1ae4aa04496157f8"
+    },
+    {
+      "branch": "feature/native-mail-attachment-source-metadata",
+      "sha": "ef1723ac23c0a3f10b96b50dd798a194bfdca9f7"
+    },
+    {
+      "branch": "feature/native-mail-logical-display",
+      "sha": "1f9df84ab4b363f34be242ceb365ddd3ac684f33"
+    },
+    {
+      "branch": "feature/native-main-bag13-oracle",
+      "sha": "78bfc7f1f85f0baf4f67a2296672397f2bc14f13"
+    },
+    {
+      "branch": "feature/native-male-gunner-branch-stats",
+      "sha": "62f67f54a6b4ea03077632bda058ca13aedaad38"
+    },
+    {
+      "branch": "feature/native-male-mage-branch-stats",
+      "sha": "f50e752a755f83c6247a0792520000484d7cb02a"
+    },
+    {
+      "branch": "feature/native-male-priest-branch-stats",
+      "sha": "8026252cdfe6c49820edce2eeb13208776fc004e"
+    },
+    {
+      "branch": "feature/native-medal-fame-fallback",
+      "sha": "4a6569c3f8db3b699266bc33c3a2765ed8a45a11"
+    },
+    {
+      "branch": "feature/native-medal-gem-fame-subtotal",
+      "sha": "be91b9c6f7270b2904940b951d5b69b6dd9e9e41"
+    },
+    {
+      "branch": "feature/native-medal-metadata",
+      "sha": "546a2359d2806e15026715c5a3575b455c9307f8"
+    },
+    {
+      "branch": "feature/native-monthly-limit-description",
+      "sha": "489b5cf21b8f0fa0498c0f27aad62c4ed02bb3f5"
+    },
+    {
+      "branch": "feature/native-monthly-type102-descriptors",
+      "sha": "f966e52dae682ab3cab6149ef6dc51c50792d072"
+    },
+    {
+      "branch": "feature/native-nonremodel-craft-fame",
+      "sha": "f9ebf9fd943241c7e0ca07f7926fd0306b8c8640"
+    },
+    {
+      "branch": "feature/native-npc-blade-forge-display-integration",
+      "sha": "cdad3b48cbe0e683b254f39d37c9a5b51ee7903b"
+    },
+    {
+      "branch": "feature/native-npc-missing-count",
+      "sha": "e07bc79df0e5c0acb210faf5bc4370cb4247e41e"
+    },
+    {
+      "branch": "feature/native-npc-quest-destination-display",
+      "sha": "ecd71fe59b7956536add0ee688d6a57699da50b0"
+    },
+    {
+      "branch": "feature/native-observed-gitee-experience",
+      "sha": "5e726d10c7aed94ac86d4dbc678864d2b6d15560"
+    },
+    {
+      "branch": "feature/native-observed-repair-quote",
+      "sha": "f704ae7d873e96b6587169d7ce132d5d8218d02e"
+    },
+    {
+      "branch": "feature/native-operation-hope-metadata",
+      "sha": "a58f25e77b3fb938a39dfe83983e1b6b09cb73cc"
+    },
+    {
+      "branch": "feature/native-ordinary-hunt-route-metadata",
+      "sha": "cbe1415758657c132625b45936ba3bd6a80aa423"
+    },
+    {
+      "branch": "feature/native-ordinary-quest-destinations",
+      "sha": "7e1ef96156edea48733f17a3116413e90a1bf414"
+    },
+    {
+      "branch": "feature/native-ordinary-repair-reply-shape",
+      "sha": "aea3a325c9b2d423997b523d7784b0e0c27c36c5"
+    },
+    {
+      "branch": "feature/native-original-base-stats",
+      "sha": "53f41fa5652528d28d9dff894f37951acd1c7c34"
+    },
+    {
+      "branch": "feature/native-other-job-tp-metadata",
+      "sha": "1c779cc34de204da01ca737483ec99ef581e9a55"
+    },
+    {
+      "branch": "feature/native-ozma-raid-route-metadata",
+      "sha": "c90c1a7f88863231096618ac5c685588b3d424a8"
+    },
+    {
+      "branch": "feature/native-palace-002-route-metadata",
+      "sha": "ff778490cf04aa1d235e901577d0e2dc4676ea82"
+    },
+    {
+      "branch": "feature/native-palace-176-route-metadata",
+      "sha": "f2d69de0505c7aea0ec056ec19be24985b283fa0"
+    },
+    {
+      "branch": "feature/native-palace-177-route-metadata",
+      "sha": "27256f06cbcfa07c7ff002774302291f190f391b"
+    },
+    {
+      "branch": "feature/native-palace-214-route-metadata",
+      "sha": "a8caf8cf2d703059d82464ad165e63bf7cb0617a"
+    },
+    {
+      "branch": "feature/native-palace-215-route-metadata",
+      "sha": "0b2c15e89a0a0a42a3f98389e46d009512cb4f77"
+    },
+    {
+      "branch": "feature/native-personal-cargo-layout",
+      "sha": "632e05b7e137cb4be14a6d3cd049990bbc0850aa"
+    },
+    {
+      "branch": "feature/native-pet-artifact-layout",
+      "sha": "1fec1914af3117632376e1b1fa32923b92b10e88"
+    },
+    {
+      "branch": "feature/native-pet-artifact-metadata",
+      "sha": "43cdeae13cb75a5babe2b00c63b31b4fa766394e"
+    },
+    {
+      "branch": "feature/native-pet-bead-metadata",
+      "sha": "f3b19972011f4febf253a2a4a6dca7ceebc96c0c"
+    },
+    {
+      "branch": "feature/native-pet-experience-display",
+      "sha": "af257f62b93f4c518e9b1c4ea5bc64039f049932"
+    },
+    {
+      "branch": "feature/native-pet-form-metadata",
+      "sha": "af23820ca3179210d53020c1b99d6adfaacf6800"
+    },
+    {
+      "branch": "feature/native-pet-quest-step-metadata",
+      "sha": "7e2289a7ba4eda1cf120b9a43a26060c7cb112b1"
+    },
+    {
+      "branch": "feature/native-pet-sort-preview",
+      "sha": "7b8200419edc8042576d59ad3ce4a5b70e3f2c2a"
+    },
+    {
+      "branch": "feature/native-pickup-cargo-material-metadata",
+      "sha": "9afa946c441581e02366263ca409cc9e867f4f40"
+    },
+    {
+      "branch": "feature/native-pinned-job9-story-clear-codec",
+      "sha": "f1ac994ed12859b5b1c7e94e3cbb1f920310a073"
+    },
+    {
+      "branch": "feature/native-pinned-job9-story-combat-codec",
+      "sha": "40a602f54ebde7f00fd5f17c436ee87bd517682c"
+    },
+    {
+      "branch": "feature/native-quest-object-metadata",
+      "sha": "fd6161a4c62afa33a4b66e901b1376033c7dd981"
+    },
+    {
+      "branch": "feature/native-quest-offer-stage",
+      "sha": "cbbc918e7546f3fc94f97479309ba9f3e385c78d"
+    },
+    {
+      "branch": "feature/native-raid-entry-stage",
+      "sha": "3323e7362f173f3d1f2be68e83d4f2708a1bcd96"
+    },
+    {
+      "branch": "feature/native-regular-potion-metadata",
+      "sha": "f2de5595361dd08c9b949b9a888fa43466944acb"
+    },
+    {
+      "branch": "feature/native-sanctuary-route-metadata",
+      "sha": "e3498e734c579a74a4a6a31c4353e8d830db67f2"
+    },
+    {
+      "branch": "feature/native-santorini-source-catalog",
+      "sha": "2f292f25947fd83cf02d329389fc75426123a40f"
+    },
+    {
+      "branch": "feature/native-seal-display",
+      "sha": "c8c50af4dbe36d6df224fc0950eb5db7b3c27205"
+    },
+    {
+      "branch": "feature/native-shared-seria-reply",
+      "sha": "ddcddbf3a1fa98566fb296080238d50c5f5965bf"
+    },
+    {
+      "branch": "feature/native-shared-seria-stage",
+      "sha": "ab43da1d9f2329a67e1c18354cb07d2ba5b7cf31"
+    },
+    {
+      "branch": "feature/native-sirocco-conquest-source-display",
+      "sha": "356dd4515f2e17506cd14ff04b657776f339bfa4"
+    },
+    {
+      "branch": "feature/native-sirocco-raid-route-metadata",
+      "sha": "0c005456536695d1342bbc021f6fbcd0465017dc"
+    },
+    {
+      "branch": "feature/native-skill-point-display",
+      "sha": "7e1d82dc269b9080bfd62eb5794e9a7d91f55559"
+    },
+    {
+      "branch": "feature/native-skill-source-cross-table",
+      "sha": "51aefce7967ad0933ab4f769d976c81ade7ef3ea"
+    },
+    {
+      "branch": "feature/native-socket-fame-subtotal",
+      "sha": "bdb6194ccbd763435fc4fabe0738101ef99c497a"
+    },
+    {
+      "branch": "feature/native-special-dungeon-route-metadata",
+      "sha": "8f712a80564607b504daef5bd88dbeebe58c81c5"
+    },
+    {
+      "branch": "feature/native-special-skill-source-metadata",
+      "sha": "171cf91d60950e47fbdfd9e25fe762c65849aeff"
+    },
+    {
+      "branch": "feature/native-stage-nonweapon-metadata",
+      "sha": "6ac2b40428c8f0d55918929548d8c21c0640ec22"
+    },
+    {
+      "branch": "feature/native-storm-lane-route-metadata",
+      "sha": "1885705815194bf59db0dc8513ce8769b2b80980"
+    },
+    {
+      "branch": "feature/native-story-clear-exit-alternate-oracle",
+      "sha": "adb754660ac0d67b7980863a71ced6af0cea9648"
+    },
+    {
+      "branch": "feature/native-story-clear-exit-oracle",
+      "sha": "38ce96e9dcfc7c30d44c202067747702154459c6"
+    },
+    {
+      "branch": "feature/native-story-dungeon-display-integration",
+      "sha": "26041bc4ceb60d334b12c9076c104701e4ec2b8e"
+    },
+    {
+      "branch": "feature/native-story-entry-stage",
+      "sha": "55d26b1c47e33f66e7180b4905f9285eb75bd92f"
+    },
+    {
+      "branch": "feature/native-story-raw-grid-cell",
+      "sha": "fdfbdd6977d0f0c3fa3b47fef46a381ce748b076"
+    },
+    {
+      "branch": "feature/native-swordman-base-stats",
+      "sha": "9365c1dcc85ed78a9b0434528ff045d41a661b6a"
+    },
+    {
+      "branch": "feature/native-swordman-branch-base-stats",
+      "sha": "2f8b1bfe9efdcadef37724393c05ebbe5e0e61cd"
+    },
+    {
+      "branch": "feature/native-thief-branch-base-stats",
+      "sha": "b9237c7186ad58adac779754004a5d22941be434"
+    },
+    {
+      "branch": "feature/native-title-clone-metadata",
+      "sha": "7edf3efddad61dcaa464f6229a848cd4aed2d45e"
+    },
+    {
+      "branch": "feature/native-title-count-metadata",
+      "sha": "d3ac28f8495c1ae8d3f5730e409308ce34d1f134"
+    },
+    {
+      "branch": "feature/native-title-count-remaining-display",
+      "sha": "4dcea7017002f1aef5810a199db373975c4cdac3"
+    },
+    {
+      "branch": "feature/native-title-history-display",
+      "sha": "5a4e009216b7adc6184058b7c0466f3e98186159"
+    },
+    {
+      "branch": "feature/native-title-history-metadata",
+      "sha": "1237193f4efb33d3e9d475cffeb5b011f4c7f608"
+    },
+    {
+      "branch": "feature/native-town-aeterna-source-metadata",
+      "sha": "f1e01338b238c53817478c3af8123e31123e2567"
+    },
+    {
+      "branch": "feature/native-watcher-rift-route-metadata",
+      "sha": "5a1227c00a0a3cca0aac2e37dce4665cbaa83ad5"
+    },
+    {
+      "branch": "feature/native-weapon-grade-100-101",
+      "sha": "44d768f71982cb41a3cc33cbef8f6e21a966a9e8"
+    },
+    {
+      "branch": "feature/native-weapon-grade-102",
+      "sha": "1808caa53758da239c3d9910e96e595ec82d6673"
+    },
+    {
+      "branch": "feature/native-weapon-grade-104",
+      "sha": "1da5b77fc789c02c9c670cbf7bdb837a71fa9390"
+    },
+    {
+      "branch": "feature/native-weapon-grade-106",
+      "sha": "a423f79d05cd2363c6c748f422e28e38415ff5e8"
+    },
+    {
+      "branch": "feature/native-weapon-grade-108",
+      "sha": "66a4fd1266037b47323d5fe29be01d4b4783ec2c"
+    },
+    {
+      "branch": "feature/native-weapon-grade-109",
+      "sha": "949f2626736720c8ae4c9f9c3000d46d48092514"
+    },
+    {
+      "branch": "feature/native-weapon-grade-114-116",
+      "sha": "2fc8db8ab884a2eabc7703bfbcd94f4bfb87c5de"
+    },
+    {
+      "branch": "feature/native-weapon-grade-400-416",
+      "sha": "41bf9fd1e3e8cc6d97e14aae3007e88fd84a0d8f"
+    },
+    {
+      "branch": "feature/native-weapon-grade-legacy",
+      "sha": "7b71ce911163d10f148e0ff4969a9e8bcc10d987"
+    },
+    {
+      "branch": "feature/native-weapon-grade-metadata",
+      "sha": "34c1d6c437a2d6e5dcab1dd3d62d7391e337fa3e"
+    },
+    {
+      "branch": "feature/native-weapon-grade-mid-id",
+      "sha": "b762fcf42604400590db32c284ce6ee967d57fdd"
+    },
+    {
+      "branch": "feature/native-weapon-grade-seven-digit",
+      "sha": "497521f47f148099511bf4db1d4adc12a7cd783f"
+    },
+    {
+      "branch": "feature/native-weekly-cash-description",
+      "sha": "67357841f6603e85ba9f5b731cb03dab4a770b13"
+    },
+    {
+      "branch": "feature/native-weekly-palace-description",
+      "sha": "7558d96aafb7663ab9f6500d6782eee49cc0faa5"
+    },
+    {
+      "branch": "feature/native-world-tree-town-metadata",
+      "sha": "41e040bae53eeacb935801f77a5013c4b801dcdf"
+    },
+    {
+      "branch": "feature/native-worn-craft-display",
+      "sha": "62007589f061eb3e74ba3f4a73b3abb6cc9446b9"
+    },
+    {
+      "branch": "feature/native-worn-craft-quality-cross",
+      "sha": "41f7339ad76df388c600870898ddd2c5d16db26f"
+    },
+    {
+      "branch": "feature/native-worn-quality-display",
+      "sha": "5a147214c71a7b5057c5bded9669ebffdaf83a9b"
+    },
+    {
+      "branch": "feature/reference-danjin-period-goals",
+      "sha": "bada6a7c24a405a88b0327be59264bfcab8d73e0"
+    },
+    {
+      "branch": "feature/reference-lost-land-chest-description",
+      "sha": "6783d62b0a84057d342c008bc1c29d82dfb2ae32"
+    },
+    {
+      "branch": "feature/reference-title-book-page-cells",
+      "sha": "2f03f679f721504d26ee7641c461338980dee7bc"
+    },
+    {
+      "branch": "feature/roger-production-stage-key",
+      "sha": "16e093c234535f98e84f2115b09107bf3ac1f33f"
+    },
+    {
+      "branch": "feature/rust-core-ci",
+      "sha": "1c3d078bfc65340141ee5591beec95daefc8c216"
+    },
+    {
+      "branch": "feature/socket-medal-fame-integration",
+      "sha": "818befd00c364dffc8236473116b3ab0cd47101c"
+    },
+    {
+      "branch": "feature/talisman-rune-fame-reference",
+      "sha": "05a1ac949b835fd391fec80c245a6ad33b187fde"
+    },
+    {
+      "branch": "feature/text-search-cjk-punctuation",
+      "sha": "2b1da8d74f31c40ed6a2492d384370901cde46f2"
+    },
+    {
+      "branch": "feature/text-search-ellipsis-normalization",
+      "sha": "77fe9d75eadd5646a499ebbea4c28d0af361658d"
+    },
+    {
+      "branch": "fix/native-canonical-codec-format",
+      "sha": "6852248dc9b5ec1f14eb408c7abbc0123fdde9ec"
+    },
+    {
+      "branch": "fix/native-gameplay-foundation-format",
+      "sha": "41e31535e4970c9ccef3637a1a707227c8adfe24"
+    },
+    {
+      "branch": "integration/native-seria-combat-v19-compiled",
+      "sha": "ea94fb571c60e54a2d1cef2942ea3875333bccd7"
+    },
+    {
+      "branch": "integration/native-seria-material-full-combat-v19",
+      "sha": "d36f2d999f9bde9d852e0143d0548e3de560cc74"
+    },
+    {
+      "branch": "integration/native-seria-material-v18",
+      "sha": "6c8f60d9f0a7df239b675ee38b339af4178bc249"
+    },
+    {
+      "branch": "integration/native-seria-material-v18-current",
+      "sha": "da37bda47a4f6b20a5c140b61c62a943814b9231"
+    },
+    {
+      "branch": "test/native-collection-material-stack-projection",
+      "sha": "7b2c322c8c107d70be781842dc9116eaa8040996"
+    },
+    {
+      "branch": "test/native-expert-static-cross-table",
+      "sha": "9cdff686ff3905f7ffedb905c4e1c28e257b4f17"
+    },
+    {
+      "branch": "test/native-pickup-current-material-observation",
+      "sha": "b8584579d99f48d5f55145ad228fb0ad0601d2a3"
+    },
+    {
+      "branch": "test/native-raid-first-map-catalogue",
+      "sha": "f6a1f2b410769d80af2e1b894fcbcfe39efc2e97"
+    },
+    {
+      "branch": "test/native-route-catalogue-cross-source",
+      "sha": "80683df23271b0bba5141086f69fcce79067abb4"
+    },
+    {
+      "branch": "test/native-v19-material-rollback",
+      "sha": "4331237e53a16d27457af819b271d78cbd99b49b"
+    },
+    {
+      "branch": "test/roger-recipe-chain",
+      "sha": "6cc472da52789ea25ccf75b6e3bcf58ddede9496"
+    },
+    {
+      "branch": "test/roger-recipe-scalar-boundaries",
+      "sha": "df09a1b9a799368dd5e71332cd321038e98a889e"
+    }
+  ],
+  "verified_dev": "19821ccf7c7eddad0f788ff869a2ed075400c846",
+  "manifest": "docs/MERGED_BRANCH_CLEANUP_20261227.json",
+  "retained": [
+    {
+      "sha": "a8eeb4568968e79d19e0b9af355be742b3087895",
+      "branch": "ci/content-stage-cli-check-once"
+    },
+    {
+      "sha": "78af2dfbdb8940a1afdc3435425f4cc3e17f0c7c",
+      "branch": "ci/content-stage-cli-msrv-once"
+    },
+    {
+      "sha": "a34c40846bcc9efd60d4d9369567392b1cfd5cae",
+      "branch": "ci/rust-account-exclusive-target"
+    },
+    {
+      "sha": "f811cb28fb377050440f86fbaee5d831c252e76a",
+      "branch": "ci/rust-batch-regression"
+    },
+    {
+      "sha": "54a3c85ffc1ea902df6c3b4c1d98a8fac26f04ca",
+      "branch": "ci/rust-branch-cleanup"
+    },
+    {
+      "sha": "531fff45a54a092dae7ff7afe6591173d17576f0",
+      "branch": "ci/rust-early-handin-kiri-first"
+    },
+    {
+      "sha": "d08546609a33c3158954fab8f12113e1451c986d",
+      "branch": "ci/rust-native-c16-original"
+    },
+    {
+      "sha": "2495fcf104a015d22cd4f659c7eea67b2bb70d47",
+      "branch": "ci/rust-native-c31-response"
+    },
+    {
+      "sha": "9544ed9ee733d90d5060119611056054da33079b",
+      "branch": "ci/rust-native-clear-challenge-data"
+    },
+    {
+      "sha": "f79de9aa97dfcb59d8290249697f7c2ce5f512ed",
+      "branch": "ci/rust-native-combat-asset-challenge-codecs"
+    },
+    {
+      "sha": "ea879792a4d0bb6d55687d8d39f3ff014907ac98",
+      "branch": "ci/rust-native-current-role-assets"
+    },
+    {
+      "sha": "513cb5b875196f281c7c132c4f05558ace174014",
+      "branch": "ci/rust-native-disassembly-receipt"
+    },
+    {
+      "sha": "3bf3fa0a2185ddea33c0478bdc33ba2bbf5ab290",
+      "branch": "ci/rust-native-disassembly-v16"
+    },
+    {
+      "sha": "88308726ffb49064b1e3531c3bc1f6f57e2ed7e5",
+      "branch": "ci/rust-native-first-combat-integrated"
+    },
+    {
+      "sha": "0a2b3e6429d709a3096736de773c72b0d3835b4c",
+      "branch": "ci/rust-native-first-combat-v17"
+    },
+    {
+      "sha": "881f7b7c856f79bf7266862a97a5a30bef8978ec",
+      "branch": "ci/rust-native-role-assets-codec"
+    },
+    {
+      "sha": "46ce20988dcda5f03265f996371b8cb56543fc12",
+      "branch": "ci/rust-native-seria-material-integrated"
+    },
+    {
+      "sha": "df920451b9da9fa04c08bd42a837f91875dd16c7",
+      "branch": "ci/rust-native-seria-material-v18"
+    },
+    {
+      "sha": "a82228ed4f5a9748a3b4cb3d8597788bd682215f",
+      "branch": "ci/rust-native-story-combat-transcript"
+    },
+    {
+      "sha": "0bfe02fd97d0234b4b0105927c71b5ce7c2858c3",
+      "branch": "ci/rust-next-format"
+    },
+    {
+      "sha": "8613a18648a9ff6d530e19e9f06bd1ffc218c4f8",
+      "branch": "ci/rust-regression"
+    },
+    {
+      "sha": "4ff2c54c8bd1ee2cc7b4d03795f1e726af8133ac",
+      "branch": "ci/seria-one-shot-20261224"
+    },
+    {
+      "sha": "19821ccf7c7eddad0f788ff869a2ed075400c846",
+      "branch": "dev"
+    },
+    {
+      "sha": "464a591483bb4e4ae32fb18117f0ebf57d3aa4ff",
+      "branch": "feature/cli-nonunicode-args"
+    },
+    {
+      "sha": "ae5a0128927c4cd7bb095a3a435225e41b23ccac",
+      "branch": "feature/fix-service-month-representable-range"
+    },
+    {
+      "sha": "cff99f839cf87aaf43a14779ea0bc0ced9be10de",
+      "branch": "feature/fix-snapshot-exact-budget"
+    },
+    {
+      "sha": "154405498c1d5235a9acf46ba6beb8825efd11c5",
+      "branch": "feature/four-pure-function-final-gate-20261226"
+    },
+    {
+      "sha": "2ce91b3916edde86b18f8d07c28be9567b5a3c6c",
+      "branch": "feature/four-pure-function-gate-20261226"
+    },
+    {
+      "sha": "603b689744dbf4e4b4776f3d5475d78fd68f8bd9",
+      "branch": "feature/mysql-pinned-job9-full-combat"
+    },
+    {
+      "sha": "cda8e8494721a10003aa18cb762c97c3b8fab54a",
+      "branch": "feature/release-smoke-4435a55"
+    },
+    {
+      "sha": "238ad6dc5233b332f9b12f18f1c10dfa24e8934e",
+      "branch": "feature/text-ellipsis-oracle-once"
+    },
+    {
+      "sha": "c89be1f828f934d7cd701d947c997cdb67d11d21",
+      "branch": "feature/text-punctuation-oracle-once"
+    },
+    {
+      "sha": "ec50f4384cbfef6545064c502f8034bdca87f484",
+      "branch": "feature/three-fix-combined-gate"
+    },
+    {
+      "sha": "14a88dc9872f75130b2aca79b80ea4dd771e45c2",
+      "branch": "feature/three-fix-diagnostics"
+    },
+    {
+      "sha": "74eed375e2d7464db0ac452194fdb6201caebfbd",
+      "branch": "feature/three-fix-final-gate"
+    },
+    {
+      "sha": "636ea844062bf2e5fc073e491be1c3b1bfd804c2",
+      "branch": "feature/three-fix-msrv-only"
+    },
+    {
+      "sha": "19821ccf7c7eddad0f788ff869a2ed075400c846",
+      "branch": "integration/dev-csharp-session"
+    },
+    {
+      "sha": "d4901e3c6dc3675253d22017b2bfeeaf9c9c23b9",
+      "branch": "main"
+    }
+  ],
+  "manifest_sha256": "d7aa7920f7844d72695041373c2e1031ee11f5a6cd004cdbafec13ff3bde1946",
+  "invariants": [
+    "Every deleted exact tip was reachable from the verified dev",
+    "Only user-confirmed manifest entries were deleted",
+    "All deletions used exact-tip leases and atomic pushes",
+    "Live Actions inventory was refreshed before every batch",
+    "All 38 unlisted branches retained their exact original tips",
+    "main, dev and integration/dev-csharp-session were preserved"
+  ],
+  "manifest_commit": "19821ccf7c7eddad0f788ff869a2ed075400c846",
+  "deleted_count": 247,
+  "completed_at": "2026-12-27T00:16:19.8183171+00:00",
+  "date": "2026-12-27",
+  "ci": "https://github.com/panliming666/dof100-rust/actions/runs/52028527054",
+  "batches": [
+    {
+      "started_at": "2026-12-27T00:13:54.3870413+00:00",
+      "live_runs": [
+        {
+          "id": 52029310331,
+          "branch": "dev",
+          "sha": "19821ccf7c7eddad0f788ff869a2ed075400c846",
+          "status": "in_progress"
+        }
+      ],
+      "exit_code": 0,
+      "batch": 0,
+      "count": 25,
+      "finished_at": "2026-12-27T00:13:57.0240583+00:00"
+    },
+    {
+      "started_at": "2026-12-27T00:14:14.0609081+00:00",
+      "live_runs": [],
+      "exit_code": 0,
+      "batch": 1,
+      "count": 25,
+      "finished_at": "2026-12-27T00:14:16.5754226+00:00"
+    },
+    {
+      "started_at": "2026-12-27T00:14:22.9899790+00:00",
+      "live_runs": [],
+      "exit_code": 0,
+      "batch": 2,
+      "count": 25,
+      "finished_at": "2026-12-27T00:14:25.5367423+00:00"
+    },
+    {
+      "started_at": "2026-12-27T00:14:30.0005539+00:00",
+      "live_runs": [],
+      "exit_code": 0,
+      "batch": 3,
+      "count": 25,
+      "finished_at": "2026-12-27T00:14:32.4494702+00:00"
+    },
+    {
+      "started_at": "2026-12-27T00:14:36.5135209+00:00",
+      "live_runs": [],
+      "exit_code": 0,
+      "batch": 4,
+      "count": 25,
+      "finished_at": "2026-12-27T00:14:39.1074345+00:00"
+    },
+    {
+      "started_at": "2026-12-27T00:14:56.7843402+00:00",
+      "live_runs": [],
+      "exit_code": 0,
+      "batch": 5,
+      "count": 25,
+      "finished_at": "2026-12-27T00:14:59.2407124+00:00"
+    },
+    {
+      "started_at": "2026-12-27T00:15:04.8639371+00:00",
+      "live_runs": [],
+      "exit_code": 0,
+      "batch": 6,
+      "count": 25,
+      "finished_at": "2026-12-27T00:15:07.3458106+00:00"
+    },
+    {
+      "started_at": "2026-12-27T00:15:12.0441200+00:00",
+      "live_runs": [],
+      "exit_code": 0,
+      "batch": 7,
+      "count": 25,
+      "finished_at": "2026-12-27T00:15:14.4827872+00:00"
+    },
+    {
+      "started_at": "2026-12-27T00:15:19.8006947+00:00",
+      "live_runs": [],
+      "exit_code": 0,
+      "batch": 8,
+      "count": 25,
+      "finished_at": "2026-12-27T00:15:22.1752175+00:00"
+    },
+    {
+      "started_at": "2026-12-27T00:15:27.8208208+00:00",
+      "live_runs": [],
+      "exit_code": 0,
+      "batch": 9,
+      "count": 22,
+      "finished_at": "2026-12-27T00:15:30.2189393+00:00"
+    }
+  ],
+  "status": "completed"
+}
