@@ -405,7 +405,10 @@ fn real_native_host_unseal_and_repeated_request() {
     send(&mut stream, 1, &login, &mut sequence);
     send(&mut stream, 8, &[], &mut sequence);
     let roster = through_barrier(&mut stream, &mut sequence);
-    assert!(roster.iter().any(|f| f[..3] == [1, 8, 0]));
+    // Source C8 publishes the character roster as N2 (class 0), not an
+    // ACK8. Require both authenticated C1 and the original roster frame.
+    assert!(roster.iter().any(|f| f[..3] == [1, 1, 0] && f[16] == 1));
+    assert!(roster.iter().any(|f| f[..3] == [0, 2, 0]));
     send(&mut stream, 4, &[0, 0], &mut sequence);
     let entry = through_barrier(&mut stream, &mut sequence);
     assert!(entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
