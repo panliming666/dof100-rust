@@ -73,7 +73,7 @@ internal static class NativeCareerPreviewOracle
                 bag.Add([367,3037,60]);root["inventory"]=JsonSerializer.SerializeToNode(bag.OrderBy(x=>x[0]));
                 row=(CharRow)(commit.Invoke(fixture.Store,[row,root.ToJsonString(),row.Level])??throw new InvalidDataException("Shared cube seed"));
             }
-            var sibling=fixture.Store.CreateCharacter(row.AccountId,"PreviewSibling",1,1,0)??throw new InvalidDataException("Sibling fixture");
+            var sibling=fixture.Store.CreateCharacter(row.AccountId,"PvSibling",1,1,0)??throw new InvalidDataException("Sibling fixture");
             var seed=Physical(preview,row.Id);var siblingSeed=Physical(preview,sibling.Id);var beforeWorld=World(preview);var beforeRevision=Revision(preview);
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
             using var stream=new MemoryStream();

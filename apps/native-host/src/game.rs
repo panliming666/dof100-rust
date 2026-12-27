@@ -271,12 +271,7 @@ impl NativeGameServer {
                         let peer = peers.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
                         let shared = Arc::clone(&services);
                         clients.push(thread::spawn(move || {
-                            if let Err(error) = connection(stream, peer, &shared) {
-                                #[cfg(debug_assertions)]
-                                eprintln!("native connection {peer} ended: {error}");
-                                #[cfg(not(debug_assertions))]
-                                let _ = error;
-                            }
+                            let _ = connection(stream, peer, &shared);
                         }));
                     }
                     Ok(_) => {}
