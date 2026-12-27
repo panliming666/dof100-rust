@@ -1,12 +1,180 @@
 //! Source town C35/C623, C36 and C15 for ordinary Elvengard and tutorial returns.
 use crate::{
-    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+    store::{CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, StoreError},
     town_entry::EntryPacket,
     town_exit::TownExitRuntime,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeSet, sync::OnceLock};
+// One production implementation without requiring a concurrent lib.rs edit.
+// A root re-export may use `pub use town_movement::resume as town_resume`.
+#[path = "town_resume.rs"]
+pub mod resume;
+
+#[derive(Clone, Copy)]
+pub struct ResumeAuthority<'a> {
+    pub catalog: &'a resume::TownResumeCatalog,
+    pub policy: resume::Policy,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RememberBoundary {
+    BeforeScene,
+    AfterScene,
+}
+pub struct RememberTransition {
+    pub boundary: RememberBoundary,
+    pub runtime: resume::Runtime,
+}
+pub struct ResumeMovementPlan {
+    pub movement: TownMovementPlan,
+    pub remember: Option<RememberTransition>,
+    /// Source state during the two area writes. In C36 Phase becomes Town
+    /// after both writes; a direct exit clears InLoginRoom only after writing.
+    pub scene_runtime: Option<TownMovementRuntime>,
+}
+pub struct ResumeExecution<E> {
+    pub state: resume::State,
+    pub runtime: TownMovementRuntime,
+    pub remember_outcome: Option<resume::RememberOutcome>,
+    pub packets_written: usize,
+    pub publish_error: Option<E>,
+}
+/// Execute precisely one movement's Source SQL/publication boundaries. A
+/// failed area write retains its exact volatile/SQL prefix and never reaches
+/// an AfterScene save. A disconnect's later remember hook remains separate.
+pub fn execute_with_resume<P, E>(
+    store: &NativeMysqlStore,
+    authority: ResumeAuthority<'_>,
+    mut state: resume::State,
+    plan: ResumeMovementPlan,
+    current_owner: bool,
+    now: i64,
+    mut publish: P,
+) -> Result<ResumeExecution<E>, StoreError>
+where
+    P: FnMut(&EntryPacket, &TownMovementRuntime, &resume::State) -> Result<(), E>,
+{
+    let mut outcome = None;
+    if let Some(transition) = plan
+        .remember
+        .as_ref()
+        .filter(|t| t.boundary == RememberBoundary::BeforeScene)
+    {
+        state.runtime = transition.runtime.clone();
+        outcome = Some(resume::remember(
+            store,
+            authority.catalog,
+            &mut state,
+            authority.policy,
+            current_owner,
+            now,
+        )?);
+    }
+    let scene = plan
+        .scene_runtime
+        .as_ref()
+        .unwrap_or(&plan.movement.runtime);
+    for (written, packet) in plan.movement.packets.iter().enumerate() {
+        if let Err(error) = publish(packet, scene, &state) {
+            state.runtime = resume_view(scene);
+            return Ok(ResumeExecution {
+                state,
+                runtime: scene.clone(),
+                remember_outcome: outcome,
+                packets_written: written,
+                publish_error: Some(error),
+            });
+        }
+    }
+    if let Some(transition) = plan
+        .remember
+        .as_ref()
+        .filter(|t| t.boundary == RememberBoundary::AfterScene)
+    {
+        state.runtime = transition.runtime.clone();
+        outcome = Some(resume::remember(
+            store,
+            authority.catalog,
+            &mut state,
+            authority.policy,
+            current_owner,
+            now,
+        )?);
+    }
+    let mut runtime = plan.movement.runtime;
+    if plan.remember.is_some() {
+        runtime.in_login_room = state.runtime.in_login_room;
+    }
+    state.runtime = resume_view(&runtime);
+    Ok(ResumeExecution {
+        state,
+        runtime,
+        remember_outcome: outcome,
+        packets_written: plan.movement.packets.len(),
+        publish_error: None,
+    })
+}
+
+fn resume_view(runtime: &TownMovementRuntime) -> resume::Runtime {
+    resume::Runtime {
+        phase: runtime.location.phase.clone(),
+        position: resume::Position {
+            town: runtime.location.town,
+            area: runtime.location.area,
+            x: runtime.location.x,
+            y: runtime.location.y,
+            dir: runtime.location.dir,
+        },
+        in_login_room: runtime.in_login_room,
+        seria_entry_town: runtime.seria_entry_town,
+    }
+}
+fn resume_position(runtime: &mut TownMovementRuntime, position: resume::Position) {
+    runtime.location.town = position.town;
+    runtime.location.area = position.area;
+    runtime.location.x = position.x;
+    runtime.location.y = position.y;
+    runtime.location.dir = position.dir;
+}
+fn remember_transition(
+    runtime: &TownMovementRuntime,
+    boundary: RememberBoundary,
+) -> RememberTransition {
+    RememberTransition {
+        boundary,
+        runtime: resume_view(runtime),
+    }
+}
+fn resume_plan(
+    movement: TownMovementPlan,
+    remember: Option<RememberTransition>,
+) -> ResumeMovementPlan {
+    let scene_runtime = remember.as_ref().map(|transition| {
+        let mut scene = movement.runtime.clone();
+        scene.location.phase = transition.runtime.phase.clone();
+        scene.in_login_room = transition.runtime.in_login_room;
+        if transition.boundary == RememberBoundary::BeforeScene
+            && (scene.location.town != 38 || scene.location.area != 1)
+        {
+            scene.in_login_room = false;
+        }
+        scene
+    });
+    ResumeMovementPlan {
+        movement,
+        remember,
+        scene_runtime,
+    }
+}
+fn supported_with_resume(town: u32, area: u32, authority: Option<ResumeAuthority<'_>>) -> bool {
+    supports(town, area)
+        || authority.is_some_and(|a| {
+            a.policy.channel_type == 22
+                && a.policy.special_run_kind == 0
+                && a.catalog.contains_public_region(town, area)
+        })
+}
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
@@ -126,8 +294,18 @@ fn u32_at(bytes: &[u8], offset: usize) -> u32 {
 fn on_mat(x: i32, y: i32) -> bool {
     (363..513).contains(&x) && (327..=372).contains(&y)
 }
-fn outside_street(runtime: &TownMovementRuntime, x: i32, y: i32) -> Result<bool, StoreError> {
+fn outside_street(
+    runtime: &TownMovementRuntime,
+    x: i32,
+    y: i32,
+    authority: Option<ResumeAuthority<'_>>,
+) -> Result<bool, StoreError> {
     let location = &runtime.location;
+    if let Some(authority) = authority {
+        return Ok(authority
+            .catalog
+            .outside_street(location.town, location.area, x, y));
+    }
     let region = catalog()?
         .movement_regions
         .iter()
@@ -172,23 +350,44 @@ fn default_exit(
     runtime: &mut TownMovementRuntime,
     tick: i64,
     packets: &mut Vec<EntryPacket>,
+    authority: Option<ResumeAuthority<'_>>,
+    remember: &mut Option<RememberTransition>,
 ) -> Result<(), StoreError> {
-    if row
-        .state()?
-        .get("last_public_town")
-        .is_some_and(Value::is_object)
-    {
-        return Err(invalid());
-    }
-    runtime.location.town = 38;
-    runtime.location.area = 0;
-    runtime.location.x = 622;
-    runtime.location.y = 196;
-    runtime.location.dir = 5;
+    let exit = if let Some(authority) = authority {
+        resume::exit_seria(
+            authority.catalog,
+            row,
+            &resume_view(runtime),
+            authority.policy,
+        )?
+    } else {
+        if row
+            .state()?
+            .get("last_public_town")
+            .is_some_and(Value::is_object)
+        {
+            return Err(invalid());
+        }
+        resume::Position {
+            town: 38,
+            area: 0,
+            x: 622,
+            y: 196,
+            dir: 5,
+        }
+    };
+    resume_position(runtime, exit);
     runtime.seria_entry_town = 0;
     runtime.seria_motion = None;
     runtime.seria_door_sent_until = tick.checked_add(2000).ok_or_else(invalid)?;
-    scene(row, runtime, packets)
+    let source_in_login_room = runtime.in_login_room;
+    scene(row, runtime, packets)?;
+    if authority.is_some() {
+        let mut transition = remember_transition(runtime, RememberBoundary::AfterScene);
+        transition.runtime.in_login_room = source_in_login_room;
+        *remember = Some(transition);
+    }
+    Ok(())
 }
 fn motion_valid(
     row: Option<&CharacterRecord>,
@@ -227,6 +426,23 @@ pub fn poll_held(
     row: Option<&CharacterRecord>,
     context: &TownMovementContext<'_>,
 ) -> Result<TownMovementPlan, StoreError> {
+    poll_held_inner(row, context, None, &mut None)
+}
+pub fn poll_held_with_resume(
+    row: Option<&CharacterRecord>,
+    context: &TownMovementContext<'_>,
+    authority: ResumeAuthority<'_>,
+) -> Result<ResumeMovementPlan, StoreError> {
+    let mut remember = None;
+    let movement = poll_held_inner(row, context, Some(authority), &mut remember)?;
+    Ok(resume_plan(movement, remember))
+}
+fn poll_held_inner(
+    row: Option<&CharacterRecord>,
+    context: &TownMovementContext<'_>,
+    authority: Option<ResumeAuthority<'_>>,
+    remember: &mut Option<RememberTransition>,
+) -> Result<TownMovementPlan, StoreError> {
     let mut runtime = context.runtime.clone();
     let mut packets = Vec::new();
     let Some(motion) = runtime
@@ -240,6 +456,7 @@ pub fn poll_held(
         return Ok(finish(row, runtime, packets));
     }
     let allowed = runtime.backpack_init_sent
+        && authority.is_none_or(|a| a.catalog.can_use(a.policy, 38))
         && !runtime.channel_entry_area_pending
         && runtime.pending_story_walk.is_none()
         && context.current_owner
@@ -257,6 +474,8 @@ pub fn poll_held(
             &mut runtime,
             context.tick,
             &mut packets,
+            authority,
+            remember,
         )?;
     }
     Ok(finish(row, runtime, packets))
@@ -270,7 +489,7 @@ pub fn plan(
     body: &[u8],
     context: &TownMovementContext<'_>,
 ) -> Result<TownMovementPlan, StoreError> {
-    plan_inner(Some(snapshot), row, opcode, body, context)
+    plan_inner(Some(snapshot), row, opcode, body, context, None, &mut None)
 }
 
 pub fn plan_unselected(
@@ -278,7 +497,7 @@ pub fn plan_unselected(
     body: &[u8],
     context: &TownMovementContext<'_>,
 ) -> Result<TownMovementPlan, StoreError> {
-    plan_inner(None, None, opcode, body, context)
+    plan_inner(None, None, opcode, body, context, None, &mut None)
 }
 
 /// C35/C36/C623 need only the selected row and the volatile session location.
@@ -291,7 +510,30 @@ pub fn plan_movement(
     if !matches!(opcode, 35 | 36 | 623) {
         return Err(invalid());
     }
-    plan_inner(None, row, opcode, body, context)
+    plan_inner(None, row, opcode, body, context, None, &mut None)
+}
+
+/// Opt-in public-town production path. Its returned transition is a separate
+/// SQL boundary; the caller honors BeforeScene/AfterScene around these packets.
+pub fn plan_with_resume(
+    snapshot: Option<&NativeAccountSnapshot>,
+    row: Option<&CharacterRecord>,
+    opcode: u16,
+    body: &[u8],
+    context: &TownMovementContext<'_>,
+    authority: ResumeAuthority<'_>,
+) -> Result<ResumeMovementPlan, StoreError> {
+    let mut remember = None;
+    let movement = plan_inner(
+        snapshot,
+        row,
+        opcode,
+        body,
+        context,
+        Some(authority),
+        &mut remember,
+    )?;
+    Ok(resume_plan(movement, remember))
 }
 
 fn plan_inner(
@@ -300,6 +542,8 @@ fn plan_inner(
     opcode: u16,
     body: &[u8],
     context: &TownMovementContext<'_>,
+    authority: Option<ResumeAuthority<'_>>,
+    remember: &mut Option<RememberTransition>,
 ) -> Result<TownMovementPlan, StoreError> {
     let mut runtime = context.runtime.clone();
     let mut packets = Vec::new();
@@ -310,7 +554,9 @@ fn plan_inner(
     if !matches!(opcode, 35 | 623 | 36 | 15) {
         return Err(invalid());
     }
-    if row.is_some() && !supports(runtime.location.town, runtime.location.area) {
+    if row.is_some()
+        && !supported_with_resume(runtime.location.town, runtime.location.area, authority)
+    {
         return Err(invalid());
     }
     if matches!(opcode, 35 | 623) {
@@ -355,7 +601,7 @@ fn plan_inner(
             && runtime.location.phase == "Town"
             && !(runtime.location.town == 38 && runtime.location.area == 1)
             && on_mat(x, y)
-            && outside_street(&runtime, x, y)?
+            && outside_street(&runtime, x, y, authority)?
         {
             return Ok(finish(row, runtime, packets));
         }
@@ -373,11 +619,19 @@ fn plan_inner(
                 && on_mat(x, y)
                 && !runtime.channel_entry_area_pending
                 && context.current_owner
+                && authority.is_none_or(|a| a.catalog.can_use(a.policy, 38))
                 && row.state().ok().is_some_and(|state| {
                     state.get("tutorial_finished").and_then(Value::as_bool) == Some(true)
                 })
         }) {
-            default_exit(row, &mut runtime, context.tick, &mut packets)?;
+            default_exit(
+                row,
+                &mut runtime,
+                context.tick,
+                &mut packets,
+                authority,
+                remember,
+            )?;
         }
         return Ok(finish(row, runtime, packets));
     }
@@ -431,17 +685,21 @@ fn plan_inner(
         } else {
             let target = u32_at(body, 0);
             let area = u32::from(body[4]);
-            if !supports(target, area) {
+            if !supported_with_resume(target, area, authority) {
                 return Err(invalid());
             }
-            if row
-                .state()?
-                .get("last_public_town")
-                .is_some_and(Value::is_object)
+            if authority.is_none()
+                && row
+                    .state()?
+                    .get("last_public_town")
+                    .is_some_and(Value::is_object)
             {
                 return Err(invalid());
             }
             let prior = runtime.location.town;
+            let prior_area = runtime.location.area;
+            let prior_x = runtime.location.x;
+            let prior_y = runtime.location.y;
             runtime.location.town = target;
             runtime.location.area = area;
             runtime.location.x = i32::from(u16_at(body, 5));
@@ -449,7 +707,38 @@ fn plan_inner(
             if body.len() > 9 {
                 runtime.location.dir = body[9];
             }
-            runtime.seria_entry_town = if target == 38 && area == 1 { prior } else { 0 };
+            if let Some(authority) = authority {
+                let mut view = resume_view(&runtime);
+                resume::resolve_login_room_exit(
+                    authority.catalog,
+                    Some(row),
+                    &mut view,
+                    authority.policy,
+                    context.current_owner,
+                    prior,
+                    prior_area,
+                    body,
+                )?;
+                resume_position(&mut runtime, view.position);
+                if authority.policy.blade_restricted
+                    && !authority.catalog.blade_town_allowed(runtime.location.town)
+                {
+                    // Source corrects town/area/X/Y while retaining incoming Dir.
+                    runtime.location.town = prior;
+                    runtime.location.area = prior_area;
+                    runtime.location.x = prior_x;
+                    runtime.location.y = prior_y;
+                }
+            }
+            runtime.seria_entry_town = if runtime.location.town == 38 && runtime.location.area == 1
+            {
+                prior
+            } else {
+                0
+            };
+        }
+        if authority.is_some() {
+            *remember = Some(remember_transition(&runtime, RememberBoundary::BeforeScene));
         }
         scene(row, &mut runtime, &mut packets)?;
         return Ok(finish(Some(row), runtime, packets));
