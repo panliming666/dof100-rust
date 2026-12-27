@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
+if(args.Length==2&&args[0]=="--quest-midline"){await NativeQuestCompleteMidlineOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-shared-cubes"){await NativeQuestSharedCubeOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-expanded"){await NativeQuestCompleteExpandedOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-complete"){await NativeQuestCompleteOracle.Run(args[1]);return;}
