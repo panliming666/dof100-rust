@@ -1,0 +1,180 @@
+name: Selection and daily actual source parity
+
+on:
+  push:
+    branches: ['ci/prd-selection-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-selection-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  selection-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and check exact selection test targets
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/auth
+          node --test tools/source-projection/project-source.test.mjs 2>&1 | tee artifacts/auth/source-projection-unit.log
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test selection_session_transaction --test game --test daily_session --locked --offline -- -D warnings
+      - name: Genuine full-context selection and TCP source; exact affected tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-auth-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          source_db="dnf100_auth_source_$GITHUB_RUN_ID"
+          rust_db="dnf100_auth_rust_$GITHUB_RUN_ID"
+          roles_db="dnf100_roles_rust_$GITHUB_RUN_ID"
+          tutorial_db="dnf100_tutorial_rust_$GITHUB_RUN_ID"
+          bootstrap_db="dnf100_bootstrap_rust_$GITHUB_RUN_ID"
+          completion_db="dnf100_completion_rust_$GITHUB_RUN_ID"
+          room_session_db="dnf100_room_session_rust_$GITHUB_RUN_ID"
+          life_db="dnf100_life_rust_$GITHUB_RUN_ID"
+          rest_db="dnf100_rest_rust_$GITHUB_RUN_ID"
+          journey_db="dnf100_journey_rust_$GITHUB_RUN_ID"
+          ordinary_db="dnf100_ordinary_rust_$GITHUB_RUN_ID"
+          card_db="dnf100_card_rust_$GITHUB_RUN_ID"
+          game_source_db="dnf100_game_source_$GITHUB_RUN_ID"
+          game_rust_db="dnf100_game_rust_$GITHUB_RUN_ID"
+          game_preview_db="dnf100_game_preview_$GITHUB_RUN_ID"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$completion_db" "$room_session_db" "$life_db" "$rest_db" "$journey_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_GAME_PREVIEW_DATABASE="$game_preview_db"
+          mkdir -p artifacts/auth
+          dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --entry-metadata "$GITHUB_WORKSPACE/artifacts/auth/entry-metadata.json" 2>&1 | tee artifacts/auth/entry-metadata.log
+          grep -F 'CSHARP_TUTORIAL_METADATA_SOURCE_PASS' artifacts/auth/entry-metadata.log
+          grep -F 'CSHARP_PREMIUM_METADATA_SOURCE_PASS' artifacts/auth/entry-metadata.log
+          dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- "$GITHUB_WORKSPACE/artifacts/auth/source.json" 2>&1 | tee artifacts/auth/source.log
+          grep -F 'CSHARP_AUTH_SOURCE_PASS' artifacts/auth/source.log
+          node tools/source-projection/project-source.mjs \
+            --source "$GITHUB_WORKSPACE/artifacts/auth/source.json" \
+            --mapping tools/source-projection/binary-map.json \
+            --output-dir "$GITHUB_WORKSPACE/artifacts/auth/source-projections" \
+            --source-commit "$(git -C .csharp-reference rev-parse HEAD)" \
+            --rust-commit "$(git rev-parse HEAD)" \
+            --workflow .github/workflows/rust-native-host.yml 2>&1 | tee artifacts/auth/source-projection.log
+          projection_manifest="$GITHUB_WORKSPACE/artifacts/auth/source-projections/projection-manifest.json"
+          export CSHARP_AUTH_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/auth/source.json"
+          export CSHARP_ENTRY_METADATA_JSON="$GITHUB_WORKSPACE/artifacts/auth/entry-metadata.json"
+          export RUST_AUTH_TEST_DATABASE="$rust_db"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_ROLES_TEST_DATABASE="$roles_db"
+          export RUST_TUTORIAL_TEST_DATABASE="$tutorial_db"
+          export RUST_BOOTSTRAP_TEST_DATABASE="$bootstrap_db"
+          export RUST_COMPLETION_TEST_DATABASE="$completion_db"
+          export RUST_ROOM_SESSION_TEST_DATABASE="$room_session_db"
+          export RUST_LIFE_TEST_DATABASE="$life_db"
+          export RUST_REST_TEST_DATABASE="$rest_db"
+          export RUST_JOURNEY_TEST_DATABASE="$journey_db"
+          export RUST_ORDINARY_TEST_DATABASE="$ordinary_db"
+          export RUST_CARD_TEST_DATABASE="$card_db"
+          export RUST_GAME_TEST_DATABASE="$game_rust_db"
+          parity_failures=0
+          printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$ordinary_db" "$ordinary_db" | sql
+          printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$card_db" "$card_db" | sql
+          require_marker() {
+            if ! grep -F "$1" "$2"; then parity_failures=1; fi
+          }
+          parity() {
+            local target="$1" case_name="$2" output="$3" marker="$4"
+            local projected_source
+            projected_source="$(node -e '
+              const fs = require("node:fs");
+              const manifest = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+              const target = process.argv[2];
+              if (manifest.complete !== true || manifest.rust_commit !== process.env.GITHUB_SHA ||
+                  manifest.source_commit !== "68d38fbd5e2a26e6cbef6a500325a27299ddac1f" ||
+                  !Object.hasOwn(manifest.outputs, target)) throw new Error("missing exact-commit Source projection");
+              process.stdout.write(manifest.outputs[target].output_file);
+            ' "$projection_manifest" "$target")"
+            test -f "$projected_source"
+            if ! CSHARP_AUTH_SOURCE_JSON="$projected_source" cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" \
+              "$case_name" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "artifacts/auth/$output.log"; then
+              parity_failures=1
+            fi
+            require_marker 'test result: ok. 1 passed; 0 failed; 0 ignored;' "artifacts/auth/$output.log"
+            require_marker "$marker" "artifacts/auth/$output.log"
+          }
+          require_marker SOURCE_PROJECTION_PASS artifacts/auth/source-projection.log
+          parity selection_session_transaction actual_csharp_selection_session_sql_all_stages_packets_runtime_and_cached_document selection-session-transaction NATIVE_SELECTION_SESSION_SQL_CSHARP_PASS
+          parity selection_session_transaction actual_csharp_selection_session_sql_rejected_saves_and_transport_survivors selection-session-failure-transaction NATIVE_SELECTION_SESSION_FAILURE_SQL_CSHARP_PASS
+          parity selection_session_transaction actual_csharp_selection_session_sql_warm_unregister_and_hud_cache selection-session-warm-transaction NATIVE_SELECTION_WARM_SQL_CSHARP_PASS
+          parity selection_session_transaction actual_csharp_selection_session_sql_transport_prefix_and_durable_cache selection-transport-transaction NATIVE_SELECTION_TRANSPORT_SQL_CSHARP_PASS
+          parity daily_session actual_csharp_daily_precommand_sql_frames_and_runtime_order daily-session-transaction NATIVE_DAILY_SESSION_SQL_CSHARP_PASS
+          parity daily_session actual_csharp_daily_precommand_transport_failure_retains_saved_role daily-session-transport-transaction NATIVE_DAILY_SESSION_TRANSPORT_CSHARP_PASS
+          parity game actual_csharp_tcp_http_pending_roster_and_creation game NATIVE_TCP_CSHARP_MYSQL_PASS
+          require_marker CSHARP_SELECTION_PACKETS_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_SELECTION_WARM_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_SELECTION_TRANSPORT_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_DAILY_SESSION_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_TCP_GAME_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_TCP_TOWN_SOURCE_PASS artifacts/auth/source.log
+          for marker in ARAD_TRANSACTION_CSHARP COMPLETE_ENTRY_CSHARP TCP_TOWN_CSHARP LEVEL100_MAIL_TRANSACTION FESTIVAL_TRANSACTION GUILD_TRANSACTION APPEARANCE_TRANSACTION CRAFT_ENTRY_TRANSACTION MEDAL_RUNE_TRANSACTION CARGO_ENTRY_TRANSACTION ACCOUNT_ENTRY_TRANSACTION ENTRY_TRANSACTION FRESH_ENTRY; do
+            require_marker "NATIVE_${marker}_PASS" artifacts/auth/game.log
+          done
+          git -C .csharp-reference rev-parse HEAD > artifacts/auth/source-dev-commit.txt
+          git rev-parse HEAD > artifacts/auth/rust-commit.txt
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$parity_failures" = 0
+      - name: Save actual source and Rust evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-selection-${{ github.sha }}
+          path: artifacts/auth/
+          if-no-files-found: ignore
