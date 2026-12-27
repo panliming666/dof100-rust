@@ -10,7 +10,6 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     sync::{
@@ -386,6 +385,14 @@ fn observe_actual_csharp_capacity_wallet_source() {
         let _ = peer.exchange(8, &[]);
         let (select, select_error) = peer.exchange_observed(4, &[0, 0]);
         let active = select_error.is_none();
+        let selected_id = source["Role"].as_u64().unwrap() as u16;
+        if active && selected(&select) {
+            assert_eq!(
+                game.test_services.online.lock().unwrap().get(&selected_id),
+                Some(&peer.number),
+                "actual current owner after C4"
+            );
+        }
         if !active {
             let _gate = game.test_services.command_gate.lock().unwrap();
         }
@@ -446,6 +453,14 @@ fn observe_actual_csharp_capacity_wallet_source() {
         }
         let _ = peer.exchange(8, &[]);
         let (sibling, sibling_error) = peer.exchange_observed(4, &[1, 0]);
+        if sibling_error.is_none() && selected(&sibling) {
+            let sibling_id = source["Sibling"].as_u64().unwrap() as u16;
+            assert_eq!(
+                game.test_services.online.lock().unwrap().get(&sibling_id),
+                Some(&peer.number),
+                "actual sibling owner"
+            );
+        }
         let final_state = snapshot(&mut sql);
         let compare = json!({
             "Selected":selected(&select)&&select_error.is_none(),
