@@ -1,0 +1,78 @@
+use dof100_native_host::period_inventory::{calendar, classify, visible, voucher_days};
+use serde_json::Value;
+
+#[test]
+#[ignore = "requires actual pinned C# inventory readers; GitHub Actions only"]
+fn actual_csharp_inventory_period_and_expiration_readers() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual C# source result");
+    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let data = &source["Game"]["CargoPeriods"];
+    assert_eq!(data["Schema"], 1);
+    assert_eq!(
+        data["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    let rules = data["ItemRules"].as_array().unwrap();
+    assert!(
+        rules.len() > 300,
+        "complete predicates and exterior boundaries"
+    );
+    let mut covered = 0;
+    for rule in rules {
+        let item = rule["Item"].as_i64().unwrap();
+        let mask = rule["Mask"].as_u64().unwrap() as u16;
+        assert_eq!(
+            classify(item),
+            mask,
+            "original deletion families for {item}"
+        );
+        assert_eq!(
+            voucher_days(item),
+            rule["VoucherDays"].as_i64().unwrap() as i32,
+            "original usable period for {item}"
+        );
+        covered |= mask;
+    }
+    assert_eq!(
+        covered, 255,
+        "all eight original deletion/expiration families"
+    );
+    let calendars = data["CalendarCases"].as_array().unwrap();
+    assert_eq!(calendars.len(), 33);
+    for case in calendars {
+        let now = case["Now"].as_i64().unwrap();
+        assert_eq!(
+            serde_json::to_value(calendar(now)).unwrap(),
+            case["Calendar"],
+            "original CN06 day/Thursday/Saturday/Monday/month at {now}"
+        );
+    }
+    let visibility = data["VisibilityCases"].as_array().unwrap();
+    assert!(visibility.len() > 400);
+    let expiry = data["ExpiryCases"].as_array().unwrap();
+    assert_eq!(expiry.len(), 576);
+    for cases in [visibility, expiry] {
+        for case in cases {
+            assert_eq!(
+                visible(
+                    &case["State"],
+                    case["Slot"].as_i64().unwrap() as i32,
+                    case["Item"].as_i64().unwrap(),
+                    case["Cargo"].as_bool().unwrap(),
+                    case["Now"].as_i64().unwrap(),
+                ),
+                case["Visible"].as_bool().unwrap(),
+                "actual original inventory reader {}",
+                case["Name"]
+            );
+        }
+    }
+    println!(
+        "NATIVE_CARGO_PERIOD_CSHARP_PASS rules={} calendars={} visibility={} expiry={} families=complete json=element,node boundary=CN06",
+        rules.len(),
+        calendars.len(),
+        visibility.len(),
+        expiry.len()
+    );
+}
