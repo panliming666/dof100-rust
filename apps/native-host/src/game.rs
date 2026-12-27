@@ -2253,6 +2253,28 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 continue;
             }
+            // A roster socket has released its selected character. The
+            // source trade pre-dispatch still rejects these requests with
+            // their own wire failures; it must never touch the new owner.
+            // This is only the unselected rejection path, not a trade
+            // admission or implementation of positive trade operations.
+            let unselected_trade_rejection = if session.selected.is_none() {
+                match (packet.key.opcode, packet.body.as_slice()) {
+                    (10, [_, _, 1, ..]) => Some(vec![0, 19, 0]),
+                    (11, [_, _, 1, ..]) => Some(vec![0, 19, 0, 1]),
+                    (19, body) if body.len() >= 12 && (body[0] == 4 || body[11] == 4) => {
+                        Some(vec![0, 4, 0, body[0], body[11], 0, 0, 0, 0])
+                    }
+                    (24, _) => Some(vec![0, 1, 0]),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(body) = unselected_trade_rejection {
+                send(&mut writer, 1, packet.key.opcode, &body)?;
+                continue;
+            }
             if run_ordinary_card_dispatch(
                 &mut writer,
                 &mut session,
