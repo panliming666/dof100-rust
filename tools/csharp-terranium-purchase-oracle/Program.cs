@@ -167,7 +167,11 @@ await Case("unauth",Purchase(1),false,authed:false,denyFrames:1);
 
 // F236 uses the original source ore material; reverse consumption and
 // simultaneous output/inputs are asserted against original physical state.
-void Ore(JsonObject s,int qty=10,int slot=123)=>((JsonArray)s["inventory"]!).Add(new JsonArray(slot,10312876,qty));
+void Ore(JsonObject s,int qty=10,int slot=123){
+    var inv=(JsonArray)s["inventory"]!;int at=0;
+    while(at<inv.Count&&inv[at]![0]!.GetValue<int>()<slot)at++;
+    inv.Insert(at,new JsonArray(slot,10312876,qty));
+}
 byte[] Exchange(uint qty)=>Purchase(qty,mode:2);
 await Case("ore-partial",Exchange(3),true,edit:s=>Ore(s),successFrames:3);
 await Case("ore-exact-slot",Exchange(3),true,edit:s=>Ore(s,3),successFrames:3);
