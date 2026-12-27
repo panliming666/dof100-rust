@@ -6513,4 +6513,4 @@ mod game_terranium_purchase_proof;
 
 #[cfg(test)]
 #[path = "game_career_preview_owner_proof.rs"]
-mod game_career_preview_owner_proof;
+pub(crate) mod game_career_preview_owner_proof;

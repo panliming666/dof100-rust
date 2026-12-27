@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 #[path = "../tests/support/entry_frame.rs"]
-mod entry_frame;
+pub(crate) mod entry_frame;
 
 fn decode(value: &Value) -> Vec<u8> {
     STANDARD.decode(value.as_str().unwrap()).unwrap()

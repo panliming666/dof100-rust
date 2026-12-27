@@ -1,6 +1,6 @@
 use std::io::Read;
 #[path = "appearance.rs"]
-mod appearance;
+pub(crate) mod appearance;
 pub fn compare_entry_frame(mut actual: Vec<u8>, expected: Vec<u8>, label: &str) {
     assert_eq!(&actual[..3], &expected[..3], "entry kind {label}");
     let opcode = u16::from_le_bytes(actual[1..3].try_into().unwrap());

@@ -440,8 +440,7 @@ fn run(case: &Value) {
     );
 }
 
-#[path = "../tests/support/appearance.rs"]
-mod appearance;
+use crate::game::game_career_preview_owner_proof::entry_frame::appearance;
 fn compare_frame(mut actual: Vec<u8>, expected: &[u8], label: &str) {
     assert_eq!(&actual[..3], &expected[..3], "frame type {label}");
     let opcode = u16::from_le_bytes(actual[1..3].try_into().unwrap());
