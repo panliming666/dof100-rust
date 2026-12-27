@@ -238,7 +238,18 @@ pub(crate) fn commit_candidate(
         .as_array()
         .is_some_and(|counts| counts.iter().any(|n| n.as_i64().is_some_and(|n| n > 0)))
     {
-        crate::inventory::runtime_row(snapshot, row, now)?
+        // Selected already carries the positive fixed view after a source
+        // refresh. Validate and undo that view before projecting it once;
+        // physical callers and a stale zero-to-positive Selected stay raw.
+        let physical = if crate::inventory::rows(&row.state()?)?
+            .iter()
+            .any(|(slot, _, _)| (363..=374).contains(slot))
+        {
+            crate::selection_switch::source_selected_physical(snapshot, row)?
+        } else {
+            row.clone()
+        };
+        crate::inventory::runtime_row(snapshot, &physical, now)?
     } else {
         row.clone()
     };
