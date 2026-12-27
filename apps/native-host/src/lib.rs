@@ -36,6 +36,7 @@ pub mod premium_state;
 pub mod quest_progress;
 pub mod quests;
 mod repair_catalog;
+pub mod room_loading;
 pub mod room_transition;
 pub mod roster;
 pub mod skills;

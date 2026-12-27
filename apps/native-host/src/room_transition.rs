@@ -255,11 +255,7 @@ pub fn plan(
         && u32::from_le_bytes(room29[14..18].try_into().map_err(|_| invalid())?) == runtime.map_id
     {
         let (x, y) = (u32::from(room29[0]), u32::from(room29[1]));
-        if runtime
-            .loaded_rooms
-            .iter()
-            .any(|cell| *cell == [x, y, runtime.map_id])
-        {
+        if runtime.loaded_rooms.contains(&[x, y, runtime.map_id]) {
             let mut revisit = room29[..13].to_vec();
             revisit.extend([0, 0, 255]);
             room29 = revisit;

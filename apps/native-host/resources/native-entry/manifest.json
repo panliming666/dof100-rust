@@ -264,5 +264,23 @@
     ],
     "artifact_sha256": "4310dede8d765d5bdca9a9259e9c67d854307296802ea001165d77442883f4ab",
     "workflow_run": 52038553230
+  },
+  "room_combat_catalogs": {
+    "artifact_id": 17952332586,
+    "workflow_run": 52050618739,
+    "artifact_sha256": "254208e55e710968bdfeb557870cc93ce7a997b842a0e7aa8d9ab2abd35e55cd",
+    "files": [
+      {
+        "file": "room-loading-catalog.json",
+        "sha256": "a8732086fd551111fea953d30db28f74b76a0a9e88a810e4deb094104edd8086",
+        "size": 184
+      },
+      {
+        "file": "tutorial-combat-catalog.json",
+        "sha256": "5fb119591c718abd61cf625d7ef22a8cddfd61f6e4d85b65abc0ed0c9d806a58",
+        "size": 39309
+      }
+    ],
+    "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
   }
 }

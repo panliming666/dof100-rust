@@ -42,7 +42,7 @@ jobs:
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- --entry-metadata "$GITHUB_WORKSPACE/artifacts/entry-metadata/entry-metadata.json" \
             2>&1 | tee artifacts/entry-metadata/source.log
-          for marker in TUTORIAL PREMIUM ROOM_LOADING ROOM_TRANSITION TUTORIAL_COMBAT; do
+          for marker in TUTORIAL PREMIUM ROOM_LOADING ROOM_TRANSITION TUTORIAL_COMBAT TOWN_EXIT; do
             grep -F "CSHARP_${marker}_METADATA_SOURCE_PASS" artifacts/entry-metadata/source.log
           done
           git -C .csharp-reference rev-parse HEAD > artifacts/entry-metadata/source-dev-commit.txt
