@@ -353,6 +353,7 @@ struct DispatchPost {
     opcode: u16,
     body: Vec<u8>,
     now: u64,
+    fatigue_before: Option<CharacterRecord>,
 }
 
 fn registered_rest_ids(session: &Session, services: &Services) -> io::Result<Vec<u16>> {
@@ -1449,15 +1450,19 @@ fn run_ordinary_card_dispatch(
     let settlement = (opcode == 46)
         .then(|| ordinary_card_settlement_inputs(&state, now, session.scene_guild != 0))
         .transpose()?;
+    let mut command = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
+        opcode,
+        body,
+        owner,
+        &services.pickup_rules,
+        (session.scene_guild, session.scene_circle),
+        session.arad_refresh_at,
+    );
+    // The full ordinary card dispatcher owns the real C43 route. It must
+    // receive the same active Journey authority as the narrow core route.
+    command.journey_visible = services.journey_schedule.enabled;
     let context = crate::ordinary3_card_dispatch::CardDispatchContext {
-        command: crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
-            opcode,
-            body,
-            owner,
-            &services.pickup_rules,
-            (session.scene_guild, session.scene_circle),
-            session.arad_refresh_at,
-        ),
+        command,
         free_fatigue: false,
         settlement,
     };
@@ -1689,6 +1694,93 @@ fn journey_login(session: &mut Session, services: &Services, now: u64) -> io::Re
     }
     Ok(())
 }
+/// EventFatigueAsync runs after a successful ordinary core publication and
+/// the common automatic-card hook. Its independent document save cannot
+/// undo the already paid fatigue or cause an entry ACK to be replayed.
+fn journey_fatigue(
+    session: &mut Session,
+    services: &Services,
+    before: &CharacterRecord,
+    now: u64,
+) -> io::Result<()> {
+    if !services.journey_schedule.enabled
+        || !crate::ordinary_catalog::native_ordinary(session.room_runtime.dungeon_id)
+        || !current_town_owner(session, services)?
+    {
+        return Ok(());
+    }
+    let Some(row) = session
+        .selected
+        .as_ref()
+        .filter(|r| r.id == before.id && r.account_id == before.account_id)
+    else {
+        return Ok(());
+    };
+    // Exact Source GetFatigueAt fallback for unreadable legacy values.
+    let at = (now / 1000) as i64;
+    let remaining = |row: &CharacterRecord| -> i32 {
+        let Ok(state) = row.state() else {
+            return 156;
+        };
+        let limit = state["fatigue_limit"]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .unwrap_or(156)
+            .max(0);
+        crate::daily_fatigue::normalize_fatigue(&state, at)
+            .ok()
+            .and_then(|s| s["fatigue"].as_i64().and_then(|n| i32::try_from(n).ok()))
+            .map_or(156, |n| n.clamp(0, limit))
+    };
+    let used = remaining(before) - remaining(row);
+    if used <= 0 {
+        return Ok(());
+    }
+    let snapshot = services
+        .store
+        .account_snapshot(&row.account_id)
+        .map_err(db)?;
+    let mut cache = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    crate::ordinary3_session::initialize_shared_auction_cache(
+        &services.store,
+        &snapshot,
+        &mut cache,
+    )
+    .map_err(db)?;
+    let cached = cache
+        .as_ref()
+        .ok_or_else(|| io::Error::other("missing auction cache"))?;
+    let context = crate::journey::JourneyContext {
+        owner: &row.account_id,
+        selected: true,
+        current_owner: true,
+        visible389: true,
+        entered: false,
+        forest: false,
+        count: used,
+        shown: session.journey_shown.as_ref(),
+    };
+    let catalog = crate::journey::NativeJourneyCatalog::pinned().map_err(db)?;
+    if let Some(change) = catalog
+        .plan_fact(
+            cached.document.as_ref(),
+            row,
+            &context,
+            crate::journey::JourneyFact::Fatigue,
+            at,
+        )
+        .map_err(db)?
+        && let Ok(saved) = services.store.commit_journey(cached, change)
+    {
+        *cache = Some(saved.document);
+        session.journey_shown = saved.shown;
+    }
+    Ok(())
+}
+
 fn journey_publish(
     writer: &mut SharedWriter,
     session: &mut Session,
@@ -2159,7 +2251,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         let mut post_dispatch: Option<DispatchPost> = None;
         loop {
             if let Some(post) = post_dispatch.take() {
-                journey_time(&mut session, services, post.now, false, false)?;
+                if post.fatigue_before.is_none() {
+                    journey_time(&mut session, services, post.now, false, false)?;
+                }
                 run_town_rest(
                     &mut writer,
                     &mut session,
@@ -2168,6 +2262,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     post.now,
                 )?;
                 poll_ordinary_card_locked(&mut writer, &mut session, services)?;
+                if let Some(before) = post.fatigue_before.as_ref() {
+                    journey_fatigue(
+                        &mut session,
+                        services,
+                        before,
+                        services.clock.unix_millis()?,
+                    )?;
+                    journey_time(&mut session, services, post.now, false, false)?;
+                }
                 finish_town_appearance(
                     &mut writer,
                     &mut session,
@@ -2250,6 +2353,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 opcode: packet.key.opcode,
                 body: packet.body.clone(),
                 now,
+                fatigue_before: None,
             });
             refresh_daily_before_command(&mut writer, &mut session, services, (now / 1000) as i64)?;
             refresh_completion_projection(
@@ -2259,6 +2363,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 packet.key.opcode,
                 (now / 1000) as i64,
             )?;
+            if services.journey_schedule.enabled
+                && matches!(packet.key.opcode, 16 | 45)
+                && let Some(post) = post_dispatch.as_mut()
+            {
+                post.fatigue_before = session.selected.clone();
+            }
             if let Some(row) = session.selected.as_ref()
                 && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1715)
                 && !crate::skin_slot_unlock::matches(packet.key.opcode, &packet.body)
