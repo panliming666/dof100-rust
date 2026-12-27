@@ -519,6 +519,11 @@ fn refresh_completion_projection(
         other => other,
     };
     match result {
+        Ok(prepared) if prepared.packets.is_empty() => {
+            // Source stage-zero/no-slot-events path marks only the character.
+            // It must not refresh a stale selected fixed view.
+            session.completion_projection_character = Some(id);
+        }
         Ok(prepared) => {
             session.room_runtime.accepted_quests =
                 crate::quests::accepted_ids(&prepared.character.state().map_err(db)?)
@@ -3542,39 +3547,40 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     } else {
                         false
                     };
-                    let result = crate::quest_accept::execute(
+                    let events = BTreeSet::new();
+                    let environment = crate::quests::QuestEnvironment {
+                        visible_events: &events,
+                        sanctuary_week: -1,
+                    };
+                    let result = crate::quest_accept::execute_scoped(
                         &services.store,
-                        session.selected.as_ref(),
-                        session.account.as_deref(),
-                        current,
-                        &session.room_runtime.phase,
-                        &packet.body,
-                        (now / 1000) as i64,
+                        crate::quest_accept::AcceptScope {
+                            row: session.selected.as_ref(),
+                            account: session.account.as_deref(),
+                            current,
+                            phase: &session.room_runtime.phase,
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                            authority: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id)),
+                            session_accepted: Some(&session.room_runtime.accepted_quests),
+                            environment: &environment,
+                        },
                     )
                     .map_err(db)?;
-                    if let Some(saved) = result.saved {
-                        session.room_runtime.accepted_quests =
-                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
-                                .map_err(db)?;
-                        session.selected = Some(saved.character);
-                        session.owner_snapshot = Some(saved.snapshot.clone());
-                        session.adopt_roster_snapshot(&saved.snapshot);
-                    }
-                    send(&mut writer, 1, 31, &result.ack)?;
-                    if result.refresh
-                        && let Some(row) = session.selected.as_ref()
-                    {
-                        let snapshot = services
-                            .store
-                            .account_snapshot(&row.account_id)
-                            .map_err(db)?;
-                        for packet in crate::quest_accept::snapshot_packets(
-                            &snapshot,
-                            row,
-                            (now / 1000) as i64,
-                        )
-                        .map_err(db)?
-                        {
+                    result.publish(
+                        crate::quest_accept::AcceptPublication {
+                            selected: &mut session.selected,
+                            owner_snapshot: &mut session.owner_snapshot,
+                            roster: &mut session.roster,
+                            authority: &mut session.roster_authority,
+                            accepted: &mut session.room_runtime.accepted_quests,
+                            now: (now / 1000) as i64,
+                            environment: &environment,
+                        },
+                        |packet| {
                             writer.write_packet(
                                 MessageKey {
                                     class: packet.class,
@@ -3582,9 +3588,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 },
                                 &packet.body,
                                 packet.compressed,
-                            )?;
-                        }
-                    }
+                            )
+                        },
+                    )?;
                 }
                 28 | 331 => {
                     let result = crate::skill_edit::execute_scoped(
@@ -4658,3 +4664,7 @@ pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 #[path = "game_skill_owner_proof.rs"]
 mod game_skill_owner_proof;
+
+#[cfg(test)]
+#[path = "game_quest_accept_owner_proof.rs"]
+mod game_quest_accept_owner_proof;
