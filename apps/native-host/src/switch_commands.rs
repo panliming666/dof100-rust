@@ -22,7 +22,20 @@ pub struct SwitchResult {
     packets: Vec<(u8, u16, Vec<u8>)>,
 }
 impl SwitchResult {
-    pub fn publish(self, mut send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>) -> io::Result<()> {
+    pub fn publish(
+        self,
+        selected: &mut Option<CharacterRecord>,
+        owner_snapshot: &mut Option<crate::store::NativeAccountSnapshot>,
+        roster: &mut Vec<CharacterRecord>,
+        mut send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
+        // ApplyTicketRow occurs before the source ACK. No failed send may
+        // reverse a committed selection or adopt a fresh no-op authority.
+        if let Some(saved) = self.saved {
+            *selected = Some(saved.character);
+            *roster = saved.snapshot.characters.clone();
+            *owner_snapshot = Some(saved.snapshot);
+        }
         for (class, op, body) in self.packets {
             send(class, op, &body)?;
         }

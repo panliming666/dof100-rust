@@ -3826,11 +3826,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                     if let Some(saved) = result.saved.as_ref() {
                         session.adopt_roster_snapshot(&saved.snapshot);
-                        session.selected = Some(saved.character.clone());
-                        session.roster = saved.snapshot.characters.clone();
-                        session.owner_snapshot = Some(saved.snapshot.clone());
                     }
-                    result.publish(|class, opcode, body| send(&mut writer, class, opcode, body))?;
+                    result.publish(
+                        &mut session.selected,
+                        &mut session.owner_snapshot,
+                        &mut session.roster,
+                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                    )?;
                 }
                 483 => {
                     let authority = session

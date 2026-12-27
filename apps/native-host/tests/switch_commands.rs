@@ -299,6 +299,198 @@ fn command(stream: &mut TcpStream, seq: &mut u16, op: u16, body: &[u8]) -> Vec<V
     }
     frames
 }
+
+struct FaultWriter<F> {
+    count: usize,
+    fail_at: usize,
+    inspect: F,
+    prefix: Vec<Vec<u8>>,
+}
+impl<F: FnMut(usize, &[u8])> Write for FaultWriter<F> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.count += 1;
+        (self.inspect)(self.count, bytes);
+        if self.count == self.fail_at {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "actual switch writer injected failure",
+            ));
+        }
+        self.prefix.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+fn actual_fault_matrix(
+    store: &NativeMysqlStore,
+    sql: &mut Conn,
+    account: &AccountRecord,
+    source: &Value,
+) {
+    use dof100_native_host::{
+        selection_session::RequestedRoster,
+        selection_switch::source_selected_runtime,
+        switch_commands::{self, SwitchScope},
+    };
+    use dof100_wire::{MessageKey, NativeServerWriter};
+    let cases = source["FaultCases"].as_array().unwrap();
+    assert_eq!(cases.len(), 19);
+    let mut failures = 0;
+    for case in cases {
+        let name = case["Name"].as_str().unwrap();
+        let fail_at = case["FailAt"].as_u64().unwrap() as usize;
+        let label = format!("{name} fail={fail_at}");
+        let character = seed(sql, account, case);
+        let sibling = row(&case["Sibling"]);
+        let before = store.account_snapshot(&account.id).unwrap();
+        let authority = RequestedRoster::from_physical(&before, &character).unwrap();
+        same_row(&authority.row, row(&case["SelectedBefore"]), &label);
+        assert_eq!(authority.fixed_revision, case["Token"].as_i64());
+        if case["SqlFault"] == true {
+            sql.query_drop("CREATE TRIGGER switch_commands_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='switch send SQL failure'").unwrap();
+        }
+        let result = switch_commands::execute(
+            store,
+            SwitchScope {
+                selected: Some(&character),
+                authority: Some(&authority),
+                account: Some(&account.id),
+                current: true,
+                phase: "Town",
+                body: &decode(&case["Body"]),
+                now: case["Now"].as_i64().unwrap(),
+            },
+        )
+        .unwrap();
+        if case["SqlFault"] == true {
+            sql.query_drop("DROP TRIGGER switch_commands_fault")
+                .unwrap();
+        }
+        let wrote = result.saved.is_some();
+        assert_eq!(
+            wrote,
+            case["FinalRevision"].as_i64().unwrap() != before.revision,
+            "{label}"
+        );
+        let mut selected = Some(character.clone());
+        let mut snapshot = Some(before.clone());
+        let mut roster = before.characters.clone();
+        let attempts = case["Attempts"].as_array().unwrap();
+        let mut writer = NativeServerWriter::new(FaultWriter {
+            count: 0,
+            fail_at,
+            prefix: Vec::new(),
+            inspect: |index: usize, bytes: &[u8]| {
+                let a = &attempts[index - 1];
+                assert_eq!(
+                    bytes,
+                    decode(&a["Frame"]),
+                    "{label} attempted frame {index}"
+                );
+                let physical = store.account_snapshot(&account.id).unwrap();
+                same_row(
+                    physical
+                        .characters
+                        .iter()
+                        .find(|r| r.id == character.id)
+                        .unwrap(),
+                    row(&a["Role"]),
+                    &label,
+                );
+                same_row(
+                    physical
+                        .characters
+                        .iter()
+                        .find(|r| r.id == sibling.id)
+                        .unwrap(),
+                    row(&a["Sibling"]),
+                    &label,
+                );
+                assert_eq!(physical.revision, a["Revision"].as_i64().unwrap());
+                assert_eq!(physical.globals, a["Globals"]);
+                assert_eq!(documents(sql), a["Documents"]);
+            },
+        });
+        let published = result.publish(
+            &mut selected,
+            &mut snapshot,
+            &mut roster,
+            |class, opcode, body| writer.write_packet(MessageKey { class, opcode }, body, false),
+        );
+        if fail_at > 0 {
+            failures += 1;
+            assert_eq!(published.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+            assert!(writer.failed());
+            assert_eq!(case["TransportFailed"], true);
+        } else {
+            published.unwrap();
+            assert!(!writer.failed());
+        }
+        let output = writer.into_inner();
+        assert_eq!(output.count, attempts.len());
+        let expected = case["Frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(decode)
+            .collect::<Vec<_>>();
+        assert_eq!(output.prefix, expected);
+        let physical = store.account_snapshot(&account.id).unwrap();
+        same_row(
+            physical
+                .characters
+                .iter()
+                .find(|r| r.id == character.id)
+                .unwrap(),
+            row(&case["Final"]),
+            &label,
+        );
+        same_row(
+            physical
+                .characters
+                .iter()
+                .find(|r| r.id == sibling.id)
+                .unwrap(),
+            row(&case["FinalSibling"]),
+            &label,
+        );
+        assert_eq!(physical.revision, case["FinalRevision"].as_i64().unwrap());
+        assert_eq!(physical.globals, case["FinalWorld"]);
+        assert_eq!(documents(sql), case["FinalDocuments"]);
+        let selected = if wrote {
+            source_selected_runtime(&physical, &selected.unwrap()).unwrap()
+        } else {
+            authority.row
+        };
+        same_row(&selected, row(&case["SelectedAfter"]), &label);
+        for a in attempts {
+            same_row(&selected, row(&a["Selected"]), &label);
+        }
+        assert_eq!(
+            snapshot.unwrap().revision,
+            if wrote {
+                physical.revision
+            } else {
+                before.revision
+            }
+        );
+        assert_eq!(
+            roster,
+            if wrote {
+                physical.characters
+            } else {
+                before.characters
+            }
+        );
+    }
+    assert_eq!(failures, 14);
+    println!(
+        "NATIVE_SWITCH_FAULT_PASS cases={} failures={failures} actual-writer=actual source-order=exact",
+        cases.len()
+    );
+}
 #[test]
 #[ignore = "actual CSharp C1421 SQL/TCP parity; Actions only"]
 fn actual_csharp_switch_commands() {
@@ -543,6 +735,7 @@ fn actual_csharp_switch_commands() {
         drop(stream);
         game.stop();
     }
+    actual_fault_matrix(&store, &mut sql, &account, &source);
     assert!(commits >= 50);
     assert!(rejects >= 10);
     println!(

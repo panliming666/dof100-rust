@@ -7,6 +7,22 @@ using MySqlConnector;
 
 internal static class NativeSwitchCommandsOracle
 {
+    private sealed class FaultStream(int failure):MemoryStream
+    {
+        internal Action<byte[]>? BeforeWrite;
+        internal int Attempts;
+        private void Record(ReadOnlySpan<byte> bytes){
+            Attempts++;BeforeWrite!(bytes.ToArray());
+            if(Attempts==failure)throw new IOException("fixture switch send failure");
+            base.Write(bytes);
+        }
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){
+            try{Record(buffer.Span);return ValueTask.CompletedTask;}catch(IOException ex){return ValueTask.FromException(ex);}
+        }
+        public override Task WriteAsync(byte[] buffer,int offset,int count,CancellationToken token){
+            try{Record(buffer.AsSpan(offset,count));return Task.CompletedTask;}catch(IOException ex){return Task.FromException(ex);}
+        }
+    }
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     private const string SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
     private static JsonElement Json(string connection,string query)
@@ -168,7 +184,60 @@ internal static class NativeSwitchCommandsOracle
             }
             finally{s.Stream=null;unregister.Invoke(game,[s]);}
         }
-        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit,RustCommit=rustCommit,Account=account,Cases=cases}));
+        var faultCases=new List<object>();
+        var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;
+        var register=typeof(GameServer).GetMethod("RegisterOnline",Private)!;
+        foreach(var spec in new (string Name,int Variant,byte[] Body,int Packets,bool SqlFault)[]{
+            ("select-commit",0,Body(38,38,49,65535),2,false),
+            ("register-commit",1,Body(38,12,0,9),2,false),
+            ("no-op",1,Body(38,38,49,65535),2,false),
+            ("invalid-length",0,[],4,false),
+            ("sql-fault",0,Body(38,38,49,65535),4,true)
+        })
+        for(int failAt=0;failAt<=spec.Packets;failAt++)
+        {
+            var fixture=NativeGameOracle.PreviewStore(options.ConnectionString,log,directory);
+            string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var row=NativeSkillSwitchOracle.Seed(fixture.Store,prototype,spec.Variant);
+            var sibling=fixture.Store.CreateCharacter(row.AccountId,"SwitchOther",1,1,0)!;
+            row=fixture.Store.FindCharacter(row.Id)!;
+            var seed=Physical(sql,row.Id);var siblingSeed=Physical(sql,sibling.Id);var seedWorld=World(sql);var seedRevision=Revision(sql);var seedDocs=Docs(sql);
+            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            using var stream=new FaultStream(failAt);
+            var s=new GameSession{Authed=true,Account=row.AccountId,Roster=fixture.Store.ListCharacters(row.AccountId),Selected=row,Phase="Town",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
+            register.Invoke(game,[s]);
+            var attempts=new List<object>();var frames=new List<byte[]>();
+            stream.BeforeWrite=packet=>{
+                attempts.Add(new{Frame=packet,Role=Physical(sql,row.Id),Sibling=Physical(sql,sibling.Id),Globals=World(sql),Revision=Revision(sql),Documents=Docs(sql),Selected=s.Selected});
+                if(stream.Attempts!=failAt)frames.Add(packet);
+            };
+            bool sendFailed=false;
+            if(spec.SqlFault)Sql(sql,"CREATE TRIGGER switch_commands_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='switch send SQL failure'");
+            try{
+                var args=new object?[core.GetParameters().Length];args[0]=stream;args[1]=s;args[2]="switch-fault-fixture";args[3]=(ushort)1421;args[4]=spec.Body;
+                await (Task)core.Invoke(game,args)!;
+            }catch(IOException) when(failAt>0){sendFailed=true;}
+            finally{
+                if(spec.SqlFault)Sql(sql,"DROP TRIGGER switch_commands_fault");
+                s.Stream=null;unregister.Invoke(game,[s]);
+            }
+            if(failAt>0)
+            {
+                if(!sendFailed||!s.TransportFailed||attempts.Count!=failAt||frames.Count!=failAt-1)
+                    throw new InvalidDataException("Original actual writer prefix "+spec.Name);
+            }
+            else
+            {
+                var recorded=await Frames(stream);
+                if(recorded.Length!=spec.Packets||!recorded.Zip(frames).All(p=>p.First.SequenceEqual(p.Second)))
+                    throw new InvalidDataException("Original actual writer normal "+spec.Name);
+            }
+            faultCases.Add(new{Name=spec.Name,Body=spec.Body,SqlFault=spec.SqlFault,FailAt=failAt,Now=now,PhysicalBefore=seed,Sibling=siblingSeed,BeforeGlobals=seedWorld,BeforeRevision=seedRevision,BeforeDocuments=seedDocs,SelectedBefore=row,SelectedAfter=s.Selected,Token=row.FixedMaterialRevision,Attempts=attempts,Frames=frames,TransportFailed=s.TransportFailed,Final=Physical(sql,row.Id),FinalSibling=Physical(sql,sibling.Id),FinalWorld=World(sql),FinalRevision=Revision(sql),FinalDocuments=Docs(sql)});
+        }
+        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit,RustCommit=rustCommit,Account=account,Cases=cases,FaultCases=faultCases}));
+        Console.WriteLine($"CSHARP_SWITCH_FAULT_PASS cases={faultCases.Count} failures={faultCases.Count-5} every-original-send=true actual-core=true");
+
         Console.WriteLine("CSHARP_SWITCH_COMMANDS_PASS cases=2 targets=25 bag+worn=actual stale-noop=actual stale-write=actual sql-failure=actual retries=actual");
     }
 }
