@@ -52,6 +52,7 @@ struct Services {
     auction: Mutex<Option<crate::store::JourneyDocument>>,
     /// Fixed factory profile, validated before the listener accepts clients.
     pickup_rules: Value,
+    journey_schedule: crate::journey_schedule::JourneySchedule,
     /// The native listener currently admits only the ordinary channel.
     town_resume: &'static crate::town_movement::resume::TownResumeCatalog,
 }
@@ -89,6 +90,26 @@ impl NativeGameServer {
             config,
             clock,
             Arc::new(AtomicU32::new(0)),
+            Default::default(),
+        )
+    }
+
+    pub fn start_with_journey_schedule(
+        listener: TcpListener,
+        store: Arc<NativeMysqlStore>,
+        pending: Arc<PendingLogins>,
+        config: NativeGameConfig,
+        clock: Arc<dyn HostClock>,
+        schedule: crate::journey_schedule::JourneySchedule,
+    ) -> io::Result<Self> {
+        Self::start_with_counter(
+            listener,
+            store,
+            pending,
+            config,
+            clock,
+            Arc::new(AtomicU32::new(0)),
+            schedule,
         )
     }
 
@@ -113,6 +134,7 @@ impl NativeGameServer {
             config,
             clock,
             Arc::clone(&self.peer_counter),
+            Default::default(),
         )
     }
 
@@ -123,6 +145,7 @@ impl NativeGameServer {
         config: NativeGameConfig,
         clock: Arc<dyn HostClock>,
         peer_counter: Arc<AtomicU32>,
+        journey_schedule: crate::journey_schedule::JourneySchedule,
     ) -> io::Result<Self> {
         if !listener.local_addr()?.ip().is_loopback()
             || config.relay_port == 0
@@ -155,6 +178,7 @@ impl NativeGameServer {
             command_gate: Mutex::new(()),
             auction: Mutex::new(None),
             pickup_rules,
+            journey_schedule,
             town_resume,
         });
         let peers = Arc::clone(&peer_counter);
@@ -216,6 +240,7 @@ struct Session {
     roster: Vec<CharacterRecord>,
     selected: Option<CharacterRecord>,
     journey_shown: Option<crate::journey::JourneyView>,
+    journey_sample: Option<(u16, i64, i64)>,
     arad_refresh_at: i64,
     entry_quest_pending: bool,
     guild_circles: Value,
@@ -843,7 +868,13 @@ fn try_staged_selection(
                     .map_err(|_| StoreError::Unavailable)?
                     .insert(target, session.peer);
             }
-            for packet in publication.packets {
+            for mut packet in publication.packets {
+                if packet.class == 0 && packet.opcode == 108 && services.journey_schedule.enabled {
+                    packet.body = services
+                        .journey_schedule
+                        .visibility()
+                        .map_err(|_| StoreError::Unavailable)?;
+                }
                 if packet.class == 0 && packet.opcode == 2 && packet.body.first() == Some(&1) {
                     session.rest_cache = crate::town_rest_session::profile(
                         session.selected.as_ref(),
@@ -880,6 +911,12 @@ fn try_staged_selection(
     if result.completed {
         session.options_sent = true;
         session.completion_projection_character = None;
+        if services.journey_schedule.enabled {
+            drop(auction);
+            journey_login(session, services, now)?;
+            journey_publish(writer, session, services, now)?;
+            journey_time(session, services, now, false, false)?;
+        }
     }
     Ok(true)
 }
@@ -1086,6 +1123,226 @@ fn run_ordinary_three(
     Ok(true)
 }
 
+// Journey uses the existing process-wide auction cache, never a second
+// authoritative document. All calls run under the existing command gate.
+fn journey_time(
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+    leaving: bool,
+    flush: bool,
+) -> io::Result<()> {
+    if !services.journey_schedule.enabled
+        || !current_town_owner(session, services)?
+        || !matches!(
+            session.room_runtime.phase.as_str(),
+            "Town" | "Dungeon" | "DungeonSelect"
+        )
+    {
+        session.journey_sample = None;
+        return Ok(());
+    }
+    let row = session.selected.as_ref().expect("current owner");
+    let tick = services.clock.monotonic_millis()?;
+    let at = i64::try_from(now).map_err(io::Error::other)?;
+    let next = (row.id, tick, at);
+    let Some((id, prior_tick, prior_at)) = session.journey_sample else {
+        session.journey_sample = (!leaving).then_some(next);
+        return Ok(());
+    };
+    if id != row.id || tick < prior_tick || at < prior_at {
+        session.journey_sample = (!leaving).then_some(next);
+        return Ok(());
+    }
+    if tick == prior_tick || at == prior_at || !leaving && !flush && tick - prior_tick < 60_000 {
+        if leaving {
+            session.journey_sample = None;
+        }
+        return Ok(());
+    }
+    let snapshot = services
+        .store
+        .account_snapshot(&row.account_id)
+        .map_err(db)?;
+    let mut cache = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    crate::ordinary3_session::initialize_shared_auction_cache(
+        &services.store,
+        &snapshot,
+        &mut cache,
+    )
+    .map_err(db)?;
+    let cached = cache
+        .as_ref()
+        .ok_or_else(|| io::Error::other("missing auction cache"))?;
+    let (document, due) = crate::journey::NativeJourneyCatalog::pinned()
+        .map_err(db)?
+        .plan_explore_time(
+            cached.document.as_ref(),
+            &row.account_id,
+            prior_at.max(at - (tick - prior_tick)),
+            at,
+        )
+        .map_err(db)?;
+    if let Ok(saved) = services.store.commit_auction_document(cached, document) {
+        *cache = Some(saved);
+        session.journey_sample = (!leaving).then_some(next);
+        if due
+            && !leaving
+            && let Some(shown) = session.journey_shown.as_mut()
+            && shown.character == row.id
+        {
+            shown.refresh = true;
+        }
+    }
+    Ok(())
+}
+fn journey_login(session: &mut Session, services: &Services, now: u64) -> io::Result<()> {
+    if !services.journey_schedule.enabled || !current_town_owner(session, services)? {
+        return Ok(());
+    }
+    let row = session.selected.as_ref().expect("current owner");
+    let snapshot = services
+        .store
+        .account_snapshot(&row.account_id)
+        .map_err(db)?;
+    let mut cache = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    crate::ordinary3_session::initialize_shared_auction_cache(
+        &services.store,
+        &snapshot,
+        &mut cache,
+    )
+    .map_err(db)?;
+    let cached = cache
+        .as_ref()
+        .ok_or_else(|| io::Error::other("missing auction cache"))?;
+    let context = crate::journey::JourneyContext {
+        owner: &row.account_id,
+        selected: true,
+        current_owner: true,
+        visible389: true,
+        entered: false,
+        forest: false,
+        count: 1,
+        shown: session.journey_shown.as_ref(),
+    };
+    let catalog = crate::journey::NativeJourneyCatalog::pinned().map_err(db)?;
+    if let Some(change) = catalog
+        .plan_fact(
+            cached.document.as_ref(),
+            row,
+            &context,
+            crate::journey::JourneyFact::Login,
+            (now / 1000) as i64,
+        )
+        .map_err(db)?
+        && let Ok(saved) = services.store.commit_journey(cached, change)
+    {
+        *cache = Some(saved.document);
+        session.journey_shown = saved.shown;
+    }
+    Ok(())
+}
+fn journey_publish(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    session.journey_shown = None;
+    if !services.journey_schedule.enabled
+        || !current_town_owner(session, services)?
+        || session.room_runtime.phase != "Town"
+    {
+        return Ok(());
+    }
+    let row = session.selected.as_ref().expect("current owner");
+    if row.level < 1 {
+        return Ok(());
+    }
+    let snapshot = services
+        .store
+        .account_snapshot(&row.account_id)
+        .map_err(db)?;
+    let dismantled = snapshot.globals["AdventureAccounts"][&row.account_id]["JourneyDismantled"]
+        .as_i64()
+        .unwrap_or(0);
+    let mut cache = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    crate::ordinary3_session::initialize_shared_auction_cache(
+        &services.store,
+        &snapshot,
+        &mut cache,
+    )
+    .map_err(db)?;
+    let cached = cache
+        .as_ref()
+        .ok_or_else(|| io::Error::other("missing auction cache"))?;
+    let projection = crate::journey::NativeJourneyCatalog::pinned()
+        .map_err(db)?
+        .projection(
+            cached.document.as_ref(),
+            row,
+            (now / 1000) as i64,
+            services.journey_schedule.revision,
+            dismantled,
+        )
+        .map_err(db)?;
+    if let Ok(saved) = services.store.commit_journey_projection(cached, projection) {
+        *cache = Some(saved.document);
+        for packet in saved.packets {
+            writer.write_packet(
+                MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                &packet.body,
+                packet.compressed,
+            )?;
+        }
+        session.journey_shown = saved.shown;
+    }
+    Ok(())
+}
+fn journey_request(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    let current = current_town_owner(session, services)?;
+    let open = current && session.room_runtime.phase == "Town" && services.journey_schedule.enabled;
+    let valid = open && body.len() == 4;
+    if valid {
+        journey_time(session, services, now, false, true)?;
+        journey_login(session, services, now)?;
+    }
+    let mut reply = vec![0; if valid { 45 } else { 47 }];
+    if valid {
+        reply[0] = 1;
+        reply[1..5].copy_from_slice(&body[..4]);
+    } else {
+        reply[1..3].copy_from_slice(&19u16.to_le_bytes());
+        reply[3..7].copy_from_slice(&body[..4]);
+        if !current && (8..=44).contains(&body.len()) && body.len().is_multiple_of(4) {
+            reply[7..7 + body.len() - 4].copy_from_slice(&body[4..]);
+        }
+    }
+    send(writer, 1, 681, &reply)?;
+    if open {
+        journey_publish(writer, session, services, now)?;
+    }
+    Ok(())
+}
+
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
     let _ownership = PeerOwnership {
         online: &services.online,
@@ -1106,6 +1363,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         roster: Vec::new(),
         selected: None,
         journey_shown: None,
+        journey_sample: None,
         arad_refresh_at: 0,
         entry_quest_pending: false,
         guild_circles: Value::Null,
@@ -1125,6 +1383,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         let mut post_dispatch: Option<DispatchPost> = None;
         loop {
             if let Some(post) = post_dispatch.take() {
+                journey_time(&mut session, services, post.now, false, false)?;
                 run_town_rest(
                     &mut writer,
                     &mut session,
@@ -1220,6 +1479,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             match packet.key.opcode {
+                681 if packet.body.get(..4).is_some_and(|v| {
+                    matches!(
+                        u32::from_le_bytes(v.try_into().expect("four bytes")),
+                        312 | 389
+                    )
+                }) =>
+                {
+                    journey_request(&mut writer, &mut session, services, &packet.body, now)?;
+                }
                 71 | 72 if session.selected.is_none() => {
                     for packet in
                         crate::ordinary3_cards::unselected_packets(packet.key.opcode).map_err(db)?
@@ -1477,6 +1745,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 4, &[0, 20, 0])?;
                         continue;
                     };
+                    journey_time(&mut session, services, now, true, true)?;
                     if try_staged_selection(&mut writer, &mut session, services, selected.id, now)?
                     {
                         continue;
@@ -1530,6 +1799,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     };
                     online.retain(|_, owner| *owner != peer);
                     online.insert(selected.id, peer);
+                    drop(online);
                     session.adventure_cache = Some(
                         crate::adventure_session::AdventureSession::from_snapshot(
                             &prepared.snapshot,
@@ -1573,7 +1843,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }),
                     )
                     .map_err(db)?;
-                    for packet in prepared.packets {
+                    for mut packet in prepared.packets {
+                        if packet.class == 0
+                            && packet.opcode == 108
+                            && services.journey_schedule.enabled
+                        {
+                            packet.body = services.journey_schedule.visibility()?;
+                        }
                         writer.write_packet(
                             MessageKey {
                                 class: packet.class,
@@ -1582,6 +1858,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &packet.body,
                             packet.compressed,
                         )?;
+                    }
+                    if services.journey_schedule.enabled {
+                        journey_login(&mut session, services, now)?;
+                        journey_publish(&mut writer, &mut session, services, now)?;
+                        journey_time(&mut session, services, now, false, false)?;
                     }
                 }
                 39 | 43 => {
@@ -2108,6 +2389,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 7 if session.account.is_some() => {
+                    journey_time(&mut session, services, now, true, true)?;
                     remember_public_town(&mut session, services, now)?;
                     let old_ids = registered_rest_ids(&session, services)?;
                     let previous_selected = session.selected.as_ref().map(|row| row.id);
@@ -2189,6 +2471,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .command_gate
         .lock()
         .map_err(|_| io::Error::other("native command cleanup gate"))?;
+    let _ = services
+        .clock
+        .unix_millis()
+        .and_then(|now| journey_time(&mut session, services, now, true, true));
     let remembered = services
         .clock
         .unix_millis()
@@ -2243,9 +2529,13 @@ fn publish_roster(
     // permanent raid IDs 414,462,482,2449, enabled=1, three zero U32s each,
     // followed by zero U8 activity extras. This is one static protocol datum,
     // never a replay of an observed account response sequence.
-    let display = STANDARD
-        .decode("eJxjYZjHyMiABM6hch+hcidyonAZAHHzAvQ=")
-        .map_err(io::Error::other)?;
+    let display = if services.journey_schedule.enabled {
+        services.journey_schedule.visibility()?
+    } else {
+        STANDARD
+            .decode("eJxjYZjHyMiABM6hch+hcidyonAZAHHzAvQ=")
+            .map_err(io::Error::other)?
+    };
     writer.write_packet(
         MessageKey {
             class: 0,

@@ -61,7 +61,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         auth_listener,
         Arc::new(AuthService::new(Arc::clone(&store), Arc::clone(&pending))),
     )?;
-    let _game = NativeGameServer::start(game_listener, store, pending, game_config)?;
+    let _game = if let Some(path) = env::var_os("DNF100_JOURNEY_ACTIVITIES_FILE") {
+        let schedule = dof100_native_host::journey_schedule::JourneySchedule::from_json(
+            &std::fs::read_to_string(path)?,
+        )?;
+        NativeGameServer::start_with_journey_schedule(
+            game_listener,
+            store,
+            pending,
+            game_config,
+            Arc::new(dof100_native_host::auth_http::SystemHostClock),
+            schedule,
+        )?
+    } else {
+        NativeGameServer::start(game_listener, store, pending, game_config)?
+    };
     println!("native authentication and game listeners started on loopback");
     loop {
         std::thread::park();

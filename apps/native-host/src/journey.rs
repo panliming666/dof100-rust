@@ -175,6 +175,7 @@ pub struct NativeJourneyCatalog {
     festival: Value,
     auction: Value,
     period_goals: Vec<i32>,
+    time_goals: Vec<i64>,
     gift_thresholds: Vec<i32>,
     send_all: u16,
 }
@@ -227,6 +228,12 @@ impl NativeJourneyCatalog {
                     .ok_or_else(invalid)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let time_goals: Vec<i64> =
+            serde_json::from_value(value["Tables"]["Tasks"][6]["Goals"].clone())
+                .map_err(|_| invalid())?;
+        if time_goals.len() != 9 || time_goals.iter().any(|v| *v <= 0) {
+            return Err(invalid());
+        }
         let gift_thresholds = value["Tables"]["Gifts"]
             .as_array()
             .ok_or_else(invalid)?
@@ -251,6 +258,7 @@ impl NativeJourneyCatalog {
             festival: value["Festival"].clone(),
             auction: value["Auction"].clone(),
             period_goals,
+            time_goals,
             gift_thresholds,
             send_all,
         })
@@ -329,6 +337,49 @@ impl NativeJourneyCatalog {
         }
         Ok(document)
     }
+    /// Source PlayTime.Add, with source transaction boundaries and one
+    /// Journey challenge refresh only when its next time goal is reached.
+    pub fn plan_explore_time(
+        &self,
+        saved: Option<&Value>,
+        owner: &str,
+        start: i64,
+        end: i64,
+    ) -> Result<(Value, bool), StoreError> {
+        let document = self.document(saved)?;
+        let mut festival = self.festival(&document, owner)?;
+        let book: JourneyBook =
+            serde_json::from_value(festival["Journey"].clone()).map_err(|_| invalid())?;
+        let old = &festival["ExploreTime"];
+        let through = old["Through"].as_i64().ok_or_else(invalid)?;
+        let total = old["TotalMs"].as_i64().ok_or_else(invalid)?;
+        let old_day = old["Day"].as_i64().ok_or_else(invalid)?;
+        let today = old["TodayMs"].as_i64().ok_or_else(invalid)?;
+        let day = service_day(end / 1000)?;
+        let from = start.max(through);
+        let mut due = false;
+        if end > from && i64::from(day) >= old_day {
+            let boundary =
+                (FatigueDay::from_unix_seconds(end / 1000).ordinal() * 86400 - 7200) * 1000;
+            let updated = total.checked_add(end - from).ok_or_else(invalid)?;
+            let updated_today = (if old_day == i64::from(day) { today } else { 0 })
+                .checked_add(end - from.max(boundary))
+                .ok_or_else(invalid)?;
+            festival["ExploreTime"] =
+                json!({"Through":end,"TotalMs":updated,"Day":day,"TodayMs":updated_today});
+            if let Some(tier) = book
+                .taken
+                .as_ref()
+                .filter(|v| v.len() == 12)
+                .and_then(|v| usize::try_from(v[6]).ok())
+                .and_then(|n| self.time_goals.get(n))
+            {
+                due = total / 1000 < *tier && updated / 1000 >= *tier;
+            }
+        }
+        Ok((self.changed(document, festival, owner, &book)?, due))
+    }
+
     /// Login and Fatigue are the source C4/entry dependencies of normal pickup.
     /// Kill/Clear and reward claims retain their separate admission boundaries.
     pub fn plan_fact(
