@@ -153,6 +153,15 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
+/// C7 clears Selected. The general retired-owner guard does not apply to that
+/// state: C71 uses its own full rejection layout, while C72 remains silent.
+pub fn unselected_packets(opcode: u16) -> Result<Vec<EntryPacket>, StoreError> {
+    match opcode {
+        71 => Ok(vec![packet(1, 71, card_rejection(20))]),
+        72 => Ok(vec![]),
+        _ => Err(invalid()),
+    }
+}
 fn gold_packet(row: &CharacterRecord) -> Result<EntryPacket, StoreError> {
     let mut body = vec![0; 156];
     body[1] = 1;

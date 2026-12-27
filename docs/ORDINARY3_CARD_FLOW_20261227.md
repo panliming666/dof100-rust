@@ -27,3 +27,5 @@
 源 `SettlementCardRound.Members` 和 `PublishedFree/PublishedPaid` 键实际是 GameSession 引用；角色 ID 只是这个会话当前选择的观察值。C4 更换角色时，引用不变而观察 ID 改变。C7 将 Selected 清空后，以 `0` 明确表示“这个同一会话当前未选择角色”，仅作快照投影，不是物理角色或网络 owner。源快照安全读取 nullable Selected，并立即深冻结。
 
 `OrdinaryCardState::selection_changed(previous, selected)` 提供单会话适配，映射唯一成员与该会话的已发布牌位键，保留所有奖励、牌位所有者、日期和标志。调用者应在 C4/C7 最终选择更新后采用这个投影；多成员轮次超出当前单人准入，明确返回错误且原状态保持不变。`NativeOrdinaryThreeCardSelectionOracle.Read` 导出 `Game.OrdinaryThreeCardSelection`，4 个真实源轮次输入各执行 C4 换角/C7/C4/C7/C4，共 20 条命令；专项 `actual_csharp_ordinary_three_card_round_selection_identity` 比对所有轮次字段及唯一 Runtime 中的同值 Cards，标记 `CSHARP_ORDINARY3_CARD_SELECTION_SOURCE_PASS` / `RUST_ORDINARY3_CARD_SELECTION_SOURCE_PASS`。
+
+同一源档案每次 C7 后额外实际发送 C71/C72，共 16 条无选择命令。源通用 retired-owner guard 只针对 Selected 非空；空选择 C71 走自己的 35 字节失败布局，C72 静默。`unselected_packets(opcode)` 提供这一明确入口，宿主不得强构上次角色或将它当作退役 owner 的三字节错误。专项 `actual_csharp_ordinary_three_card_commands_after_deselection` 逐字节比较 8 条 C71 和 8 条 C72，并保留完整会话和陈旧轮次；标记 `RUST_ORDINARY3_CARD_UNSELECTED_SOURCE_PASS`。

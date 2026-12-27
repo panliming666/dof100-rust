@@ -26,6 +26,9 @@ fn actual_csharp_ordinary_three_card_round_selection_identity() {
     let mut published_remaps = 0;
     for family in cases {
         for case in family["Commands"].as_array().unwrap() {
+            if case["Opcode"] != 4 && case["Opcode"] != 7 {
+                continue;
+            }
             let before = &case["Before"];
             let after = &case["After"];
             let mut runtime: RoomRuntime =
@@ -79,6 +82,61 @@ fn actual_csharp_ordinary_three_card_round_selection_identity() {
     assert_eq!((count, deselected_rounds, published_remaps), (20, 6, 10));
     println!(
         "RUST_ORDINARY3_CARD_SELECTION_SOURCE_PASS families=4 commands=20 c7-null-member=observed runtime-authority=single"
+    );
+}
+
+#[test]
+#[ignore = "actual C71/C72 after C7 has cleared Selected; GitHub Actions only"]
+fn actual_csharp_ordinary_three_card_commands_after_deselection() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = source["Game"]["OrdinaryThreeCardSelection"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 4);
+    let mut rejected = 0;
+    let mut silent = 0;
+    for family in cases {
+        for case in family["Commands"].as_array().unwrap() {
+            let opcode = case["Opcode"].as_u64().unwrap() as u16;
+            if !matches!(opcode, 71 | 72) {
+                continue;
+            }
+            assert!(case["Before"]["SelectedId"].is_null());
+            assert_eq!(
+                case["Before"], case["After"],
+                "unselected card requests preserve the retained round and complete observable session"
+            );
+            let actual = ordinary3_cards::unselected_packets(opcode).unwrap();
+            let frames = case["Frames"].as_array().unwrap();
+            assert_eq!(actual.len(), frames.len());
+            for (packet, frame) in actual.iter().zip(frames) {
+                let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+                let encoded = encode_native_server_packet(
+                    MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    u16::from_le_bytes(frame[11..13].try_into().unwrap()),
+                    &packet.body,
+                    packet.compressed,
+                )
+                .unwrap();
+                assert_eq!(encoded, frame, "complete original unselected card response");
+            }
+            if opcode == 71 {
+                rejected += 1;
+                assert_eq!(actual[0].body.len(), 35);
+            } else {
+                silent += 1;
+                assert!(actual.is_empty());
+            }
+        }
+    }
+    assert_eq!((rejected, silent), (8, 8));
+    println!(
+        "RUST_ORDINARY3_CARD_UNSELECTED_SOURCE_PASS c71-full-rejection=8 c72-silent=8 stale-round=preserved"
     );
 }
 
