@@ -39,7 +39,7 @@ internal static class NativeSelectionSwitchOracle
             cases.Add(new{Name=$"selection-switch-{variant}",Now=at.ToUnixTimeSeconds(),Account=account,Characters=roster,Globals=globals,AfterGlobals=World(preview),Stages=stages,StarterGranted=starter.Granted,LevelReconcile=levelReconcile,Appended=appended});
         }
         var commits=new List<object>();var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;var withInventory=typeof(CharStore).GetMethod("WithInventory",Static,null,[typeof(string),typeof(List<(int,long,long)>)],null)!;
-        for(int variant=0;variant<12;variant++){
+        for(int variant=0;variant<18;variant++){
             var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-switch-commit-preview"));var store=fixture.Store;var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seeded=NativeSwitchLoadingOracle.Seed(store,prototype,2);var row=store.ListCharacters(seeded.AccountId).Single(role=>role.Id==seeded.Id);
             int amount=variant is 0 or 9 or 10?0:variant==2?2:1;
             if(amount>0){var inventory=CharStore.GetInventory(row);inventory.Add((363,3033,amount));string added=(string)withInventory.Invoke(null,[row.StateJson,inventory])!;row=(CharRow?)commit.Invoke(store,[row,added])??throw new InvalidOperationException("Actual fixed-pool fixture credit rejected");}
@@ -47,12 +47,21 @@ internal static class NativeSelectionSwitchOracle
             var parts=new[]{new SkillSwitchCN.Part(12,0,363,3033,0,0,0),new SkillSwitchCN.Part(13,0,60000,710,0,0,0)};
             state[SkillSwitchCN.Key]=JsonSerializer.SerializeToNode(new SkillSwitchCN.Loadout(variant==10?(ushort)0:(ushort)38,variant is 3 or 11?[parts[0]]:parts));
             if(variant==4)state.Remove(SkillSwitchCN.Key);if(variant==5)state[SkillSwitchCN.Key]=null;if(variant==6)state[SkillSwitchCN.Key]!["Parts"]=null;if(variant==7)state[SkillSwitchCN.Key]!["Parts"]=new JsonArray();if(variant==8)state[SkillSwitchCN.Key]!["Parts"]!.AsArray().Add(JsonSerializer.SerializeToNode(parts[0]));if(variant==11)state[SkillSwitchCN.Key]!["UnknownReferenceField"]="preserved";
+            if(variant is 7 or 17)state["pet_inventory"]="broken";
+            if(variant==12){state["inventory"]!.AsArray().Add(new JsonArray(65,710,1,999));state[SkillSwitchCN.Key]!["Parts"]!.AsArray().Add(JsonSerializer.SerializeToNode(new SkillSwitchCN.Part(14,0,65,710,0,0,0)));}
+            if(variant==13)state["inventory"]!.AsArray().Add(JsonNode.Parse("[66.0,710,1]"));
+            if(variant==14)state["inventory"]!.AsArray().Add(new JsonArray(67,"not-item",1));
+            if(variant==15)state["inventory"]!.AsArray().Add("ignored");
+            if(variant==16){state["inventory"]!.AsArray().Add((JsonNode?)null);state["inventory"]!.AsArray().Add(new JsonArray());state["inventory"]!.AsArray().Add(new JsonArray(68,710));}
             string raw=state.ToJsonString();if(variant==9)raw=raw.Replace("\"skill_switch_cn\"","\"\\u0073kill_switch_cn\"",StringComparison.Ordinal);Replace(store,row with{StateJson=raw});row=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);
             var before=Physical(preview,row.Id);var world=World(preview);var roster=PhysicalRoster(preview,row.AccountId);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var direct=store.SetGold(row.AccountId,row.Id,CharStore.GetGold(row)==int.MaxValue?int.MaxValue-1:CharStore.GetGold(row)+1)??throw new InvalidOperationException("Actual direct SaveRosterRow fixture rejected");var directAfter=Physical(preview,direct.Id);Replace(store,row);row=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);
             var nextState=JsonNode.Parse(before.StateJson)!.AsObject();nextState["level100_highest_mail_sent"]=true;var requested=before with{StateJson=nextState.ToJsonString()};
-            var result=store.MarkLevel100HighestMailSent(row)??throw new InvalidOperationException("Actual fixed-pool mail marker rejected");
-            commits.Add(new{Name=$"switch-snapshot-commit-{variant}",Now=now,Account=Account(store,row.AccountId),Characters=roster,Globals=world,AfterGlobals=World(preview),Before=before,DirectAfter=directAfter,Next=requested,After=Physical(preview,result.Id),FixedCount=amount});
+            bool rejected=false;string? failure=null;
+            try{if(store.MarkLevel100HighestMailSent(row)==null)throw new InvalidOperationException("Actual fixed-pool mail marker rejected");}
+            catch(Exception error){rejected=true;failure=error.GetType().Name;}
+            if(rejected!=(variant==17))throw new InvalidOperationException($"Unexpected actual switch commit rejection {variant}: {failure}");
+            commits.Add(new{Name=$"switch-snapshot-commit-{variant}",Now=now,Account=Account(store,row.AccountId),Characters=roster,Globals=world,AfterGlobals=World(preview),Before=before,DirectAfter=directAfter,Next=requested,After=Physical(preview,row.Id),FixedCount=amount,Rejected=rejected,Error=failure});
         }
         var starters=new List<object>();var starterFixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-switch-starter-preview"));var starterStore=starterFixture.Store;var starterPreview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
         NativeSwitchLoadingOracle.Seed(starterStore,prototype,0);

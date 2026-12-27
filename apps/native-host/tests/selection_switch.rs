@@ -131,15 +131,24 @@ fn actual_csharp_switch_commit_fixed_pool_presence_and_direct_save_exclusion() {
     let cases = source["Game"]["SelectionSwitch"]["CommitCases"]
         .as_array()
         .unwrap();
-    assert_eq!(cases.len(), 12);
+    assert_eq!(cases.len(), 18);
     let mut preserved = 0;
+    let mut rejected = 0;
     for case in cases {
         let snapshot = snapshot(case);
         let before = row(&case["Before"]);
         let next = row(&case["Next"]);
         let expected = row(&case["After"]);
         let now = case["Now"].as_i64().unwrap();
-        let actual = commit_projection(&snapshot, &before, &next, now).unwrap();
+        let result = commit_projection(&snapshot, &before, &next, now);
+        if case["Rejected"].as_bool().unwrap() {
+            assert!(result.is_err(), "actual source rejection {}", case["Name"]);
+            equal(&before, &expected, "source rejected commit is atomic");
+            assert_eq!(case["Globals"], case["AfterGlobals"]);
+            rejected += 1;
+            continue;
+        }
+        let actual = result.unwrap();
         equal(&actual, &expected, case["Name"].as_str().unwrap());
         assert_eq!(
             actual.state().unwrap()["inventory"],
@@ -171,8 +180,9 @@ fn actual_csharp_switch_commit_fixed_pool_presence_and_direct_save_exclusion() {
         }
     }
     assert!(preserved >= 5);
+    assert_eq!(rejected, 1);
     println!(
-        "NATIVE_SWITCH_COMMIT_PROJECTION_CSHARP_PASS cases={} unchanged={} pool=source count1=presence direct-save=no-prune physical=unchanged",
+        "NATIVE_SWITCH_COMMIT_PROJECTION_CSHARP_PASS cases={} unchanged={} pool=source count1=presence direct-save=no-prune physical=unchanged raw-ordinary=source pet-errors=atomic",
         cases.len(),
         preserved
     );

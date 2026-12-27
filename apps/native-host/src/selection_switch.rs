@@ -3,7 +3,7 @@
 use crate::{
     avatar_inventory::AvatarOptionCatalog,
     daily_fatigue::normalize_fatigue,
-    inventory::runtime_row,
+    inventory::validate_fixed_slot_metadata,
     medal_rune::migrate_medals,
     premium_reconcile::{grant_growth_experience, reconcile_growth},
     premium_state::PremiumView,
@@ -16,6 +16,77 @@ fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
 
+fn commit_view(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+) -> Result<Value, StoreError> {
+    use dof100_domain::native_shared_materials::SharedMaterialKind;
+    let mut state = row.state()?;
+    validate_fixed_slot_metadata(&state)?;
+    let pool = snapshot
+        .globals
+        .get("AccountFixedMaterials")
+        .and_then(|v| v.get(&row.account_id))
+        .ok_or_else(invalid)?;
+    if pool.get("Version").and_then(Value::as_u64) != Some(1)
+        || pool
+            .get("Revision")
+            .and_then(Value::as_i64)
+            .is_none_or(|v| v < 0)
+    {
+        return Err(invalid());
+    }
+    let counts = pool
+        .get("Counts")
+        .and_then(Value::as_array)
+        .filter(|v| v.len() == 12)
+        .ok_or_else(invalid)?
+        .iter()
+        .map(|v| {
+            v.as_i64()
+                .filter(|&v| (0..=i64::from(i32::MAX)).contains(&v))
+                .ok_or_else(invalid)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(raw) = state.get("inventory").filter(|v| !v.is_null()) {
+        let inventory = raw.as_array().ok_or_else(invalid)?;
+        for raw in inventory {
+            let Some(cells) = raw.as_array() else {
+                continue;
+            };
+            let slot = cells.first().and_then(Value::as_i64);
+            let item = cells.get(1).and_then(Value::as_i64);
+            if slot.is_some_and(|v| (363..=374).contains(&v))
+                || item.is_some_and(|v| {
+                    SharedMaterialKind::ALL
+                        .iter()
+                        .any(|kind| i64::from(kind.item()) == v)
+                })
+            {
+                return Err(invalid());
+            }
+        }
+    }
+    // Preserve ordinary legacy rows verbatim, including rows GetInventory will
+    // skip or whose numeric error empties the entire source getter. The fixed
+    // authority only owns its own twelve cells, not the ordinary bag schema.
+    if counts.iter().any(|&v| v > 0) {
+        if state.get("inventory").is_none_or(Value::is_null) {
+            state["inventory"] = serde_json::json!([]);
+        }
+        let inventory = state["inventory"].as_array_mut().ok_or_else(invalid)?;
+        for (index, (&count, kind)) in counts
+            .iter()
+            .zip(SharedMaterialKind::ALL.iter())
+            .enumerate()
+        {
+            if count > 0 {
+                inventory.push(serde_json::json!([363 + index, kind.item(), count]));
+            }
+        }
+    }
+    Ok(state)
+}
 /// Call only when the original path actually invokes CommitCharacterState.
 /// `before` and `next` are physical rows; `snapshot` supplies unchanged account
 /// fixed-material authority visible to this source operation. A caller updating
@@ -53,8 +124,7 @@ pub fn commit_projection(
     if !commit_has_parts(&gate, &state) {
         return Ok(next.clone());
     }
-    let projected = runtime_row(snapshot, next, now)?;
-    let projected_state = projected.state()?;
+    let projected_state = commit_view(snapshot, next)?;
     let pruned = prune_missing_on_commit(&gate, &projected_state, now)?;
     if pruned.get("skill_switch_cn") == state.get("skill_switch_cn") {
         return Ok(next.clone());
