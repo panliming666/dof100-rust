@@ -2,7 +2,7 @@
 //! No stamp, makeup, reward, clear fact, or asset-grant operation belongs here.
 use crate::{
     journey::NativeJourneyCatalog,
-    store::{CharacterRecord, StoreError},
+    store::{CharacterRecord, JourneyDocument, NativeMysqlStore, StoreError},
     town_entry::EntryPacket,
 };
 use serde::{Deserialize, Serialize};
@@ -230,6 +230,19 @@ pub fn plan(
         hint,
         stamp_week: published_week,
     }))
+}
+
+/// Commit the normalized page before publishing. A rejected CAS must not
+/// advance the shared view or release any projected frames.
+pub fn commit_projection(
+    store: &NativeMysqlStore,
+    cache: &mut JourneyDocument,
+    mut projection: Projection,
+) -> Result<Projection, StoreError> {
+    if let Some(document) = projection.document.take() {
+        *cache = store.commit_auction_document(cache, document)?;
+    }
+    Ok(projection)
 }
 
 /// Original N1084 must succeed before StampWeek changes; a failed hint

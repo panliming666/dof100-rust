@@ -2,7 +2,7 @@ name: Native weekly attendance page source parity
 
 on:
   push:
-    branches: ['ci/weekly-attendance-page-*', 'integration/prd-*-candidate-*']
+    branches: ['ci/weekly-attendance-page-*', 'ci/weekly-attendance-fault-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-weekly-attendance-page-oracle/**'

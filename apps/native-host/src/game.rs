@@ -1968,12 +1968,12 @@ fn weekly_publish_locked(
     crate::ordinary3_session::initialize_shared_auction_cache(&services.store, &snapshot, cache)
         .map_err(db)?;
     let saved = cache
-        .as_ref()
+        .as_mut()
         .ok_or_else(|| io::Error::other("missing shared auction cache"))?;
-    let Some(mut projection) = crate::weekly_attendance::plan(
+    let Some(projection) = crate::weekly_attendance::plan(
         saved.document.as_ref(),
         row,
-        &snapshot.characters,
+        &session.roster,
         day,
         services.journey_schedule.weekly_start_day,
         clock.stamp_week,
@@ -1982,12 +1982,11 @@ fn weekly_publish_locked(
     else {
         return Ok(());
     };
-    if let Some(document) = projection.document.take() {
-        let Ok(updated) = services.store.commit_auction_document(saved, document) else {
-            return Ok(());
-        };
-        *cache = Some(updated);
-    }
+    let Ok(projection) =
+        crate::weekly_attendance::commit_projection(&services.store, saved, projection)
+    else {
+        return Ok(());
+    };
     crate::weekly_attendance::publish(projection, clock, |packet| {
         writer.write_packet(
             MessageKey {
