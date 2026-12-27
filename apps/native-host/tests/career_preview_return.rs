@@ -236,7 +236,26 @@ fn join(
     let roster = drain_to_idle(&mut stream);
     assert!(roster.iter().any(|f| f[0] == 0 && opcode(f) == 2));
     request(&mut stream, &mut seq, 4, &[0, 0]);
-    let selection = drain_to_idle(&mut stream);
+    // A loaded source character sends the selection tail N1605/N1606/N1.
+    // Do not mistake a temporary pause in C4 for a completed login.
+    let mut selection = Vec::new();
+    loop {
+        let f = frame(&mut stream).expect("actual selection terminal N1605/N1606/N1");
+        selection.push(f);
+        if selection.len() >= 3
+            && selection[selection.len() - 3..]
+                .iter()
+                .map(|f| (f[0], opcode(f)))
+                .eq([(0, 1605), (0, 1606), (0, 1)])
+        {
+            break;
+        }
+        assert!(selection.len() < 1000);
+    }
+    assert!(
+        drain_to_idle(&mut stream).is_empty(),
+        "unexpected selection suffix"
+    );
     assert!(
         selection
             .iter()

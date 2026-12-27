@@ -94,7 +94,7 @@ internal static class NativeCareerPreviewReturnOracle
                     await Call(game,session,wire,op,body);
                     steps.Add(new{Opcode=op,Body=body,Setup=setup,BeforeRuntime=runtime,Runtime=Runtime(session),BeforeRole=before,AfterRole=Physical(sql,row.Id),BeforeSibling=sib,AfterSibling=Physical(sql,sibling.Id),BeforeGlobals=world,AfterGlobals=World(sql),BeforeRevision=revision,AfterRevision=Revision(sql),BeforeDocuments=docs,AfterDocuments=Docs(sql),Frames=await Frames(wire)});
                 }
-                await Step(1715,[],true);
+                await Step(1715,[0,0,0,0,0,0,0,0,0,0,0,0,0,12,34,56],true);
                 if(session.Town==38&&session.Area==1)
                 {
                     await Step(35,Move(session.X,session.Y),true);
