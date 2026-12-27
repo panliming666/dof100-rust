@@ -113,6 +113,24 @@ jobs:
           grep -F 'CSHARP_APPEARANCE_SOURCE_PASS' artifacts/auth/source.log
           grep -F 'CSHARP_CRAFT_DISPLAY_SOURCE_PASS' artifacts/auth/source.log
           grep -F 'CSHARP_MEDAL_RUNE_SOURCE_PASS' artifacts/auth/source.log
+          grep -F 'CSHARP_CARGO_PERIOD_SOURCE_PASS' artifacts/auth/source.log
+          grep -F 'CSHARP_PERSONAL_CARGO_SOURCE_PASS' artifacts/auth/source.log
+          grep -F 'CSHARP_ACCOUNT_CARGO_SOURCE_PASS' artifacts/auth/source.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test cargo_period \
+            actual_csharp_inventory_period_and_expiration_readers -- --ignored --exact --nocapture --test-threads=1 \
+            | tee artifacts/auth/cargo-period.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/cargo-period.log
+          grep -F 'NATIVE_CARGO_PERIOD_CSHARP_PASS' artifacts/auth/cargo-period.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test personal_cargo \
+            actual_csharp_personal_cargo_capacity_rows_and_attributes -- --ignored --exact --nocapture --test-threads=1 \
+            | tee artifacts/auth/personal-cargo.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/personal-cargo.log
+          grep -F 'NATIVE_PERSONAL_CARGO_CSHARP_PASS' artifacts/auth/personal-cargo.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo \
+            actual_csharp_account_cargo_snapshot_virtual_and_packets -- --ignored --exact --nocapture --test-threads=1 \
+            | tee artifacts/auth/account-cargo.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/account-cargo.log
+          grep -F 'NATIVE_ACCOUNT_CARGO_CSHARP_PASS' artifacts/auth/account-cargo.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test roles \
             actual_csharp_creation_roster_and_atomic_native_records -- --ignored --exact --nocapture --test-threads=1 \
             | tee artifacts/auth/roles.log
@@ -161,24 +179,6 @@ jobs:
           grep -F 'NATIVE_CRAFT_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_MEDAL_RUNE_TRANSACTION_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_CARGO_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
-          grep -F 'CSHARP_CARGO_PERIOD_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_PERSONAL_CARGO_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_ACCOUNT_CARGO_SOURCE_PASS' artifacts/auth/source.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test cargo_period \
-            actual_csharp_inventory_period_and_expiration_readers -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/cargo-period.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/cargo-period.log
-          grep -F 'NATIVE_CARGO_PERIOD_CSHARP_PASS' artifacts/auth/cargo-period.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test personal_cargo \
-            actual_csharp_personal_cargo_capacity_rows_and_attributes -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/personal-cargo.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/personal-cargo.log
-          grep -F 'NATIVE_PERSONAL_CARGO_CSHARP_PASS' artifacts/auth/personal-cargo.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo \
-            actual_csharp_account_cargo_snapshot_virtual_and_packets -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/account-cargo.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/account-cargo.log
-          grep -F 'NATIVE_ACCOUNT_CARGO_CSHARP_PASS' artifacts/auth/account-cargo.log
           grep -F 'NATIVE_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_FRESH_ENTRY_PASS' artifacts/auth/game.log
           git -C .csharp-reference rev-parse HEAD > artifacts/auth/source-dev-commit.txt

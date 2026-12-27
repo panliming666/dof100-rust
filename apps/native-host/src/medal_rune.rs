@@ -6,7 +6,7 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::BTreeSet, sync::OnceLock};
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
@@ -334,13 +334,12 @@ pub fn migrate_medals(row: &CharacterRecord, now: i64) -> Result<CharacterRecord
             }
         }
     }
-    let mut remaining = inventory
+    let remaining = inventory
         .iter()
         .filter(|i| !moved.contains(&i.0))
-        .map(|i| [i.0 as i64, i.1, i.2])
+        .copied()
         .collect::<Vec<_>>();
-    remaining.sort_by_key(|i| i[0]);
-    next["inventory"] = json!(remaining);
+    next = crate::period_inventory::write_remaining_inventory(&next, &remaining, now)?;
     next["medal_inventory"] = serde_json::to_value(bag).map_err(|_| invalid())?;
     let mut after = row.clone();
     after.state_json = next.to_string();

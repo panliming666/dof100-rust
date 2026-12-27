@@ -363,12 +363,10 @@ fn expire(row: &mut CharacterRecord, code: i64, number: i64, now: i64) -> Result
         }
     }
     bag.retain(|(_, _, count)| *count > 0);
-    state["inventory"] = json!(
-        bag.iter()
-            .map(|(slot, id, count)| json!([slot, id, count]))
-            .collect::<Vec<_>>()
-    );
-    row.state_json = state.to_string();
+    state = crate::period_inventory::write_remaining_inventory(&state, &bag, now)?;
+    if state != row.state()? {
+        row.state_json = state.to_string();
+    }
     Ok(true)
 }
 #[derive(Default)]

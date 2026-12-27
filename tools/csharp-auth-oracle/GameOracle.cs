@@ -191,6 +191,8 @@ internal static class NativeGameOracle
                 await Exchange(stream,3,[0],1);
                 await Task.Delay(50);
                 var commitCharacter=typeof(CharStore).GetMethod("CommitCharacterState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic,null,new[]{typeof(CharRow),typeof(string)},null)!;
+                CharRow CommitFixture(CharRow expected,string state,int history,string phase)=>
+                    (CharRow?)commitCharacter.Invoke(store,[expected,state])??throw new InvalidOperationException($"Original fixture commit rejected: history={history} phase={phase}");
                 for(int history=0;history<historyCount;history++){
                     int level=history<3?new[]{2,50,99}[history]:100;
                     var current=store.ListCharacters("tcp_account").Single();
@@ -238,16 +240,16 @@ internal static class NativeGameOracle
                         store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(mailbox));
                         typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);
                     }
-                    current=(CharRow)commitCharacter.Invoke(store,[current,state.ToJsonString()])!;
+                    current=CommitFixture(current,state.ToJsonString(),history,"base");
                     if(history>=15&&history<29)current=NativeGuildOracle.Seed(store,current,history-15,history>=26);
-                    if(history>=29&&history<49)current=(CharRow)commitCharacter.Invoke(store,[current,NativeAppearanceOracle.Row(current,history-29).StateJson])!;
+                    if(history>=29&&history<49)current=CommitFixture(current,NativeAppearanceOracle.Row(current,history-29).StateJson,history,"appearance");
                     if(history==81)current=NativeGuildOracle.Seed(store,current,6);
-                    if(history>=49&&history<82)current=(CharRow)commitCharacter.Invoke(store,[current,NativeCraftOracle.Row(current,history-49).StateJson])!;
-                    if(history>=82&&history<98)current=(CharRow)commitCharacter.Invoke(store,[current,NativeMedalRuneOracle.Row(current,history-82).StateJson])!;
-                    if(history>=personalStart&&history<accountStart)current=(CharRow)commitCharacter.Invoke(store,[current,NativePersonalCargoOracle.Row(current,history-personalStart).StateJson])!;
+                    if(history>=49&&history<82)current=CommitFixture(current,NativeCraftOracle.Row(current,history-49).StateJson,history,"craft");
+                    if(history>=82&&history<98)current=CommitFixture(current,NativeMedalRuneOracle.Row(current,history-82).StateJson,history,"medal-rune");
+                    if(history>=personalStart&&history<accountStart)current=CommitFixture(current,NativePersonalCargoOracle.Row(current,history-personalStart).StateJson,history,"personal-cargo");
                     if(history>=accountStart&&history<bagPeriodStart)current=NativeAccountCargoOracle.Seed(store,current,history-accountStart);
-                    if(history>=bagPeriodStart)current=(CharRow)commitCharacter.Invoke(store,[current,NativeCargoIntegrationOracle.BagRow(current,history-bagPeriodStart).StateJson])!;
-                    if(history==accountStart-1||history==bagPeriodStart-1)current=(CharRow)commitCharacter.Invoke(store,[current,NativeCargoIntegrationOracle.WithRepair(current).StateJson])!;
+                    if(history>=bagPeriodStart)current=CommitFixture(current,NativeCargoIntegrationOracle.BagRow(current,history-bagPeriodStart).StateJson,history,"bag-period");
+                    if(history==accountStart-1||history==bagPeriodStart-1)current=CommitFixture(current,NativeCargoIntegrationOracle.WithRepair(current).StateJson,history,"cargo-repair");
                     // Count on a complete clone. The actual original store,
                     // world, character and mailbox remain cold for real TCP.
                     var probe=PreviewStore(options.ConnectionString,log,Path.Combine(output,"game-preview"));
