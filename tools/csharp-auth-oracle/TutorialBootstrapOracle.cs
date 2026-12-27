@@ -27,7 +27,7 @@ internal static class NativeTutorialBootstrapOracle
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();
             var session=new GameSession{Authed=true,Account=created.AccountId,Roster=fixture.Store.ListCharacters(created.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
             try{
-                await (Task)dispatch.Invoke(game,[stream,session,"tutorial-source-select",(ushort)4,BitConverter.GetBytes((ushort)created.Slot)])!;
+                await (Task)dispatch.Invoke(game,[stream,session,"tutorial-source-select",(ushort)4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==created.Id)))])!;
                 var selection=await Frames(stream);stream.SetLength(0);stream.Position=0;
                 var row=session.Selected??throw new InvalidOperationException("Original tutorial fixture failed C4");
                 if(variant==19)session.Selected=null;
