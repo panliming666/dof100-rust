@@ -58,6 +58,7 @@ struct Services {
     stop: Arc<AtomicBool>,
     online: Mutex<BTreeMap<u16, u32>>,
     peer_endpoints: Mutex<BTreeMap<u32, Arc<PeerEndpoint>>>,
+    town_presence: Mutex<crate::town_presence::TownPresence>,
     peer_delivery_failures: Arc<AtomicU32>,
     /// The original dispatcher serializes commands across all game sessions.
     command_gate: Mutex<()>,
@@ -244,6 +245,7 @@ impl NativeGameServer {
             stop: Arc::clone(&stop),
             online: Mutex::new(BTreeMap::new()),
             peer_endpoints: Mutex::new(BTreeMap::new()),
+            town_presence: Mutex::new(crate::town_presence::TownPresence::default()),
             peer_delivery_failures: Arc::clone(&peer_delivery_failures),
             command_gate: Mutex::new(()),
             auction: Mutex::new(None),
@@ -2016,6 +2018,58 @@ fn sync_peer_binding(session: &Session, services: &Services) -> io::Result<()> {
     session.endpoint.bind(binding).map_err(db)
 }
 
+fn sync_town_presence(
+    session: &Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now: u64,
+    disconnected: bool,
+) -> io::Result<()> {
+    let runtime = &session.room_runtime;
+    let member = if !disconnected && runtime.phase == "Town" {
+        session
+            .endpoint
+            .binding()
+            .map_err(db)?
+            .map(|binding| crate::town_presence::Member {
+                binding,
+                endpoint: Arc::clone(&session.endpoint),
+                town: runtime.town,
+                area: runtime.area,
+                x: runtime.x,
+                y: runtime.y,
+                dir: runtime.dir,
+                guild: (session.scene_guild, session.scene_circle),
+                door_sent: runtime.seria_door_sent_until,
+            })
+    } else {
+        None
+    };
+    let online = services
+        .online
+        .lock()
+        .map_err(|_| io::Error::other("online session lock"))?;
+    let mut presence = services
+        .town_presence
+        .lock()
+        .map_err(|_| io::Error::other("town-view lock"))?;
+    presence.retain_online(&online);
+    drop(online);
+    let failed = presence.sync(
+        &services.store,
+        session.peer,
+        member,
+        opcode,
+        body,
+        (now / 1000) as i64,
+    )?;
+    services
+        .peer_delivery_failures
+        .fetch_add(failed, Ordering::AcqRel);
+    Ok(())
+}
+
 /// Source OtherAdventureMembers and ShareAdventureProfile for unchanged-level
 /// entry and coin material publication only. Command serialization makes validation and
 /// delivery atomic with respect to online selection/retirement.
@@ -2151,6 +2205,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     post.now,
                 )?;
                 sync_peer_binding(&session, services)?;
+                sync_town_presence(&session, services, post.opcode, &post.body, post.now, false)?;
                 drop(command_guard.take());
             }
             if services.stop.load(Ordering::Acquire) {
@@ -2164,6 +2219,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .lock()
                     .map_err(|_| io::Error::other("native command gate"))?;
                 poll_town_door(&mut writer, &mut session, services, now)?;
+                sync_peer_binding(&session, services)?;
+                sync_town_presence(&session, services, 0, &[], now, false)?;
             }
             let wait = crate::town_movement::held_wait_millis(
                 session.selected.as_ref(),
@@ -4139,7 +4196,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
     let cleanup = registered_rest_ids(&session, services)
         .and_then(|ids| leave_rest_ids(&mut session, services, &ids));
     ownership.retire();
-    result.and(remembered).and(cleanup)
+    let presence = services
+        .clock
+        .unix_millis()
+        .and_then(|now| sync_town_presence(&session, services, 0, &[], now, true));
+    result.and(remembered).and(cleanup).and(presence)
 }
 
 fn publish_roster(

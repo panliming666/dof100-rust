@@ -92,6 +92,7 @@ pub mod store;
 pub mod town_entry;
 pub mod town_exit;
 pub mod town_movement;
+mod town_presence;
 pub mod town_rest;
 pub mod town_rest_session;
 pub mod tutorial_bootstrap;
