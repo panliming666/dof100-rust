@@ -183,7 +183,17 @@ fn load_auction(
 ) -> Result<(), StoreError> {
     if state.auction.is_none() {
         let mut loaded = store.load_journey_document()?;
-        let document = NativeJourneyCatalog::pinned()?.document(loaded.document.as_ref())?;
+        let mut source = loaded.document.clone();
+        let null_festivals = source
+            .as_ref()
+            .is_some_and(|value| value.get("Festivals").is_some_and(Value::is_null));
+        if null_festivals {
+            // JsonSerializer accepts a null reference here. The Journey
+            // writer later dereferences it; the unrelated highest-mail hook
+            // does not. Do not turn it into an early global load rejection.
+            source.as_mut().ok_or(StoreError::InvalidRecord)?["Festivals"] = serde_json::json!({});
+        }
+        let mut document = NativeJourneyCatalog::pinned()?.document(source.as_ref())?;
         if document.get("Pending").is_some_and(|v| !v.is_null()) {
             return Err(StoreError::InvalidRecord);
         }
@@ -194,7 +204,15 @@ fn load_auction(
             .ok_or(StoreError::InvalidRecord)?
             .keys()
         {
-            NativeJourneyCatalog::pinned()?.book(Some(&document), owner)?;
+            if !document["Festivals"][owner]
+                .get("Journey")
+                .is_some_and(Value::is_null)
+            {
+                NativeJourneyCatalog::pinned()?.book(Some(&document), owner)?;
+            }
+        }
+        if null_festivals {
+            document["Festivals"] = Value::Null;
         }
         loaded.document = Some(document);
         state.auction = Some(loaded);
