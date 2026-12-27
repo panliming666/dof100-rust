@@ -402,7 +402,10 @@ fn source_town_resume_fixed() {
     .unwrap();
     let mut cases = Vec::new();
     let mut mutations = Vec::new();
-    for owner in ["current", "changed", "aba", "fault"] {
+    let mut cargo_cases = Vec::new();
+    for owner in [
+        "current", "changed", "aba", "fault", "own", "ownzero", "ownfault", "ownstale", "ownaba",
+    ] {
         let mut c = connect(auth_addr, game_addr, session(&source, owner));
         select(&mut c, 0);
         let entries: Vec<_> = source["Cases"]
@@ -412,30 +415,35 @@ fn source_town_resume_fixed() {
             .filter(|e| e["Account"] == owner)
             .collect();
         let id = entries[0]["Role"].as_u64().unwrap() as u16;
-        if matches!(owner, "changed" | "aba") {
-            let e = source["Mutations"]
+        if matches!(owner, "changed" | "aba" | "ownstale") {
+            mutations.push(external_mutation(&mut c, &mut sql, &source, owner));
+        }
+        if owner.starts_with("own") {
+            let cargo = source["CargoCases"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|e| e["Account"] == owner && e.get("Aba").is_some())
+                .find(|e| e["Account"] == owner)
                 .unwrap();
             let before = snapshot(&mut sql);
-            assert_eq!(pool(&before, owner), pool(&e["Before"], owner));
-            external_fixed_write(&mut sql, owner, 1);
-            if owner == "aba" {
-                external_fixed_write(&mut sql, owner, -1);
+            if cargo["Fault"] == true {
+                sql.query_drop("CREATE TRIGGER cargo_fixed_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual C306 rollback'").unwrap();
+            }
+            let frames = c.exchange(306, &[]);
+            if cargo["Fault"] == true {
+                sql.query_drop("DROP TRIGGER cargo_fixed_fault").unwrap();
             }
             let after = snapshot(&mut sql);
-            assert_eq!(pool(&after, owner), pool(&e["After"], owner));
-            assert_eq!(before["Characters"], after["Characters"]);
-            // The real C8 refreshes roster but not the old Selected token.
-            let roster: Vec<_> = c
-                .exchange(8, &[])
-                .into_iter()
-                .filter(|f| op(f) == 2)
-                .collect();
-            assert!(!roster.is_empty());
-            mutations.push(json!({"Account":owner,"Aba":owner=="aba","Before":before,"After":after,"RosterFrames":enc(&roster)}));
+            compare(&frames, &cargo["Frames"], owner);
+            assert_eq!(pool(&after, owner), pool(&cargo["After"], owner));
+            assert_eq!(
+                after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
+                i64::from(cargo["Success"] == true)
+            );
+            cargo_cases.push(json!({"Account":owner,"Role":id,"Success":cargo["Success"],"Fault":cargo["Fault"],"Before":before,"After":after,"Frames":enc(&frames)}));
+            if owner == "ownaba" {
+                mutations.push(external_mutation(&mut c, &mut sql, &source, owner));
+            }
         }
         cases.push(mv(&mut c, &mut sql, entries[0]));
         let before = snapshot(&mut sql);
@@ -492,13 +500,40 @@ fn source_town_resume_fixed() {
     drop(back);
     drop(game);
     drop(auth);
-    assert_eq!(cases.len(), 8);
-    assert_eq!(mutations.len(), 6);
-    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Mutations":mutations,"Reset":reset});
+    assert_eq!(cases.len(), 18);
+    assert_eq!(mutations.len(), 13);
+    assert_eq!(cargo_cases.len(), 5);
+    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Mutations":mutations,"CargoCases":cargo_cases,"Reset":reset});
     std::fs::write(
         std::env::var("RUST_TOWN_RESUME_FIXED_EVIDENCE").unwrap(),
         serde_json::to_vec(&evidence).unwrap(),
     )
     .unwrap();
-    println!("NATIVE_TOWN_RESUME_FIXED_PASS cases=8 mutations=6 reset=1");
+    println!("NATIVE_TOWN_RESUME_FIXED_PASS cases=18 mutations=13 cargo=5 reset=1");
+}
+
+fn external_mutation(c: &mut Client, sql: &mut Conn, source: &Value, owner: &str) -> Value {
+    let e = source["Mutations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["Account"] == owner && e.get("Aba").is_some())
+        .unwrap();
+    let before = snapshot(sql);
+    assert_eq!(pool(&before, owner), pool(&e["Before"], owner));
+    external_fixed_write(sql, owner, 1);
+    let aba = e["Aba"].as_bool().unwrap();
+    if aba {
+        external_fixed_write(sql, owner, -1);
+    }
+    let after = snapshot(sql);
+    assert_eq!(pool(&after, owner), pool(&e["After"], owner));
+    assert_eq!(before["Characters"], after["Characters"]);
+    let roster: Vec<_> = c
+        .exchange(8, &[])
+        .into_iter()
+        .filter(|f| op(f) == 2)
+        .collect();
+    assert!(!roster.is_empty());
+    json!({"Account":owner,"Aba":aba,"Before":before,"After":after,"RosterFrames":enc(&roster)})
 }

@@ -3180,6 +3180,23 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 305 | 306 => {
+                    // C306's original shared-material expansion SaveFile
+                    // replaces Selected; only a previously authorized
+                    // selected token may observe that specific new revision.
+                    let prior_resume = if packet.key.opcode == 306 {
+                        session
+                            .selected
+                            .as_ref()
+                            .zip(session.owner_snapshot.as_ref())
+                            .filter(|(row, before)| {
+                                session.selected_resume_view.as_ref().is_some_and(|v| {
+                                    v.authorized(before, row).is_ok_and(|r| r.is_some())
+                                })
+                            })
+                            .map(|(_, before)| before.clone())
+                    } else {
+                        None
+                    };
                     let result = crate::account_cargo::execute_capacity(
                         &services.store,
                         session.selected.as_ref(),
@@ -3191,9 +3208,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )
                     .map_err(db)?;
                     if let Some(saved) = result.prepared {
+                        let refresh_resume = prior_resume.as_ref().is_some_and(|before| {
+                            crate::town_movement::resume::own_cargo_fixed_save(
+                                before,
+                                &saved.snapshot,
+                                &saved.character,
+                            )
+                        });
                         session.selected = Some(saved.character);
                         session.owner_snapshot = Some(saved.snapshot.clone());
                         session.adopt_roster_snapshot(&saved.snapshot);
+                        if refresh_resume {
+                            cache_selected_resume_view(&mut session, &saved.snapshot);
+                        }
                     }
                     for response in result.packets {
                         writer.write_packet(

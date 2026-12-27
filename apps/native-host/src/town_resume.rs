@@ -484,3 +484,59 @@ pub fn host_selected(
     }
     cached.map_or(Ok(None), |v| v.authorized(snapshot, selected))
 }
+
+/// Only the already implemented original C306 material expansion (16/24
+/// to 24/32) replaces Selected with a new shared fixed-material revision.
+/// A successful *other* operation or unrelated world change cannot qualify.
+pub fn own_cargo_fixed_save(
+    before: &NativeAccountSnapshot,
+    after: &NativeAccountSnapshot,
+    saved: &CharacterRecord,
+) -> bool {
+    let owner = before.account.id.as_str();
+    if owner != after.account.id || owner != saved.account_id {
+        return false;
+    }
+    let old_capacity = before.globals["AccountCargoCapacity"][owner].as_i64();
+    if !matches!(old_capacity, Some(16 | 24))
+        || after.globals["AccountCargoCapacity"][owner].as_i64() != old_capacity.map(|c| c + 8)
+    {
+        return false;
+    }
+    let old = &before.globals["AccountFixedMaterials"][owner];
+    let new = &after.globals["AccountFixedMaterials"][owner];
+    let Some(old_revision) = old["Revision"].as_i64() else {
+        return false;
+    };
+    if old["Version"].as_i64() != Some(1)
+        || new["Version"].as_i64() != Some(1)
+        || new["Revision"].as_i64() != old_revision.checked_add(1)
+        || !after.characters.iter().any(|row| row == saved)
+        || before.globals["AccountFixedMaterialBlocks"]
+            .get(owner)
+            .is_some()
+        || after.globals["AccountFixedMaterialBlocks"]
+            .get(owner)
+            .is_some()
+    {
+        return false;
+    }
+    let (Some(a), Some(b)) = (old["Counts"].as_array(), new["Counts"].as_array()) else {
+        return false;
+    };
+    if a.len() != 12 || b.len() != 12 {
+        return false;
+    }
+    a.iter().zip(b).enumerate().all(|(i, (a, b))| {
+        let (Some(a), Some(b)) = (a.as_i64(), b.as_i64()) else {
+            return false;
+        };
+        (0..=i64::from(i32::MAX)).contains(&a)
+            && (0..=i64::from(i32::MAX)).contains(&b)
+            && if i == 4 {
+                a >= 4000 && b == a - 4000
+            } else {
+                a == b
+            }
+    })
+}

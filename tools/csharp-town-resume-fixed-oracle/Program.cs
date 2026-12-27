@@ -31,7 +31,7 @@ int day=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|Bind
 
 
 var roles=new Dictionary<string,List<CharRow>>();
-foreach(string owner in new[]{"current","changed","aba","fault","reset"})
+foreach(string owner in new[]{"current","changed","aba","fault","reset","own","ownzero","ownfault","ownstale","ownaba"})
 {
     if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("Source account");
     var list=roles[owner]=new List<CharRow>();
@@ -42,7 +42,8 @@ foreach(string owner in new[]{"current","changed","aba","fault","reset"})
         state["last_public_town"]=JsonSerializer.SerializeToNode(new TownResume(54,0,1050,494,5));
         list.Add((CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),94])??throw new InvalidDataException("Source role seed"));
     }
-    foreach(var (item,count) in new[]{(3033,10),(3033,10),(3037,30)})
+    var grants=owner=="ownzero"?new[]{(3037,1000),(3037,1000),(3037,2000)}:new[]{(3033,10),(3033,10),(3037,owner.StartsWith("own")?5000:30)};
+    foreach(var (item,count) in grants)
         if(store.AddInventoryItem(owner,list[1].Id,item,count).Row==null)throw new InvalidDataException("Source actual fixed-material grant");
     for(int i=0;i<2;i++){list[i]=store.FindCharacter(list[i].Id)!;if(list[i].FixedMaterialRevision!=3)throw new InvalidDataException("Source original hidden revision3");}
 }
@@ -60,12 +61,23 @@ Physical Capture()
     return new(w.GetInt64(0),w.GetString(1),accounts,characters,documents.ToArray());
 }
 
+// Existing archived cargo capacity 16 is the original supported material
+// expansion entry (the source's 8→16 has a different purchase mechanism).
+// Set only that fixture archive field and open the original store again.
+{
+    var physical=Capture();var g=JsonNode.Parse(physical.Globals)!.AsObject();
+    foreach(string owner in roles.Keys.Where(x=>x.StartsWith("own")))g["AccountCargoCapacity"]![owner]=16;
+    using var conn=new MySqlConnection(connection);conn.Open();using var cmd=new MySqlCommand("UPDATE cn100_world SET revision=@rev,globals_json=@g WHERE singleton=1 AND revision=@old",conn);
+    cmd.Parameters.AddWithValue("rev",physical.Revision+1);cmd.Parameters.AddWithValue("old",physical.Revision);cmd.Parameters.AddWithValue("g",g.ToJsonString());if(cmd.ExecuteNonQuery()!=1)throw new InvalidDataException("Cargo capacity fixture seed");
+}
+store=new CharStore(cfg,log,root);
+foreach(string owner in roles.Keys.Where(x=>x.StartsWith("own"))){if(store.AccountCargoCapacity(owner)!=16)throw new InvalidDataException("Source cargo capacity fixture");}
 var initial=Capture();
 var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
-var sessions=new List<object>();var cases=new List<object>();var mutations=new List<object>();object? reset=null;
+var sessions=new List<object>();var cases=new List<object>();var mutations=new List<object>();var cargoCases=new List<object>();object? reset=null;
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 void Sql(string statement){using var conn=new MySqlConnection(connection);conn.Open();using var cmd=new MySqlCommand(statement,conn);cmd.ExecuteNonQuery();}
 async Task<NativeClient> Open(string account,string label)
@@ -157,6 +169,31 @@ try{
         }
         await c.Exchange(7,[]);
     }
+
+    foreach(string owner in new[]{"own","ownzero","ownfault","ownstale","ownaba"}){
+        using var c=await Open(owner,owner);await Select(c,owner);int id=roles[owner][0].Id;
+        if(owner=="ownstale")await Mutate(c,owner,true);
+        var s=online[id];var beforeCargo=Capture();var oldRevision=s.Selected!.FixedMaterialRevision;
+        bool fault=owner=="ownfault",success=owner!="ownfault"&&owner!="ownstale";
+        if(fault)Sql("CREATE TRIGGER cargo_fixed_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual C306 rollback'");
+        var frames=await c.Exchange(306,[]);if(fault)Sql("DROP TRIGGER cargo_fixed_fault");
+        var afterCargo=Capture();var ack=frames.Single(f=>f[0]==1&&Opcode(f)==306);
+        if((ack[16]==1)!=success||afterCargo.Revision-beforeCargo.Revision!=(success?1:0)||s.Selected!.FixedMaterialRevision!=oldRevision+(success?1:0))throw new InvalidDataException("Source exact C306 authority "+owner);
+        cargoCases.Add(new{Account=owner,Role=id,Success=success,Fault=fault,Before=beforeCargo,After=afterCargo,BeforeSelectedRevision=oldRevision,AfterSelectedRevision=s.Selected.FixedMaterialRevision,Frames=frames});
+        if(owner=="ownaba")await Mutate(c,owner,true);
+        bool saved=owner!="ownstale"&&owner!="ownaba";await Move(c,owner,owner,saved);
+        var before=Capture();await c.Exchange(7,[]);var after=Capture();
+        if(State(after,id)["last_public_town"]!["Area"]!.GetValue<int>()!=(saved?1:0))throw new InvalidDataException("Source own-save C7 "+owner);
+        mutations.Add(new{Account=owner,C7=true,Before=before,After=after,Retry=false});
+        await Select(c,owner);
+        if(!saved)await Move(c,owner,owner+"-reselected",true);
+        else{
+            var prior=Capture();var f=await c.Exchange(36,req);var post=Capture();
+            if(Scene(f).Length!=2||prior.Revision!=post.Revision)throw new InvalidDataException("Source own-save unchanged "+owner);
+            cases.Add(new{Account=owner,Name=owner+"-unchanged",Role=id,Body=req,Saved=false,Fault=false,Before=prior,After=post,BeforeRuntime=(object?)null,AfterRuntime=Runtime(online[id]),Frames=Scene(f),SelectedRevision=online[id].Selected!.FixedMaterialRevision});
+        }
+        await c.Exchange(7,[]);
+    }
     using var r=await Open("reset","reset");await Select(r,"reset");int rid=roles["reset"][0].Id;var beforeReset=Capture();Trigger(rid,true);
     using(var token=new CancellationTokenSource(TimeSpan.FromSeconds(20))){await r.Send(36,req,token.Token);await WaitBlocked();r.Client.Client.LingerState=new LingerOption(true,0);r.Dispose();await WaitOffline(rid);}
     Sql("DROP TRIGGER fixed_resume_fault");var afterReset=Capture();
@@ -165,9 +202,9 @@ try{
     reset=new{Role=rid,Body=req,Before=beforeReset,After=afterReset,Reconnect=reconnect,Frames=f2,Blocked=true};await back.Exchange(7,[]);
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=8||mutations.Count!=6||reset==null)throw new InvalidDataException("Incomplete fixed resume fixture");
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Mutations=mutations,Reset=reset,Complete=true}));
-Console.WriteLine("CSHARP_TOWN_RESUME_FIXED_PASS cases=8 mutations=6 reset=1");
+if(cases.Count!=18||mutations.Count!=13||cargoCases.Count!=5||reset==null)throw new InvalidDataException("Incomplete fixed resume fixture");
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Mutations=mutations,CargoCases=cargoCases,Reset=reset,Complete=true}));
+Console.WriteLine("CSHARP_TOWN_RESUME_FIXED_PASS cases=18 mutations=13 cargo=5 reset=1");
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);
 sealed class NativeClient:IDisposable
