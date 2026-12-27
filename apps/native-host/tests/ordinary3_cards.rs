@@ -140,6 +140,141 @@ fn actual_csharp_ordinary_three_card_commands_after_deselection() {
     );
 }
 
+#[test]
+#[ignore = "original C4/C7 entire ordinary room runtime, including dirty retained state and unregister clearing; GitHub Actions only"]
+fn actual_csharp_ordinary_three_selection_and_deselection_full_runtime() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = source["Game"]["OrdinaryThreeCardSelection"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 4);
+    let mut count = 0;
+    let mut dirty_clear = 0;
+    let mut dirty_preserved = 0;
+    let mut reconnect = 0;
+    let mut privilege_clears = 0;
+    for family in cases {
+        for case in family["Commands"].as_array().unwrap() {
+            let opcode = case["Opcode"].as_u64().unwrap();
+            if !matches!(opcode, 4 | 7) {
+                continue;
+            }
+            let before: &Value = &case["Before"];
+            let after: &Value = &case["After"];
+            let before_runtime: RoomRuntime =
+                serde_json::from_value(before["Runtime"].clone()).unwrap();
+            let expected: RoomRuntime = serde_json::from_value(after["Runtime"].clone()).unwrap();
+            let previous = before["SelectedId"]
+                .as_u64()
+                .map(|v| u16::try_from(v).unwrap());
+            let mut actual = before_runtime.clone();
+            if opcode == 4 {
+                let request = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+                let index = usize::from(u16::from_le_bytes(request[..2].try_into().unwrap()));
+                let row: CharacterRecord =
+                    serde_json::from_value(before["Roster"][index].clone()).unwrap();
+                assert_eq!(
+                    row.id,
+                    u16::try_from(after["SelectedId"].as_u64().unwrap()).unwrap()
+                );
+                assert_eq!(
+                    case["PostgresUp"], false,
+                    "pinned native MySQL path executes town privilege refresh"
+                );
+                actual
+                    .apply_ordinary_selection(
+                        previous,
+                        &row,
+                        case["ChannelReconnect"].as_bool().unwrap(),
+                        case["RoomType"].as_u64().unwrap() as u8,
+                    )
+                    .unwrap();
+                // Host identity is already updated at C4's early Selected
+                // assignment. The final adapter is also valid in that order.
+                let mut early = before_runtime.clone();
+                early
+                    .cards
+                    .selection_changed(previous, Some(row.id))
+                    .unwrap();
+                early
+                    .apply_ordinary_selection(
+                        previous,
+                        &row,
+                        case["ChannelReconnect"].as_bool().unwrap(),
+                        case["RoomType"].as_u64().unwrap() as u8,
+                    )
+                    .unwrap();
+                assert_eq!(early, actual);
+                if case["ChannelReconnect"] == true {
+                    reconnect += 1;
+                }
+            } else {
+                actual.apply_ordinary_deselection(previous).unwrap();
+                assert_eq!(
+                    case["PhysicalBeforeRow"], case["PhysicalAfterRow"],
+                    "original38/1 login room is not a last_public_town save"
+                );
+            }
+            assert_eq!(
+                actual, expected,
+                "every original runtime field {}/{}",
+                family["Name"], case["Name"]
+            );
+            if !before_runtime.potion_ready_at.is_empty() {
+                dirty_clear += 1;
+                assert!(
+                    actual.potion_ready_at.is_empty(),
+                    "UnregisterOnline clears potion cooldowns for both commands"
+                );
+                assert!(actual.seria_motion.is_none());
+            }
+            if before_runtime.privilege_buff_entry != 0 {
+                if opcode == 4 {
+                    privilege_clears += 1;
+                    assert_eq!(actual.privilege_buff_entry, 0, "C4 Town privilege refresh");
+                } else {
+                    assert_eq!(
+                        actual.privilege_buff_entry, before_runtime.privilege_buff_entry,
+                        "C7 has no privilege publication"
+                    );
+                }
+            }
+            if !before_runtime.ground_drops.is_empty() {
+                dirty_preserved += 1;
+                assert_eq!(actual.ground_drops, before_runtime.ground_drops);
+                assert_eq!(
+                    actual.dungeon_entered_at_ticks,
+                    before_runtime.dungeon_entered_at_ticks
+                );
+                assert_eq!(
+                    actual.paid_revival_entry_ticks,
+                    before_runtime.paid_revival_entry_ticks
+                );
+                assert_eq!(
+                    actual.settlement_published,
+                    before_runtime.settlement_published
+                );
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(
+        (
+            count,
+            dirty_clear,
+            dirty_preserved,
+            reconnect,
+            privilege_clears
+        ),
+        (20, 3, 5, 1, 3)
+    );
+    println!(
+        "RUST_ORDINARY3_SELECTION_RUNTIME_SOURCE_PASS commands=20 full-runtime=source retained-ground=5 potion-clears=source no-pure-town-save=true"
+    );
+}
+
 struct FreeChoice {
     card: i32,
     available: Vec<i32>,

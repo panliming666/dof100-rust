@@ -256,6 +256,17 @@ impl OrdinaryCardState {
         };
         let before = previous.unwrap_or(0);
         let after = selected.unwrap_or(0);
+        if before != after && round.members == [after] {
+            // The host updates identity at C4's first Selected assignment,
+            // before persistent preparation. Its final runtime adapter may
+            // apply this same projection again after successful publication.
+            if round.published_free.contains_key(&before)
+                || round.published_paid.contains_key(&before)
+            {
+                return Err(invalid());
+            }
+            return Ok(());
+        }
         if round.members != [before] {
             return Err(invalid());
         }

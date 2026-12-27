@@ -29,3 +29,9 @@
 `OrdinaryCardState::selection_changed(previous, selected)` 提供单会话适配，映射唯一成员与该会话的已发布牌位键，保留所有奖励、牌位所有者、日期和标志。调用者应在 C4/C7 最终选择更新后采用这个投影；多成员轮次超出当前单人准入，明确返回错误且原状态保持不变。`NativeOrdinaryThreeCardSelectionOracle.Read` 导出 `Game.OrdinaryThreeCardSelection`，4 个真实源轮次输入各执行 C4 换角/C7/C4/C7/C4，共 20 条命令；专项 `actual_csharp_ordinary_three_card_round_selection_identity` 比对所有轮次字段及唯一 Runtime 中的同值 Cards，标记 `CSHARP_ORDINARY3_CARD_SELECTION_SOURCE_PASS` / `RUST_ORDINARY3_CARD_SELECTION_SOURCE_PASS`。
 
 同一源档案每次 C7 后额外实际发送 C71/C72，共 16 条无选择命令。源通用 retired-owner guard 只针对 Selected 非空；空选择 C71 走自己的 35 字节失败布局，C72 静默。`unselected_packets(opcode)` 提供这一明确入口，宿主不得强构上次角色或将它当作退役 owner 的三字节错误。专项 `actual_csharp_ordinary_three_card_commands_after_deselection` 逐字节比较 8 条 C71 和 8 条 C72，并保留完整会话和陈旧轮次；标记 `RUST_ORDINARY3_CARD_UNSELECTED_SOURCE_PASS`。
+
+`RoomRuntime::apply_ordinary_selection(previous_selected, character, channel_reconnect, room_type)` 描述固定普通 22 频道 C4 全部持久准备完成后的会话更新；角色参数取真实 prepared 记录，早期 561 等包继续使用自己的真实阶段视图。`apply_ordinary_deselection(previous_selected)` 描述同频道 C7 的会话更新，二者克隆并修改明确字段，保留旧地面掉落、入场时间、旧复活归属、SettlementPublished 和卡牌轮次。宿主可在 C4 最早 Selected 赋值点先改卡牌身份，最终 helper 再次采用同一投影时保持幂等。
+
+共享前置包括 DispatchAsync 清 RoomLoad、序列化 wrapper 清 SeriaEntryTown/SeriaDoorSentUntil，以及 UnregisterOnline 清 SeriaMotion/PotionReadyAt。C4 末尾刷新接受任务、固定登录落点、背包初始化、频道重入 pending、PC 房 buff 与 Town 特权 buff；C7 只执行原 case 的副本/击杀/访问缓存等清理，保留源未清字段。RememberPublicTown 的角色 SQL 写入独立于这些纯 helper；这里只应用其 InLoginRoom 变化，不构造 last_public_town。
+
+同 4 个源档案已加入完整 Selected/Roster、真实物理前后角色、ChannelReconnect、RoomType 和 PostgresUp。变体 3 带非零完整旧副本状态，且每次 C7 前重置药剂冷却/SeriaMotion/旧特权标志，证明两种命令均由 UnregisterOnline 清冷却、C4 在固定原生 MySQL 路径清 Town 特权 buff、C7 保留该旧特权标志、38/1 登录房 C7 不保存物理角色。`actual_csharp_ordinary_three_selection_and_deselection_full_runtime` 对全部 20 条选择/取消选择逐字段强比完整 Runtime，并核对早期身份已更新和末尾一次更新两种相同组合顺序；标记 `RUST_ORDINARY3_SELECTION_RUNTIME_SOURCE_PASS`。

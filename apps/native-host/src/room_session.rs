@@ -84,6 +84,84 @@ impl RoomRuntime {
         self.pending_story_walk = view.pending_story_walk;
     }
 
+    /// Successful C4 on the ordinary default channel, after persistent
+    /// character preparation. This changes the same GameSession in place.
+    pub fn apply_ordinary_selection(
+        &mut self,
+        previous_selected: Option<u16>,
+        character: &crate::store::CharacterRecord,
+        channel_reconnect: bool,
+        room_type: u8,
+    ) -> Result<(), StoreError> {
+        let mut next = self.clone();
+        next.cards
+            .selection_changed(previous_selected, Some(character.id))?;
+        // DispatchAsync/serialized wrapper and UnregisterOnline apply these
+        // even though the retained dungeon/card data belongs to an older run.
+        next.room_load = false;
+        next.seria_entry_town = 0;
+        next.seria_door_sent_until = 0;
+        next.seria_motion = None;
+        next.potion_ready_at.clear();
+        next.accepted_quests = crate::quests::accepted_ids(&character.state()?)?;
+        next.town = 38;
+        next.area = 1;
+        next.x = 450;
+        next.y = 234;
+        next.dir = 5;
+        next.in_login_room = true;
+        next.phase = "Town".to_owned();
+        next.channel_entry_area_pending = channel_reconnect;
+        next.backpack_init_sent = true;
+        next.town_avatar_refresh_pending = false;
+        next.pc_room_buff = match room_type {
+            128 => 1249,
+            129 => 1250,
+            _ => 0,
+        };
+        next.privilege_buff_entry = 0;
+        *self = next;
+        Ok(())
+    }
+
+    /// C7's explicit ordinary-channel fields. RememberPublicTown's SQL save
+    /// remains outside this pure adapter; only its login-room flag is applied.
+    pub fn apply_ordinary_deselection(
+        &mut self,
+        previous_selected: Option<u16>,
+    ) -> Result<(), StoreError> {
+        let mut next = self.clone();
+        next.cards.selection_changed(previous_selected, None)?;
+        next.room_load = false;
+        next.seria_entry_town = 0;
+        next.seria_door_sent_until = 0;
+        next.seria_motion = None;
+        next.potion_ready_at.clear();
+        next.channel_entry_area_pending = false;
+        if next.town != 38 || next.area != 1 {
+            next.in_login_room = false;
+        }
+        next.town_avatar_refresh_pending = false;
+        next.backpack_init_sent = false;
+        next.dungeon_id = 0;
+        next.map_id = 0;
+        next.room = 0;
+        next.kills = 0;
+        next.op43_count = 0;
+        next.op31_sent = false;
+        next.picked_drops.clear();
+        next.room_kills.clear();
+        next.killed_by_map.clear();
+        next.loaded_rooms.clear();
+        next.pending_room = None;
+        next.destroyed_quest_objects.clear();
+        next.pending_story_object = None;
+        next.settlement_started = false;
+        next.phase = "CharacterList".to_owned();
+        *self = next;
+        Ok(())
+    }
+
     pub fn exit_view(&self) -> TownExitRuntime {
         TownExitRuntime {
             phase: self.phase.clone(),
