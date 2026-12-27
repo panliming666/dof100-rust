@@ -21,6 +21,14 @@ pub fn source_selected_runtime(
     snapshot: &NativeAccountSnapshot,
     physical: &CharacterRecord,
 ) -> Result<CharacterRecord, StoreError> {
+    if snapshot
+        .globals
+        .get("AccountFixedMaterialBlocks")
+        .and_then(|v| v.get(&physical.account_id))
+        .is_some()
+    {
+        return Ok(physical.clone());
+    }
     let positive = snapshot
         .globals
         .get("AccountFixedMaterials")
