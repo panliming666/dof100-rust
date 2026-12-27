@@ -1702,6 +1702,241 @@ mod host_tcp {
     }
 
     #[test]
+    #[ignore = "source eligible level-100 mastery and saturation through real host TCP C39/C46; Actions only"]
+    fn actual_source_ordinary_maximum_level_mastery_host_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let families = game["OrdinaryThreeCardNetwork"]["MasteryHost"]
+            .as_array()
+            .unwrap();
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        let mut kills = 0;
+        let mut source_faults = 0;
+        for family in families {
+            let variant = family["Variant"].as_u64().unwrap();
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["Id"] == id)
+                .unwrap();
+            seed(
+                &mut db,
+                &account,
+                &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+            );
+            let now = family["Now"].as_u64().unwrap();
+            let clock = Arc::new(Clock(AtomicU64::new(now)));
+            let pending = Arc::new(PendingLogins::default());
+            let auth = AuthService::new(store.clone(), pending.clone());
+            let start = || {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let host = NativeGameServer::start_with_clock(
+                    listener,
+                    store.clone(),
+                    pending.clone(),
+                    NativeGameConfig {
+                        public_address: Ipv4Addr::LOCALHOST,
+                        relay_port: 20181,
+                        roster_slots: 50,
+                    },
+                    clock.clone(),
+                )
+                .unwrap();
+                (address, host)
+            };
+            let authority = || {
+                let snapshot = store.account_snapshot(&account.id).unwrap();
+                let data = &snapshot.globals["AdventureAccounts"][&account.id];
+                (
+                    data["MasteryByCharacter"][id.to_string()]
+                        .as_u64()
+                        .unwrap_or(0),
+                    data["Extra"].as_u64().unwrap_or(0),
+                    data["Capsule"].as_u64().unwrap_or(0),
+                )
+            };
+            let expected_authority = |step: &Value| {
+                let after = &step["After"];
+                (
+                    after["Mastery"].as_u64().unwrap(),
+                    after["Extra"].as_u64().unwrap(),
+                    after["Capsule"].as_u64().unwrap(),
+                )
+            };
+            let steps = family["Steps"].as_array().unwrap();
+            let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+            let (address, host) = start();
+            let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+            let mut connection = Some((peer, host));
+            for step in steps.iter().skip(1) {
+                let name = step["Name"].as_str().unwrap();
+                if name == "restart-select" {
+                    break;
+                }
+                if name == "recovery-select" {
+                    assert!(connection.is_none());
+                    let (address, host) = start();
+                    let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+                    connection = Some((peer, host));
+                    assert_eq!(authority(), expected_authority(step));
+                    continue;
+                }
+                let (peer, _) = connection.as_mut().expect("source active connection");
+                let op = step["Opcode"].as_u64().unwrap() as u16;
+                let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+                let source_frames = step["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                    .collect::<Vec<_>>();
+                let before = read_row(&mut db, id);
+                let before_authority = authority();
+                let revision = store.account_snapshot(&account.id).unwrap().revision;
+                if name == "kill-save-fault" {
+                    assert_eq!(
+                        source_frames
+                            .iter()
+                            .map(|f| packet_key(f))
+                            .collect::<Vec<_>>(),
+                        vec![(0, 38)]
+                    );
+                    assert!(!step["Error"].is_null());
+                    let mut probe = IdleProbe::new();
+                    probe.enable();
+                    peer.send(39, &body);
+                    assert_eq!(packet_key(&peer.read()), (0, 38));
+                    let mut byte = [0];
+                    match peer.stream.read(&mut byte) {
+                        Ok(0) => {}
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+                            ) => {}
+                        unexpected => panic!(
+                            "expected full-level credit failure to close after ground prefix: {unexpected:?}"
+                        ),
+                    }
+                    assert_eq!(probe.attempts(), 1);
+                    drop(probe);
+                    let (peer, host) = connection.take().unwrap();
+                    drop(peer);
+                    host.stop();
+                    assert_eq!(read_row(&mut db, id), before);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        revision
+                    );
+                    assert_eq!(authority(), before_authority);
+                    source_faults += 1;
+                    continue;
+                }
+                if name == "settle-send-fault" {
+                    assert_eq!(step["Rejected"], 1);
+                    assert_eq!(step["Error"], "IOException");
+                    assert!(source_frames.iter().any(|f| packet_key(f) == (0, 34)));
+                    assert!(!source_frames.iter().any(|f| packet_key(f) == (0, 37)));
+                    peer.send(46, &[]);
+                    loop {
+                        let frame = peer.read();
+                        if packet_key(&frame) == (0, 34) {
+                            break;
+                        }
+                    }
+                    peer.stream.shutdown(std::net::Shutdown::Both).unwrap();
+                    let (peer, host) = connection.take().unwrap();
+                    drop(peer);
+                    host.stop();
+                    assert_eq!(authority(), expected_authority(step));
+                    assert!(authority().0 > before_authority.0);
+                    assert_eq!(
+                        read_row(&mut db, id).effective_experience().unwrap(),
+                        before.effective_experience().unwrap()
+                    );
+                    source_faults += 1;
+                    break;
+                }
+                let frames = peer.command(op, &body);
+                if matches!(op, 39 | 46) {
+                    assert_eq!(
+                        authority(),
+                        expected_authority(step),
+                        "{name} variant {variant}"
+                    );
+                    assert_eq!(
+                        read_row(&mut db, id).effective_experience().unwrap(),
+                        before.effective_experience().unwrap()
+                    );
+                    assert_eq!(read_row(&mut db, id).level, 100);
+                    if matches!(name, "repeat-kill" | "repeat-settle") {
+                        assert_eq!(authority(), before_authority);
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().revision,
+                            revision
+                        );
+                    } else {
+                        let native = require(&frames, 0, 37);
+                        let expected = require(&source_frames, 0, 37);
+                        assert_eq!(native.len(), 91);
+                        assert_eq!(&native[59..71], &expected[59..71]);
+                        assert_eq!(
+                            u64::from_le_bytes(native[63..71].try_into().unwrap()),
+                            authority().0
+                        );
+                        assert_eq!(
+                            step["After"]["LastMastery"].as_u64().unwrap(),
+                            authority().0
+                        );
+                        if name == "kill" {
+                            require(&frames, 0, 38);
+                            kills += 1;
+                        }
+                        if name == "settle" {
+                            require(&frames, 0, 34);
+                            require(&frames, 0, 35);
+                        }
+                    }
+                }
+            }
+            if let Some((peer, host)) = connection.take() {
+                drop(peer);
+                host.stop();
+            }
+            let (address, host) = start();
+            let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+            let last = steps.last().unwrap();
+            assert_eq!(last["Name"], "restart-select");
+            assert_eq!(authority(), expected_authority(last));
+            assert_eq!(authority().0, family["FinalMastery"].as_u64().unwrap());
+            if variant == 1 {
+                assert_eq!(
+                    authority(),
+                    (
+                        family["Limit"].as_u64().unwrap(),
+                        u64::MAX,
+                        family["CapsuleLimit"].as_u64().unwrap()
+                    )
+                );
+            }
+            drop(peer);
+            host.stop();
+        }
+        assert_eq!(kills, 96);
+        assert_eq!(source_faults, 2);
+        println!(
+            "NATIVE_ORDINARY_MASTERY_HOST_TCP_PASS families=3 kills=96 eligible100=true N37-authority-display=true saturation=true C39-world-close=true source-C46-N37-failure=true native-close-after-N34=true fresh-relog=true"
+        );
+    }
+
+    #[test]
     #[ignore = "actual pinned source directory plus live dungeon5 full TCP path and MySQL authority; Actions only"]
     fn actual_source_dungeon_five_complete_tcp() {
         run_source_dungeon_base(5, 50, 8);
