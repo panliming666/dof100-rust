@@ -16,9 +16,9 @@ use std::collections::BTreeSet;
 pub(crate) const STONE: i64 = 10158700;
 const REFINED: u32 = 10158964;
 const DAILY_SELL: i32 = 80;
-const DAILY_BUY: i32 = 2800;
+pub(crate) const DAILY_BUY: i32 = 2800;
 const SELL: i32 = 6666;
-const BUY: u32 = 8332;
+pub(crate) const BUY: u32 = 8332;
 const DAY: &str = "earring_trade_day";
 const BOUGHT: &str = "earring_trade_count";
 const SOLD: &str = "terranium_sale_count";
@@ -80,7 +80,7 @@ fn at(context: &Context<'_>, npc: u32) -> Result<bool, StoreError> {
         _ => false,
     })
 }
-fn has_window(context: &Context<'_>, npc: u32, shop: u32) -> Result<bool, StoreError> {
+pub(crate) fn has_window(context: &Context<'_>, npc: u32, shop: u32) -> Result<bool, StoreError> {
     let Some(win) = context.window else {
         return Ok(false);
     };
@@ -136,6 +136,46 @@ fn usage(snapshot: &NativeAccountSnapshot, today: &str) -> Result<Usage, StoreEr
         used.sold = used.sold.checked_add(own.sold).ok_or_else(invalid)?;
     }
     Ok(used)
+}
+/// Both raw buy modes use exactly the source account/day aggregate. Preserve
+/// the selected role's existing same-day sell count in the same transaction.
+pub(crate) fn reserve_buy(
+    snapshot: &NativeAccountSnapshot,
+    state: &mut Value,
+    qty: i32,
+    now: i64,
+) -> Result<bool, StoreError> {
+    if qty <= 0 || qty > DAILY_BUY {
+        return Ok(false);
+    }
+    let today = day(now);
+    let used = usage(snapshot, &today)?;
+    if used.bought + qty > DAILY_BUY {
+        return Ok(false);
+    }
+    let own = read(state, &today)?;
+    state[DAY] = json!(today);
+    state[BOUGHT] = json!(own.bought + qty);
+    state[SOLD] = json!(own.sold);
+    Ok(true)
+}
+pub(crate) fn material_slot(state: &Value, slot: i32) -> bool {
+    let stage = state["inventory_expansion_stage"]
+        .as_i64()
+        .and_then(|n| i32::try_from(n).ok())
+        .unwrap_or(0)
+        .clamp(0, 3);
+    (121..=152 + stage * 8).contains(&slot)
+}
+pub(crate) fn locked_for_craft(state: &Value, slot: i32) -> bool {
+    ["equipment_lock", "inventory_locks", "sort_lock"]
+        .iter()
+        .any(|name| {
+            state.get(name).filter(|v| !v.is_null()).is_some_and(|v| {
+                v.as_object()
+                    .is_none_or(|map| map.contains_key(&slot.to_string()))
+            })
+        })
 }
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     EntryPacket {

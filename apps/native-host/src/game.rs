@@ -2413,14 +2413,62 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 continue;
             }
-            // Do not pass a deferred special exchange to general C21 logic.
             if packet.key.opcode == 21 && crate::terranium_sale::purchase_request(&packet.body) {
-                for reply in
-                    crate::terranium_sale::purchase_denied(current_town_owner(&session, services)?)
-                        .map_err(db)?
-                {
-                    send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                let owner = current_town_owner(&session, services)?;
+                let context = crate::terranium_sale::Context {
+                    selected: session.selected.as_ref(),
+                    owner,
+                    runtime: &session.room_runtime,
+                    window: session.terranium_window.as_ref(),
+                    now: (now / 1000) as i64,
+                };
+                let fixed = session
+                    .selected
+                    .as_ref()
+                    .and_then(|row| session.roster_authority.get(&row.id))
+                    .and_then(|view| view.fixed_revision);
+                let outcome = crate::terranium_purchase::execute(
+                    &services.store,
+                    &context,
+                    &packet.body,
+                    fixed,
+                )
+                .map_err(db)?;
+                if let Some(saved) = outcome.saved.as_ref() {
+                    session.selected = Some(saved.character.clone());
+                    session.owner_snapshot = Some(saved.snapshot.clone());
+                    session.room_runtime.accepted_quests =
+                        crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                            .map_err(db)?;
+                    if let Some(row) = session
+                        .roster
+                        .iter_mut()
+                        .find(|r| r.id == saved.character.id)
+                    {
+                        *row = saved.character.clone();
+                        session.roster_authority.insert(
+                            row.id,
+                            crate::selection_session::RequestedRoster::from_physical(
+                                &saved.snapshot,
+                                row,
+                            )
+                            .map_err(db)?,
+                        );
+                    }
                 }
+                crate::terranium_purchase::publish(outcome, (now / 1000) as i64, |p| {
+                    writer
+                        .write_packet(
+                            MessageKey {
+                                class: p.class,
+                                opcode: p.opcode,
+                            },
+                            &p.body,
+                            p.compressed,
+                        )
+                        .map_err(|_| StoreError::Unavailable)
+                })
+                .map_err(db)?;
                 continue;
             }
             if run_ordinary_card_dispatch(
@@ -4766,3 +4814,7 @@ mod game_native_sale_proof;
 #[cfg(test)]
 #[path = "game_terranium_sale_proof.rs"]
 mod game_terranium_sale_proof;
+
+#[cfg(test)]
+#[path = "game_terranium_purchase_proof.rs"]
+mod game_terranium_purchase_proof;

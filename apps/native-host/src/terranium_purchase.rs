@@ -1,0 +1,251 @@
+//! Original C21 gold purchase of the raw Terranium stone (F237).
+//! Other modes remain explicitly deferred at the same source dispatch boundary.
+use crate::{
+    craft::NativeCraftView,
+    store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
+    terranium_sale::{self, BUY, Context, DAILY_BUY, STONE},
+    town_entry::EntryPacket,
+};
+use dof100_wire::InventoryRow153;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+pub(crate) struct Outcome {
+    pub saved: Option<PreparedSessionCommand>,
+    before: Option<CharacterRecord>,
+    receipt: Option<(i32, i64)>,
+    denial: Vec<EntryPacket>,
+}
+fn denied(owner: bool) -> Result<Outcome, StoreError> {
+    Ok(Outcome {
+        saved: None,
+        before: None,
+        receipt: None,
+        denial: terranium_sale::purchase_denied(owner)?,
+    })
+}
+pub(crate) fn execute(
+    store: &NativeMysqlStore,
+    context: &Context<'_>,
+    body: &[u8],
+    selected_fixed_revision: Option<i64>,
+) -> Result<Outcome, StoreError> {
+    let reject = || denied(context.owner);
+    let Some(selected) = context.selected.filter(|_| context.owner) else {
+        return reject();
+    };
+    // Only the original raw stone, mode 1, is implemented here.
+    if body.len() != 17
+        || u32::from_le_bytes(body[..4].try_into().unwrap()) != STONE as u32
+        || body[16] != 1
+    {
+        return reject();
+    }
+    let qty = u32::from_le_bytes(body[4..8].try_into().unwrap());
+    if qty == 0 || qty > DAILY_BUY as u32 {
+        return reject();
+    }
+    let npc = u32::from_le_bytes(body[12..16].try_into().unwrap());
+    let shop = u32::from_le_bytes(body[8..12].try_into().unwrap());
+    if !terranium_sale::has_window(context, npc, shop).unwrap_or(false) {
+        return reject();
+    }
+    let snapshot = match store.account_snapshot(&selected.account_id) {
+        Ok(s) => s,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            return reject();
+        }
+        Err(e) => return Err(e),
+    };
+    let Some(physical) = snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == selected.id && r.account_id == selected.account_id)
+    else {
+        return reject();
+    };
+    // ExchangeTerranium is unlike C22: the original Selected must still be
+    // current. Never silently refresh the stale row or hidden pool token.
+    if crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?
+        != selected_fixed_revision
+    {
+        return reject();
+    }
+    let runtime = if selected.state_json == physical.state_json {
+        crate::selection_switch::source_selected_runtime(&snapshot, selected)?
+    } else {
+        selected.clone()
+    };
+    let Ok(before) = crate::selection_switch::source_selected_physical(&snapshot, &runtime) else {
+        return reject();
+    };
+    if &before != physical {
+        return reject();
+    }
+    let mut state = runtime.state()?;
+    let mut bag = crate::period_inventory::effective_inventory(&state, context.now);
+    if bag.iter().any(|i| {
+        i.2 <= 0
+            || i.1 == STONE
+                && (!terranium_sale::material_slot(&state, i.0)
+                    || terranium_sale::locked_for_craft(&state, i.0))
+    }) || bag.iter().map(|i| i.0).collect::<BTreeSet<_>>().len() != bag.len()
+    {
+        return reject();
+    }
+    if !terranium_sale::reserve_buy(&snapshot, &mut state, qty as i32, context.now).unwrap_or(false)
+    {
+        return reject();
+    }
+    let cost = i64::from(BUY) * i64::from(qty);
+    let gold = state["gold"]
+        .as_i64()
+        .and_then(|n| i32::try_from(n).ok())
+        .unwrap_or(0)
+        .max(0) as i64;
+    if gold < cost {
+        return reject();
+    }
+    let amount = i64::from(qty);
+    // PlaceInBag preserves the original effective inventory order and skips
+    // an overflowed stack, before searching the unlocked material positions.
+    let (slot, total) = if let Some(index) = bag
+        .iter()
+        .position(|i| i.1 == STONE && i.2 <= i64::from(i32::MAX) - amount)
+    {
+        bag[index].2 += amount;
+        (bag[index].0, bag[index].2)
+    } else {
+        let Some(slot) = (121..=176).find(|slot| {
+            terranium_sale::material_slot(&state, *slot)
+                && !terranium_sale::locked_for_craft(&state, *slot)
+                && !bag.iter().any(|i| i.0 == *slot)
+        }) else {
+            return reject();
+        };
+        bag.push((slot, STONE, amount));
+        (slot, amount)
+    };
+    state["gold"] = json!(gold - cost);
+    let order = state.clone();
+    let Some(next) =
+        crate::tutorial_flags::write_received_items(&runtime, state, &bag, context.now, |item| {
+            (item == STONE).then_some(0)
+        })?
+    else {
+        return reject();
+    };
+    let mut next_state = next.state()?;
+    let mut expected = bag.clone();
+    expected.sort_by_key(|i| i.0);
+    let mut actual = crate::period_inventory::effective_inventory(&next_state, context.now);
+    actual.sort_by_key(|i| i.0);
+    if actual != expected {
+        return reject();
+    }
+    crate::sale::preserve_order(&order, &mut next_state);
+    let mut next = next;
+    next.state_json = next_state.to_string();
+    let Ok(next) =
+        crate::selection_switch::source_selected_physical(&snapshot, &next).and_then(|row| {
+            crate::selection_switch::commit_projection(&snapshot, physical, &row, context.now)
+        })
+    else {
+        return reject();
+    };
+    match store.save_native_character_no_cera_delta_stage(&snapshot, &next) {
+        Ok(saved) => Ok(Outcome {
+            saved: Some(saved),
+            before: Some(before),
+            receipt: Some((slot, total)),
+            denial: vec![],
+        }),
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            reject()
+        }
+        Err(e) => Err(e),
+    }
+}
+/// C21 embeds the original bare item core: the outer class1 ACK does not run
+/// the common N14 crafting projection. The later notification does.
+fn ack(row: &CharacterRecord, slot: i32, total: i64) -> Result<EntryPacket, StoreError> {
+    let state = row.state()?;
+    let gold = state["gold"]
+        .as_i64()
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(invalid)?;
+    let cera = state["cera"]
+        .as_i64()
+        .and_then(|n| i32::try_from(n).ok())
+        .unwrap_or(0)
+        .max(0) as u32;
+    let mut attrs = [0; 143];
+    crate::inventory::apply_seal(&mut attrs, &state, slot);
+    let mut body = vec![1];
+    body.extend(gold.to_le_bytes());
+    body.extend([0; 8]);
+    body.extend(cera.to_le_bytes());
+    body.extend(
+        InventoryRow153 {
+            slot: slot as u16,
+            template: STONE as u32,
+            quantity: u32::try_from(total).map_err(|_| invalid())?,
+            attributes: attrs,
+        }
+        .encode(),
+    );
+    body.push(0);
+    Ok(packet(1, 21, body))
+}
+pub(crate) fn publish(
+    outcome: Outcome,
+    now: i64,
+    mut send: impl FnMut(EntryPacket) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
+    let Some(saved) = outcome.saved.as_ref() else {
+        for denial in outcome.denial {
+            send(denial)?;
+        }
+        return Ok(());
+    };
+    let (slot, total) = outcome.receipt.ok_or_else(invalid)?;
+    send(ack(&saved.character, slot, total)?)?;
+    let before = outcome.before.as_ref().ok_or_else(invalid)?;
+    let old = crate::inventory::runtime_row(&saved.snapshot, before, now)?.state()?;
+    let next = crate::inventory::runtime_row(&saved.snapshot, &saved.character, now)?.state()?;
+    let old_inventory = crate::period_inventory::effective_inventory(&old, now);
+    let new_inventory = crate::period_inventory::effective_inventory(&next, now);
+    let old_craft = NativeCraftView::read(&old)?;
+    let new_craft = NativeCraftView::read(&next)?;
+    for slot in old_inventory
+        .iter()
+        .chain(&new_inventory)
+        .map(|i| i.0)
+        .collect::<BTreeSet<_>>()
+    {
+        let previous = old_inventory.iter().find(|i| i.0 == slot);
+        let current = new_inventory.iter().find(|i| i.0 == slot);
+        if previous == current && !new_craft.changed_from(&old_craft, slot) {
+            continue;
+        }
+        let (item, count) = current.map_or((i64::from(u32::MAX), 0), |i| (i.1, i.2));
+        let maximum =
+            crate::repair_catalog::max_durability(u32::try_from(item).map_err(|_| invalid())?)?;
+        send(packet(
+            0,
+            14,
+            crate::ordinary3_pickup::item_update(&next, slot, item, count, maximum)?,
+        ))?;
+    }
+    Ok(())
+}
