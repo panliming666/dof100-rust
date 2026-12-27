@@ -50,6 +50,7 @@ pub mod room_loading;
 pub mod room_session;
 pub mod room_transition;
 pub mod roster;
+pub mod selection_allowance;
 pub mod selection_switch;
 pub mod selection_sync;
 pub mod skill_switch_projection;
