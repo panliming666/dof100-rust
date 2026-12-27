@@ -125,18 +125,29 @@ jobs:
           export CSHARP_ENTRY_METADATA_JSON="$evidence/source-metadata.json"
           # Validate provenance and that metadata came from the same invocation.
           python3 - <<'PY'
-          import json, os
+          import hashlib, json, os
           from pathlib import Path
-          source = json.loads(Path(os.environ['CSHARP_AUTH_SOURCE_JSON']).read_bytes())
-          metadata = json.loads(Path(os.environ['CSHARP_ENTRY_METADATA_JSON']).read_bytes())
+          source_path = Path(os.environ['CSHARP_AUTH_SOURCE_JSON'])
+          metadata_path = Path(os.environ['CSHARP_ENTRY_METADATA_JSON'])
+          source_bytes = source_path.read_bytes()
+          metadata_bytes = metadata_path.read_bytes()
+          source = json.loads(source_bytes)
+          metadata = json.loads(metadata_bytes)
           focused = source['Focused']
           assert focused['Profile'] == os.environ['PROFILE']
           assert focused['SourceCommit'] == os.environ['SOURCE_COMMIT']
           assert focused['RustCommit'] == os.environ['RUST_COMMIT']
           assert focused['Complete'] is True
-          assert focused['Components'] and focused['MetadataKeys']
+          assert focused['Components']
+          expected_metadata = ['StoryHunt'] if os.environ['PROFILE'] == 'selection' else []
+          assert focused['MetadataKeys'] == expected_metadata
+          assert sorted(metadata) == expected_metadata
+          assert focused['MetadataFile'] == metadata_path.name
+          assert focused['MetadataSha256'] == hashlib.sha256(metadata_bytes).hexdigest()
           assert source['Game']['InitialAccount']
-          assert source['EntryMetadata'] == metadata
+          sizes = {'profile': os.environ['PROFILE'], 'source_bytes': len(source_bytes), 'metadata_bytes': len(metadata_bytes)}
+          source_path.with_name('source-sizes.json').write_text(json.dumps(sizes, indent=2) + '\n', encoding='utf-8')
+          print('FOCUSED_SOURCE_SIZE', json.dumps(sizes, separators=(',', ':')))
           print('FOCUSED_SOURCE_PROVENANCE_PASS', os.environ['PROFILE'], os.environ['SOURCE_COMMIT'], os.environ['RUST_COMMIT'])
           PY
           export RUST_AUTH_TEST_PASSWORD="$password"

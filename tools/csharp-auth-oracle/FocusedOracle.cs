@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FreshRoot;
@@ -51,14 +52,13 @@ internal static class NativeFocusedOracle
         // source oracles then construct their own isolated legacy variants.
         var prototype=store.CreateCharacter("tcp_account","联网角色",9,0,CharStore.NormalizeCareer(9,1))
             ??throw new InvalidOperationException("Original focused prototype creation rejected.");
-        var game=new Dictionary<string,object>{["InitialAccount"]=initial,["Role"]=prototype};
+        var game=new Dictionary<string,object>{["InitialAccount"]=initial};
         var metadata=new Dictionary<string,object>();
         var components=new List<string>();
         void Add(string key,object value){game.Add(key,value);components.Add(key);}
 
         switch(profile){
             case "selection":
-                metadata.Add("Selection",NativeSelectionMetadata.Read());
                 metadata.Add("StoryHunt",NativeStoryHuntMetadata.Read());
                 Add("SelectionSwitch",NativeSelectionSwitchOracle.Read(connection,log,directory,prototype));
                 Add("SelectionMutations",await NativeSelectionMutationsOracle.Read(connection,log,directory,prototype));
@@ -73,7 +73,6 @@ internal static class NativeFocusedOracle
                 break;
             case "combat":
                 var combat=NativeOrdinaryThreeCombatOracle.Metadata();
-                metadata.Add("OrdinaryThreeCombat",combat);
                 Add("OrdinaryThreeCombat",combat);
                 Add("OrdinaryThreeCombatFlow",await NativeOrdinaryThreeCombatOracle.Read(connection,log,directory,prototype));
                 Add("OrdinaryThreePickup",await NativeOrdinaryThreePickupOracle.Read(connection,log,directory,prototype));
@@ -85,11 +84,7 @@ internal static class NativeFocusedOracle
                 Add("OrdinaryThreeNetworkGuards",await NativeOrdinaryThreeNetworkOracle.ReadGuards(connection,log,directory,prototype));
                 break;
             case "cards":
-                metadata.Add("OrdinaryThreeSettlement",NativeOrdinaryThreeSettlementOracle.Metadata());
-                metadata.Add("OrdinaryThreeCardClaim",NativeOrdinaryThreeCardClaimOracle.Metadata());
-                metadata.Add("Journey",NativeJourneyMetadata.Read());
                 var settlement=await NativeOrdinaryThreeSettlementOracle.Read(connection,log,directory,prototype);
-                Add("OrdinaryThreeSettlement",settlement);
                 Add("OrdinaryThreeSettlementFlow",settlement);
                 Add("OrdinaryThreeCardUi",await NativeOrdinaryThreeSettlementOracle.ReadUi(connection,log,directory,prototype));
                 Add("OrdinaryThreeCardClaim",await NativeOrdinaryThreeCardClaimOracle.Read(connection,log,directory,prototype));
@@ -101,10 +96,14 @@ internal static class NativeFocusedOracle
         }
 
         // Only a successfully finished set of original reads is labelled
-        // complete. The sidecar comes from this run and this same assembly.
-        var focused=new{Schema=1,Profile=profile,SourceCommit,RustCommit=rustCommit,Complete=true,Components=components,MetadataKeys=metadata.Keys.ToArray()};
-        File.WriteAllBytes(metadataPath,JsonSerializer.SerializeToUtf8Bytes(metadata));
-        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Focused=focused,Game=game,EntryMetadata=metadata}));
+        // complete. Bind the exact sidecar bytes without repeating its payload
+        // in every per-target parse of source.json. Only the selected tests'
+        // required sidecar fields are emitted; component evidence stays whole.
+        byte[] metadataBytes=JsonSerializer.SerializeToUtf8Bytes(metadata);
+        string metadataSha256=Convert.ToHexString(SHA256.HashData(metadataBytes)).ToLowerInvariant();
+        var focused=new{Schema=1,Profile=profile,SourceCommit,RustCommit=rustCommit,Complete=true,Components=components,MetadataKeys=metadata.Keys.ToArray(),MetadataFile=Path.GetFileName(metadataPath),MetadataSha256=metadataSha256};
+        File.WriteAllBytes(metadataPath,metadataBytes);
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Focused=focused,Game=game}));
         Console.WriteLine($"CSHARP_FOCUSED_{profile.ToUpperInvariant()}_SOURCE_PASS components={components.Count} source={SourceCommit} complete=true");
         Console.WriteLine($"CSHARP_FOCUSED_SOURCE_COMPLETE profile={profile} source={SourceCommit} components={components.Count} metadata={metadata.Count} original-oracles=true archive-history=false");
     }
