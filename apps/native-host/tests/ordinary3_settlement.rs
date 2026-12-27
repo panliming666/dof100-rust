@@ -9,6 +9,31 @@ use dof100_native_host::{
 };
 use dof100_wire::{MessageKey, encode_native_server_packet};
 use serde_json::Value;
+use std::io::Read;
+
+fn same_settlement_frame(actual: &[u8], expected: &[u8]) -> bool {
+    if actual.first() == Some(&0) && actual.get(1..3) == Some(342u16.to_le_bytes().as_slice()) {
+        if actual.get(..3) != expected.get(..3)
+            || actual.get(7..16) != expected.get(7..16)
+            || actual.get(15) != Some(&1)
+        {
+            return false;
+        }
+        let mut native = Vec::new();
+        let mut source = Vec::new();
+        flate2::read::ZlibDecoder::new(&actual[16..])
+            .read_to_end(&mut native)
+            .unwrap();
+        flate2::read::ZlibDecoder::new(&expected[16..])
+            .read_to_end(&mut source)
+            .unwrap();
+        // C# and Rust may encode different valid DEFLATE streams; every
+        // completed-quest byte and the original protocol header must agree.
+        native == source
+    } else {
+        actual == expected
+    }
+}
 struct Tape {
     calls: Vec<(DrawKind, i64, i64, i64)>,
     at: usize,
@@ -342,7 +367,7 @@ fn actual_csharp_ordinary_three_settlement_experience_cards_and_partial_failure(
             let plan=plan46(&snapshot,&selected,&body,&OrdinarySettlementContext{runtime:&runtime,cards:&cards,current_owner:input["CurrentOwner"].as_bool().unwrap(),now,now_ticks:ticks,adventure_level:input["AdventureLevel"].as_i64().unwrap()as i32,remaining_fatigue:input["RemainingFatigue"].as_u64().unwrap()as u16,fatigue_limit:input["FatigueLimit"].as_u64().unwrap()as u16,boosts:ClearBoosts{reward_grade:input["HasRewardGrade"].as_bool().unwrap(),black_diamond:input["BlackDiamond"].as_bool().unwrap(),fruit:input["Fruit"].as_bool().unwrap(),assault:input["Assault"].as_bool().unwrap(),joann:input["Joann"].as_bool().unwrap()},opal_active:input["OpalActive"].as_bool().unwrap(),activities_master_enabled:input["ActivitiesMasterEnabled"].as_bool().unwrap(),guild_present:input["GuildPresent"].as_bool().unwrap(),guild_solo:input["GuildSolo"].as_bool().unwrap(),store_ok:case["Exception"].is_null()},&mut tape).unwrap_or_else(|e|panic!("original C46 scope {}: {e:?}",case["Name"]));
             let packets=plan.packets.iter().zip(&frames).map(|(p,f)|encode_native_server_packet(MessageKey{class:p.class,opcode:p.opcode},u16::from_le_bytes(f[11..13].try_into().unwrap()),&p.body,p.compressed).unwrap()).collect::<Vec<_>>();let expected_mastery=if plan.packets.iter().any(|p|p.class==0&&p.opcode==37&&p.body.len()==91&&p.body[0]==100){Some(case["MasteryAfter"].as_u64().unwrap())}else{None};
             let saved=if plan.save_failed{&physical}else{plan.candidate.as_ref().unwrap_or(&physical)};
-            let same=plan.character.state().unwrap()==expected.state().unwrap()&&plan.globals==case["AfterWorld"]&&plan.runtime==after&&plan.cards==after_cards&&plan.packets.len()==frames.len()&&packets==frames&&plan.last_mastery_experience==expected_mastery&&plan.save_failed!=case["Exception"].is_null()&&saved.state().unwrap()==after_physical.state().unwrap();
+            let same=plan.character.state().unwrap()==expected.state().unwrap()&&plan.globals==case["AfterWorld"]&&plan.runtime==after&&plan.cards==after_cards&&plan.packets.len()==frames.len()&&packets.iter().zip(&frames).all(|(a,e)|same_settlement_frame(a,e))&&plan.last_mastery_experience==expected_mastery&&plan.save_failed!=case["Exception"].is_null()&&saved.state().unwrap()==after_physical.state().unwrap();
             assert_eq!(tape.at,tape.calls.len());if example.is_none(){example=Some(serde_json::json!({"row":plan.character,"world":plan.globals,"runtime":plan.runtime,"cards":plan.cards,"packets":packets,"save-failed":plan.save_failed,"physical":saved}));}same
         });
             assert!(
