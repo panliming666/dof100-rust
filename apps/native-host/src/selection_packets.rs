@@ -60,11 +60,26 @@ fn getter_view(
         characters: view.snapshot.characters.clone(),
     };
     let mut state = row.state()?;
-    if state
+    let positive = snapshot
+        .globals
+        .get("AccountFixedMaterials")
+        .and_then(|v| v.get(&row.account_id))
+        .and_then(|v| v.get("Counts"))
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|v| v.iter().any(|v| v.as_i64().is_some_and(|v| v > 0)));
+    let empty_equipment = state
         .get("equipment")
-        .is_none_or(serde_json::Value::is_null)
-    {
-        state["equipment"] = serde_json::json!([]);
+        .is_none_or(serde_json::Value::is_null);
+    if empty_equipment || positive {
+        if empty_equipment {
+            state["equipment"] = serde_json::json!([]);
+        }
+        if !positive && !row.state_json.contains("\"skill_switch_cn\"") {
+            state
+                .as_object_mut()
+                .ok_or_else(invalid)?
+                .remove("skill_switch_cn");
+        }
         row.state_json = state.to_string();
         for stored in &mut snapshot.characters {
             if stored.id == row.id && stored.account_id == row.account_id {
@@ -406,4 +421,67 @@ pub fn after_mail(
         return Err(invalid());
     }
     Ok(full.into_iter().skip(start).collect())
+}
+
+#[derive(Clone, Copy)]
+pub enum SelectionTailPart {
+    BeforeArad,
+    AradToGuild,
+    AfterGuild,
+}
+/// The service owns the intervening Arad/Guild saves. Empty guild packets
+/// here deliberately reserve their original boundary for the actual late
+/// GuildLogin result; no planned earlier guild row is published or persisted.
+pub fn tail_part(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+    mailbox: &TownMailbox,
+    part: SelectionTailPart,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let (snapshot, row) = getter_view(view)?;
+    let view = SelectionPacketView {
+        snapshot: &snapshot,
+        row: &row,
+    };
+    let scene = guild(view, context)?;
+    let empty = NativeGuildEntry {
+        scene_guild: scene.scene_guild,
+        scene_circle: scene.scene_circle,
+        packets: Vec::new(),
+        book: None,
+        row: row.clone(),
+        circles: scene.circles,
+    };
+    let full = source_entry_packets_with_switch_guild(
+        &snapshot,
+        &row,
+        context.now,
+        context.legacy_room,
+        context.account_options_due,
+        mailbox,
+        empty,
+    )?;
+    let main = full
+        .iter()
+        .position(|p| p.class == 0 && p.opcode == 733)
+        .ok_or_else(invalid)?
+        .checked_sub(1)
+        .ok_or_else(invalid)?;
+    let arad = full
+        .iter()
+        .position(|p| p.class == 0 && p.opcode == 707)
+        .ok_or_else(invalid)?;
+    let guild = full
+        .iter()
+        .position(|p| p.class == 0 && p.opcode == 273)
+        .ok_or_else(invalid)?;
+    if !(main < arad && arad < guild) {
+        return Err(invalid());
+    }
+    let (start, end) = match part {
+        SelectionTailPart::BeforeArad => (main, arad),
+        SelectionTailPart::AradToGuild => (arad, guild),
+        SelectionTailPart::AfterGuild => (guild, full.len()),
+    };
+    Ok(full.into_iter().skip(start).take(end - start).collect())
 }

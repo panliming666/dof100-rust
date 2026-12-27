@@ -491,3 +491,85 @@ fn actual_csharp_selection_failed_saves_preserve_source_ack_and_continue_boundar
         frames
     );
 }
+
+#[test]
+#[ignore = "actual C# C4 positive pools, raw runtime roles, sibling and foreign physical serialization; GitHub Actions only"]
+fn actual_csharp_selection_packets_fixed_pool_runtime_and_foreign_serialization() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual pinned C# source");
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = source["Game"]["SelectionPackets"]["FixedCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 4);
+    let mut frames = 0;
+    for case in cases {
+        assert!(
+            case["Error"].is_null(),
+            "actual positive C4 {}",
+            case["FixedVariant"]
+        );
+        for key in ["Ack", "Select", "Area", "AfterMail"] {
+            let (snapshot, physical, _) = capture(case, key);
+            let actual =
+                dof100_native_host::selection_switch::source_selected_runtime(&snapshot, &physical)
+                    .unwrap();
+            let expected: CharacterRecord =
+                serde_json::from_value(case["Captures"][key]["Selected"].clone()).unwrap();
+            assert_eq!(
+                actual.state().unwrap(),
+                expected.state().unwrap(),
+                "source runtime at {key}"
+            );
+            let mut metadata = expected.clone();
+            metadata.state_json = actual.state_json.clone();
+            assert_eq!(actual, metadata);
+            assert!(
+                actual.state().unwrap()["inventory"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|i| i[0] == 363 && i[1] == 3033 && i[2] == 3)
+            );
+            assert!(
+                !physical
+                    .state()
+                    .unwrap()
+                    .get("inventory")
+                    .and_then(Value::as_array)
+                    .is_some_and(|v| v.iter().any(|i| i[0] == 363))
+            );
+        }
+        let all = case["AllCharacters"].as_array().unwrap();
+        let after = case["AfterCharacters"].as_array().unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(after.len(), 3);
+        let selected: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+        for role in after {
+            let role: CharacterRecord = serde_json::from_value(role.clone()).unwrap();
+            assert_eq!(role.state().unwrap()["inventory"], serde_json::json!([]));
+            if role.id != selected.id {
+                let before: CharacterRecord = serde_json::from_value(
+                    all.iter()
+                        .find(|v| v["Id"].as_u64() == Some(u64::from(role.id)))
+                        .unwrap()
+                        .clone(),
+                )
+                .unwrap();
+                assert_eq!(
+                    role.state().unwrap()["skill_switch_cn"],
+                    before.state().unwrap()["skill_switch_cn"],
+                    "unselected/foreign references are never pruned"
+                );
+            }
+        }
+        let (packets, reset, _) = publications(case);
+        assert!(reset);
+        frames += compare_stream(case, &packets);
+    }
+    println!(
+        "NATIVE_SELECTION_FIXED_PACKETS_CSHARP_PASS cases={} frames={} pool=own3,foreign5 selected=raw-runtime physical=independent peers=unpruned escaped-key=positive-canonical",
+        cases.len(),
+        frames
+    );
+}
