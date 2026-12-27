@@ -453,6 +453,14 @@ fn actual_csharp_career_preview_return() {
                 json!({"Town":39,"Area":0,"X":650,"Y":220,"Dir":5})
             );
         }
+        if op == 37 {
+            assert!(
+                !frames
+                    .iter()
+                    .any(|f| f[0] == 0 && matches!(opcode(f), 19 | 1361)),
+                "preview must not overwrite local skills"
+            );
+        }
         if op == 42 {
             let area = last_body(&frames, 23);
             assert_eq!(u32::from_le_bytes(area[2..6].try_into().unwrap()), 39);
@@ -467,14 +475,6 @@ fn actual_csharp_career_preview_return() {
                 );
             }
             returned = Some(frames);
-        }
-        if op == 37 {
-            assert!(
-                !frames
-                    .iter()
-                    .any(|f| f[0] == 0 && matches!(opcode(f), 19 | 1361)),
-                "preview must not overwrite local skills"
-            );
         }
         steps += 1;
     }
