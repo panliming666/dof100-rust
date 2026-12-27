@@ -109,7 +109,8 @@
         "OrdinaryThreeCardClaim",
         "OrdinaryThreeCardFlow",
         "OrdinaryThreeCardNetwork",
-        "OrdinaryThreeCardUi"
+        "OrdinaryThreeCardUi",
+        "OrdinaryThreeNetworkFailures"
       ],
       "top_level_keys": []
     },
