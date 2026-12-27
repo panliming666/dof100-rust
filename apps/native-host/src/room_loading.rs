@@ -1,0 +1,295 @@
+//! Generic C37 loading after specialized dungeon dispatch. Entry identity and
+//! kill history survive every replay; persistent hooks commit before publication.
+use crate::{
+    entry_selection::ordinary_selection_bodies,
+    entry_static::pc_room_buff_body,
+    skills::{NativeTpCatalog, skill19_body},
+    store::{CharacterRecord, StoreError},
+    town_entry::EntryPacket,
+    tutorial_bootstrap::TutorialRuntime,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
+
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct NativeRoomLoadingCatalog {
+    schema: u8,
+    source_commit: String,
+    templates: BTreeMap<String, String>,
+}
+impl NativeRoomLoadingCatalog {
+    pub fn pinned() -> Result<&'static Self, StoreError> {
+        static DATA: OnceLock<Result<NativeRoomLoadingCatalog, StoreError>> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let data: Self = serde_json::from_slice(include_bytes!(
+                "../resources/native-entry/room-loading-catalog.json"
+            ))
+            .map_err(|_| invalid())?;
+            if data.schema != 1
+                || data.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+                || data.templates.len() != 5
+            {
+                return Err(invalid());
+            }
+            Ok(data)
+        })
+        .as_ref()
+        .map_err(|error| *error)
+    }
+    pub fn metadata() -> Result<Value, StoreError> {
+        serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/room-loading-catalog.json"
+        ))
+        .map_err(|_| invalid())
+    }
+    fn template(&self, name: &str) -> Result<Vec<u8>, StoreError> {
+        STANDARD
+            .decode(self.templates.get(name).ok_or_else(invalid)?)
+            .map_err(|_| invalid())
+    }
+}
+
+#[derive(Clone, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase")]
+pub struct RoomRuntime {
+    pub phase: String,
+    pub dungeon_id: u32,
+    pub dungeon_difficulty: u8,
+    pub map_id: u32,
+    pub room: i32,
+    pub pending_room: Option<[u32; 3]>,
+    /// X, Y, map, in original insertion order; one entry per coordinate.
+    pub loaded_rooms: Vec<[u32; 3]>,
+    pub dungeon_entered_at_ticks: i64,
+    pub room_kills: BTreeSet<u32>,
+    pub killed_by_map: BTreeMap<u32, BTreeSet<u32>>,
+    pub picked_drops: BTreeSet<u32>,
+    pub ground_drops: BTreeMap<u32, RoomGroundDrop>,
+    pub special_peer_ready_map: u32,
+    pub special_peer_published_map: u32,
+    pub kills: i32,
+    pub op43_count: i32,
+    pub op31_sent: bool,
+    pub settlement_started: bool,
+    pub settlement_published: bool,
+    pub player_dead: bool,
+    pub pc_room_buff: u32,
+    pub privilege_buff_entry: i64,
+    pub room_load: bool,
+}
+impl From<&TutorialRuntime> for RoomRuntime {
+    fn from(source: &TutorialRuntime) -> Self {
+        Self {
+            phase: source.phase.to_owned(),
+            dungeon_id: source.dungeon_id,
+            dungeon_difficulty: source.dungeon_difficulty,
+            map_id: source.map_id,
+            room: source.room,
+            pending_room: source.pending_room,
+            ..Self::default()
+        }
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase")]
+pub struct RoomGroundDrop {
+    pub key: u32,
+    pub scene: u16,
+    pub item: i64,
+    pub count: i64,
+    pub map: u32,
+    pub picked: bool,
+    pub slot: i32,
+    /// Original optional byte[] in its standard JSON base64 representation.
+    pub raw: Option<String>,
+    pub coin_source: Option<RoomCoinSource>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase")]
+pub struct RoomCoinSource {
+    pub owner: i32,
+    pub run: i64,
+    pub dungeon: u32,
+    pub room: i32,
+}
+pub struct RoomLoadingContext {
+    pub current_owner: bool,
+    pub now: i64,
+    pub has_room: bool,
+    pub room_type: Option<u8>,
+    pub skill_contract: bool,
+    /// Actual FestivalDiscount entitlement from this session and activity view.
+    pub privilege_enabled: bool,
+    pub privilege_until: i64,
+}
+pub struct RoomLoadingPlan {
+    pub runtime: RoomRuntime,
+    pub packets: Vec<EntryPacket>,
+    pub accepted: bool,
+    /// Run this persistent hook only for the first accepted load; group zero
+    /// has no deployment write. Do not publish runtime before its transaction.
+    pub first_load: bool,
+}
+
+fn switch_body(row: &CharacterRecord) -> Result<Vec<u8>, StoreError> {
+    // Current town admission excludes this saved field. Nonempty switch
+    // projection has a separate live-reference reader; never silently erase it.
+    if row.state()?.get("skill_switch_cn").is_some() {
+        return Err(invalid());
+    }
+    Ok(vec![0; 3])
+}
+fn privilege_dungeon(dungeon: u32) -> bool {
+    matches!(
+        dungeon,
+        100000002 | 100000176..=100000181 | 100000151 | 100002511 | 100002512
+    )
+}
+pub fn pc_room_transition(
+    previous: u32,
+    room_type: Option<u8>,
+    now: i64,
+) -> Result<(u32, Vec<EntryPacket>), StoreError> {
+    let buff = match room_type {
+        Some(128) => 1249,
+        Some(129) => 1250,
+        _ => 0,
+    };
+    let mut packets = Vec::new();
+    if previous != 0 && previous != buff {
+        let mut body = vec![1];
+        body.extend(previous.to_le_bytes());
+        packets.push(packet(0, 474, body));
+    }
+    if buff != 0 {
+        packets.push(packet(0, 473, pc_room_buff_body(buff, now)?));
+    }
+    Ok((buff, packets))
+}
+/// The request body is intentionally absent: source C37 ignores its contents.
+/// Boss completion, story resume and service repair follow the generic packets
+/// as separate plans; this helper never fabricates their persisted outcomes.
+pub fn plan_loading(
+    row: Option<&CharacterRecord>,
+    runtime: &RoomRuntime,
+    context: &RoomLoadingContext,
+) -> Result<RoomLoadingPlan, StoreError> {
+    let mut next = runtime.clone();
+    if !context.current_owner
+        || row.is_none()
+        || !matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
+        || runtime.map_id == 0
+        || runtime.dungeon_id == 0
+    {
+        return Ok(RoomLoadingPlan {
+            runtime: next,
+            packets: vec![packet(1, 37, vec![0, 20, 0])],
+            accepted: false,
+            first_load: false,
+        });
+    }
+    let row = row.ok_or_else(invalid)?;
+    let catalog = NativeRoomLoadingCatalog::pinned()?;
+    let mut actor = catalog.template("DungeonOp3")?;
+    if actor.len() < 3 {
+        return Err(invalid());
+    }
+    actor[1..3].copy_from_slice(&row.id.to_le_bytes());
+    let fatigue = ordinary_selection_bodies(row, context.now, context.has_room)?
+        .fatigue36
+        .to_vec();
+    let mut packets = vec![
+        packet(1, 37, vec![1]),
+        packet(0, 30, vec![0; 5]),
+        packet(
+            0,
+            19,
+            skill19_body(row, NativeTpCatalog::pinned()?, context.skill_contract)?,
+        ),
+        packet(0, 1361, switch_body(row)?),
+        packet(0, 120, catalog.template("TownOp120Noti")?),
+        packet(0, 36, fatigue),
+        packet(0, 3, actor),
+        packet(0, 172, catalog.template("Town172")?),
+        packet(0, 174, catalog.template("Town174")?),
+        packet(0, 528, catalog.template("Town528")?),
+    ];
+    let first_load = next.phase == "DungeonSelect";
+    next.phase = "Dungeon".into();
+    if let Some(loaded) = next.pending_room.filter(|loaded| loaded[2] == next.map_id) {
+        if let Some(prior) = next
+            .loaded_rooms
+            .iter_mut()
+            .find(|prior| prior[..2] == loaded[..2])
+        {
+            *prior = loaded;
+        } else {
+            next.loaded_rooms.push(loaded);
+        }
+    }
+    next.pending_room = None;
+    next.room_load = false;
+    let (buff, pc_packets) = pc_room_transition(next.pc_room_buff, context.room_type, context.now)?;
+    packets.extend(pc_packets);
+    next.pc_room_buff = buff;
+    let active = !next.settlement_started
+        && next.dungeon_entered_at_ticks != 0
+        && privilege_dungeon(next.dungeon_id)
+        && context.privilege_enabled;
+    let entry = if active {
+        next.dungeon_entered_at_ticks
+    } else {
+        0
+    };
+    if entry != next.privilege_buff_entry {
+        let mut body = vec![1];
+        body.extend(1298u32.to_le_bytes());
+        if next.privilege_buff_entry != 0 {
+            packets.push(packet(0, 474, body.clone()));
+            next.privilege_buff_entry = 0;
+        }
+        if active {
+            body.extend(
+                u32::try_from(context.privilege_until)
+                    .map_err(|_| invalid())?
+                    .to_le_bytes(),
+            );
+            body.extend(0u32.to_le_bytes());
+            body.extend(1u32.to_le_bytes());
+            packets.push(packet(0, 473, body));
+            next.privilege_buff_entry = entry;
+        }
+    }
+    // This is the final generic packet after the separately composed hooks.
+    // Exposed separately so settlement/service packets can precede it.
+    Ok(RoomLoadingPlan {
+        runtime: next,
+        packets,
+        accepted: true,
+        first_load,
+    })
+}
+pub fn preserved_life(row: &CharacterRecord, runtime: &RoomRuntime) -> Option<EntryPacket> {
+    runtime.player_dead.then(|| {
+        let mut body = row.id.to_le_bytes().to_vec();
+        body.extend([0, 0]);
+        packet(0, 32, body)
+    })
+}
