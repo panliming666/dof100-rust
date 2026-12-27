@@ -4388,7 +4388,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.owner_snapshot = Some(saved.snapshot.clone());
                         session.adopt_roster_snapshot(&saved.snapshot);
                     }
-                    for response in result.packets {
+                    crate::npc_favor::publish(&result.packets, |response| {
                         writer.write_packet(
                             MessageKey {
                                 class: response.class,
@@ -4396,8 +4396,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             },
                             &response.body,
                             response.compressed,
-                        )?;
-                    }
+                        )
+                    })?;
                 }
                 op if crate::skin_slot_unlock::matches(op, &packet.body) => {
                     let owner = if let Some(row) = session.selected.as_ref() {

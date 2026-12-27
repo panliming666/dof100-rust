@@ -373,7 +373,7 @@ fn source_npc_favor_gift() {
     let mut c = connect(auth_address, address, session(&source, "main"));
     let mut cases = Vec::new();
     let mut peer = None;
-    for e in source["Cases"].as_array().unwrap() {
+    for e in source["Cases"].as_array().unwrap().iter().take(19) {
         match e["Name"].as_str().unwrap() {
             "bad-list" => town(&mut c, 0),
             "new-relation" => {
@@ -444,14 +444,126 @@ fn source_npc_favor_gift() {
     drop(back);
     drop(peer);
     drop(barrier);
+    let mut q = connect(auth_address, address, session(&source, "quest"));
+    town(&mut q, 0);
+    let accepted = accept(
+        &mut q,
+        &source["Active"]["Frames"],
+        &decode(&source["Active"]["Accept"]),
+    );
+    let active = json!({"Account":"quest","Role":source["Active"]["Role"],"Accept":source["Active"]["Accept"],"Frames":accepted});
+    cases.push(case(
+        &mut q,
+        &mut sql,
+        source["Cases"].as_array().unwrap().last().unwrap(),
+    ));
+    q.exchange(7, &[]);
+    drop(q);
+    let mut boundaries = Vec::new();
+    for e in source["Boundaries"].as_array().unwrap() {
+        let owner = e["Account"].as_str().unwrap();
+        let role = e["Role"].as_u64().unwrap() as u16;
+        let index = e["Index"].as_u64().unwrap() as usize;
+        let success = e["Success"].as_bool().unwrap();
+        let mut q = connect(auth_address, address, session(&source, owner));
+        town(&mut q, 0);
+        let accepted = accept(&mut q, &e["Accept"], &decode(&source["Active"]["Accept"]));
+        let before = snapshot(&mut sql);
+        let row = store
+            .characters(owner)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == role)
+            .unwrap();
+        assert_eq!(row.state().unwrap()["accepted_quests"], json!([3145]));
+        let result = dof100_native_host::npc_favor::gift(
+            &store,
+            Some(&row),
+            true,
+            "Town",
+            (38, 0),
+            &decode(&e["Body"]),
+            (now / 1000) as i64,
+        )
+        .unwrap()
+        .expect("supported gift boundary");
+        assert_eq!(result.saved.is_some(), success);
+        let selected = result.saved.as_ref().map_or(&row, |v| &v.character);
+        assert_eq!(selected.state().unwrap()["accepted_quests"], json!([3145]));
+        let mut frames = Vec::new();
+        let mut failed = Vec::new();
+        let send_result = dof100_native_host::npc_favor::publish(&result.packets, |p| {
+            let frame = dof100_wire::encode_native_server_packet(
+                dof100_wire::MessageKey {
+                    class: p.class,
+                    opcode: p.opcode,
+                },
+                0,
+                &p.body,
+                p.compressed,
+            )
+            .unwrap();
+            if frames.len() == index {
+                failed = frame;
+                return Err(io::Error::other("Exact C806 sender failure"));
+            }
+            frames.push(frame);
+            Ok(())
+        });
+        assert!(send_result.is_err());
+        assert_eq!(frames.len(), index);
+        compare_frame(&failed, &e["FailedFrame"]);
+        for (f, w) in frames.iter().zip(e["Frames"].as_array().unwrap()) {
+            compare_frame(f, w);
+        }
+        let after = snapshot(&mut sql);
+        // The live TCP actor established owner/phase/accepted quest. Only
+        // the direct sender was faulted here; actual socket RST is covered
+        // separately by the retained first-ACK test.
+        drop(q);
+        std::thread::sleep(Duration::from_secs(1));
+        let mut again = connect(
+            auth_address,
+            address,
+            session(&source, &format!("reconnect-{owner}")),
+        );
+        let re = again.exchange(4, &[0, 0]);
+        assert!(re.iter().any(|f| op(f) == 4 && f[0] == 1 && f[16] == 1));
+        let favor = re.iter().find(|f| op(f) == 733).unwrap();
+        let quest = re.iter().rev().find(|f| op(f) == 561).unwrap();
+        compare_frame(favor, &e["Favor"]);
+        compare_frame(quest, &e["Quest"]);
+        let reconnect = snapshot(&mut sql);
+        boundaries.push(json!({"Account":owner,"Role":role,"Index":index,"Success":success,"Body":e["Body"],"Before":before,"After":after,"Accept":accepted,
+            "Frames":frames.iter().map(|f|STANDARD.encode(f)).collect::<Vec<_>>(),"FailedFrame":STANDARD.encode(failed),"Selected":selected,"Reconnect":reconnect,"Favor":STANDARD.encode(favor),"Quest":STANDARD.encode(quest)}));
+        again.exchange(7, &[]);
+    }
     drop(game);
     drop(auth);
-    assert_eq!(cases.len(), 19);
-    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Reset":reset});
+    assert_eq!(cases.len(), 20);
+    assert_eq!(boundaries.len(), 8);
+    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Reset":reset,"Active":active,"Boundaries":boundaries});
     std::fs::write(
         std::env::var("RUST_NPC_FAVOR_GIFT_EVIDENCE").unwrap(),
         serde_json::to_vec(&evidence).unwrap(),
     )
     .unwrap();
-    println!("NATIVE_NPC_FAVOR_GIFT_PASS cases=19 reset=1");
+    println!("NATIVE_NPC_FAVOR_GIFT_PASS cases=20 reset=1 boundaries=8");
+}
+
+fn accept(c: &mut Client, w: &Value, request: &[u8]) -> Vec<String> {
+    let all = c.exchange(31, request);
+    let frames: Vec<_> = all.iter().filter(|f| matches!(op(f), 31 | 561)).collect();
+    assert!(
+        frames
+            .iter()
+            .any(|f| op(f) == 31 && f[0] == 1 && f[16] == 1)
+    );
+    assert!(frames.iter().any(|f| op(f) == 561));
+    let expected = w.as_array().unwrap();
+    assert_eq!(frames.len(), expected.len());
+    for (f, w) in frames.iter().zip(expected) {
+        compare_frame(f, w);
+    }
+    frames.iter().map(|f| STANDARD.encode(f)).collect()
 }

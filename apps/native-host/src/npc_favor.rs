@@ -1086,3 +1086,16 @@ pub fn gift(
         Err(e) => Err(e),
     }
 }
+
+/// All direct C806 sends use the same ordered boundary after the durable
+/// character has been adopted by the host. A transport error stops the
+/// suffix without rolling back a committed gift or replacing its charge.
+pub fn publish(
+    packets: &[EntryPacket],
+    mut send: impl FnMut(&EntryPacket) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    for p in packets {
+        send(p)?;
+    }
+    Ok(())
+}

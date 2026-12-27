@@ -29,7 +29,7 @@ var commit=typeof(CharStore).GetMethod("CommitCharacterState",Hidden,null,[typeo
 int day=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[DateTimeOffset.UtcNow])!;int week=(day-3)/7;
 
 var roles=new Dictionary<string,List<CharRow>>();
-foreach(var entry in new[]{("favor",new[]{20,19}),("foreign",new[]{20})})
+foreach(var entry in new[]{("favor",new[]{20,19}),("foreign",new[]{20}),("quest",new[]{20}),("faulta",new[]{20}),("faultb",new[]{20}),("faultc",new[]{20}),("faultd",new[]{20}),("faulte",new[]{20}),("faultf",new[]{20}),("faultg",new[]{20}),("faulth",new[]{20})})
 {
     if(!store.CreateAccount(entry.Item1,"tcp-test-only"))throw new InvalidDataException("Source account");
     var list=roles[entry.Item1]=new List<CharRow>();
@@ -63,7 +63,7 @@ var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
-var sessions=new List<object>();var cases=new List<object>();object? reset=null;
+var sessions=new List<object>();var cases=new List<object>();var boundaries=new List<object>();object? reset=null;object? active=null;
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 void Sql(string statement){using var conn=new MySqlConnection(connection);conn.Open();using var cmd=new MySqlCommand(statement,conn);cmd.ExecuteNonQuery();}
 async Task<NativeClient> Open(string account,string label)
@@ -157,11 +157,57 @@ try {
     var logs=File.ReadAllText(Path.Combine(dir,"npc-favor-gift-source-log","log","server.log"));if(!logs.Contains("native-send-disconnected opcode=806 account=favor"))throw new InvalidDataException("Source actual C806 RST missing");
     using var back=await Open("favor","reconnect");var rf=await back.Exchange(4,[0,0]);var reselect=rf.Single(f=>Opcode(f)==733);
     reset=new{Role=id,Body=body,Before=before,After=after,Reconnect=Capture(),Blocked=true,Reselect=reselect,Peer=peerFrames};
+    byte[] accept=[31,0,73,12];
+    async Task<byte[][]> Accept(NativeClient socket,string owner)
+    {
+        var f=await socket.Exchange(31,accept);
+        if(!f.Any(x=>x[0]==1&&Opcode(x)==31&&x[16]==1)||!f.Any(x=>Opcode(x)==561)||!online[roles[owner][0].Id].AcceptedQuests.Contains(3145))throw new InvalidDataException("Actual C31 quest not accepted "+owner);
+        return f.Where(x=>Opcode(x)==31||Opcode(x)==561).ToArray();
+    }
+    {
+        using var q=await Open("quest","quest");await Town(q,"quest",0);
+        var acceptFrames=await Accept(q,"quest");var questRole=roles["quest"][0].Id;
+        await Case(q,"active-quest",Req(1,177),true,questRole);
+        active=new{Account="quest",Role=questRole,Accept=accept,Frames=acceptFrames};
+        await q.Exchange(7,[]);
+    }
+    var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Hidden)!;
+    var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Hidden)!;
+    for(int i=0;i<8;i++)
+    {
+        string owner="fault"+(char)('a'+i);
+        using var q=await Open(owner,owner);await Town(q,owner,0);
+        var acceptFrames=await Accept(q,owner);
+        int role=roles[owner][0].Id;var session=online[role];
+        bool success=i<4;int fail=i%4;var req=Req(1,success?(ushort)177:(ushort)179);
+        using var stream=new FaultStream(fail);
+        var beforeFault=Capture();bool thrown=false;
+        try { await (Task)dispatch.Invoke(game,[stream,session,"npc-favor-gift-boundary",(ushort)806,req])!; }
+        catch(IOException){thrown=true;}
+        var afterFault=Capture();
+        if(!thrown||!session.TransportFailed||stream.FailedFrame==null||stream.Successful.Count!=fail)throw new InvalidDataException("Source C806 exact failure boundary "+i);
+        if(session.Selected==null||!session.AcceptedQuests.Contains(3145)||!session.Roster.Any(r=>r.Id==role&&r.StateJson==session.Selected.StateJson))throw new InvalidDataException("Source selected/roster/quest adoption "+i);
+        unregister.Invoke(game,[session]);q.Dispose();await WaitOffline(role);
+        using var again=await Open(owner,"reconnect-"+owner);var re=await again.Exchange(4,[0,0]);var favor=re.Single(fr=>Opcode(fr)==733);var quest=re.Last(fr=>Opcode(fr)==561);
+        boundaries.Add(new{Account=owner,Role=role,Index=fail,Success=success,Body=req,Before=beforeFault,After=afterFault,Accept=acceptFrames,Frames=stream.Successful.ToArray(),FailedFrame=stream.FailedFrame,Selected=session.Selected,Roster=session.Roster,Reconnect=Capture(),Favor=favor,Quest=quest});
+        await again.Exchange(7,[]);
+    }
+
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=19||reset==null)throw new InvalidDataException("Incomplete C806 fixture "+cases.Count);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Reset=reset,Complete=true}));
-Console.WriteLine("CSHARP_NPC_FAVOR_GIFT_PASS cases=19 reset=1");
+if(cases.Count!=20||boundaries.Count!=8||reset==null||active==null)throw new InvalidDataException("Incomplete C806 fixture "+cases.Count);
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Reset=reset,Active=active,Boundaries=boundaries,Complete=true}));
+Console.WriteLine("CSHARP_NPC_FAVOR_GIFT_PASS cases=20 reset=1 boundaries=8");
+sealed class FaultStream(int fail):MemoryStream
+{
+    int at;public byte[]? FailedFrame{get;private set;} public List<byte[]> Successful{get;}=new();
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default)
+    {
+        var frame=buffer.ToArray();var op=BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1));
+        if(op is 806 or 14 or 561 or 488 or 733){if(at++==fail){FailedFrame=frame;throw new IOException("Exact original C806 send failure");}Successful.Add(frame);}
+        return base.WriteAsync(buffer,token);
+    }
+}
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);
 sealed class NativeClient:IDisposable

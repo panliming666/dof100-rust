@@ -97,9 +97,9 @@ jobs:
           export CSHARP_NPC_FAVOR_GIFT_JSON="$evidence/source.json"
           export RUST_NPC_FAVOR_GIFT_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-npc-favor-gift-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_NPC_FAVOR_GIFT_JSON" 2>&1 | tee "$evidence/source.log"
-          grep -F 'CSHARP_NPC_FAVOR_GIFT_PASS cases=19 reset=1' "$evidence/source.log"
+          grep -F 'CSHARP_NPC_FAVOR_GIFT_PASS cases=20 reset=1 boundaries=8' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test npc_favor_gift --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F 'NATIVE_NPC_FAVOR_GIFT_PASS cases=19 reset=1' "$evidence/rust.log"
+          grep -F 'NATIVE_NPC_FAVOR_GIFT_PASS cases=20 reset=1 boundaries=8' "$evidence/rust.log"
 
           python3 - <<'PY'
           import base64,hashlib,json,os,zlib
@@ -122,10 +122,11 @@ jobs:
           def rows(p):return {r['Id']:r for r in map(json.loads,p['Characters'])}
           def state(p,id):return json.loads(rows(p)[id]['StateJson'])
 
-          def check(e,reset=False):
+          def check(e,reset=False,boundary=False):
               before,after=e['Before'],e['After'];id=e['Role']
               if not reset and not e['Success']:
-                  assert before==after,e['Name']
+                  assert before==after,e.get('Name','boundary')
+                  if boundary:return
                   w=[wire(f) for f in e['Frames']]
                   code_value=102 if e['Name']=='sixth' else 1
                   assert w[0]==(bytes([1,38,3]),bytes([0,code_value,0]))
@@ -154,28 +155,47 @@ jobs:
               assert before['Accounts']==after['Accounts'] and before['Documents']==after['Documents']
               assert before['Globals']==after['Globals']
               assert {i:r for i,r in rows(before).items() if i!=id}=={i:r for i,r in rows(after).items() if i!=id}
-              if not reset:
+              if not reset and not boundary:
                   import struct
                   w=[wire(f) for f in e['Frames']]
                   ack=bytes([1,2])+struct.pack('<IHI B',int(npc),delta,old['points'],old['sent'])
                   assert w[0]==(bytes([1,38,3]),ack)
-                  assert [code(f) for f in w]==[806,14,488]
+                  assert [code(f) for f in w]==([806,14,561,488] if e['Name']=='active-quest' else [806,14,488])
                   n=w[1][1];assert n[:3]==bytes([0,1,0]) and int.from_bytes(n[3:5],'little')==slot and int.from_bytes(n[5:9],'little')==(10157249 if item[2] else 0xffffffff) and int.from_bytes(n[9:13],'little')==item[2]
-              else:
+              elif reset:
                   assert e['Blocked'] and state(e['Reconnect'],id)['npc_favor_cn']==state(after,id)['npc_favor_cn']
                   assert state(e['Reconnect'],id)['inventory']==state(after,id)['inventory']
                   assert not any(code(wire(f)) in (806,733,488,14,561) for f in e['Peer'])
           for d in (src,rust):
-              assert d['Complete'] and d['SourceCommit']==os.environ['SOURCE_COMMIT'] and d['RustCommit']==os.environ['RUST_COMMIT'] and len(d['Cases'])==19
+              assert d['Complete'] and d['SourceCommit']==os.environ['SOURCE_COMMIT'] and d['RustCommit']==os.environ['RUST_COMMIT'] and len(d['Cases'])==20 and len(d['Boundaries'])==8
               for e in d['Cases']:check(e)
               check(d['Reset'],True)
+              active=next(e for e in d['Cases'] if e['Name']=='active-quest')
+              assert state(active['Before'],active['Role'])['accepted_quests']==state(active['After'],active['Role'])['accepted_quests']==[3145]
+              for e in d['Boundaries']:
+                  check(e,boundary=True)
+                  expected=[806,14,561,488] if e['Success'] else [806,488,488,733]
+                  assert [code(wire(f)) for f in e['Frames']]==expected[:e['Index']]
+                  assert code(wire(e['FailedFrame']))==expected[e['Index']]
+                  assert e['After']['Revision']-e['Before']['Revision']==int(e['Success'])
+                  assert state(e['After'],e['Role'])['accepted_quests']==[3145]
+                  assert json.loads(e['Selected']['StateJson'])==state(e['After'],e['Role'])
+                  for field in ('inventory','npc_favor_cn','accepted_quests'):
+                      assert state(e['Reconnect'],e['Role'])[field]==state(e['After'],e['Role'])[field]
+
           for a,b in zip(src['Cases'],rust['Cases']):
               assert (a['Name'],a['Role'],a['Body'],a['Success'],a['Fault'])==(b['Name'],b['Role'],b['Body'],b['Success'],b['Fault'])
               assert [wire(f) for f in a['Frames']]==[wire(f) for f in b['Frames']]
               assert a['After']['Revision']-a['Before']['Revision']==b['After']['Revision']-b['Before']['Revision']
               if a['Role']:assert state(a['After'],a['Role'])['npc_favor_cn']==state(b['After'],b['Role'])['npc_favor_cn']
           assert wire(src['Reset']['Reselect'])==wire(rust['Reset']['Reselect'])
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':19,'reset':1,'scope':'C806 operation 2 only: original 10157249 deterministic gift to NPC1/2/308; ordinary untimed quest bag; no challenge credit','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          assert [wire(f) for f in src['Active']['Frames']]==[wire(f) for f in rust['Active']['Frames']]
+          for a,b in zip(src['Boundaries'],rust['Boundaries']):
+              assert (a['Account'],a['Index'],a['Role'],a['Success'],a['Body'])==(b['Account'],b['Index'],b['Role'],b['Success'],b['Body'])
+              for key in ('Accept','Frames'):assert [wire(f) for f in a[key]]==[wire(f) for f in b[key]]
+              for key in ('FailedFrame','Favor','Quest'):assert wire(a[key])==wire(b[key])
+
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':20,'reset':1,'boundaries':8,'scope':'C806 operation 2 only: original 10157249 deterministic gift to NPC1/2/308; ordinary untimed quest bag; no challenge credit','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
           paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_NPC_FAVOR_GIFT_INDEPENDENT_PASS',proof)
           PY
