@@ -756,10 +756,10 @@ fn run_career_preview(
             // Source permits a local return even after its selected owner was
             // retired. Only the authenticated cached role is readable; the
             // remember helper independently requires live ownership.
-            if !session
+            if session
                 .selected
                 .as_ref()
-                .is_some_and(|row| session.account.as_deref() == Some(row.account_id.as_str()))
+                .is_none_or(|row| session.account.as_deref() != Some(row.account_id.as_str()))
             {
                 send(writer, 1, 42, &[0, 20, 0])?;
                 return Ok(true);
