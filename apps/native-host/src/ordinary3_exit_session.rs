@@ -24,11 +24,17 @@ fn planned(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     body: &[u8],
-    context: &Ordinary3ExitContext<'_, '_>,
+    route: (&Ordinary3ExitContext<'_, '_>, bool),
     rest_ok: bool,
     title_ok: bool,
 ) -> Result<Ordinary3ExitPlan, StoreError> {
-    ordinary3_exit::plan(
+    let (context, after_card_attempt) = route;
+    let planner = if after_card_attempt {
+        ordinary3_exit::plan_after_card_attempt
+    } else {
+        ordinary3_exit::plan
+    };
+    planner(
         snapshot,
         row,
         body,
@@ -49,12 +55,55 @@ pub fn prepare_exit(
     body: &[u8],
     context: &Ordinary3ExitContext<'_, '_>,
     cache: Option<&TownRestCache>,
+    monotonic: impl FnMut() -> Result<i64, StoreError>,
+) -> Result<OrdinaryExitStep, StoreError> {
+    prepare_exit_route(
+        store,
+        snapshot,
+        row,
+        body,
+        (context, false),
+        cache,
+        monotonic,
+    )
+}
+
+/// Continue the original C42 only after its preceding card helper has actually
+/// returned. A failed free-card attempt still reaches C42; no claimed flag is
+/// manufactured to bypass the ordinary plan's unprocessed-card guard.
+pub fn prepare_exit_after_card_attempt(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &Ordinary3ExitContext<'_, '_>,
+    cache: Option<&TownRestCache>,
+    monotonic: impl FnMut() -> Result<i64, StoreError>,
+) -> Result<OrdinaryExitStep, StoreError> {
+    prepare_exit_route(
+        store,
+        snapshot,
+        row,
+        body,
+        (context, true),
+        cache,
+        monotonic,
+    )
+}
+
+fn prepare_exit_route(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    route: (&Ordinary3ExitContext<'_, '_>, bool),
+    cache: Option<&TownRestCache>,
     mut monotonic: impl FnMut() -> Result<i64, StoreError>,
 ) -> Result<OrdinaryExitStep, StoreError> {
     if snapshot.account.id != row.account_id || !snapshot.characters.iter().any(|r| r == row) {
         return Err(StoreError::RevisionConflict);
     }
-    let first = planned(snapshot, row, body, context, true, true)?;
+    let first = planned(snapshot, row, body, route, true, true)?;
     let mut physical = row.clone();
     let mut committed = snapshot.clone();
     let mut rest_failed = None;
@@ -71,7 +120,7 @@ pub fn prepare_exit(
             Err(e) => return Err(e),
         }
     }
-    let after_rest = planned(snapshot, row, body, context, rest_failed.is_none(), true)?;
+    let after_rest = planned(snapshot, row, body, route, rest_failed.is_none(), true)?;
     // Source resets the timer here, before attempting the independent title save.
     let reset_tick = after_rest
         .town_rest_reset
@@ -93,7 +142,7 @@ pub fn prepare_exit(
         snapshot,
         row,
         body,
-        context,
+        route,
         rest_failed.is_none(),
         title_failed.is_none(),
     )?;
