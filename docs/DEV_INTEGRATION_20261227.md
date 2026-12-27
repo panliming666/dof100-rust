@@ -320,3 +320,13 @@ artifact `17962991268`，ZIP SHA256 `f7642bf02c599ce5b0872c1db5549c82dbd91ebf430
 已新增完全独立的 `rust-native-focus.yml`，selection/combat/cards三个runner各自生成同提交的真实C#参考，再执行各自完整专项。首轮 [Actions 52086165232](https://github.com/panliming666/dof100-rust/actions/runs/52086165232) 的selection 23项全绿，约4分钟，combat/cards仍有实际失败交验收组处理；原全量门禁仍是合入条件。selection artifact17966836493，ZIP SHA256 `3d8701278fdf9b862563db3f0fef6f4df88b94c7c5aeb64dffa13768e17ac7a0`。快线避免每项重复解析约288MB全Source，没有用旧附件冒充新Source。
 
 主候选 `51ba7c44e1578e7bc09dbc9ba1fd9b4de66afcbf` 为121项，已将分段C4服务接入实际game入口，包含SharedState→Selected→Unregister/实际LeaveRest回传snapshot→各次保存与发包。全角色与owner snapshot在同一事务读取，Scene、公会圈、HUD和共享auction缓存随实际publication采用。尚未覆盖的旧档案继续使用原已验证入口，未宣称所有C4范围完成。TCP档案导入显式记录原Source的auction cache reset，并在对应Rust fixture重启host，保留全部协议/持久化核对而不给生产缓存新增SQL重载入口。真实C4→C4的HUD/休息保存SQL和包边界已加入候选，等待Actions；公共城镇恢复和更多跨角色边界仍在独立开发。
+
+## 开发与验证分流后的实际反馈
+
+按用户要求，当前三个调度会话下共九个子agent：四个继续必要主流程开发，五个承担快线、失败修复和证据核对。开发不等待CI；主调度统一推送、完整门禁、核对远端dev及合入。新增整合引用 `integration/native-login-town` 保留本轮独立候选，原 `integration/dev-csharp-session` 和固定106项引用均保留，不追加分支删除。
+
+`0e7926a75d7fb16046ab7c16b0d3202189640499` 的 [Actions 52088773835](https://github.com/panliming666/dof100-rust/actions/runs/52088773835) 在约四分钟反馈：selection22/26、combat11/12、cards14/16，共47/54。三个profile均实际运行当前C#源并核对提交和覆盖摘要；七项失败不作为通过。附件selection17968012013/combat17967912570/cards17967896994，ZIP SHA256依次为 `2dc11c498bc59b089094dd03468d613c55351b39f4a3e39314d29f39c0e61e78`、`e139c31e4b0e62dfdc27b88fd5667923b986d60d995c6f59bc836f42e5239228`、`93185ed8577d10e49791cf4ab8aa81fd1c816cc3ddbc64e91cb9f7da29f7c88e`。
+
+后续修复保留全部帧和持久状态核对：正固定池逆投影恢复原缺失/null背包；重复C4保留真实连接序号；拾取拒绝从完整16字节包头后读取；每次邮件创建分别重放源实际采样时间。原C46的N32通过SendToSession捕获失败，仍冻结牌局并提交经验，下一直接结果发送才因已失败传输停止；服务按此保留独立提交。C4库存发送先于Arad初始化，提前计算后段通知导致的错误单独修复。ChallengeState字典追加顺序仍由验收组处理，不通过删除字段或跳过断言掩盖。
+
+下一候选注册126项全量门禁及扩展快线，加入真实翻牌完整派发、旧拾取回执、六条C39发送失败、七条C46发送失败、七条C4发送失败和旧Roster隐藏固定池版号边界。宿主在采用新增C4服务前核对真实缓存Roster；缺少隐藏token证明时保留原入口。新范围均待同提交Actions复验，尚未计入已验证dev。刷新远端确认C# dev仍为68d38、Rust dev仍为c79c9c2；所有应用执行、编译及测试继续只在Actions。
