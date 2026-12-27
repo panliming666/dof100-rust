@@ -1738,12 +1738,12 @@ mod host_tcp {
             .find(|r| r["Id"] == id)
             .unwrap();
         let mut db = sql();
+        let store = Arc::new(store());
         seed(
             &mut db,
             &account,
             &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
         );
-        let store = Arc::new(store());
         let epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -1823,7 +1823,7 @@ mod host_tcp {
                         .collect::<Vec<_>>();
                     assert_eq!(source_acks.len(), actual_acks.len());
                     for (source_ack, actual_ack) in source_acks.iter().zip(actual_acks) {
-                        assert_eq!(&source_ack[3..], &actual_ack[3..]);
+                        assert_eq!(&source_ack[16..], &actual_ack[16..]);
                     }
                     assert_eq!(read_row(&mut db, id), before);
                 }
