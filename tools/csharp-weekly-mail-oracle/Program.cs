@@ -193,6 +193,8 @@ async Task Claim(NativeClient c,string label,string owner,int roleId,string name
     claims++;
 }
 try{
+    using(var c=await Open("expired","expired")){await Select(c,0,"expired");
+        await Claim(c,"expired","expired",roles["expired"][0].Id,"expired-original-30-day-mail",Extract(MailId("expired",490022652)),0,docDelta:0);await Release(c,"expired");}
     using(var c=await Open("normal","normal")){
         await Select(c,1,"normal");ulong w1=MailId("normal",490022652),w2=MailId("normal",490022653),w3=MailId("normal",490022654);
         await Claim(c,"normal","normal",roles["normal"][1].Id,"sibling-cannot-claim",Extract(w1),0,docDelta:0);
@@ -221,8 +223,7 @@ try{
     }
     using(var c=await Open("last","last")){await Select(c,0,"last");int id=roles["last"][0].Id;
         await Claim(c,"last","last",id,"week7-after-event-closed-quickbar-full",Extract(MailId("last",490022658)),1,docDelta:1);await Release(c,"last");}
-    using(var c=await Open("expired","expired")){await Select(c,0,"expired");
-        await Claim(c,"expired","expired",roles["expired"][0].Id,"expired-original-30-day-mail",Extract(MailId("expired",490022652)),0,docDelta:0);await Release(c,"expired");}
+
     ulong rstMail=MailId("rst",490022652);int rstId=roles["rst"][0].Id;
     using(var c=await Open("rst","rst")){
         await Select(c,0,"rst");var before=Capture();long now=Now();byte[] body=Extract(rstMail);
