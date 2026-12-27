@@ -5,6 +5,7 @@ using FreshRoot;
 internal static class NativeOrdinaryThreeSettlementOracle
 {
     private const BindingFlags StaticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
+    internal static object Metadata()=>Metadata(new CharRow(1,"ordinary_settlement_metadata",0,"settlement",1,0,CharStore.NewState(0,1,0)));
     internal static object Metadata(CharRow prototype){
         var source=typeof(DungeonRewards);
         var original=((Lazy<DungeonRewards.Gear[]>)source.GetField("CardGear",StaticPrivate)!.GetValue(null)!).Value;
