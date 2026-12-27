@@ -2705,13 +2705,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 post.fatigue_before = session.selected.clone();
             }
             if let Some(row) = session.selected.as_ref()
-                && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1107 | 1715)
+                && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1715)
                 && !crate::skin_slot_unlock::matches(packet.key.opcode, &packet.body)
-                && !(packet.key.opcode == 681
-                    && packet
-                        .body
-                        .get(..4)
-                        .is_some_and(|v| v == 2208u32.to_le_bytes()))
                 && services
                     .online
                     .lock()

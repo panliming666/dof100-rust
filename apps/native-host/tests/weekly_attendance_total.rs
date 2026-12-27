@@ -52,7 +52,7 @@ impl Client {
         }
         frame
     }
-    fn send(&mut self, opcode: u16, body: &[u8]) {
+    fn encode(&mut self, opcode: u16, body: &[u8]) -> Vec<u8> {
         let mut packet = vec![1];
         packet.extend(opcode.to_le_bytes());
         packet.extend((13u32 + body.len() as u32).to_le_bytes());
@@ -62,7 +62,18 @@ impl Client {
         packet.extend_from_slice(body);
         let checksum = dof100_wire::checksum(&packet[11..]);
         packet[7..11].copy_from_slice(&checksum.to_le_bytes());
+        packet
+    }
+    fn send(&mut self, opcode: u16, body: &[u8]) {
+        let packet = self.encode(opcode, body);
         self.stream.write_all(&packet).unwrap();
+    }
+    fn send_many(&mut self, requests: &[(u16, &[u8])]) {
+        let packets: Vec<_> = requests
+            .iter()
+            .flat_map(|(op, b)| self.encode(*op, b))
+            .collect();
+        self.stream.write_all(&packets).unwrap();
     }
     fn exchange(&mut self, opcode: u16, body: &[u8]) -> Vec<Vec<u8>> {
         self.send(opcode, body);
@@ -445,12 +456,28 @@ fn source_weekly_attendance_total() {
     // Source and native may assign different IDs globally due independent
     // boundary test ordering; compare each actual row's mail properties and
     // card receipts, and assert unique monotonic IDs in each fixture.
+    let duplicate;
     {
         let mut c = connect(auth_address, address, session(&source, "three"));
         let early = scope(&c.exchange(681, &body()));
         assert_eq!(early.len(), 1);
         assert_eq!(early[0][16], 0);
         select(&mut c, 0);
+        {
+            let mut d = connect(auth_address, address, session(&source, "duplicate"));
+            let before = snapshot(&mut sql);
+            d.send_many(&[(4, &[0, 0]), (1107, &[0; 13]), (681, &body())]);
+            let mut end = [0];
+            match d.stream.read(&mut end) {
+                Ok(0) => {}
+                Err(e) if e.kind() == io::ErrorKind::ConnectionReset => {}
+                other => panic!("duplicate queued activity must retire: {other:?}"),
+            }
+            let after = snapshot(&mut sql);
+            assert_eq!(before, after);
+            duplicate = json!({"Account":"three","Before":before,"After":after,"Frames":[]});
+        }
+
         for name in ["third", "repeat"] {
             cases.push(case(&mut c, &mut sql, &source, name));
         }
@@ -586,13 +613,15 @@ fn source_weekly_attendance_total() {
     drop(game);
     drop(auth);
     assert_eq!(cases.len(), 29);
-    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Boundaries":boundaries,"Reset":reset,"Race":race});
+    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Boundaries":boundaries,"Reset":reset,"Race":race,"Duplicate":duplicate});
     std::fs::write(
         std::env::var("RUST_WEEKLY_ATTENDANCE_TOTAL_EVIDENCE").unwrap(),
         serde_json::to_vec(&evidence).unwrap(),
     )
     .unwrap();
-    println!("NATIVE_WEEKLY_ATTENDANCE_TOTAL_PASS cases=29 boundaries=5 reset=1 race=1");
+    println!(
+        "NATIVE_WEEKLY_ATTENDANCE_TOTAL_PASS cases=29 boundaries=5 reset=1 race=1 duplicate=1"
+    );
 }
 fn publisher_frame(packet: &dof100_native_host::town_entry::EntryPacket) -> Vec<u8> {
     dof100_wire::encode_native_server_packet(

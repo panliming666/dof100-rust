@@ -72,7 +72,7 @@ var initial=Capture();var pending=new AuthPending();var auth=new AuthHttpHost(st
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
-var sessions=new List<object>();var cases=new List<object>();var boundaries=new List<object>();object? reset=null;object? closed=null;object? race=null;
+var sessions=new List<object>();var cases=new List<object>();var boundaries=new List<object>();object? reset=null;object? closed=null;object? race=null;object? retired=null;object? duplicate=null;
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 JsonNode Card(Physical p,string owner)=>JsonNode.Parse(p.Documents.Single(d=>d.Key=="auction-mailbox").Raw)!["Festivals"]![owner]!["Weekly03"]!;
 void Sql(string statement){using var conn=new MySqlConnection(connection);conn.Open();using var cmd=new MySqlCommand(statement,conn);cmd.ExecuteNonQuery();}
@@ -125,7 +125,16 @@ byte[] Body(int length=16,int action=0){var b=new byte[length];if(length>=4)BitC
 try
 {
     byte[] body=Body();
-    using(var c=await Open("three","three")){var early=Scope(await c.Exchange(681,body));if(early.Length!=1||early[0][16]!=0)throw new InvalidDataException("Unselected total");await Select(c,0);await Case(c,"three","third",body,1);await Case(c,"three","repeat",body,0);await c.Exchange(7,[]);await Select(c,1);await Case(c,"three","other-role-repeat",body,0);await c.Exchange(7,[]);}
+    using(var c=await Open("three","three")){var early=Scope(await c.Exchange(681,body));if(early.Length!=1||early[0][16]!=0)throw new InvalidDataException("Unselected total");await Select(c,0);
+        using(var d=await Open("three","duplicate"))
+        {
+            var before=Capture();using var token=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            await d.SendMany([(4,new byte[2]),(1107,new byte[13]),(681,body)],token.Token);
+            var frames=new List<byte[]>();try{while(true)frames.Add(await d.Read(token.Token));}catch(EndOfStreamException){}catch(IOException){}
+            var after=Capture();if(frames.Count!=0||JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidDataException("Duplicate queued activity commands not retired");
+            duplicate=new{Account="three",Before=before,After=after,Frames=frames.ToArray()};
+        }
+await Case(c,"three","third",body,1);await Case(c,"three","repeat",body,0);await c.Exchange(7,[]);await Select(c,1);await Case(c,"three","other-role-repeat",body,0);await c.Exchange(7,[]);}
     using(var c=await Open("both","both")){await Select(c,0);await Case(c,"both","both",body,2);await Case(c,"both","both-repeat",body,0);await c.Exchange(7,[]);}
     using(var c=await Open("six","six")){await Select(c,0);await Case(c,"six","six",body,1);await Case(c,"six","six-repeat",body,0);await c.Exchange(7,[]);}
     foreach(var owner in new[]{"low","short","past","future"})using(var c=await Open(owner,owner)){await Select(c,0);await Case(c,owner,owner,body,owner=="past"?2:0);await c.Exchange(7,[]);}
@@ -174,13 +183,26 @@ try
         if(winner<0||scopes.Count(fs=>fs.Any(f=>f[0]==1&&Opcode(f)==681&&f[16]==1))!=1||Claimed(after,"race")!=72||Mails(after,"race")!=2)throw new InvalidDataException("Race");
         race=new{Account="race",Before=before,After=after,Winner=winner,Frames=scopes,Grants=2};await a.Exchange(7,[]);await b.Exchange(7,[]);
     }
+    {
+        using var stream=new MemoryStream();
+        var s=new GameSession{Authed=true,Account="short",Roster=store.ListCharacters("short"),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+        await(Task)dispatch.Invoke(game,[stream,s,"retired-setup",(ushort)4,new byte[2]])!;
+        unregister.Invoke(game,[s]);if(s.Selected==null)throw new InvalidDataException("Source retired selected expected");
+        stream.SetLength(0);stream.Position=0;var before=Capture();
+        await(Task)dispatch.Invoke(game,[stream,s,"retired-stamp",(ushort)1107,new byte[13]])!;
+        await(Task)dispatch.Invoke(game,[stream,s,"retired-total",(ushort)681,body])!;
+        var raw=stream.ToArray();var frames=new List<byte[]>();for(int at=0;at<raw.Length;){int n=BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(at+3));frames.Add(raw.AsSpan(at,n).ToArray());at+=n;}
+        var after=Capture();
+        if(frames.Count!=2||frames[0][16]!=0||frames[0][17]!=20||Opcode(frames[0])!=1107||frames[1][16]!=0||frames[1][17]!=20||Opcode(frames[1])!=681||JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidDataException("Original retired owner Fail20 pair");
+        retired=new{Account="short",Before=before,After=after,Frames=frames.ToArray()};
+    }
     var cfg0=game.Activities.Read();closed=game.Activities.Update(cfg0.Revision,false,cfg0.Events);
     using(var c=await Open("short","closed")){await Select(c,0);await Case(c,"short","closed",body,0);await c.Exchange(7,[]);}
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=29||boundaries.Count!=5||reset==null||race==null||closed==null)throw new InvalidDataException("Incomplete total fixture "+cases.Count);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Closed=closed,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Week=week,Sessions=sessions,Cases=cases,Boundaries=boundaries,Reset=reset,Race=race,Complete=true}));
-Console.WriteLine("CSHARP_WEEKLY_ATTENDANCE_TOTAL_SOURCE_PASS cases=29 boundaries=5 reset=1 race=1 SQL=actual TCP=actual");
+if(cases.Count!=29||boundaries.Count!=5||reset==null||race==null||closed==null||retired==null||duplicate==null)throw new InvalidDataException("Incomplete total fixture "+cases.Count);
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Closed=closed,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Week=week,Sessions=sessions,Cases=cases,Boundaries=boundaries,Reset=reset,Race=race,Retired=retired,Duplicate=duplicate,Complete=true}));
+Console.WriteLine("CSHARP_WEEKLY_ATTENDANCE_TOTAL_SOURCE_PASS cases=29 boundaries=5 reset=1 race=1 duplicate=1 retired=2 SQL=actual TCP=actual");
 sealed class FaultStream:MemoryStream
 {
     int fail=-1,at;
@@ -204,13 +226,15 @@ sealed class NativeClient:IDisposable
     public TcpClient Client{get;}=new();
     ushort sequence;
     public async Task<byte[]> Read(CancellationToken token)=>await Wire.ReadServerFrameAsync(Client.GetStream(),token);
-    public async Task Send(ushort opcode,byte[] body,CancellationToken token)
+    private byte[] Encode(ushort opcode,byte[] body)
     {
         byte[] frame=new byte[13+body.Length];frame[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(1),opcode);
         BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(3),frame.Length);BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(11),sequence++);
         body.CopyTo(frame,13);BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(7),Wire.Checksum(frame.AsSpan(11)));
-        await Client.GetStream().WriteAsync(frame,token);
+        return frame;
     }
+    public async Task Send(ushort opcode,byte[] body,CancellationToken token)=>await Client.GetStream().WriteAsync(Encode(opcode,body),token);
+    public async Task SendMany((ushort Op,byte[] Body)[] requests,CancellationToken token)=>await Client.GetStream().WriteAsync(requests.SelectMany(r=>Encode(r.Op,r.Body)).ToArray(),token);
     public async Task<byte[][]> Exchange(ushort opcode,byte[] body)
     {
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));await Send(opcode,body,timeout.Token);await Send(637,[],timeout.Token);
