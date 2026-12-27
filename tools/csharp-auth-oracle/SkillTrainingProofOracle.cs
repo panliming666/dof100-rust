@@ -155,7 +155,7 @@ internal static class NativeSkillTrainingProofOracle
             state["skills"]=JsonSerializer.SerializeToNode(SkillBranches.Initial(CharStore.NormalizeCareer(spec.Job,spec.Grow),spec.Level,spec.Job));state["sp_spent"]=0;
             state["completed_quests"]=new JsonArray();
             switch(spec.Variant){
-                case 1:case 15:
+                case 1:
                     var ranks=state["skills"]!.Deserialize<int[][]>()!;
                     ranks.Single(r=>r[0]==179)[1]=9;
                     state["skills"]=JsonSerializer.SerializeToNode(ranks);state["sp_spent"]=20;break;
@@ -181,6 +181,23 @@ internal static class NativeSkillTrainingProofOracle
             var sibling=fixture.Store.ListCharacters(row.AccountId).First(r=>r.Id!=row.Id);
             if(spec.Variant>=14)row=SetCube(row.Id,spec.Variant==18?0:60);
             if(spec.Variant==6)SetContract(fixture.Store,row.AccountId,DateTimeOffset.UtcNow.ToUnixTimeSeconds()+7200);
+            if(spec.Variant==15){
+                // The refund fixture starts at the exact physical state of
+                // two successful original C29 learns, not an unsorted seed.
+                using var prepStream=new MemoryStream();
+                var prep=new GameSession{Authed=true,Account=row.AccountId,Selected=row,Roster=fixture.Store.ListCharacters(row.AccountId),Phase="Town",Perks=SoloPerks.Legacy,GamePort=10019,Stream=prepStream};
+                var prepGame=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());register.Invoke(prepGame,[prep]);
+                for(int n=0;n<2;n++){
+                    prepStream.Position=0;prepStream.SetLength(0);
+                    var args=new object?[core.GetParameters().Length];args[0]=prepStream;args[1]=prep;args[2]="skill-training-proof-paid-prefix";args[3]=(ushort)29;args[4]=Body(0,0,(179,0,1));
+                    await (Task)core.Invoke(prepGame,args)!;
+                    prepStream.Position=0;var first=await Wire.ReadServerFrameAsync(prepStream,CancellationToken.None);var panel=await Wire.ReadServerFrameAsync(prepStream,CancellationToken.None);
+                    if(first[0]!=1||BitConverter.ToUInt16(first,1)!=29||first[16]!=1||panel[0]!=0||BitConverter.ToUInt16(panel,1)!=19||prepStream.Position!=prepStream.Length)
+                        throw new InvalidDataException("Original paid prefix failed "+n);
+                }
+                row=prep.Selected!;
+                if(CharStore.GetSkills(row)[179].Level!=9||CharStore.GetSpSpent(row)!=20)throw new InvalidDataException("Original paid prefix incorrect");
+            }
             byte[] body=spec.Body;
             if(spec.Variant==9) {
                 var skills=CharStore.GetSkills(row);
