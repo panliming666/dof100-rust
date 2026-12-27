@@ -49,20 +49,20 @@ internal static class NativeSelectionFaultTcpOracle
         }
         if(stage is "Perks" or "LegacyFragments" or "GraveDocument"){
             var current=Rows(db).Single(r=>r.Id==id);
-            var state=JsonNode.Parse(current.StateJson)!.AsObject();
+            var targetState=JsonNode.Parse(current.StateJson)!.AsObject();
             // Keep the highest-level delivery unrelated to these three failures.
-            state["level100_highest_mail_sent"]=true;
+            targetState["level100_highest_mail_sent"]=true;
             if(stage=="Perks"){
-                state["fatigue_day"]=CharStore.FatigueDay(DateTimeOffset.UtcNow);
-                state["fatigue_limit"]=156;state["fatigue"]=156;
-                state.Remove("gm_room_fatigue");state.Remove("solo_black_diamond");
+                targetState["fatigue_day"]=CharStore.FatigueDay(DateTimeOffset.UtcNow);
+                targetState["fatigue_limit"]=156;targetState["fatigue"]=156;
+                targetState.Remove("gm_room_fatigue");targetState.Remove("solo_black_diamond");
             }
             if(stage=="LegacyFragments"){
-                var bag=state["inventory"]!.AsArray();
+                var bag=targetState["inventory"]!.AsArray();
                 if(bag.Any(e=>e![0]!.GetValue<int>()==121))throw new InvalidDataException("legacy fragment spare slot unavailable");
                 bag.Add(new JsonArray(121,490017334,2));
             }
-            Replace(store,current with{StateJson=state.ToJsonString()});
+            Replace(store,current with{StateJson=targetState.ToJsonString()});
             if(stage=="Perks"){
                 var next=File(store).GetType().GetMethod("StageRoster")!.Invoke(File(store),null)!;
                 var settings=JsonSerializer.SerializeToNode(Property(store,"RoomControl")) as JsonObject??new JsonObject();
@@ -75,9 +75,9 @@ internal static class NativeSelectionFaultTcpOracle
                 var bytes=store.ReadNativeDocument("auction-mailbox");
                 var document=bytes==null?new JsonObject{["Mails"]=new JsonArray()}:JsonNode.Parse(bytes)!.AsObject();
                 var day=DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber;
-                var account=NativeFestivalOracle.FullAccount(new JsonObject{["Grave"]=new JsonObject{["Week"]=(day-3)/7,["Due"]=new JsonObject{[id.ToString()]=new JsonObject{["Amount"]=25,["Jar"]=490020889}}}});
+                var festivalAccount=NativeFestivalOracle.FullAccount(new JsonObject{["Grave"]=new JsonObject{["Week"]=(day-3)/7,["Due"]=new JsonObject{[id.ToString()]=new JsonObject{["Amount"]=25,["Jar"]=490020889}}}});
                 document["Festivals"]??=new JsonObject();
-                document["Festivals"]![owner]=account;
+                document["Festivals"]![owner]=festivalAccount;
                 store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(document));
             }
         }
