@@ -253,3 +253,5 @@ jobs:
           name: native-town-presence-${{ github.sha }}-${{ github.run_attempt }}
           path: artifacts/town-presence
           if-no-files-found: error
+
+# Dedicated source town party scene parity ref.
