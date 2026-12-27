@@ -495,7 +495,11 @@ fn run(service: bool) {
     let data = &source["Game"]["TownRest"];
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
-    let store = NativeMysqlStore::initialize_empty(config()).unwrap();
+    let store = match NativeMysqlStore::initialize_empty(config()) {
+        Ok(store) => store,
+        Err(StoreError::AlreadyInitialized) => NativeMysqlStore::open(config()).unwrap(),
+        Err(error) => panic!("isolated rest schema initialization failed: {error}"),
+    };
     let mut sql = sql();
     let mut counts = Counts {
         service,
