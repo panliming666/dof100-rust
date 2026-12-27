@@ -134,3 +134,5 @@ pub(crate) mod terranium_purchase;
 mod selection_native_transport_test;
 
 pub(crate) mod level_gold_shop;
+
+pub(crate) mod seria_gold_shop;

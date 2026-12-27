@@ -3611,6 +3611,60 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 send(&mut writer, 1, 21, &[0, 4, 0])?;
                 continue;
             }
+            if packet.key.opcode == 21 && crate::seria_gold_shop::request(&packet.body) {
+                let owner = current_town_owner(&session, services)?;
+                let context = crate::terranium_sale::Context {
+                    selected: session.selected.as_ref(),
+                    owner,
+                    runtime: &session.room_runtime,
+                    window: None,
+                    now: (now / 1000) as i64,
+                };
+                let fixed = session
+                    .selected
+                    .as_ref()
+                    .and_then(|row| session.roster_authority.get(&row.id))
+                    .and_then(|view| view.fixed_revision);
+                let outcome =
+                    crate::seria_gold_shop::execute(&services.store, &context, &packet.body, fixed)
+                        .map_err(db)?;
+                if let Some(saved) = outcome.saved.as_ref() {
+                    session.selected = Some(saved.character.clone());
+                    session.owner_snapshot = Some(saved.snapshot.clone());
+                    session.room_runtime.accepted_quests =
+                        crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                            .map_err(db)?;
+                    if let Some(row) = session
+                        .roster
+                        .iter_mut()
+                        .find(|r| r.id == saved.character.id)
+                    {
+                        *row = saved.character.clone();
+                        session.roster_authority.insert(
+                            row.id,
+                            crate::selection_session::RequestedRoster::from_physical(
+                                &saved.snapshot,
+                                row,
+                            )
+                            .map_err(db)?,
+                        );
+                    }
+                }
+                crate::seria_gold_shop::publish(outcome, (now / 1000) as i64, |p| {
+                    writer
+                        .write_packet(
+                            MessageKey {
+                                class: p.class,
+                                opcode: p.opcode,
+                            },
+                            &p.body,
+                            p.compressed,
+                        )
+                        .map_err(|_| StoreError::Unavailable)
+                })
+                .map_err(db)?;
+                continue;
+            }
             if packet.key.opcode == 21 && crate::level_gold_shop::request(&packet.body) {
                 let owner = current_town_owner(&session, services)?;
                 let context = crate::terranium_sale::Context {
@@ -6612,3 +6666,7 @@ pub(crate) mod game_career_preview_owner_proof;
 #[cfg(test)]
 #[path = "game_level_gold_shop_proof.rs"]
 mod game_level_gold_shop_proof;
+
+#[cfg(test)]
+#[path = "game_seria_gold_proof.rs"]
+mod game_seria_gold_proof;
