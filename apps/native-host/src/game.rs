@@ -630,6 +630,19 @@ pub fn login_body(peer: u32, config: &NativeGameConfig) -> Vec<u8> {
     body.extend([0; 20]);
     body
 }
+fn native_options_feedback(writer: &mut SharedWriter, text: &str) -> io::Result<()> {
+    let text = profile()?
+        .encode_text(text)
+        .map_err(|_| io::Error::other("native options feedback"))?;
+    for kind in [2, 3] {
+        let mut body = vec![kind];
+        body.extend((text.len() as u32).to_le_bytes());
+        body.extend(&text);
+        send(writer, 0, 488, &body)?;
+    }
+    Ok(())
+}
+
 fn retry(writer: &mut SharedWriter, session: &mut Session) -> io::Result<()> {
     session.list_due = Some(0);
     send(writer, 1, 8, &[0, 1, 0])?;
@@ -5271,6 +5284,71 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.entry_quest_pending = false;
                     send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
                     publish_roster(&mut writer, &mut session, services, now)?;
+                }
+                197 | 198 | 368 | 439 | 1932 => {
+                    if let Some(owner) = session.account.clone() {
+                        let selected = session.selected.clone();
+                        let allowed = if let Some(row) = selected.as_ref() {
+                            row.account_id == owner
+                                && services
+                                    .online
+                                    .lock()
+                                    .map_err(|_| io::Error::other("online session lock"))?
+                                    .get(&row.id)
+                                    == Some(&peer)
+                        } else {
+                            !matches!(packet.key.opcode, 198 | 439)
+                                && session.options_sent
+                                && matches!(
+                                    session.room_runtime.phase.as_str(),
+                                    "Connected" | "Roster" | "CharacterList"
+                                )
+                        };
+                        if allowed {
+                            if packet.key.opcode == 198
+                                && !crate::native_options_save::complete_binding_input(&packet.body)
+                            {
+                                native_options_feedback(
+                                    &mut writer,
+                                    "快捷键设置未完整收到，已保留上次设置。请重新保存。",
+                                )?;
+                            } else {
+                                match services.store.save_native_options(
+                                    &owner,
+                                    selected.as_ref().map(|r| r.id),
+                                    packet.key.opcode,
+                                    &packet.body,
+                                ) {
+                                    Ok(Some(snapshot)) => {
+                                        // This source save changes only account globals. Retain
+                                        // the actual connection's previously published raw roster
+                                        // authority; no invisible list refresh accompanies it.
+                                        session.owner_snapshot = Some(snapshot.clone());
+                                        if packet.key.opcode == 198
+                                            && let Some(row) = selected.as_ref()
+                                        {
+                                            let (_, bindings) =
+                                                crate::character_options::character_options(
+                                                    &snapshot, row,
+                                                )
+                                                .map_err(db)?;
+                                            send(&mut writer, 0, 440, &bindings)?;
+                                        }
+                                    }
+                                    Ok(None) => {}
+                                    Err(StoreError::Unavailable) => {
+                                        if selected.is_some() {
+                                            native_options_feedback(
+                                                &mut writer,
+                                                "游戏设置未能保存，已保留上次设置，请稍后重新保存。",
+                                            )?;
+                                        }
+                                    }
+                                    Err(error) => return Err(db(error)),
+                                }
+                            }
+                        }
+                    }
                 }
                 684 => {
                     let name = packet

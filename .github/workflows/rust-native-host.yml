@@ -300,6 +300,8 @@ jobs:
           parity selection_session_transaction actual_csharp_selection_cold_arad_clean_relogin_tcp selection-arad-cold-clean-relogin-tcp NATIVE_SELECTION_ARAD_COLD_CLEAN_RELOGIN_TCP_CSHARP_PASS
           require_marker CSHARP_SELECTION_ARAD_COLD_CLEAN_RELOGIN_SOURCE_PASS artifacts/auth/source.log
           parity selection_session_transaction actual_csharp_selection_early_roster_wait_tcp selection-login-wait-tcp NATIVE_SELECTION_LOGIN_WAIT_TCP_CSHARP_PASS
+          parity selection_session_transaction native_options_save_tcp::actual_csharp_native_options_save_tcp selection-native-options-save-tcp NATIVE_OPTIONS_SAVE_CSHARP_TCP_PASS
+          require_marker CSHARP_NATIVE_OPTIONS_SAVE_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_LOGIN_WAIT_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_session_transaction actual_csharp_selection_login_replay_race_tcp selection-login-race-tcp NATIVE_SELECTION_LOGIN_REPLAY_RACE_TCP_CSHARP_PASS
           require_marker CSHARP_SELECTION_LOGIN_REPLAY_RACE_TCP_SOURCE_PASS artifacts/auth/source.log

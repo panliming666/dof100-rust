@@ -49,6 +49,7 @@ pub mod mailbox_commands;
 pub mod main_bag_moves;
 pub mod main_bag_sort;
 pub mod medal_rune;
+pub(crate) mod native_options_save;
 mod online_delivery;
 pub mod ordinary3_card_dispatch;
 pub mod ordinary3_card_session;
