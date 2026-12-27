@@ -104,7 +104,12 @@ impl Peer {
         self.request(637, &[]);
         let mut frames = Vec::new();
         for _ in 0..512 {
-            let frame = self.frame().unwrap();
+            let frame = self.frame().unwrap_or_else(|error| {
+                panic!(
+                    "actual C{op} transport before barrier: {error}; frames={:?}",
+                    frames.iter().map(|f: &Vec<u8>| key(f)).collect::<Vec<_>>()
+                )
+            });
             if key(&frame) == (1, 637) {
                 return frames;
             }
@@ -272,6 +277,20 @@ fn actual_csharp_mail_null_through_native_tcp() {
     )
     .unwrap();
     seed(&mut sql, &source["Initial"]);
+    let initial_doc = document(&source["Initial"]).1;
+    for id in [1, 2, 6, 7, 8, 12, 13] {
+        let mail = initial_doc["Mails"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["Id"] == id)
+            .unwrap();
+        assert_eq!(
+            mail.get("ToAccount"),
+            Some(&Value::Null),
+            "source real explicit null"
+        );
+    }
     sql.query_drop("CREATE TABLE state_write_probe(n BIGINT NOT NULL) ENGINE=MyISAM")
         .unwrap();
     sql.query_drop("INSERT INTO state_write_probe VALUES(0)")

@@ -69,6 +69,9 @@ var operations=new List<object>();int peerIndex=0,cases=0;
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 JsonNode Doc(Physical p)=>JsonNode.Parse(p.Documents.Single(d=>d.Key=="auction-mailbox").Raw)!;
 JsonNode? Find(Physical p,ulong id)=>Doc(p)["Mails"]!.AsArray().FirstOrDefault(m=>m!["Id"]!.GetValue<ulong>()==id);
+foreach(ulong id in new ulong[]{1,2,6,7,8,12,13}){
+    var initialMail=(JsonObject)Find(initial,id)!;if(!initialMail.ContainsKey("ToAccount")||initialMail["ToAccount"]!=null)throw new InvalidDataException("Source actual physical row must contain explicit JSON null account");
+}
 long Revision(Physical p)=>p.Documents.Single(d=>d.Key=="auction-mailbox").Revision;
 void Sql(string statement){using var conn=new MySqlConnection(connection);conn.Open();using var cmd=new MySqlCommand(statement,conn);cmd.ExecuteNonQuery();}
 long Now()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

@@ -1,7 +1,7 @@
 //! C96 inbox projection and C134 header mutations over the authoritative auction
 //! document. Header edits never grant assets or change a character's inventory.
 use crate::{
-    mailbox::default_document,
+    mailbox::{default_document, recipient_account},
     store::{CharacterRecord, JourneyDocument, NativeMysqlStore, StoreError},
     town_entry::EntryPacket,
 };
@@ -33,7 +33,7 @@ fn id(v: &Value) -> u64 {
 }
 fn recipient(v: &Value, row: &CharacterRecord, now: i64) -> bool {
     number(v, "ToCharId") == i64::from(row.id)
-        && (string(v, "ToAccount").is_empty() || string(v, "ToAccount") == row.account_id)
+        && recipient_account(v).is_ok_and(|owner| owner.is_empty() || owner == row.account_id)
         && number(v, "ExpiresAt") > now
 }
 fn wallet(v: &Value) -> bool {
