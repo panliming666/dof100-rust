@@ -477,7 +477,8 @@ fn actual_legacy_alias_c4_through_native_tcp() {
     let before = world(&mut sql);
     let hash = source["Account"]["PasswordHash"].as_str().unwrap();
     assert!(matches!(
-        store.create_account(
+        dof100_native_host::store::AccountRepository::create_account(
+            store.as_ref(),
             orphan_id,
             hash,
             source["Cases"][0]["Selections"][0]["Now"].as_i64().unwrap()
