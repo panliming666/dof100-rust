@@ -610,6 +610,71 @@ fn actual_csharp_ordinary_three_two_entries_preserve_card_receipt_boundaries() {
         for entry in entries {
             kills += entry["Killed"].as_u64().unwrap();
             assert_eq!(entry["Killed"], 32);
+            // Original C70 requires the actual prior C69 scroll handshake.
+            // Compare both complete UI responses rather than forcing flags.
+            for (opcode, before_key, after_key, frames_key) in [
+                (69, "AfterResult", "AfterScroll", "ScrollFrames"),
+                (70, "AfterScroll", "AfterLayout", "LayoutFrames"),
+            ] {
+                let before: &Value = &entry[before_key];
+                let after: &Value = &entry[after_key];
+                let row: CharacterRecord = serde_json::from_value(before["Row"].clone()).unwrap();
+                let cards: OrdinaryCardState =
+                    serde_json::from_value(before["Cards"].clone()).unwrap();
+                let expected: OrdinaryCardState =
+                    serde_json::from_value(after["Cards"].clone()).unwrap();
+                let ticks = if opcode == 70 {
+                    let ticks = expected.round.as_ref().unwrap().deadline_ticks - 80_000_000;
+                    assert!(
+                        (entry["LayoutNowTicks"].as_i64().unwrap()
+                            ..=entry["UiClockAfterTicks"].as_i64().unwrap())
+                            .contains(&ticks)
+                    );
+                    ticks
+                } else {
+                    entry["ScrollNowTicks"].as_i64().unwrap()
+                };
+                let mut random = FreeChoice {
+                    card: 0,
+                    available: vec![0, 1, 2, 3],
+                    calls: 0,
+                };
+                let ui = dof100_native_host::ordinary3_settlement::plan_ui(
+                    &row,
+                    &cards,
+                    opcode,
+                    &[],
+                    &dof100_native_host::ordinary3_settlement::CardUiContext {
+                        phase: "Dungeon",
+                        dungeon_id: 3,
+                        settlement_published: true,
+                        current_owner: true,
+                        now_ticks: ticks,
+                        remaining_fatigue: entry["RemainingFatigue"].as_u64().unwrap() as u16,
+                        free_fatigue: entry["FreeFatigue"].as_bool().unwrap(),
+                    },
+                    &mut random,
+                )
+                .unwrap();
+                assert_eq!(random.calls, 0, "the original C46 already froze this round");
+                assert_eq!(ui.cards, expected);
+                let frames = entry[frames_key].as_array().unwrap();
+                assert_eq!(ui.packets.len(), frames.len());
+                for (packet, frame) in ui.packets.iter().zip(frames) {
+                    let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+                    let native = encode_native_server_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        u16::from_le_bytes(frame[11..13].try_into().unwrap()),
+                        &packet.body,
+                        packet.compressed,
+                    )
+                    .unwrap();
+                    assert_eq!(native, frame, "complete original C69/C70 initialization");
+                }
+            }
             let selection: OrdinaryCardState =
                 serde_json::from_value(entry["AfterSelection"]["Cards"].clone()).unwrap();
             assert_eq!(
