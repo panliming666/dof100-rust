@@ -215,7 +215,7 @@ try{
         if(owner=="offaba")await Mutate(c,owner,true,true);
         var motion=Walk(1060,494);var beforeWalk=Capture();var moveFrames=await c.Exchange(35,motion);var afterWalk=Capture();
         var s=online[id];if(s.X!=1060||s.Y!=494||beforeWalk.Revision!=afterWalk.Revision||State(afterWalk,id)["last_public_town"]!["X"]!.GetValue<int>()!=1050)throw new InvalidDataException("Source C35 must only update runtime");
-        long selected=s.Selected!.FixedMaterialRevision;bool fault=owner=="offfault",saved=owner=="offline";
+        long? selected=s.Selected!.FixedMaterialRevision;bool fault=owner=="offfault",saved=owner=="offline";
         if(fault)Trigger(id,false);
         try{
             c.Client.Client.Shutdown(SocketShutdown.Send);
