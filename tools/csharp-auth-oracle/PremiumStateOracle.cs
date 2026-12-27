@@ -106,7 +106,7 @@ internal static class NativePremiumStateOracle
             }
         var bodyCases=new List<object>();var premiumList=typeof(GameServer).GetMethod("PremiumList",BindingFlags.Static|BindingFlags.NonPublic)!;
         foreach(int count in new[]{0,1,2,254,255,256}){
-            var entries=Enumerable.Range(0,count).Select(i=>((byte)i,i%5 switch{0=>0UL,1=>1UL,2=>(ulong)uint.MaxValue,3=>(ulong)uint.MaxValue+1,_=>ulong.MaxValue})).ToList();byte[]? body=null;bool rejected=false;
+            var entries=Enumerable.Range(0,count).Select(i=>((byte)i,(i%5) switch{0=>0UL,1=>1UL,2=>(ulong)uint.MaxValue,3=>(ulong)uint.MaxValue+1,_=>ulong.MaxValue})).ToList();byte[]? body=null;bool rejected=false;
             try{body=(byte[])premiumList.Invoke(null,[entries])!;}catch(TargetInvocationException error)when(error.InnerException is OverflowException){rejected=true;}
             bodyCases.Add(new{Entries=entries.Select(e=>new{Type=e.Item1,Remaining=e.Item2}).ToArray(),Body=body,Rejected=rejected});
         }
