@@ -559,8 +559,8 @@ pub fn execute(
 
 /// C95 accepts a trailing suffix like the source and consumes each distinct
 /// live claim ID once. For now the production caller admits the wallet-only
-/// family; item attachments keep all their value until a complete dedicated
-/// placement and notification implementation is available.
+/// and source-verified plain stack families; other attachments keep all their
+/// value until a complete dedicated placement implementation is available.
 fn claim_ids(body: &[u8]) -> Option<Vec<u64>> {
     let count = u32::from_le_bytes(body.get(..4)?.try_into().ok()?) as usize;
     if !(1..=100).contains(&count) || body.len() < 4 + count * 8 {
@@ -611,63 +611,289 @@ fn balance(state: &Value, key: &str) -> i64 {
         .and_then(|v| i32::try_from(v).ok())
         .map_or(0, |v| i64::from(v.max(0)))
 }
-pub struct WalletClaim {
+pub struct MailClaim {
     pub prepared: Option<crate::store::PreparedSessionCommand>,
     pub packets: Vec<EntryPacket>,
 }
-fn wallet_candidate(
+
+// Verified ordinary-source families from ordinary3-combat-catalog, not a
+// fallback for arbitrary item IDs or specialized inventory types. These are
+// untimed, non-gear, non-account-currency, int.MaxValue stackable goods.
+fn plain_range(item: i64) -> Option<i32> {
+    match item {
+        1065 | 6002 | 6004 => Some(65),
+        3027 | 3028 | 3030 | 3142 | 3151 | 3156 => Some(121),
+        3610 | 3619 => Some(233),
+        _ => None,
+    }
+}
+fn selected_attachments(mail: &Value, index: Option<usize>) -> Vec<usize> {
+    items(mail)
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| !flag(a, "Claimed") && index.is_none_or(|at| at == *i))
+        .map(|(i, _)| i)
+        .collect()
+}
+fn selected_wallet(mail: &Value, index: Option<usize>) -> bool {
+    wallet(mail)
+        && (index.is_none() || index == items(mail).iter().position(|a| !flag(a, "Claimed")))
+}
+fn allowed_plain_attachment(mail: &Value, i: usize) -> bool {
+    let a = &items(mail)[i];
+    plain_range(number(a, "ItemId")).is_some()
+        && a["RawItem"].is_null()
+        && a["Transfer"].is_null()
+        && a["GmGear"].is_null()
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ClaimIssue {
+    item: i64,
+    tab: i32,
+    reason: &'static str,
+}
+fn issue(reason: &'static str) -> ClaimIssue {
+    ClaimIssue {
+        item: 0,
+        tab: 0,
+        reason,
+    }
+}
+fn bag_tab(slot: i32) -> &'static str {
+    match slot {
+        1 => "复活币",
+        3..=8 => "快捷栏",
+        9..=64 => "装备栏",
+        65..=120 => "消耗品栏",
+        121..=176 => "材料栏",
+        177..=232 => "任务栏",
+        233..=288 => "副职业栏",
+        289..=344 => "徽章栏",
+        363..=368 => "小晶块仓库",
+        _ => "背包",
+    }
+}
+fn plain_place(
+    state: &Value,
+    bag: &mut Vec<(i32, i64, i64)>,
+    start: i32,
+    item: i64,
+    count: i64,
+) -> bool {
+    let end = start + 31 + crate::tutorial_flags::expansion(state);
+    let allowed = |slot| {
+        ((start..=end).contains(&slot) || (start == 65 && (3..=8).contains(&slot)))
+            && !crate::tutorial_flags::locked(state, slot)
+    };
+    let capacity = i64::from(i32::MAX);
+    if let Some(old) = bag
+        .iter_mut()
+        .find(|r| r.1 == item && r.2 <= capacity - count && allowed(r.0))
+    {
+        old.2 += count;
+        return true;
+    }
+    let used = bag.iter().map(|r| r.0).collect::<BTreeSet<_>>();
+    if used.len() != bag.len() {
+        return false;
+    }
+    let quick = (3..=8).filter(|_| start == 65);
+    let Some(slot) = quick
+        .chain(start..=end)
+        .find(|p| !used.contains(p) && allowed(*p))
+    else {
+        return false;
+    };
+    bag.push((slot, item, count));
+    true
+}
+fn mail_candidate(
+    snapshot: &crate::store::NativeAccountSnapshot,
     row: &CharacterRecord,
     mail: &Value,
+    attachment_indices: &[usize],
+    take_wallet: bool,
     now: i64,
-) -> Result<Result<CharacterRecord, &'static str>, StoreError> {
-    let mut state = row.state()?;
+) -> Result<Result<CharacterRecord, ClaimIssue>, StoreError> {
+    let projected = if attachment_indices.is_empty() {
+        row.clone()
+    } else {
+        crate::inventory::runtime_row(snapshot, row, now)?
+    };
+    let mut state = projected.state()?;
     let mut receipts = match state.get("mail_receipts").filter(|v| !v.is_null()) {
         Some(v) => match v.as_object() {
             Some(map) => map.clone(),
-            None => return Ok(Err("邮件状态有变化，请重新打开邮箱")),
+            None => return Ok(Err(issue("邮件状态有变化，请重新打开邮箱"))),
         },
         None => serde_json::Map::new(),
     };
     receipts.retain(|_, v| v.as_i64().is_none_or(|until| until > now));
-    let key = format!("{}/{}/wallet", id(mail), number(mail, "CreatedAt"));
-    if receipts.contains_key(&key) {
-        return Ok(Err("余额到账记录需要核对，未重复入账"));
+    let prefix = format!("{}/{}/", id(mail), number(mail, "CreatedAt"));
+    let expiry = number(mail, "ExpiresAt");
+    let gold = if take_wallet { number(mail, "Gold") } else { 0 };
+    let cera = if take_wallet { number(mail, "Cera") } else { 0 };
+    if id(mail) == 0 || expiry <= now || gold < 0 || cera < 0 {
+        return Ok(Err(issue("邮件状态有变化，请重新打开邮箱")));
     }
-    let gold = number(mail, "Gold");
-    let cera = number(mail, "Cera");
-    if id(mail) == 0 || number(mail, "ExpiresAt") <= now || gold < 0 || cera < 0 {
-        return Ok(Err("邮件状态有变化，请重新打开邮箱"));
-    }
-    for (name, credit, reason) in [
-        ("gold", gold, "领取后金币余额会超过上限"),
-        ("cera", cera, "领取后点券余额会超过上限"),
-    ] {
-        if credit == 0 {
-            continue;
-        }
-        let Some(amount) = balance(&state, name)
-            .checked_add(credit)
-            .filter(|v| *v <= i64::from(i32::MAX))
-        else {
-            return Ok(Err(reason));
+    let mut bag = crate::tutorial_flags::inventory(&state, now);
+    for &i in attachment_indices {
+        let a = &items(mail)[i];
+        let item = number(a, "ItemId");
+        let count = number(a, "Count");
+        let Some(start) = plain_range(item) else {
+            return Err(invalid());
         };
-        state[name] = json!(amount);
+        if !(1..=i64::from(i32::MAX)).contains(&count) {
+            return Ok(Err(ClaimIssue {
+                item,
+                tab: 0,
+                reason: "请核对附件资料或数量",
+            }));
+        }
+        let key = format!("{prefix}{i}");
+        if receipts.contains_key(&key) {
+            return Ok(Err(ClaimIssue {
+                item,
+                tab: 0,
+                reason: "到账记录需要核对，未重复入账",
+            }));
+        }
+        if !plain_place(&state, &mut bag, start, item, count) {
+            return Ok(Err(ClaimIssue {
+                item,
+                tab: start,
+                reason: if start == 65 {
+                    "请检查该栏和快捷栏的空位、锁定格及叠加上限"
+                } else {
+                    "请检查该栏空位、锁定格及叠加上限"
+                },
+            }));
+        }
+        receipts.insert(key, json!(expiry));
     }
-    receipts.insert(key, json!(number(mail, "ExpiresAt")));
+    if !attachment_indices.is_empty() {
+        let Some(received) =
+            crate::tutorial_flags::write_received_untimed(&projected, state, &bag, now, |item| {
+                plain_range(item).map(|_| 0)
+            })?
+        else {
+            return Ok(Err(issue("背包变动未能保存，请稍后重试")));
+        };
+        state = received.state()?;
+    }
+    if take_wallet {
+        let key = format!("{prefix}wallet");
+        if receipts.contains_key(&key) {
+            return Ok(Err(issue("余额到账记录需要核对，未重复入账")));
+        }
+        for (name, credit, reason) in [
+            ("gold", gold, "领取后金币余额会超过上限"),
+            ("cera", cera, "领取后点券余额会超过上限"),
+        ] {
+            if credit == 0 {
+                continue;
+            }
+            let Some(amount) = balance(&state, name)
+                .checked_add(credit)
+                .filter(|v| *v <= i64::from(i32::MAX))
+            else {
+                return Ok(Err(issue(reason)));
+            };
+            state[name] = json!(amount);
+        }
+        receipts.insert(key, json!(expiry));
+    }
     state["mail_receipts"] = Value::Object(receipts);
-    let mut candidate = row.clone();
-    candidate.state_json = state.to_string();
-    Ok(Ok(candidate))
+    // Match source CommitCharacterState fixed-pool strip and switch pruning;
+    // the mail family above never mutates the shared fixed material rows.
+    Ok(Ok(crate::ordinary3_pickup::commit_candidate(
+        snapshot, row, state, now,
+    )?))
 }
 
-pub fn claim_wallet_only(
+fn plain_bag_receipts(
+    out: &mut Vec<EntryPacket>,
+    prior: &CharacterRecord,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<(), StoreError> {
+    let before = crate::tutorial_flags::inventory(&prior.state()?, now);
+    let after = crate::tutorial_flags::inventory(&row.state()?, now);
+    let mut lines: Vec<(&str, i64, i64)> = Vec::new();
+    for (slot, item, count) in after {
+        let old = before
+            .iter()
+            .find(|r| r.0 == slot && r.1 == item)
+            .map_or(0, |r| r.2);
+        let added = count - old;
+        if added <= 0 {
+            continue;
+        }
+        let tab = bag_tab(slot);
+        if let Some((_, _, n)) = lines.iter_mut().find(|(t, i, _)| *t == tab && *i == item) {
+            *n += added;
+        } else {
+            lines.push((tab, item, added));
+        }
+    }
+    let origin = format!("邮箱 · {}", row.name);
+    if lines.len() == 1 {
+        let (tab, item, amount) = lines[0];
+        return activity(
+            out,
+            &format!("{origin} · 物品 {item} ×{amount} 已放入{tab}"),
+            true,
+        );
+    }
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let mut tabs = Vec::new();
+    for &(tab, _, _) in &lines {
+        if !tabs.contains(&tab) {
+            tabs.push(tab);
+        }
+    }
+    for tab in &tabs {
+        let prefix = format!("{origin} · 已放入{tab}  ");
+        let mut line = prefix.clone();
+        for &(_, item, count) in lines.iter().filter(|(t, _, _)| t == tab) {
+            let value = format!("物品 {item} ×{count}");
+            if line != prefix && line.encode_utf16().count() + value.encode_utf16().count() > 52 {
+                activity(out, &line, false)?;
+                line = prefix.clone();
+            }
+            if line != prefix {
+                line.push('、');
+            }
+            line.push_str(&value);
+        }
+        if line != prefix {
+            activity(out, &line, false)?;
+        }
+    }
+    let total = lines.iter().map(|(_, _, n)| *n).sum::<i64>();
+    let mut short = vec![3];
+    dstr(
+        &mut short,
+        &format!(
+            "{origin} · 共 {total} 件已放入{}，明细见消息栏",
+            tabs.join("、")
+        ),
+        1000,
+    )?;
+    out.push(packet(0, 488, short));
+    Ok(())
+}
+pub fn claim_mail_supported(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
     body: &[u8],
     now: i64,
-) -> Result<Option<WalletClaim>, StoreError> {
+) -> Result<Option<MailClaim>, StoreError> {
     let fail = || {
-        Some(WalletClaim {
+        Some(MailClaim {
             prepared: None,
             packets: vec![packet(1, 95, vec![0, 20, 0])],
         })
@@ -704,12 +930,15 @@ pub fn claim_wallet_only(
     let mails = doc["Mails"].as_array_mut().ok_or_else(invalid)?;
     let repaired = align(mails, &row, now)?;
     // Establish the whole batch's support before the first independent grant;
-    // unknown IDs are normal stale entries, but non-wallet live claims are not
+    // unknown IDs are normal stale entries, but unsupported live claims are not
     // represented by a misleading success/partial result.
     for id_ in &claims {
         if let Some((at, index)) = find_claim(mails, *id_, &row, now) {
             let m = &mails[at];
-            if index.is_some() || items(m).iter().any(|a| !flag(a, "Claimed")) {
+            if selected_attachments(m, index)
+                .into_iter()
+                .any(|i| !allowed_plain_attachment(m, i))
+            {
                 return Ok(None);
             }
         }
@@ -720,33 +949,44 @@ pub fn claim_wallet_only(
     let mut deferred = Vec::new();
     let mut stale = 0;
     for claim in claims {
-        let Some((at, _)) = find_claim(mails, claim, &row, now) else {
+        let Some((at, index)) = find_claim(mails, claim, &row, now) else {
             stale += 1;
             continue;
         };
         let m = &mut mails[at];
-        if !wallet(m) {
+        let indices = selected_attachments(m, index);
+        let take_wallet = selected_wallet(m, index);
+        if indices.is_empty() && !take_wallet {
             stale += 1;
             continue;
         }
-        let candidate = match wallet_candidate(&row, m, now)? {
+        let candidate = match mail_candidate(&snapshot, &row, m, &indices, take_wallet, now)? {
             Ok(c) => c,
             Err(reason) => {
                 deferred.push(reason);
                 continue;
             }
         };
-        let saved = match store.save_mail_wallet_stage(&snapshot, &candidate, number(m, "Cera")) {
+        let saved = match store.save_mail_wallet_stage(
+            &snapshot,
+            &candidate,
+            if take_wallet { number(m, "Cera") } else { 0 },
+        ) {
             Ok(saved) => saved,
             Err(_) => {
-                deferred.push("到账记录未能保存，请重新打开邮箱后重试");
+                deferred.push(issue("到账记录未能保存，请重新打开邮箱后重试"));
                 continue;
             }
         };
         snapshot = saved.snapshot.clone();
         row = saved.character.clone();
         prepared = Some(saved);
-        m["GoldClaimed"] = json!(true);
+        for index in indices {
+            m["Items"][index]["Claimed"] = json!(true);
+        }
+        if take_wallet {
+            m["GoldClaimed"] = json!(true);
+        }
         m["Claimed"] = json!(!has_value(m));
         m["Read"] = json!(true);
         claimed.push((id(m), claim));
@@ -798,18 +1038,31 @@ pub fn claim_wallet_only(
         )?;
     }
     if !deferred.is_empty() || stale > 0 {
-        let mut reasons: Vec<(&str, usize)> = Vec::new();
+        let mut reasons: Vec<(ClaimIssue, usize)> = Vec::new();
         for why in &deferred {
             if let Some((_, count)) = reasons.iter_mut().find(|(r, _)| *r == *why) {
                 *count += 1;
             } else {
-                reasons.push((why, 1));
+                reasons.push((*why, 1));
             }
         }
         for (reason, count) in reasons {
+            let name = if reason.item > 0 {
+                format!("物品 {}", reason.item)
+            } else {
+                "本次领取".to_owned()
+            };
+            let location = if reason.tab > 0 {
+                format!("{}，", bag_tab(reason.tab))
+            } else {
+                String::new()
+            };
             activity(
                 &mut out,
-                &format!("邮箱 · 本次领取（{count} 项）未取出，{reason}。"),
+                &format!(
+                    "邮箱 · {name}（{count} 项）未取出，{location}{}。",
+                    reason.reason
+                ),
                 false,
             )?;
         }
@@ -850,6 +1103,7 @@ pub fn claim_wallet_only(
         if cera > 0 {
             lines.push(format!("点券增加 {cera}"));
         }
+        plain_bag_receipts(&mut out, &prior, &row, now)?;
         let origin = format!("邮箱 · {}", row.name);
         for line in &lines {
             activity(&mut out, &format!("{origin} · {line}。"), false)?;
@@ -868,7 +1122,7 @@ pub fn claim_wallet_only(
             out.push(packet(0, 488, short));
         }
     }
-    Ok(Some(WalletClaim {
+    Ok(Some(MailClaim {
         prepared,
         packets: out,
     }))

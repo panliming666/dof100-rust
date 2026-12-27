@@ -137,6 +137,26 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
         .unwrap()
         .unwrap();
     assert_eq!(sibling.id, source_sibling.id);
+    // Source created a legal material tab with only its last slot free.
+    // Seed exactly that original physical role before either host selects.
+    {
+        let mut fixture_sql = Conn::new(
+            OptsBuilder::new()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(33360)
+                .prefer_socket(false)
+                .db_name(Some(name.clone()))
+                .user(Some("cn100_audit"))
+                .pass(Some(password.clone())),
+        )
+        .unwrap();
+        fixture_sql
+            .exec_drop(
+                "UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=:id",
+                params! {"row"=>fixture["Role"].to_string(),"id"=>prototype.id},
+            )
+            .unwrap();
+    }
     let auth = AuthService::new(store.clone(), pending.clone());
     assert_eq!(
         auth.login(
@@ -175,12 +195,6 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
     drain(&mut stream);
     client(&mut stream, 4, &[0, 0]);
     drain(&mut stream);
-    let post_selection = store
-        .characters(&role.account_id)
-        .unwrap()
-        .into_iter()
-        .find(|r| r.id == role.id)
-        .unwrap();
     let mut sql = Conn::new(
         OptsBuilder::new()
             .ip_or_hostname(Some("127.0.0.1"))
@@ -278,8 +292,8 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
         }
         assert_eq!(
             row.state().unwrap()["inventory"],
-            post_selection.state().unwrap()["inventory"],
-            "header action must not grant inventory"
+            expected.state().unwrap()["inventory"],
+            "exact source bag after header/attachment command"
         );
     }
     drop(stream);

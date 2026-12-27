@@ -27,6 +27,10 @@ if (store.Counts() != (0, 0) || !store.CreateAccount(account, "mailbox-test-only
 var role = store.CreateCharacter(account, "邮箱测试", 0, 0, 0)!;
 if(role == null) throw new InvalidOperationException("Source create failed");
 var sibling=store.CreateCharacter(account, "邮箱同账号", 0, 1, 0) ?? throw new InvalidOperationException("Source sibling creation");
+var seed=JsonNode.Parse(role.StateJson)!.AsObject();
+var bag=seed["inventory"]!.AsArray();for(int i=bag.Count-1;i>=0;i--){var slot=bag[i]![0]!.GetValue<int>();if(slot is >=121 and <=152)bag.RemoveAt(i);}
+for(int slot=121;slot<152;slot++)bag.Add(new JsonArray(slot,3142,10));
+role=(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!.Invoke(store,[role,seed.ToJsonString()])??throw new InvalidOperationException("Full bag setup rejected");
 long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 JsonObject Letter(ulong id, int to, long created, long expiry, long gold=0, long cera=0, long item=0, bool claimed=false)
 {
@@ -53,6 +57,16 @@ mails.Add(Letter(58,role.Id,now-58,now+100000,15));
 mails.Add(Letter(59,role.Id,now-59,now+100000,0,25));
 mails.Add(Letter(60,role.Id,now-60,now+100000,100,2));
 mails.Add(Letter(61,role.Id,now-61,now+100000,2147483647));
+mails.Add(Letter(62,role.Id,now-62,now+100000,item:3030));
+mails.Add(Letter(63,role.Id,now-63,now+100000,5,0,6002));
+var multi=Letter(64,role.Id,now-64,now+100000,9,3,3142);
+multi["Items"]!.AsArray().Add(JsonSerializer.SerializeToNode(new{RawItem=(byte[]?)null,Transfer=(object?)null,ItemId=3610L,Count=2L,Claimed=false}));mails.Add(multi);
+var whole=Letter(65,role.Id,now-65,now+100000,3,0,6004);
+whole["Items"]!.AsArray().Add(JsonSerializer.SerializeToNode(new{RawItem=(byte[]?)null,Transfer=(object?)null,ItemId=3142L,Count=4L,Claimed=false}));mails.Add(whole);
+var invalid=Letter(66,role.Id,now-66,now+100000,item:3142);invalid["Items"]![0]!["Count"]=2147483648L;mails.Add(invalid);
+mails.Add(Letter(67,role.Id,now-67,now+100000,item:3027));
+mails.Add(Letter(68,role.Id,now-68,now+100000,item:6002));
+
 var state = new JsonObject {["NextId"]=100,["Mails"]=mails,["BotGoldPool"]=5000000000L};
 if (store.ReadNativeDocument("auction-mailbox") != null) throw new InvalidOperationException("Fresh source mailbox required");
 store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(state));
@@ -124,6 +138,18 @@ await Check("wallet-overflow",95,Extract(61));
 await Check("wallet-world-fail",95,Extract(60),worldFault:true);
 await Check("wallet-both-retry",95,Extract(60));
 await Check("wallet-reselect-repeat",95,Extract(58,59,60),reselect:true);
+await Check("plain-last-slot",95,Extract(62001));
+await Check("plain-quickbar-wallet",95,Extract(63001));
+await Check("plain-second-before-wallet",95,Extract(64002));
+await Check("plain-first-and-wallet",95,Extract(64001));
+await Check("plain-whole-and-stale",95,Extract(65,65001,62,65));
+await Check("plain-invalid-count",95,Extract(66001));
+await Check("plain-full-tab",95,Extract(67001));
+await Check("plain-world-fault",95,Extract(68001),worldFault:true);
+await Check("plain-world-retry",95,Extract(68001));
+await Check("plain-reselect-stale",95,Extract(62001,63001,64001,64002,65,68001),reselect:true);
+await Check("plain-bad-request",95,[]);
+
 typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new {Role=role,Sibling=sibling,Initial=initial,InitialRevision=initialRevision,Cases=cases}));
 Console.WriteLine($"CSHARP_MAILBOX_SOURCE_PASS cases={cases.Count}");

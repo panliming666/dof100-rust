@@ -605,7 +605,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             }
             match packet.key.opcode {
                 95 => {
-                    if let Some(result) = crate::mailbox_commands::claim_wallet_only(
+                    if let Some(result) = crate::mailbox_commands::claim_mail_supported(
                         &services.store,
                         session.selected.as_ref(),
                         &packet.body,
