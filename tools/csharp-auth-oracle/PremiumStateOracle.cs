@@ -92,13 +92,30 @@ internal static class NativePremiumStateOracle
             var adventure=fixture.Store.AdventureFor(row.AccountId);var graph=variant>=8&&variant!=14?Cascade.Value:variant==14?Branch.Value:null;
             cases.Add(new{Name=$"premium-{variant}",Variant=variant,Now=now,Input=input,Row=row,Globals=before,AfterGlobals=Globals(fixture.Store),Expirations=fixture.Store.PremiumExpirations(row.AccountId),Receipt=fixture.Store.PcDay(row.AccountId,DateTimeOffset.FromUnixTimeSeconds(now)),Packets=packets,Skill19=Invoke("SkillPacketFor"),Scene=Invoke("UserInfo637For",(byte)1,false),Selected=Invoke("SelectedUserInfo549For"),Town=Invoke("TownUserInfo549For"),AdventureLevel=adventure.Level,Scenario=graph});
         }
-        var receipts=new List<object>();var current=typeof(CharStore).GetMethod("CurrentPcDay",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var receipts=new List<object>();var flagCases=new List<object>();var current=typeof(CharStore).GetMethod("CurrentPcDay",BindingFlags.Static|BindingFlags.NonPublic)!;
         foreach(var at in new[]{new DateTimeOffset(2026,12,31,21,59,59,TimeSpan.Zero),new DateTimeOffset(2026,12,31,22,0,0,TimeSpan.Zero),new DateTimeOffset(2000,2,29,22,0,0,TimeSpan.Zero)})
             foreach(string? day in new[]{null,"","00000000","99999999","zzzzzzzz",CharStore.FatigueDay(at.AddDays(-1)),CharStore.FatigueDay(at),CharStore.FatigueDay(at.AddDays(1))})foreach(bool box in new[]{false,true}){
                 var saved=new CharStore.PcClaimDay(day!,true,box,[prototype.Id,prototype.Id+1]);var receipt=(CharStore.PcClaimDay)current.Invoke(null,[saved,CharStore.FatigueDay(at)])!;
                 receipts.Add(new{Now=at.ToUnixTimeSeconds(),Globals=new{PcRoomClaims=new Dictionary<string,CharStore.PcClaimDay>{{prototype.AccountId,saved}}},Owner=prototype.AccountId,Receipt=receipt});
+                foreach(int room in new[]{0,1,2,3})foreach(int? selected in new int?[]{null,prototype.Id,prototype.Id+2}){
+                    using var published=new MemoryStream();var session=new GameSession{Authed=true,Account=prototype.AccountId,Selected=selected.HasValue?prototype with{Id=selected.Value}:null!,Perks=new SoloPerks(room,false),Stream=published};
+                    await (Task)typeof(GameServer).GetMethod("SendPcClaimStateAsync",Private)!.Invoke(game,[published,session,receipt])!;published.Position=0;
+                    var login=await Wire.ReadServerFrameAsync(published,CancellationToken.None);var rental=await Wire.ReadServerFrameAsync(published,CancellationToken.None);
+                    flagCases.Add(new{Now=at.ToUnixTimeSeconds(),Globals=new{PcRoomClaims=new Dictionary<string,CharStore.PcClaimDay>{{prototype.AccountId,saved}}},Owner=prototype.AccountId,Selected=selected,HasRewardGrade=session.Perks.HasRewardGrade,Epic=session.Perks.Epic,Login=login.AsSpan(16).ToArray(),Rental=rental.AsSpan(16).ToArray()});
+                }
             }
-        Console.WriteLine($"CSHARP_PREMIUM_STATE_SOURCE_PASS profiles={cases.Count} receipts={receipts.Count} contracts=actual claims=owner,character skill-reconcile=actual cascade={Cascade.Value.Job},{Cascade.Value.Grow},{Cascade.Value.Level},{Cascade.Value.Primary},{Cascade.Value.Dependent} branch={Branch.Value.Job},{Branch.Value.Grow},{Branch.Value.Primary}");
-        return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,ReceiptCases=receipts};
+        var bodyCases=new List<object>();var premiumList=typeof(GameServer).GetMethod("PremiumList",BindingFlags.Static|BindingFlags.NonPublic)!;
+        foreach(int count in new[]{0,1,2,254,255,256}){
+            var entries=Enumerable.Range(0,count).Select(i=>((byte)i,i%5 switch{0=>0UL,1=>1UL,2=>(ulong)uint.MaxValue,3=>(ulong)uint.MaxValue+1,_=>ulong.MaxValue})).ToList();byte[]? body=null;bool rejected=false;
+            try{body=(byte[])premiumList.Invoke(null,[entries])!;}catch(TargetInvocationException error)when(error.InnerException is OverflowException){rejected=true;}
+            bodyCases.Add(new{Entries=entries.Select(e=>new{Type=e.Item1,Remaining=e.Item2}).ToArray(),Body=body,Rejected=rejected});
+        }
+        var failures=new List<object>();
+        foreach(string raw in new[]{"null","{}","[]","42","{\"27\":1}","{\"027\":1}","{\"+27\":1}","{\" 27\":1}","{\"256\":1}","{\"-1\":1}","{\"27\":9223372036854775808}","{\"27\":1.0}","{\"27\":\"1\"}"}){
+            bool rejected=false;Dictionary<byte,long>? decoded=null;try{decoded=JsonSerializer.Deserialize<Dictionary<byte,long>>(raw)??new();}catch(JsonException){rejected=true;}
+            failures.Add(new{Globals=new JsonObject{["PremiumExpirations"]=new JsonObject{[prototype.AccountId]=JsonNode.Parse(raw)}},Owner=prototype.AccountId,Rejected=rejected,Expirations=decoded});
+        }
+        Console.WriteLine($"CSHARP_PREMIUM_STATE_SOURCE_PASS profiles={cases.Count} receipts={receipts.Count} flags={flagCases.Count} type-boundary={bodyCases.Count} contracts=actual claims=owner,character skill-reconcile=actual cascade={Cascade.Value.Job},{Cascade.Value.Grow},{Cascade.Value.Level},{Cascade.Value.Primary},{Cascade.Value.Dependent} branch={Branch.Value.Job},{Branch.Value.Grow},{Branch.Value.Primary}");
+        return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,ReceiptCases=receipts,FlagCases=flagCases,BodyCases=bodyCases,ParseCases=failures};
     }
 }

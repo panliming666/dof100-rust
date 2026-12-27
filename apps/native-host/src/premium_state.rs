@@ -29,6 +29,14 @@ pub struct PremiumPacket {
     pub opcode: u16,
     pub body: Vec<u8>,
 }
+pub fn premium_list(entries: &[(u8, u64)]) -> Result<Vec<u8>, StoreError> {
+    let mut body = vec![u8::try_from(entries.len()).map_err(|_| invalid())?];
+    for &(kind, remaining) in entries {
+        body.push(kind);
+        body.extend(remaining.to_le_bytes());
+    }
+    Ok(body)
+}
 impl PremiumView {
     pub fn read(globals: &Value, owner: &str) -> Result<Self, StoreError> {
         let expirations = owned(globals, "PremiumExpirations", owner)?.map_or_else(
@@ -64,24 +72,16 @@ impl PremiumView {
             .filter(|(kind, until)| **until > now && !matches!(**kind, 56 | 128 | 129 | 130))
             .map(|(kind, until)| (*kind, until.wrapping_sub(now) as u64))
             .collect::<Vec<_>>();
-        let count =
-            active.len() + usize::from(solo_room_type.is_some()) + usize::from(black_diamond);
-        let mut list = vec![u8::try_from(count).map_err(|_| invalid())?];
-        for &(kind, remaining) in &active {
-            list.push(kind);
-            list.extend(remaining.to_le_bytes());
-        }
+        let mut entries = active.clone();
         if let Some(kind) = solo_room_type {
-            list.push(kind);
-            list.extend(u64::from(u32::MAX).to_le_bytes());
+            entries.push((kind, u64::from(u32::MAX)));
         }
         if black_diamond {
-            list.push(56);
-            list.extend(u64::from(u32::MAX).to_le_bytes());
+            entries.push((56, u64::from(u32::MAX)));
         }
         let mut packets = vec![PremiumPacket {
             opcode: 1755,
-            body: list,
+            body: premium_list(&entries)?,
         }];
         for (kind, remaining) in active {
             let mut body = vec![2, 0, kind];
