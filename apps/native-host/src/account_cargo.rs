@@ -168,3 +168,186 @@ pub fn attribute_fields() -> &'static [&'static str] {
 pub fn stamp_fields() -> &'static [&'static str] {
     &STAMPS
 }
+
+/// Original C305 and C306: gold/colourless-cube charge and capacity update
+/// share the character/world save. C64 cash expansion remains separate.
+pub struct CapacityPlan {
+    pub character: CharacterRecord,
+    pub globals: Value,
+}
+fn wallet(state: &Value, key: &str) -> i64 {
+    state[key]
+        .as_i64()
+        .and_then(|n| i32::try_from(n).ok())
+        .map_or(0, |n| i64::from(n.max(0)))
+}
+pub fn plan_capacity(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    opcode: u16,
+    now: i64,
+) -> Result<Option<CapacityPlan>, StoreError> {
+    if row.account_id != snapshot.account.id || row.level < 60 {
+        return Ok(None);
+    }
+    let before = account_snapshot(&snapshot.globals, &row.account_id)?;
+    let capacity = before["Capacity"].as_i64().ok_or_else(invalid)?;
+    let (after, gold_cost, material) = match (opcode, capacity) {
+        (305, 0) => (1, 100_000, 0),
+        (306, 1) => (8, 2_000_000, 0),
+        (306, 16) => (24, 0, 4_000),
+        (306, 24) => (32, 0, 4_000),
+        _ => return Ok(None),
+    };
+    let physical = row.state()?;
+    let gold = wallet(&physical, "gold");
+    if gold < gold_cost {
+        return Ok(None);
+    }
+    if snapshot
+        .globals
+        .get("AccountFixedMaterialBlocks")
+        .and_then(|v| v.get(&row.account_id))
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let projected = crate::selection_switch::commit_view(snapshot, row)?;
+    let mut bag = crate::tutorial_flags::inventory(&projected, now);
+    let mut globals = snapshot.globals.clone();
+    if material > 0 {
+        let pool = globals["AccountFixedMaterials"][&row.account_id]
+            .as_object_mut()
+            .ok_or_else(invalid)?;
+        let revision = pool["Revision"].as_i64().ok_or_else(invalid)?;
+        let counts = pool
+            .get_mut("Counts")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(invalid)?;
+        let held = counts.get(4).and_then(Value::as_i64).ok_or_else(invalid)?;
+        if held < material || crate::tutorial_flags::locked(&projected, 367) {
+            return Ok(None);
+        }
+        // All valid original account-fixed 3037 positions project as one 367 cell.
+        if bag.iter().filter(|r| r.0 == 367).count() != 1 {
+            return Ok(None);
+        }
+        let Some(index) = bag.iter().position(|r| *r == (367, 3037, held)) else {
+            return Ok(None);
+        };
+        bag[index].2 -= material;
+        if bag[index].2 == 0 {
+            bag.remove(index);
+        }
+        counts[4] = json!(held - material);
+        pool.insert(
+            "Revision".to_owned(),
+            json!(revision.checked_add(1).ok_or_else(invalid)?),
+        );
+    }
+    // Original ChangeAccountCargo always invokes WithInventory, WithGold,
+    // WithCera even when there is no material or Cera charge.
+    let mut next = crate::period_inventory::write_effective_inventory(&projected, &bag, now)?;
+    next["gold"] = json!(gold - gold_cost);
+    next["cera"] = json!(wallet(&physical, "cera"));
+    let mut before_view = row.clone();
+    // With a positive shared pool the Source logical row already contains
+    // its transient fixed cells; otherwise preserve the literal-key gate.
+    let has_pool = snapshot.globals["AccountFixedMaterials"][&row.account_id]["Counts"]
+        .as_array()
+        .ok_or_else(invalid)?
+        .iter()
+        .any(|n| n.as_i64().is_some_and(|v| v > 0));
+    if has_pool {
+        before_view.state_json = projected.to_string();
+    }
+    let mut next =
+        crate::skill_switch_projection::prune_missing_on_commit(&before_view, &next, now)?;
+    if let Some(rows) = next["inventory"].as_array_mut() {
+        rows.retain(|r| {
+            !r.get(0)
+                .and_then(Value::as_i64)
+                .is_some_and(|slot| (363..=374).contains(&slot))
+        });
+    }
+    let capacities = globals
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .entry("AccountCargoCapacity")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(invalid)?;
+    capacities.insert(row.account_id.clone(), json!(after));
+    let mut character = row.clone();
+    character.state_json = next.to_string();
+    Ok(Some(CapacityPlan { character, globals }))
+}
+
+pub struct CapacityResult {
+    pub prepared: Option<crate::store::PreparedSessionCommand>,
+    pub packets: Vec<crate::town_entry::EntryPacket>,
+}
+pub fn execute_capacity(
+    store: &crate::store::NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    cached: Option<&NativeAccountSnapshot>,
+    phase: &str,
+    opcode: u16,
+    body: &[u8],
+    now: i64,
+) -> Result<CapacityResult, StoreError> {
+    use crate::town_entry::EntryPacket;
+    let packet = |class, op, body| EntryPacket {
+        class,
+        opcode: op,
+        body,
+        compressed: false,
+    };
+    let reject = || CapacityResult {
+        prepared: None,
+        packets: vec![packet(1, opcode, vec![0, 20, 0])],
+    };
+    if !body.is_empty() || phase != "Town" || !matches!(opcode, 305 | 306) {
+        return Ok(reject());
+    }
+    let Some(selected) = selected else {
+        return Ok(reject());
+    };
+    let snapshot = store.account_snapshot(&selected.account_id)?;
+    let Some(row) = snapshot.characters.iter().find(|r| *r == selected) else {
+        return Ok(reject());
+    };
+    // A stale role must not authorize another character's newly changed fixed
+    // material balance. The world CAS still independently guards the actual save.
+    let capacity = account_snapshot(&snapshot.globals, &row.account_id)?["Capacity"].as_i64();
+    if opcode == 306 && matches!(capacity, Some(16 | 24)) {
+        let Some(cached) = cached.filter(|c| c.account.id == row.account_id) else {
+            return Ok(reject());
+        };
+        if cached.globals["AccountFixedMaterials"][&row.account_id]
+            != snapshot.globals["AccountFixedMaterials"][&row.account_id]
+        {
+            return Ok(reject());
+        }
+    }
+    let plan = match plan_capacity(&snapshot, row, opcode, now) {
+        Ok(Some(plan)) => plan,
+        Ok(None) | Err(StoreError::InvalidRecord) => return Ok(reject()),
+        Err(error) => return Err(error),
+    };
+    let prepared =
+        match store.save_native_world_stage(&snapshot, &plan.character, &plan.globals, true) {
+            Ok(saved) => saved,
+            Err(_) => return Ok(reject()),
+        };
+    let bag = crate::inventory::main_bag_body(&prepared.snapshot, &prepared.character, now)?;
+    let cargo = account_cargo_body(&prepared.snapshot, &prepared.character, now)?;
+    Ok(CapacityResult {
+        prepared: Some(prepared),
+        packets: vec![
+            packet(1, opcode, vec![1]),
+            packet(0, 13, bag),
+            packet(0, 13, cargo),
+        ],
+    })
+}
