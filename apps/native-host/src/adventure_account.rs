@@ -106,6 +106,41 @@ pub(crate) struct ChallengeLedger {
     other: BTreeMap<String, Value>,
 }
 impl ChallengeLedger {
+    /// Source Dictionary updates retain insertion order when the ledger JSON
+    /// string is serialized again. New fact IDs follow the catalog's order.
+    pub(crate) fn serialize_with_order(&self, original: &str) -> Result<String, StoreError> {
+        let mut encoded: Value = if original.is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(original).map_err(|_| invalid())?
+        };
+        if encoded.is_null() {
+            encoded = json!({});
+        }
+        let defaults = serde_json::to_value(self).map_err(|_| invalid())?;
+        for (name, values) in [("Counts", &self.counts), ("Finished", &self.finished)] {
+            let mut ordered = serde_json::Map::new();
+            if let Some(old) = encoded.get(name).and_then(Value::as_object) {
+                for key in old.keys() {
+                    let id = key.parse::<i32>().map_err(|_| invalid())?;
+                    if let Some(value) = values.get(&id) {
+                        ordered.insert(id.to_string(), json!(value));
+                    }
+                }
+            }
+            for (id, value) in values {
+                ordered
+                    .entry(id.to_string())
+                    .or_insert_with(|| json!(value));
+            }
+            encoded[name] = Value::Object(ordered);
+        }
+        let fields = encoded.as_object_mut().ok_or_else(invalid)?;
+        for (key, value) in defaults.as_object().ok_or_else(invalid)? {
+            fields.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+        Ok(encoded.to_string())
+    }
     pub(crate) fn read_native(text: &str) -> Result<Self, StoreError> {
         if text.is_empty() {
             Ok(Self::default())
@@ -191,7 +226,7 @@ pub fn account_challenges(
     }
     let mut result = next.clone();
     if changed {
-        result["ChallengeState"] = json!(serde_json::to_string(&ledger).map_err(|_| invalid())?);
+        result["ChallengeState"] = json!(ledger.serialize_with_order(text)?);
     }
     Ok(result)
 }
