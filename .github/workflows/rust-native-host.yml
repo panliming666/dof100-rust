@@ -135,6 +135,7 @@ jobs:
           require_marker CSHARP_SELECTION_STORY_HUNT_SOURCE_PASS artifacts/auth/source.log
           parity journey actual_csharp_journey_windows_rollover_cache_and_two_document_boundaries journey-projection NATIVE_JOURNEY_PROJECTION_CSHARP_PASS
           parity ordinary3_settlement actual_csharp_ordinary_three_settlement_card_pools_and_packet_components ordinary3-settlement-components RUST_ORDINARY3_SETTLEMENT_COMPONENT_SOURCE_PASS
+          parity ordinary3_settlement actual_csharp_ordinary_three_settlement_experience_cards_and_partial_failure ordinary3-settlement-core RUST_ORDINARY3_SETTLEMENT_CORE_SOURCE_PASS
           parity ordinary3_settlement actual_csharp_ordinary_three_card_scroll_layout_deadline_and_owner_replay ordinary3-card-ui RUST_ORDINARY3_CARD_UI_SOURCE_PASS
           parity selection_switch actual_csharp_selection_fixed_pool_commit_physical_bag_shape selection-fixed-shape NATIVE_SELECTION_FIXED_SHAPE_CSHARP_PASS
           for marker in JOURNEY JOURNEY_PROJECTION ORDINARY3_SETTLEMENT ORDINARY3_CARD_UI SELECTION_FIXED_SHAPE; do
