@@ -1967,14 +1967,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 28 | 331 => {
-                    let result = crate::skill_edit::execute(
+                    let result = crate::skill_edit::execute_scoped(
                         &services.store,
-                        session.selected.as_ref(),
-                        session.account.as_deref(),
-                        &session.room_runtime.phase,
-                        packet.key.opcode,
-                        &packet.body,
-                        (now / 1000) as i64,
+                        crate::skill_edit::SkillEditScope {
+                            row: session.selected.as_ref(),
+                            account: session.account.as_deref(),
+                            phase: &session.room_runtime.phase,
+                            opcode: packet.key.opcode,
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                            selected_snapshot: session.owner_snapshot.as_ref(),
+                        },
                     )
                     .map_err(db)?;
                     result.publish(

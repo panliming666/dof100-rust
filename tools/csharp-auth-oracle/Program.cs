@@ -17,6 +17,8 @@ if(args.Length>0&&args[0]=="--focused"){
     return;
 }
 
+if(args.Length==2&&args[0]=="--skill-edit-fixed"){await NativeSkillEditFixedOracle.Run(args[1]);return;}
+
 if(args.Length==2&&args[0]=="--skill-edit-matrix"){await NativeSkillEditMatrixOracle.Run(args[1]);return;}
 
 if(args.Length==2&&args[0]=="--skill-edit-proof"){await NativeSkillEditProofOracle.Run(args[1]);return;}

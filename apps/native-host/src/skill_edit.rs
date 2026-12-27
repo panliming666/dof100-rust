@@ -247,7 +247,89 @@ pub fn execute(
     body: &[u8],
     now: i64,
 ) -> Result<SkillEditResult, StoreError> {
-    let plan = plan(row, account, phase, opcode, body)?;
+    execute_scoped(
+        store,
+        SkillEditScope {
+            row,
+            account,
+            phase,
+            opcode,
+            body,
+            now,
+            selected_snapshot: None,
+        },
+    )
+}
+
+pub struct SkillEditScope<'a> {
+    pub row: Option<&'a CharacterRecord>,
+    pub account: Option<&'a str>,
+    pub phase: &'a str,
+    pub opcode: u16,
+    pub body: &'a [u8],
+    pub now: i64,
+    /// Source Selected's own cached physical rows and hidden material view.
+    /// Never substitute a newly fetched pool for a retired selected version.
+    pub selected_snapshot: Option<&'a NativeAccountSnapshot>,
+}
+
+fn fixed_authority<'a>(
+    snapshot: &'a NativeAccountSnapshot,
+    owner: &str,
+) -> Result<Option<&'a Value>, StoreError> {
+    if snapshot.globals["AccountFixedMaterialBlocks"]
+        .get(owner)
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let Some(pool) = snapshot.globals["AccountFixedMaterials"].get(owner) else {
+        return Ok(None);
+    };
+    let revision = pool["Revision"]
+        .as_i64()
+        .filter(|v| *v >= 0)
+        .ok_or(StoreError::InvalidRecord)?;
+    let counts = pool["Counts"]
+        .as_array()
+        .filter(|v| v.len() == 12)
+        .ok_or(StoreError::InvalidRecord)?;
+    if pool["Version"].as_i64() != Some(1)
+        || counts.iter().any(|v| {
+            v.as_i64()
+                .is_none_or(|n| !(0..=i64::from(i32::MAX)).contains(&n))
+        })
+    {
+        return Err(StoreError::InvalidRecord);
+    }
+    Ok((revision != 0 || counts.iter().any(|v| v.as_i64() != Some(0))).then_some(pool))
+}
+
+pub fn execute_scoped(
+    store: &NativeMysqlStore,
+    scope: SkillEditScope<'_>,
+) -> Result<SkillEditResult, StoreError> {
+    use crate::selection_switch::{source_selected_physical, source_selected_runtime};
+    let SkillEditScope {
+        row,
+        account,
+        phase,
+        opcode,
+        body,
+        now,
+        selected_snapshot,
+    } = scope;
+    let logical = match (row, selected_snapshot) {
+        (Some(row), Some(cached)) if cached.characters.iter().any(|r| r == row) => {
+            Some(source_selected_runtime(cached, row)?)
+        }
+        (Some(row), _) => Some(row.clone()),
+        (None, _) => None,
+    };
+    // Source C28 empty slots and C331 unchanged command map never enter
+    // SaveRosterRow. Even a stale material token must not turn these into
+    // persistence failures or refresh the old cached view.
+    let plan = plan(logical.as_ref(), account, phase, opcode, body)?;
     let Some(next) = plan.next else {
         return Ok(SkillEditResult {
             ack: plan.ack,
@@ -255,12 +337,30 @@ pub fn execute(
         });
     };
     let row = row.ok_or(StoreError::InvalidRecord)?;
+    let logical = logical.as_ref().ok_or(StoreError::InvalidRecord)?;
     let attempt = (|| {
         let snapshot = store.account_snapshot(&row.account_id)?;
-        if !snapshot.characters.iter().any(|physical| physical == row) {
+        let cached_authority = selected_snapshot
+            .map(|cached| fixed_authority(cached, &row.account_id))
+            .transpose()?
+            .flatten();
+        if fixed_authority(&snapshot, &row.account_id)? != cached_authority {
             return Err(StoreError::RevisionConflict);
         }
-        let next = commit_projection(&snapshot, row, &next, now)?;
+        let expected_physical = if let Some(cached) = selected_snapshot {
+            source_selected_physical(cached, logical)?
+        } else {
+            row.clone()
+        };
+        let before = snapshot
+            .characters
+            .iter()
+            .find(|physical| *physical == &expected_physical)
+            .ok_or(StoreError::RevisionConflict)?;
+        // Physical source rows must not carry transient account material
+        // copies. Only strip the verified unchanged cached view.
+        let next = source_selected_physical(&snapshot, &next)?;
+        let next = commit_projection(&snapshot, before, &next, now)?;
         store.save_native_character_no_cera_delta_stage(&snapshot, &next)
     })();
     match attempt {
