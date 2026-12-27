@@ -1132,16 +1132,24 @@ fn actual_csharp_selection_session_sql_rejected_saves_and_transport_survivors() 
 #[test]
 #[ignore = "real C# and Rust HTTP/TCP stale positive-material roster C4; isolated MySQL; GitHub Actions only"]
 fn actual_csharp_selection_stale_positive_roster_native_tcp() {
-    run_native_selection_tcp(false);
+    run_native_selection_tcp("stale");
 }
 
 #[test]
 #[ignore = "cold Arad independent SQL save failure/relogin/two-role native HTTP TCP; GitHub Actions only"]
 fn actual_csharp_selection_cold_arad_native_tcp() {
-    run_native_selection_tcp(true);
+    run_native_selection_tcp("cold");
 }
 
-fn run_native_selection_tcp(cold: bool) {
+#[test]
+#[ignore = "ordinary authenticated channel handoff/reconnect and no-ticket rejection using native TCP; GitHub Actions only"]
+fn actual_csharp_selection_ordinary_reconnect_native_tcp() {
+    run_native_selection_tcp("reconnect");
+}
+
+fn run_native_selection_tcp(mode: &str) {
+    let cold = mode == "cold";
+    let reconnect = mode == "reconnect";
     use dof100_native_host::{
         auth::{AuthService, PendingLogins},
         auth_http::{AuthHttpServer, HostClock},
@@ -1197,10 +1205,14 @@ fn run_native_selection_tcp(cold: bool) {
     }
 
     let source = source();
-    let case = &source["Game"]["SelectionWarm"][if cold { "ColdTcpCase" } else { "TcpCase" }];
+    let case = &source["Game"]["SelectionWarm"][match mode {
+        "cold" => "ColdTcpCase",
+        "reconnect" => "ReconnectTcpCase",
+        _ => "TcpCase",
+    }];
     if cold {
         assert_eq!(case["InputRoster"].as_array().unwrap().len(), 2);
-    } else {
+    } else if !reconnect {
         assert!(case["RequestedFixedRevision"].as_i64().is_some());
         assert_ne!(case["RequestedFixedRevision"], case["CurrentFixedRevision"]);
     }
@@ -1240,6 +1252,7 @@ fn run_native_selection_tcp(cold: bool) {
     let mut selections = 0;
     let mut mutations = 0;
     let mut checkpoints = 0;
+    let mut exits = 0;
     let mut first_arad = None;
     let operations = case["Operations"].as_array().unwrap();
     for (index, operation) in operations.iter().enumerate() {
@@ -1314,7 +1327,11 @@ fn run_native_selection_tcp(cold: bool) {
                         compared += 1;
                     }
                 }
-                if operation["Kind"] == "close-exchange" {
+                if operation["Kind"] == "close-exchange" || (reconnect && request[..3] == [1, 3, 0])
+                {
+                    if reconnect {
+                        exits += 1;
+                    }
                     let mut end = [0];
                     assert_eq!(
                         stream.read(&mut end).unwrap(),
@@ -1433,7 +1450,11 @@ fn run_native_selection_tcp(cold: bool) {
         );
         return;
     }
-    assert_eq!((selections, mutations), (2, 1));
+    if reconnect {
+        assert_eq!((selections, mutations, exits), (3, 0, 2));
+    } else {
+        assert_eq!((selections, mutations), (2, 1));
+    }
     let final_row: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
     let snapshot = store.account_snapshot(&owner).unwrap();
     let physical = snapshot
@@ -1442,12 +1463,21 @@ fn run_native_selection_tcp(cold: bool) {
         .find(|row| row.id == final_row.id)
         .unwrap();
     equal(physical, &final_row, "stale-positive native final role");
-    assert_eq!(physical.state().unwrap()["town_rest_seconds"], 600);
+    assert_eq!(
+        physical.state().unwrap()["town_rest_seconds"],
+        if reconnect { 0 } else { 600 }
+    );
     assert_eq!(snapshot.globals, case["AfterGlobals"]);
     assert_eq!(snapshot.revision, case["AfterRevision"].as_i64().unwrap());
     drop(connection);
     game.stop();
     auth.stop();
+    if reconnect {
+        println!(
+            "NATIVE_SELECTION_RECONNECT_TCP_CSHARP_PASS selections={selections} frames={compared} ordinary=true authorized-exit=true normal-exit-no-ticket=true"
+        );
+        return;
+    }
     println!(
         "NATIVE_SELECTION_STALE_TCP_CSHARP_PASS selections={selections} mutations={mutations} frames={compared} raw-equal-hidden-stale=no-rest-save actual-http-tcp=true"
     );

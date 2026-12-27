@@ -44,13 +44,13 @@ internal static class NativeSelectionWarmOracle
     // the same isolated preview schema, leaving their original seed untouched.
     // C469/N402 is a real serialized dispatcher barrier, so no guessed C4
     // frame count or timeout-as-success is required.
-    private static async Task<object> ReadTcp(string connection,FileLog log,string output,CharRow prototype)
+    private static async Task<object> ReadTcp(string connection,FileLog log,string output,CharRow prototype,bool reconnect=false)
     {
-        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-warm-tcp-preview"));
+        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,reconnect?"selection-reconnect-tcp-preview":"selection-warm-tcp-preview"));
         var store=fixture.Store;string preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
         var row=NativeSelectionMutationsOracle.Seed(store,prototype,0);
         var clean=JsonNode.Parse(CharStore.NewState(0,20,1))!.AsObject();
-        clean["tutorial_finished"]=true;clean["town_rest_seconds"]=600;clean["gold"]=100000;
+        clean["tutorial_finished"]=true;clean["town_rest_seconds"]=reconnect?0:600;clean["gold"]=100000;
         clean["inventory"]=new JsonArray(new JsonArray(65,8474,1));
         clean[SkillSwitchCN.Key]=JsonSerializer.SerializeToNode(new SkillSwitchCN.Loadout(38,[new SkillSwitchCN.Part(12,0,65,8474,0,0,0)]));
         row=row with{Job=0,Level=20,StateJson=clean.ToJsonString()};Replace(store,row);
@@ -66,7 +66,7 @@ internal static class NativeSelectionWarmOracle
             session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(prime,[session]);
         }
         row=store.ListCharacters(row.AccountId).Single(r=>r.Id==row.Id);
-        var reset=JsonNode.Parse(row.StateJson)!.AsObject();reset["town_rest_seconds"]=600;
+        var reset=JsonNode.Parse(row.StateJson)!.AsObject();reset["town_rest_seconds"]=reconnect?0:600;
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
         row=(CharRow?)commit.Invoke(store,[row,reset.ToJsonString()])??throw new InvalidOperationException("TCP rest fixture rejected");
         var before=World(preview);var all=Rows(preview,store);var accounts=JsonSerializer.SerializeToElement(Property(store,"Accounts"));
@@ -75,7 +75,7 @@ internal static class NativeSelectionWarmOracle
         var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
         using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
-        var game=new GameServer(fixture.Config,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
+        var game=new GameServer(fixture.Config,store,log,pending,handoff:reconnect?new ChannelHandoff(log):null);var gameLoop=game.RunAsync(listener,stop.Token);
         long Now()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         ushort sequence=0;
         byte[] Packet(ushort op,byte[] body){
@@ -123,6 +123,15 @@ internal static class NativeSelectionWarmOracle
             await Exchange(tcp,1,mid.ToArray(),1);
             ushort index=checked((ushort)store.ListCharacters(row.AccountId).FindIndex(r=>r.Id==row.Id));
             await Select(tcp,index);
+            if(reconnect){
+                async Task Exit(NetworkStream stream,byte reason){await Exchange(stream,3,[reason],1);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));byte[] end=new byte[1];if(await stream.ReadAsync(end,timeout.Token)!=0)throw new InvalidDataException("Original C3 did not retire old session");}
+                async Task<TcpClient> ChannelConnect(){sequence=0;var client=new TcpClient();await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);var wire=client.GetStream();operations.Add(new{Kind="connect",Responses=await Read(wire,1),Now=Now(),Tick=Environment.TickCount64});byte[] report=new byte[31];BinaryPrimitives.WriteInt32LittleEndian(report.AsSpan(15),12);Encoding.ASCII.GetBytes("aabbccddee10").CopyTo(report,19);await Exchange(wire,2,report,1);return client;}
+                await Exit(tcp,1);
+                using(var reconnected=await ChannelConnect()){await Select(reconnected.GetStream(),index);await Exit(reconnected.GetStream(),0);}
+                var old=World(preview);using(var noTicket=await ChannelConnect()){await Exchange(noTicket.GetStream(),4,BitConverter.GetBytes(index),4);}
+                final=Physical(preview,row.Id);after=World(preview);if(after.Revision!=old.Revision)throw new InvalidDataException("Unapproved reconnect changed original world");
+                requestedFixed=null;currentFixed=null;
+            }else{
             var selected=store.ListCharacters(row.AccountId).Single(r=>r.Id==row.Id);
             requestedFixed=FixedVersion(selected);if(requestedFixed==null)throw new InvalidOperationException("No actual positive fixed view");
             // External credit/debit returns the same positive raw view with a
@@ -137,8 +146,9 @@ internal static class NativeSelectionWarmOracle
             final=Physical(preview,row.Id);after=World(preview);
             if(JsonNode.Parse(final.StateJson)!["town_rest_seconds"]!.GetValue<int>()!=600)
                 throw new InvalidOperationException("Stale original C4 improperly saved old elapsed rest");
+            }
         } finally {auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-        Console.WriteLine("CSHARP_SELECTION_STALE_TCP_SOURCE_PASS positive-pool=true raw-equal-stale=true original-network=true");
+        Console.WriteLine(reconnect?"CSHARP_SELECTION_RECONNECT_TCP_SOURCE_PASS ordinary=true authorized-switch=true normal-exit-no-ticket=true actual-network=true":"CSHARP_SELECTION_STALE_TCP_SOURCE_PASS positive-pool=true raw-equal-stale=true original-network=true");
         return new{Account=account,AllAccounts=accounts,AllCharacters=all,InputRoster=all.Where(r=>r.AccountId==row.AccountId).OrderBy(r=>r.Slot).ToArray(),InputRevision=before.Revision,InputGlobals=before.Globals,DocumentsBefore=docs,Operations=operations,RequestedFixedRevision=requestedFixed,CurrentFixedRevision=currentFixed,Final=final,AfterRevision=after.Revision,AfterGlobals=after.Globals};
     }
     private static async Task<object> ReadColdTcp(string connection,FileLog log,string output)
@@ -223,6 +233,6 @@ internal static class NativeSelectionWarmOracle
                 stream.Observe=null;var after=World(preview);var saves=Saves(preview);var item=new{Name=$"selection-warm-{variant}",Variant=variant,FaultInjected=variant==4,BeforeMillis=started,AfterMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),TickBefore=tick,TickAfter=Environment.TickCount64,PostTick=postTick,Account=owner,AllAccounts=accounts,AllCharacters=all,InputSequence=inputSequence,Input=input,InputRevision=world.Revision,InputGlobals=world.Globals,InputRoster=all.Where(role=>role.AccountId==row.AccountId).OrderBy(role=>role.Slot).ToArray(),InputRequestedFixedRevision=requestedFixed,InputCurrentFixedRevision=currentFixed,InputSelected=inputSelected,InputSessionRoster=inputSessionRoster,InputRuntime=inputRuntime,InputAdventure=inputAdventure,InputAuctionCache=inputAuction,InputOptionsDue=options,InputQuestPending=pending,InputRestCache=rest,DocumentsBefore=documents,DocumentsAfter=Documents(preview),Captures=captures,Frames=frames.ToArray(),CoreFrames=core.ToArray(),PostFrames=post.ToArray(),WorldSaves=saves,Final=Physical(preview,row.Id),AfterCharacters=Rows(preview,store),AfterRevision=after.Revision,AfterGlobals=after.Globals,Runtime=NativeRoomLoadingOracle.View(s),AdventureAfter=Adventure(s),RestAfter=Rest(game,s),EntryQuestSyncPending=s.EntryQuestSyncPending,Scene=Scene(store,s),Error=error};cases.Add(item);Audit(preview,row.Id,false);
             } finally {stream.Observe=null;LeaveFault(preview,oldId,false);Audit(preview,row.Id,false);s.Stream=null;unregister.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).Take(2).ToArray(),HeaderCases=cases.Skip(9).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype),ColdTcpCase=await ReadColdTcp(connection,log,output)};
+        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).Take(2).ToArray(),HeaderCases=cases.Skip(9).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype),ColdTcpCase=await ReadColdTcp(connection,log,output),ReconnectTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true)};
     }
 }

@@ -1,6 +1,6 @@
 use crate::{
     adventure::NativeAdventureProfile,
-    auth::PendingLogins,
+    auth::{ChannelHandoff, PendingLogins, normalize_mac},
     auth_http::{HostClock, SystemHostClock},
     roster::roster_body,
     store::{CharacterRecord, NativeMysqlStore, StoreError},
@@ -42,6 +42,7 @@ pub struct NativeGameServer {
 struct Services {
     store: Arc<NativeMysqlStore>,
     pending: Arc<PendingLogins>,
+    handoff: ChannelHandoff,
     clock: Arc<dyn HostClock>,
     config: NativeGameConfig,
     stop: Arc<AtomicBool>,
@@ -148,6 +149,7 @@ impl NativeGameServer {
         let services = Arc::new(Services {
             store,
             pending,
+            handoff: ChannelHandoff::default(),
             clock,
             config,
             stop: Arc::clone(&stop),
@@ -209,6 +211,8 @@ impl Drop for NativeGameServer {
 struct Session {
     peer: u32,
     account: Option<String>,
+    verified_mac: Option<String>,
+    channel_reconnect: bool,
     rejected: bool,
     list_due: Option<u64>,
     options_sent: bool,
@@ -838,7 +842,7 @@ fn try_staged_selection(
         legacy_room: true,
         black_diamond: false,
         account_options_due: !session.options_sent,
-        channel_reconnect: false,
+        channel_reconnect: session.channel_reconnect,
         room_type: 128,
         all_characters: &all_characters,
         guild_runtime: &guild_runtime,
@@ -939,6 +943,7 @@ fn try_staged_selection(
             .map_or(StoreError::Unavailable, |failure| failure.error)));
     }
     if result.completed {
+        session.channel_reconnect = false;
         session.selected = result
             .state
             .selected
@@ -1186,7 +1191,30 @@ fn run_ordinary_three(
     Ok(true)
 }
 
+fn bind_channel_handoff(
+    session: &mut Session,
+    services: &Services,
+    report: &str,
+    ip: std::net::IpAddr,
+    now: u64,
+) -> io::Result<bool> {
+    if session.account.is_some() || session.rejected || session.selected.is_some() {
+        return Ok(false);
+    }
+    let Some(owner) = services.handoff.take(report, ip, now).map_err(db)? else {
+        return Ok(false);
+    };
+    let snapshot = services.store.account_snapshot(&owner).map_err(db)?;
+    session.account = Some(owner);
+    session.verified_mac = Some(normalize_mac(report));
+    session.channel_reconnect = true;
+    session.adopt_roster_snapshot(&snapshot);
+    session.owner_snapshot = Some(snapshot);
+    Ok(true)
+}
+
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
+    let remote_ip = stream.peer_addr()?.ip();
     let _ownership = PeerOwnership {
         online: &services.online,
         peer,
@@ -1199,6 +1227,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
     let mut session = Session {
         peer,
         account: None,
+        verified_mac: None,
+        channel_reconnect: false,
         rejected: false,
         list_due: None,
         options_sent: false,
@@ -1321,6 +1351,54 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             match packet.key.opcode {
+                2 => {
+                    // Legacy native report only. An acknowledged report by itself
+                    // grants no account/roster authority: the previous verified
+                    // session must have issued and retired its one-use handoff.
+                    if packet.body.len() == 31 {
+                        let valid_report =
+                            i32::from_le_bytes(packet.body[15..19].try_into().unwrap()) == 12;
+                        if valid_report
+                            && session.account.is_none()
+                            && !session.rejected
+                            && let Ok(report) = std::str::from_utf8(&packet.body[19..31])
+                            && bind_channel_handoff(&mut session, services, report, remote_ip, now)?
+                            && session.list_due.is_some()
+                        {
+                            session.list_due = None;
+                            publish_roster(&mut writer, &mut session, services, now)?;
+                        }
+                        send(&mut writer, 1, 2, &[1])?;
+                    }
+                }
+                3 => {
+                    if packet.body.first() == Some(&1)
+                        && session.account.is_some()
+                        && session.verified_mac.is_some()
+                    {
+                        remember_public_town(&mut session, services, now)?;
+                        let old_ids = registered_rest_ids(&session, services)?;
+                        leave_rest_ids(&mut session, services, &old_ids)?;
+                        services
+                            .online
+                            .lock()
+                            .map_err(|_| io::Error::other("online session lock"))?
+                            .retain(|_, owner| *owner != peer);
+                        session.selected = None;
+                        session.room_runtime.phase = "CharacterList".to_owned();
+                        services
+                            .handoff
+                            .grant(
+                                session.account.as_deref().unwrap(),
+                                session.verified_mac.as_deref().unwrap(),
+                                remote_ip,
+                                now,
+                            )
+                            .map_err(db)?;
+                    }
+                    send(&mut writer, 1, 3, &[1, 0, 0, 0, 0])?;
+                    break;
+                }
                 469 => send(&mut writer, 0, 402, &[0])?,
                 71 | 72 if session.selected.is_none() => {
                     for packet in
@@ -1478,11 +1556,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let report = NativeLogin585Layout::decode(&packet.body)
                         .ok()
                         .and_then(|v| v.report_observation());
-                    session.account = if let Some(report) = report {
-                        services.pending.take(&report, None, now).map_err(db)?
-                    } else {
-                        None
-                    };
+                    if let Some(report) = report
+                        && !bind_channel_handoff(&mut session, services, &report, remote_ip, now)?
+                    {
+                        session.account = services.pending.take(&report, None, now).map_err(db)?;
+                        if session.account.is_some() {
+                            session.verified_mac = Some(normalize_mac(&report));
+                        }
+                    }
                     if session.account.is_none() {
                         session.rejected = true;
                         retry(&mut writer, &mut session)?;
@@ -1645,10 +1726,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .apply_ordinary_selection(
                             previous_selected,
                             &prepared.character,
-                            false,
+                            session.channel_reconnect,
                             128,
                         )
                         .map_err(db)?;
+                    session.channel_reconnect = false;
                     session.arad_refresh_at = crate::ordinary3_session::plan_arad_refresh(
                         &prepared.snapshot,
                         (now / 1000) as i64,
