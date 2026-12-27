@@ -50,7 +50,7 @@ byte[] Open(int slot,byte list,uint code=25,bool compact=false)=>BitConverter.Ge
 var forms=(Dictionary<uint,PetProgress.Form>)typeof(PetProgress).GetField("Forms",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
 var eggs=forms.Where(p=>p.Value.Egg).Select(p=>p.Key).Order().ToArray();
 
-async Task Case(string name,byte list,int slot,string requested,int count=2,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false){
+async Task Case(string name,byte list,int slot,string requested,int count=2,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false,int failAfter=-1){
     var actual=store.FindCharacter(role.Id)!;
     var state=JsonNode.Parse(actual.StateJson)!.AsObject();
     state["inventory"]=list==0?new JsonArray(new JsonArray(slot,25,count)):new JsonArray(new JsonArray(65,25,count));
@@ -65,7 +65,7 @@ async Task Case(string name,byte list,int slot,string requested,int count=2,Acti
     });
     edit?.Invoke(state);
     var seeded=(CharRow?)commitState.Invoke(store,[actual,state.ToJsonString()])??throw new InvalidDataException("Source seed "+name);
-    using var stream=new MemoryStream();
+    using var stream=new FaultStream(failAfter);
     var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=seeded,Roster=store.ListCharacters(seeded.AccountId),Phase=phase,Town=38,Area=1,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
     if(owner)online[seeded.Id]=s;
     var request=body??Name(slot,list,requested);
@@ -73,12 +73,15 @@ async Task Case(string name,byte list,int slot,string requested,int count=2,Acti
         var before=Physical(role.Id);var beforeSibling=Physical(sibling.Id);var beforeWorld=World();var logical=s.Selected;
         if(fail)Sql("CREATE TRIGGER pet_rename_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='pet rename save fault'");
         stream.SetLength(0);stream.Position=0;long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        string? transportError=null;
         try{await(Task)(opener?openHandler:handler).Invoke(game,[stream,s,request])!;}
+        catch(IOException error)when(failAfter>=0){transportError=error.GetType().Name;}
         finally{if(fail)Sql("DROP TRIGGER pet_rename_fault");}
         long after=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        stream.Position=0;var frames=new List<byte[]>();
-        while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
-        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,Request=request,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
+        if(failAfter>=0 && (transportError==null || !s.TransportFailed || stream.CanWrite))throw new InvalidDataException("Source pet rename send fault not exercised "+name);
+        using var copy=new MemoryStream(stream.ToArray(),writable:false);var frames=new List<byte[]>();
+        while(copy.Position<copy.Length)frames.Add(await Wire.ReadServerFrameAsync(copy,CancellationToken.None));
+        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,Request=request,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
     }
     var sink=opener?openCases:cases;
     sink.Add(await Call("first",fault));
@@ -123,6 +126,18 @@ await Case("open-cooldown",7,216,"",body:Open(216,7),opener:true,edit:s=>s["pet_
 await Case("open-locked",0,65,"",body:Open(65,0),opener:true,edit:s=>s["sort_lock"]=new JsonObject{{"65",false}});
 await Case("open-unowned",7,216,"",body:Open(216,7),opener:true,owner:false);
 await Case("open-other-phase",7,216,"",body:Open(216,7),opener:true,phase:"Dungeon");
+await Case("open-mismatched-code",7,216,"",body:Open(216,7,24),opener:true);
+await Case("open-compact-zero",0,65,"",body:Open(65,0,0,compact:true),opener:true);
 await Case("open-other-item",7,216,"",body:Open(216,7),opener:true,edit:s=>s["pet_inventory"]![2]!["Item"]=24);
+for(int index=0;index<8;index++)await Case("transport-"+index,0,65,"新名宠物",failAfter:index);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,OpenCases=openCases,Eggs=eggs}));
 Console.WriteLine($"CSHARP_PET_RENAME_SOURCE_PASS cases={cases.Count} eggs={eggs.Length} open={openCases.Count}");
+
+sealed class FaultStream(int failAfter):MemoryStream {
+    public int Attempts;
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){
+        int index=Attempts++;
+        if(index==failAfter)throw new IOException("Source pet rename send fault");
+        return base.WriteAsync(buffer,token);
+    }
+}

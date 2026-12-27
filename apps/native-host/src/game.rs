@@ -600,7 +600,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .get(&row.id)
                     != Some(&peer)
             {
-                send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                let denial = if packet.key.opcode == 44 {
+                    crate::pet_rename::item_use_rejection(&packet.body)
+                } else {
+                    vec![0, 20, 0]
+                };
+                send(&mut writer, 1, packet.key.opcode, &denial)?;
                 continue;
             }
             match packet.key.opcode {

@@ -264,6 +264,18 @@ pub struct Context<'a> {
     pub now_ms: i64,
     pub guild: (u32, u32),
 }
+/// Source UseItemRejection retains the request list/instance/code on every
+/// C44 rejection. Compact C44 is normalized to list 0 for the rename card.
+pub fn item_use_rejection(body: &[u8]) -> Vec<u8> {
+    let mut result = vec![0; 12];
+    result[..3].copy_from_slice(&[0, 20, 0]);
+    if body.len() == 10 {
+        result[4..12].copy_from_slice(&body[2..10]);
+    } else if body.len() >= 11 {
+        result[3..12].copy_from_slice(&body[2..11]);
+    }
+    result
+}
 /// Only the rename-card branch of native C44 is implemented here; other stackables
 /// retain their prior routing. Opening the dialog consumes nothing.
 pub fn open_dialog(
@@ -289,10 +301,7 @@ pub fn open_dialog(
     } else {
         return Ok(None);
     };
-    if !matches!(code, 0 | 25) || (compact && code == 0) {
-        return Ok(None);
-    }
-    let reject = || Some(packet(1, 44, vec![0, 20, 0]));
+    let reject = || Some(packet(1, 44, item_use_rejection(body)));
     let Some(row) = selected else {
         return Ok(if code == 25 { reject() } else { None });
     };
@@ -320,8 +329,11 @@ pub fn open_dialog(
         }
         _ => false,
     };
-    if code == 0 && !known_card {
+    if code != 25 && !known_card {
         return Ok(None);
+    }
+    if !matches!(code, 0 | 25) || (compact && code == 0) {
+        return Ok(reject());
     }
     if !context.current_owner || context.phase != "Town" || !ready_card {
         return Ok(reject());

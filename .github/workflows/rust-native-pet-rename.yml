@@ -97,7 +97,7 @@ jobs:
           export PET_SOURCE_JSON="$evidence/source.json"
           src="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
           dotnet run --no-build --configuration Release --project tools/csharp-pet-rename-oracle/Oracle.csproj "-p:CSharpSourceRoot=$src" -- "$PET_SOURCE_JSON" | tee "$evidence/source.log"
-          grep -F 'CSHARP_PET_RENAME_SOURCE_PASS cases=32 eggs=568 open=12' "$evidence/source.log"
+          grep -F 'CSHARP_PET_RENAME_SOURCE_PASS cases=40 eggs=568 open=14' "$evidence/source.log"
           sha256sum "$PET_SOURCE_JSON" > "$evidence/source.sha256"
           parity() {
             local test="$1" marker="$2"
@@ -106,7 +106,7 @@ jobs:
             grep -F 'test result: ok. 1 passed; 0 failed' "$evidence/$test.log"
           }
           parity actual_csharp_pet_rename_sql_cooldown_and_native_frames NATIVE_PET_RENAME_SOURCE_PASS
-          grep -F "NATIVE_PET_RENAME_OPEN_PASS cases=12 commits=0" "$evidence/actual_csharp_pet_rename_sql_cooldown_and_native_frames.log"
+          grep -F "NATIVE_PET_RENAME_OPEN_PASS cases=14 commits=0" "$evidence/actual_csharp_pet_rename_sql_cooldown_and_native_frames.log"
           parity real_native_host_pet_rename_and_relogin NATIVE_PET_RENAME_TCP_PASS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
