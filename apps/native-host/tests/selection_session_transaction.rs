@@ -111,6 +111,8 @@ fn state(snapshot: NativeAccountSnapshot, case: &Value) -> SelectionSessionState
         adventure: None,
         auction,
         guild_circles: Value::Null,
+        scene_guild: u32::MAX,
+        scene_circle: u32::MAX,
         arad_refresh_at: 0,
         entry_quest_sync_pending: false,
     }
@@ -248,6 +250,27 @@ fn final_state(
         dof100_native_host::selection_switch::source_selected_runtime(&result.snapshot, &physical)
             .unwrap();
     equal(selected, &expected, "final runtime distinct from physical");
+    if case["Error"].is_null() {
+        assert_eq!(
+            result.scene_guild,
+            case["Scene"]["Guild"].as_u64().unwrap() as u32
+        );
+        assert_eq!(
+            result.scene_circle,
+            case["Scene"]["Circle"].as_u64().unwrap() as u32
+        );
+    } else {
+        assert_eq!(
+            result.scene_guild,
+            u32::MAX,
+            "pre-guild abort preserves the previous scene"
+        );
+        assert_eq!(
+            result.scene_circle,
+            u32::MAX,
+            "pre-guild abort preserves the previous circle"
+        );
+    }
     compare_documents(sql, case);
 }
 #[test]

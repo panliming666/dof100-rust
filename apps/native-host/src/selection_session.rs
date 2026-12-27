@@ -24,6 +24,8 @@ pub struct SelectionSessionState {
     /// One server-wide auction cache. None alone permits the first SQL load.
     pub auction: Option<JourneyDocument>,
     pub guild_circles: Value,
+    pub scene_guild: u32,
+    pub scene_circle: u32,
     pub arad_refresh_at: i64,
     pub entry_quest_sync_pending: bool,
 }
@@ -1383,6 +1385,8 @@ where
         context.guild_runtime,
     )
     .map_err(|e| fault(SelectionServiceStage::GuildSave, e))?;
+    result.state.scene_guild = plan.scene_guild;
+    result.state.scene_circle = plan.scene_circle;
     let mut packets = plan.packets.into_iter();
     let pending = packets.next().ok_or_else(|| {
         fault(
