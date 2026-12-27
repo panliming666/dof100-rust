@@ -128,6 +128,20 @@ fn valid_inventory(pets: &[Pet]) -> bool {
                 == creatures.len()
         }
 }
+/// Source PetInventory.Write normalizes the entire pet list on gift commit,
+/// including explicit defaults and hundredths of experience.
+pub(crate) fn gift_pet_inventory(state: &Value) -> Result<Value, StoreError> {
+    let pets: Vec<Pet> = state
+        .get("pet_inventory")
+        .filter(|v| !v.is_null())
+        .map(|v| serde_json::from_value(v.clone()).map_err(|_| invalid()))
+        .transpose()?
+        .unwrap_or_default();
+    if !valid_inventory(&pets) {
+        return Err(invalid());
+    }
+    serde_json::to_value(pets).map_err(|_| invalid())
+}
 fn locked(state: &Value, key: &str) -> bool {
     ["equipment_lock", "inventory_locks", "sort_lock"]
         .iter()

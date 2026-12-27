@@ -1,0 +1,115 @@
+name: Native cera-package source parity
+on:
+  push:
+    branches: ['ci/m4-cera-package-*']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-cera-package-oracle/**'
+      - 'apps/native-host/resources/native-entry/cera-package-materials.json'
+      - 'tools/metadata/project_cera_package.py'
+      - 'apps/native-host/resources/native-entry/cera-package-490710857.json'
+      - '.github/workflows/rust-native-cera-package.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-cera-package-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  PACKAGE_SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  PACKAGE_RUST_COMMIT: ${{ github.sha }}
+jobs:
+  cera-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify pinned catalog and build independent target
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/cera_package
+          test "$(git rev-parse HEAD)" = "$PACKAGE_RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$PACKAGE_SOURCE_COMMIT"
+          git rev-parse HEAD > artifacts/cera_package/rust-commit.txt
+          git -C .csharp-reference rev-parse HEAD > artifacts/cera_package/source-commit.txt
+          src="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          python3 tools/metadata/project_cera_package.py "$src" artifacts/cera_package/cera-package-490710857.json
+          cmp artifacts/cera_package/cera-package-490710857.json apps/native-host/resources/native-entry/cera-package-490710857.json
+          sha256sum artifacts/cera_package/cera-package-490710857.json > artifacts/cera_package/catalog.sha256
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test cera_package --locked --offline -- -D warnings
+          dotnet build tools/csharp-cera-package-oracle/Oracle.csproj "-p:CSharpSourceRoot=$src" --configuration Release
+      - name: Execute actual source and isolated Rust SQL/TCP gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/artifacts/cera_package"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-cera-package-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_game_source_$suffix"
+          rust_db="dnf100_package_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;Database=$source_db;User Id=cn100_audit;Password=$password;SslMode=None;"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_PACKAGE_TEST_DATABASE="$rust_db"
+          export PACKAGE_SOURCE_JSON="$evidence/source.json"
+          src="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          dotnet run --no-build --configuration Release --project tools/csharp-cera-package-oracle/Oracle.csproj "-p:CSharpSourceRoot=$src" -- "$PACKAGE_SOURCE_JSON" | tee "$evidence/source.log"
+          grep -F 'CSHARP_PACKAGE_SOURCE_PASS cases=42 rewards=11' "$evidence/source.log"
+          sha256sum "$PACKAGE_SOURCE_JSON" > "$evidence/source.sha256"
+          parity() {
+            local test="$1" marker="$2"
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test cera_package --locked --offline "$test" -- --ignored --exact --nocapture | tee "$evidence/$test.log"
+            grep -F "$marker" "$evidence/$test.log"
+            grep -F 'test result: ok. 1 passed; 0 failed' "$evidence/$test.log"
+          }
+          parity actual_csharp_package_sql_rewards_and_native_frames NATIVE_PACKAGE_SOURCE_PASS
+          parity real_native_host_cera_package_and_relogin NATIVE_PACKAGE_TCP_PASS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-cera-package-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/cera_package

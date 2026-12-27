@@ -1975,6 +1975,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 if packet.key.opcode != 393 {
                     let denial = if packet.key.opcode == 44 {
                         crate::pet_rename::item_use_rejection(&packet.body)
+                    } else if packet.key.opcode == 510 {
+                        vec![0, 4, 0]
                     } else {
                         vec![0, 20, 0]
                     };
@@ -3535,6 +3537,41 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.roster = prepared.snapshot.characters.clone();
                     }
                     crate::amplify::publish(outcome, &context, |packet| {
+                        writer
+                            .write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                            .map_err(|_| StoreError::Unavailable)
+                    })
+                    .map_err(db)?;
+                }
+                510 => {
+                    let owner = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    // Retired owners already take the original generic Fail20 above.
+                    let context = crate::cera_package::Context {
+                        current_owner: owner,
+                        now: (now / 1000) as i64,
+                    };
+                    let outcome = crate::cera_package::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?;
+                    if let Some(prepared) = outcome.prepared.as_ref() {
+                        session.selected = Some(prepared.character.clone());
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.roster = prepared.snapshot.characters.clone();
+                    }
+                    crate::cera_package::publish(outcome, &context, |packet| {
                         writer
                             .write_packet(
                                 MessageKey {
