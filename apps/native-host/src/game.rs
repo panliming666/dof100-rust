@@ -47,6 +47,8 @@ pub struct NativeGameServer {
     activity_file: Option<PathBuf>,
     journey_schedule_override: Option<crate::journey_schedule::JourneySchedule>,
     peer_delivery_failures: Arc<AtomicU32>,
+    #[cfg(test)]
+    test_services: Arc<Services>,
 }
 struct Services {
     store: Arc<NativeMysqlStore>,
@@ -252,6 +254,8 @@ impl NativeGameServer {
             journey_schedule,
             town_resume,
         });
+        #[cfg(test)]
+        let test_services = Arc::clone(&services);
         let peers = Arc::clone(&peer_counter);
         let handle = thread::spawn(move || {
             let mut clients = Vec::new();
@@ -286,6 +290,8 @@ impl NativeGameServer {
             activity_file,
             journey_schedule_override,
             peer_delivery_failures,
+            #[cfg(test)]
+            test_services,
         })
     }
     pub fn stop(mut self) {
@@ -4435,3 +4441,7 @@ pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
     body.extend(flags.to_le_bytes());
     Ok(body)
 }
+
+#[cfg(test)]
+#[path = "game_skill_reset_owner_proof.rs"]
+mod game_skill_reset_owner_proof;
