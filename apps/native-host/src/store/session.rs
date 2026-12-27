@@ -15,6 +15,12 @@ pub struct PreparedTutorialCommand {
     pub runtime: crate::room_loading::RoomRuntime,
     pub adventure: crate::adventure_session::AdventureSession,
 }
+struct SessionMutation {
+    globals: Value,
+    character: CharacterRecord,
+    packets: Vec<EntryPacket>,
+    mailbox: Option<Value>,
+}
 
 impl NativeMysqlStore {
     pub fn prepare_tutorial_command(
@@ -25,79 +31,112 @@ impl NativeMysqlStore {
     ) -> Result<PreparedTutorialCommand, StoreError> {
         let mut next_runtime = context.runtime.clone();
         let mut next_cache = context.cache.clone();
-        let prepared = self.prepare_session_command(context.before, |snapshot, row| {
-            let (globals, character, runtime, mut packets, mastery) = if opcode == 39 {
-                let plan = crate::tutorial_combat::plan39(
-                    snapshot,
-                    row,
-                    context.runtime,
-                    true,
-                    body,
-                    context.now,
-                    crate::room_session::combat_entropy()?,
+        let prepared = self.prepare_session_command_inner(
+            context.before,
+            opcode == 39,
+            |snapshot, row, prior_mailbox| {
+                let (globals, mut character, mut runtime, mut packets, mastery) = if opcode == 39 {
+                    let plan = crate::tutorial_combat::plan39(
+                        snapshot,
+                        row,
+                        context.runtime,
+                        true,
+                        body,
+                        context.now,
+                        crate::room_session::combat_entropy()?,
+                    )?;
+                    (
+                        plan.globals,
+                        plan.character,
+                        plan.runtime,
+                        plan.packets,
+                        plan.last_mastery_experience,
+                    )
+                } else if opcode == 43 {
+                    let plan = crate::tutorial_combat::plan43(
+                        snapshot,
+                        row,
+                        context.runtime,
+                        true,
+                        body,
+                        context.now,
+                    )?;
+                    (
+                        plan.globals,
+                        plan.character,
+                        plan.runtime,
+                        plan.packets,
+                        None,
+                    )
+                } else {
+                    return Err(StoreError::InvalidRecord);
+                };
+                let mut mailbox = prior_mailbox.cloned();
+                if row.level < 100 && character.level >= 100 {
+                    let mail = crate::mailbox::prepare_level100_mail(
+                        prior_mailbox,
+                        &character,
+                        context.now,
+                    )?;
+                    character = mail.character;
+                    mailbox = mail.document;
+                    // Source ApplyTicketRow runs after a repaired delivery flag.
+                    runtime.accepted_quests = crate::quests::accepted_ids(&character.state()?)?;
+                    if mail.notifications.created {
+                        packets.push(EntryPacket {
+                            class: 0,
+                            opcode: 99,
+                            body: mail.notifications.after.to_le_bytes().to_vec(),
+                            compressed: false,
+                        });
+                    }
+                }
+                if let Some(packet) = crate::tutorial_combat::expert_level_packet(row, &character)?
+                {
+                    packets.push(packet);
+                }
+                let next = NativeAccountSnapshot {
+                    revision: snapshot.revision,
+                    globals,
+                    account: snapshot.account.clone(),
+                    characters: snapshot
+                        .characters
+                        .iter()
+                        .map(|r| {
+                            if r.id == row.id {
+                                character.clone()
+                            } else {
+                                r.clone()
+                            }
+                        })
+                        .collect(),
+                };
+                let mut cache = context.cache.clone();
+                if let Some(total) = mastery {
+                    cache.last_mastery_experience = total;
+                }
+                let post = crate::adventure_session::after_tutorial_command(
+                    &next,
+                    &character,
+                    &crate::adventure_session::AdventureCommandContext {
+                        before: row,
+                        runtime: &runtime,
+                        cache: &cache,
+                        now: context.now,
+                        guild: context.guild,
+                    },
                 )?;
-                (
-                    plan.globals,
-                    plan.character,
-                    plan.runtime,
-                    plan.packets,
-                    plan.last_mastery_experience,
-                )
-            } else if opcode == 43 {
-                let plan = crate::tutorial_combat::plan43(
-                    snapshot,
-                    row,
-                    context.runtime,
-                    true,
-                    body,
-                    context.now,
-                )?;
-                (
-                    plan.globals,
-                    plan.character,
-                    plan.runtime,
-                    plan.packets,
-                    None,
-                )
-            } else {
-                return Err(StoreError::InvalidRecord);
-            };
-            let next = NativeAccountSnapshot {
-                revision: snapshot.revision,
-                globals,
-                account: snapshot.account.clone(),
-                characters: snapshot
-                    .characters
-                    .iter()
-                    .map(|r| {
-                        if r.id == row.id {
-                            character.clone()
-                        } else {
-                            r.clone()
-                        }
-                    })
-                    .collect(),
-            };
-            let mut cache = context.cache.clone();
-            if let Some(total) = mastery {
-                cache.last_mastery_experience = total;
-            }
-            let post = crate::adventure_session::after_tutorial_command(
-                &next,
-                &character,
-                &crate::adventure_session::AdventureCommandContext {
-                    before: row,
-                    runtime: &runtime,
-                    cache: &cache,
-                    now: context.now,
-                    guild: context.guild,
-                },
-            )?;
-            packets.extend(post.packets);
-            next_runtime = runtime;
-            next_cache = post.cache;
-            Ok((post.globals, character, packets))
-        })?;
+                packets.extend(post.packets);
+                next_runtime = runtime;
+                next_cache = post.cache;
+                Ok(SessionMutation {
+                    globals: post.globals,
+                    character,
+                    packets,
+                    mailbox,
+                })
+            },
+        )?;
         Ok(PreparedTutorialCommand {
             prepared,
             runtime: next_runtime,
@@ -348,6 +387,30 @@ impl NativeMysqlStore {
             &CharacterRecord,
         ) -> Result<(Value, CharacterRecord, Vec<EntryPacket>), StoreError>,
     {
+        self.prepare_session_command_inner(expected, false, |snapshot, row, _| {
+            let (globals, character, packets) = plan(snapshot, row)?;
+            Ok(SessionMutation {
+                globals,
+                character,
+                packets,
+                mailbox: None,
+            })
+        })
+    }
+
+    fn prepare_session_command_inner<F>(
+        &self,
+        expected: &CharacterRecord,
+        with_mailbox: bool,
+        plan: F,
+    ) -> Result<PreparedSessionCommand, StoreError>
+    where
+        F: FnOnce(
+            &NativeAccountSnapshot,
+            &CharacterRecord,
+            Option<&Value>,
+        ) -> Result<SessionMutation, StoreError>,
+    {
         let invalid = || StoreError::InvalidRecord;
         let mut sql = Self::connection(&self.config)?;
         Self::require_schema(&mut sql)?;
@@ -360,6 +423,22 @@ impl NativeMysqlStore {
             )
             .map_err(|_| StoreError::Unavailable)?
             .ok_or_else(invalid)?;
+        let stored_mailbox: Option<(i64, String)> = if with_mailbox {
+            tx.query_first("SELECT revision,payload FROM cn100_documents WHERE document_key='auction-mailbox' FOR UPDATE")
+                .map_err(|_|StoreError::Unavailable)?
+        } else {
+            None
+        };
+        if stored_mailbox
+            .as_ref()
+            .is_some_and(|(revision, _)| *revision < 0)
+        {
+            return Err(invalid());
+        }
+        let prior_mailbox: Option<Value> = stored_mailbox
+            .as_ref()
+            .map(|(_, raw)| serde_json::from_str(raw).map_err(|_| invalid()))
+            .transpose()?;
         let raw_account: String = tx
             .exec_first(
                 "SELECT snapshot_json FROM cn100_accounts WHERE account_id=:id",
@@ -392,7 +471,12 @@ impl NativeMysqlStore {
             account,
             characters,
         };
-        let (globals, character, packets) = plan(&snapshot, expected)?;
+        let SessionMutation {
+            globals,
+            character,
+            packets,
+            mailbox,
+        } = plan(&snapshot, expected, prior_mailbox.as_ref())?;
         if !globals.is_object()
             || character.id != expected.id
             || character.account_id != expected.account_id
@@ -400,8 +484,25 @@ impl NativeMysqlStore {
         {
             return Err(invalid());
         }
-        let changed = globals != snapshot.globals || character != *expected;
+        if !with_mailbox && mailbox.is_some() {
+            return Err(invalid());
+        }
+        let mailbox_changed = mailbox != prior_mailbox;
+        let changed = globals != snapshot.globals || character != *expected || mailbox_changed;
         if changed {
+            if mailbox_changed {
+                let payload = mailbox.as_ref().ok_or_else(invalid)?.to_string();
+                match stored_mailbox.as_ref() {
+                    Some((revision,_)) => {
+                        tx.exec_drop("UPDATE cn100_documents SET revision=:next,payload=:payload WHERE document_key='auction-mailbox' AND revision=:old",
+                            params!{"next"=>revision.checked_add(1).ok_or_else(invalid)?,"payload"=>&payload,"old"=>revision})
+                            .map_err(|_|StoreError::Unavailable)?;
+                        if tx.affected_rows()!=1 { return Err(StoreError::RevisionConflict); }
+                    }
+                    None => tx.exec_drop("INSERT INTO cn100_documents(document_key,revision,payload) VALUES('auction-mailbox',1,:payload)",
+                        params!{"payload"=>&payload}).map_err(|_|StoreError::Unavailable)?,
+                }
+            }
             if character != *expected {
                 tx.exec_drop(
                     "UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=:id AND account_id=:account AND snapshot_json=:old",

@@ -241,6 +241,23 @@ pub fn prepare_mail(
     row: &CharacterRecord,
     now: i64,
 ) -> Result<MailPlan, StoreError> {
+    prepare_mail_inner(document, row, now, true)
+}
+/// The in-dungeon level-up hook delivers only the original highest-level
+/// letter. Festival debt recovery belongs to the town entry path.
+pub fn prepare_level100_mail(
+    document: Option<&Value>,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<MailPlan, StoreError> {
+    prepare_mail_inner(document, row, now, false)
+}
+fn prepare_mail_inner(
+    document: Option<&Value>,
+    row: &CharacterRecord,
+    now: i64,
+    recover_festival: bool,
+) -> Result<MailPlan, StoreError> {
     let mut doc = document.cloned().unwrap_or_else(default_document);
     let defaults = default_document();
     let map = doc.as_object_mut().ok_or_else(invalid)?;
@@ -267,14 +284,20 @@ pub fn prepare_mail(
         }
     }
     let catalog = NativeFestivalCatalog::pinned()?;
-    let saved_festival = doc["Festivals"]
-        .as_object()
-        .ok_or_else(invalid)?
-        .get(&row.account_id)
-        .filter(|v| !v.is_null());
+    let saved_festival = if recover_festival {
+        doc["Festivals"]
+            .as_object()
+            .ok_or_else(invalid)?
+            .get(&row.account_id)
+            .filter(|v| !v.is_null())
+    } else {
+        None
+    };
     let has_festival = saved_festival.is_some();
     let mut festival = catalog.normalize_account(saved_festival)?;
-    catalog.require_supported(&festival)?;
+    if recover_festival {
+        catalog.require_supported(&festival)?;
+    }
     let before = unread(&doc, row, now)?;
     let mut character = row.clone();
     let mut created = false;
@@ -331,7 +354,11 @@ pub fn prepare_mail(
         character.state_json = state.to_string();
     }
     let after = unread(&doc, &character, now)?;
-    let grave = recover_grave(&mut doc, &mut festival, &character, now, catalog)?;
+    let grave = if recover_festival {
+        recover_grave(&mut doc, &mut festival, &character, now, catalog)?
+    } else {
+        None
+    };
     changed |= grave.as_ref().is_some_and(|g| !g.pending);
     if changed && has_festival {
         doc["Festivals"]
@@ -350,7 +377,7 @@ pub fn prepare_mail(
             before,
             after,
             created,
-            festival: Some(festival),
+            festival: recover_festival.then_some(festival),
             grave,
         },
     })

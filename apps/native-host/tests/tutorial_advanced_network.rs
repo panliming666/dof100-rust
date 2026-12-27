@@ -3,7 +3,7 @@ use dof100_native_host::{
     adventure_session::{
         AdventureCommandContext, AdventureProgress, AdventureSession, after_tutorial_command,
     },
-    mailbox::prepare_mail,
+    mailbox::prepare_level100_mail,
     room_loading::RoomRuntime,
     store::{AccountRecord, CharacterRecord, NativeAccountSnapshot},
     tutorial_combat::{CombatEntropy, expert_level_packet, plan39},
@@ -96,7 +96,7 @@ fn actual_csharp_advanced_tutorial_full_dispatch_mail_expert_and_replays() {
                 let mut document = case["MailboxBefore"].clone();
                 let mut packets = core.packets.iter().map(|p|(p.class,p.opcode,p.body.clone())).collect::<Vec<_>>();
                 if row.level < 100 && after.level >= 100 {
-                    let mail = prepare_mail((!document.is_null()).then_some(&document),&after,mail_now).unwrap();
+                    let mail = prepare_level100_mail((!document.is_null()).then_some(&document),&after,mail_now).unwrap();
                     after = mail.character;
                     if let Some(next) = mail.document { document = next; }
                     if mail.notifications.created { packets.push((0,99,mail.notifications.after.to_le_bytes().to_vec())); }
