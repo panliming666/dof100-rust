@@ -82,6 +82,16 @@ impl NativeMysqlStore {
             wrote,
         })
     }
+    /// Shared auction cache CAS for independent mail and Journey saves. The
+    /// expected payload may be the newer in-memory view at the same revision.
+    pub(crate) fn commit_auction_document(
+        &self,
+        expected: &JourneyDocument,
+        document: Value,
+    ) -> Result<JourneyDocument, StoreError> {
+        self.commit_journey_payload(expected, document)
+    }
+
     fn commit_journey_payload(
         &self,
         expected: &JourneyDocument,
