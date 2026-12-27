@@ -296,7 +296,28 @@ fn prepare_mail_inner(
     let has_festival = saved_festival.is_some();
     let mut festival = catalog.normalize_account(saved_festival)?;
     if recover_festival {
-        catalog.require_supported(&festival)?;
+        // The source Grave/highest-mail path is independent of an already
+        // established Journey ledger. A second C4 must not treat a valid,
+        // persisted Journey book as an unimplemented festival mutation.
+        // Only the support-check view is adjusted: the actual festival and
+        // its original Journey field remain untouched for any Grave save.
+        let mut support = festival.clone();
+        if let Some(raw) = saved_festival.and_then(|saved| saved.get("Journey")) {
+            let defaults = catalog.normalize_account(None)?;
+            if raw != &defaults["Journey"] {
+                let book: crate::journey::JourneyBook =
+                    serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+                if !book.readable(crate::journey::service_day(now)?)
+                    || serde_json::to_value(book).map_err(|_| invalid())? != *raw
+                    || festival.get("Journey") != Some(raw)
+                {
+                    return Err(invalid());
+                }
+                support["Journey"] = defaults["Journey"].clone();
+            }
+        }
+        // Retain the prior unsupported-activity gate for every other field.
+        catalog.require_supported(&support)?;
     }
     let before = unread(&doc, row, now)?;
     let mut character = row.clone();
