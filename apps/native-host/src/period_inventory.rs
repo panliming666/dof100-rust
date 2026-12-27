@@ -425,6 +425,49 @@ pub fn write_revival_inventory(state: &Value, now: i64) -> Result<Value, StoreEr
     write_effective_inventory(state, &items, now)
 }
 
+/// Original NormalizeDenseOre's single-template move/merge. `None` means its
+/// early return never called CommitCharacterState. `Some`, including an exact
+/// original value after WithInventory's catch, requires that commit hook.
+pub fn plan_dense_ore_inventory(state: &Value, now: i64) -> Result<Option<Value>, StoreError> {
+    const ORE: i64 = 490023247;
+    let mut items = effective_inventory(state, now);
+    if !items
+        .iter()
+        .any(|i| i.1 == ORE && !(121..=176).contains(&i.0))
+    {
+        return Ok(None);
+    }
+    let amount = items
+        .iter()
+        .filter(|i| i.1 == ORE)
+        .try_fold(0_i64, |sum, i| {
+            sum.checked_add(i.2).ok_or(StoreError::InvalidRecord)
+        })?;
+    if amount > i64::from(i32::MAX) {
+        return Ok(None);
+    }
+    let slot = items
+        .iter()
+        .find(|i| i.1 == ORE && (121..=176).contains(&i.0))
+        .map(|i| i.0)
+        .or_else(|| {
+            let stage = state
+                .get("inventory_expansion_stage")
+                .and_then(Value::as_i64)
+                .and_then(|v| i32::try_from(v).ok())
+                .unwrap_or(0)
+                .clamp(0, 3);
+            (121..=(152 + stage * 8).min(176))
+                .find(|slot| !items.iter().any(|entry| entry.0 == *slot))
+        });
+    let Some(slot) = slot else {
+        return Ok(None);
+    };
+    items.retain(|i| i.1 != ORE);
+    items.push((slot, ORE, amount));
+    write_effective_inventory(state, &items, now).map(Some)
+}
+
 fn write_effective_inventory(
     state: &Value,
     items: &[(i32, i64, i64)],

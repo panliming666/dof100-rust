@@ -183,6 +183,23 @@ pub fn reconcile_level_direct(row: &CharacterRecord) -> Result<CharacterRecord, 
         saved.max(experience_for_level(old_level.clamp(1, 100) as u8).map_err(|_| invalid())?);
     grant_growth_experience(row, total, level_for_experience(total))
 }
+/// Preserve the source distinction between an early return and an attempted
+/// commit whose WithInventory catches a malformed expiry and returns old JSON.
+pub fn normalize_dense_ore(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<(CharacterRecord, bool), StoreError> {
+    let state = row.state()?;
+    let Some(after) = crate::period_inventory::plan_dense_ore_inventory(&state, now)? else {
+        return Ok((row.clone(), false));
+    };
+    let mut next = row.clone();
+    if after != state {
+        next.state_json = after.to_string();
+    }
+    Ok((commit_projection(snapshot, row, &next, now)?, true))
+}
 pub struct SelectionCharacterPlan {
     pub character: CharacterRecord,
     /// Source RefreshDailyFatigue emitted its immediate N36 before SelectBurst.
@@ -207,7 +224,7 @@ fn commit_step(
 }
 /// The currently implemented ordinary C4 migration chain, in original source
 /// order. Callers must separately account for source reward/hunt/
-/// allowance/dense-ore/shared-quest paths before admitting their trigger states.
+/// allowance/shared-quest paths before admitting their trigger states.
 pub fn prepare_character(
     snapshot: &NativeAccountSnapshot,
     expected: &CharacterRecord,
@@ -236,6 +253,11 @@ pub fn prepare_character(
         let mut after = row.clone();
         after.state_json = state.to_string();
         commit_step(snapshot, &mut row, after, now, &mut commits, "DailyFatigue")?;
+    }
+    let (after, attempted) = normalize_dense_ore(snapshot, &row, now)?;
+    if attempted {
+        row = after;
+        commits.push("DenseOre");
     }
     let after = migrate_medals(&row, now)?;
     commit_step(snapshot, &mut row, after, now, &mut commits, "Medals")?;

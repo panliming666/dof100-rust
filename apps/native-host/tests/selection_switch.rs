@@ -300,3 +300,56 @@ fn actual_csharp_selection_legacy_starter_write_and_explicit_null_preservation()
         granted
     );
 }
+
+#[test]
+#[ignore = "actual pinned C# NormalizeDenseOre and physical SQL commit boundary; GitHub Actions only"]
+fn actual_csharp_selection_dense_ore_migration_and_attempted_commit() {
+    use dof100_native_host::selection_switch::normalize_dense_ore;
+    let source = source();
+    let cases = source["Game"]["SelectionSwitch"]["DenseOreCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 36);
+    let mut writes = 0;
+    let mut rejected = 0;
+    for case in cases {
+        let before = row(&case["Before"]);
+        let expected = row(&case["After"]);
+        let revision_before = case["RevisionBefore"].as_i64().unwrap();
+        let revision_after = case["RevisionAfter"].as_i64().unwrap();
+        let result = normalize_dense_ore(&snapshot(case), &before, case["Now"].as_i64().unwrap());
+        if case["Rejected"].as_bool().unwrap() {
+            assert!(
+                result.is_err(),
+                "actual dense-ore rejection {}",
+                case["Name"]
+            );
+            equal(&before, &expected, "source failed migration is atomic");
+            assert_eq!(revision_after, revision_before);
+            rejected += 1;
+        } else {
+            let (actual, attempted) = result.unwrap();
+            equal(&actual, &expected, case["Name"].as_str().unwrap());
+            assert_eq!(
+                attempted,
+                revision_after > revision_before,
+                "actual SQL world revision proves source CommitCharacterState {}",
+                case["Name"]
+            );
+            if attempted {
+                writes += 1;
+            } else {
+                assert_eq!(actual, before, "early return preserves exact row");
+            }
+        }
+        assert_eq!(case["Globals"], case["AfterGlobals"]);
+    }
+    assert_eq!(rejected, 2);
+    assert!(writes > 15);
+    println!(
+        "NATIVE_SELECTION_DENSE_ORE_CSHARP_PASS cases={} attempted={} rejected={} capacity=source sum=checked first-slot=source expiry-catch=commit fixedpool=unchanged",
+        cases.len(),
+        writes,
+        rejected
+    );
+}
