@@ -1583,6 +1583,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .retain(|_, owner| *owner != peer);
                     session.selected = None;
                     session.adventure_cache = None;
+                    session.journey_shown = None;
+                    session.arad_refresh_at = 0;
                     session.completion_projection_character = None;
                     session.entry_quest_pending = false;
                     send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
