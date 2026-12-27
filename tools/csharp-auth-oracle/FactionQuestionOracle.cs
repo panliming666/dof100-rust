@@ -167,6 +167,8 @@ internal static class NativeFactionQuestionOracle
                 await Step(steps,session,wire,"sql-failure",33,q,true);
                 await Step(steps,session,wire,"choose",33,q);
                 if(!FactionQuests.QuestionReady(session.Selected,spec.Question)||!FactionQuests.TryAnswer(session.Selected,spec.Question,out byte? actual)||actual!=spec.Answer||CharStore.GetCompletedQuests(session.Selected).Contains(spec.Question))throw new InvalidDataException("Original answer does not complete or reward");
+                await Step(steps,session,wire,"after-answer-walk",36,Move(22,1,929,220));
+                await Step(steps,session,wire,"npc331-area",36,Move(22,3,600,300));
                 await Step(steps,session,wire,"same",33,q);
                 byte different=(byte)(spec.Answer==0?1:0);
                 await Step(steps,session,wire,"different",33,Question(spec.Question,different));
