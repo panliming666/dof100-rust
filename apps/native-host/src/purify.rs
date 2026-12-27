@@ -78,7 +78,7 @@ fn target_ranges() -> Result<&'static Vec<(u32, u32)>, StoreError> {
         Ok(ranges)
     })
     .as_ref()
-    .map_err(|e| *e)?
+    .map_err(|e| *e)
 }
 pub fn eligible_target_ids() -> Result<Vec<u32>, StoreError> {
     Ok(target_ranges()?.iter().flat_map(|&(a, b)| a..=b).collect())
