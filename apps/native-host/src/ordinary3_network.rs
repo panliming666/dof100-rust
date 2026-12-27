@@ -31,6 +31,25 @@ pub struct OrdinaryNetworkContext<'a> {
     pub arad_refresh_at: i64,
 }
 
+/// Original SyncAdventureAfterCommandAsync skips stable non-forced commands.
+/// An unrelated authority change must not make an empty heartbeat, card UI or
+/// picked replay publish challenge HUD updates earlier than the source does.
+pub fn adventure_sync_needed(
+    before: &CharacterRecord,
+    row: &CharacterRecord,
+    cache: &AdventureSession,
+    opcode: u16,
+    now: i64,
+) -> Result<bool, StoreError> {
+    if before.id != row.id || cache.owner != row.id || before.account_id != row.account_id {
+        return Ok(false);
+    }
+    Ok(cache.day < crate::journey::service_day(now)?
+        || before.state_json != row.state_json
+        || before.level != row.level
+        || matches!(opcode, 34 | 39 | 42 | 46 | 1793..=1805 | 1833..=1836))
+}
+
 /// Outcomes of the two independent original saves, supplied by the service
 /// after actual SQL. A rejected experience save aborts DispatchAsync; a
 /// rejected durability commit is caught by the source and Core continues.
@@ -221,6 +240,21 @@ pub fn after_core(
     let mut cache = context.cache.clone();
     if let Some(total) = context.core_mastery_experience {
         cache.last_mastery_experience = total;
+    }
+    if !adventure_sync_needed(
+        context.before,
+        &character,
+        &cache,
+        context.opcode,
+        context.now,
+    )? {
+        return Ok(OrdinaryNetworkPlan {
+            character,
+            globals: next.globals,
+            cache,
+            mailbox,
+            packets,
+        });
     }
     let adventure = after_tutorial_command(
         &next,

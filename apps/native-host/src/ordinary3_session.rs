@@ -1100,6 +1100,17 @@ where
             StoreError::InvalidRecord,
         ));
     }
+    if !crate::ordinary3_network::adventure_sync_needed(
+        before,
+        &result.state.character,
+        &result.state.adventure,
+        context.opcode,
+        now,
+    )
+    .map_err(|error| failure(OrdinaryStage::AdventureSave, error))?
+    {
+        return Ok(());
+    }
     let post = after_tutorial_command(
         &result.state.snapshot,
         &result.state.character,
