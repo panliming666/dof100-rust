@@ -1,8 +1,14 @@
 using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using FreshRoot;
+using MySqlConnector;
 
 internal static class NativeOrdinaryThreeRoomOracle
 {
+    private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+    internal const int Count=5;
+    private static readonly uint[] Quests=[0,3145,3146,7939,7940];
     internal static object Metadata(){
         var layouts=SirocoQuestChain.Layouts.Value.Where(l=>l.Dungeon==3).ToArray();
         var doors=(Dictionary<(uint Quest,uint Dungeon),string[]>)typeof(StoryRouteDoors).GetField("Doors",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
@@ -11,5 +17,38 @@ internal static class NativeOrdinaryThreeRoomOracle
         var maps=ordinary.Select(c=>c.Id).Concat(layouts.SelectMany(l=>l.Rooms.Select(r=>r.Id))).Distinct().Select(map=>new{Map=map,Body29=Packets.StartMap(map,523124044),RoomMonsterCount=Packets.RoomMonsterCount(map),BossRoom=Packets.IsBossRoom(map),Actors=Packets.BaseRoomMonsters(map).Select(m=>new{Id=m.Item1,Code=m.Item2,Level=m.Item3,Kind=m.Item4,Special=m.Item5,Friend=Packets.IsExtendedFriend(map,m.Item1),Boss=Packets.RoomBossPlacement(map,m.Item1,m.Item2,m.Item4)}).ToArray()}).ToArray();
         Console.WriteLine($"CSHARP_ORDINARY3_ROOM_METADATA_SOURCE_PASS ordinary={ordinary.Length} mazes={layouts.Length} maps={maps.Length}");
         return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Dungeon=3,Ordinary=ordinary,Layouts=layouts.Select(l=>new{Layout=l,Doors=doors.GetValueOrDefault((l.Quest,l.Dungeon)),LayeredDoors=layered.GetValueOrDefault((l.Quest,l.Dungeon)),Scene=StoryScene.For(l.Quest),FullClearRequired=StoryFullClear.Required(l.Quest)}).ToArray(),Maps=maps};
+    }
+    private static JsonElement World(string connection){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",db);return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);}
+    private static CharRow Physical(string connection,CharRow row){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=@id AND account_id=@owner",db);cmd.Parameters.AddWithValue("id",row.Id);cmd.Parameters.AddWithValue("owner",row.AccountId);return JsonSerializer.Deserialize<CharRow>((string)cmd.ExecuteScalar()!)!;}
+    private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
+    private static byte[] Move(byte x,byte y,bool story,int length=0){var body=new byte[length>0?length:story?64:2];if(body.Length>=2){body[0]=x;body[1]=y;}return body;}
+    internal static CharRow Seed(CharStore store,CharRow prototype,int variant){if(variant is <0 or >=Count)throw new ArgumentOutOfRangeException(nameof(variant));var row=NativeTownExitOracle.Seed(store,prototype,0);var state=JsonNode.Parse(row.StateJson)!.AsObject();state["tutorial_finished"]=true;state["accepted_quests"]=Quests[variant]==0?new JsonArray():new JsonArray(Quests[variant]);state["completed_quests"]=new JsonArray(3157);return(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString()])??throw new InvalidDataException("Original ordinary room setup rejected");}
+    internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();var probes=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
+        for(int variant=0;variant<Count;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"ordinary-three-room-preview"));var seed=Seed(fixture.Store,prototype,variant);string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            async Task<byte[][]> Call(ushort op,byte[] body){stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,s,"ordinary-three-room-source",op,body])!;return await Frames(stream);}
+            async Task<object> Step(string name,ushort op,byte[] body){var row=s.Selected??Physical(sql,seed);var physical=Physical(sql,seed);var world=World(sql);var before=NativeRoomLoadingOracle.View(s);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();bool selected=s.Selected!=null;bool owner=(bool)current.Invoke(game,[s])!;uint chain=s.SirocoChainQuest;var frames=await Call(op,body);return new{Name=name,Opcode=op,Body=body,Now=now,Row=row,Selected=selected,CurrentOwner=owner,SirocoChainQuest=chain,Loopback=s.IsLoopback,BeforeRuntime=before,AfterRuntime=NativeRoomLoadingOracle.View(s),PhysicalBeforeRow=physical,PhysicalAfterRow=Physical(sql,seed),BeforeWorld=world,AfterWorld=World(sql),Frames=frames};}
+            void ClearCurrent(){s.KilledByMap[s.MapId]=Packets.BaseRoomMonsters(s.MapId).Select(m=>(uint)m.Item1).ToHashSet();}
+            try{
+                var selection=await Call(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(r=>r.Id==seed.Id))));s.Phase="Town";s.Town=38;s.Area=2;s.X=300;s.Y=250;s.Dir=5;var entering=await Call(16,[3,0,0,0,4]);var loading=await Call(37,[]);bool story=s.ActiveDungeonRoute!=null;var layout=s.ActiveDungeonRoute;var rooms=layout?.Rooms??Packets.DungeonRooms(3).Select((map,index)=>{Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);return new SirocoQuestChain.Room(map,x,y,false);}).ToArray();
+                if(s.DungeonId!=3||s.Phase!="Dungeon"||story!=(variant!=0))throw new InvalidDataException("Original ordinary room entry mismatch");
+                var commands=new List<object>();commands.Add(await Step("empty",45,[]));commands.Add(await Step("short",45,[255]));commands.Add(await Step("same-cell",45,Move(rooms[0].X,rooms[0].Y,story)));
+                for(int room=1;room<rooms.Length;room++){ClearCurrent();commands.Add(await Step($"forward-{room}",45,Move(rooms[room].X,rooms[room].Y,story)));commands.Add(await Step($"loaded-{room}",37,[]));}
+                for(int room=rooms.Length-2;room>=0;room--){ClearCurrent();commands.Add(await Step($"back-{room}",45,Move(rooms[room].X,rooms[room].Y,story)));commands.Add(await Step($"reloaded-{room}",37,[]));}
+                cases.Add(new{Name=$"ordinary3-room-{Quests[variant]}",Variant=variant,Quest=Quests[variant],SelectionFrames=selection,EntryFrames=entering,LoadingFrames=loading,Commands=commands});
+                var baseline=s.Selected!;
+                for(int probe=0;probe<(story?16:23);probe++){
+                    var state=JsonNode.Parse(baseline.StateJson)!.AsObject();state["completed_quests"]=story&&probe==15?new JsonArray():new JsonArray(3157);state["fatigue"]=!story&&probe==20?0:155;if(!story&&probe==21)state["fatigue_day"]="19000101";
+                    s.Selected=(CharRow?)commit.Invoke(fixture.Store,[fixture.Store.FindCharacter(seed.Id),state.ToJsonString()])??throw new InvalidDataException("Original room probe setup rejected");s.AcceptedQuests=CharStore.GetAcceptedQuests(s.Selected);s.ActiveDungeonRoute=layout;s.SirocoChainQuest=Quests[variant];s.Phase="Dungeon";s.DungeonId=3;s.MapId=rooms[0].Id;s.Room=0;s.RoomKills.Clear();s.RoomKills.Add(9999);s.KilledByMap.Clear();s.LoadedRooms.Clear();s.PendingRoom=(77,88,9999);s.SpecialPeerReadyMap=123;s.SpecialPeerPublishedMap=456;s.SettlementStarted=false;s.SettlementPublished=false;s.PlayerDead=false;s.RoomLoad=null;
+                    var target=rooms[1];var body=Move(target.X,target.Y,story);ClearCurrent();
+                    if(story){switch(probe){case 0:body=Move(target.X,target.Y,true,2);break;case 1:body=Move(target.X,target.Y,true,63);break;case 2:body=Move(target.X,target.Y,true,65);break;case 3:body=Move(target.X,target.Y,true,100);break;case 4:body[10]=2;break;case 5:body[10]=1;break;case 6:body[0]=255;body[1]=255;break;case 7:body=Move(rooms[0].X,rooms[0].Y,true);break;case 9:s.LoadedRooms[(target.X,target.Y)]=target.Id;break;case 10:s.LoadedRooms[(target.X,target.Y)]=9999;break;case 11:s.KilledByMap[target.Id]=Packets.BaseRoomMonsters(target.Id).Take(1).Select(m=>(uint)m.Item1).ToHashSet();break;case 12:s.SettlementStarted=true;s.SettlementPublished=true;break;case 13:s.PlayerDead=true;break;case 14:s.SirocoChainQuest=9999;break;}}
+                    else{switch(probe){case 0:s.KilledByMap.Clear();break;case 2:s.KilledByMap.Clear();s.RoomKills.UnionWith(Packets.BaseRoomMonsters(s.MapId).Select(m=>(uint)m.Item1));break;case 4:s.KilledByMap[s.MapId]=Packets.BaseRoomMonsters(s.MapId).Take(1).Select(m=>(uint)m.Item1).ToHashSet();break;case 5:s.PlayerDead=true;break;case 6:s.SettlementStarted=true;break;case 7:s.PlayerDead=true;s.SettlementStarted=true;body=Move(rooms[0].X,rooms[0].Y,false);break;case 8:body=Move(rooms[^1].X,rooms[^1].Y,false);break;case 9:s.LoadedRooms[(target.X,target.Y)]=target.Id;break;case 10:s.LoadedRooms[(target.X,target.Y)]=9999;break;case 11:s.KilledByMap[target.Id]=Packets.BaseRoomMonsters(target.Id).Take(1).Select(m=>(uint)m.Item1).ToHashSet();break;case 12:s.KilledByMap[target.Id]=Packets.BaseRoomMonsters(target.Id).Select(m=>(uint)m.Item1).ToHashSet();break;case 13:s.Phase="DungeonSelect";break;case 14:s.MapId=0;break;case 15:body=[];break;case 16:body=[0];break;case 17:body=[255,255];break;case 18:s.Room=3;body=Move(rooms[0].X,rooms[0].Y,false);break;case 22:unregister.Invoke(game,[s]);break;}}
+                    probes.Add(await Step($"ordinary3-room-{Quests[variant]}-probe-{probe}",45,body));
+                    if(!story&&probe==22)break;
+                }
+            }finally{s.Stream=null;unregister.Invoke(game,[s]);}
+        }
+        Console.WriteLine($"CSHARP_ORDINARY3_ROOM_SOURCE_PASS routes={cases.Count} probes={probes.Count} mazes=4 room-gates=source revisit=actual-loaded-cells");return new{Metadata=Metadata(),Cases=cases,ProbeCases=probes};
     }
 }
