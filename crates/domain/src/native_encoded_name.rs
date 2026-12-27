@@ -58,6 +58,28 @@ impl VerifiedNativeNameProfile {
         Ok(raw)
     }
 
+    /// Canonical native text with the source's .NET Char control and blank
+    /// checks. The caller owns the explicit packet-specific byte limit.
+    pub fn decode_nonblank_text(
+        self,
+        raw: &[u8],
+        maximum: usize,
+    ) -> Result<String, NativeEncodedNameError> {
+        use NativeEncodedNameError as E;
+        if raw.is_empty() || raw.len() > maximum {
+            return Err(E::InvalidLength);
+        }
+        let t = table()?;
+        let decoded = t.decode(raw)?;
+        if decoded.encode_utf16().any(|u| flag(&t.control, u)) {
+            return Err(E::Control);
+        }
+        if decoded.encode_utf16().all(|u| flag(&t.whitespace, u)) {
+            return Err(E::Blank);
+        }
+        Ok(decoded)
+    }
+
     /// Compare existing SQL names and reserved spellings, including imported
     /// names longer than the new-role byte limit, using the pinned .NET relation.
     pub fn ordinal_ignore_case_equal(
