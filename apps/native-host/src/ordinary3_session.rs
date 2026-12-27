@@ -266,6 +266,7 @@ fn adopt(state: &mut OrdinarySessionState, saved: PreparedSessionCommand) {
 fn selected_authority(
     snapshot: &NativeAccountSnapshot,
     selected: &CharacterRecord,
+    receipt_reader: bool,
 ) -> Result<CharacterRecord, StoreError> {
     let physical = snapshot
         .characters
@@ -287,6 +288,16 @@ fn selected_authority(
         .as_object_mut()
         .ok_or(StoreError::InvalidRecord)?
         .remove("gold");
+    if receipt_reader {
+        expected
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .remove("dungeon_reward_receipts");
+        actual
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .remove("dungeon_reward_receipts");
+    }
     if expected != actual {
         // A peer may have made the pool positive while Selected still holds
         // the old physical bag. This is only formula admission: C43 still
@@ -296,6 +307,12 @@ fn selected_authority(
             .as_object_mut()
             .ok_or(StoreError::InvalidRecord)?
             .remove("gold");
+        if receipt_reader {
+            unprojected
+                .as_object_mut()
+                .ok_or(StoreError::InvalidRecord)?
+                .remove("dungeon_reward_receipts");
+        }
         if unprojected != actual {
             return Err(StoreError::InvalidRecord);
         }
@@ -522,7 +539,7 @@ where
         caught: Vec::new(),
     };
     let valid = result.state.snapshot.account.id == before.account_id
-        && selected_authority(&result.state.snapshot, &before).is_ok()
+        && selected_authority(&result.state.snapshot, &before, context.opcode == 43).is_ok()
         && result.state.runtime.dungeon_id == 3
         && result.state.runtime.phase == "Dungeon";
     let completed = if !valid {
@@ -622,7 +639,7 @@ where
     // session still supplied the earlier kill formula and drop calculation.
     // Within the admitted wallet/fixed-view delta those formula inputs agree;
     // reusing the observed loot preserves both draw count and ground keys.
-    let physical_before = selected_authority(&result.state.snapshot, &before)
+    let physical_before = selected_authority(&result.state.snapshot, &before, false)
         .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
     if physical_before != before {
         let loot = planned
@@ -786,6 +803,86 @@ where
         &planning,
     )
     .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+    // GrantDungeonLoot's existing-receipt branch is a read of the current
+    // authority, rather than a new grant guarded by the old StateJson CAS.
+    if context.current_owner && context.body.len() >= 4 && original_runtime.phase == "Dungeon" {
+        let key = u32::from_le_bytes(
+            context.body[..4]
+                .try_into()
+                .map_err(|_| failure(OrdinaryStage::Guard, StoreError::InvalidRecord))?,
+        );
+        let receipt = format!("pickup:{}:{key}", original_runtime.dungeon_entered_at_ticks);
+        let has_receipt = |row: &CharacterRecord| -> Result<bool, StoreError> {
+            Ok(row
+                .state()?
+                .get("dungeon_reward_receipts")
+                .and_then(Value::as_object)
+                .is_some_and(|receipts| receipts.contains_key(&receipt)))
+        };
+        if let Some(drop) = original_runtime.ground_drops.get(&key)
+            && !drop.picked
+            && drop.map == original_runtime.map_id
+            && has_receipt(&original_row).map_err(|error| failure(OrdinaryStage::Guard, error))?
+        {
+            let current = result
+                .state
+                .snapshot
+                .characters
+                .iter()
+                .find(|row| row.id == original_row.id && row.account_id == original_row.account_id)
+                .ok_or_else(|| failure(OrdinaryStage::Guard, StoreError::InvalidRecord))?;
+            if !has_receipt(current).map_err(|error| failure(OrdinaryStage::Guard, error))? {
+                plan.character = original_row.clone();
+                plan.globals = result.state.snapshot.globals.clone();
+                plan.runtime = original_runtime.clone();
+                plan.candidate = None;
+                plan.candidate_globals = None;
+                plan.journey_item_trigger = None;
+                plan.packets = vec![EntryPacket {
+                    class: 1,
+                    opcode: 43,
+                    body: vec![0, 22, 0],
+                    compressed: false,
+                }];
+            } else {
+                let returned = crate::selection_switch::source_selected_runtime(
+                    &result.state.snapshot,
+                    current,
+                )
+                .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+                plan = plan43_grant(
+                    &result.state.snapshot,
+                    &returned,
+                    context.body,
+                    &OrdinaryPickupContext {
+                        store_ok: true,
+                        ..planning
+                    },
+                )
+                .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+                if plan.candidate.is_some() {
+                    return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
+                }
+                if drop.item == 0
+                    && drop.count > 0
+                    && crate::ordinary3_pickup::wallet(
+                        &returned
+                            .state()
+                            .map_err(|error| failure(OrdinaryStage::Guard, error))?,
+                        "gold",
+                    ) > crate::ordinary3_pickup::wallet(
+                        &original_row
+                            .state()
+                            .map_err(|error| failure(OrdinaryStage::Guard, error))?,
+                        "gold",
+                    )
+                {
+                    plan.journey_item_trigger = Some(0);
+                }
+                result.state.character = returned;
+            }
+        }
+    }
     if let Some(candidate) = plan.candidate.as_ref()
         && selected_current
     {
