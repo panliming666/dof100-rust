@@ -2558,6 +2558,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             (now / 1000) as i64,
                         )
                         .map_err(db)?
+                    } else if let Some(request) = crate::main_bag_moves::parse_request(&packet.body)
+                    {
+                        crate::main_bag_moves::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                            &session.room_runtime.phase,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
                     } else {
                         None
                     };

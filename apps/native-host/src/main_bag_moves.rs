@@ -1,0 +1,483 @@
+//! Native C19 main-bag movement for verified ordinary stack templates and
+//! the original two-day prototype. Equipment, worn slots, shared/fixed pools
+//! and other dated families retain separate routes rather than generic stack rules.
+use crate::{
+    personal_cargo::PersonalMoveResult,
+    store::{
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
+    },
+    town_entry::EntryPacket,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+const PROTOTYPE: i64 = 10302653;
+fn plain_range(item: i64) -> Option<i32> {
+    match item {
+        1065 | 6002 | 6004 | PROTOTYPE => Some(65),
+        3027 | 3028 | 3030 | 3142 | 3151 | 3156 => Some(121),
+        3610 | 3619 => Some(233),
+        _ => None,
+    }
+}
+fn merge_material(item: i64) -> bool {
+    // Source account-cargo policy has [free] for these six material templates.
+    // 3610/3619 have no free/account binding and must not redirect.
+    matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156)
+}
+type ItemStack = (i32, i64, i64);
+fn allowed_bag(state: &Value, item: i64, slot: i32) -> bool {
+    let Some(start) = plain_range(item) else {
+        return false;
+    };
+    ((start..=start + 31 + crate::tutorial_flags::expansion(state)).contains(&slot)
+        || (start == 65 && (3..=8).contains(&slot)))
+        && !crate::tutorial_flags::locked(state, slot)
+}
+fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
+    let name = if cargo {
+        "personal_cargo_items"
+    } else {
+        "inventory"
+    };
+    let Some(rows) = state[name].as_array() else {
+        return false;
+    };
+    let mut found = 0;
+    for r in rows {
+        let Some(a) = r.as_array() else {
+            continue;
+        };
+        if a.first().and_then(Value::as_i64) != Some(i64::from(stack.0)) {
+            continue;
+        }
+        if a.len() != 3 || a[1].as_i64() != Some(stack.1) || a[2].as_i64() != Some(stack.2) {
+            return false;
+        }
+        found += 1;
+    }
+    found == 1
+}
+fn slot_evidence(state: &Value, key: i32) -> bool {
+    fn same(text: &str, key: i32) -> bool {
+        !text.is_empty()
+            && text.bytes().all(|b| b.is_ascii_digit())
+            && text.parse::<i32>().ok() == Some(key)
+    }
+    fn nested(value: &Value, key: i32) -> bool {
+        match value {
+            Value::Object(map) => map.iter().any(|(k, v)| same(k, key) || nested(v, key)),
+            Value::Array(rows) => rows.iter().any(|r| nested(r, key)),
+            _ => {
+                value.as_i64() == Some(i64::from(key))
+                    || value.as_str().is_some_and(|s| same(s, key))
+            }
+        }
+    }
+    state.as_object().is_none_or(|root| {
+        root.iter().any(|(name, value)| {
+            !matches!(
+                name.as_str(),
+                "inventory"
+                    | "personal_cargo_items"
+                    | "skills"
+                    | "equipment"
+                    | "avatar_inventory"
+                    | "talisman_inventory"
+                    | "pet_inventory"
+                    | "accepted_quests"
+                    | "completed_quests"
+            ) && (same(name, key) || (value.is_array() || value.is_object()) && nested(value, key))
+        })
+    })
+}
+fn unmapped(state: &Value, cargo: bool) -> bool {
+    state.as_object().is_none_or(|root| {
+        root.keys().any(|name| {
+            if matches!(
+                name.as_str(),
+                "inventory"
+                    | "inventory_expansion_stage"
+                    | "inventory_locks"
+                    | "personal_cargo_items"
+                    | "personal_cargo_expansion_stage"
+                    | "avatar_inventory"
+                    | "talisman_inventory"
+                    | "pet_inventory"
+            ) || crate::account_cargo::stamp_fields().contains(&name.as_str())
+            {
+                return false;
+            }
+            let name = name.to_ascii_lowercase();
+            name.contains("unknown_slot")
+                || name.ends_with("_slot_metadata")
+                || (cargo && name.contains("personal_cargo"))
+                || (!cargo && (name.starts_with("inventory_") || name.starts_with("bag_")))
+        })
+    })
+}
+fn merge_safe(state: &Value, cargo: bool, stack: ItemStack) -> bool {
+    let key = if cargo { 131072 + stack.0 } else { stack.0 };
+    merge_material(stack.1)
+        && stack.2 > 0
+        && stack.2 <= i64::from(i32::MAX)
+        && (cargo || allowed_bag(state, stack.1, stack.0))
+        && !unmapped(state, cargo)
+        && !crate::tutorial_flags::locked(state, key)
+        && exact_triple(state, cargo, stack)
+        && !slot_evidence(state, key)
+}
+
+#[derive(Clone, Copy)]
+pub struct BagRequest {
+    source: u16,
+    first: u32,
+    target: u16,
+    second: u32,
+    count: u32,
+}
+pub fn parse_request(body: &[u8]) -> Option<BagRequest> {
+    if body.len() != 28 || body[0] != 0 || body[11] != 0 {
+        return None;
+    }
+    Some(BagRequest {
+        source: u16::from_le_bytes(body[1..3].try_into().ok()?),
+        first: u32::from_le_bytes(body[3..7].try_into().ok()?),
+        count: u32::from_le_bytes(body[7..11].try_into().ok()?),
+        target: u16::from_le_bytes(body[12..14].try_into().ok()?),
+        second: u32::from_le_bytes(body[14..18].try_into().ok()?),
+    })
+}
+fn code(v: u32) -> i64 {
+    if v == u32::MAX { 0 } else { i64::from(v) }
+}
+fn supported(item: i64) -> bool {
+    item == 0 || plain_range(item).is_some()
+}
+fn stack_cap(item: i64) -> i64 {
+    if item == PROTOTYPE {
+        1
+    } else {
+        i64::from(i32::MAX)
+    }
+}
+
+fn move_dates(
+    state: &Value,
+    next: &mut Value,
+    first: i32,
+    second: i32,
+    legacy_split: bool,
+) -> bool {
+    const KEY: &str = "adventure_item_expiry";
+    if state.get(KEY).is_none() && next.get(KEY).is_none() {
+        return true;
+    }
+    let first = first.to_string();
+    let second = second.to_string();
+    let a = state
+        .get(KEY)
+        .and_then(|v| v.get(&first))
+        .filter(|v| !v.is_null())
+        .cloned();
+    let b = state
+        .get(KEY)
+        .and_then(|v| v.get(&second))
+        .filter(|v| !v.is_null())
+        .cloned();
+    if next.get(KEY).is_none_or(Value::is_null) {
+        next[KEY] = json!({});
+    }
+    let Some(map) = next[KEY].as_object_mut() else {
+        return false;
+    };
+    // JsonObject.Remove keeps surviving insertion order. Reconstruct
+    // unaffected records in their original order even if the generic
+    // effective-inventory writer removed an expired bag key by swap.
+    let mut ordered = serde_json::Map::new();
+    if let Some(original) = state.get(KEY).and_then(Value::as_object) {
+        for key in original.keys() {
+            if key != &first
+                && key != &second
+                && let Some(value) = map.get(key)
+            {
+                ordered.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    for (key, value) in map.iter() {
+        if key != &first && key != &second && !ordered.contains_key(key) {
+            ordered.insert(key.clone(), value.clone());
+        }
+    }
+    *map = ordered;
+    if let Some(a) = &a {
+        map.insert(second, a.clone());
+    }
+    if let Some(b) = b {
+        map.insert(first.clone(), b);
+    }
+    // The source's legacy split exception follows the two-position swap.
+    // Both visible copies retain the original, never an invented deadline.
+    if legacy_split
+        && let Some(a) = a
+        && a.as_array().is_some_and(|v| {
+            v.len() == 2
+                && v[0].as_i64() == Some(PROTOTYPE)
+                && v[1].as_i64().is_some_and(|end| end > 0)
+        })
+    {
+        map.insert(first, a);
+    }
+    if map.is_empty() {
+        next.as_object_mut()
+            .expect("object")
+            .retain(|key, _| key != KEY);
+    }
+    true
+}
+
+enum Plan {
+    Reject(bool),
+    Unsupported,
+    Changed {
+        character: CharacterRecord,
+        move_value: u32,
+        merged: bool,
+    },
+}
+fn plan(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    request: BagRequest,
+    phase: &str,
+    now: i64,
+) -> Result<Plan, StoreError> {
+    let first = i32::from(request.source);
+    let second = i32::from(request.target);
+    if first == second {
+        return Ok(Plan::Reject(false));
+    }
+    let state = crate::selection_switch::commit_view(snapshot, row)?;
+    let mut bag = crate::tutorial_flags::inventory(&state, now);
+    let a = bag
+        .iter()
+        .find(|r| r.0 == first)
+        .copied()
+        .unwrap_or((first, 0, 0));
+    let b = bag
+        .iter()
+        .find(|r| r.0 == second)
+        .copied()
+        .unwrap_or((second, 0, 0));
+    if a.1 <= 0 && b.1 <= 0 {
+        return Ok(Plan::Reject(false));
+    }
+    if bag.iter().filter(|r| r.0 == first).count() > 1
+        || bag.iter().filter(|r| r.0 == second).count() > 1
+    {
+        return Ok(Plan::Reject(false));
+    }
+    if code(request.first) != a.1 || code(request.second) != b.1 {
+        return Ok(Plan::Reject(true));
+    }
+    if !supported(a.1) || !supported(b.1) {
+        return Ok(Plan::Unsupported);
+    }
+    if first < 3
+        || second < 3
+        || crate::tutorial_flags::locked(&state, first)
+        || crate::tutorial_flags::locked(&state, second)
+    {
+        return Ok(Plan::Reject(false));
+    }
+    if (a.1 > 0 && !allowed_bag(&state, a.1, second))
+        || (b.1 > 0 && !allowed_bag(&state, b.1, first))
+    {
+        return Ok(Plan::Reject(false));
+    }
+    let quantity = i64::from(request.count);
+    let amount = if phase == "Town"
+        && quantity == 0
+        && a.1 == b.1
+        && merge_safe(&state, false, a)
+        && merge_safe(&state, false, b)
+    {
+        a.2.min(stack_cap(a.1) - b.2)
+    } else {
+        0
+    };
+    let merged = amount > 0;
+    let moved = if merged { amount } else { quantity };
+    let mut updated = Vec::new();
+    if quantity == 0 && !merged {
+        if a.1 > 0 {
+            updated.push((second, a.1, a.2));
+        }
+        if b.1 > 0 {
+            updated.push((first, b.1, b.2));
+        }
+    } else {
+        if a.1 <= 0 || moved > a.2 || (b.1 > 0 && a.1 != b.1) || b.2 > i64::from(i32::MAX) - moved {
+            return Ok(Plan::Reject(false));
+        }
+        if a.2 > moved {
+            updated.push((first, a.1, a.2 - moved));
+        }
+        updated.push((second, a.1, b.2 + moved));
+    }
+    if updated.iter().any(|r| {
+        r.2 > stack_cap(r.1) && !(r.0 == first && r.1 == PROTOTYPE && a.1 == r.1 && a.2 > r.2)
+    }) {
+        return Ok(Plan::Reject(false));
+    }
+    // The source also rejects ambiguity anywhere in the candidate bag.
+    bag.retain(|r| r.0 != first && r.0 != second);
+    bag.extend(updated.iter().copied());
+    if bag.iter().map(|r| r.0).collect::<BTreeSet<_>>().len() != bag.len() {
+        return Ok(Plan::Reject(false));
+    }
+    let mut next = crate::period_inventory::write_effective_inventory(&state, &bag, now)?;
+    let legacy_split = (quantity > 0 || merged)
+        && a.1 == PROTOTYPE
+        && a.2 > 1
+        && b.1 == 0
+        && updated
+            .iter()
+            .any(|r| r.0 == first && r.1 == PROTOTYPE && r.2 > 0)
+        && updated
+            .iter()
+            .any(|r| r.0 == second && r.1 == PROTOTYPE && r.2 == 1)
+        && allowed_bag(&state, PROTOTYPE, first)
+        && allowed_bag(&state, PROTOTYPE, second);
+    if !move_dates(&state, &mut next, first, second, legacy_split) {
+        return Ok(Plan::Reject(false));
+    }
+    let mut actual = crate::tutorial_flags::inventory(&next, now);
+    actual.sort_unstable();
+    bag.sort_unstable();
+    if actual != bag {
+        return Ok(Plan::Reject(false));
+    }
+    let character = crate::ordinary3_pickup::commit_candidate(snapshot, row, next, now)?;
+    Ok(Plan::Changed {
+        character,
+        move_value: moved as u32,
+        merged,
+    })
+}
+fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+pub fn execute(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    requested_fixed_revision: Option<i64>,
+    phase: &str,
+    request: BagRequest,
+    now: i64,
+) -> Result<Option<PersonalMoveResult>, StoreError> {
+    if !supported(code(request.first)) || !supported(code(request.second)) {
+        return Ok(None);
+    }
+    let mut fail = vec![0];
+    fail.extend(2u16.to_le_bytes());
+    fail.extend([0, 0]);
+    fail.extend(request.first.to_le_bytes());
+    let reject = || PersonalMoveResult {
+        prepared: None,
+        packets: vec![packet(1, 19, fail.clone())],
+    };
+    let Some(selected) = selected else {
+        return Ok(Some(reject()));
+    };
+    let snapshot = store.account_snapshot(&selected.account_id)?;
+    let Some(row) = snapshot.characters.iter().find(|r| r.id == selected.id) else {
+        return Ok(Some(reject()));
+    };
+    let current_fixed_revision =
+        crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?;
+    let planned = if row == selected && requested_fixed_revision == current_fixed_revision {
+        plan(&snapshot, row, request, phase, now)?
+    } else {
+        // A stale old snapshot cannot save a new move. The source only
+        // resyncs when those client item codes were already stale against
+        // its selected view; a CAS failure itself emits FAIL alone.
+        match plan(&snapshot, selected, request, phase, now) {
+            Ok(Plan::Reject(resync)) => Plan::Reject(resync),
+            Ok(Plan::Unsupported) => Plan::Unsupported,
+            _ => Plan::Reject(false),
+        }
+    };
+    match planned {
+        Plan::Unsupported => Ok(None),
+        Plan::Reject(resync) => {
+            let mut rejected = reject();
+            if resync {
+                rejected.packets.push(packet(
+                    0,
+                    13,
+                    crate::inventory::main_bag_body(&snapshot, row, now)?,
+                ));
+                rejected.packets.push(packet(
+                    0,
+                    13,
+                    crate::worn_inventory::ordinary_worn13_and_weapon14(row, now)?.0,
+                ));
+                rejected.prepared = Some(PreparedSessionCommand {
+                    snapshot: snapshot.clone(),
+                    character: row.clone(),
+                    packets: Vec::new(),
+                });
+            }
+            Ok(Some(rejected))
+        }
+        Plan::Changed {
+            character,
+            move_value,
+            merged,
+        } => {
+            let Ok(saved) =
+                store.save_native_world_stage(&snapshot, &character, &snapshot.globals, true)
+            else {
+                return Ok(Some(reject()));
+            };
+            let mut ack = vec![1, 0];
+            ack.extend(request.source.to_le_bytes());
+            ack.extend(move_value.to_le_bytes());
+            ack.push(0);
+            ack.extend(request.target.to_le_bytes());
+            let mut packets = vec![
+                packet(1, 19, ack),
+                packet(
+                    0,
+                    13,
+                    crate::inventory::main_bag_body(&saved.snapshot, &saved.character, now)?,
+                ),
+            ];
+            if merged {
+                let visible =
+                    crate::inventory::runtime_row(&saved.snapshot, &saved.character, now)?;
+                let view = crate::quest_progress::NativeQuestProgressView::new(
+                    &visible,
+                    crate::quests::NativeQuestCatalog::pinned()?,
+                    crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
+                    now,
+                )?
+                .active561()?;
+                if view.get(..4) != Some(0u32.to_le_bytes().as_slice()) {
+                    packets.push(packet(0, 561, view));
+                }
+            }
+            Ok(Some(PersonalMoveResult {
+                prepared: Some(saved),
+                packets,
+            }))
+        }
+    }
+}
