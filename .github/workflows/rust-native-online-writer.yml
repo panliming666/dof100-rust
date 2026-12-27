@@ -106,7 +106,7 @@ jobs:
           src_path=Path(os.environ['CSHARP_ONLINE_WRITER_JSON']);rust_path=Path(os.environ['RUST_ONLINE_WRITER_EVIDENCE'])
           src,rust=json.loads(src_path.read_bytes()),json.loads(rust_path.read_bytes())
           assert src['SourceCommit']==os.environ['SOURCE_COMMIT'] and src['RustCommit']==os.environ['RUST_COMMIT']
-          assert src['Complete'] is True and len(src['Cases'])==len(rust['Cases'])==20 and src['ResetObserved'] is True and rust['PeerDeliveryFailures']==1
+          assert src['Complete'] is True and len(src['Cases'])==len(rust['Cases'])==29 and src['ResetObserved'] is True and rust['PeerDeliveryFailures']==1
           def checksum(data):
               state=0xffffffff
               for byte in data:
@@ -135,8 +135,15 @@ jobs:
               for owner in ('tcp_account','foreign_account'):assert coin(a['After'],owner)==coin(b['After'],owner)
               if a['Opcode']==637:
                   keys=[int.from_bytes(body(f)[0][1:3],'little') for f in b['Frames']]
-                  assert keys==([13,1331] if a['Name'] in ('online-sibling-received','new-connection-received') else [])
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':20,'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
+                  if a['Name'] in ('online-sibling-received','new-connection-received'):
+                      assert keys==[13,1331]
+                      assert int.from_bytes(body(b['Frames'][1])[1][:2],'little')==src['Sibling']
+                  elif a['Name'] in ('entry-owner-received','reselect-owner-received','reconnect-owner-received'):
+                      assert keys==[1331]
+                      assert int.from_bytes(body(b['Frames'][0])[1][:2],'little')==src['Owner']
+                  else:
+                      assert keys==[]
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':29,'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
           rust_path.with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_ONLINE_WRITER_INDEPENDENT_PASS',proof)
           PY
