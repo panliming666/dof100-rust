@@ -2,7 +2,7 @@ name: Native adventure service day source parity
 
 on:
   push:
-    branches: ['ci/adventure-day-*', 'integration/prd-*-candidate-*']
+    branches: ['ci/adventure-service-day-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-adventure-day-oracle/**'
