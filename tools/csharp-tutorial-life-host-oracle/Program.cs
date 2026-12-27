@@ -21,6 +21,7 @@ var cfg=new AppConfig();CharStore.InitializeMySql(cfg);
 var log=new FileLog(Path.Combine(dir,"tutorial-life-host-source-log"));
 string root=Path.Combine(dir,"tutorial-life-host-source-world");var store=new CharStore(cfg,log,root);
 const BindingFlags Hidden=BindingFlags.NonPublic|BindingFlags.Instance;
+const string FixturePassword="tutorial-life-host-only";
 var modes=new[]{"old","current","legacy","none","fault","rst"};
 var roles=new Dictionary<string,List<CharRow>>();
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Hidden,null,[typeof(CharRow),typeof(string)],null)!;
@@ -38,7 +39,7 @@ var stamps=new(string Key,string Current,string Old)[]{
     ("cash_item_inventory_month",Month(day),Month(day.AddMonths(-1)))
 };
 foreach(string mode in modes){
-    if(!store.CreateAccount(mode,"mail-state-only"))throw new InvalidDataException("Fresh tutorial account");
+    if(!store.CreateAccount(mode,FixturePassword))throw new InvalidDataException("Fresh tutorial account");
     var rows=roles[mode]=[];
     for(int slot=0;slot<(mode=="old"?2:1);slot++){
         var route=TutorialCatalog.Routes[mode is "current" or "legacy"?1:0];
@@ -91,7 +92,7 @@ byte[] Target(int id)=>BitConverter.GetBytes((ushort)id);
 var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",Hidden)!.GetValue(game)!;
 async Task<NativeClient> Open(string account,string label){
     string mac="aabbccddee"+(++peerIndex+10).ToString("x2");
-    byte[] loginBody=JsonSerializer.SerializeToUtf8Bytes(new{account,password="tutorial-life-host-only",mac});
+    byte[] loginBody=JsonSerializer.SerializeToUtf8Bytes(new{account,password=FixturePassword,mac});
     using(var http=new TcpClient()){
         await http.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var stream=http.GetStream();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
         await stream.WriteAsync(Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {loginBody.Length}\r\nConnection: close\r\n\r\n"),timeout.Token);await stream.WriteAsync(loginBody,timeout.Token);
