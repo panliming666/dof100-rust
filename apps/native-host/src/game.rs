@@ -609,6 +609,47 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
             }
+            40 | 41 => {
+                let Some(row) = session.selected.as_ref().filter(|_| {
+                    crate::tutorial_flags::TUTORIAL_DUNGEONS
+                        .contains(&session.room_runtime.dungeon_id)
+                }) else {
+                    if packet.key.opcode == 41 {
+                        send(&mut writer, 1, 41, &[0, 0, 0])?;
+                    }
+                    continue;
+                };
+                let result = services.store.prepare_tutorial_life(
+                    row,
+                    &session.room_runtime,
+                    packet.key.opcode,
+                    &packet.body,
+                    (now / 1000) as i64,
+                );
+                let (prepared, runtime) = match result {
+                    Ok(prepared) => prepared,
+                    Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                        if packet.key.opcode == 41 {
+                            send(&mut writer, 1, 41, &[0, 0, 0])?;
+                        }
+                        continue;
+                    }
+                    Err(error) => return Err(db(error)),
+                };
+                session.selected = Some(prepared.character);
+                session.roster = prepared.snapshot.characters;
+                session.room_runtime = runtime;
+                for packet in prepared.packets {
+                    writer.write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )?;
+                }
+            }
             46 | 117 => {
                 let tutorial = crate::tutorial_flags::TUTORIAL_DUNGEONS
                     .contains(&session.room_runtime.dungeon_id);

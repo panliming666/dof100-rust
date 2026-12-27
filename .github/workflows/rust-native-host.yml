@@ -80,12 +80,13 @@ jobs:
           bootstrap_db="dnf100_bootstrap_rust_$GITHUB_RUN_ID"
           completion_db="dnf100_completion_rust_$GITHUB_RUN_ID"
           room_session_db="dnf100_room_session_rust_$GITHUB_RUN_ID"
+          life_db="dnf100_life_rust_$GITHUB_RUN_ID"
           game_source_db="dnf100_game_source_$GITHUB_RUN_ID"
           game_rust_db="dnf100_game_rust_$GITHUB_RUN_ID"
           game_preview_db="dnf100_game_preview_$GITHUB_RUN_ID"
           {
             printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
-            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$completion_db" "$room_session_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
+            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$completion_db" "$room_session_db" "$life_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
             done
           } | sql
@@ -110,6 +111,7 @@ jobs:
           export RUST_BOOTSTRAP_TEST_DATABASE="$bootstrap_db"
           export RUST_COMPLETION_TEST_DATABASE="$completion_db"
           export RUST_ROOM_SESSION_TEST_DATABASE="$room_session_db"
+          export RUST_LIFE_TEST_DATABASE="$life_db"
           export RUST_GAME_TEST_DATABASE="$game_rust_db"
           parity_failures=0
           require_marker() {
@@ -147,6 +149,14 @@ jobs:
           parity tutorial_combat actual_csharp_tutorial_growth_skills_refunds_and_expert_refresh tutorial-growth NATIVE_TUTORIAL_GROWTH_CSHARP_PASS
           parity tutorial_combat actual_csharp_tutorial_boss_completion_enemies_flags_and_duplicates tutorial-completion NATIVE_TUTORIAL_COMPLETION_CSHARP_PASS
           parity room_session_transaction actual_csharp_room_session_commit_noop_rollback_and_retained_run room-session-transaction NATIVE_ROOM_SESSION_TRANSACTION_PASS
+          parity tutorial_life_transaction actual_csharp_tutorial_life_atomic_payment_noop_failure_retry_and_scope tutorial-life-transaction NATIVE_TUTORIAL_LIFE_TRANSACTION_PASS
+          parity town_movement actual_csharp_town_movement_portal_and_selector town-movement RUST_TOWN_MOVEMENT_SOURCE_PASS
+          parity ordinary3_entry actual_csharp_ordinary_three_entry_fatigue_maze_and_guards ordinary3-entry RUST_ORDINARY3_ENTRY_SOURCE_PASS
+          parity elite_deployment actual_csharp_elite_preset_reader_and_store_save elite-edit NATIVE_ELITE_EDIT_CSHARP_PASS
+          parity cargo_period actual_csharp_revival_coin_inventory_writer revival-inventory NATIVE_REVIVAL_INVENTORY_CSHARP_PASS
+          parity tutorial_life actual_csharp_tutorial_death_payload_cooldowns_duplicates_and_guards tutorial-death NATIVE_TUTORIAL_DEATH_CSHARP_PASS
+          parity tutorial_life actual_csharp_tutorial_self_revival_coins_legacy_rows_periods_and_retries tutorial-revival NATIVE_TUTORIAL_REVIVAL_CSHARP_PASS
+          parity tutorial_life actual_csharp_tutorial_life_complete_dispatch_and_dead_reload_chain tutorial-life-network NATIVE_TUTORIAL_LIFE_NETWORK_CSHARP_PASS
           parity tutorial_finish actual_csharp_tutorial_finish_marker_phase_body_and_repeats tutorial-finish NATIVE_TUTORIAL_FINISH_CSHARP_PASS
           parity tutorial_finish actual_csharp_tutorial_boss_check_actor_boundaries_and_completion tutorial-boss-check NATIVE_TUTORIAL_BOSS_CHECK_CSHARP_PASS
           parity skill_switch_projection actual_csharp_switch_commit_prunes_only_missing_references switch-commit-prune NATIVE_SWITCH_COMMIT_PRUNE_CSHARP_PASS
@@ -156,7 +166,7 @@ jobs:
           parity room_transition actual_csharp_tutorial_room_transition_routes_revisits_and_guards room-transition RUST_ROOM_TRANSITION_SOURCE_PASS
           parity roles actual_csharp_creation_roster_and_atomic_native_records roles NATIVE_ROLES_CSHARP_MYSQL_PASS
           parity game actual_csharp_tcp_http_pending_roster_and_creation game NATIVE_TCP_CSHARP_MYSQL_PASS
-          for marker in ROLE QUEST_PROGRESS DAILY_FATIGUE LEVEL100_MAIL_ITEMS OZMA_DRAFT FESTIVAL_VIEW PC_BUFF_CLOCK GUILD_LOGIN APPEARANCE CRAFT_DISPLAY MEDAL_RUNE CARGO_PERIOD PERSONAL_CARGO ACCOUNT_CARGO PREMIUM_STATE SOCIAL_STATE TUTORIAL_FLAGS TUTORIAL_BOOTSTRAP COMPLETION_PROJECTION TUTORIAL_COMBAT_CORE TUTORIAL_ADVANCED TUTORIAL_ADVANCED_NETWORK TUTORIAL_ACCEPTED TUTORIAL_GOLD TUTORIAL_NETWORK_CHAIN ELITE_DEPLOYMENT TUTORIAL_GROWTH TUTORIAL_COMPLETION ROOM_TRANSITION ROOM_LOADING TOWN_EXIT SKILL_SWITCH TUTORIAL_FINISH TUTORIAL_BOSS_CHECK TCP_GAME; do
+          for marker in ROLE QUEST_PROGRESS DAILY_FATIGUE LEVEL100_MAIL_ITEMS OZMA_DRAFT FESTIVAL_VIEW PC_BUFF_CLOCK GUILD_LOGIN APPEARANCE CRAFT_DISPLAY MEDAL_RUNE CARGO_PERIOD PERSONAL_CARGO ACCOUNT_CARGO PREMIUM_STATE SOCIAL_STATE TUTORIAL_FLAGS TUTORIAL_BOOTSTRAP COMPLETION_PROJECTION TUTORIAL_COMBAT_CORE TUTORIAL_ADVANCED TUTORIAL_ADVANCED_NETWORK TUTORIAL_ACCEPTED TUTORIAL_GOLD TUTORIAL_NETWORK_CHAIN ELITE_DEPLOYMENT TUTORIAL_GROWTH TUTORIAL_COMPLETION ROOM_TRANSITION ROOM_LOADING TOWN_EXIT SKILL_SWITCH TUTORIAL_FINISH TUTORIAL_BOSS_CHECK TUTORIAL_DEATH TUTORIAL_REVIVAL TUTORIAL_LIFE_NETWORK TOWN_MOVEMENT TCP_GAME; do
             require_marker "CSHARP_${marker}_SOURCE_PASS" artifacts/auth/source.log
           done
           for marker in ACTOR ADVENTURE_PROFILE MAIN_BAG ARAD_RESTORE ARAD_PACKETS ARAD_PROGRESS ARAD_SYNC ARAD_MATERIALS ADVENTURE_ACCOUNT ENTRY_LITERALS QUEST_AVAILABILITY QUEST_PROGRESS DAILY_FATIGUE LEVEL100_MAIL_ITEMS OZMA_DRAFT FESTIVAL_VIEW PC_BUFF_CLOCK GUILD_LOGIN APPEARANCE CRAFT_DISPLAY MEDAL_RUNE SELECTION_COMPONENTS SKILL_PANEL SKIN ELITE_WEEKLY CHALLENGE WORN_PET; do

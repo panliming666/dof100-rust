@@ -23,6 +23,27 @@ struct SessionMutation {
 }
 
 impl NativeMysqlStore {
+    pub fn prepare_tutorial_life(
+        &self,
+        expected: &CharacterRecord,
+        runtime: &crate::room_loading::RoomRuntime,
+        opcode: u16,
+        body: &[u8],
+        now: i64,
+    ) -> Result<(PreparedSessionCommand, crate::room_loading::RoomRuntime), StoreError> {
+        let mut next = runtime.clone();
+        let prepared = self.prepare_session_command(expected, |snapshot, row| {
+            let plan = match opcode {
+                40 => crate::tutorial_life::plan40(row, runtime, true, body)?,
+                41 => crate::tutorial_life::plan41(row, runtime, true, body, now)?,
+                _ => return Err(StoreError::InvalidRecord),
+            };
+            next = plan.runtime;
+            Ok((snapshot.globals.clone(), plan.character, plan.packets))
+        })?;
+        Ok((prepared, next))
+    }
+
     pub fn prepare_tutorial_finish(
         &self,
         expected: &CharacterRecord,
