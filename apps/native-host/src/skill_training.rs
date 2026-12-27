@@ -556,8 +556,9 @@ impl TrainingResult {
             let snapshot = store
                 .account_snapshot(&row.account_id)
                 .map_err(std::io::Error::other)?;
-            let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)
-                .map_err(std::io::Error::other)?;
+            let premium =
+                crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)
+                    .map_err(std::io::Error::other)?;
             let panel = crate::skills::skill19_body(
                 row,
                 NativeTpCatalog::pinned().map_err(std::io::Error::other)?,

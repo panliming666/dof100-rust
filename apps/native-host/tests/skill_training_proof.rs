@@ -606,7 +606,10 @@ fn actual_csharp_training_full_proof_sql_tcp() {
     let refunded = reopened.account_snapshot(&account.id).unwrap();
     let expected = row_from_case(refund, "SelectedAfter").state().unwrap();
     for field in ["skills", "sp_spent"] {
-        assert_eq!(refunded.characters[0].state().unwrap()[field], expected[field]);
+        assert_eq!(
+            refunded.characters[0].state().unwrap()[field],
+            expected[field]
+        );
     }
     drop(stream);
     game.stop();
