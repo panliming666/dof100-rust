@@ -238,6 +238,11 @@ fn actual_csharp_ordinary_three_experience_wear_independent_failures_and_replays
                 .unwrap();
             let fault = index == 0;
             let field = case["Field"].as_str().unwrap();
+            assert_eq!(
+                case["DiagnosticContinuationAfterCaughtException"],
+                !fault && field == "exp",
+                "the production socket closes on an uncaught AddExp failure; only the fixture explicitly catches it to inspect later source behavior"
+            );
             let outcome = if !fault {
                 CombatSaveBoundary::Committed
             } else if field == "exp" {

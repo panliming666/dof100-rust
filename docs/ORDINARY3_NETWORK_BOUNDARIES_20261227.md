@@ -16,6 +16,8 @@
 
 经验保存抛异常时，之前N38与地面/击杀运行态已经发生，尚未登记房间已死集合；复报不等同于成功命令的幂等重报。耐久 `CommitCharacterState` 保存异常被该方法捕获并返回 null，已保存经验、N38/N37与已死集合保留，耐久N14省略，完整派发后置仍继续。两项不是一个原子事务。
 
+真实Socket另有必须保留的边界：`GameServer.cs::HandleAsync` 的命令while在256行await完整Dispatch；未捕获AddExp异常到达外层catch后退出循环，finally注销在线角色，client释放关闭。故经验故障后的N38前缀可以观察，原连接不继续接受复报，也不额外生成Fail39。`ReadFailures` 中经验类第二条明确标记 `DiagnosticContinuationAfterCaughtException=true`：这是夹具主动捕获原异常后直接再次调用原Dispatch，仅用于证明前次没有登记已死集合，不能当作真实socket继续收包证据。耐久、资产Grant和Journey内部捕获故障则真实保留会话。
+
 ## 完整派发后置
 
 `GameServer.cs::DispatchTestSerializedAsync` 在 Core 返回后依序 ObserveTownTitle、UpdateTownRest、普通场景相关恢复、活动计时；跨100先 `EnsureLevel100MailAsync`，副职业等级变化再N205，然后共用 `SyncAdventureAfterCommandAsync`。C39/C43都使用该同一源后置方法，不存在教程专用的冒险团后置分支。纯装配可复用 `adventure_session::after_tutorial_command`，但必须比较实际完整派发帧、角色、邮箱和缓存后才开放范围。
