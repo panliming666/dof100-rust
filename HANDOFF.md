@@ -1,6 +1,12 @@
 # Focused source parity delivery
 
-This isolated branch starts at `f210df7`. The C# reference remains pinned to
+The initial A branch starts at `f210df7`. This service follow-up worktree is
+`D:/dnf/rust-parity-audit/parallel-ci-services`, branch
+`integration/parallel-ci-services-20261227`, based on coordinator mainline
+`4aa95bb79d4af001af4cb2fee97a73b8e7e9cad7`. It includes the coordinator's initial A
+cherry-pick, the 119-gate source registrations, and a copy of A's payload
+reduction (`1645d47` here; original delivery `1890910e1ba29d8a65db7e98e4f366848fe90c75`).
+The C# reference remains pinned to
 `68d38fbd5e2a26e6cbef6a500325a27299ddac1f` in `panliming666/dof100`.
 The delivery is for the original coordinator to review, cherry-pick, and run in
 GitHub Actions. It has not been pushed or merged into `dev`.
@@ -42,9 +48,9 @@ collection, not complete-host parity.
 
 | Profile | Exact ignored test invocations | `Game` component keys (besides `InitialAccount`) | Sidecar metadata |
 | --- | ---: | --- | --- |
-| `selection` | 23 | `SelectionSwitch`, `SelectionMutations`, `SelectionFragments`, `SelectionPackets`, `SelectionFailures`, `SelectionFixedShape`, `SelectionStoryHunt`, `SelectionAccepted`, `SelectionSync`, `SelectionAllowance` | `StoryHunt` |
-| `combat` | 11 | `OrdinaryThreeCombat`, `OrdinaryThreeCombatFlow`, `OrdinaryThreePickup`, `OrdinaryThreeNetwork`, `OrdinaryThreeSelectedBoundaries`, `OrdinaryThreeNetworkFailures`, `OrdinaryThreePickupNetworkFailures`, `OrdinaryThreePickupLoadFailures`, `OrdinaryThreeNetworkGuards` | `{}` |
-| `cards` | 14 | `OrdinaryThreeSettlementFlow`, `OrdinaryThreeCardUi`, `OrdinaryThreeCardClaim`, `OrdinaryThreeCardFlow`, `OrdinaryThreeCardCycle`, `OrdinaryThreeCardSelection`, `JourneyCardHandoff` | `{}` |
+| `selection` | 25 | `SelectionSwitch`, `SelectionMutations`, `SelectionFragments`, `SelectionPackets`, `SelectionFailures`, `SelectionFixedShape`, `SelectionStoryHunt`, `SelectionAccepted`, `SelectionSync`, `SelectionAllowance` | `StoryHunt` |
+| `combat` | 12 | `OrdinaryThreeCombat`, `OrdinaryThreeCombatFlow`, `OrdinaryThreePickup`, `OrdinaryThreeNetwork`, `OrdinaryThreeSelectedBoundaries`, `OrdinaryThreePickupSelectedBoundaries`, `OrdinaryThreeNetworkFailures`, `OrdinaryThreePickupNetworkFailures`, `OrdinaryThreePickupLoadFailures`, `OrdinaryThreeNetworkGuards` | `{}` |
+| `cards` | 16 | `OrdinaryThreeSettlementFlow`, `OrdinaryThreeSettlementPublishFailures`, `OrdinaryThreeCardUi`, `OrdinaryThreeCardClaim`, `OrdinaryThreeCardFlow`, `OrdinaryThreeCardCycle`, `OrdinaryThreeCardSelection`, `JourneyCardHandoff` | `{}` |
 
 The source JSON omits the unused role copy, the duplicate settlement alias, and
 the former inline metadata copy. Only the selection reward-definition test
@@ -89,13 +95,45 @@ The main coordinator subsequently reported baseline `c5819c3` with 119 full
 gates. This branch intentionally changes no existing source oracle or global
 registration. Apply the focused commits on that latest mainline; do not replace
 its `GameOracle.cs` registrations or service APIs with this branch's older
-baseline. The 48 focused targets listed here are the explicit fast-lane set;
-new mainline service targets and their dedicated source keys still need to be
-added by the coordinator if they are to run in this fast lane.
+baseline. The original 48 focused targets are retained; this service follow-up
+adds five existing mainline targets, for 53 total.
+
+## Service follow-up
+
+Apply the payload reduction `1890910e1ba29d8a65db7e98e4f366848fe90c75`, then
+the separate service follow-up commit announced by this group, on the current
+coordinator mainline. The service commit changes only the focused entry point,
+the new focused workflow, and this handoff. Its parent includes source APIs
+from `4aa95bb`; it is not intended to replace existing full source registration.
+
+Added exact Rust test names:
+
+- `selection_session_transaction::actual_csharp_selection_session_sql_all_stages_packets_runtime_and_cached_document`
+- `selection_session_transaction::actual_csharp_selection_session_sql_rejected_saves_and_transport_survivors`
+- `ordinary3_session_transaction::actual_csharp_ordinary_three_pickup_stale_selected_rejection_keeps_socket_and_assets`
+- `ordinary3_cards::actual_csharp_ordinary_three_card_raw_state_cas_witnesses`
+- `ordinary3_settlement_transaction::actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prior_commits`
+
+Selection uses the existing complete `SelectionPackets` and `SelectionFailures`
+source reads and their real markers. Combat adds the actual
+`ReadPickupSelectedBoundaries` source read. Cards retains the updated original
+`CardClaim.Read` raw-state and service witnesses and adds the actual
+`NativeOrdinaryThreeSettlementPublishOracle.Read` result. All new tests use
+existing profile schemas and environment variables. No extra full history is
+replayed. The current base has no literal `Scope_Source` marker; no fictional
+marker was introduced. Existing scope and source assertions remain intact, and
+the original source reads include later source fixture fixes when the
+coordinator applies this patch on its latest mainline.
+
+`NativeOrdinaryThreeCardNetworkOracle.Read` is not collected by this fast lane
+yet: the current focused Rust targets do not consume that component. Its
+six-room setup would add unasserted payload and repeated parse cost. Add it
+together with its real dedicated Rust consumer when one is registered,
+preserving the original full-gate registration meanwhile.
 
 ## Outstanding verification
 
-- Static review located all 48 referenced test functions, Rust markers, and
+- Static review located all 53 referenced test functions, Rust markers, and
   source markers in the current tree. `git diff --cached --check` passed.
 - Run all three focused matrix legs in GitHub Actions; no execution result is
   available from this local-only editing session.
