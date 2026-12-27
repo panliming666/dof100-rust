@@ -20,7 +20,7 @@ internal static class NativeTutorialBootstrapOracle
             var route=TutorialCatalog.Routes[variant<RouteCount?variant:0];
             var created=fixture.Store.CreateCharacter(prototype.AccountId,"教程源角色",route.Job,1,(byte)route.Grow)??throw new InvalidOperationException("Actual starter creation failed for tutorial fixture");
             NativeGuildOracle.Seed(fixture.Store,created,0);created=NativeSocialStateOracle.Seed(fixture.Store,created,0);
-            if(variant==18){var state=JsonNode.Parse(created.StateJson)!.AsObject();state["tutorial_finished"]=true;created=(CharRow)commit.Invoke(fixture.Store,[created,state.ToJsonString()])!;}
+            {var state=JsonNode.Parse(created.StateJson)!.AsObject();state["tutorial_finished"]=variant==18;created=(CharRow)commit.Invoke(fixture.Store,[created,state.ToJsonString()])!;}
             var initial=fixture.Store.ListCharacters(created.AccountId).Single();var beforeWorld=World(Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!);
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();
             var session=new GameSession{Authed=true,Account=created.AccountId,Roster=fixture.Store.ListCharacters(created.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
