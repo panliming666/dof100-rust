@@ -1,10 +1,80 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
-    skill_switch_projection::{SkillSwitchCatalog, active_switch, can_put_on, inventory_body},
+    skill_switch_projection::{
+        SkillSwitchCatalog, active_switch, can_put_on, inventory_body, prune_missing_on_commit,
+    },
     store::CharacterRecord,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+
+#[test]
+#[ignore = "actual pinned C# DropMissingSwitchItems before CommitCharacterState; GitHub Actions only"]
+fn actual_csharp_switch_commit_prunes_only_missing_references() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source");
+    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = source["Game"]["SkillSwitch"]["PruneCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 32);
+    let mut retained = 0;
+    let mut rewritten = 0;
+    let mut rejected = 0;
+    for case in cases {
+        let before: CharacterRecord = serde_json::from_value(case["Before"].clone()).unwrap();
+        let old = before.state_json.clone();
+        let next = case["Next"].clone();
+        let actual = prune_missing_on_commit(&before, &next, case["Now"].as_i64().unwrap());
+        assert_eq!(
+            actual.is_err(),
+            case["Rejected"].as_bool().unwrap(),
+            "source commit first-step exception {}",
+            case["Name"]
+        );
+        if let Ok(actual) = actual {
+            assert_eq!(
+                actual, case["After"],
+                "complete original commit reference pruning {}",
+                case["Name"]
+            );
+            if case["Retained"].as_bool().unwrap() {
+                assert_eq!(actual, next);
+                retained += 1;
+            } else {
+                rewritten += 1;
+            }
+            match case["Variant"].as_u64().unwrap() {
+                8..=17 | 25 | 27 | 29..=31 => assert_eq!(
+                    actual, next,
+                    "source presence is weaker than display eligibility {}",
+                    case["Name"]
+                ),
+                22 => assert!(actual.get("skill_switch_cn").is_none()),
+                23 => {
+                    assert_eq!(actual["skill_switch_cn"]["Skill"], 38);
+                    assert!(
+                        actual["skill_switch_cn"]["Parts"]
+                            .as_array()
+                            .unwrap()
+                            .is_empty()
+                    );
+                }
+                _ => {}
+            }
+        } else {
+            rejected += 1;
+        }
+        assert_eq!(before.state_json, old);
+        assert_eq!(next, case["Next"]);
+    }
+    assert_eq!(rejected, 1);
+    assert!(retained >= 16);
+    assert!(rewritten >= 10);
+    println!(
+        "NATIVE_SWITCH_COMMIT_PRUNE_CSHARP_PASS cases=32 retained={retained} rewritten={rewritten} rejected={rejected} presence=actual fields=preserved all-cleared=source"
+    );
+}
 
 #[test]
 #[ignore = "actual pinned C# saved-loadout reader, live references and N1361; GitHub Actions only"]

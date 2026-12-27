@@ -63,6 +63,46 @@ internal static class NativeSkillSwitchOracle
         foreach(string name in new[]{"SocialAccounts","AccountTutorialFlags"}){var property=next.GetType().GetProperty(name)!;var copy=Activator.CreateInstance(property.PropertyType,property.GetValue(old))!;((IDictionary)copy).Remove(row.AccountId);property.SetValue(next,copy);}
         typeof(CharStore).GetMethod("SaveFile",Private)!.Invoke(store,[next]);return row;
     }
+    private static object Prune(CharStore store,CharRow prototype){
+        var method=typeof(CharStore).GetMethod("DropMissingSwitchItems",BindingFlags.Static|BindingFlags.NonPublic)!;var cases=new List<object>();var pristine=Row(store,prototype,2,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        for(int variant=0;variant<32;variant++){
+            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var before=pristine;var next=JsonNode.Parse(pristine.StateJson)!.AsObject();var data=next[SkillSwitchCN.Key]!["Parts"]!.AsArray();
+            switch(variant){
+                case 1:next["inventory"]!.AsArray().RemoveAt(0);break;
+                case 2:{var array=next["equipment"]!.AsArray();for(int i=array.Count-1;i>=0;i--)if(array[i]!.AsArray()[0]!.GetValue<int>()==17)array.RemoveAt(i);break;}
+                case 3:next["avatar_inventory"]!.AsArray().RemoveAt(0);break;
+                case 4:next["worn_avatars"]!.AsArray().RemoveAt(1);break;
+                case 5:next["pet_inventory"]!.AsArray().RemoveAt(0);break;
+                case 6:next["inventory"]!.AsArray()[0]!.AsArray()[2]=2;break;
+                case 7:next["avatar_inventory"]!.AsArray()[0]!.AsArray()[4]=2;break;
+                case 8:data[11]!["Mark"]=99;break;
+                case 9:data[11]!["Period"]=-123;data[11]!["Ability"]=int.MaxValue;break;
+                case 10:{long start=now-7*86400;next["avatar_inventory"]!.AsArray()[0]!.AsArray()[2]=1;next["avatar_inventory"]!.AsArray()[0]!.AsArray()[3]=start;data[0]!["Period"]=1;data[0]!["Mark"]=start;break;}
+                case 11:before=before with{Job=1};next["job"]=1;break;
+                case 12:next["inventory"]!.AsArray()[0]!.AsArray()[0]=65535;data[11]!["Slot"]=65535;break;
+                case 13:{var array=next["equipment"]!.AsArray();for(int i=array.Count-1;i>=0;i--)if(array[i]!.AsArray()[0]!.GetValue<int>()==1)array.RemoveAt(i);break;}
+                case 14:data[11]!["Target"]=255;break;
+                case 15:data[^1]!["List"]=3;data[^1]!["Slot"]=65535;data[^1]!["Mark"]=18;break;
+                case 16:next[SkillSwitchCN.Key]!["Skill"]=65535;break;
+                case 17:{var root=JsonNode.Parse(before.StateJson)!.AsObject();root.Remove(SkillSwitchCN.Key);before=before with{StateJson=root.ToJsonString()};next["inventory"]!.AsArray().RemoveAt(0);break;}
+                case 18:next.Remove(SkillSwitchCN.Key);break;
+                case 19:data.Add(data[0]!.DeepClone());next["inventory"]=new JsonArray();break;
+                case 20:next[SkillSwitchCN.Key]!["Parts"]=new JsonArray();next["pet_inventory"]="broken-pets";break;
+                case 21:next["pet_inventory"]="broken-pets";break;
+                case 22:case 23:foreach(string field in new[]{"inventory","equipment","avatar_inventory","worn_avatars","pet_inventory"})next[field]=new JsonArray();next[SkillSwitchCN.Key]!["Skill"]=variant==22?0:38;break;
+                case 24:data[0]!["Mark"]=1;break;
+                case 25:before=before with{StateJson=before.StateJson.Replace("\"skill_switch_cn\"","\"\\u0073kill_switch_cn\"",StringComparison.Ordinal)};next["inventory"]!.AsArray().RemoveAt(0);break;
+                case 26:next["pet_inventory"]!.AsArray()[0]!["Serial"]=99;break;
+                case 27:data[1]!["PreserveWhenPresent"]="legacy";break;
+                case 28:data[1]!["PreserveWhenPresent"]="legacy";next["inventory"]!.AsArray().RemoveAt(0);break;
+                case 29:data[0]!["Item"]=(long)uint.MaxValue;next["inventory"]=new JsonArray();break;
+                case 30:{var copy=next["avatar_inventory"]!.AsArray()[0]!.DeepClone();copy.AsArray()[4]=2;next["avatar_inventory"]!.AsArray().Insert(0,copy);before=before with{StateJson=next.ToJsonString()};break;}
+                case 31:{var copy=next["inventory"]!.AsArray()[0]!.DeepClone();copy.AsArray()[2]=2;next["inventory"]!.AsArray().Insert(0,copy);before=before with{StateJson=next.ToJsonString()};break;}
+            }
+            string planned=next.ToJsonString();string? after=null;bool rejected=false;try{after=(string)method.Invoke(null,[before,planned])!;}catch(TargetInvocationException error)when(error.InnerException is JsonException or InvalidOperationException or FormatException){rejected=true;}
+            cases.Add(new{Name=$"switch-prune-{variant}",Variant=variant,Now=now,Before=before,Next=JsonSerializer.Deserialize<JsonElement>(planned),After=after==null?(JsonElement?)null:JsonSerializer.Deserialize<JsonElement>(after),Rejected=rejected,Retained=after==planned});
+        }return cases;
+    }
     internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype){
         var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"skill-switch-preview"));var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());var send=typeof(GameServer).GetMethod("SendSwitchInventoryAsync",Private)!;var cases=new List<object>();
         for(int variant=0;variant<Count;variant++){
@@ -101,8 +141,8 @@ internal static class NativeSkillSwitchOracle
             catch(Exception error)when(error is JsonException or FormatException or InvalidOperationException){rejected=true;}
             references.Add(new{Name=$"skill-switch-reference-{variant}",Variant=variant,Now=now,Row=row,GrowthContract=fixture.Store.PremiumExpirations(row.AccountId).GetValueOrDefault((byte)22)>now,Loadout=view,Frames=frames,Rejected=rejected});
         }
-        string hash=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(Metadata.Value))).ToLowerInvariant();
+        var pruning=Prune(fixture.Store,prototype);string hash=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(Metadata.Value))).ToLowerInvariant();
         Console.WriteLine($"CSHARP_SKILL_SWITCH_SOURCE_PASS cases={cases.Count} references={references.Count} wear={wearCases.Count} targets=25 stored=actual live-parts=actual publisher=N1361 metadata={hash}");
-        return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",MetadataSha256=hash,Cases=cases,WearCases=wearCases,References=references};
+        return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",MetadataSha256=hash,Cases=cases,WearCases=wearCases,References=references,PruneCases=pruning};
     }
 }

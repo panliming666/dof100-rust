@@ -532,3 +532,100 @@ pub fn inventory_body(loadout: &SwitchLoadout) -> Result<Vec<u8>, StoreError> {
     }
     Ok(body)
 }
+fn internal_slot(actor: u16) -> i32 {
+    match actor {
+        0..=10 => i32::from(actor),
+        11 => 24,
+        12 => 11,
+        13 => 17,
+        14 => 13,
+        15 => 12,
+        16 => 15,
+        17 => 16,
+        18 => 14,
+        19 => 21,
+        20 => 22,
+        21 => 23,
+        22 => 18,
+        23 => 19,
+        24 => 25,
+        25 => 20,
+        _ => -1,
+    }
+}
+/// CommitCharacterState's first source step. Presence is intentionally weaker
+/// than UI eligibility: never overwrite a saved register with active_switch.
+pub fn prune_missing_on_commit(
+    before: &CharacterRecord,
+    next: &Value,
+    now: i64,
+) -> Result<Value, StoreError> {
+    let next_json = next.to_string();
+    if !before.state_json.contains("\"skill_switch_cn\"")
+        || !next_json.contains("\"skill_switch_cn\"")
+    {
+        return Ok(next.clone());
+    }
+    next.as_object().ok_or_else(invalid)?;
+    let mut row = before.clone();
+    row.state_json = next_json;
+    let Some(mut data) = stored(&row, next) else {
+        return Ok(next.clone());
+    };
+    if data.parts.is_empty() {
+        return Ok(next.clone());
+    }
+    let inventory = bag(next, now);
+    let equipment = equipment(next, now);
+    let outfits = avatar_inventory::read_bag(next);
+    let worn = avatar_inventory::read_worn(next);
+    let pets = crate::pet_inventory::read_pets(&row)?;
+    let count = data.parts.len();
+    data.parts.retain(|part| match part.list {
+        0 => inventory.iter().any(|&(slot, item, count)| {
+            slot == i32::from(part.slot) && item == part.item && count == 1
+        }),
+        1 => outfits.iter().any(|a| {
+            a.slot == i32::from(part.slot)
+                && a.item == part.item
+                && a.started == part.mark
+                && a.period == part.period
+                && a.ability == part.ability
+                && a.count == 1
+        }),
+        3 if part.target <= 10 => worn.iter().any(|a| {
+            a.slot == i32::from(part.slot)
+                && a.item == part.item
+                && a.started == part.mark
+                && a.period == part.period
+                && a.ability == part.ability
+        }),
+        3 if part.target != 26 => equipment
+            .iter()
+            .any(|&(slot, item)| slot == internal_slot(part.slot) && item == part.item),
+        7 | 3 => pets.iter().any(|pet| {
+            pet.slot
+                == if part.list == 3 {
+                    1000
+                } else {
+                    i32::from(part.slot)
+                }
+                && i64::from(pet.serial) == part.mark
+                && i64::from(pet.item) == part.item
+        }),
+        _ => false,
+    });
+    if data.parts.len() == count {
+        return Ok(next.clone());
+    }
+    let mut result = next.clone();
+    if data.skill == 0 && data.parts.is_empty() {
+        result
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .remove("skill_switch_cn");
+    } else {
+        result["skill_switch_cn"] = serde_json::to_value(data).map_err(|_| invalid())?;
+    }
+    Ok(result)
+}
