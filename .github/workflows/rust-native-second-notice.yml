@@ -71,9 +71,9 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_SECOND_NOTICE_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/second-notice/source.json"
           dotnet run --project tools/csharp-second-notice-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_SECOND_NOTICE_SOURCE_JSON" 2>&1 | tee artifacts/second-notice/source.log
-          grep -q 'CSHARP_SECOND_NOTICE_SOURCE_PASS notices=28 transports=2' artifacts/second-notice/source.log
+          grep -q 'CSHARP_SECOND_NOTICE_SOURCE_PASS notices=31 transports=2' artifacts/second-notice/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib game::game_skill_owner_proof::second_notice_proof::actual_csharp_second_notice_through_native_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/second-notice/rust.log
-          grep -q 'NATIVE_SECOND_NOTICE_CSHARP_PASS notices=28 retired_selected=2 transport_faults=2 actual_http_tcp=true' artifacts/second-notice/rust.log
+          grep -q 'NATIVE_SECOND_NOTICE_CSHARP_PASS notices=31 retired_selected=2 transport_faults=2 actual_http_tcp=true' artifacts/second-notice/rust.log
           grep -q 'test result: ok. 1 passed' artifacts/second-notice/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

@@ -30,7 +30,7 @@ string Scalar(string command){using var q=new MySqlCommand(command,sql);return (
 void SeedRole(int id){
     var raw=JsonNode.Parse(Scalar("SELECT snapshot_json FROM cn100_characters WHERE character_id="+id))!.AsObject();
     var state=JsonNode.Parse(raw["StateJson"]!.GetValue<string>())!.AsObject();
-    raw["Level"]=60;state["level"]=60;state["inform_notice_2nd"]=id==role.Id?new JsonArray(-1,255,7,2,7,254):id==sibling.Id?new JsonArray(Enumerable.Range(0,254).Select(i=>(JsonNode)JsonValue.Create(i)).ToArray()):new JsonArray();state["gold"]=123456;state["tutorial_finished"]=true;
+    raw["Level"]=60;state["level"]=60;state["inform_notice_2nd"]=id==role.Id?(JsonNode)new JsonArray(-1,255,7,2,7,254):id==sibling.Id?(JsonNode)new JsonArray(Enumerable.Range(0,254).Select(i=>(JsonNode)JsonValue.Create(i)).ToArray()):new JsonObject{["old"]=true};state["gold"]=123456;state["tutorial_finished"]=true;
     raw["StateJson"]=state.ToJsonString();
     using var q=new MySqlCommand("UPDATE cn100_characters SET snapshot_json=@row WHERE character_id=@id",sql);q.Parameters.AddWithValue("row",raw.ToJsonString());q.Parameters.AddWithValue("id",id);q.ExecuteNonQuery();
 }
@@ -41,7 +41,8 @@ world["AccountFixedMaterials"]![owner]=new JsonObject{["Version"]=1,["Revision"]
 using(var q=new MySqlCommand("UPDATE cn100_world SET globals_json=@raw WHERE singleton=1",sql)){q.Parameters.AddWithValue("raw",world.ToJsonString());q.ExecuteNonQuery();}
 var source=new CharStore(cfg,log,dir);
 var account=source.GetAccount(owner);
-if(!account.Exists||!CharStore.CheckPassword(password,account.PasswordHash))throw new InvalidOperationException("Source credential verification fixture failed");
+var foreignAccount=source.GetAccount(foreignOwner);
+if(!foreignAccount.Exists||!CharStore.CheckPassword("notice-other-password",foreignAccount.PasswordHash)||!account.Exists||!CharStore.CheckPassword(password,account.PasswordHash))throw new InvalidOperationException("Source credential verification fixture failed");
 var pending=new AuthPending();var game=new GameServer(cfg,source,log,pending);
 var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
 var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
@@ -80,13 +81,13 @@ async Task<byte[][]> Call(string peer,ushort op,byte[] body){
     await(Task)dispatch.Invoke(game,[stream,s,"notice-prefetch-source",op,body])!;
     return await ReadFrames(stream.ToArray());
 }
-async Task Bind(string peer,string mac,bool valid){
-    if(valid)pending.Set(owner,mac);
-    var login=JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password,mac});
+async Task Bind(string peer,string mac,bool valid,string loginOwner=owner,string loginPassword=password){
+    if(valid)pending.Set(loginOwner,mac);
+    var login=JsonSerializer.SerializeToUtf8Bytes(new{account=loginOwner,password=loginPassword,mac});
     var report=new byte[20];Encoding.ASCII.GetBytes(mac).CopyTo(report,8);
     long now=Now();var frames=await Call(peer,585,report);
     var s=sessions[peer].Session;
-    if(s.Authed!=valid||valid&&s.Account!=owner||!valid&&!s.LoginRejected)throw new InvalidOperationException("Actual source C585 bind/reject "+peer);
+    if(s.Authed!=valid||valid&&s.Account!=loginOwner||!valid&&!s.LoginRejected)throw new InvalidOperationException("Actual source C585 bind/reject "+peer);
     operations.Add(new{Kind="bind",Peer=peer,Now=now,Valid=valid,LoginBody=login,Body=report,Frames=frames});
 }
 async Task Prelude(string peer,ushort op,byte[] body,string? expectPhase=null,int expectRole=0){
@@ -182,6 +183,10 @@ await Notice("stale-hidden-token-duplicate-no-save","third",Id(3),"duplicate",tr
 await Notice("stale-hidden-token-new-no-save","third",Id(5),"silent");
 await Prelude("third",7,[]);await Prelude("third",8,[]);await Prelude("third",4,[0,0],"Town",role.Id);
 await Notice("fresh-hidden-token-after-reselection","third",Id(5),"save");
+NewPeer("foreign");await Bind("foreign","aabbccddee14",true,foreignOwner,"notice-other-password");await Prelude("foreign",8,[]);await Prelude("foreign",4,[0,0],"Town",foreign.Id);
+await Notice("foreign-owner-separate-role","foreign",Id(7),"save");
+await Notice("foreign-owner-duplicate","foreign",Id(7),"duplicate");
+await Notice("original-owner-unaffected","third",Id(7),"duplicate");
 var transport=new List<object>();
 foreach(var (peer,id) in new[]{("third",3u),("fourth",4u)}){
     if(peer=="fourth"){
