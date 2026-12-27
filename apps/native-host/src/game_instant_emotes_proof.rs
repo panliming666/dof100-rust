@@ -63,6 +63,7 @@ fn join(
     pending: Arc<PendingLogins>,
     mac: &str,
     now: u64,
+    index: u8,
 ) -> (TcpStream, u16) {
     let auth = AuthService::new(store, pending);
     assert_eq!(
@@ -95,7 +96,7 @@ fn join(
             .iter()
             .any(|f| f[..3] == [0, 2, 0])
     );
-    request(&mut stream, &mut seq, 4, &[0, 0]);
+    request(&mut stream, &mut seq, 4, &[index, 0]);
     assert!(
         barrier(&mut stream, &mut seq)
             .iter()
@@ -240,9 +241,9 @@ fn actual_csharp_instant_emotes_tcp() {
         Arc::new(Clock(now)),
     )
     .unwrap();
-    let (mut socket, mut seq) = join(addr, store.clone(), pending.clone(), "aabbccddee61", now);
+    let (mut socket, mut seq) = join(addr, store.clone(), pending.clone(), "aabbccddee61", now, 0);
     let steps = source["Steps"].as_array().unwrap();
-    assert_eq!(steps.len(), 26);
+    assert_eq!(steps.len(), 27);
     let mut commits = 0;
     for step in steps {
         let name = step["Name"].as_str().unwrap();
@@ -256,6 +257,25 @@ fn actual_csharp_instant_emotes_tcp() {
             assert!(entry.iter().any(|f| f[..3] == [0, 9, 6]
                 && f[16] == 3
                 && f[17..].windows(4).any(|v| v == 410000054i32.to_le_bytes())));
+            let actual = entry
+                .iter()
+                .filter(|f| {
+                    f[0] == 0
+                        && matches!(u16::from_le_bytes([f[1], f[2]]), 1545 | 1546)
+                        && f[16] == 3
+                })
+                .collect::<Vec<_>>();
+            let expected = source["RelogSkin"].as_array().unwrap();
+            assert_eq!(
+                actual.len(),
+                expected.len(),
+                "complete source relog type3 frames"
+            );
+            for (got, exp) in actual.into_iter().zip(expected) {
+                let exp = decode(exp);
+                assert_eq!(&got[..7], &exp[..7]);
+                assert_eq!(&got[13..], &exp[13..]);
+            }
         }
         compare(&mut sql, &step["Before"], &format!("{name} before"));
         let fault = step["SqlFault"].as_bool().unwrap();
@@ -292,7 +312,140 @@ fn actual_csharp_instant_emotes_tcp() {
         commits += usize::from(step["Saved"].as_bool().unwrap());
     }
     assert_eq!(commits, 8);
+    let (mut peer, mut peer_seq) =
+        join(addr, store.clone(), pending.clone(), "aabbccddee62", now, 1);
+    let peers = source["Peers"].as_array().unwrap();
+    assert_eq!(peers.len(), 6);
+    fn physical(sql: &mut Conn) -> (Vec<String>, Vec<String>, (i64, String)) {
+        (
+            sql.query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value")
+                .unwrap(),
+            sql.query("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value")
+                .unwrap(),
+            sql.query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
+                .unwrap()
+                .unwrap(),
+        )
+    }
+    fn check_scene(actual: Vec<Vec<u8>>, expected: &Value, name: &str) {
+        let packets = actual
+            .iter()
+            .filter(|f| f[0] == 0 && u16::from_le_bytes([f[1], f[2]]) == 1523)
+            .collect::<Vec<_>>();
+        let expected = expected.as_array().unwrap();
+        assert_eq!(
+            packets.len(),
+            expected.len(),
+            "{name}: actual N1523 delivery"
+        );
+        for (got, exp) in packets.into_iter().zip(expected) {
+            let exp = decode(exp);
+            assert_eq!(&got[..7], &exp[..7], "{name}: same packet header");
+            assert_eq!(&got[13..], &exp[13..], "{name}: same packet body");
+        }
+    }
+    for step in peers {
+        let name = step["Name"].as_str().unwrap();
+        match step["Move"].as_str().unwrap() {
+            "sender" => {
+                request(&mut socket, &mut seq, 36, &decode(&step["Area"]));
+                barrier(&mut socket, &mut seq);
+            }
+            "viewer" => {
+                request(&mut peer, &mut peer_seq, 36, &decode(&step["Area"]));
+                barrier(&mut peer, &mut peer_seq);
+            }
+            "none" => {}
+            _ => panic!("unknown movement"),
+        }
+        barrier(&mut socket, &mut seq);
+        barrier(&mut peer, &mut peer_seq);
+        let before = physical(&mut sql);
+        request(&mut socket, &mut seq, 1551, &410000054i32.to_le_bytes());
+        check_scene(barrier(&mut socket, &mut seq), &step["Own"], name);
+        check_scene(barrier(&mut peer, &mut peer_seq), &step["Peer"], name);
+        assert_eq!(physical(&mut sql), before, "{name}: playback read-only");
+    }
+    for (opcode, body) in [
+        (1715, &[][..]),
+        (36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]),
+        (35, &[194, 1, 74, 1, 2, 0, 0]),
+        (36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]),
+        (16, &[3, 0, 0, 0, 0]),
+        (37, &[]),
+    ] {
+        request(&mut socket, &mut seq, opcode, body);
+        let frames = barrier(&mut socket, &mut seq);
+        if opcode == 16 {
+            assert!(
+                frames.iter().any(|f| f[..3] == [1, 16, 0] && f[16] == 1),
+                "actual native dungeon C16"
+            );
+        }
+    }
+    barrier(&mut peer, &mut peer_seq);
+    fn check_all(actual: Vec<Vec<u8>>, expected: &Value, name: &str) {
+        let expected = expected.as_array().unwrap();
+        assert_eq!(actual.len(), expected.len(), "{name}: all packet frames");
+        for (got, exp) in actual.iter().zip(expected) {
+            let exp = decode(exp);
+            assert_eq!(&got[..7], &exp[..7], "{name}: header");
+            assert_eq!(&got[13..], &exp[13..], "{name}: body");
+        }
+    }
+    let dungeon = source["Dungeon"].as_array().unwrap();
+    assert_eq!(dungeon.len(), 3);
+    for step in dungeon {
+        let name = step["Name"].as_str().unwrap();
+        let before = physical(&mut sql);
+        request(
+            &mut socket,
+            &mut seq,
+            step["Opcode"].as_u64().unwrap() as u16,
+            &decode(&step["Body"]),
+        );
+        check_all(barrier(&mut socket, &mut seq), &step["Frames"], name);
+        assert!(
+            barrier(&mut peer, &mut peer_seq).is_empty(),
+            "{name}: no peer leakage"
+        );
+        assert_eq!(physical(&mut sql), before, "{name}: no mutation");
+    }
+    let role = row(&source["Initial"]["Characters"][0]);
+    {
+        let _gate = game.test_services.command_gate.lock().unwrap();
+        assert_eq!(
+            game.test_services.online.lock().unwrap().remove(&role.id),
+            Some(1)
+        );
+    }
+    let (fresh, _fresh_seq) = join(addr, store.clone(), pending.clone(), "aabbccddee63", now, 0);
+    assert_eq!(
+        game.test_services.online.lock().unwrap().get(&role.id),
+        Some(&3)
+    );
+    let retired = source["Retired"].as_array().unwrap();
+    assert_eq!(retired.len(), 3);
+    for step in retired {
+        let before = physical(&mut sql);
+        request(
+            &mut socket,
+            &mut seq,
+            step["Opcode"].as_u64().unwrap() as u16,
+            &decode(&step["Body"]),
+        );
+        check_all(
+            barrier(&mut socket, &mut seq),
+            &step["Frames"],
+            "actual retired",
+        );
+        assert_eq!(physical(&mut sql), before, "retired no mutation");
+    }
+    drop(fresh);
+    drop(peer);
     drop(socket);
     game.stop();
-    println!("NATIVE_INSTANT_EMOTES_TCP_PASS steps=26 commits=8 names=7");
+    println!(
+        "NATIVE_INSTANT_EMOTES_TCP_PASS steps=27 commits=8 names=7 peers=6 dungeon=3 retired=3"
+    );
 }
