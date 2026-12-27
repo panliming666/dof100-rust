@@ -82,12 +82,13 @@ jobs:
           room_session_db="dnf100_room_session_rust_$GITHUB_RUN_ID"
           life_db="dnf100_life_rust_$GITHUB_RUN_ID"
           rest_db="dnf100_rest_rust_$GITHUB_RUN_ID"
+          journey_db="dnf100_journey_rust_$GITHUB_RUN_ID"
           game_source_db="dnf100_game_source_$GITHUB_RUN_ID"
           game_rust_db="dnf100_game_rust_$GITHUB_RUN_ID"
           game_preview_db="dnf100_game_preview_$GITHUB_RUN_ID"
           {
             printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
-            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$completion_db" "$room_session_db" "$life_db" "$rest_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
+            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$completion_db" "$room_session_db" "$life_db" "$rest_db" "$journey_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
             done
           } | sql
@@ -114,6 +115,7 @@ jobs:
           export RUST_ROOM_SESSION_TEST_DATABASE="$room_session_db"
           export RUST_LIFE_TEST_DATABASE="$life_db"
           export RUST_REST_TEST_DATABASE="$rest_db"
+          export RUST_JOURNEY_TEST_DATABASE="$journey_db"
           export RUST_GAME_TEST_DATABASE="$game_rust_db"
           parity_failures=0
           require_marker() {
@@ -137,6 +139,8 @@ jobs:
           parity selection_accepted actual_csharp_selection_accepted_two_commit_physical_stages selection-accepted NATIVE_SELECTION_ACCEPTED_CSHARP_PASS
           require_marker CSHARP_SELECTION_ACCEPTED_SOURCE_PASS artifacts/auth/source.log
           parity journey actual_csharp_journey_windows_rollover_cache_and_two_document_boundaries journey-projection NATIVE_JOURNEY_PROJECTION_CSHARP_PASS
+          parity journey_transaction actual_csharp_journey_document_cas_fault_stale_owner_and_no_world_dependency journey-transaction NATIVE_JOURNEY_TRANSACTION_PASS
+          parity journey_transaction actual_csharp_journey_projection_sql_login_then_sync_failure_and_retry journey-projection-transaction NATIVE_JOURNEY_PROJECTION_TRANSACTION_PASS
           parity ordinary3_settlement actual_csharp_ordinary_three_settlement_card_pools_and_packet_components ordinary3-settlement-components RUST_ORDINARY3_SETTLEMENT_COMPONENT_SOURCE_PASS
           parity ordinary3_settlement actual_csharp_ordinary_three_settlement_experience_cards_and_partial_failure ordinary3-settlement-core RUST_ORDINARY3_SETTLEMENT_CORE_SOURCE_PASS
           parity ordinary3_settlement actual_csharp_ordinary_three_card_scroll_layout_deadline_and_owner_replay ordinary3-card-ui RUST_ORDINARY3_CARD_UI_SOURCE_PASS
