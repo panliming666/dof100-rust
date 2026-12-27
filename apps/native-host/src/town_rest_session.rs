@@ -205,6 +205,22 @@ pub fn leave_after_deselect(
     cache: &mut Option<TownRestCache>,
     context: &TownRestContext<'_>,
 ) -> Result<Option<TownRestStep>, StoreError> {
+    leave_registered(store, owner, old_character, &mut None, cache, context)
+}
+
+/// Original UnregisterOnline calls LeaveRest after C4 has assigned its new
+/// Selected, after C7 cleared Selected, or while disconnect retains Selected.
+/// The old registered ID alone chooses the timer; a matching Selected row is
+/// the source store input, otherwise the old row is looked up freshly.
+/// Only a successful save of the currently Selected ID updates Selected.
+pub fn leave_registered(
+    store: &NativeMysqlStore,
+    owner: &str,
+    old_character: u16,
+    selected: &mut Option<CharacterRecord>,
+    cache: &mut Option<TownRestCache>,
+    context: &TownRestContext<'_>,
+) -> Result<Option<TownRestStep>, StoreError> {
     if !cache
         .as_ref()
         .is_some_and(|cache| cache.character == old_character)
@@ -214,23 +230,67 @@ pub fn leave_after_deselect(
     // Removal precedes FindCharacter and the actual store attempt, including
     // a missing row or an owner lookup/save failure.
     let detached = cache.take();
+    if detached.as_ref().is_none_or(|cache| cache.left_ms <= 0) {
+        return Ok(None);
+    }
+    let selected_row = selected
+        .as_ref()
+        .filter(|row| row.id == old_character)
+        .cloned();
+    if let Some(row) = selected_row.as_ref() {
+        if row.account_id != owner {
+            return Ok(None);
+        }
+        let seconds = town_rest::rest_seconds(row)?;
+        if seconds == 0
+            || detached
+                .as_ref()
+                .is_some_and(|cache| cache.current(context.clock.current_tick) == seconds)
+        {
+            return Ok(Some(TownRestStep {
+                character: row.clone(),
+                cache: None,
+                packets: Vec::new(),
+                snapshot: None,
+                failed_save: None,
+                reset_stage: ResetStage::None,
+            }));
+        }
+    }
     let snapshot = store.account_snapshot(owner)?;
-    let Some(row) = snapshot
-        .characters
-        .iter()
-        .find(|row| row.id == old_character)
-    else {
+    let row = selected_row.as_ref().or_else(|| {
+        snapshot
+            .characters
+            .iter()
+            .find(|row| row.id == old_character)
+    });
+    let Some(row) = row else {
         return Ok(None);
     };
-    prepare_step(
+    // The source CommitCharacterState returns null for a stale Selected row.
+    // Its matching timer was removed before that failed compare-and-save.
+    if !snapshot.characters.iter().any(|current| current == row) {
+        return Ok(Some(TownRestStep {
+            character: row.clone(),
+            cache: None,
+            packets: Vec::new(),
+            snapshot: None,
+            failed_save: Some(StoreError::RevisionConflict),
+            reset_stage: ResetStage::None,
+        }));
+    }
+    let step = prepare_step(
         store,
         &snapshot,
         row,
         detached.as_ref(),
         TownRestOperation::Leave,
         context,
-    )
-    .map(Some)
+    )?;
+    if selected.as_ref().is_some_and(|row| row.id == old_character) && step.failed_save.is_none() {
+        *selected = Some(step.character.clone());
+    }
+    Ok(Some(step))
 }
 
 /// The existing C42 producer includes the original wrapper's final N4. Adopt

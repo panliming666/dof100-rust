@@ -19,6 +19,45 @@ internal static class NativeTownRestOracle
     private static void Fault(string connection,bool add){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand(add?"CREATE TRIGGER town_rest_source_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='source rest failure'":"DROP TRIGGER IF EXISTS town_rest_source_fault",db);cmd.ExecuteNonQuery();}
     private static void LeaveFault(string connection,bool add){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand(add?"CREATE TRIGGER town_rest_leave_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='source leave rest failure'":"DROP TRIGGER IF EXISTS town_rest_leave_fault",db);cmd.ExecuteNonQuery();}
     private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
+    private static int[] OwnedOnline(GameServer game,GameSession session)=>((IEnumerable<KeyValuePair<int,GameSession>>)typeof(GameServer).GetField("_online",Private)!.GetValue(game)!).Where(pair=>pair.Value==session).Select(pair=>pair.Key).ToArray();
+    private static CharRow[] PhysicalOwner(string connection,string owner){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE account_id=@owner ORDER BY ordinal_value,character_id",db);cmd.Parameters.AddWithValue("owner",owner);using var reader=cmd.ExecuteReader();var rows=new List<CharRow>();while(reader.Read())rows.Add(JsonSerializer.Deserialize<CharRow>(reader.GetString(0))!);return rows.ToArray();}
+    internal static async Task<object> ReadSelectionSessions(string connection,FileLog log,string output,CharRow prototype){
+        var chains=new List<object>();var worlds=new List<JsonElement>();var indices=new Dictionary<string,int>();
+        int Index(JsonElement world){string text=world.GetRawText();if(indices.TryGetValue(text,out int index))return index;index=worlds.Count;indices.Add(text,index);worlds.Add(world);return index;}
+        var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
+        for(int variant=0;variant<6;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"town-rest-selection-preview"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            JsonObject State(){var state=JsonNode.Parse(CharStore.NewState(0,20,1))!.AsObject();state["tutorial_finished"]=true;state["town_rest_seconds"]=600;state["gold"]=100000;return state;}
+            var first=prototype with{Job=0,Level=20,StateJson=State().ToJsonString()};NativeGuildOracle.Seed(fixture.Store,first,0);first=NativeSocialStateOracle.Seed(fixture.Store,first,0);
+            var created=fixture.Store.CreateCharacter(first.AccountId,$"休切{variant:D2}",0,1,0)??throw new InvalidDataException("Original second rest character creation failed");var second=(CharRow?)commit.Invoke(fixture.Store,[created,State().ToJsonString(),20])??throw new InvalidDataException("Original second rest character setup failed");
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();using var duplicateStream=new MemoryStream();
+            GameSession Session(MemoryStream target)=>new(){Authed=true,Account=first.AccountId,Roster=fixture.Store.ListCharacters(first.AccountId),Stream=target,Phase="Roster",GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};var s=Session(stream);var duplicate=Session(duplicateStream);var steps=new List<object>();
+            async Task Step(string action,GameSession active,MemoryStream target,ushort opcode=0,int selected=0,bool fault=false){
+                var rows=PhysicalOwner(sql,first.AccountId);var world=World(sql);var before=Cache(game,active);var owned=OwnedOnline(game,active);var mainOwned=OwnedOnline(game,s);int? prior=active.Selected?.Id;long tick=Environment.TickCount64;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();target.SetLength(0);target.Position=0;int[]? removed=null;object? error=null;int? rosterIndex=null;
+                if(fault)LeaveFault(sql,true);
+                try{
+                    if(action=="disconnect"){active.Stream=null;removed=(int[])unregister.Invoke(game,[active])!;}
+                    else{byte[] body=[];if(opcode==4){int actualIndex=active.Roster.FindIndex(row=>row.Id==selected);rosterIndex=actualIndex;if(actualIndex<0)throw new InvalidDataException("Original role missing from session roster");body=BitConverter.GetBytes(checked((ushort)actualIndex));}await (Task)dispatch.Invoke(game,[target,active,"town-rest-selection-session",opcode,body])!;}
+                }catch(Exception ex)when(action=="duplicate-c4"){var actual=ex is TargetInvocationException call&&call.InnerException!=null?call.InnerException:ex;error=new{Type=actual.GetType().Name,actual.Message};}
+                finally{if(fault)LeaveFault(sql,false);}
+                long end=Environment.TickCount64;steps.Add(new{Action=action,Opcode=opcode,Target=active==s?"main":"duplicate",Requested=selected,RosterIndex=rosterIndex,Now=now,TickBefore=tick,TickAfter=end,SelectedBefore=prior,SelectedAfter=active.Selected?.Id,PhaseAfter=active.Phase,OwnedBefore=owned,OwnedAfter=OwnedOnline(game,active),MainOwnedBefore=mainOwned,MainOwnedAfter=OwnedOnline(game,s),ReturnedRemoved=removed,CacheBefore=before,CacheAfter=Cache(game,active),RowsBefore=rows,RowsAfter=PhysicalOwner(sql,first.AccountId),SourceRoster=fixture.Store.ListCharacters(first.AccountId),WorldIndex=Index(world.Globals),AfterWorldIndex=Index(World(sql).Globals),Fault=fault,Error=error,Frames=await Frames(target)});
+            }
+            void Elapse(long millis){var before=Cache(game,s);if(before==null||s.Selected==null)throw new InvalidDataException("Original selected rest timer missing");var value=JsonSerializer.SerializeToElement(before);Put(game,s,NewTimer(s.Selected.Id,value.GetProperty("LeftMs").GetInt64(),Environment.TickCount64-millis,value.GetProperty("Running").GetBoolean(),value.GetProperty("Display").GetInt32()));steps.Add(new{Action="trusted-elapsed",Millis=millis,Selected=s.Selected.Id,CacheBefore=before,CacheAfter=Cache(game,s)});}
+            try{
+                await Step("c4-first",s,stream,4,first.Id);Elapse(12001);
+                if(variant==3){await Step("duplicate-c4",duplicate,duplicateStream,4,first.Id);await Step("disconnect",duplicate,duplicateStream);await Step("disconnect",s,stream);}
+                else if(variant==1){await Step("c4-repeat",s,stream,4,first.Id);Elapse(12001);await Step("disconnect",s,stream);}
+                else{
+                    await Step("c4-second",s,stream,4,second.Id);Elapse(12001);
+                    if(variant==0){await Step("c4-repeat",s,stream,4,second.Id);Elapse(12001);}
+                    if(variant==2){await Step("c4-first-again",s,stream,4,first.Id);Elapse(12001);}
+                    if(variant is 0 or 5)await Step("c7",s,stream,7,fault:variant==5);else await Step("disconnect",s,stream,fault:variant==4);
+                }
+                chains.Add(new{Name=$"town-rest-selection-session-{variant}",Variant=variant,First=first.Id,Second=second.Id,Steps=steps,FinalRows=PhysicalOwner(sql,first.AccountId)});
+            }finally{s.Stream=null;duplicate.Stream=null;unregister.Invoke(game,[s]);unregister.Invoke(game,[duplicate]);}
+        }
+        Console.WriteLine($"CSHARP_TOWN_REST_SELECTION_SESSION_SOURCE_PASS chains={chains.Count} c4=selected-assigned-before-unregister-before-register duplicate-login=actual-error c7=selected-null disconnect=selected-retained old-rows=actual-source-store");return new{Chains=chains,Worlds=worlds};
+    }
     internal static async Task<object> ReadNetwork(string connection,FileLog log,string output,CharRow prototype){
         var chains=new List<object>();var worlds=new List<JsonElement>();var indices=new Dictionary<string,int>();
         int Index(JsonElement world){string text=world.GetRawText();if(indices.TryGetValue(text,out int index))return index;index=worlds.Count;indices.Add(text,index);worlds.Add(world);return index;}

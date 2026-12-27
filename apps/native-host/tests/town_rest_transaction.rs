@@ -745,15 +745,20 @@ fn run(service: bool) {
                 &mut detached,
                 &context,
             )
-            .unwrap()
             .unwrap();
             if !store_ok {
                 sql.query_drop("DROP TRIGGER rest_c7_fault").unwrap();
             }
-            assert!(detached.is_none() && actual.cache.is_none());
-            same_row(&actual.character, &final_row);
-            assert!(actual.packets.is_empty());
-            assert_eq!(actual.failed_save.is_none(), store_ok);
+            assert!(detached.is_none());
+            if let Some(actual) = actual {
+                assert!(actual.cache.is_none());
+                same_row(&actual.character, &final_row);
+                assert!(actual.packets.is_empty());
+                assert_eq!(actual.failed_save.is_none(), store_ok);
+            } else {
+                same_row(&row, &final_row);
+                assert!(store_ok);
+            }
             assert_eq!(store.characters(&foreign.account_id).unwrap(), [foreign]);
             // Missing persisted old rows still remove the matching cache first.
             sql.exec_drop(
