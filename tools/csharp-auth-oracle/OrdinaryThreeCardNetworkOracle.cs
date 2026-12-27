@@ -1,3 +1,7 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -96,7 +100,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 cases.Add(new{Name=$"ordinary3-card-network-{variant}",Variant=variant,FixtureKind="actual-six-room-clear-46-69-70",KillerCommands=killed,JourneyVisible=variant==3,PickupRules=fixture.Store.OperatingRules().Pickup,EntrySeed=entrySeed,Setup=setup,Initial=initial,Commands=commands,Final=View(),TrustedDeadlineAdvance=variant==1,InjectedGroundAuthority=variant==3?new{Key=60000,Scene=60000,Item=0,Count=1}:null});
             }finally{TitleFault(sql,seed.Id,false);s.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype),MailCases=await ReadMail(connection,log,output,prototype),MasteryHost=await ReadMasteryHost(connection,log,output,prototype),TobyHost=await ReadTobyHost(connection,log,output,prototype),LoadingLifecycle=await ReadLoadingLifecycle(connection,log,output,prototype),OrdinaryLife=await ReadOrdinaryLife(connection,log,output,prototype),RevivalRefill=await ReadRevivalRefill(connection,log,output,prototype),MultiMail=await ReadMultiMail(connection,log,output,prototype),DungeonFive=await ReadDungeonBase(connection,log,output,prototype,5,[0,1,2,3,4,1,6,5,7],50),DungeonSix=await ReadDungeonBase(connection,log,output,prototype,6,[0,1,3,4,2,4,5,6],63),DungeonSixLow=await ReadDungeonLow(connection,log,output,prototype,6),DungeonSeven=await ReadDungeonBase(connection,log,output,prototype,7,[0,1,2,1,3,4,5,6],52),DungeonSevenLow=await ReadDungeonLow(connection,log,output,prototype,7),DungeonEight=await ReadDungeonBase(connection,log,output,prototype,8,[0,1,2,1,3,4,5,6],61),DungeonEightLow=await ReadDungeonLow(connection,log,output,prototype,8),DungeonNine=await ReadDungeonBase(connection,log,output,prototype,9,[0,1,2,1,3,4,5,6],55),DungeonNineLow=await ReadDungeonLow(connection,log,output,prototype,9),DungeonNineFatigue=await ReadDungeonLow(connection,log,output,prototype,9,true)};
+        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype),MailCases=await ReadMail(connection,log,output,prototype),MasteryHost=await ReadMasteryHost(connection,log,output,prototype),TobyHost=await ReadTobyHost(connection,log,output,prototype),LoadingLifecycle=await ReadLoadingLifecycle(connection,log,output,prototype),OrdinaryLife=await ReadOrdinaryLife(connection,log,output,prototype),RevivalRefill=await ReadRevivalRefill(connection,log,output,prototype),PickupCapacity=await ReadPickupCapacity(connection,log,output,prototype),MultiMail=await ReadMultiMail(connection,log,output,prototype),DungeonFive=await ReadDungeonBase(connection,log,output,prototype,5,[0,1,2,3,4,1,6,5,7],50),DungeonSix=await ReadDungeonBase(connection,log,output,prototype,6,[0,1,3,4,2,4,5,6],63),DungeonSixLow=await ReadDungeonLow(connection,log,output,prototype,6),DungeonSeven=await ReadDungeonBase(connection,log,output,prototype,7,[0,1,2,1,3,4,5,6],52),DungeonSevenLow=await ReadDungeonLow(connection,log,output,prototype,7),DungeonEight=await ReadDungeonBase(connection,log,output,prototype,8,[0,1,2,1,3,4,5,6],61),DungeonEightLow=await ReadDungeonLow(connection,log,output,prototype,8),DungeonNine=await ReadDungeonBase(connection,log,output,prototype,9,[0,1,2,1,3,4,5,6],55),DungeonNineLow=await ReadDungeonLow(connection,log,output,prototype,9),DungeonNineFatigue=await ReadDungeonLow(connection,log,output,prototype,9,true)};
     }
 
     // Test-only observation: a nontransactional counter retains proof that the
@@ -189,6 +193,110 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
             }finally{Fault(false);Disconnect();}
         }
         Console.WriteLine("CSHARP_ORDINARY3_CARD_MAIL_RELOG_SOURCE_PASS families=2 actual-kills=64 document-failure=true confirm-failure=true repeated-card=true fresh-server-relog=true");return cases;
+    }
+
+    // Actual TCP, original serialized dispatcher and natural C39 drops.
+    // Only initial persisted bag input is prepared; no runtime ground injection.
+    private static async Task<object> ReadPickupCapacity(string connection,FileLog log,string output,CharRow prototype)
+    {
+        var cases=new List<object>();
+        var metadata=JsonSerializer.SerializeToElement(NativeOrdinaryThreeCombatOracle.Metadata());
+        var items=metadata.GetProperty("Items").EnumerateArray().ToArray();
+        for(int variant=0;variant<2;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary3-pickup-capacity-{variant}"));
+            string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var seed=NativeOrdinaryThreeCardClaimOracle.Seed(fixture.Store,prototype,1);
+            var state=JsonNode.Parse(seed.StateJson)!.AsObject();state["inventory_expansion_stage"]=0;
+            var inventory=new JsonArray();var locks=new JsonObject();
+            void Add(int slot,long item,long count){inventory.Add(new JsonArray(slot,item,count));locks[slot.ToString()]=false;}
+            if(variant==0){
+                foreach(int slot in Enumerable.Range(9,32))Add(slot,400290164,1);
+                foreach(int slot in Enumerable.Range(3,6).Concat(Enumerable.Range(65,32)))Add(slot,1065,3);
+                foreach(int slot in Enumerable.Range(121,32))Add(slot,3030,3);
+                foreach(int slot in Enumerable.Range(233,32))Add(slot,3619,3);
+            }else{
+                Add(9,400290164,1);Add(65,1065,3);Add(66,6002,7);Add(67,6004,8);
+                long[] materials=[3027,3028,3030,3142,3151,3156];
+                for(int i=0;i<materials.Length;i++)Add(121+i,materials[i],i+1);
+                Add(233,3610,2);Add(234,3619,3);
+                state["durability"]=new JsonObject{{"9",2}};
+                state["equipment_craft"]=new JsonObject{{"9",new JsonObject{{"Item",400290164},{"Upgrade",3}}}};
+            }
+            inventory.Add(new JsonArray(363,3033,23));
+            state["inventory"]=inventory;state["inventory_locks"]=locks;
+            seed=(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!.Invoke(fixture.Store,[seed,state.ToJsonString()])??throw new InvalidDataException("Source capacity seed rejected");
+            var origin=new{SelectedId=seed.Id,Rows=Roster(sql,seed.AccountId),World=World(sql),Revision=Revision(sql),Mailbox=Document(fixture.Store),DocumentRevision=Revision(sql,true)};
+            var pending=new AuthPending();var game=new GameServer(fixture.Config,fixture.Store,log,pending);
+            if(!CharStore.CheckPassword("tcp-test-only",fixture.Store.GetAccount(seed.AccountId).PasswordHash))throw new InvalidDataException("Actual TCP source account proof");
+            using var stop=new CancellationTokenSource();var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();var loop=game.RunAsync(listener,stop.Token);
+            TcpClient? client=null;NetworkStream? stream=null;GameSession? session=null;ushort sequence=0;var steps=new List<JsonElement>();int killed=0;
+            CharRow Row()=>Roster(sql,seed.AccountId).Single(r=>r.Id==seed.Id);
+            JsonElement View()=>JsonSerializer.SerializeToElement(new{Physical=Row(),Revision=Revision(sql),World=World(sql),DocumentRevision=Revision(sql,true),Mailbox=Document(fixture.Store),Runtime=session==null?null:NativeRoomLoadingOracle.View(session)});
+            byte[] Request(ushort op,byte[] body){var packet=new byte[13+body.Length];packet[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(1),op);BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(3),packet.Length);BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(11),sequence++);body.CopyTo(packet,13);BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(7),Wire.Checksum(packet.AsSpan(11)));return packet;}
+            async Task<JsonElement> Step(string name,ushort op,byte[] body,bool fault=false){
+                var before=View();var frames=new List<byte[]>();long now=DateTimeOffset.UtcNow.UtcTicks;int attempts=0;
+                if(fault){BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");BoundarySql(sql,"CREATE TABLE card_boundary_attempts(marker INT NOT NULL) ENGINE=MyISAM");BoundaryFault(sql,true);}
+                try{using var wait=new CancellationTokenSource(TimeSpan.FromSeconds(20));foreach(var req in new[]{Request(op,body),Request(637,[]),Request(637,[])})await stream!.WriteAsync(req,wait.Token);int fences=0;while(fences<2){var f=await Wire.ReadServerFrameAsync(stream!,wait.Token);if(f[0]==1&&BitConverter.ToUInt16(f,1)==637)fences++;else frames.Add(f);}}
+                finally{if(fault){attempts=Attempts(sql);BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");}}
+                if(op==4)session=((IEnumerable<KeyValuePair<int,GameSession>>)typeof(GameServer).GetField("_online",Private)!.GetValue(game)!).Single(pair=>pair.Key==seed.Id).Value;
+                var result=JsonSerializer.SerializeToElement(new{Name=name,Opcode=op,Body=body,NowTicks=now,Before=before,After=View(),Frames=frames,Attempts=attempts});steps.Add(result);return result;
+            }
+            async Task Open(string name){
+                pending.Set(seed.AccountId,"aabbccddee77");sequence=0;client=new TcpClient();await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);stream=client.GetStream();
+                using(var wait=new CancellationTokenSource(TimeSpan.FromSeconds(10))){var welcome=await Wire.ReadServerFrameAsync(stream,wait.Token);if(welcome[0]!=1||BitConverter.ToUInt16(welcome,1)!=1)throw new InvalidDataException("Source TCP welcome");}
+                await Step(name+"-585",585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee77")).ToArray());await Step(name+"-8",8,[]);
+                await Step(name+"-select",4,BitConverter.GetBytes(checked((ushort)Array.FindIndex(origin.Rows,r=>r.Id==seed.Id))));
+            }
+            void NoWrite(JsonElement step){var a=step.GetProperty("Before");var b=step.GetProperty("After");foreach(string name in new[]{"Physical","Revision","World","DocumentRevision","Mailbox"})if(a.GetProperty(name).GetRawText()!=b.GetProperty(name).GetRawText())throw new InvalidDataException("Source refused pickup wrote "+name+" "+step.GetProperty("Name"));}
+            byte[][] PacketsOf(JsonElement step)=>step.GetProperty("Frames").EnumerateArray().Select(f=>f.GetBytesFromBase64()).ToArray();
+            bool Ack(JsonElement step,byte[] expected)=>PacketsOf(step).Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==43&&f.AsSpan(16).SequenceEqual(expected));
+            void UnchangedBag(CharRow before,CharRow after){var a=JsonNode.Parse(before.StateJson)!;var b=JsonNode.Parse(after.StateJson)!;foreach(var name in new[]{"inventory","inventory_locks","equipment_craft","adventure_item_expiry","dungeon_reward_receipts"})if(!JsonNode.DeepEquals(a[name],b[name]))throw new InvalidDataException("Re-entry changed pickup asset "+name);}
+            uint? pickedKey=null;uint pickedMap=0;bool stale=false;object? natural=null;
+            try{
+                await Open("initial");var selectedPool=World(sql).GetProperty("AccountFixedMaterials").GetProperty(seed.AccountId);if(selectedPool.GetProperty("Counts").EnumerateArray().Sum(v=>v.GetInt64())!=23)throw new InvalidDataException("Source positive fixed pool missing");await Step("ready",1715,[]);await Step("private",36,[38,0,0,0,1,194,1,234,0,5]);await Step("move-private",35,[194,1,74,1,2,0,0]);await Step("entrance",36,[38,0,0,0,2,44,1,250,0,5]);
+                await Step("entry",16,[3,0,0,0,0]);await Step("load",37,[]);
+                if(session!.DungeonId!=3||session.Phase!="Dungeon"||session.ActiveDungeonRoute!=null)throw new InvalidDataException("Actual source ordinary entry");
+                var unknown=await Step("unknown-key",43,BitConverter.GetBytes(uint.MaxValue));NoWrite(unknown);if(!Ack(unknown,[0,22,0]))throw new InvalidDataException("Unknown source ground key");
+                var shortPick=await Step("short-key",43,[1,2,3]);NoWrite(shortPick);if(PacketsOf(shortPick).Any(f=>BitConverter.ToUInt16(f,1) is 43 or 39 or 14))throw new InvalidDataException("Ordinary story-map short C43 must be silent");
+                foreach(int index in new[]{0,1,3,4,2,4,5}){
+                    uint map=Packets.DungeonRooms(3)[index];
+                    if(session.MapId!=map){Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);await Step("move",45,[x,y]);await Step("load",37,[]);if(session.MapId!=map||session.Phase!="Dungeon")throw new InvalidDataException("Actual source room move");
+                        if(pickedKey.HasValue&&!stale&&map!=pickedMap){var retained=session.GroundDrops.ContainsKey(pickedKey.Value);var old=await Step("stale-room-key",43,BitConverter.GetBytes(pickedKey.Value));NoWrite(old);if(retained?PacketsOf(old).Any(f=>BitConverter.ToUInt16(f,1) is 43 or 39 or 14):!Ack(old,[0,22,0]))throw new InvalidDataException("Source wrong-room pickup boundary");stale=true;}}
+                    foreach(var actor in Packets.BaseRoomMonsters(map)){
+                        if(session.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor.Item1))continue;var preceding=session.GroundDrops.Keys.ToHashSet();var kill=await Step("kill",39,BitConverter.GetBytes((uint)actor.Item1));killed++;
+                        if(pickedKey.HasValue)continue;
+                        var drop=session.GroundDrops.Values.FirstOrDefault(d=>d.Item>0&&!preceding.Contains(d.Key));
+                        if(drop==null)continue;
+                        var ground=PacketsOf(kill).Single(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==38);
+                        int count=BitConverter.ToUInt16(ground,18);if(!Enumerable.Range(0,count).Any(i=>BitConverter.ToUInt32(ground,20+161*i)==drop.Key&&BitConverter.ToUInt32(ground,26+161*i)==drop.Item&&BitConverter.ToUInt32(ground,30+161*i)==drop.Count))throw new InvalidDataException("Actual C39 did not publish picked item");
+                        var before=Row();var denied=await Step("item-probe-sql",43,BitConverter.GetBytes(drop.Key),true);NoWrite(denied);
+                        if(!Ack(denied,[0,22,0])||denied.GetProperty("Attempts").GetInt32()!=(variant==0?0:1)||session.GroundDrops[drop.Key].Picked)throw new InvalidDataException("Source full/SQL pickup failure");
+                        var claimed=await Step("natural-item-pick",43,BitConverter.GetBytes(drop.Key));
+                        int slot=-1;var rule=items.Single(i=>i.GetProperty("Item").GetInt64()==drop.Item);
+                        if(variant==0){NoWrite(claimed);if(!Ack(claimed,[0,22,0])||session.GroundDrops[drop.Key].Picked)throw new InvalidDataException("Source full bag accepted item");}
+                        else{
+                            var after=Row();var old=CharStore.GetInventory(before);var next=CharStore.GetInventory(after);var added=next.Where(i=>i.ItemId==drop.Item&&!old.Contains(i)).ToArray();
+                            int expected=rule.GetProperty("Start").GetInt32() switch{9=>10,65=>68,121=>127,233=>235,_=>throw new InvalidDataException("Unreviewed actual loot tab")};
+                            if(added.Length!=1||added[0].Slot!=expected||added[0].Count!=drop.Count||old.Any(i=>!next.Contains(i))||!Ack(claimed,[1])||!session.GroundDrops[drop.Key].Picked||session.GroundDrops[drop.Key].Slot!=expected||PacketsOf(claimed).Count(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==14)!=1)throw new InvalidDataException("Source locked bag placement changed");
+                            slot=expected;var b=JsonNode.Parse(before.StateJson)!;var a=JsonNode.Parse(after.StateJson)!;foreach(var name in new[]{"inventory_locks","equipment_craft"})if(!JsonNode.DeepEquals(b[name],a[name]))throw new InvalidDataException("Source pickup altered locked old instance "+name);
+                            if(b["durability"] is JsonObject oldDurability && oldDurability.Any(kv=>!JsonNode.DeepEquals(kv.Value,a["durability"]?[kv.Key])))throw new InvalidDataException("Source pickup altered old durability");
+                            int max=rule.GetProperty("Durability").GetInt32();if(max>0&&a["durability"]?[slot.ToString()]?.GetValue<int>()!=max)throw new InvalidDataException("Source new instance durability");
+                            int days=rule.GetProperty("VoucherDays").GetInt32();if(days>0){var exp=a["adventure_item_expiry"]?[slot.ToString()] as JsonArray;long start=new DateTimeOffset(claimed.GetProperty("NowTicks").GetInt64(),TimeSpan.Zero).ToUnixTimeSeconds(),end=DateTimeOffset.UtcNow.ToUnixTimeSeconds();if(exp==null||exp[0]!.GetValue<long>()!=drop.Item||exp[1]!.GetValue<long>()<start+days*86400||exp[1]!.GetValue<long>()>end+days*86400)throw new InvalidDataException("Source natural voucher expiry");}
+                            if(a["dungeon_reward_receipts"]?[$"pickup:{session.DungeonEnteredAt.UtcTicks}:{drop.Key}"]?.GetValue<bool>()!=true)throw new InvalidDataException("Missing actual source receipt");
+                        }
+                        var repeat=await Step("repeat-natural-item",43,BitConverter.GetBytes(drop.Key));NoWrite(repeat);if(!Ack(repeat,variant==0?[0,22,0]:[1])||PacketsOf(repeat).Any(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==14))throw new InvalidDataException("Source repeated item grant");
+                        pickedKey=drop.Key;pickedMap=map;natural=new{drop.Key,drop.Item,drop.Count,Slot=slot,Map=map,Kill=kill,Denied=denied,Claimed=claimed,Repeat=repeat};
+                    }
+                }
+                if(killed!=32||natural==null||!stale||!session.SettlementStarted)throw new InvalidDataException("Natural source item/old room evidence unavailable in actual 32 kills");
+                await Step("exit",42,[]);if(session.Phase!="Town")throw new InvalidDataException("Source actual return to town");
+                var persist=Row();client!.Dispose();for(int i=0;i<100&&game.IsOnline(seed.Id);i++)await Task.Delay(20);if(game.IsOnline(seed.Id))throw new InvalidDataException("Source old socket still online");session=null;
+                await Open("fresh");UnchangedBag(persist,Row());var rejected=await Step("old-key-after-relog",43,BitConverter.GetBytes(pickedKey!.Value));NoWrite(rejected);if(!Ack(rejected,[0,22,0]))throw new InvalidDataException("Source old ground survived fresh selection");
+                if(CharStore.GetInventory(Row()).Any(i=>i.ItemId==3033)||selectedPool.GetRawText()!=World(sql).GetProperty("AccountFixedMaterials").GetProperty(seed.AccountId).GetRawText())throw new InvalidDataException("Source fixed pool leaked or changed");
+                cases.Add(new{Variant=variant,EntrySeed=origin,Steps=steps,Natural=natural,Kills=killed,Final=View()});
+            }finally{client?.Dispose();stop.Cancel();listener.Stop();await loop;}
+        }
+        Console.WriteLine("CSHARP_ORDINARY_PICKUP_CAPACITY_SOURCE_PASS families=2 actual-kills=64 natural-ground=true TCP=actual full-no-SQL=true locked-new-slot=true SQL-rejected-retry=true stale-room-relog=true");return new{Cases=cases,Items=items};
     }
 
     private static async Task<object> ReadRevivalRefill(string connection,FileLog log,string output,CharRow prototype){

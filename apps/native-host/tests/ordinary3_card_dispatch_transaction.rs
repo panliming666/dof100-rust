@@ -1716,6 +1716,354 @@ mod host_tcp {
     }
 
     #[test]
+    #[ignore = "actual source TCP C39 natural items, full or locked bag, C43 SQL rollback/repeat, old room and relog; Actions only"]
+    fn actual_source_ordinary_pickup_capacity_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let data = &game["OrdinaryThreeCardNetwork"]["PickupCapacity"];
+        let families = data["Cases"].as_array().unwrap();
+        let rules = data["Items"].as_array().unwrap();
+        assert_eq!(families.len(), 2);
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        let mut total_kills = 0;
+        let mut full = 0;
+        let mut locked = 0;
+        let mut stale = 0;
+        let mut sql_failures = 0;
+        for family in families {
+            let variant = family["Variant"].as_u64().unwrap();
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["Id"] == id)
+                .unwrap();
+            seed(
+                &mut db,
+                &account,
+                &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+            );
+            let steps = family["Steps"].as_array().unwrap();
+            let command = |step: &Value| STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+            let select = command(
+                steps
+                    .iter()
+                    .find(|s| s["Name"] == "initial-select")
+                    .unwrap(),
+            );
+            let now = (steps[0]["NowTicks"].as_u64().unwrap() - 621355968000000000) / 10000;
+            let start = || {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let pending = Arc::new(PendingLogins::default());
+                let auth = AuthService::new(store.clone(), pending.clone());
+                let host = NativeGameServer::start_with_clock(
+                    listener,
+                    store.clone(),
+                    pending,
+                    NativeGameConfig {
+                        public_address: Ipv4Addr::LOCALHOST,
+                        relay_port: 20181,
+                        roster_slots: 50,
+                    },
+                    Arc::new(Clock(AtomicU64::new(now))),
+                )
+                .unwrap();
+                let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+                (peer, host)
+            };
+            let (mut peer, host) = start();
+            let pool =
+                store.account_snapshot(&account.id).unwrap().globals["AccountFixedMaterials"]
+                    [&account.id]
+                    .clone();
+            assert_eq!(
+                pool["Counts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_i64().unwrap())
+                    .sum::<i64>(),
+                23
+            );
+            let check_no_write =
+                |db: &mut Conn, before: &CharacterRecord, rev: i64, doc: &JourneyDocument| {
+                    assert_eq!(&read_row(db, id), before);
+                    assert_eq!(store.account_snapshot(&account.id).unwrap().revision, rev);
+                    assert_eq!(&document(db), doc);
+                };
+            let mut chosen = None;
+            let mut crossed = false;
+            let mut moved = false;
+            for step in steps {
+                let name = step["Name"].as_str().unwrap();
+                let op = step["Opcode"].as_u64().unwrap() as u16;
+                if !matches!(
+                    name,
+                    "ready"
+                        | "private"
+                        | "move-private"
+                        | "entrance"
+                        | "entry"
+                        | "load"
+                        | "move"
+                        | "kill"
+                        | "unknown-key"
+                        | "short-key"
+                        | "exit"
+                ) {
+                    continue;
+                }
+                let before = read_row(&mut db, id);
+                let revision = store.account_snapshot(&account.id).unwrap().revision;
+                let before_doc = document(&mut db);
+                let frames = peer.command(op, &command(step));
+                if name == "unknown-key" {
+                    assert_eq!(require(&frames, 1, 43), &[0, 22, 0]);
+                    check_no_write(&mut db, &before, revision, &before_doc);
+                }
+                if name == "short-key" {
+                    assert!(
+                        !frames
+                            .iter()
+                            .any(|f| matches!(packet_key(f), (1, 43) | (0, 39) | (0, 14)))
+                    );
+                    check_no_write(&mut db, &before, revision, &before_doc);
+                }
+                if name == "move" {
+                    moved = true;
+                }
+                if name == "load"
+                    && moved
+                    && !crossed
+                    && let Some(key) = chosen
+                {
+                    let before_old = read_row(&mut db, id);
+                    let old_rev = store.account_snapshot(&account.id).unwrap().revision;
+                    let old_doc = document(&mut db);
+                    let old = peer.command(43, &key.to_le_bytes());
+                    check_no_write(&mut db, &before_old, old_rev, &old_doc);
+                    let actual = old
+                        .iter()
+                        .filter(|f| matches!(packet_key(f), (1, 43) | (0, 39) | (0, 14)))
+                        .map(|f| (packet_key(f), f[16..].to_vec()))
+                        .collect::<Vec<_>>();
+                    let expected = steps
+                        .iter()
+                        .find(|s| s["Name"] == "stale-room-key")
+                        .unwrap()["Frames"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                        .filter(|f| matches!(packet_key(f), (1, 43) | (0, 39) | (0, 14)))
+                        .map(|f| (packet_key(&f), f[16..].to_vec()))
+                        .collect::<Vec<_>>();
+                    assert_eq!(actual, expected, "real old-room natural ground");
+                    crossed = true;
+                    stale += 1;
+                }
+                if name != "kill" {
+                    continue;
+                }
+                total_kills += 1;
+                let death = require(&frames, 0, 38);
+                let count = u16::from_le_bytes(death[2..4].try_into().unwrap()) as usize;
+                assert_eq!(death.len(), 4 + count * 161 + 5);
+                if chosen.is_some() {
+                    continue;
+                }
+                let found = death[4..4 + count * 161]
+                    .chunks_exact(161)
+                    .find(|r| u32::from_le_bytes(r[6..10].try_into().unwrap()) != 0);
+                let Some(raw_drop) = found else {
+                    continue;
+                };
+                let key = u32::from_le_bytes(raw_drop[..4].try_into().unwrap());
+                let item = i64::from(u32::from_le_bytes(raw_drop[6..10].try_into().unwrap()));
+                let amount = i64::from(u32::from_le_bytes(raw_drop[10..14].try_into().unwrap()));
+                assert!(amount > 0);
+                let rule = rules
+                    .iter()
+                    .find(|r| r["Item"] == item)
+                    .expect("source catalog for actual published item");
+                let before = read_row(&mut db, id);
+                let rev = store.account_snapshot(&account.id).unwrap().revision;
+                let doc = document(&mut db);
+                let mut probe = IdleProbe::new();
+                probe.enable();
+                let refused = peer.command(43, &key.to_le_bytes());
+                assert_eq!(require(&refused, 1, 43), &[0, 22, 0]);
+                assert_eq!(probe.attempts(), variant);
+                drop(probe);
+                check_no_write(&mut db, &before, rev, &doc);
+                sql_failures += variant;
+                let granted = peer.command(43, &key.to_le_bytes());
+                let after = read_row(&mut db, id);
+                if variant == 0 {
+                    assert_eq!(require(&granted, 1, 43), &[0, 22, 0]);
+                    check_no_write(&mut db, &before, rev, &doc);
+                    full += 1;
+                } else {
+                    let expected_slot = match rule["Start"].as_i64().unwrap() {
+                        9 => 10,
+                        65 => 68,
+                        121 => 127,
+                        233 => 235,
+                        other => panic!("unreviewed actual item tab {other}"),
+                    };
+                    assert_eq!(require(&granted, 1, 43), &[1]);
+                    let old = before.state().unwrap();
+                    let new = after.state().unwrap();
+                    let old_inventory = old["inventory"].as_array().unwrap();
+                    let new_inventory = new["inventory"].as_array().unwrap();
+                    assert!(
+                        old_inventory
+                            .iter()
+                            .all(|item| new_inventory.contains(item))
+                    );
+                    assert_eq!(new_inventory.len(), old_inventory.len() + 1);
+                    assert!(new_inventory.contains(&json!([expected_slot, item, amount])));
+                    for field in ["inventory_locks", "equipment_craft"] {
+                        assert_eq!(new[field], old[field]);
+                    }
+                    if let Some(entries) = old["durability"].as_object() {
+                        for (slot, value) in entries {
+                            assert_eq!(&new["durability"][slot], value);
+                        }
+                    }
+                    let max = rule["Durability"].as_u64().unwrap();
+                    if max > 0 {
+                        assert_eq!(new["durability"][expected_slot.to_string()], max);
+                    }
+                    assert_eq!(
+                        new["dungeon_reward_receipts"].as_object().unwrap().len(),
+                        old["dungeon_reward_receipts"]
+                            .as_object()
+                            .map_or(0, serde_json::Map::len)
+                            + 1
+                    );
+                    assert!(
+                        new["dungeon_reward_receipts"]
+                            .as_object()
+                            .unwrap()
+                            .iter()
+                            .any(|(receipt, value)| receipt.ends_with(&format!(":{key}"))
+                                && value == &json!(true))
+                    );
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev + 1
+                    );
+                    let ground = require(&granted, 0, 39);
+                    assert_eq!(&ground[..4], &key.to_le_bytes());
+                    assert_eq!(
+                        u16::from_le_bytes(ground[16..18].try_into().unwrap()),
+                        expected_slot as u16
+                    );
+                    let update = require(&granted, 0, 14);
+                    assert_eq!(update.len(), 156);
+                    assert_eq!(&update[..3], &[0, 1, 0]);
+                    assert_eq!(
+                        u16::from_le_bytes(update[3..5].try_into().unwrap()),
+                        expected_slot as u16
+                    );
+                    assert_eq!(
+                        u32::from_le_bytes(update[5..9].try_into().unwrap()),
+                        item as u32
+                    );
+                    assert_eq!(
+                        u32::from_le_bytes(update[9..13].try_into().unwrap()),
+                        amount as u32
+                    );
+                    let days = rule["VoucherDays"].as_i64().unwrap();
+                    if days > 0 {
+                        let exp = &new["adventure_item_expiry"][expected_slot.to_string()];
+                        assert_eq!(exp[0], item);
+                        assert_eq!(exp[1], now as i64 / 1000 + days * 86400);
+                    }
+                    locked += 1;
+                }
+                let saved = read_row(&mut db, id);
+                let rev = store.account_snapshot(&account.id).unwrap().revision;
+                let doc = document(&mut db);
+                let repeat = peer.command(43, &key.to_le_bytes());
+                assert_eq!(
+                    require(&repeat, 1, 43),
+                    if variant == 0 {
+                        &[0, 22, 0][..]
+                    } else {
+                        &[1][..]
+                    }
+                );
+                assert!(!repeat.iter().any(|f| packet_key(f) == (0, 14)));
+                if variant != 0 {
+                    assert_eq!(require(&repeat, 0, 39), require(&granted, 0, 39));
+                }
+                check_no_write(&mut db, &saved, rev, &doc);
+                chosen = Some(key);
+                moved = false;
+                println!(
+                    "actual native natural pickup variant={variant} item={item} count={amount} source-tab={} source-item={}",
+                    rule["Start"], family["Natural"]["Item"]
+                );
+            }
+            assert!(
+                chosen.is_some() && crossed,
+                "actual item + old room must be reached, not injected"
+            );
+            assert_eq!(family["Kills"], 32);
+            let saved = read_row(&mut db, id);
+            drop(peer);
+            host.stop();
+            let (mut peer, host) = start();
+            let relog = read_row(&mut db, id);
+            let a = saved.state().unwrap();
+            let b = relog.state().unwrap();
+            for field in [
+                "inventory",
+                "inventory_locks",
+                "equipment_craft",
+                "adventure_item_expiry",
+                "dungeon_reward_receipts",
+            ] {
+                assert_eq!(a[field], b[field]);
+            }
+            let rev = store.account_snapshot(&account.id).unwrap().revision;
+            let doc = document(&mut db);
+            let rejection = peer.command(43, &chosen.unwrap().to_le_bytes());
+            assert_eq!(require(&rejection, 1, 43), &[0, 22, 0]);
+            check_no_write(&mut db, &relog, rev, &doc);
+            assert_eq!(
+                store.account_snapshot(&account.id).unwrap().globals["AccountFixedMaterials"]
+                    [&account.id],
+                pool
+            );
+            assert!(
+                !relog.state().unwrap()["inventory"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row[1] == 3033)
+            );
+            drop(peer);
+            host.stop();
+        }
+        assert_eq!(
+            (total_kills, full, locked, stale, sql_failures),
+            (64, 1, 1, 2, 1)
+        );
+        println!(
+            "NATIVE_ORDINARY_PICKUP_CAPACITY_TCP_PASS families=2 actual-kills=64 natural-ground=true TCP=actual full-no-SQL=true locked-new-slot=true SQL-rejected-retry=true stale-room-relog=true"
+        );
+    }
+
+    #[test]
     #[ignore = "actual source C30 denominations/guard/SQL and send recovery, Town/Dungeon/C41 and no C44 double use; Actions only"]
     fn actual_source_revival_refill_tcp() {
         let source = source();
