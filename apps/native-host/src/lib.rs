@@ -36,6 +36,7 @@ mod journey_rewards;
 pub mod journey_schedule;
 pub mod mailbox;
 pub mod mailbox_commands;
+pub mod main_bag_sort;
 pub mod medal_rune;
 pub mod ordinary3_card_dispatch;
 pub mod ordinary3_card_session;

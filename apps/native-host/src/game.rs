@@ -2106,6 +2106,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 if packet.key.opcode != 393 {
                     let denial = if packet.key.opcode == 44 {
                         crate::pet_rename::item_use_rejection(&packet.body)
+                    } else if packet.key.opcode == 20
+                        && crate::main_bag_sort::request(&packet.body).is_some()
+                    {
+                        crate::main_bag_sort::ack(false).body
                     } else {
                         vec![0, 20, 0]
                     };
@@ -2207,8 +2211,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 469 => send(&mut writer, 0, 402, &[0])?,
                 20 => {
-                    if let Some(order) = crate::personal_cargo_sort::request(&packet.body)
-                        && let Some(result) = crate::personal_cargo_sort::execute(
+                    let result = if let Some(request) = crate::main_bag_sort::request(&packet.body)
+                    {
+                        crate::main_bag_sort::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &session.room_runtime.phase,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                    } else if let Some(order) = crate::personal_cargo_sort::request(&packet.body) {
+                        crate::personal_cargo_sort::execute(
                             &services.store,
                             session.selected.as_ref(),
                             &session.room_runtime.phase,
@@ -2216,7 +2230,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             (now / 1000) as i64,
                         )
                         .map_err(db)?
-                    {
+                    } else {
+                        None
+                    };
+                    if let Some(result) = result {
                         if let Some(saved) = result.prepared {
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());

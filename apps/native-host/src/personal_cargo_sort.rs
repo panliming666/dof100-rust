@@ -19,10 +19,10 @@ type Mapping = Vec<(i32, i32)>;
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
-fn redirect_material(item: i64) -> bool {
+pub(crate) fn redirect_material(item: i64) -> bool {
     matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156)
 }
-fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
+pub(crate) fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
     let name = if cargo {
         "personal_cargo_items"
     } else {
@@ -46,7 +46,7 @@ fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
     }
     found == 1
 }
-fn slot_evidence(state: &Value, key: i32) -> bool {
+pub(crate) fn slot_evidence(state: &Value, key: i32) -> bool {
     fn same(text: &str, key: i32) -> bool {
         !text.is_empty()
             && text.bytes().all(|b| b.is_ascii_digit())
@@ -79,7 +79,7 @@ fn slot_evidence(state: &Value, key: i32) -> bool {
         })
     })
 }
-fn unmapped(state: &Value, cargo: bool) -> bool {
+pub(crate) fn unmapped(state: &Value, cargo: bool) -> bool {
     state.as_object().is_none_or(|root| {
         root.keys().any(|name| {
             if matches!(
