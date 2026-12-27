@@ -431,6 +431,97 @@ fn summary(
     body.push(0);
     Ok(())
 }
+/// The original C4 SelectMailboxAlarmAsync boundary. Invoke only after
+/// preceding SelectBurst frames were successfully sent, using the server's
+/// shared cached document and pending header owners. This step does not
+/// expire letters, open the mailbox, or change the selected role.
+pub fn selection_alarm_shared(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    account: Option<&str>,
+    now: i64,
+    shared: &mut Option<JourneyDocument>,
+    pending: &mut BTreeSet<(u16, String)>,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let (Some(selected), Some(account)) = (selected, account) else {
+        return Ok(Vec::new());
+    };
+    if selected.account_id != account {
+        return Ok(Vec::new());
+    }
+    let result = (|| {
+        let snapshot = store.account_snapshot(account)?;
+        if shared.is_none() {
+            crate::ordinary3_session::initialize_shared_auction_cache(store, &snapshot, shared)?;
+        }
+        let previous = shared.as_ref().ok_or_else(invalid)?.clone();
+        let mut doc = previous.document.clone().unwrap_or_else(default_document);
+        let mails = doc["Mails"].as_array_mut().ok_or_else(invalid)?;
+        let mut repaired = 0;
+        let mut saved = true;
+        if let Some(row) = snapshot
+            .characters
+            .iter()
+            .find(|row| row.id == selected.id && row.account_id == account)
+        {
+            repaired = align(mails, &snapshot, row, now)?;
+            let owner = (row.id, row.account_id.clone());
+            if repaired > 0 {
+                pending.insert(owner.clone());
+                // Source mutates its process cache before SaveInboxHeaders.
+                // Keep this view at the old revision on a failed header CAS.
+                *shared = Some(JourneyDocument {
+                    revision: previous.revision,
+                    document: Some(doc.clone()),
+                });
+            }
+            if pending.contains(&owner) {
+                if let Ok(committed) = store.commit_auction_document(&previous, doc.clone()) {
+                    *shared = Some(committed);
+                    pending.clear();
+                } else {
+                    saved = false;
+                }
+            }
+        }
+        let unread = doc["Mails"]
+            .as_array()
+            .ok_or_else(invalid)?
+            .iter()
+            .filter(|m| recipient(m, selected, now) && !flag(m, "Read"))
+            .count()
+            .min(u16::MAX as usize) as u16;
+        let mut out = vec![packet(0, 99, unread.to_le_bytes().to_vec())];
+        if !saved {
+            activity(
+                &mut out,
+                "邮箱 · 邮件状态尚未保存，重新打开时会按到账记录核对。已经到账的奖励无需再领。",
+                true,
+            )?;
+        } else if repaired > 0 {
+            activity(
+                &mut out,
+                &format!("邮箱 · 已按投递和到账记录核对 {repaired} 项附件状态。"),
+                false,
+            )?;
+        }
+        Ok(out)
+    })();
+    match result {
+        Ok(out) => Ok(out),
+        Err(StoreError::CommitOutcomeUnknown) => Err(StoreError::CommitOutcomeUnknown),
+        Err(_) => {
+            let mut out = Vec::new();
+            activity(
+                &mut out,
+                "邮箱 · 暂时无法读取收件记录，请稍后再打开邮箱。",
+                false,
+            )?;
+            Ok(out)
+        }
+    }
+}
+
 fn parse_state(body: &[u8]) -> Option<(Vec<u64>, u16)> {
     let count = u32::from_le_bytes(body.get(..4)?.try_into().ok()?) as usize;
     if !(1..=100).contains(&count) || body.len() != 4 + 8 * count + 2 {

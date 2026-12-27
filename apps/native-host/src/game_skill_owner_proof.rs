@@ -370,3 +370,6 @@ fn actual_csharp_skill_edit_matrix_and_retired_native_tcp() {
 
 #[path = "receipt_lexical_proof.rs"]
 mod receipt_lexical_proof;
+
+#[path = "inbox_open_proof.rs"]
+mod inbox_open_proof;
