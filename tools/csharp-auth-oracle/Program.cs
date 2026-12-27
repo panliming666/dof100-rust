@@ -8,7 +8,7 @@ using MySqlConnector;
 if(args.Length==2&&args[0]=="--quest-complete"){await NativeQuestCompleteOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-accept"){await NativeQuestAcceptOracle.Run(args[1]);return;}
 if(args.Length>0&&args[0]=="--focused"){
-    if(args.Length!=3)throw new ArgumentException("Expected --focused <selection|combat|cards> <output JSON path>.");
+    if(args.Length!=3)throw new ArgumentException("Expected --focused <selection|combat|cards|resume> <output JSON path>.");
     await NativeFocusedOracle.Run(args[1],args[2]);
     return;
 }
