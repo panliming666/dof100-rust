@@ -2219,6 +2219,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &session.room_runtime.phase,
                             request,
                             (now / 1000) as i64,
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
                         )
                         .map_err(db)?
                     } else if let Some(order) = crate::personal_cargo_sort::request(&packet.body) {

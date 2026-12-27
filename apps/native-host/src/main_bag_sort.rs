@@ -286,6 +286,7 @@ pub fn execute(
     phase: &str,
     request: Option<(u32, u32)>,
     now: i64,
+    selected_fixed_revision: Option<i64>,
 ) -> Result<Option<SortResult>, StoreError> {
     let reject = || {
         Some(SortResult {
@@ -299,29 +300,62 @@ pub fn execute(
     if phase != "Town" {
         return Ok(reject());
     }
-    let snapshot = store.account_snapshot(&row.account_id)?;
-    let Ok(physical) = crate::selection_switch::source_selected_physical(&snapshot, row) else {
+    let snapshot = match store.account_snapshot(&row.account_id) {
+        Ok(value) => value,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict) => return Ok(reject()),
+        Err(e) => return Err(e),
+    };
+    let Some(current) = snapshot.characters.iter().find(|r| r.id == row.id) else {
         return Ok(reject());
     };
-    let Some(current) = snapshot.characters.iter().find(|r| **r == physical) else {
-        return Ok(reject());
+    let runtime = if row.state_json == current.state_json {
+        crate::selection_switch::source_selected_runtime(&snapshot, row)?
+    } else {
+        row.clone()
     };
-    let state = crate::selection_switch::commit_view(&snapshot, current)?;
+    let state = runtime.state()?;
     let mut merged = false;
+    let mut unchanged = current.clone();
     let prepared = match plan(&state, cat, order, now)? {
         Plan::Reject => return Ok(reject()),
-        Plan::NoChange => None,
+        // The source returns the old Selected immediately for a normal
+        // identity mapping and never reaches the character CAS.
+        Plan::NoChange => {
+            // Preserve the old Selected's source layout. Only already
+            // verified fixed-material view cells may be stripped for N13.
+            unchanged = match crate::selection_switch::source_selected_physical(&snapshot, &runtime)
+            {
+                Ok(value) => value,
+                Err(StoreError::InvalidRecord) => return Ok(reject()),
+                Err(e) => return Err(e),
+            };
+            None
+        }
         Plan::Save(next, did_merge) => {
+            if crate::selection_session::fixed_view_revision(&snapshot, &row.account_id)?
+                != selected_fixed_revision
+            {
+                return Ok(reject());
+            }
+            let before =
+                match crate::selection_switch::source_selected_physical(&snapshot, &runtime) {
+                    Ok(value) => value,
+                    Err(StoreError::InvalidRecord) => return Ok(reject()),
+                    Err(e) => return Err(e),
+                };
+            if before.state_json != current.state_json {
+                return Ok(reject());
+            }
             merged = did_merge;
             let candidate =
-                crate::ordinary3_pickup::commit_candidate(&snapshot, current, next, now)?;
+                crate::ordinary3_pickup::commit_candidate(&snapshot, &before, next, now)?;
             match store.save_native_world_stage(&snapshot, &candidate, &snapshot.globals, true) {
                 Ok(saved) => Some(saved),
                 Err(_) => return Ok(reject()),
             }
         }
     };
-    let saved = prepared.as_ref().map_or(current, |s| &s.character);
+    let saved = prepared.as_ref().map_or(&unchanged, |s| &s.character);
     let snap = prepared.as_ref().map_or(&snapshot, |s| &s.snapshot);
     let mut packets = vec![
         packet(0, 13, crate::inventory::main_bag_body(snap, saved, now)?),

@@ -52,6 +52,9 @@ void Seed(int variant){
     else if(variant==5){Add(179,10310267,1);Add(182,10310268,1);}
     else if(variant==6){Add(252,10154434,1);Add(246,10154436,1);}
     else if(variant==7){Add(125,3027,2);Add(126,3027,3);Add(127,3030,4);state["unknown_slot_metadata"]=new JsonObject{["126"]=true};}
+    else if(variant==9){Add(125,3027,2);Add(126,3027,3);Add(127,3030,4);}
+    else if(variant==10){Add(68,8474,1);Add(70,8301,1);}
+    else if(variant==11){Add(65,8301,1);Add(66,8474,1);}
     state["inventory"]=rows;
     row["StateJson"]=state.ToJsonString();Role(role.Id,row);Role(sibling.Id,baseSibling);Exec("DELETE FROM cn100_documents");
 }
@@ -69,24 +72,44 @@ var ids=attach.Value.Keys.Concat(ModCatalog.Data.Binding.Keys).Distinct().Order(
 var catalog=ids.Where(i=>(bool)plain.Invoke(null,[i])!).Select(i=>i+":"+CharStore.CategoryRange(i).Start+":"+Convert.ToInt64(capacity.Invoke(null,[i]))).ToArray();
 Console.WriteLine("MAIN_SORT_CATALOG_COUNT "+catalog.Length);
 foreach(var chunk in catalog.Chunk(100))Console.WriteLine("MAIN_SORT_CATALOG "+string.Join(",",chunk));
+var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
 var cases=new List<object>();
-for(int variant=0;variant<9;variant++){
+for(int variant=0;variant<12;variant++){
     Seed(variant);
     var source=new CharStore(config,log,dir);
+    if(variant>=9){
+        var roleRow=source.FindCharacter(role.Id)!;
+        var root=JsonNode.Parse(roleRow.StateJson)!.AsObject();
+        ((JsonArray)root["inventory"]!).Add(new JsonArray(363,3033,3));
+        if(commit.Invoke(source,[roleRow,root.ToJsonString()])==null)throw new InvalidOperationException("Actual source shared material credit");
+    }
     var initial=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
     var game=new GameServer(config,source,log,new AuthPending());using var stream=new MemoryStream();
     var session=new GameSession{Authed=true,Account=owner,Roster=source.ListCharacters(owner),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
     async Task<byte[][]> Call(ushort op,byte[] body){stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,session,"main-sort-source",op,body])!;
         stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
-    async Task Check(string name,byte[] body,bool fault=false,bool reselect=false){
+    async Task Check(string name,byte[] body,bool fault=false,bool reselect=false,bool staleFixed=false){
         if(reselect){await Call(7,[]);await Call(4,[0,0]);if(!(bool)current.Invoke(game,[session])!)throw new InvalidOperationException("Source reselect");}
-        var before=new{Revision=Rev(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
+        if(staleFixed) {
+            var selected=session.Selected!;
+            foreach(long count in new[]{4L,3L}){
+                var peer=source.FindCharacter(sibling.Id)!;
+                var root=JsonNode.Parse(peer.StateJson)!.AsObject();
+                var cube=((JsonArray)root["inventory"]!).Select(x=>x!.AsArray()).Single(x=>x[0]!.GetValue<int>()==363);
+                cube[2]=count;
+                if(commit.Invoke(source,[peer,root.ToJsonString()])==null)throw new InvalidOperationException("Source same-count authority sibling commit");
+            }
+            var currentRole=source.FindCharacter(role.Id)!;
+            if(currentRole.StateJson!=selected.StateJson||currentRole.FixedMaterialRevision==selected.FixedMaterialRevision)
+                throw new InvalidOperationException("Source hidden revision stale fixture was not established");
+        }
+        var before=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if(fault)Exec("CREATE TRIGGER main_sort_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='sort rollback fixture'");
         byte[][] frames;
         try{frames=await Call(20,body);}finally{if(fault)Exec("DROP TRIGGER main_sort_fault");}
         var after=new{Revision=Rev(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
-        cases.Add(new{Variant=variant,Name=name,Body=body,Fault=fault,Reselect=reselect,Now=now,Initial=initial,Before=before,After=after,Frames=frames});
+        cases.Add(new{Variant=variant,Name=name,Body=body,Fault=fault,Reselect=reselect,StaleFixed=staleFixed,Now=now,Initial=initial,Before=before,After=after,Frames=frames});
     }
     try{
         await Call(4,[0,0]);if(!(bool)current.Invoke(game,[session])!||session.Phase!="Town")throw new InvalidOperationException("Source C4 failed");
@@ -98,7 +121,10 @@ for(int variant=0;variant<9;variant++){
         else if(variant==5){await Check("quest-bag",Body(4));}
         else if(variant==6){await Check("expert-bag",Body(10));}
         else if(variant==7){await Check("opaque-no-coalescing",Body(3));}
-        else{await Check("empty-no-save",Body(2));}
+        else if(variant==8){await Check("empty-no-save",Body(2));}
+        else if(variant==9){await Check("positive-shared-merge",Body(3));await Check("positive-shared-no-op",Body(3));}
+        else if(variant==10){await Check("same-count-stale-save",Body(2),staleFixed:true);await Check("fresh-after-reselect",Body(2),reselect:true);}
+        else{await Check("same-count-stale-no-op",Body(2),staleFixed:true);await Check("fresh-no-op",Body(2),reselect:true);}
     }finally{session.Stream=null;unregister.Invoke(game,[session]);}
 }
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Cases=cases}));

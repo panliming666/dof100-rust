@@ -100,7 +100,7 @@ fn actual_csharp_main_sort_through_tcp() {
     )
     .unwrap();
     let mut compared = 0;
-    for variant in 0..9 {
+    for variant in 0..12 {
         let cases = fixture["Cases"]
             .as_array()
             .unwrap()
@@ -173,6 +173,19 @@ fn actual_csharp_main_sort_through_tcp() {
                 client(&mut stream, 4, &[0, 0]);
                 drain(&mut stream);
             }
+            if case["StaleFixed"].as_bool().unwrap() {
+                let mut world = store.world_globals().unwrap();
+                let old = world["AccountFixedMaterials"]["sort_test"]["Revision"]
+                    .as_i64()
+                    .unwrap();
+                let actual =
+                    case["Before"]["Globals"]["AccountFixedMaterials"]["sort_test"]["Revision"]
+                        .as_i64()
+                        .unwrap();
+                assert_eq!(actual, old + 2);
+                world["AccountFixedMaterials"]["sort_test"]["Revision"] = serde_json::json!(actual);
+                sql.exec_drop("UPDATE cn100_world SET revision=revision+2,globals_json=:world WHERE singleton=1",params!{"world"=>world.to_string()}).unwrap();
+            }
             let world_before = store.world_revision().unwrap();
             if case["Fault"].as_bool().unwrap() {
                 sql.query_drop("CREATE TRIGGER main_sort_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='sort rollback fixture'").unwrap();
@@ -201,6 +214,7 @@ fn actual_csharp_main_sort_through_tcp() {
                     "Town",
                     dof100_native_host::main_bag_sort::request(&decode(&case["Body"])).unwrap(),
                     case["Now"].as_i64().unwrap(),
+                    None,
                 )
                 .unwrap()
                 .unwrap();
