@@ -238,6 +238,10 @@ jobs:
 
 
               assert coverage['selection_transport_cases'] == 7
+              native_transport = transport['TcpCases']
+              assert [case['Stage'] for case in native_transport]==['Ack','Select','Area','Adventure','Details','AfterMail','Ready']
+              assert all(sum(op['Kind']=='transport-close' for op in case['Operations'])==1 and sum(op['Kind']=='restart-host' for op in case['Operations'])==1 and sum(op['Kind']=='checkpoint' for op in case['Operations'])==5 for case in native_transport)
+              coverage['native_selection_transport_host_cases']=len(native_transport)
               daily = game['DailySession']
               assert daily['SourceCommit'] == os.environ['SOURCE_COMMIT']
               assert isinstance(daily['Cases'], list) and daily['Cases']
@@ -304,7 +308,11 @@ jobs:
             parity_count=$((parity_count + 1))
             printf '%s\t%s\t%s\t%s\n' "$target" "$case_name" "$marker" "$source_marker" >> "$evidence/targets.tsv"
             if ! grep -F "$source_marker" "$evidence/source.log"; then parity_failures=1; fi
-            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" \
+            local cargo_test_target=(--test "$target")
+            if [[ "$target" == selection_session_transaction && "$case_name" == selection_native_transport_test::actual_csharp_selection_transport_host_tcp ]]; then
+              cargo_test_target=(--lib)
+            fi
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline "${cargo_test_target[@]}" \
               "$case_name" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$log"; then
               parity_failures=1
             fi
@@ -383,6 +391,11 @@ jobs:
               parity daily_session actual_csharp_daily_precommand_sql_frames_and_runtime_order daily-precommand-transaction NATIVE_DAILY_SESSION_SQL_CSHARP_PASS CSHARP_DAILY_SESSION_SOURCE_PASS
               parity daily_session actual_csharp_daily_precommand_transport_failure_retains_saved_role daily-transport-transaction NATIVE_DAILY_SESSION_TRANSPORT_CSHARP_PASS CSHARP_DAILY_SESSION_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_session_sql_transport_prefix_and_durable_cache selection-transport-transaction NATIVE_SELECTION_TRANSPORT_SQL_CSHARP_PASS CSHARP_SELECTION_TRANSPORT_SOURCE_PASS
+              parity selection_session_transaction selection_native_transport_test::actual_csharp_selection_transport_host_tcp selection-transport-host-tcp NATIVE_SELECTION_TRANSPORT_HOST_CSHARP_PASS CSHARP_SELECTION_TRANSPORT_HOST_SOURCE_PASS
+              for stage in Ack Select Area Adventure Details AfterMail Ready; do
+                if ! grep -F "NATIVE_SELECTION_TRANSPORT_HOST_CSHARP_PASS stage=$stage prefix=" "$evidence/selection-transport-host-tcp.log"; then parity_failures=1; fi
+                if ! grep -F "CSHARP_SELECTION_TRANSPORT_HOST_SOURCE_PASS stage=$stage prefix=" "$evidence/source.log"; then parity_failures=1; fi
+              done
               parity selection_switch actual_csharp_selection_fixed_pool_commit_physical_bag_shape selection-fixed-shape NATIVE_SELECTION_FIXED_SHAPE_CSHARP_PASS CSHARP_SELECTION_FIXED_SHAPE_SOURCE_PASS
               parity selection_switch actual_csharp_selection_switch_mutator_order_and_physical_stages selection-switch NATIVE_SELECTION_SWITCH_CSHARP_PASS CSHARP_SELECTION_SWITCH_SOURCE_PASS
               parity selection_switch actual_csharp_switch_commit_fixed_pool_presence_and_direct_save_exclusion switch-commit-projection NATIVE_SWITCH_COMMIT_PROJECTION_CSHARP_PASS CSHARP_SELECTION_SWITCH_SOURCE_PASS
@@ -394,7 +407,7 @@ jobs:
               parity selection_allowance actual_csharp_selection_room_and_diamond_allowance_ledgers selection-allowance NATIVE_SELECTION_ALLOWANCE_CSHARP_PASS CSHARP_SELECTION_ALLOWANCE_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_complete_catalogue selection-sync-catalogue NATIVE_SELECTION_SYNC_CATALOGUE_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_physical_plan_and_commit_boundary selection-sync NATIVE_SELECTION_SYNC_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
-              test "$parity_count" = 50
+              test "$parity_count" = 51
               ;;
             combat)
               parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS

@@ -7,7 +7,10 @@ internal static class NativeSelectionTransportOracle
         var cases=new List<object>();
         foreach(string boundary in new[]{"Ack","Select","Area","Adventure","Details","AfterMail","Ready"})
             cases.Add(await NativeSelectionPacketsOracle.ReadCase(connection,log,output,prototype,11,freshHighest:true,breakAt:boundary));
+        var tcpCases=new List<object>();
+        foreach(string boundary in new[]{"Ack","Select","Area","Adventure","Details","AfterMail","Ready"})
+            tcpCases.Add(await NativeSelectionTransportHostOracle.Read(connection,log,output,prototype,boundary));
         Console.WriteLine($"CSHARP_SELECTION_TRANSPORT_SOURCE_PASS cases={cases.Count} writes=actual-IOException frames=successful-prefix document+role=original-commit-boundaries");
-        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases};
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,TcpCases=tcpCases};
     }
 }

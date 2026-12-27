@@ -121,3 +121,6 @@ pub mod worn_inventory;
 
 pub(crate) mod sale;
 pub mod weekly_attendance;
+
+#[cfg(test)]
+mod selection_native_transport_test;
