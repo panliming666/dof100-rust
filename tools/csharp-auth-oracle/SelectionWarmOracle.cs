@@ -96,12 +96,12 @@ internal static class NativeSelectionWarmOracle
         async Task Select(NetworkStream stream,ushort index){
             byte[] request=Packet(4,BitConverter.GetBytes(index)).Concat(Packet(469,[])).ToArray();
             long now=Now(),tick=Environment.TickCount64;await stream.WriteAsync(request);
-            var frames=new List<byte[]>();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var frames=new List<byte[]>();int notices=0;using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
             for(int i=0;i<600;i++){
                 var frame=await Wire.ReadServerFrameAsync(stream,timeout.Token);frames.Add(frame);
-                if(frame[0]==0&&BitConverter.ToUInt16(frame,1)==402)break;
+                if(frame[0]==0&&BitConverter.ToUInt16(frame,1)==402&&++notices==2)break;
             }
-            if(frames.Count<100||frames[^1][0]!=0||BitConverter.ToUInt16(frames[^1],1)!=402||
+            if(frames.Count<100||notices!=2||frames[^1][0]!=0||BitConverter.ToUInt16(frames[^1],1)!=402||
                 !frames.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==4&&p[16]==1))
                 throw new InvalidOperationException("Actual C4 TCP barrier did not complete");
             operations.Add(new{Kind="exchange",Request=request,Responses=frames,Now=now,Tick=tick});

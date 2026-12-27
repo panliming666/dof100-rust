@@ -1321,6 +1321,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             match packet.key.opcode {
+                469 => send(&mut writer, 0, 402, &[0])?,
                 71 | 72 if session.selected.is_none() => {
                     for packet in
                         crate::ordinary3_cards::unselected_packets(packet.key.opcode).map_err(db)?
