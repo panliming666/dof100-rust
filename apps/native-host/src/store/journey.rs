@@ -57,7 +57,7 @@ impl NativeMysqlStore {
         expected: &JourneyDocument,
         change: JourneyChange,
     ) -> Result<PreparedJourney, StoreError> {
-        let document = self.commit_journey_payload(expected, change.document)?;
+        let document = self.commit_auction_document(expected, change.document)?;
         Ok(PreparedJourney {
             document,
             shown: change.shown,
@@ -72,7 +72,7 @@ impl NativeMysqlStore {
     ) -> Result<PreparedJourneyProjection, StoreError> {
         let wrote = projection.change.is_some();
         let document = match projection.change {
-            Some(document) => self.commit_journey_payload(expected, document)?,
+            Some(document) => self.commit_auction_document(expected, document)?,
             None => expected.clone(),
         };
         Ok(PreparedJourneyProjection {
