@@ -307,6 +307,7 @@ jobs:
               parity ordinary3_card_dispatch_transaction full_dispatch::actual_csharp_ordinary_three_card_direct_exit_and_idle_retry_boundaries ordinary3-card-boundary-source NATIVE_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_card_exit_and_idle_retry_real_tcp ordinary3-card-boundary-tcp NATIVE_ORDINARY3_CARD_BOUNDARY_TCP_PASS CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_card_mail_relog_real_tcp ordinary3-card-mail-relog-tcp NATIVE_ORDINARY3_CARD_MAIL_RELOG_TCP_PASS CSHARP_ORDINARY3_CARD_MAIL_RELOG_SOURCE_PASS
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_two_rounds_and_partial_mail_tcp ordinary3-card-multi-mail-tcp NATIVE_ORDINARY3_CARD_MULTI_MAIL_TCP_PASS CSHARP_ORDINARY3_CARD_MULTI_MAIL_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_five_complete_tcp ordinary-dungeon5-tcp NATIVE_ORDINARY_DUNGEON5_TCP_PASS CSHARP_ORDINARY_DUNGEON5_TCP_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_six_complete_tcp ordinary-dungeon6-tcp NATIVE_ORDINARY_DUNGEON6_TCP_PASS CSHARP_ORDINARY_DUNGEON6_TCP_SOURCE_PASS
               grep -F NATIVE_ORDINARY_DUNGEON6_LOW_TCP_PASS "$evidence/ordinary-dungeon6-tcp.log"
@@ -319,7 +320,7 @@ jobs:
               grep -F CSHARP_ORDINARY_DUNGEON8_LOW_SOURCE_PASS "$evidence/source.log"
               grep -F NATIVE_ORDINARY_DUNGEON8_LOOT_SOURCE_PASS "$evidence/ordinary-dungeon8-tcp.log"
               grep -F CSHARP_ORDINARY_DUNGEON8_LOOT_SOURCE_PASS "$evidence/source.log"
-              test "$parity_count" = 25
+              test "$parity_count" = 26
               ;;
             *) exit 2 ;;
           esac

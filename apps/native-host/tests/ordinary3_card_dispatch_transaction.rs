@@ -1702,6 +1702,289 @@ mod host_tcp {
     }
 
     #[test]
+    #[ignore = "two real clears, original roster/entry lifecycle and SQL partial mail queue; Actions only"]
+    fn actual_source_ordinary_three_two_rounds_and_partial_mail_tcp() {
+        struct ElapsedClock(u64, Instant);
+        impl HostClock for ElapsedClock {
+            fn unix_millis(&self) -> io::Result<u64> {
+                Ok(self.0 + self.1.elapsed().as_millis() as u64)
+            }
+            fn monotonic_millis(&self) -> io::Result<i64> {
+                Ok((self.0 + self.1.elapsed().as_millis() as u64) as i64)
+            }
+        }
+        struct PartialProbe(Conn);
+        impl Drop for PartialProbe {
+            fn drop(&mut self) {
+                for name in ["card_multi_doc", "card_multi_insert"] {
+                    let _ = self.0.query_drop(format!("DROP TRIGGER IF EXISTS {name}"));
+                }
+                let _ = self
+                    .0
+                    .query_drop("DROP TABLE IF EXISTS card_multi_attempts");
+            }
+        }
+        let source = source();
+        let game = &source["Game"];
+        let family = &game["OrdinaryThreeCardNetwork"]["MultiMail"];
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let origin = &family["EntrySeed"];
+        let id = origin["SelectedId"].as_u64().unwrap() as u16;
+        let row = origin["Rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["Id"] == id)
+            .unwrap();
+        let mut db = sql();
+        seed(
+            &mut db,
+            &account,
+            &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+        );
+        let store = Arc::new(store());
+        let epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let clock = Arc::new(ElapsedClock(epoch, Instant::now()));
+        let pending = Arc::new(PendingLogins::default());
+        let auth = AuthService::new(store.clone(), pending.clone());
+        let start = || {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let host = NativeGameServer::start_with_clock(
+                listener,
+                store.clone(),
+                pending.clone(),
+                NativeGameConfig {
+                    public_address: Ipv4Addr::LOCALHOST,
+                    relay_port: 20181,
+                    roster_slots: 50,
+                },
+                clock.clone(),
+            )
+            .unwrap();
+            (address, host)
+        };
+        let steps = family["Steps"].as_array().unwrap();
+        let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+        let (address, host) = start();
+        let (mut peer, _) = connect_mail_peer(
+            address,
+            &auth,
+            &account,
+            clock.unix_millis().unwrap(),
+            &select,
+        );
+        let inventory = read_row(&mut db, id).state().unwrap()["inventory"].clone();
+        let mut held = MailProbe::new(id, 0);
+        let mut killed = 0;
+        let mut prior_receipt = String::new();
+        for step in steps.iter().skip(1) {
+            let name = step["Name"].as_str().unwrap();
+            if name == "partial-select" {
+                break;
+            }
+            let op = step["Opcode"].as_u64().unwrap() as u16;
+            let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+            if name.starts_with("entry-") {
+                peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
+                peer.command(35, &[194, 1, 74, 1, 2, 0, 0]);
+                peer.command(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
+            }
+            let before = read_row(&mut db, id);
+            let frames = peer.command(op, &body);
+            match op {
+                16 => assert_eq!(require(&frames, 1, 16)[0], 1),
+                39 => {
+                    require(&frames, 0, 38);
+                    require(&frames, 0, 37);
+                    killed += 1;
+                }
+                46 => {
+                    require(&frames, 0, 35);
+                }
+                71 if name == "old-claim-replay" => {
+                    let source_frames = step["Frames"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                        .collect::<Vec<_>>();
+                    let source_acks = source_frames
+                        .iter()
+                        .filter(|f| packet_key(f) == (1, 71))
+                        .collect::<Vec<_>>();
+                    let actual_acks = frames
+                        .iter()
+                        .filter(|f| packet_key(f) == (1, 71))
+                        .collect::<Vec<_>>();
+                    assert_eq!(source_acks.len(), actual_acks.len());
+                    for (source_ack, actual_ack) in source_acks.iter().zip(actual_acks) {
+                        assert_eq!(&source_ack[3..], &actual_ack[3..]);
+                    }
+                    assert_eq!(read_row(&mut db, id), before);
+                }
+                4 | 69 | 70 | 71 => assert_eq!(require(&frames, 1, op)[0], 1),
+                42 => {
+                    assert_eq!(require(&frames, 1, 42)[0], 1);
+                }
+                _ => {}
+            }
+            if name == "direct-exit" || name == "claim" {
+                let state = read_row(&mut db, id).state().unwrap();
+                let queue = state["pending_story_card_mail"].as_object().unwrap();
+                assert_eq!(queue.len(), if name == "direct-exit" { 1 } else { 2 });
+                assert_eq!(state["inventory"], inventory);
+                assert!(gold(&read_row(&mut db, id)) >= gold(&before));
+                if name == "direct-exit" {
+                    prior_receipt = queue.keys().next().unwrap().clone();
+                    assert_eq!(require(&frames, 1, 71)[0], 1);
+                }
+                assert!(queue.contains_key(&prior_receipt));
+                for key in queue.keys() {
+                    assert_eq!(state["dungeon_reward_receipts"][key], true);
+                }
+            }
+            if name == "select-old" || name == "entry-2" {
+                let state = read_row(&mut db, id).state().unwrap();
+                assert_eq!(
+                    state["pending_story_card_mail"].as_object().unwrap().len(),
+                    1
+                );
+                assert_eq!(state["dungeon_reward_receipts"][&prior_receipt], true);
+                if name == "select-old" {
+                    assert_eq!(state["inventory"], inventory);
+                }
+            }
+        }
+        assert_eq!(killed, 64);
+        assert_eq!(family["KillerCommands"], 64);
+        assert!(held.attempts() >= 2);
+        let reserved = read_row(&mut db, id);
+        let state = reserved.state().unwrap();
+        let queue = state["pending_story_card_mail"].as_object().unwrap();
+        let keys = queue.keys().cloned().collect::<Vec<_>>();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0], prior_receipt);
+        let baseline = document(&mut db);
+        let count = baseline
+            .document
+            .as_ref()
+            .and_then(|d| d["Mails"].as_array())
+            .map_or(0, Vec::len);
+        drop(peer);
+        host.stop();
+        drop(held);
+        let mut probe = PartialProbe(sql());
+        probe
+            .0
+            .query_drop("DROP TABLE IF EXISTS card_multi_attempts")
+            .unwrap();
+        probe.0.query_drop("CREATE TABLE card_multi_attempts(ordinal INT AUTO_INCREMENT PRIMARY KEY,mail_id BIGINT NOT NULL,created_at BIGINT NOT NULL) ENGINE=MyISAM").unwrap();
+        for (name, action) in [
+            ("card_multi_doc", "UPDATE"),
+            ("card_multi_insert", "INSERT"),
+        ] {
+            probe
+                .0
+                .query_drop(format!("DROP TRIGGER IF EXISTS {name}"))
+                .unwrap();
+            probe.0.query_drop(format!("CREATE TRIGGER {name} BEFORE {action} ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_LENGTH(NEW.payload,'$.Mails')>{count} THEN INSERT INTO card_multi_attempts(mail_id,created_at) VALUES(CAST(JSON_UNQUOTE(JSON_EXTRACT(NEW.payload,'$.Mails[last].Id')) AS SIGNED),CAST(JSON_UNQUOTE(JSON_EXTRACT(NEW.payload,'$.Mails[last].CreatedAt')) AS SIGNED)); IF JSON_LENGTH(NEW.payload,'$.Mails')={} THEN DO SLEEP(1.2); ELSE SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='second story mail failed'; END IF; END IF; END",count+1)).unwrap();
+        }
+        let (address, host) = start();
+        let (mut peer, _) = connect_mail_peer(
+            address,
+            &auth,
+            &account,
+            clock.unix_millis().unwrap(),
+            &select,
+        );
+        let attempts: Vec<(u64, u64)> = probe
+            .0
+            .query("SELECT mail_id,created_at FROM card_multi_attempts ORDER BY ordinal")
+            .unwrap();
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(attempts[1].0, attempts[0].0 + 1);
+        assert!(attempts[1].1 > attempts[0].1);
+        assert!(
+            family["Attempts"][1]["Time"].as_u64().unwrap()
+                > family["Attempts"][0]["Time"].as_u64().unwrap()
+        );
+        let partial = read_row(&mut db, id);
+        let partial_state = partial.state().unwrap();
+        assert_eq!(
+            partial_state["pending_story_card_mail"]
+                .as_object()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            partial_state["pending_story_card_mail"][&keys[1]],
+            queue[&keys[1]]
+        );
+        assert_eq!(
+            partial_state["dungeon_reward_receipts"],
+            state["dungeon_reward_receipts"]
+        );
+        assert_eq!(gold(&partial), gold(&reserved));
+        assert_eq!(partial_state["inventory"], inventory);
+        let after_first = document(&mut db);
+        assert_eq!(after_first.revision, baseline.revision + 1);
+        let first = matching_card_mails(after_first.document.as_ref().unwrap(), id);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0]["Id"], attempts[0].0);
+        assert_eq!(first[0]["CreatedAt"], attempts[0].1);
+        assert_eq!(first[0]["Items"][0]["ItemId"], queue[&keys[0]]);
+        drop(probe);
+        peer.command(7, &[]);
+        assert_eq!(require(&peer.command(4, &select), 1, 4)[0], 1);
+        let recovered = read_row(&mut db, id);
+        let recovered_state = recovered.state().unwrap();
+        assert!(recovered_state.get("pending_story_card_mail").is_none());
+        assert_eq!(
+            recovered_state["dungeon_reward_receipts"],
+            state["dungeon_reward_receipts"]
+        );
+        assert_eq!(recovered_state["inventory"], inventory);
+        assert_eq!(gold(&recovered), gold(&reserved));
+        let final_doc = document(&mut db);
+        assert_eq!(final_doc.revision, after_first.revision + 1);
+        let mails = matching_card_mails(final_doc.document.as_ref().unwrap(), id);
+        assert_eq!(mails.len(), 2);
+        assert_eq!(mails[0], first[0]);
+        assert_eq!(mails[1]["Id"], attempts[1].0 + 1);
+        assert_eq!(mails[1]["Items"][0]["ItemId"], queue[&keys[1]]);
+        drop(peer);
+        host.stop();
+        let (address, host) = start();
+        let (peer, _) = connect_mail_peer(
+            address,
+            &auth,
+            &account,
+            clock.unix_millis().unwrap(),
+            &select,
+        );
+        assert_eq!(document(&mut db), final_doc);
+        assert_eq!(gold(&read_row(&mut db, id)), gold(&reserved));
+        assert!(
+            read_row(&mut db, id)
+                .state()
+                .unwrap()
+                .get("pending_story_card_mail")
+                .is_none()
+        );
+        drop(peer);
+        host.stop();
+        println!(
+            "NATIVE_ORDINARY3_CARD_MULTI_MAIL_TCP_PASS actual-kills=64 two-receipts=true C42-direct=true C7-C4-reentry=true C16-new-run=true independent-time=true partial-queue=true failed-id-gap=true restart-no-duplicate=true"
+        );
+    }
+
+    #[test]
     #[ignore = "actual pinned source directory plus live dungeon5 full TCP path and MySQL authority; Actions only"]
     fn actual_source_dungeon_five_complete_tcp() {
         run_source_dungeon_base(5, 50, 8);
