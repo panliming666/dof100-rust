@@ -225,7 +225,24 @@ try
             var selected=frames.Where(f=>(Opcode(f) is 680 or 681 or 1292 or 1785 or 108) || (op==680 && (Opcode(f) is 99 or 488)) || ((op is 95 or 96 or 134) && (Opcode(f) is 95 or 96 or 97 or 99 or 134 or 488 or 13 or 53))).ToArray();
             if(op==680 && (!selected.Any(f=>f[0]==1&&Opcode(f)==680)|| selected.Count(f=>Opcode(f)==1292)!=(master&&phase=="Town"?1:0)|| selected.Count(f=>Opcode(f)==1785)!=(master&&phase=="Town"?1:0)))
                 throw new InvalidDataException("Original Journey response missing: "+title);
-            cases.Add(new{Name=title,Master=master,Peer=peer,Phase=phase,Opcode=op,Body=body,Now=now,ClockAfter=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),Fault=fault,Frames=selected,Before=before,After=after});
+            long clockAfter=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if(op is 95 or 96 or 134)
+            {
+                var page=selected.FirstOrDefault(f=>f[0]==0&&Opcode(f)==97);
+                if(page!=null&&page[16]>0)
+                {
+                    int offset=18+8+4;int len=checked((int)BitConverter.ToUInt32(page,offset));
+                    offset+=4+len+4+4+16+153;
+                    uint remaining=BitConverter.ToUInt32(page,offset);
+                    ulong mailId=BitConverter.ToUInt64(page,offset+4);
+                    var physical=JsonNode.Parse(after.Documents.Single(d=>d.Key=="auction-mailbox").Raw)!;
+                    var mail=physical["Mails"]!.AsArray().Single(m=>m!["Id"]!.GetValue<ulong>()==mailId)!;
+                    long observed=mail["ExpiresAt"]!.GetValue<long>()-remaining;
+                    if(observed<now/1000||observed>clockAfter/1000)throw new InvalidDataException("Source mailbox clock outside actual dispatch interval");
+                    now=Math.Max(now,observed*1000);
+                }
+            }
+            cases.Add(new{Name=title,Master=master,Peer=peer,Phase=phase,Opcode=op,Body=body,Now=now,ClockAfter=clockAfter,Fault=fault,Frames=selected,Before=before,After=after});
         }
         await Case("Roster",680,Claim(312,0),"roster-claim");
         await Case("Roster",4,[0,0],"entry");

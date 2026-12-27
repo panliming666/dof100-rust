@@ -35,6 +35,11 @@ pub struct NativeGameConfig {
     pub roster_slots: u16,
 }
 
+struct NativeActivityInput {
+    file: Option<PathBuf>,
+    journey: Option<crate::journey_schedule::JourneySchedule>,
+}
+
 pub struct NativeGameServer {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -107,8 +112,10 @@ impl NativeGameServer {
             config,
             clock,
             Arc::new(AtomicU32::new(0)),
-            activity_file,
-            None,
+            NativeActivityInput {
+                file: activity_file,
+                journey: None,
+            },
         )
     }
 
@@ -127,8 +134,10 @@ impl NativeGameServer {
             config,
             clock,
             Arc::new(AtomicU32::new(0)),
-            None,
-            Some(schedule),
+            NativeActivityInput {
+                file: None,
+                journey: Some(schedule),
+            },
         )
     }
 
@@ -149,8 +158,10 @@ impl NativeGameServer {
             config,
             clock,
             Arc::clone(&self.peer_counter),
-            self.activity_file.clone(),
-            self.journey_schedule_override.clone(),
+            NativeActivityInput {
+                file: self.activity_file.clone(),
+                journey: self.journey_schedule_override.clone(),
+            },
         )
     }
 
@@ -161,9 +172,12 @@ impl NativeGameServer {
         config: NativeGameConfig,
         clock: Arc<dyn HostClock>,
         peer_counter: Arc<AtomicU32>,
-        activity_file: Option<PathBuf>,
-        journey_schedule_override: Option<crate::journey_schedule::JourneySchedule>,
+        activity: NativeActivityInput,
     ) -> io::Result<Self> {
+        let NativeActivityInput {
+            file: activity_file,
+            journey: journey_schedule_override,
+        } = activity;
         crate::skin_slot_unlock::visible_coupon_events(activity_file.as_deref()).map_err(db)?;
         let journey_schedule = if let Some(schedule) = &journey_schedule_override {
             schedule.clone()
