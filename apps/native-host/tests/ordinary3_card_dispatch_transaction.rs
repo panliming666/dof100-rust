@@ -1395,7 +1395,7 @@ mod host_tcp {
         auth: &AuthService<NativeMysqlStore>,
         account: &AccountRecord,
         now: u64,
-    ) -> Peer {
+    ) -> (Peer, Vec<Vec<u8>>) {
         assert_eq!(
             auth.login(
                 &serde_json::to_vec(
@@ -1422,8 +1422,8 @@ mod host_tcp {
         let mut login = vec![0; 8];
         login.extend(b"aabbccddee77");
         peer.command(585, &login);
-        peer.command(8, &[]);
-        peer
+        let roster = peer.command(8, &[]);
+        (peer, roster)
     }
     fn connect_mail_peer(
         address: std::net::SocketAddr,
@@ -1432,7 +1432,7 @@ mod host_tcp {
         now: u64,
         select: &[u8],
     ) -> (Peer, Vec<Vec<u8>>) {
-        let mut peer = connect_roster_peer(address, auth, account, now);
+        let (mut peer, _) = connect_roster_peer(address, auth, account, now);
         let frames = peer.command(4, select);
         assert_eq!(require(&frames, 1, 4)[0], 1);
         (peer, frames)
@@ -1837,6 +1837,22 @@ mod host_tcp {
             };
             let steps = family["Steps"].as_array().unwrap();
             let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+            let verify_roster_options = |name: &str, frames: &[Vec<u8>]| {
+                let source_step = steps.iter().find(|step| step["Name"] == name).unwrap();
+                let expected = source_step["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                    .collect::<Vec<_>>();
+                // Source C8, not C4, owns this account options frame. Compare
+                // it independently before asserting the entire C4 fail prefix.
+                assert_eq!(
+                    require(frames, 0, 173),
+                    require(&expected, 0, 173),
+                    "{name}"
+                );
+            };
             let (address, host) = start();
             let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
             let mut connection = Some((peer, host));
@@ -1844,6 +1860,9 @@ mod host_tcp {
                 let name = step["Name"].as_str().unwrap();
                 if name != "kill" {
                     println!("mastery variant {variant} step {name}");
+                }
+                if name.starts_with("roster-before-") {
+                    continue;
                 }
                 if name == "restart-select" {
                     break;
@@ -1853,7 +1872,6 @@ mod host_tcp {
                     let (peer, host) = connection.take().unwrap();
                     drop(peer);
                     host.stop();
-                    let before = read_row(&mut db, id);
                     let before_snapshot = store.account_snapshot(&account.id).unwrap();
                     assert!(source_emotions().is_empty());
                     let catalog =
@@ -1866,7 +1884,11 @@ mod host_tcp {
                             .unwrap()
                     );
                     let (address, host) = start();
-                    let mut peer = connect_roster_peer(address, &auth, &account, now);
+                    let (mut peer, roster) = connect_roster_peer(address, &auth, &account, now);
+                    verify_roster_options("roster-before-claim-fault", &roster);
+                    // Measure the claim itself, after the true C8 predecessor.
+                    let before = read_row(&mut db, id);
+                    let before_snapshot = store.account_snapshot(&account.id).unwrap();
                     let mut probe = EmotionProbe::new(&account.id);
                     peer.send(4, &select);
                     let mut frames = Vec::new();
@@ -2049,10 +2071,15 @@ mod host_tcp {
                 host.stop();
             }
             println!("mastery variant {variant} restart C4");
+            let (address, host) = start();
+            let (mut peer, roster) = connect_roster_peer(address, &auth, &account, now);
+            if variant == 1 {
+                verify_roster_options("roster-before-restart", &roster);
+            }
             let before_relog = read_row(&mut db, id);
             let before_snapshot = store.account_snapshot(&account.id).unwrap();
-            let (address, host) = start();
-            let (peer, frames) = connect_mail_peer(address, &auth, &account, now, &select);
+            let frames = peer.command(4, &select);
+            assert_eq!(require(&frames, 1, 4)[0], 1);
             let last = steps
                 .iter()
                 .find(|step| step["Name"] == "restart-select")
@@ -2092,7 +2119,10 @@ mod host_tcp {
                 drop(peer);
                 host.stop();
                 let (address, host) = start();
-                let (peer, frames) = connect_mail_peer(address, &auth, &account, now, &select);
+                let (mut peer, roster) = connect_roster_peer(address, &auth, &account, now);
+                verify_roster_options("roster-before-repeat", &roster);
+                let frames = peer.command(4, &select);
+                assert_eq!(require(&frames, 1, 4)[0], 1);
                 let repeat = steps.last().unwrap();
                 assert_eq!(repeat["Name"], "restart-repeat");
                 let expected = repeat["Frames"]
