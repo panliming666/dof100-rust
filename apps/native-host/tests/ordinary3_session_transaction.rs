@@ -161,6 +161,11 @@ fn state(store: &NativeMysqlStore, account: &AccountRecord, case: &Value) -> Ord
         .try_into()
         .unwrap();
     adventure.last_mastery_experience = old["LastMasteryExperience"].as_u64().unwrap();
+    if let Some(body) = old["Challenge1763"].as_str() {
+        // This is the original cached row list, not a list inferred from
+        // authority after an external save or a same-owner peer creation.
+        adventure.challenges = STANDARD.decode(body).unwrap();
+    }
     OrdinarySessionState {
         snapshot,
         character,
@@ -379,6 +384,10 @@ fn actual_csharp_ordinary_three_session_publish_save_mail_adventure_source_order
                         && native_world::normalized(store.world_globals().unwrap())
                             == native_world::normalized(case["AfterWorld"].clone())
                         && result.state.adventure.progress == progress
+                        && result.state.adventure.challenges
+                            == STANDARD
+                                .decode(case["AdventureAfter"]["Challenge1763"].as_str().unwrap())
+                                .unwrap()
                         && result.state.adventure.last_mastery_experience
                             == case["AdventureAfter"]["LastMasteryExperience"]
                                 .as_u64()
@@ -726,6 +735,10 @@ fn actual_csharp_ordinary_three_session_selected_wallet_and_fixed_pool_authoriti
                         && native_world::normalized(store.world_globals().unwrap())
                             == native_world::normalized(case["AfterWorld"].clone())
                         && result.state.adventure.progress == progress
+                        && result.state.adventure.challenges
+                            == STANDARD
+                                .decode(case["AdventureAfter"]["Challenge1763"].as_str().unwrap())
+                                .unwrap()
                         && result.state.adventure.last_mastery_experience
                             == case["AdventureAfter"]["LastMasteryExperience"]
                                 .as_u64()
@@ -934,6 +947,10 @@ fn actual_csharp_ordinary_three_pickup_stale_selected_rejection_keeps_socket_and
                         && native_world::normalized(store.world_globals().unwrap())
                             == native_world::normalized(case["AfterWorld"].clone())
                         && result.state.adventure.progress == progress
+                        && result.state.adventure.challenges
+                            == STANDARD
+                                .decode(case["AdventureAfter"]["Challenge1763"].as_str().unwrap())
+                                .unwrap()
                         && result.state.adventure.last_mastery_experience
                             == case["AdventureAfter"]["LastMasteryExperience"]
                                 .as_u64()
