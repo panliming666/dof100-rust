@@ -4163,9 +4163,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let events =
                         crate::amplify::visible_book_events(services.activity_file.as_deref())
                             .map_err(db)?;
+                    let phase = session.room_runtime.phase.clone();
                     let context = crate::amplify::Context {
                         current_owner: owner,
-                        phase: &session.room_runtime.phase,
+                        phase: &phase,
                         now: (now / 1000) as i64,
                         ordinary_channel: true,
                         visible_events: &events,
