@@ -52,6 +52,8 @@ struct Services {
     auction: Mutex<Option<crate::store::JourneyDocument>>,
     /// Fixed factory profile, validated before the listener accepts clients.
     pickup_rules: Value,
+    /// The native listener currently admits only the ordinary channel.
+    town_resume: &'static crate::town_movement::resume::TownResumeCatalog,
 }
 struct PeerOwnership<'a> {
     online: &'a Mutex<BTreeMap<u16, u32>>,
@@ -141,6 +143,7 @@ impl NativeGameServer {
                 "native factory profile requires empty pickup rules",
             ));
         }
+        let town_resume = crate::town_movement::resume::TownResumeCatalog::pinned().map_err(db)?;
         let stop = Arc::new(AtomicBool::new(false));
         let services = Arc::new(Services {
             store,
@@ -152,6 +155,7 @@ impl NativeGameServer {
             command_gate: Mutex::new(()),
             auction: Mutex::new(None),
             pickup_rules,
+            town_resume,
         });
         let peers = Arc::clone(&peer_counter);
         let handle = thread::spawn(move || {
@@ -499,6 +503,172 @@ fn finish_town_appearance(
     Ok(())
 }
 
+fn current_town_owner(session: &Session, services: &Services) -> io::Result<bool> {
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(false);
+    };
+    Ok(session.account.as_deref() == Some(row.account_id.as_str())
+        && services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?
+            .get(&row.id)
+            == Some(&session.peer))
+}
+
+fn town_resume_authority(services: &Services) -> crate::town_movement::ResumeAuthority<'_> {
+    // This native transport has the original ordinary-channel route only.
+    // A future special-channel admission must provide its own policy.
+    crate::town_movement::ResumeAuthority {
+        catalog: services.town_resume,
+        policy: crate::town_movement::resume::Policy {
+            channel_type: 22,
+            special_run_kind: 0,
+            blade_restricted: false,
+        },
+    }
+}
+
+fn adopt_town_resume(session: &mut Session, state: &crate::town_movement::resume::State) {
+    session.room_runtime.in_login_room = state.runtime.in_login_room;
+    session.room_runtime.seria_entry_town = state.runtime.seria_entry_town;
+    if session.selected != state.selected {
+        session.selected = state.selected.clone();
+        if let Some(row) = state.selected.as_ref()
+            && let Some(roster) = session.roster.iter_mut().find(|r| r.id == row.id)
+        {
+            *roster = row.clone();
+        }
+        session.owner_snapshot = Some(state.snapshot.clone());
+    }
+}
+
+/// Source RememberPublicTown calls at C7, disconnect, and permitted dungeon
+/// admission happen while Selected and its online registration still exist.
+fn remember_public_town(session: &mut Session, services: &Services, now: u64) -> io::Result<()> {
+    if session.room_runtime.town != 38 || session.room_runtime.area != 1 {
+        session.room_runtime.in_login_room = false;
+    }
+    if session.room_runtime.phase != "Town" || !current_town_owner(session, services)? {
+        return Ok(());
+    }
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(());
+    };
+    let authority = town_resume_authority(services);
+    if !authority
+        .catalog
+        .can_use(authority.policy, session.room_runtime.town)
+    {
+        return Ok(());
+    }
+    let snapshot = match services.store.account_snapshot(&row.account_id) {
+        Ok(snapshot) => snapshot,
+        Err(StoreError::CommitOutcomeUnknown) => return Err(db(StoreError::CommitOutcomeUnknown)),
+        // A failed Source remember does not suppress the surrounding command.
+        // Never replace Selected with a different character just to retry it.
+        Err(_) => return Ok(()),
+    };
+    let mut state = crate::town_movement::resume::State {
+        snapshot,
+        selected: session.selected.clone(),
+        runtime: crate::town_movement::resume_view(&session.room_runtime.movement_view()),
+    };
+    let outcome = crate::town_movement::resume::remember(
+        &services.store,
+        authority.catalog,
+        &mut state,
+        authority.policy,
+        true,
+        (now / 1000) as i64,
+    )
+    .map_err(db)?;
+    adopt_town_resume(session, &state);
+    if outcome == crate::town_movement::resume::RememberOutcome::CommitOutcomeUnknown {
+        return Err(db(StoreError::CommitOutcomeUnknown));
+    }
+    Ok(())
+}
+
+/// Adopt the Source intermediate physical/logical state before each scene
+/// write, so a failed transport keeps precisely the successful prefix.
+fn publish_town_movement(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    plan: crate::town_movement::ResumeMovementPlan,
+    current_owner: bool,
+    now: u64,
+) -> io::Result<()> {
+    if plan.remember.is_none() {
+        session.room_runtime.apply_movement(plan.movement.runtime);
+        for packet in plan.movement.packets {
+            writer.write_packet(
+                MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                &packet.body,
+                packet.compressed,
+            )?;
+        }
+        return Ok(());
+    }
+    let row = session
+        .selected
+        .as_ref()
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    // Fresh physical snapshot under command gate; Selected remains the
+    // session's logical Source row and may intentionally have a stale raw CAS.
+    let (snapshot, current_owner) = match services.store.account_snapshot(&row.account_id) {
+        Ok(snapshot) => (snapshot, current_owner),
+        Err(StoreError::CommitOutcomeUnknown) => return Err(db(StoreError::CommitOutcomeUnknown)),
+        // Preserve scene publication but suppress the remember write when
+        // fresh physical authority is unavailable.
+        Err(error) => (
+            session.owner_snapshot.clone().ok_or_else(|| db(error))?,
+            false,
+        ),
+    };
+    let state = crate::town_movement::resume::State {
+        snapshot,
+        selected: session.selected.clone(),
+        runtime: crate::town_movement::resume_view(&session.room_runtime.movement_view()),
+    };
+    let execution = crate::town_movement::execute_with_resume(
+        &services.store,
+        town_resume_authority(services),
+        state,
+        plan,
+        current_owner,
+        (now / 1000) as i64,
+        |packet, scene, state| {
+            adopt_town_resume(session, state);
+            session.room_runtime.apply_movement(scene.clone());
+            writer.write_packet(
+                MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                &packet.body,
+                packet.compressed,
+            )
+        },
+    )
+    .map_err(db)?;
+    adopt_town_resume(session, &execution.state);
+    session.room_runtime.apply_movement(execution.runtime);
+    if let Some(error) = execution.publish_error {
+        return Err(error);
+    }
+    if execution.remember_outcome
+        == Some(crate::town_movement::resume::RememberOutcome::CommitOutcomeUnknown)
+    {
+        return Err(db(StoreError::CommitOutcomeUnknown));
+    }
+    Ok(())
+}
+
 fn poll_town_door(
     writer: &mut NativeServerWriter<TcpStream>,
     session: &mut Session,
@@ -506,17 +676,8 @@ fn poll_town_door(
     now: u64,
 ) -> io::Result<()> {
     let view = session.room_runtime.movement_view();
-    let current_owner = if let Some(row) = session.selected.as_ref() {
-        services
-            .online
-            .lock()
-            .map_err(|_| io::Error::other("online session lock"))?
-            .get(&row.id)
-            == Some(&session.peer)
-    } else {
-        false
-    };
-    let plan = crate::town_movement::poll_held(
+    let current_owner = current_town_owner(session, services)?;
+    let plan = crate::town_movement::poll_held_with_resume(
         session.selected.as_ref(),
         &crate::town_movement::TownMovementContext {
             current_owner,
@@ -524,20 +685,10 @@ fn poll_town_door(
             tick: services.clock.monotonic_millis()?,
             runtime: &view,
         },
+        town_resume_authority(services),
     )
     .map_err(db)?;
-    session.room_runtime.apply_movement(plan.runtime);
-    for packet in plan.packets {
-        writer.write_packet(
-            MessageKey {
-                class: packet.class,
-                opcode: packet.opcode,
-            },
-            &packet.body,
-            packet.compressed,
-        )?;
-    }
-    Ok(())
+    publish_town_movement(writer, session, services, plan, current_owner, now)
 }
 
 fn adopt_selection(session: &mut Session, state: &crate::selection_session::SelectionSessionState) {
@@ -995,7 +1146,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 break;
             }
             let now = services.clock.unix_millis()?;
-            poll_town_door(&mut writer, &mut session, services, now)?;
+            if session.room_runtime.seria_motion.is_some() {
+                // Idle held-door writes serialize with all actual game commands.
+                let _idle_gate = services
+                    .command_gate
+                    .lock()
+                    .map_err(|_| io::Error::other("native command gate"))?;
+                poll_town_door(&mut writer, &mut session, services, now)?;
+            }
             let wait = crate::town_movement::held_wait_millis(
                 session.selected.as_ref(),
                 &session.room_runtime.movement_view(),
@@ -1094,16 +1252,29 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 16, &[0, 0, 0])?;
                         continue;
                     }
-                    let Some(row) = session.selected.as_ref() else {
+                    if session.selected.is_none() {
                         if session.room_runtime.phase == "Town" {
                             send(&mut writer, 1, 16, &[0, 20, 0])?;
                         }
                         continue;
-                    };
+                    }
                     if packet.body[..4] != 3u32.to_le_bytes() {
                         send(&mut writer, 1, 16, &[0, 20, 0])?;
                         continue;
                     }
+                    // The admitted ordinary 3 entry reaches Source's remember
+                    // boundary before pre-dungeon coordinates and fatigue.
+                    if session.room_runtime.phase == "Town"
+                        && session.room_runtime.town == 38
+                        && session.room_runtime.area == 2
+                        && session.selected.as_ref().is_some_and(|row| row.level >= 1)
+                    {
+                        remember_public_town(&mut session, services, now)?;
+                    }
+                    let row = session
+                        .selected
+                        .as_ref()
+                        .ok_or_else(|| db(StoreError::InvalidRecord))?;
                     let result = services.store.prepare_ordinary3_entry(
                         row,
                         &session.room_runtime,
@@ -1142,50 +1313,41 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 35 | 36 | 623 | 15 => {
                     let view = session.room_runtime.movement_view();
+                    let current_owner = current_town_owner(&session, services)?;
                     let context = crate::town_movement::TownMovementContext {
-                        current_owner: session.selected.is_some(),
+                        current_owner,
                         now: (now / 1000) as i64,
                         tick: services.clock.monotonic_millis()?,
                         runtime: &view,
                     };
-                    let plan = if packet.key.opcode != 15 {
-                        crate::town_movement::plan_movement(
-                            session.selected.as_ref(),
-                            packet.key.opcode,
-                            &packet.body,
-                            &context,
-                        )
-                    } else if let Some(row) = session.selected.as_ref() {
-                        let snapshot = services
-                            .store
-                            .account_snapshot(&row.account_id)
-                            .map_err(db)?;
-                        crate::town_movement::plan(
-                            &snapshot,
-                            Some(row),
-                            packet.key.opcode,
-                            &packet.body,
-                            &context,
-                        )
+                    // C15 needs the fresh snapshot; movement itself does not.
+                    let snapshot = if packet.key.opcode == 15 {
+                        session
+                            .selected
+                            .as_ref()
+                            .map(|row| services.store.account_snapshot(&row.account_id))
+                            .transpose()
+                            .map_err(db)?
                     } else {
-                        crate::town_movement::plan_unselected(
-                            packet.key.opcode,
-                            &packet.body,
-                            &context,
-                        )
-                    }
+                        None
+                    };
+                    let plan = crate::town_movement::plan_with_resume(
+                        snapshot.as_ref(),
+                        session.selected.as_ref(),
+                        packet.key.opcode,
+                        &packet.body,
+                        &context,
+                        town_resume_authority(services),
+                    )
                     .map_err(db)?;
-                    session.room_runtime.apply_movement(plan.runtime);
-                    for packet in plan.packets {
-                        writer.write_packet(
-                            MessageKey {
-                                class: packet.class,
-                                opcode: packet.opcode,
-                            },
-                            &packet.body,
-                            packet.compressed,
-                        )?;
-                    }
+                    publish_town_movement(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        plan,
+                        current_owner,
+                        now,
+                    )?;
                 }
                 585 => {
                     if session.account.is_some() || session.rejected {
@@ -1891,6 +2053,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 7 if session.account.is_some() => {
+                    remember_public_town(&mut session, services, now)?;
                     let old_ids = registered_rest_ids(&session, services)?;
                     let previous_selected = session.selected.as_ref().map(|row| row.id);
                     session.selected = None;
@@ -1971,9 +2134,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .command_gate
         .lock()
         .map_err(|_| io::Error::other("native command cleanup gate"))?;
+    let remembered = services
+        .clock
+        .unix_millis()
+        .and_then(|now| remember_public_town(&mut session, services, now));
     let cleanup = registered_rest_ids(&session, services)
         .and_then(|ids| leave_rest_ids(&mut session, services, &ids));
-    result.and(cleanup)
+    result.and(remembered).and(cleanup)
 }
 
 fn publish_roster(

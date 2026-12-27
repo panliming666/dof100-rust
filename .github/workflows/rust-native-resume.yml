@@ -1,0 +1,234 @@
+name: Native public town resume source parity
+
+on:
+  push:
+    branches: ['ci/town-resume-*', 'integration/prd-town-candidate-*']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-auth-oracle/**'
+      - 'crates/domain/**'
+      - 'crates/wire/**'
+      - '.github/workflows/rust-native-resume.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A separate gate: it neither replaces nor cancels focus/full host runs.
+concurrency:
+  group: native-host-resume-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  resume-source:
+    name: Public town resume Source and SQL boundaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Prepare pinned revisions and check resume test targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/resume
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git rev-parse HEAD > artifacts/resume/rust-commit.txt
+          git -C .csharp-reference rev-parse HEAD > artifacts/resume/source-commit.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml \
+            --test town_resume --test town_resume_movement --locked --offline -- -D warnings
+      - name: Generate genuine resume Source and verify exact SQL targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/artifacts/resume"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-resume-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          # All guards require numeric suffixes. These schemas exist only in
+          # this job's dedicated container and are independent of focus/full.
+          suffix="$GITHUB_RUN_ID${GITHUB_RUN_ATTEMPT}4"
+          source_db="dnf100_game_source_$suffix"
+          preview_db="dnf100_game_preview_$suffix"
+          resume_db="dnf100_resume_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$preview_db" "$resume_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_GAME_PREVIEW_DATABASE="$preview_db"
+          export FOCUSED_RUST_COMMIT="$(git rev-parse HEAD)"
+          export TOWN_RESUME_SOURCE_COMMIT="$(git -C .csharp-reference rev-parse HEAD)"
+          test "$FOCUSED_RUST_COMMIT" = "$RUST_COMMIT"
+          test "$TOWN_RESUME_SOURCE_COMMIT" = "$SOURCE_COMMIT"
+          dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --focused resume "$evidence/source.json" 2>&1 | tee "$evidence/source.log"
+          for marker in CSHARP_FOCUSED_RESUME_SOURCE_PASS CSHARP_TOWN_RESUME_SOURCE_PASS CSHARP_TOWN_RESUME_METADATA_SOURCE_PASS CSHARP_TOWN_RESUME_MOVEMENT_SOURCE_PASS; do
+            grep -F "$marker" "$evidence/source.log"
+          done
+          grep -F 'CSHARP_FOCUSED_SOURCE_COMPLETE profile=resume' "$evidence/source.log"
+          export CSHARP_AUTH_SOURCE_JSON="$evidence/source.json"
+          export CSHARP_ENTRY_METADATA_JSON="$evidence/source-metadata.json"
+          export RUST_RESUME_TEST_DATABASE="$resume_db"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          python3 - <<'PY'
+          import hashlib, json, os, re
+          from pathlib import Path
+          source_path = Path(os.environ['CSHARP_AUTH_SOURCE_JSON'])
+          source_bytes = source_path.read_bytes()
+          source = json.loads(source_bytes)
+          focused = source['Focused']
+          pin = os.environ['TOWN_RESUME_SOURCE_COMMIT']
+          rust = os.environ['FOCUSED_RUST_COMMIT']
+          assert pin == os.environ['SOURCE_COMMIT']
+          assert rust == os.environ['RUST_COMMIT']
+          assert focused['Schema'] == 1 and focused['Profile'] == 'resume'
+          assert focused['SourceCommit'] == pin and focused['RustCommit'] == rust
+          assert focused['Complete'] is True
+          assert focused['Components'] == ['TownResume', 'TownResumeMovement']
+          assert focused['MetadataKeys'] == ['TownResume']
+          assert set(source) == {'Focused', 'Game'}
+          game = source['Game']
+          assert set(game) == {'InitialAccount', 'TownResume', 'TownResumeMovement'}
+          assert game['InitialAccount']
+          metadata_name = source_path.stem + '-metadata.json'
+          catalog_name = source_path.stem + '-town-resume-catalog.json'
+          assert focused['MetadataFile'] == metadata_name
+          assert focused['CatalogFile'] == catalog_name
+          metadata_bytes = source_path.with_name(metadata_name).read_bytes()
+          catalog_bytes = source_path.with_name(catalog_name).read_bytes()
+          for field, data in [('MetadataSha256', metadata_bytes), ('CatalogSha256', catalog_bytes)]:
+              assert re.fullmatch('[0-9a-f]{64}', focused[field])
+              assert focused[field] == hashlib.sha256(data).hexdigest()
+          metadata = json.loads(metadata_bytes)
+          catalog = json.loads(catalog_bytes)
+          assert set(metadata) == {'TownResume'}
+          assert metadata['TownResume'] == catalog
+          town, movement = game['TownResume'], game['TownResumeMovement']
+          assert town['SourceCommit'] == movement['SourceCommit'] == pin
+          assert town['Metadata'] == movement['Metadata'] == catalog
+          assert set(catalog) == {'Schema', 'SourceCommit', 'Regions', 'Exits', 'BladeAllowedTowns'}
+          assert catalog['Schema'] == 1 and catalog['SourceCommit'] == pin
+          regions, exits = catalog['Regions'], catalog['Exits']
+          assert len(regions) == 92 and len(exits) == 20
+          assert len({(r['Town'], r['Area']) for r in regions}) == 92
+          assert sum(r['Public'] is True for r in regions) == 82
+          assert sum(r['Public'] is False for r in regions) == 10
+          assert len({exit['Town'] for exit in exits}) == 20
+          def integer(value):
+              return isinstance(value, int) and not isinstance(value, bool)
+          for region in regions:
+              assert set(region) == {'Town', 'Area', 'Public', 'Rule'}
+              assert integer(region['Town']) and integer(region['Area'])
+              rule = region['Rule']
+              assert set(rule) == {'Level', 'Quest', 'Walkable'}
+              assert integer(rule['Level']) and integer(rule['Quest']) and rule['Walkable']
+              for box in rule['Walkable']:
+                  assert set(box) == {'X', 'Y', 'Width', 'Height'}
+                  assert all(integer(value) for value in box.values())
+          for exit in exits:
+              assert set(exit) == {'Town', 'Position'}
+              assert integer(exit['Town'])
+              assert set(exit['Position']) == {'Town', 'Area', 'X', 'Y', 'Dir'}
+              assert all(integer(value) for value in exit['Position'].values())
+              assert exit['Position']['Town'] == exit['Town']
+              assert any(r['Public'] and (r['Town'], r['Area']) == (exit['Position']['Town'], exit['Position']['Area']) for r in regions)
+          assert isinstance(catalog['BladeAllowedTowns'], list)
+          assert all(integer(town_id) for town_id in catalog['BladeAllowedTowns'])
+          counts = {'RuleCases': 754, 'StoreCases': 11, 'PublicCases': 8, 'RestoreCases': 12, 'PolicyCases': 48, 'WorldCases': 2, 'ReadCases': 9}
+          assert set(town) == {'SourceCommit', 'Metadata', *counts}
+          for key, count in counts.items():
+              assert len(town[key]) == count
+          assert set(movement) == {'SourceCommit', 'Metadata', 'Cases', 'AdmissionCases'}
+          assert len(movement['Cases']) == 17 and len(movement['AdmissionCases']) == 7
+          assert {case['Variant'] for case in movement['Cases']} == set(range(17))
+          frames = sum(len(case['Published']) for case in movement['Cases'])
+          transport = [case for case in movement['Cases'] if case['FailedPublishOpcode'] is not None]
+          assert frames == 21 and len(transport) == 3
+          for case in movement['Cases']:
+              assert case['Frames'] == [item['Frame'] for item in case['Published']]
+              if case['FailedPublishOpcode'] is None:
+                  assert case['TransportException'] is None and case['FailedWrites'] == 0
+              else:
+                  assert case['TransportException'] == 'System.IO.IOException' and case['FailedWrites'] == 1
+          coverage = {'source_commit': pin, 'rust_commit': rust, 'town': counts, 'movement_cases': 17, 'admission_cases': 7, 'published_frames': frames, 'transport_cases': len(transport), 'public_regions': 82, 'privilege_regions': 10, 'exits': 20}
+          provenance = {'source_commit': pin, 'rust_commit': rust, 'files': {source_path.name: {'bytes': len(source_bytes), 'sha256': hashlib.sha256(source_bytes).hexdigest()}, metadata_name: {'bytes': len(metadata_bytes), 'sha256': hashlib.sha256(metadata_bytes).hexdigest()}, catalog_name: {'bytes': len(catalog_bytes), 'sha256': hashlib.sha256(catalog_bytes).hexdigest()}}}
+          source_path.with_name('source-coverage.json').write_text(json.dumps(coverage, indent=2) + '\n', encoding='utf-8')
+          source_path.with_name('source-provenance.json').write_text(json.dumps(provenance, indent=2) + '\n', encoding='utf-8')
+          print('TOWN_RESUME_SOURCE_PROVENANCE_PASS', pin, rust)
+          print('TOWN_RESUME_SOURCE_COVERAGE', json.dumps(coverage, separators=(',', ':')))
+          PY
+          parity_failures=0
+          parity_count=0
+          parity() {
+            local target="$1" case_name="$2" output="$3" rust_marker="$4" source_marker="$5"
+            parity_count=$((parity_count + 1))
+            printf '%s\t%s\t%s\t%s\n' "$target" "$case_name" "$rust_marker" "$source_marker" >> "$evidence/targets.tsv"
+            if ! grep -F "$source_marker" "$evidence/source.log"; then parity_failures=1; fi
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" \
+              "$case_name" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$evidence/$output.log"; then
+              parity_failures=1
+            fi
+            if ! grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$evidence/$output.log"; then parity_failures=1; fi
+            if ! grep -F "$rust_marker" "$evidence/$output.log"; then parity_failures=1; fi
+          }
+          parity town_resume actual_csharp_town_resume_rules_and_sql_save_boundaries town-resume RUST_TOWN_RESUME_SOURCE_PASS CSHARP_TOWN_RESUME_SOURCE_PASS
+          parity town_resume_movement actual_csharp_town_resume_movement_admission_and_publication_boundaries town-resume-movement RUST_TOWN_RESUME_MOVEMENT_SOURCE_PASS CSHARP_TOWN_RESUME_MOVEMENT_SOURCE_PASS
+          cmp "$evidence/source-town-resume-catalog.json" apps/native-host/resources/native-entry/town-resume-catalog.json
+          parity town_resume_movement actual_native_host_town_resume_roster_and_reconnect town-resume-native-tcp RUST_TOWN_RESUME_NATIVE_TCP_PASS CSHARP_TOWN_RESUME_MOVEMENT_SOURCE_PASS
+          test "$parity_count" = 3
+          test "$parity_failures" = 0
+          test "$(git rev-parse HEAD)" = "$FOCUSED_RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$TOWN_RESUME_SOURCE_COMMIT"
+          printf 'NATIVE_RESUME_FOCUSED_PASS tests=3 source=%s rust=%s\n' "$TOWN_RESUME_SOURCE_COMMIT" "$FOCUSED_RUST_COMMIT" | tee "$evidence/result.txt"
+      - name: Preserve complete resume Source, catalog and Rust evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-resume-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/resume/
+          if-no-files-found: error

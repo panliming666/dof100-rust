@@ -13,6 +13,7 @@ internal static class NativeFocusedOracle
 
     internal static async Task Run(string profile,string outputPath)
     {
+        if(profile=="resume"){await NativeTownResumeFocusedOracle.Run(outputPath);return;}
         if(profile is not("selection" or "combat" or "cards"))
             throw new ArgumentException("Focused profile must be selection, combat or cards.");
         string? rustCommit=Environment.GetEnvironmentVariable("FOCUSED_RUST_COMMIT");
