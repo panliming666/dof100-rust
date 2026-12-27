@@ -420,7 +420,10 @@ fn available_sp(row: &CharacterRecord) -> Result<u16, StoreError> {
         .max(0);
     Ok(panel.saturating_sub(spent).max(0) as u16)
 }
-fn experience_packet(row: &CharacterRecord, globals: &Value) -> Result<EntryPacket, StoreError> {
+pub(crate) fn experience_packet(
+    row: &CharacterRecord,
+    globals: &Value,
+) -> Result<EntryPacket, StoreError> {
     let mut body = CombatCatalog::pinned()?.template("Experience37")?;
     if body.len() < 17 {
         return Err(invalid());
