@@ -62,6 +62,95 @@ fn actual_csharp_tutorial_growth_skills_refunds_and_expert_refresh() {
 }
 
 #[test]
+#[ignore = "actual C# tutorial C43 gold receipts and account income facts; GitHub Actions only"]
+fn actual_csharp_tutorial_gold_pickup_receipts_income_and_boundaries() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let cases = source["Game"]["TutorialGold"]["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 22);
+    let mut credited = 0;
+    let mut replayed = 0;
+    let mut denied = 0;
+    for case in cases {
+        let row: CharacterRecord =
+            serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+        let expected: CharacterRecord =
+            serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+        let runtime: RoomRuntime = serde_json::from_value(case["RuntimeBefore"].clone()).unwrap();
+        let snapshot = NativeAccountSnapshot {
+            revision: 0,
+            globals: case["BeforeWorld"].clone(),
+            account: account.clone(),
+            characters: vec![row.clone()],
+        };
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let actual = dof100_native_host::tutorial_combat::plan43(
+            &snapshot,
+            &row,
+            &runtime,
+            case["CurrentOwner"].as_bool().unwrap(),
+            &body,
+            case["Now"].as_i64().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            actual.character.state().unwrap(),
+            expected.state().unwrap(),
+            "source C43 role {}",
+            case["Name"]
+        );
+        assert_eq!(
+            actual.globals, case["AfterWorld"],
+            "source C43 full world including exact gain-gold ledger {}",
+            case["Name"]
+        );
+        assert_eq!(
+            serde_json::to_value(&actual.runtime).unwrap(),
+            case["RuntimeAfter"],
+            "source C43 all runtime {}",
+            case["Name"]
+        );
+        let frames = case["Frames"].as_array().unwrap();
+        assert_eq!(actual.packets.len(), frames.len());
+        for (packet, frame) in actual.packets.iter().zip(frames) {
+            let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+            assert_eq!(packet.class, frame[0]);
+            assert_eq!(
+                packet.opcode,
+                u16::from_le_bytes(frame[1..3].try_into().unwrap())
+            );
+            assert_eq!(
+                packet.body,
+                frame[16..],
+                "complete C43 packet {} opcode{}",
+                case["Name"],
+                packet.opcode
+            );
+        }
+        if row.state().unwrap()["gold"] != expected.state().unwrap()["gold"] {
+            credited += 1;
+        }
+        if case["Kind"] == "repeat" {
+            replayed += 1;
+        }
+        if actual
+            .packets
+            .first()
+            .is_some_and(|packet| packet.body.first() == Some(&0))
+        {
+            denied += 1;
+        }
+    }
+    assert!(credited > 0 && replayed > 0 && denied > 0);
+    println!(
+        "NATIVE_TUTORIAL_GOLD_CSHARP_PASS cases=22 variants=17 credited={credited} replayed={replayed} denied={denied} wallet=real income=actual-challenge receipt=durable run=preserved caps=checked"
+    );
+}
+
+#[test]
 #[ignore = "actual original tutorial boss completion and stored flag; GitHub Actions only"]
 fn actual_csharp_tutorial_boss_completion_enemies_flags_and_duplicates() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();

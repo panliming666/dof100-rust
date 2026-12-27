@@ -126,6 +126,123 @@ pub struct TutorialCombatPlan {
     pub runtime: RoomRuntime,
     pub packets: Vec<EntryPacket>,
 }
+pub struct TutorialGoldPlan {
+    pub globals: Value,
+    pub character: CharacterRecord,
+    pub runtime: RoomRuntime,
+    pub packets: Vec<EntryPacket>,
+}
+fn gold(state: &Value) -> i32 {
+    state
+        .get("gold")
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .unwrap_or(0)
+        .max(0)
+}
+fn pickup_gold_body(key: u32, actor: u16, amount: u32) -> Vec<u8> {
+    let mut body = key.to_le_bytes().to_vec();
+    body.extend(actor.to_le_bytes());
+    body.push(1);
+    body.extend(amount.to_le_bytes());
+    body.push(1);
+    body.extend([0; 8]);
+    for _ in 1..8 {
+        body.push(0);
+        body.extend([0; 4]);
+    }
+    body
+}
+/// C43 fallback for the two original 7115 fixed gold notifications. Ordinary
+/// tutorial unknown keys take the same Fail22 path as the source dispatcher.
+pub fn plan43(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    current_owner: bool,
+    body: &[u8],
+    now: i64,
+) -> Result<TutorialGoldPlan, StoreError> {
+    let mut result = TutorialGoldPlan {
+        globals: snapshot.globals.clone(),
+        character: row.clone(),
+        runtime: runtime.clone(),
+        packets: Vec::new(),
+    };
+    if !current_owner {
+        result.packets.push(packet(1, 43, vec![0, 20, 0]));
+        return Ok(result);
+    }
+    if snapshot.account.id != row.account_id {
+        return Err(invalid());
+    }
+    if !runtime.ground_drops.is_empty() {
+        return Err(invalid());
+    }
+    let key = body
+        .get(..4)
+        .map(|body| u32::from_le_bytes(body.try_into().expect("four bytes")))
+        .unwrap_or(0);
+    let amount = match key {
+        415 if runtime.room == 2 && runtime.room_kills.contains(&412) => 18,
+        421 if runtime.room == 3 && runtime.room_kills.contains(&416) => 17,
+        _ => 0,
+    };
+    if runtime.phase != "Dungeon" || runtime.dungeon_id != 7115 || amount == 0 {
+        result.packets.push(packet(1, 43, vec![0, 22, 0]));
+        return Ok(result);
+    }
+    if !runtime.picked_drops.contains(&key) {
+        let mut state = row.state()?;
+        let receipt = format!("pickup:{}:{key}", runtime.dungeon_entered_at_ticks);
+        if !state
+            .get("dungeon_reward_receipts")
+            .and_then(Value::as_object)
+            .is_some_and(|receipts| receipts.contains_key(&receipt))
+        {
+            let Some(balance) = gold(&state).checked_add(amount) else {
+                result.packets.push(packet(1, 43, vec![0, 20, 0]));
+                return Ok(result);
+            };
+            state["gold"] = json!(balance);
+            if !state
+                .get("dungeon_reward_receipts")
+                .is_some_and(Value::is_object)
+            {
+                state["dungeon_reward_receipts"] = json!({});
+            }
+            state["dungeon_reward_receipts"][receipt] = json!(true);
+            result.character.state_json = state.to_string();
+            let previous = snapshot
+                .globals
+                .get("AdventureAccounts")
+                .and_then(|accounts| accounts.get(&row.account_id));
+            let account = crate::adventure_account::normalized_account(previous, now)?;
+            let credited =
+                crate::challenges::ChallengeCatalog::pinned()?.gain_gold(&account, amount, now)?;
+            let credited = crate::adventure_account::account_challenges(previous, &credited, now)?;
+            if !result
+                .globals
+                .get("AdventureAccounts")
+                .is_some_and(Value::is_object)
+            {
+                result.globals["AdventureAccounts"] = json!({});
+            }
+            result.globals["AdventureAccounts"][&row.account_id] = credited;
+        }
+        result.runtime.picked_drops.insert(key);
+        result.runtime.op43_count = result.runtime.op43_count.wrapping_add(1);
+    }
+    result.packets.push(packet(1, 43, vec![1]));
+    result
+        .packets
+        .push(packet(0, 39, pickup_gold_body(key, row.id, amount as u32)));
+    let mut wallet = vec![0; 156];
+    wallet[1] = 1;
+    wallet[9..13].copy_from_slice(&(gold(&result.character.state()?) as u32).to_le_bytes());
+    result.packets.push(packet(0, 14, wallet));
+    Ok(result)
+}
 
 pub fn monster_experience(
     monster_level: u8,

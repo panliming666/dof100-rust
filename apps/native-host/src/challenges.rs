@@ -92,6 +92,69 @@ fn remember(state: &mut ChallengeLedger, rule: &Rule, key: i32, at: i32) -> bool
     true
 }
 impl ChallengeCatalog {
+    /// Original CommitDungeonGold income fact. Credit only the newly awarded
+    /// amount; a receipt replay and an existing wallet are not income.
+    pub fn gain_gold(&self, account: &Value, amount: i32, now: i64) -> Result<Value, StoreError> {
+        if amount <= 0 {
+            return Ok(account.clone());
+        }
+        let text = account
+            .get("ChallengeState")
+            .filter(|value| !value.is_null())
+            .map_or(Some(""), Value::as_str)
+            .ok_or_else(invalid)?;
+        let mut state = ChallengeLedger::read_native(text)?;
+        let mut encoded: Value = if text.is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(text).map_err(|_| invalid())?
+        };
+        if encoded.is_null() {
+            encoded = json!({});
+        }
+        let mut counts = encoded
+            .get("Counts")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut finished = encoded
+            .get("Finished")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let at = i32::try_from(now).map_err(|_| invalid())?;
+        let mut changed = false;
+        for rule in self.rules.iter().filter(|rule| rule.kind == "gain gold") {
+            let previous = state.counts.get(&rule.id).copied().unwrap_or(0);
+            let next = (i64::from(previous) + i64::from(amount)).min(i64::from(rule.goal)) as i32;
+            if observe(&mut state, rule, next, at) {
+                changed = true;
+                let key = rule.id.to_string();
+                if let Some(value) = state.counts.get(&rule.id) {
+                    counts.insert(key.clone(), json!(value));
+                } else {
+                    counts.remove(&key);
+                }
+                if let Some(value) = state.finished.get(&rule.id) {
+                    finished.insert(key, json!(value));
+                }
+            }
+        }
+        let mut next = account.clone();
+        if changed {
+            // Dictionary updates retain insertion order in the original JSON
+            // string. Keep unrelated saved maps/arrays byte-order stable too.
+            let defaults = serde_json::to_value(&state).map_err(|_| invalid())?;
+            let fields = encoded.as_object_mut().ok_or_else(invalid)?;
+            for (key, value) in defaults.as_object().ok_or_else(invalid)? {
+                fields.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+            encoded["Counts"] = Value::Object(counts);
+            encoded["Finished"] = Value::Object(finished);
+            next["ChallengeState"] = json!(encoded.to_string());
+        }
+        Ok(next)
+    }
     pub fn pinned() -> Result<&'static Self, StoreError> {
         PINNED
             .get_or_init(|| {

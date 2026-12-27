@@ -14,6 +14,36 @@ internal static class NativeTutorialCombatOracle
     private static CharRow Physical(string connection,int id){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=@id",db);cmd.Parameters.AddWithValue("@id",id);return JsonSerializer.Deserialize<CharRow>((string)cmd.ExecuteScalar()!)!;}
     private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
     private static CharRow[] Roster(string connection,string owner){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE account_id=@owner ORDER BY ordinal_value,character_id",db);cmd.Parameters.AddWithValue("@owner",owner);using var r=cmd.ExecuteReader();var rows=new List<CharRow>();while(r.Read())rows.Add(JsonSerializer.Deserialize<CharRow>(r.GetString(0))!);return rows.ToArray();}
+    internal static async Task<object> ReadGold(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
+        for(int variant=0;variant<17;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"tutorial-gold-preview"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var created=fixture.Store.CreateCharacter(prototype.AccountId,"金币源角色",0,1)??throw new InvalidDataException("Actual tutorial gold creation rejected");NativeGuildOracle.Seed(fixture.Store,created,0);created=NativeSocialStateOracle.Seed(fixture.Store,created,0);
+            {var state=JsonNode.Parse(created.StateJson)!.AsObject();state["tutorial_finished"]=false;state["gold"]=variant==7?int.MaxValue:variant==8?int.MaxValue-18:variant==9?int.MaxValue-17:0;created=(CharRow)commit.Invoke(fixture.Store,[created,state.ToJsonString()])!;}
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var session=new GameSession{Authed=true,Account=created.AccountId,Roster=fixture.Store.ListCharacters(created.AccountId),Stream=stream,Phase="Roster",GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};int command=0;
+            async Task Send(ushort op,byte[] body){stream.SetLength(0);stream.Position=0;await (Task)dispatch.Invoke(game,[stream,session,"tutorial-gold-setup",op,body])!;}
+            async Task Capture(byte[] body,string kind){
+                stream.SetLength(0);stream.Position=0;var row=session.Selected!;var before=NativeRoomLoadingOracle.View(session);var physical=Physical(sql,row.Id);var world=World(sql);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();bool owns=(bool)current.Invoke(game,[session])!;
+                await (Task)core.Invoke(game,[stream,session,"tutorial-gold-core",(ushort)43,body,null,null])!;
+                cases.Add(new{Name=$"tutorial-gold-{variant}-{command++}-{kind}",Variant=variant,Kind=kind,Now=now,Body=body,PhysicalBeforeRow=physical,PhysicalAfterRow=Physical(sql,row.Id),BeforeWorld=world,AfterWorld=World(sql),RuntimeBefore=before,RuntimeAfter=NativeRoomLoadingOracle.View(session),CurrentOwner=owns,Frames=await Frames(stream)});
+            }
+            try{
+                await Send(4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(row=>row.Id==created.Id))));await Send(120,Array.Empty<byte>());await Send(37,Array.Empty<byte>());
+                int room=variant is 5 or 6?3:2;await Send(45,new byte[]{(byte)room,0});await Send(37,Array.Empty<byte>());
+                if(variant is not (1 or 6))await Send(39,BitConverter.GetBytes(room==2?412u:416u));
+                if(variant==10){await Send(43,BitConverter.GetBytes(415u));session.PickedDrops.Clear();}
+                if(variant==16){await Send(43,BitConverter.GetBytes(415u));await Send(45,new byte[]{3,0});await Send(37,Array.Empty<byte>());await Send(39,BitConverter.GetBytes(416u));}
+                if(variant==11)session.Phase="Town";
+                if(variant==12)unregister.Invoke(game,[session]);
+                if(variant==13)session.Account="gold_other_owner";
+                uint key=variant==0?0u:variant is 4 or 5 or 6 or 16?421u:415u;
+                byte[] request=variant==14?new byte[]{1,2,3}:variant==15?BitConverter.GetBytes(key).Concat(new byte[]{255,9,8,7,6}).ToArray():BitConverter.GetBytes(key);
+                await Capture(request,"first");if(variant is 2 or 3 or 5 or 15 or 16)await Capture(request,"repeat");
+            }finally{session.Stream=null;unregister.Invoke(game,[session]);}
+        }
+        Console.WriteLine($"CSHARP_TUTORIAL_GOLD_SOURCE_PASS variants=17 cases={cases.Count} source=C43-actual-core gold=18,17 receipt=real-store challenge=gain-gold cap=checked retry=actual");
+        return new{Cases=cases};
+    }
     internal static async Task<object> ReadNetworkChains(string connection,FileLog log,string output,CharRow prototype){
         var chains=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
         for(int routeIndex=0;routeIndex<TutorialCatalog.Routes.Length;routeIndex++){
