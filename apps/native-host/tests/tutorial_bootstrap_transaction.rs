@@ -177,7 +177,7 @@ fn no_update_triggers(sql: &mut Conn, enable: bool) {
 #[ignore = "actual C# C120/bootstrap profiles in isolated MySQL with rollback triggers; GitHub Actions only"]
 fn actual_csharp_tutorial_bootstrap_commit_and_rollback() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();

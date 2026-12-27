@@ -11,7 +11,7 @@ use serde_json::Value;
 #[ignore = "actual original WithExpAndLevel/GrantGrowthSkills; GitHub Actions only"]
 fn actual_csharp_tutorial_growth_skills_refunds_and_expert_refresh() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let cases = source["Game"]["TutorialGrowth"]["Cases"]
         .as_array()
@@ -65,7 +65,7 @@ fn actual_csharp_tutorial_growth_skills_refunds_and_expert_refresh() {
 #[ignore = "actual C# tutorial C43 gold receipts and account income facts; GitHub Actions only"]
 fn actual_csharp_tutorial_gold_pickup_receipts_income_and_boundaries() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
@@ -154,7 +154,7 @@ fn actual_csharp_tutorial_gold_pickup_receipts_income_and_boundaries() {
 #[ignore = "actual original tutorial boss completion and stored flag; GitHub Actions only"]
 fn actual_csharp_tutorial_boss_completion_enemies_flags_and_duplicates() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let cases = source["Game"]["TutorialCompletion"]["Cases"]
         .as_array()
@@ -207,7 +207,7 @@ fn actual_csharp_tutorial_boss_completion_enemies_flags_and_duplicates() {
 #[ignore = "actual C# tutorial C39 core with native C4/C120/C37/C45 setup; GitHub Actions only"]
 fn actual_csharp_tutorial_combat_kills_repeats_scene_drop_and_experience() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let combat = &source["Game"]["TutorialCombat"];
     assert_eq!(combat_metadata().unwrap(), combat["Metadata"]);
@@ -314,7 +314,7 @@ fn actual_csharp_tutorial_advanced_experience_caps_mastery_and_legacy() {
 #[ignore = "retained accepted quests through real C4/C120/C37 and original C39 match methods; GitHub Actions only"]
 fn actual_csharp_tutorial_retained_quests_match_original_targets_and_preserve_progress() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let proof = &source["Game"]["TutorialAccepted"]["QuestTargetProof"];
     assert_eq!(proof["Routes"], 18);
@@ -336,7 +336,7 @@ fn compare_legacy_cases(
     accepted: bool,
 ) -> (usize, usize, usize) {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();

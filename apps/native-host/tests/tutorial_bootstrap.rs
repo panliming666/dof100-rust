@@ -42,7 +42,7 @@ fn equal_frame(actual: &EntryPacket, expected: &Value, name: &Value, index: usiz
 #[ignore = "actual C# C4/C120 tutorial dispatcher; GitHub Actions only"]
 fn actual_csharp_tutorial_bootstrap_routes_guards_and_full_profile() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let bootstrap = &source["Game"]["TutorialBootstrap"];
     let mut metadata = NativeTutorialCatalog::metadata().unwrap();

@@ -10,7 +10,7 @@ use serde_json::Value;
 #[ignore = "original tutorial C117 N115 and completion hook without C39 rewards; GitHub Actions only"]
 fn actual_csharp_tutorial_boss_check_actor_boundaries_and_completion() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let cases = source["Game"]["TutorialBossCheck"]["Cases"]
         .as_array()
@@ -127,7 +127,7 @@ fn actual_csharp_tutorial_boss_check_actor_boundaries_and_completion() {
 #[ignore = "original tutorial C46 marker and dispatcher guards; GitHub Actions only"]
 fn actual_csharp_tutorial_finish_marker_phase_body_and_repeats() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let cases = source["Game"]["TutorialFinish"]["Cases"]
         .as_array()

@@ -8,7 +8,7 @@ use serde_json::Value;
 #[ignore = "original private TownRest.Current/Reset, stamina and durable reader; GitHub Actions only"]
 fn actual_csharp_town_rest_clock_rounding_reset_stamina_and_raw_reader() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["TownRestClock"];
     let cases = data["Cases"].as_array().unwrap();

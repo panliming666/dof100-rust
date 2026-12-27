@@ -43,7 +43,7 @@ fn same_row(actual: &CharacterRecord, expected: &CharacterRecord) {
 #[ignore = "actual C# tutorial flags, C143 and committed tutorial potion receipts; GitHub Actions only"]
 fn actual_csharp_tutorial_flags_cutscenes_and_c143_plans() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let source = &source["Game"]["TutorialFlags"];
     assert_eq!(json!(TUTORIAL_DUNGEONS), source["TutorialDungeons"]);

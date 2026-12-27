@@ -156,7 +156,7 @@ fn no_updates(sql: &mut Conn, enable: bool) {
 #[ignore = "real C# C40/C41 cases, isolated MySQL atomic failures and no-op triggers; GitHub Actions only"]
 fn actual_csharp_tutorial_life_atomic_payment_noop_failure_retry_and_scope() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();

@@ -137,7 +137,7 @@ fn verify(case: &Value, account: &AccountRecord) -> (bool, u32) {
 #[ignore = "actual C# ordinary dungeon 3 entry and persistent fatigue planner; GitHub Actions only"]
 fn actual_csharp_ordinary_three_entry_fatigue_maze_and_guards() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["TownMovement"];
     let account: AccountRecord =

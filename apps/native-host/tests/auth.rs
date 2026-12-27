@@ -93,7 +93,7 @@ fn send(address: SocketAddr, method: &str, path: &str, body: &[u8]) -> Vec<u8> {
 #[ignore = "requires actual C# HTTP/source records and fresh disposable MySQL; GitHub Actions only"]
 fn actual_csharp_http_mysql_and_one_use_login_contract() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source result");
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let initial: AccountRecord = serde_json::from_value(source["InitialAccount"].clone()).unwrap();
     let store = Arc::new(NativeMysqlStore::initialize_empty(config()).unwrap());

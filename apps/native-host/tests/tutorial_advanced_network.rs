@@ -14,7 +14,7 @@ use serde_json::Value;
 #[ignore = "real original DispatchAsync includes cross-100 mailbox, expert205 and adventure hooks; GitHub Actions only"]
 fn actual_csharp_advanced_tutorial_full_dispatch_mail_expert_and_replays() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();

@@ -10,7 +10,7 @@ use serde_json::Value;
 #[ignore = "real DispatchAsync C40/C41 after actual C4/C120/C37 and preserved death reload; GitHub Actions only"]
 fn actual_csharp_tutorial_life_complete_dispatch_and_dead_reload_chain() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let chains = source["Game"]["TutorialLifeNetwork"]["Chains"]
         .as_array()
@@ -114,7 +114,7 @@ fn actual_csharp_tutorial_life_complete_dispatch_and_dead_reload_chain() {
 #[ignore = "actual native self-revival coin payment and period write hooks; GitHub Actions only"]
 fn actual_csharp_tutorial_self_revival_coins_legacy_rows_periods_and_retries() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let cases = source["Game"]["TutorialRevival"]["Cases"]
         .as_array()
@@ -208,7 +208,7 @@ fn actual_csharp_tutorial_self_revival_coins_legacy_rows_periods_and_retries() {
 #[ignore = "actual ordinary tutorial C40 life publication; GitHub Actions only"]
 fn actual_csharp_tutorial_death_payload_cooldowns_duplicates_and_guards() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let cases = source["Game"]["TutorialDeath"]["Cases"].as_array().unwrap();
     assert_eq!(cases.len(), 72);
