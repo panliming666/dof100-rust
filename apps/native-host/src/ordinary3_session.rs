@@ -69,9 +69,9 @@ impl<'a> OrdinaryCommandContext<'a> {
         }
     }
 }
-/// Original missing operating-settings-v1 is Empty. This profile admits only
-/// that empty pickup/offer configuration; a configured document is preserved
-/// and declined instead of silently replacing it with an empty array.
+/// Original missing operating-settings-v1 is Empty. Nonempty pickup rules are
+/// returned intact for the core's scope guard; configured offers stay outside
+/// this factory-only profile instead of being silently cleared.
 pub fn factory_pickup_rules(document: Option<&Value>) -> Result<Value, StoreError> {
     let Some(document) = document else {
         return Ok(serde_json::json!([]));
@@ -81,7 +81,7 @@ pub fn factory_pickup_rules(document: Option<&Value>) -> Result<Value, StoreErro
         object
             .iter()
             .filter(|(key, _)| key.eq_ignore_ascii_case(name))
-            .last()
+            .next_back()
             .map(|(_, value)| value)
     };
     if field("revision")
@@ -278,7 +278,17 @@ pub fn initialize_auction_cache(
     store: &NativeMysqlStore,
     state: &mut OrdinarySessionState,
 ) -> Result<(), StoreError> {
-    if state.auction.is_none() {
+    initialize_shared_auction_cache(store, &state.snapshot, &mut state.auction)
+}
+/// Selection has no new AdventureSession before its original publications.
+/// Cache loading needs only the shared world and auction, never an invented
+/// selected owner/runtime/HUD. RestoreJourneyKills visits all stored owners.
+pub fn initialize_shared_auction_cache(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    auction: &mut Option<JourneyDocument>,
+) -> Result<(), StoreError> {
+    if auction.is_none() {
         let mut loaded = store.load_journey_document()?;
         let mut source = loaded.document.clone();
         let null_festivals = source
@@ -322,9 +332,9 @@ pub fn initialize_auction_cache(
         if null_festivals {
             document["Festivals"] = Value::Null;
         }
-        restore_journey_kills(&state.snapshot.globals, &mut document)?;
+        restore_journey_kills(&snapshot.globals, &mut document)?;
         loaded.document = Some(document);
-        state.auction = Some(loaded);
+        *auction = Some(loaded);
     }
     Ok(())
 }
