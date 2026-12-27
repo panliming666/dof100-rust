@@ -2,7 +2,8 @@
 //! recomputes the next stage after the actual result and publishes its packets
 //! at the source boundary. No complete C4 transaction is created here.
 use super::{
-    AccountRecord, CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, StoreError, roles,
+    AccountRecord, CharacterRecord, NativeAccountSnapshot, NativeMysqlStore,
+    PreparedSessionCommand, StoreError, roles,
 };
 use crate::selection_switch::SelectionStagePlan;
 use mysql::{TxOpts, params, prelude::Queryable};
@@ -67,21 +68,62 @@ impl NativeMysqlStore {
         expected: &NativeAccountSnapshot,
         plan: &SelectionStagePlan,
     ) -> Result<PreparedSelectionStage, StoreError> {
-        if expected.account.id != plan.before.account_id
-            || plan.next.id != plan.before.id
-            || plan.next.account_id != plan.before.account_id
-            || plan.next.slot != plan.before.slot
-            || !expected.characters.iter().any(|row| row == &plan.before)
+        self.save_native_world_stage_inner(
+            expected,
+            &plan.before,
+            &plan.next,
+            &expected.globals,
+            plan.attempted,
+        )
+    }
+
+    /// Exactly one original SaveFile boundary shared by independent gameplay
+    /// stages. It publishes no packets and never joins an auction document.
+    pub fn save_native_world_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        globals: &Value,
+        attempted: bool,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        let result =
+            self.save_native_world_stage_inner(expected, before, next, globals, attempted)?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
+    fn save_native_world_stage_inner(
+        &self,
+        expected: &NativeAccountSnapshot,
+        before_row: &CharacterRecord,
+        next_row: &CharacterRecord,
+        next_globals: &Value,
+        attempted: bool,
+    ) -> Result<PreparedSelectionStage, StoreError> {
+        if expected.account.id != before_row.account_id
+            || next_row.id != before_row.id
+            || next_row.account_id != before_row.account_id
+            || next_row.slot != before_row.slot
+            || !next_globals.is_object()
+            || !expected.characters.iter().any(|row| row == before_row)
         {
             return Err(StoreError::InvalidRecord);
         }
-        if !plan.attempted {
-            if plan.next != plan.before {
+        if !attempted {
+            if next_row != before_row || next_globals != &expected.globals {
                 return Err(StoreError::InvalidRecord);
             }
             return Ok(PreparedSelectionStage {
                 snapshot: expected.clone(),
-                character: plan.before.clone(),
+                character: before_row.clone(),
                 attempted: false,
                 serialized_rows: Vec::new(),
             });
@@ -116,17 +158,19 @@ impl NativeMysqlStore {
             return Err(StoreError::RevisionConflict);
         }
         let before = roles::read_roles(&mut tx)?;
-        if !before.iter().any(|row| row == &plan.before) {
+        if !before.iter().any(|row| row == before_row) {
             return Err(StoreError::RevisionConflict);
         }
         let mut after = before.clone();
+        let mut serialization = expected.clone();
+        serialization.globals = next_globals.clone();
         let mut serialized_rows = Vec::new();
         for row in &mut after {
             let previous = row.clone();
-            if row.id == plan.before.id {
-                *row = plan.next.clone();
+            if row.id == before_row.id {
+                *row = next_row.clone();
             }
-            *row = physical_fixed_row(expected, row)?;
+            *row = physical_fixed_row(&serialization, row)?;
             if *row != previous {
                 let raw_before: String = tx
                     .exec_first(
@@ -144,10 +188,11 @@ impl NativeMysqlStore {
             }
         }
         let next = revision.checked_add(1).ok_or(StoreError::InvalidRecord)?;
-        tx.exec_drop(
-            "UPDATE cn100_world SET revision=:next WHERE singleton=1 AND revision=:old",
-            params! {"next"=>next,"old"=>revision},
-        )
+        if next_globals == &expected.globals {
+            tx.exec_drop("UPDATE cn100_world SET revision=:next WHERE singleton=1 AND revision=:old", params! {"next"=>next,"old"=>revision})
+        } else {
+            tx.exec_drop("UPDATE cn100_world SET revision=:next,globals_json=:globals WHERE singleton=1 AND revision=:old", params! {"next"=>next,"globals"=>next_globals.to_string(),"old"=>revision})
+        }
         .map_err(|_| StoreError::Unavailable)?;
         if tx.affected_rows() != 1 {
             return Err(StoreError::RevisionConflict);
@@ -160,13 +205,13 @@ impl NativeMysqlStore {
         characters.sort_by_key(|r| (r.slot, r.id));
         let character = characters
             .iter()
-            .find(|r| r.id == plan.before.id)
+            .find(|r| r.id == before_row.id)
             .cloned()
             .ok_or(StoreError::InvalidRecord)?;
         Ok(PreparedSelectionStage {
             snapshot: NativeAccountSnapshot {
                 revision: next,
-                globals,
+                globals: next_globals.clone(),
                 account,
                 characters,
             },
