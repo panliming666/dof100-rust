@@ -1442,7 +1442,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &mut writer,
                         1,
                         637,
-                        if session.account.is_some() && packet.body.is_empty() {
+                        if session.account.is_some()
+                            && session.selected.is_none()
+                            && matches!(session.room_runtime.phase.as_str(), "Connected" | "Roster")
+                            && packet.body.is_empty()
+                        {
                             &[1, 0]
                         } else {
                             &[0, 1, 0]

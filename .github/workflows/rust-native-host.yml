@@ -201,6 +201,8 @@ jobs:
           parity town_rest actual_csharp_town_rest_pause_zero_leave_profile_and_failed_saves town-rest-state NATIVE_TOWN_REST_STATE_CSHARP_PASS
           parity town_rest actual_csharp_town_stamina_paid_inactive_free_and_post_dispatch_order town-stamina NATIVE_TOWN_STAMINA_CSHARP_PASS
           parity town_rest actual_csharp_town_rest_reselect_heartbeat_and_failed_leave_network town-rest-network NATIVE_TOWN_REST_NETWORK_CSHARP_PASS
+          parity town_rest_host actual_csharp_town_rest_host_tcp_selection_payment_zero_and_failed_roster_leave town-rest-host-tcp NATIVE_TOWN_REST_HOST_TCP_PASS
+          require_marker CSHARP_TOWN_REST_HOST_SOURCE_PASS artifacts/auth/source.log
           parity town_rest_transaction actual_csharp_town_rest_atomic_payment_clock_save_failure_and_replay town-rest-transaction NATIVE_TOWN_REST_TRANSACTION_PASS
           parity town_rest_session actual_csharp_town_rest_session_profile_and_retreat_publish_once town-rest-profile-retreat NATIVE_TOWN_REST_PROFILE_RETREAT_CSHARP_PASS
           parity town_rest_session actual_csharp_town_rest_exit_readiness_profile_then_next_heartbeat town-rest-exit-readiness NATIVE_TOWN_REST_EXIT_READINESS_CSHARP_PASS
