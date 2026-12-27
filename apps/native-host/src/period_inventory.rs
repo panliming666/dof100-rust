@@ -480,10 +480,10 @@ pub fn plan_guide_reward_inventory(state: &Value, now: i64) -> Result<Option<Val
         Some(Value::Object(receipts)) => receipts.get("6404"),
         _ => return Err(StoreError::InvalidRecord),
     };
-    if let Some(value) = receipt.filter(|v| !v.is_null()) {
-        if value.as_bool().ok_or(StoreError::InvalidRecord)? {
-            return Ok(None);
-        }
+    if let Some(value) = receipt.filter(|v| !v.is_null())
+        && value.as_bool().ok_or(StoreError::InvalidRecord)?
+    {
+        return Ok(None);
     }
     const REWARD: i64 = 490014161;
     let mut items = effective_inventory(state, now);

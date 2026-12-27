@@ -236,8 +236,8 @@ fn commit_step(
     Ok(())
 }
 /// The currently implemented ordinary C4 migration chain, in original source
-/// order. Callers must separately account for source story-hunt/
-/// allowance paths before admitting their trigger states.
+/// order. The launcher configuration remains Legacy here. Callers must
+/// separately account for source story-hunt rewards before their admission.
 pub fn prepare_character(
     snapshot: &NativeAccountSnapshot,
     expected: &CharacterRecord,
@@ -262,6 +262,12 @@ pub fn prepare_character(
     }
     let after = NativeQuestCatalog::pinned()?.reconcile_accepted(&row)?;
     commit_step(snapshot, &mut row, after, now, &mut commits, "Accepted")?;
+    let (after, attempted) =
+        crate::selection_allowance::apply_room_and_diamond(snapshot, &row, now, true, false)?;
+    if attempted {
+        row = after;
+        commits.push("Perks");
+    }
     let after = AvatarOptionCatalog::pinned()?.normalize(&row)?;
     commit_step(snapshot, &mut row, after, now, &mut commits, "Avatar")?;
     let before_reset = row.state()?;
