@@ -16,7 +16,7 @@ fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
 
-fn commit_view(
+pub(crate) fn commit_view(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
 ) -> Result<Value, StoreError> {
@@ -103,23 +103,30 @@ pub fn commit_projection(
     {
         return Err(invalid());
     }
-    let state = next.state()?;
+    let mut normalized = next.clone();
+    let mut state = next.state()?;
+    // FixedMaterialStorage strips the source's positive runtime pool from every
+    // saved row. A formerly absent/null physical bag consequently becomes [].
+    let positive = snapshot
+        .globals
+        .get("AccountFixedMaterials")
+        .and_then(|v| v.get(&before.account_id))
+        .and_then(|v| v.get("Counts"))
+        .and_then(Value::as_array)
+        .is_some_and(|values| values.iter().any(|v| v.as_i64().is_some_and(|n| n > 0)));
+    if positive && state.get("inventory").is_none_or(Value::is_null) {
+        state["inventory"] = serde_json::json!([]);
+        normalized.state_json = state.to_string();
+    }
+    let next = &normalized;
     let mut gate = before.clone();
     // ReplaceFixedRows serializes only when a nonzero account view is inserted;
     // an all-zero pool retains the source's exact literal-key Has behavior.
-    if !gate.state_json.contains("\"skill_switch_cn\"")
+    if positive
+        && !gate.state_json.contains("\"skill_switch_cn\"")
         && before.state()?.get("skill_switch_cn").is_some()
     {
-        let positive = snapshot
-            .globals
-            .get("AccountFixedMaterials")
-            .and_then(|v| v.get(&before.account_id))
-            .and_then(|v| v.get("Counts"))
-            .and_then(Value::as_array)
-            .is_some_and(|values| values.iter().any(|v| v.as_i64().is_some_and(|n| n > 0)));
-        if positive {
-            gate.state_json = before.state()?.to_string();
-        }
+        gate.state_json = before.state()?.to_string();
     }
     if !commit_has_parts(&gate, &state) {
         return Ok(next.clone());

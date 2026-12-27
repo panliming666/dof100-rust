@@ -432,3 +432,52 @@ fn actual_csharp_selection_guide_reward_receipt_and_inventory_repair() {
         rejected
     );
 }
+
+#[test]
+#[ignore = "actual C# physical missing/null bag startup and account fixed-pool serialization; GitHub Actions only"]
+fn actual_csharp_selection_fixed_pool_commit_physical_bag_shape() {
+    let source = source();
+    let cases = source["Game"]["SelectionFixedShape"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 8);
+    let mut normalized = 0;
+    for case in cases {
+        let before = row(&case["Before"]);
+        let next = row(&case["Next"]);
+        let expected = row(&case["After"]);
+        let actual = commit_projection(
+            &snapshot(case),
+            &before,
+            &next,
+            case["Now"].as_i64().unwrap(),
+        )
+        .unwrap();
+        equal(&actual, &expected, case["Name"].as_str().unwrap());
+        let positive = case["FixedCount"].as_i64().unwrap() > 0;
+        for key in ["After", "DirectAfter", "PeerAfter", "PeerDirectAfter"] {
+            let state = row(&case[key]).state().unwrap();
+            if positive {
+                assert_eq!(
+                    state["inventory"],
+                    serde_json::json!([]),
+                    "original FixedMaterialStorage strips positive pool and leaves an empty physical bag {key}"
+                );
+            } else {
+                assert_eq!(
+                    state.get("inventory"),
+                    before.state().unwrap().get("inventory"),
+                    "original zero-pool serialization retains old missing/null bag {key}"
+                );
+            }
+        }
+        assert_eq!(case["Globals"], case["AfterGlobals"]);
+        normalized += usize::from(positive);
+    }
+    assert_eq!(normalized, 4);
+    println!(
+        "NATIVE_SELECTION_FIXED_SHAPE_CSHARP_PASS cases={} positive={} startup=actual commits=source direct-save=source sibling-effect=recorded pool=unchanged",
+        cases.len(),
+        normalized
+    );
+}
