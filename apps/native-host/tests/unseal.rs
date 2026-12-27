@@ -520,7 +520,49 @@ fn real_native_host_unseal_and_repeated_request() {
     assert!(through_barrier(&mut stream, &mut sequence).is_empty());
     assert_eq!(sql_row(&mut sql, initial.id), after);
     assert_eq!(revision(&mut sql), revision_after);
+    send(&mut stream, 3, &[0], &mut sequence);
+    assert_eq!(frame(&mut stream)[..3], [1, 3, 0]);
+    assert_eq!(
+        stream.read(&mut [0]).unwrap(),
+        0,
+        "old native connection closed"
+    );
+    drop(stream);
+    assert_eq!(
+        auth.login(
+            br#"{"account":"unseal_account","password":"unseal-test-only","mac":"aabbccddee10"}"#,
+            now
+        )
+        .unwrap()
+        .status,
+        200
+    );
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    stream.set_nodelay(true).unwrap();
+    let _ = frame(&mut stream);
+    let mut sequence = 0;
+    send(&mut stream, 585, &report, &mut sequence);
+    send(&mut stream, 1, &login, &mut sequence);
+    send(&mut stream, 8, &[], &mut sequence);
+    let roster = through_barrier(&mut stream, &mut sequence);
+    assert!(roster.iter().any(|f| f[..3] == [1, 1, 0] && f[16] == 1));
+    send(&mut stream, 4, &[0, 0], &mut sequence);
+    let entry = through_barrier(&mut stream, &mut sequence);
+    assert!(
+        entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1),
+        "relogin C4"
+    );
+    let reopened = sql_row(&mut sql, initial.id);
+    let state = reopened.state().unwrap();
+    assert_eq!(state["gold"], gold - 150);
+    assert_eq!(seal(&state, 9), actual);
+    send(&mut stream, 393, &request, &mut sequence);
+    assert!(through_barrier(&mut stream, &mut sequence).is_empty());
+    assert_eq!(sql_row(&mut sql, initial.id), reopened);
     drop(stream);
     game.stop();
-    println!("NATIVE_UNSEAL_TCP_PASS commits=1 repeated-silent=true");
+    println!("NATIVE_UNSEAL_TCP_PASS commits=1 repeated-silent=true relogin=true");
 }
