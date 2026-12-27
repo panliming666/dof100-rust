@@ -66,3 +66,14 @@ context 的 visible389 必须来自实际活动配置，不能固定 false；入
 事实与 UI SQL 两项 exact 串行复用隔离 `RUST_JOURNEY_TEST_DATABASE`，前缀 `dnf100_journey_rust_`。仅 AlreadyInitialized 时打开既有 schema，每例重置 authority；源读取统一限制 512MiB。
 普通3 C43 的 ground 输入明确记录为来自原掉落表的 authority fixture，掉落生成本身由普通3战斗专项验证；7115 对照由实际 C39 发布固定金币，不把受信测试输入称作本次随机掉落。
 源码变更本地只做格式化和静态检查，执行结果由主代理的 GitHub Actions 统一报告；本文件不把候选专项的存在视作运行通过。
+# C71共享缓存的真实Source与SQL衔接
+
+`NativeJourneyCardHandoffOracle.Read(connection,log,output,prototype)` 独立输出 `Game.JourneyCardHandoff`，原C4/C16普通3/C37后使用实际C71冻结单人结算轮、原满背包领取和真实SQL故障制造两种缓存差异，再在同一GameServer执行原Journey Fatigue5：
+
+- 确认写失败后，原 `DeliverStoryCardMailAsync` 成功确认角色队列，只在内存移除StoryCardDeliveries marker，SQL文档revision及payload都保持先前状态。
+- 邮件文档保存失败后，原缓存的NextId已经增加，持久文档仍旧NextId；后续Journey保存承接这个真实跳号，不悄悄从SQL加载回旧值。
+
+两条都导出完整Setup每步真实物理角色、内存/SQL文档及revision，随后Journey的原物理角色、world和两个文档视图/Shown/空帧。`CacheBefore` 与 `PersistedBefore` 在同一DocumentRevision下确有不同；Source的Journey新保存只动文档并使两个After相同。
+
+第三个Journey真库专项 `actual_csharp_journey_card_runtime_cache_handoff_revision_only_cas` 使用同一 `RUST_JOURNEY_TEST_DATABASE`，允许已初始化后open。它把Source持久视图导入SQL，把同revision的Source缓存视图传给 `JourneyDocument`/纯事实计划；必须与实际SourceAfter一致。额外用SQL读视图计算一次，强断言该结果与Source不同，证明重读会错误恢复marker或丢失NextId跳号。实际CAS只比revision、不比旧payload；保存后旧revision重试仍拒绝，世界/角色/账户UPDATE拒写触发器保持打开，全部其它权威和外账号不变。标记 `NATIVE_JOURNEY_CARD_HANDOFF_TRANSACTION_PASS`，Source标记 `CSHARP_JOURNEY_CARD_HANDOFF_SOURCE_PASS`。全部只由Actions执行。
+

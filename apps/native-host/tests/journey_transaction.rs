@@ -370,6 +370,160 @@ fn actual_csharp_journey_document_cas_fault_stale_owner_and_no_world_dependency(
     );
 }
 
+#[test]
+#[ignore = "actual original C71 cache/SQL divergence handed to Journey under the same document CAS; Actions only"]
+fn actual_csharp_journey_card_runtime_cache_handoff_revision_only_cas() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = source["Game"]["JourneyCardHandoff"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 2);
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let store = store();
+    let mut sql = sql();
+    let catalog = NativeJourneyCatalog::pinned().unwrap();
+    let mut confirmations = 0;
+    let mut gaps = 0;
+    for case in cases {
+        let runtime: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let physical: CharacterRecord =
+            serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+        assert_eq!(case["PhysicalBeforeRow"], case["PhysicalAfterRow"]);
+        assert_eq!(case["BeforeWorld"], case["AfterWorld"]);
+        assert_eq!(case["BeforeWorldRevision"], case["AfterWorldRevision"]);
+        assert!(case["Frames"].as_array().unwrap().is_empty());
+        assert_ne!(
+            case["PersistedBefore"], case["CacheBefore"],
+            "source C71 actually creates same-revision differing mailbox views"
+        );
+        assert_eq!(case["PersistedAfter"], case["CacheAfter"]);
+        let setup = case["Setup"].as_array().unwrap();
+        let kind = case["Kind"].as_str().unwrap();
+        if kind == "confirmation-cleanup-runtime-only" {
+            assert_eq!(setup.len(), 2);
+            assert_eq!(
+                setup[1]["BeforeDocumentRevision"],
+                setup[1]["AfterDocumentRevision"]
+            );
+            assert_ne!(setup[1]["CacheBefore"], setup[1]["CacheAfter"]);
+            assert_eq!(setup[1]["PersistedBefore"], setup[1]["PersistedAfter"]);
+            assert_eq!(
+                case["PersistedBefore"]["StoryCardDeliveries"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                case["CacheBefore"]["StoryCardDeliveries"]
+                    .as_array()
+                    .unwrap()
+                    .len()
+                    + 1
+            );
+            confirmations += 1;
+        } else {
+            assert_eq!(kind, "document-failure-keeps-NextId-gap");
+            assert_eq!(setup.len(), 1);
+            assert_eq!(
+                setup[0]["BeforeDocumentRevision"],
+                setup[0]["AfterDocumentRevision"]
+            );
+            assert!(
+                case["CacheBefore"]["NextId"].as_u64().unwrap()
+                    > case["PersistedBefore"]["NextId"].as_u64().unwrap()
+            );
+            gaps += 1;
+        }
+        let foreign = import(
+            &mut sql,
+            &account,
+            &physical,
+            &case["BeforeWorld"],
+            case["BeforeWorldRevision"].as_i64().unwrap(),
+        );
+        let revision = case["BeforeDocumentRevision"].as_i64().unwrap();
+        document(&mut sql, &case["PersistedBefore"], revision);
+        let initial = image(&mut sql);
+        untouched(&mut sql, true);
+        let persisted = store.load_journey_document().unwrap();
+        assert_eq!(persisted.document.as_ref(), Some(&case["PersistedBefore"]));
+        assert_eq!(persisted.revision, revision);
+        // This is the same version acquired by the original cache. Deliberate
+        // payload mismatch is valid; only the document revision is a CAS key.
+        let cached = JourneyDocument {
+            revision,
+            document: Some(case["CacheBefore"].clone()),
+        };
+        assert_ne!(cached, persisted);
+        let previous = shown(&case["ShownBefore"]);
+        let ctx = context(case, previous.as_ref());
+        let start = case["Now"].as_i64().unwrap();
+        let end = case["ClockAfter"].as_i64().unwrap();
+        assert!((start..=start + 60).contains(&end));
+        let now = (start..=end)
+            .find(|&now| {
+                catalog
+                    .plan_fact(
+                        cached.document.as_ref(),
+                        &runtime,
+                        &ctx,
+                        JourneyFact::Fatigue,
+                        now,
+                    )
+                    .unwrap()
+                    .is_some_and(|change| change.document == case["PersistedAfter"])
+            })
+            .unwrap();
+        let wrong = catalog
+            .plan_fact(
+                persisted.document.as_ref(),
+                &runtime,
+                &ctx,
+                JourneyFact::Fatigue,
+                now,
+            )
+            .unwrap()
+            .unwrap();
+        assert_ne!(
+            wrong.document, case["PersistedAfter"],
+            "reloading SQL loses original C71 runtime marker cleanup/NextId gap"
+        );
+        let result = store
+            .prepare_journey_fact(&cached, &runtime, &ctx, JourneyFact::Fatigue, now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            result.document.revision,
+            case["AfterDocumentRevision"].as_i64().unwrap()
+        );
+        assert_eq!(result.document.revision, revision + 1);
+        assert_eq!(
+            result.document.document.as_ref(),
+            Some(&case["PersistedAfter"])
+        );
+        assert_eq!(result.shown, shown(&case["ShownAfter"]));
+        let saved = store.load_journey_document().unwrap();
+        assert_eq!(saved, result.document);
+        let committed = image(&mut sql);
+        same_authority(&initial, &committed);
+        assert!(
+            matches!(
+                store.prepare_journey_fact(&cached, &runtime, &ctx, JourneyFact::Fatigue, now),
+                Err(StoreError::RevisionConflict)
+            ),
+            "source stale cache revision remains rejected after handoff"
+        );
+        assert_eq!(image(&mut sql), committed);
+        untouched(&mut sql, false);
+        assert_eq!(store.characters(&foreign.account_id).unwrap(), [foreign]);
+    }
+    assert_eq!((confirmations, gaps), (1, 1));
+    println!(
+        "NATIVE_JOURNEY_CARD_HANDOFF_TRANSACTION_PASS cases=2 source-C71-confirm-cache-cleanup={confirmations} failed-doc-NextId-gap={gaps} revision-only-CAS=true stale=blocked world-roles-accounts=unchanged"
+    );
+}
+
 fn packets(actual: &[EntryPacket], expected: &Value) {
     let expected = expected.as_array().unwrap();
     assert_eq!(actual.len(), expected.len());
