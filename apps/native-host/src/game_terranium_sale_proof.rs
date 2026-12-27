@@ -259,7 +259,7 @@ fn actual_csharp_terranium_sale_tcp() {
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
-    assert_eq!(source["Commits"], 13);
+    assert_eq!(source["Commits"], 14);
     assert_eq!(source["SendFaults"], 2);
     let db = std::env::var("RUST_TERRANIUM_SALE_DATABASE").unwrap();
     assert!(
@@ -290,7 +290,7 @@ fn actual_csharp_terranium_sale_tcp() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 40);
+    assert_eq!(cases.len(), 42);
     let mut commits = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
@@ -334,6 +334,21 @@ fn actual_csharp_terranium_sale_tcp() {
             &case["Before"],
             &format!("{name} query read-only"),
         );
+        if case["InvalidateWindow"].as_bool().unwrap() {
+            let mut clear = Vec::new();
+            if let Some(p) =
+                terranium_sale::query(&store, &context, &mut window, 885, &123u32.to_le_bytes())
+                    .unwrap()
+            {
+                clear.push(p);
+            }
+            compare_packets(&clear, &case["ClearFrames"], name);
+            compare(
+                &mut sql,
+                &case["Before"],
+                &format!("{name} invalidating query read-only"),
+            );
+        }
         let sale_now = if case["StaleWindow"].as_bool().unwrap() {
             now + 86400
         } else {
@@ -365,6 +380,13 @@ fn actual_csharp_terranium_sale_tcp() {
         let committed = case["Committed"].as_bool().unwrap();
         assert_eq!(outcome.saved.is_some(), committed, "{name} save");
         assert_eq!(outcome.update_roster, committed);
+        if case["StaleFresh"].as_bool().unwrap() {
+            let saved = outcome.saved.as_ref().unwrap();
+            assert_eq!(
+                crate::quests::accepted_ids(&saved.character.state().unwrap()).unwrap(),
+                vec![3181]
+            );
+        }
         commits += usize::from(committed);
         let mut packets = Vec::new();
         let mut attempts = 0;
@@ -385,7 +407,7 @@ fn actual_csharp_terranium_sale_tcp() {
         compare_packets(&packets, &case["Frames"], name);
         compare(&mut sql, &case["After"], name);
     }
-    assert_eq!(commits, 13);
+    assert_eq!(commits, 14);
     seed(&mut sql, &source["TcpInitial"]);
     let now = source["TcpNow"].as_u64().unwrap() * 1000;
     let clock = Arc::new(Clock(std::sync::atomic::AtomicU64::new(now)));
@@ -564,13 +586,13 @@ fn actual_csharp_terranium_sale_tcp() {
             stone(&prior) - stone(&after),
             sold(&after)
         ),
-        (6666, 1)
+        (6666, 1, 1)
     );
     assert_ne!(after.state().unwrap()["earring_trade_day"], source["Today"]);
     drop(first);
     drop(second);
     game.stop();
     println!(
-        "NATIVE_TERRANIUM_SALE_TCP_PASS cases=40 commits=13 sendFaults=2 tcp=14 raceWins=1 crossDay=1"
+        "NATIVE_TERRANIUM_SALE_TCP_PASS cases=42 commits=14 sendFaults=2 tcp=14 raceWins=1 crossDay=1"
     );
 }

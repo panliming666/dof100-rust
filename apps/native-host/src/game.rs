@@ -4467,6 +4467,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.owner_snapshot = Some(saved.snapshot.clone());
                         // Source special sale uses ApplyTicketRow (selected roster
                         // slot), while ordinary C22 updates Selected only.
+                        if outcome.update_roster {
+                            session.room_runtime.accepted_quests =
+                                crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                    .map_err(db)?;
+                        }
                         if outcome.update_roster
                             && let Some(row) = session
                                 .roster

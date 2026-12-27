@@ -73,7 +73,7 @@ async Task<byte[][]> Prefix(MemoryStream stream){using var capture=new MemoryStr
 
 
 var cases=new List<object>();int commits=0,sendFaults=0;
-async Task Case(string name,byte[] sale,bool ok,uint npc=609,int level=90,uint quest=5936,uint town=54,uint area=0,int x=863,int y=82,int ownerSold=0,int siblingSold=0,int ownerBought=0,int siblingBought=0,string? date=null,ushort queryOp=707,byte[]? queryBody=null,bool open=true,bool authed=true,string phase="Town",Action<JsonObject>? edit=null,bool saveFault=false,int failAfter=-1,bool staleWindow=false,int denyFrames=3){
+async Task Case(string name,byte[] sale,bool ok,uint npc=609,int level=90,uint quest=5936,uint town=54,uint area=0,int x=863,int y=82,int ownerSold=0,int siblingSold=0,int ownerBought=0,int siblingBought=0,string? date=null,ushort queryOp=707,byte[]? queryBody=null,bool open=true,bool authed=true,string phase="Town",Action<JsonObject>? edit=null,bool saveFault=false,int failAfter=-1,bool staleWindow=false,int denyFrames=3,bool staleFresh=false,bool invalidateWindow=false){
     var other=Seed(sibling,90,5936,siblingSold,siblingBought,date);
     var seed=Seed(role,level,quest,ownerSold,ownerBought,date,edit);
     var host=new GameServer(config,store,log,new AuthPending());using var stream=new FaultStream(-1);
@@ -82,6 +82,13 @@ async Task Case(string name,byte[] sale,bool ok,uint npc=609,int level=90,uint q
     var before=Snapshot();string raw=Physical();long rev=Revision();
     byte[] request=queryBody??Npc(npc);byte[][] queryFrames=open?await Dispatch(host,actor,stream,queryOp,request):[];
     if(Physical()!=raw)throw new InvalidOperationException("Source read query changed physical state "+name);
+    byte[][] clearFrames=invalidateWindow?await Dispatch(host,actor,stream,885,Npc(123)):[];
+    if(Physical()!=raw)throw new InvalidOperationException("Source invalidating query changed physical state "+name);
+    if(staleFresh){
+        var changed=JsonNode.Parse(seed.StateJson)!.AsObject();changed["accepted_quests"]=new JsonArray(3181);changed["gold"]=701;
+        if(commit.Invoke(store,[seed,changed.ToJsonString(),level])==null)throw new InvalidOperationException("Source fresh physical change");
+        before=Snapshot();raw=Physical();rev=Revision();
+    }
     if(staleWindow){
         // Original production window is first obtained by C707. An injected
         // prior-day window models the elapsed boundary without waiting a day.
@@ -99,8 +106,9 @@ async Task Case(string name,byte[] sale,bool ok,uint npc=609,int level=90,uint q
     if((failAfter>=0)!=failed||failed&&(frames.Length!=failAfter||!actor.TransportFailed))throw new InvalidOperationException("Source transport prefix "+name);
     if(ok){if(Revision()!=rev+1||failAfter<0&&(frames.Length!=2||frames[0][16]!=1))throw new InvalidOperationException("Source sale failed "+name);commits++;}
     else if(Physical()!=raw||frames.Length!=denyFrames||frames[0][16]!=0)throw new InvalidOperationException("Source denied sale changed state/frames "+name);
+    if(staleFresh&&(!actor.AcceptedQuests.SequenceEqual(new uint[]{3181})||actor.Selected==seed))throw new InvalidOperationException("Source fresh sale cache did not adopt accepted role");
     if(failed)sendFaults++;
-    cases.Add(new{Name=name,Body=sale,Before=before,After=Snapshot(),Selected=authed?seed:null,Frames=frames,QueryFrames=queryFrames,QueryOp=queryOp,QueryBody=request,Open=open,Authed=authed,Phase=phase,Town=town,Area=area,X=x,Y=y,Committed=ok,SaveFault=saveFault,FailAfter=failAfter,StaleWindow=staleWindow,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
+    cases.Add(new{Name=name,Body=sale,Before=before,After=Snapshot(),Selected=authed?seed:null,Frames=frames,QueryFrames=queryFrames,QueryOp=queryOp,QueryBody=request,ClearFrames=clearFrames,InvalidateWindow=invalidateWindow,Open=open,Authed=authed,Phase=phase,Town=town,Area=area,X=x,Y=y,Committed=ok,SaveFault=saveFault,FailAfter=failAfter,StaleWindow=staleWindow,StaleFresh=staleFresh,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
 }
 await Case("original-609-707",Sale(121,5),true,ownerBought:20,siblingBought:30,date:today);
 await Case("original-476-885",Sale(121,5,476),true,npc:476,level:87,quest:4840,town:31,area:3,x:873,y:200,queryOp:885);
@@ -120,6 +128,8 @@ await Case("no-window",Sale(121),false,open:false);
 await Case("window-wrong-shop",Sale(121,1,609,0),false);
 await Case("window-wrong-npc",Sale(121,1,476),false);
 await Case("window-yesterday",Sale(121),false,staleWindow:true);
+await Case("valid-query-then-unknown-invalidates",Sale(121),false,invalidateWindow:true);
+await Case("fresh-owned-row-special-cache",Sale(121),true,staleFresh:true);
 await Case("account-combined-cap",Sale(121,5),true,ownerSold:30,siblingSold:45,ownerBought:5,siblingBought:7,date:today);
 await Case("account-cap-over",Sale(121,6),false,ownerSold:30,siblingSold:45,date:today);
 await Case("cross-day-budget-reset",Sale(121,80),true,ownerSold:79,siblingSold:80,ownerBought:2000,siblingBought:800,date:yesterday);
