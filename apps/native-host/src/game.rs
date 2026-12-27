@@ -1335,41 +1335,31 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.owner_snapshot = Some(prepared.snapshot.clone());
                         session.roster = prepared.snapshot.characters.clone();
                     }
-                    writer.write_packet(
-                        MessageKey {
-                            class: outcome.reply.class,
-                            opcode: outcome.reply.opcode,
-                        },
-                        &outcome.reply.body,
-                        outcome.reply.compressed,
-                    )?;
-                    if let Some(prepared) = outcome.prepared {
-                        crate::skin_slot_unlock::publish_refresh(&prepared, &context, |packet| {
-                            if packet.class == 0 && packet.opcode == 2 && !packet.body.is_empty() {
-                                session.rest_cache = crate::town_rest_session::profile(
-                                    session.selected.as_ref(),
-                                    context.phase,
-                                    session.rest_cache.as_ref(),
-                                    services
-                                        .clock
-                                        .monotonic_millis()
-                                        .map_err(|_| StoreError::Unavailable)?,
-                                    true,
-                                )?;
-                            }
-                            writer
-                                .write_packet(
-                                    MessageKey {
-                                        class: packet.class,
-                                        opcode: packet.opcode,
-                                    },
-                                    &packet.body,
-                                    packet.compressed,
-                                )
-                                .map_err(|_| StoreError::Unavailable)
-                        })
-                        .map_err(db)?;
-                    }
+                    crate::skin_slot_unlock::publish_outcome(outcome, &context, |packet| {
+                        if packet.class == 0 && packet.opcode == 2 && !packet.body.is_empty() {
+                            session.rest_cache = crate::town_rest_session::profile(
+                                session.selected.as_ref(),
+                                context.phase,
+                                session.rest_cache.as_ref(),
+                                services
+                                    .clock
+                                    .monotonic_millis()
+                                    .map_err(|_| StoreError::Unavailable)?,
+                                true,
+                            )?;
+                        }
+                        writer
+                            .write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                            .map_err(|_| StoreError::Unavailable)
+                    })
+                    .map_err(db)?;
                 }
                 120 if session.account.is_some() => {
                     if let Some(row) = session.selected.as_ref() {

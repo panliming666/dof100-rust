@@ -6,6 +6,26 @@ use dof100_native_host::{
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::Value;
 
+struct FaultWriter {
+    fail_after: i64,
+    attempts: usize,
+    frames: Vec<Vec<u8>>,
+}
+impl std::io::Write for FaultWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let index = self.attempts;
+        self.attempts += 1;
+        if self.fail_after == index as i64 {
+            return Err(std::io::Error::other("Rust skin slot transport fault"));
+        }
+        self.frames.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn row(value: &Value) -> CharacterRecord {
     serde_json::from_value(value.clone()).unwrap()
 }
@@ -95,7 +115,7 @@ fn actual_csharp_skin_slot_source_sql_packets_and_event_guards() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 29);
+    assert_eq!(cases.len(), 36);
     let activity_path =
         std::env::temp_dir().join(format!("skin_slot_source_{}.json", std::process::id()));
     let mut success = 0;
@@ -131,45 +151,99 @@ fn actual_csharp_skin_slot_source_sql_packets_and_event_guards() {
             sql.query_drop("DROP TRIGGER skin_fault").unwrap();
         }
         let physical = sql_row(&mut sql, before.id);
-        let mut packets = vec![outcome.reply];
-        if let Some(prepared) = outcome.prepared {
+        if let Some(prepared) = outcome.prepared.as_ref() {
             success += 1;
             assert_eq!(prepared.character, physical);
+            assert_eq!(
+                row(&case["SelectedAfter"]).state().unwrap(),
+                expected_after.state().unwrap(),
+                "{name}: original logical Selected after save"
+            );
             assert_eq!(
                 physical.state().unwrap(),
                 expected_after.state().unwrap(),
                 "{name}: complete persisted character state"
             );
-            skin_slot_unlock::publish_refresh(&prepared, &context, |packet| {
-                packets.push(packet);
-                Ok::<(), StoreError>(())
-            })
-            .unwrap();
         } else {
             assert_eq!(physical, before, "{name}: no raw state change");
+            assert_eq!(
+                row(&case["SelectedAfter"]),
+                selected,
+                "{name}: original logical rejection unchanged"
+            );
             assert_eq!(
                 expected_after, before,
                 "{name}: original rejection has no state change"
             );
         }
+        let fail_after = case["SendFailureAfter"].as_i64().unwrap();
+        let mut writer = dof100_wire::NativeServerWriter::new(FaultWriter {
+            fail_after,
+            attempts: 0,
+            frames: Vec::new(),
+        });
+        let transport = skin_slot_unlock::publish_outcome(outcome, &context, |packet| {
+            writer
+                .write_packet(
+                    dof100_wire::MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
+                )
+                .map_err(|_| StoreError::Unavailable)
+        });
+        assert_eq!(transport.is_err(), fail_after >= 0);
+        assert_eq!(writer.failed(), case["TransportFailed"].as_bool().unwrap());
+        let sent = writer.into_inner();
         let frames = case["Frames"].as_array().unwrap();
-        assert_eq!(packets.len(), frames.len(), "{name}: frame count");
-        for (i, (packet, expected)) in packets.iter().zip(frames).enumerate() {
-            let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
+        assert_eq!(
+            sent.frames.len(),
+            frames.len(),
+            "{name}: exact source send prefix"
+        );
+        if fail_after >= 0 {
             assert_eq!(
-                (packet.class, packet.opcode, packet.compressed),
-                (
-                    expected[0],
-                    u16::from_le_bytes([expected[1], expected[2]]),
-                    expected[15] != 0
-                ),
-                "{name}: frame kind {i}"
+                sent.attempts,
+                case["WriteAttempts"].as_u64().unwrap() as usize
             );
+            assert_eq!(case["TransportError"], "IOException");
             assert_eq!(
-                packet.body,
-                expected[16..],
+                sql_row(&mut sql, before.id),
+                physical,
+                "{name}: committed coupon save survives failed send"
+            );
+        }
+        let mut source_next = None;
+        let mut rust_next = 0u16;
+        for (i, (actual, expected)) in sent.frames.iter().zip(frames).enumerate() {
+            let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
+            assert_eq!(&actual[..7], &expected[..7], "{name}: frame header {i}");
+            assert_eq!(
+                actual[13..],
+                expected[13..],
                 "{name}: complete frame body {i}"
             );
+            if actual[15] == 0 {
+                let source_sequence = u16::from_le_bytes(expected[11..13].try_into().unwrap());
+                let rust_sequence = u16::from_le_bytes(actual[11..13].try_into().unwrap());
+                assert_eq!(source_sequence, source_next.unwrap_or(source_sequence));
+                assert_eq!(rust_sequence, rust_next);
+                if fail_after >= 0 {
+                    assert_eq!(source_sequence, rust_sequence);
+                }
+                source_next = Some(source_sequence.wrapping_add(1));
+                rust_next = rust_next.wrapping_add(1);
+                for frame in [actual.as_slice(), expected.as_slice()] {
+                    assert_eq!(
+                        dof100_wire::checksum(&frame[11..]),
+                        u32::from_le_bytes(frame[7..11].try_into().unwrap())
+                    );
+                }
+            } else {
+                assert_eq!(actual, &expected);
+            }
         }
         assert_eq!(
             revision(&mut sql),
@@ -188,7 +262,7 @@ fn actual_csharp_skin_slot_source_sql_packets_and_event_guards() {
         );
     }
     std::fs::remove_file(activity_path).unwrap();
-    assert_eq!(success, 10);
+    assert_eq!(success, 17);
     println!(
         "NATIVE_SKIN_SLOT_SOURCE_PASS cases={} commits={success} real-mysql=true source-frames=exact",
         cases.len()
@@ -413,7 +487,52 @@ fn real_native_host_skin_slot_and_repeated_request() {
     assert_eq!(repeated[0][16..], [0, 0, 0, 33, 0]);
     assert_eq!(sql_row(&mut sql, initial.id), after);
     assert_eq!(revision(&mut sql), revision_after);
+    send(&mut stream, 3, &[0], &mut sequence);
+    let exited = frame(&mut stream);
+    assert_eq!(exited[..3], [1, 3, 0]);
+    assert_eq!(
+        stream.read(&mut [0]).unwrap(),
+        0,
+        "old native connection closed"
+    );
+    drop(stream);
+    assert_eq!(auth.login(br#"{"account":"skin_slot_account","password":"skin_slot-test-only","mac":"aabbccddee10"}"#,now).unwrap().status,200);
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    stream.set_nodelay(true).unwrap();
+    let _ = frame(&mut stream);
+    let mut sequence = 0;
+    send(&mut stream, 585, &report, &mut sequence);
+    send(&mut stream, 1, &login, &mut sequence);
+    send(&mut stream, 8, &[], &mut sequence);
+    let roster = through_barrier(&mut stream, &mut sequence);
+    assert!(roster.iter().any(|f| f[..3] == [1, 1, 0] && f[16] == 1));
+    send(&mut stream, 4, &[0, 0], &mut sequence);
+    let entry = through_barrier(&mut stream, &mut sequence);
+    assert!(
+        entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1),
+        "relogin C4"
+    );
+    let reopened = sql_row(&mut sql, initial.id);
+    let reopened_state = reopened.state().unwrap();
+    assert_eq!(reopened_state["ex_equip_slot_stat"], 51);
+    assert!(
+        reopened_state["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row == &serde_json::json!([65, 490703887, 1]))
+    );
+    send(&mut stream, 857, &[65, 0, 33, 0], &mut sequence);
+    let repeated = through_barrier(&mut stream, &mut sequence);
+    assert_eq!(repeated.len(), 1);
+    assert_eq!(repeated[0][16..], [0, 0, 0, 33, 0]);
+    assert_eq!(sql_row(&mut sql, initial.id), reopened);
     drop(stream);
     game.stop();
-    println!("NATIVE_SKIN_SLOT_TCP_PASS commits=1 routes=857,507 repeated-rejected=true");
+    println!(
+        "NATIVE_SKIN_SLOT_TCP_PASS commits=1 routes=857,507 repeated-rejected=true relogin=true"
+    );
 }

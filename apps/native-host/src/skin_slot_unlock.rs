@@ -322,3 +322,21 @@ where
         detailed_actor(row, &actor, true, context.now)?,
     ))
 }
+
+/// ACK and each refresh form one ordered publication prefix after a successful
+/// save. This is also the one production entry for rejected command replies.
+pub fn publish_outcome<E>(
+    outcome: Outcome,
+    context: &Context<'_>,
+    mut publish: impl FnMut(EntryPacket) -> Result<(), E>,
+) -> Result<(), E>
+where
+    E: From<StoreError>,
+{
+    publish(outcome.reply)?;
+    if let Some(prepared) = outcome.prepared {
+        publish_refresh(&prepared, context, publish)
+    } else {
+        Ok(())
+    }
+}

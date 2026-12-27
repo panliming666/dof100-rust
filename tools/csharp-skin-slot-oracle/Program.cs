@@ -44,7 +44,7 @@ byte[] Action(int slot){var body=new byte[19];BitConverter.GetBytes((ushort)slot
 var cases=new List<object>();
 var activity=store.ActivitySwitches;
 var ranges=new[]{490700411,490703887,490020769,490022060}.Select(item=>new{Item=item,Range=CharStore.CategoryRange(item).Start}).ToArray();
-async Task Case(string name,int item,int slot,ushort target=33,int count=1,Action<JsonObject>? change=null,byte[]? body=null,bool action=false,bool owner=true,bool fault=false,bool retry=false,bool event601=false,bool event2557=false,bool master=true,string phase="Town",bool special=false){
+async Task Case(string name,int item,int slot,ushort target=33,int count=1,Action<JsonObject>? change=null,byte[]? body=null,bool action=false,bool owner=true,bool fault=false,bool retry=false,bool event601=false,bool event2557=false,bool master=true,string phase="Town",bool special=false,int failAfter=-1){
     var old=activity.Read();activity.Update(old.Revision,master,[new(601,"像素勇士大创造",event601),new(2557,"飞空艇传说",event2557)]);
     var actual=store.FindCharacter(role.Id)!;
     var state=JsonNode.Parse(actual.StateJson)!.AsObject();
@@ -56,7 +56,7 @@ async Task Case(string name,int item,int slot,ushort target=33,int count=1,Actio
     state["unknown_test"]=new JsonObject{{"retained",123}};
     change?.Invoke(state);
     var seeded=(CharRow?)commitState.Invoke(store,[actual,state.ToJsonString()])??throw new InvalidDataException("Source seed "+name);
-    using var stream=new MemoryStream();
+    using var stream=new FaultStream(failAfter);
     var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=seeded,Roster=store.ListCharacters(seeded.AccountId),Phase=phase,Town=38,Area=1,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
     if(special)s.SpecialRunKind=1;
     if(owner)online[seeded.Id]=s;
@@ -65,11 +65,14 @@ async Task Case(string name,int item,int slot,ushort target=33,int count=1,Actio
         var before=Physical(role.Id);var beforeSibling=Physical(sibling.Id);var beforeWorld=World();var logical=s.Selected;
         if(fail)Sql("CREATE TRIGGER skin_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='skin slot save fault'");
         stream.SetLength(0);stream.Position=0;
+        string? transportError=null;
         try{await(Task)handler.Invoke(game,[stream,s,request,action])!;}
+        catch(IOException error)when(failAfter>=0){transportError=error.GetType().Name;}
         finally{if(fail)Sql("DROP TRIGGER skin_fault");}
-        stream.Position=0;var frames=new List<byte[]>();
-        while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
-        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,Request=request,Opcode=action?507:857,Phase=phase,OrdinaryChannel=!special,VisibleEvents=activity.VisibleEventIds().Where(i=>i is 601 or 2557).ToArray(),Activity=activity.Read(),Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Item=item,Slot=slot,Account=Account()};
+        if(failAfter>=0 && (transportError==null || !s.TransportFailed || stream.CanWrite))throw new InvalidDataException("Source cosmetic transport failure not reached "+name);
+        using var copy=new MemoryStream(stream.ToArray(),writable:false);var frames=new List<byte[]>();
+        while(copy.Position<copy.Length)frames.Add(await Wire.ReadServerFrameAsync(copy,CancellationToken.None));
+        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,Request=request,Opcode=action?507:857,Phase=phase,OrdinaryChannel=!special,VisibleEvents=activity.VisibleEventIds().Where(i=>i is 601 or 2557).ToArray(),Activity=activity.Read(),Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Item=item,Slot=slot,Account=Account()};
     }
     cases.Add(await Call("first",fault));
     if(retry)cases.Add(await Call("retry",false));
@@ -104,5 +107,15 @@ await Case("locked-expansion",490703887,120);
 // Keep the unknown data preservation on the other source SQL cases, while
 // exercising native dev C4 on a separate normal source row (M1 admission).
 await Case("tcp-clean",490703887,65,count:2,change:s=>s.Remove("unknown_test"));
+for(int index=0;index<7;index++)await Case("transport-"+index,490703887,65,count:2,action:index%2==0,failAfter:index);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,Ranges=ranges}));
 Console.WriteLine($"CSHARP_SKIN_SLOT_SOURCE_PASS cases={cases.Count}");
+
+sealed class FaultStream(int failAfter):MemoryStream {
+    public int Attempts;
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){
+        int index=Attempts++;
+        if(index==failAfter)throw new IOException("Source skin slot transport fault");
+        return base.WriteAsync(buffer,token);
+    }
+}
