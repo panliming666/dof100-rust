@@ -447,9 +447,21 @@ fn source_town_area_precheck() {
             compare_list(&scope, &json!(want), owner);
             let r = store.characters(owner).unwrap().remove(0);
             let state = r.state().unwrap();
+            let original: CharacterRecord = e["After"]["Characters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|raw| serde_json::from_str::<CharacterRecord>(raw.as_str().unwrap()).unwrap())
+                .find(|r| r.account_id == owner)
+                .unwrap();
             assert_eq!(
-                state["last_public_town"]["Town"],
-                if owner == "homea" { 39 } else { 38 }
+                state["last_public_town"],
+                original.state().unwrap()["last_public_town"]
+            );
+            assert_eq!(
+                after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
+                e["After"]["Revision"].as_i64().unwrap()
+                    - e["Before"]["Revision"].as_i64().unwrap()
             );
             moves.push(json!({"Account":owner,"Body":e["Body"],"Before":before,"After":after,"Frames":encode(&scope)}));
         }

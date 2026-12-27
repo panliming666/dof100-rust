@@ -146,9 +146,18 @@ jobs:
           for a,b in zip(src['Moves'],rust['Moves']):
               assert a['Account']==b['Account']
               assert [x for x in payloads(a['Frames']) if op(x) in (23,24)]==payloads(b['Frames'])
-              for e in (a,b):
-                  row=next(r for r in map(json.loads,e['After']['Characters']) if r['AccountId']==e['Account'])
-                  assert json.loads(row['StateJson'])['last_public_town']['Town']==(39 if e['Account']=='homea' else 38)
+              def saved(e,side):
+                  row=next(r for r in map(json.loads,e[side]['Characters']) if r['AccountId']==e['Account'])
+                  return json.loads(row['StateJson'])['last_public_town']
+              expected_runtime=39 if a['Account']=='homea' else 38
+              assert a['AfterRuntime']['Town']==expected_runtime and a['AfterRuntime']['Area']==0 and not a['AfterRuntime']['InLoginRoom']
+              # The direct explicit Elvengard transition leaves the physical
+              # saved public home untouched in this actual source location;
+              # the source automatic restore instead performs its one save.
+              desired={'Town':39,'Area':0,'X':582 if expected_runtime==39 else 600,'Y':177 if expected_runtime==39 else 220,'Dir':5}
+              assert saved(a,'Before')==saved(b,'Before')=={'Town':39,'Area':0,'X':600,'Y':220,'Dir':5}
+              assert saved(a,'After')==saved(b,'After')==desired
+              assert a['After']['Revision']-a['Before']['Revision']==b['After']['Revision']-b['Before']['Revision']==int(expected_runtime==39)
           for a,b in zip(src['Boundaries'],rust['Boundaries']):
               assert (a['Account'],a['Index'],a['Success'],a['Body'])==(b['Account'],b['Index'],b['Success'],b['Body'])
               assert payloads(a['Frames'])==payloads(b['Frames']) and wire(a['FailedFrame'])==wire(b['FailedFrame'])
