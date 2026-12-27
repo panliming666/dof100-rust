@@ -264,6 +264,9 @@ fn actual_csharp_ordinary_three_settlement_staged_sql_revive_publish_and_failure
             let command = command(&body, case);
             let input = &case["Inputs"];
             let throws = !case["Exception"].is_null();
+            let source_writes =
+                case["RevisionAfter"].as_i64().unwrap() - case["RevisionBefore"].as_i64().unwrap();
+            assert!(matches!(source_writes, 0 | 1));
             let active = case["BeforeRuntime"]["SettlementStarted"] == true
                 && case["BeforeRuntime"]["SettlementPublished"] == false;
             let mut matched = false;
@@ -351,7 +354,7 @@ fn actual_csharp_ordinary_three_settlement_staged_sql_revive_publish_and_failure
                     && native_world::normalized(store.world_globals().unwrap())
                         == native_world::normalized(case["AfterWorld"].clone())
                     && packets(&frames, &case["Frames"])
-                    && revision(&mut db) == 1000 + i64::from(active && !throws)
+                    && revision(&mut db) == 1000 + source_writes
                     && result.state.adventure.last_mastery_experience
                         == case["MasteryAfter"].as_u64().unwrap();
                 if example.is_none() {
