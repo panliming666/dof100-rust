@@ -489,7 +489,7 @@ fn fault_matrix(store: &NativeMysqlStore, sql: &mut Conn, account: &AccountRecor
                 body: &decode(&case["Body"]),
                 now,
                 blade_song_open: false,
-                solo_stable: true,
+                audience: branch_command::BranchAudience::Solo,
                 adventure: Some(&cache),
                 guild: (0, 0),
                 activity: &activity,
@@ -569,6 +569,7 @@ fn fault_matrix(store: &NativeMysqlStore, sql: &mut Conn, account: &AccountRecor
                         packet.compressed,
                     )
                 },
+                |_, _| Ok(()),
             )
         })();
         if sql_fault {

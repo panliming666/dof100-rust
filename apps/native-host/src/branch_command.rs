@@ -15,6 +15,12 @@ use crate::{
 };
 use std::io;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BranchAudience {
+    Solo,
+    StableAccountPeers,
+    Unsupported,
+}
 pub struct BranchScope<'a> {
     pub selected: Option<&'a CharacterRecord>,
     pub authority: Option<&'a RequestedRoster>,
@@ -24,9 +30,9 @@ pub struct BranchScope<'a> {
     pub body: &'a [u8],
     pub now: i64,
     pub blade_song_open: bool,
-    /// The admitted ordinary branch has no other online account actor or
-    /// pending Arad timer. Those source fanouts/timer mutations are separate.
-    pub solo_stable: bool,
+    /// Ordinary unchanged-profile, no-timer account scope. A verified
+    /// current selected sibling has the original separate Arad/HUD fanout.
+    pub audience: BranchAudience,
     pub adventure: Option<&'a AdventureSession>,
     pub guild: (u32, u32),
     pub activity: &'a ConfiguredQuestActivity,
@@ -102,6 +108,7 @@ fn prospective_adventure(
     next: &CharacterRecord,
     cache: &AdventureSession,
     now: i64,
+    peers: bool,
 ) -> Result<(), StoreError> {
     if cache.owner != next.id || cache.day != crate::journey::service_day(now)? {
         return Err(StoreError::InvalidRecord);
@@ -131,6 +138,7 @@ fn prospective_adventure(
         catalog.refresh_roster(&candidate, now, crate::arad_catalog::AradCatalog::pinned()?)?;
     if catalog.has_unclaimed_awards(&refreshed.account)?
         || AdventureProgress::read(&candidate, now)? != cache.progress
+        || peers && catalog.notification1763(&refreshed.account, false)? != cache.challenges
     {
         return Err(StoreError::InvalidRecord);
     }
@@ -169,7 +177,7 @@ pub fn execute(
         });
     }
     let attempt = (|| {
-        if !scope.solo_stable
+        if scope.audience == BranchAudience::Unsupported
             || logical.state_json.contains("\"skill_switch_cn\"")
             || fixed_view_revision(&snapshot, &row.account_id)?
                 != scope.authority.and_then(|a| a.fixed_revision)
@@ -190,7 +198,13 @@ pub fn execute(
         let next = source_selected_physical(&snapshot, &next)?;
         let next = commit_projection(&snapshot, before, &next, scope.now)?;
         if let Some(cache) = scope.adventure {
-            prospective_adventure(&snapshot, &next, cache, scope.now)?;
+            prospective_adventure(
+                &snapshot,
+                &next,
+                cache,
+                scope.now,
+                scope.audience == BranchAudience::StableAccountPeers,
+            )?;
         }
         // Validate the known supported projection before the irrevocable
         // role commit; packets are still built again from the actual saved row.
@@ -223,6 +237,11 @@ pub fn execute(
 /// The source calls AradAction(1395) after the core branch ACK/actor/skill/
 /// quest frames, then publishes the Adventure profile with a forced roster
 /// challenge refresh. These are separate original save/send boundaries.
+pub enum BranchPeerPublication<'a> {
+    Arad(&'a [EntryPacket]),
+    ChangedChallenges,
+    Profile,
+}
 pub fn publish_adventure(
     store: &NativeMysqlStore,
     snapshot: &mut NativeAccountSnapshot,
@@ -230,6 +249,7 @@ pub fn publish_adventure(
     row: &CharacterRecord,
     now: i64,
     mut send: impl FnMut(&EntryPacket) -> io::Result<()>,
+    mut share: impl FnMut(BranchPeerPublication<'_>, &NativeAccountSnapshot) -> io::Result<()>,
 ) -> io::Result<()> {
     if cache.owner != row.id {
         return Ok(());
@@ -241,6 +261,7 @@ pub fn publish_adventure(
     match store.prepare_arad_overview_selected(row, &logical, now, true, 0) {
         Ok(prepared) => {
             *snapshot = prepared.snapshot;
+            let mut arad = Vec::new();
             for op in [1880, 1879] {
                 let body = prepared
                     .notifications
@@ -253,8 +274,10 @@ pub fn publish_adventure(
                 // transport errors for these two Arad frames. A retired
                 // writer refuses later bytes, but the following original
                 // Challenge/Profile stage still executes.
-                let _ = send(&packet(0, op, body));
+                arad.push(packet(0, op, body));
+                let _ = send(arad.last().expect("just appended original Arad frame"));
             }
+            share(BranchPeerPublication::Arad(&arad), snapshot)?;
         }
         Err(StoreError::RevisionConflict | StoreError::InvalidRecord) => {}
         Err(e) => return Err(io::Error::other(e)),
@@ -284,10 +307,14 @@ pub fn publish_adventure(
     let body = catalog
         .notification1763(&plan.account, false)
         .map_err(io::Error::other)?;
-    for p in challenge_changes(&cache.challenges, &body).map_err(io::Error::other)? {
-        send(&p)?;
+    let changed = challenge_changes(&cache.challenges, &body).map_err(io::Error::other)?;
+    for p in &changed {
+        send(p)?;
     }
     cache.challenges = body;
+    if !changed.is_empty() {
+        share(BranchPeerPublication::ChangedChallenges, snapshot)?;
+    }
     let progress = AdventureProgress::read(snapshot, now).map_err(io::Error::other)?;
     if progress != cache.progress {
         return Err(io::Error::other(
@@ -300,5 +327,6 @@ pub fn publish_adventure(
         0,
         1331,
         profile.info_body(row.id, false).map_err(io::Error::other)?,
-    ))
+    ))?;
+    share(BranchPeerPublication::Profile, snapshot)
 }

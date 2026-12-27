@@ -154,6 +154,46 @@ impl PeerEndpoint {
             state.adventure = None;
         }
     }
+    /// Original C1880 Arad hero-change notifications sent to an already
+    /// selected current account sibling. The admitted ordinary Arad region
+    /// is zero; these two account-roster bodies have no per-role actor fields.
+    pub(crate) fn send_branch_arad(
+        &self,
+        binding: &OwnerBinding,
+        packets: &[crate::town_entry::EntryPacket],
+    ) -> io::Result<bool> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("online publication state"))?;
+        if state.binding.as_ref() != Some(binding)
+            || self.writer.retired()
+            || state
+                .adventure
+                .as_ref()
+                .is_none_or(|c| c.owner != binding.character)
+        {
+            return Ok(false);
+        }
+        if !packets
+            .iter()
+            .map(|p| (p.class, p.opcode, p.compressed))
+            .eq([(0, 1880, false), (0, 1879, false)])
+        {
+            return Err(io::Error::other("original branch Arad pair"));
+        }
+        for p in packets {
+            self.writer.write_packet(
+                MessageKey {
+                    class: p.class,
+                    opcode: p.opcode,
+                },
+                &p.body,
+                p.compressed,
+            )?;
+        }
+        Ok(true)
+    }
     /// Only an unchanged-level account profile (including C4 and Journey coin
     /// materials) is admitted here. A changed adventure level needs the separate actor/
     /// skill publication and must not be misrepresented as this narrow flow.

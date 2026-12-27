@@ -2465,6 +2465,128 @@ fn share_account_profile(
     Ok(())
 }
 
+type BranchPeer = (Arc<PeerEndpoint>, crate::online_delivery::OwnerBinding);
+
+fn collect_branch_peers(
+    session: &Session,
+    services: &Services,
+    origin: Option<&crate::adventure_session::AdventureSession>,
+) -> io::Result<(crate::branch_command::BranchAudience, Vec<BranchPeer>)> {
+    use crate::branch_command::BranchAudience;
+    let Some(origin) = origin.filter(|cache| {
+        session
+            .selected
+            .as_ref()
+            .is_some_and(|row| row.id == cache.owner)
+    }) else {
+        return Ok((BranchAudience::Unsupported, vec![]));
+    };
+    let Some(account) = session.account.as_deref() else {
+        return Ok((BranchAudience::Unsupported, vec![]));
+    };
+    if session.arad_refresh_at != 0 {
+        return Ok((BranchAudience::Unsupported, vec![]));
+    }
+    let candidates = {
+        let online = services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?;
+        let endpoints = services
+            .peer_endpoints
+            .lock()
+            .map_err(|_| io::Error::other("peer registry lock"))?;
+        online
+            .iter()
+            .filter(|(_, peer)| **peer != session.peer)
+            .map(|(&id, peer)| (id, endpoints.get(peer).cloned()))
+            .collect::<Vec<_>>()
+    };
+    let mut admitted = Vec::new();
+    for (id, endpoint) in candidates {
+        let known = session
+            .roster
+            .iter()
+            .any(|r| r.id == id && r.account_id == account);
+        let Some(endpoint) = endpoint else {
+            if known {
+                return Ok((BranchAudience::Unsupported, vec![]));
+            }
+            continue;
+        };
+        if endpoint.writer.retired() {
+            continue;
+        }
+        let Some(binding) = endpoint.binding().map_err(db)? else {
+            if known {
+                return Ok((BranchAudience::Unsupported, vec![]));
+            }
+            continue;
+        };
+        if binding.account != account {
+            continue;
+        }
+        if binding.character != id
+            || !endpoint.adventure().map_err(db)?.is_some_and(|cache| {
+                cache.owner == id
+                    && cache.day == origin.day
+                    && cache.progress == origin.progress
+                    && cache.challenges == origin.challenges
+            })
+        {
+            return Ok((BranchAudience::Unsupported, vec![]));
+        }
+        admitted.push((endpoint, binding));
+    }
+    Ok((
+        if admitted.is_empty() {
+            BranchAudience::Solo
+        } else {
+            BranchAudience::StableAccountPeers
+        },
+        admitted,
+    ))
+}
+fn share_branch_peers(
+    peers: &[BranchPeer],
+    services: &Services,
+    publication: crate::branch_command::BranchPeerPublication<'_>,
+    snapshot: &crate::store::NativeAccountSnapshot,
+    now: i64,
+) -> io::Result<()> {
+    use crate::branch_command::BranchPeerPublication;
+    if matches!(&publication, BranchPeerPublication::ChangedChallenges) && !peers.is_empty() {
+        // The admitted sibling branch preflight forbids a changed challenge
+        // list; that separate source grant/broadcast has not been opened.
+        return Err(io::Error::other("unadmitted branch challenge fanout"));
+    }
+    for (endpoint, binding) in peers {
+        if snapshot.account.id != binding.account
+            || !snapshot
+                .characters
+                .iter()
+                .any(|row| row.id == binding.character && row.account_id == binding.account)
+        {
+            continue;
+        }
+        let result = match &publication {
+            BranchPeerPublication::Arad(packets) => endpoint.send_branch_arad(binding, packets),
+            BranchPeerPublication::Profile => endpoint.share_materials(binding, snapshot, now),
+            BranchPeerPublication::ChangedChallenges => continue,
+        };
+        if let Err(error) = result {
+            if endpoint.writer.retired() {
+                services
+                    .peer_delivery_failures
+                    .fetch_add(1, Ordering::AcqRel);
+                endpoint.retire();
+            } else {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
     let remote_ip = stream.peer_addr()?.ip();
     stream.set_nodelay(true)?;
@@ -3809,17 +3931,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .as_ref()
                         .and_then(|row| session.roster_authority.get(&row.id));
                     let mut adventure = session.endpoint.adventure().map_err(db)?;
-                    let other_online = {
-                        let online = services
-                            .online
-                            .lock()
-                            .map_err(|_| io::Error::other("online session lock"))?;
-                        session.roster.iter().any(|row| {
-                            online
-                                .get(&row.id)
-                                .is_some_and(|peer| *peer != session.peer)
-                        })
-                    };
+                    let (audience, branch_peers) =
+                        collect_branch_peers(&session, services, adventure.as_ref())?;
                     let activity = crate::quest_abandon::configured_quest_activity(
                         services.activity_file.as_deref(),
                     )
@@ -3840,9 +3953,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             body: &packet.body,
                             now: (now / 1000) as i64,
                             blade_song_open,
-                            solo_stable: !other_online
-                                && session.arad_refresh_at == 0
-                                && adventure.is_some(),
+                            audience,
                             adventure: adventure.as_ref(),
                             guild: (session.scene_guild, session.scene_circle),
                             activity: &activity,
@@ -3899,6 +4010,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                     },
                                     &response.body,
                                     response.compressed,
+                                )
+                            },
+                            |publication, snapshot| {
+                                share_branch_peers(
+                                    &branch_peers,
+                                    services,
+                                    publication,
+                                    snapshot,
+                                    (now / 1000) as i64,
                                 )
                             },
                         );
@@ -5212,3 +5332,7 @@ mod game_guild_ranking_detail_proof;
 #[cfg(test)]
 #[path = "game_quest_abandon_owner_proof.rs"]
 mod game_quest_abandon_owner_proof;
+
+#[cfg(test)]
+#[path = "game_first_branch_peer_proof.rs"]
+mod game_first_branch_peer_proof;
