@@ -2,7 +2,7 @@ name: Native host focused source parity
 
 on:
   push:
-    branches: [dev, 'integration/**']
+    branches: [dev, 'integration/**', 'ci/cards-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
@@ -31,13 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - profile: selection
-            schema_code: '1'
-          - profile: combat
-            schema_code: '2'
-          - profile: cards
-            schema_code: '3'
+        include: ${{ fromJSON(startsWith(github.ref, 'refs/heads/ci/cards-') && '[{"profile":"cards","schema_code":"3"}]' || '[{"profile":"selection","schema_code":"1"},{"profile":"combat","schema_code":"2"},{"profile":"cards","schema_code":"3"}]') }}
     env:
       PROFILE: ${{ matrix.profile }}
       SCHEMA_CODE: ${{ matrix.schema_code }}
@@ -342,6 +336,8 @@ jobs:
               test "$parity_count" = 15
               ;;
             cards)
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_settlement_recovery_tcp ordinary-settlement-recovery-tcp NATIVE_ORDINARY_SETTLEMENT_RECOVERY_TCP_PASS CSHARP_ORDINARY_SETTLEMENT_RECOVERY_SOURCE_PASS
+              test "$parity_failures" = 0
               parity ordinary3_settlement actual_csharp_ordinary_three_settlement_card_pools_and_packet_components ordinary3-settlement-components RUST_ORDINARY3_SETTLEMENT_COMPONENT_SOURCE_PASS CSHARP_ORDINARY3_CARD_UI_SOURCE_PASS
               parity ordinary3_settlement actual_csharp_ordinary_three_settlement_experience_cards_and_partial_failure ordinary3-settlement-core RUST_ORDINARY3_SETTLEMENT_CORE_SOURCE_PASS CSHARP_ORDINARY3_SETTLEMENT_SOURCE_PASS
               parity ordinary3_settlement actual_csharp_ordinary_three_card_scroll_layout_deadline_and_owner_replay ordinary3-card-ui RUST_ORDINARY3_CARD_UI_SOURCE_PASS CSHARP_ORDINARY3_CARD_UI_SOURCE_PASS
@@ -384,7 +380,6 @@ jobs:
               grep -F CSHARP_ORDINARY_DUNGEON9_LOW_SOURCE_PASS "$evidence/source.log"
               grep -F CSHARP_ORDINARY_DUNGEON9_FATIGUE_SOURCE_PASS "$evidence/source.log"
               grep -F CSHARP_ORDINARY_DUNGEON9_LOOT_SOURCE_PASS "$evidence/source.log"
-              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_settlement_recovery_tcp ordinary-settlement-recovery-tcp NATIVE_ORDINARY_SETTLEMENT_RECOVERY_TCP_PASS CSHARP_ORDINARY_SETTLEMENT_RECOVERY_SOURCE_PASS
               test "$parity_count" = 29
               ;;
             *) exit 2 ;;
