@@ -49,11 +49,22 @@ internal static class NativeCareerPreviewOracle
         var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
         var predispatch=typeof(GameServer).GetMethod("HandleCareerPreviewAsync",Private)!;
         var cases=new List<object>();var gates=new List<object>();
-        foreach(int variant in new[]{0,1})
+        foreach(int variant in new[]{-1,0,1})
         {
             var fixture=NativeGameOracle.PreviewStore(options.ConnectionString,log,Path.Combine(Path.GetDirectoryName(output)!,"career-preview"));
             var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
-            var row=NativeSwitchLoadingOracle.Seed(fixture.Store,prototype,variant);
+            CharRow row;
+            if(variant==-1)
+            {
+                row=fixture.Store.FindCharacter(prototype.Id)!;
+                var root=System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)!.AsObject();
+                root["level"]=100;root["grow_type"]=0x11;root["tutorial_finished"]=true;
+                root["exp"]=CharStore.TotalExpForLevel(100);
+                root["skills"]=JsonSerializer.SerializeToNode(SkillBranches.Initial(0x11,100,0));
+                var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
+                row=(CharRow)(commit.Invoke(fixture.Store,[row,root.ToJsonString(),100])??throw new InvalidDataException("Ordinary successful role seed"));
+            }
+            else row=NativeSwitchLoadingOracle.Seed(fixture.Store,prototype,variant);
             if(variant==1)
             {
                 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;

@@ -77,6 +77,11 @@ fn compare(packets: &[Vec<u8>], expected: &Value, label: &str) {
             u32::from_le_bytes(p[7..11].try_into().unwrap()),
             "{label} frame checksum"
         );
+        assert_eq!(
+            dof100_wire::checksum(&e[11..]),
+            u32::from_le_bytes(e[7..11].try_into().unwrap()),
+            "{label} source frame checksum"
+        );
         if p[0] == 0 && opcode(&p) == 29 {
             for frame in [&p, &e] {
                 assert_eq!(frame.len(), 39);
@@ -87,7 +92,12 @@ fn compare(packets: &[Vec<u8>], expected: &Value, label: &str) {
         // Actual C4 fixture starts with a real login/roster transport while
         // source is an already authenticated connection. Only normalize the
         // transport sequence and independently verified checksum.
-        p[11..16].copy_from_slice(&e[11..16]);
+        assert_eq!(
+            &p[13..16],
+            &e[13..16],
+            "{label} reserved/compression header"
+        );
+        p[11..13].copy_from_slice(&e[11..13]);
         let checksum = dof100_wire::checksum(&p[11..]);
         p[7..11].copy_from_slice(&checksum.to_le_bytes());
         entry_frame::compare_entry_frame(p, e, &format!("{label} packet {index}"));
@@ -177,6 +187,7 @@ fn join(
         .unwrap();
     let _welcome = frame(&mut stream).unwrap();
     let mut seq = 0;
+    eprintln!("native preview fixture auth roster {mac}");
     request(
         &mut stream,
         &mut seq,
@@ -189,6 +200,7 @@ fn join(
             .iter()
             .any(|f| f[0] == 0 && opcode(f) == 2)
     );
+    eprintln!("native preview fixture select {mac}");
     request(&mut stream, &mut seq, 4, &[0, 0]);
     assert!(
         drain_to_idle(&mut stream)
@@ -307,11 +319,16 @@ fn actual_csharp_career_preview() {
             "aabbccddee77",
             now,
         );
+        eprintln!(
+            "native preview fixture selected variant {}",
+            case["Variant"]
+        );
         for step in case["Steps"].as_array().unwrap() {
             let op = step["Opcode"].as_u64().unwrap() as u16;
             let body = decode(&step["Body"]);
             let before = store.account_snapshot(&account.id).unwrap();
             let label = format!("variant {} command {} C{op}", case["Variant"], commands);
+            eprintln!("{label}");
             request(&mut stream, &mut seq, op, &body);
             let frames = drain_to_idle(&mut stream);
             compare(&frames, &step["Frames"], &label);
