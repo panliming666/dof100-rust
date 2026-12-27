@@ -62,6 +62,7 @@ pub mod selection_packets;
 pub mod selection_story_hunt;
 pub mod selection_switch;
 pub mod selection_sync;
+pub mod skill_edit;
 pub mod skill_switch_projection;
 pub mod skills;
 pub mod skins;

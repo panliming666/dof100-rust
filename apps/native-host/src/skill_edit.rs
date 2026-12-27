@@ -1,0 +1,218 @@
+//! Original C28 shortcut moves and C331 complete command-map replacement.
+//! Planning is separate from the single native CommitSkillPlan/CommitCharacterState
+//! save boundary. An ACK is never returned before the durable outcome.
+use crate::{
+    selection_switch::commit_projection,
+    skills::{NativeTpCatalog, learned_skills, normalized_grow},
+    store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_domain::native_skill_source_metadata::original_skill_source_metadata;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug)]
+pub struct SkillEditPlan {
+    pub next: Option<CharacterRecord>,
+    pub ack: Vec<u8>,
+}
+
+fn failure(op: u16) -> SkillEditPlan {
+    SkillEditPlan {
+        next: None,
+        ack: vec![0, if op == 331 { 250 } else { 20 }, 0],
+    }
+}
+
+fn move_slot(row: &CharacterRecord, body: &[u8]) -> Result<SkillEditPlan, StoreError> {
+    if !(8..=12).contains(&body.len())
+        || !matches!(body[0], 0 | 1 | 255)
+        || body[3..7] != [255; 4]
+        || body[7] != 0
+        || body[1] == 255
+    {
+        return Ok(failure(28));
+    }
+    let [tree, src, dst] = [body[0], body[1], body[2]];
+    let mut skills = learned_skills(row)?;
+    let src = u32::from(src);
+    let dst = u32::from(dst);
+    // Source iterates the stored insertion order; the last skill in a
+    // duplicate legacy slot wins. It sorts by ID only for the saved array.
+    let from = skills.iter().rposition(|&(_, _, slot)| slot == src);
+    let to = (dst != 255)
+        .then(|| skills.iter().rposition(|&(_, _, slot)| slot == dst))
+        .flatten();
+    let ack = vec![1, tree, src as u8, dst as u8];
+    match (from, to) {
+        (None, None) => return Ok(SkillEditPlan { next: None, ack }),
+        (Some(a), Some(b)) => {
+            skills[a].2 = dst;
+            skills[b].2 = src;
+        }
+        (Some(a), None) => {
+            let next = if dst == 255 {
+                if src >= 102 {
+                    Some(src)
+                } else {
+                    (102..=254).find(|slot| !skills.iter().any(|&(_, _, s)| s == *slot))
+                }
+            } else {
+                Some(dst)
+            };
+            let Some(next) = next else {
+                return Ok(failure(28));
+            };
+            skills[a].2 = next;
+        }
+        (None, Some(b)) => skills[b].2 = src,
+    }
+    if skills.len() > 255 {
+        return Ok(failure(28));
+    }
+    skills.sort_by_key(|&(id, _, _)| id);
+    let mut state = row.state()?;
+    let spent = state.get("sp_spent").and_then(Value::as_i64).unwrap_or(0).max(0);
+    state["skills"] = json!(skills);
+    state["sp_spent"] = json!(spent);
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    // Unlike C331, source CommitSkillPlan is attempted even on a same-slot
+    // move with a skill. The world revision advances even if JSON is equal.
+    Ok(SkillEditPlan { next: Some(next), ack })
+}
+
+fn legal_command(keys: &[u8]) -> bool {
+    (1..=5).contains(&keys.len())
+        && !(keys.len() == 1 && matches!(keys[0], 5 | 6))
+        && matches!(keys[keys.len() - 1], 4 | 5 | 6 | 8)
+        && keys[..keys.len() - 1].iter().all(|&key| key != 7 && key <= 12)
+}
+
+pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<u32, Vec<u8>>, StoreError> {
+    // The original getter first checks the literal key before parsing;
+    // an escaped-key old save is therefore not silently rewritten on a read.
+    if !row.state_json.contains("\"skill_commands\"") {
+        return Ok(BTreeMap::new());
+    }
+    row.state()?
+        .get("skill_commands")
+        .filter(|v| !v.is_null())
+        .map(|v| {
+            serde_json::from_value::<BTreeMap<u32, String>>(v.clone())
+                .map_err(|_| StoreError::InvalidRecord)?
+                .into_iter()
+                .map(|(id, keys)| {
+                    STANDARD
+                        .decode(keys)
+                        .map(|keys| (id, keys))
+                        .map_err(|_| StoreError::InvalidRecord)
+                })
+                .collect()
+        })
+        .transpose()
+        .map(|value| value.unwrap_or_default())
+}
+
+fn commands(row: &CharacterRecord, body: &[u8]) -> Result<SkillEditPlan, StoreError> {
+    let Some((&count, mut body)) = body.split_first() else {
+        return Ok(failure(331));
+    };
+    let learned = learned_skills(row)?;
+    let grow = normalized_grow(row)?;
+    let catalog = NativeTpCatalog::pinned()?;
+    let mut seen = BTreeSet::new();
+    let mut changed = BTreeMap::new();
+    for _ in 0..count {
+        if body.len() < 3 {
+            return Ok(failure(331));
+        }
+        let id = u16::from_le_bytes([body[0], body[1]]);
+        let length = usize::from(body[2]);
+        body = &body[3..];
+        if id == 0 || !seen.insert(id) || length > body.len() {
+            return Ok(failure(331));
+        }
+        let (keys, remaining) = body.split_at(length);
+        body = remaining;
+        if keys.is_empty() {
+            continue;
+        }
+        // SkillBranches.Get returns a known class definition even at cap
+        // zero (refunded/other branch). It rejects an invalid branch >5.
+        let known = grow & 15 <= 5
+            && (original_skill_source_metadata(row.job, id).is_ok()
+                || catalog.knows(row.job, u32::from(id)));
+        if !legal_command(keys)
+            || !(known || learned.iter().any(|&(skill, _, _)| skill == u32::from(id)))
+        {
+            return Ok(failure(331));
+        }
+        changed.insert(u32::from(id), keys.to_vec());
+    }
+    if !body.is_empty() {
+        return Ok(failure(331));
+    }
+    if changed == saved_commands(row)? {
+        return Ok(SkillEditPlan { next: None, ack: vec![1] });
+    }
+    let mut state = row.state()?;
+    if changed.is_empty() {
+        state.as_object_mut().ok_or(StoreError::InvalidRecord)?.shift_remove("skill_commands");
+    } else {
+        let encoded: BTreeMap<_, _> = changed.into_iter().map(|(id, keys)| (id, STANDARD.encode(keys))).collect();
+        state["skill_commands"] = json!(encoded);
+    }
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    Ok(SkillEditPlan { next: Some(next), ack: vec![1] })
+}
+
+pub fn plan(
+    row: Option<&CharacterRecord>, account: Option<&str>, phase: &str,
+    opcode: u16, body: &[u8],
+) -> Result<SkillEditPlan, StoreError> {
+    if !matches!(opcode, 28 | 331) {
+        return Err(StoreError::InvalidRecord);
+    }
+    let Some(row) = row.filter(|row| account == Some(row.account_id.as_str())) else {
+        return Ok(failure(opcode));
+    };
+    match opcode {
+        28 => move_slot(row, body),
+        331 if matches!(phase, "Town" | "Dungeon") => commands(row, body),
+        331 => Ok(failure(331)),
+        _ => unreachable!(),
+    }
+}
+
+pub struct SkillEditResult {
+    pub ack: Vec<u8>,
+    pub saved: Option<PreparedSessionCommand>,
+}
+
+pub fn execute(
+    store: &NativeMysqlStore, row: Option<&CharacterRecord>, account: Option<&str>,
+    phase: &str, opcode: u16, body: &[u8], now: i64,
+) -> Result<SkillEditResult, StoreError> {
+    let plan = plan(row, account, phase, opcode, body)?;
+    let Some(next) = plan.next else {
+        return Ok(SkillEditResult { ack: plan.ack, saved: None });
+    };
+    let row = row.ok_or(StoreError::InvalidRecord)?;
+    let attempt = (|| {
+        let snapshot = store.account_snapshot(&row.account_id)?;
+        if !snapshot.characters.iter().any(|physical| physical == row) {
+            return Err(StoreError::RevisionConflict);
+        }
+        let next = commit_projection(&snapshot, row, &next, now)?;
+        store.save_native_world_stage(&snapshot, &next, &snapshot.globals, true)
+    })();
+    match attempt {
+        Ok(saved) => Ok(SkillEditResult { ack: plan.ack, saved: Some(saved) }),
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => Ok(
+            SkillEditResult { ack: failure(opcode).ack, saved: None }
+        ),
+        Err(error) => Err(error),
+    }
+}
