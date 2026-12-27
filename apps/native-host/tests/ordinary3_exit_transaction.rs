@@ -257,14 +257,14 @@ fn actual_csharp_ordinary_three_exit_independent_commits_partial_failure_and_pos
             .unwrap();
         assert_eq!(current_documents, documents);
         assert_eq!(ticks, usize::from(step.reset_tick.is_some()));
-        if let Some(cache) = step.rest_cache.as_ref() {
-            if step.reset_tick.is_some() {
-                assert_eq!(
-                    (cache.left_ms, cache.tick, cache.running, cache.display),
-                    (600000, 2000, true, 50)
-                );
-                resets += 1;
-            }
+        if let Some(cache) = step.rest_cache.as_ref()
+            && step.reset_tick.is_some()
+        {
+            assert_eq!(
+                (cache.left_ms, cache.tick, cache.running, cache.display),
+                (600000, 2000, true, 50)
+            );
+            resets += 1;
         }
         match variant {
             20 => {
@@ -282,11 +282,8 @@ fn actual_csharp_ordinary_three_exit_independent_commits_partial_failure_and_pos
                 assert_eq!(world.revision, 100);
                 rejected += 1;
             }
-            _ => {
-                if world.revision == 102 {
-                    two_saves += 1;
-                }
-            }
+            _ if world.revision == 102 => two_saves += 1,
+            _ => {}
         }
     }
     assert!(resets >= 8 && two_saves >= 1);
