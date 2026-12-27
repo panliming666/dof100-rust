@@ -1316,7 +1316,7 @@ fn run_native_selection_tcp(mode: &str) {
     };
     let (mut auth, mut auth_address, mut game, mut address) = start_hosts(Arc::clone(&store));
     let mut connection = None;
-    let mut suspended_connection = None;
+    let mut suspended_connection: Option<TcpStream> = None;
     let mut compared = 0;
     let mut selections = 0;
     let mut mutations = 0;
