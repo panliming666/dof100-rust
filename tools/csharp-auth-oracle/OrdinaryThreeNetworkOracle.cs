@@ -48,4 +48,53 @@ internal static class NativeOrdinaryThreeNetworkOracle
         }
         Console.WriteLine($"CSHARP_ORDINARY3_NETWORK_SOURCE_PASS families={cases.Count} commands={cases.Count*6} dispatch=actual default-activities=unchanged publish-boundaries=observed");return new{Cases=cases};
     }
+    private const string Audit="ordinary_network_fault_audit";
+    private static void Sql(string connection,string statement){using var db=new MySqlConnection(connection);db.Open();using var command=new MySqlCommand(statement,db);command.ExecuteNonQuery();}
+    private static long FaultCount(string connection){using var db=new MySqlConnection(connection);db.Open();using var command=new MySqlCommand($"SELECT COUNT(*) FROM {Audit}",db);return Convert.ToInt64(command.ExecuteScalar());}
+    private static void ClearFault(string connection){Sql(connection,"DROP TRIGGER IF EXISTS ordinary_network_role_fault");Sql(connection,"DROP TRIGGER IF EXISTS ordinary_network_world_fault");}
+    private static void InstallFault(string connection,int id,string table,string field){
+        ClearFault(connection);Sql(connection,$"CREATE TABLE IF NOT EXISTS {Audit} (field_name VARCHAR(32) NOT NULL) ENGINE=MyISAM");
+        string Extract(string value)=>$"COALESCE(CAST(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT({value},'$.StateJson')),'$.{field}') AS CHAR),'null')";
+        string baseline;using(var db=new MySqlConnection(connection)){db.Open();using var read=new MySqlCommand($"SELECT {Extract("snapshot_json")} FROM cn100_characters WHERE character_id=@id",db);read.Parameters.AddWithValue("id",id);baseline=(string)read.ExecuteScalar()!;}
+        string literal=$"CONVERT(0x{Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(baseline))} USING utf8mb4)";
+        string condition=table=="role"?$"NEW.character_id={id} AND {Extract("NEW.snapshot_json")} <> {literal}":$"EXISTS(SELECT 1 FROM cn100_characters WHERE character_id={id} AND {Extract("snapshot_json")} <> {literal})";
+        string target=table=="role"?"cn100_characters":"cn100_world";
+        Sql(connection,$"CREATE TRIGGER ordinary_network_{table}_fault BEFORE UPDATE ON {target} FOR EACH ROW BEGIN IF {condition} THEN INSERT INTO {Audit} VALUES ('{field}'); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='ordinary network {field} {table} boundary'; END IF; END");
+    }
+    internal static async Task<object> ReadFailures(string connection,FileLog log,string output,CharRow prototype){
+        var families=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
+        foreach(string field in new[]{"exp","durability"})foreach(string target in new[]{"role","world"}){
+            bool found=false;int searched=0;
+            for(int attempt=0;attempt<(field=="exp"?1:64)&&!found;attempt++){
+                searched++;var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"ordinary-three-network-failure-preview"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;ClearFault(sql);Sql(sql,$"DROP TABLE IF EXISTS {Audit}");var seed=NativeOrdinaryThreeCombatOracle.Seed(fixture.Store,prototype,6);
+                var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new ObservedStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+                async Task Call(ushort op,byte[] body){stream.Clear();await(Task)dispatch.Invoke(game,[stream,s,"ordinary-three-network-failure-setup",op,body])!;}
+                async Task<JsonElement> Hit(string name,uint actor){stream.Clear();var row=Physical(sql,seed.Id);var selected=s.Selected;var world=World(sql);var runtime=NativeRoomLoadingOracle.View(s);var adventure=Adventure(s);var roster=Roster(sql,seed.AccountId);long revision=Revision(sql),faults=FaultCount(sql),now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var keys=s.GroundDrops.Keys.ToHashSet();string? failure=null;
+                    stream.Observe=()=>new{PhysicalRow=Physical(sql,seed.Id),Selected=s.Selected,WorldRevision=Revision(sql),Runtime=NativeRoomLoadingOracle.View(s),Adventure=Adventure(s)};
+                    try{await(Task)dispatch.Invoke(game,[stream,s,"ordinary-three-network-failure-source",(ushort)39,BitConverter.GetBytes(actor)])!;}catch(Exception error){failure=$"{error.GetType().Name}: {error.Message}";}finally{stream.Observe=null;}
+                    return JsonSerializer.SerializeToElement(new{Name=name,Field=field,Target=target,Opcode=39,Body=BitConverter.GetBytes(actor),Now=now,ClockAfter=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Failure=failure,FaultBefore=faults,FaultAfter=FaultCount(sql),PhysicalBeforeRow=row,PhysicalAfterRow=Physical(sql,seed.Id),SelectedBefore=selected,SelectedAfter=s.Selected,BeforeWorld=world,AfterWorld=World(sql),BeforeRevision=revision,AfterRevision=Revision(sql),SourceOwnerRoster=roster,RuntimeBefore=runtime,RuntimeAfter=NativeRoomLoadingOracle.View(s),AdventureBefore=adventure,AdventureAfter=Adventure(s),Frames=await Frames(stream),PublishTrace=stream.Published.ToArray(),ObservedLoot=s.GroundDrops.Values.Where(d=>!keys.Contains(d.Key)).Select(d=>new{d.Item,d.Count}).ToArray()});}
+                try{
+                    await Call(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(r=>r.Id==seed.Id))));s.Phase="Town";s.Town=38;s.Area=2;s.X=300;s.Y=250;s.Dir=5;await Call(16,[3,0,0,0,0]);await Call(37,[]);
+                    if(s.Phase!="Dungeon"||s.DungeonId!=3||s.MapId!=58548)throw new InvalidDataException("Original failure fixture failed ordinary3 entry");
+                    if(field=="durability"&&!CharStore.GetEquipment(s.Selected!).Any(e=>(e.EquipSlot is 11 or >=12 and <=16)&&e.ItemId<=int.MaxValue&&RepairCatalog.MaxDurability((int)e.ItemId)>0))throw new InvalidDataException("Original wear boundary fixture has no repairable worn equipment");
+                    foreach(int index in new[]{0,1,3,4,2,4,5}){
+                        if(found)break;uint map=Packets.DungeonRooms(3)[index];if(s.MapId!=map){Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);await Call(45,[x,y]);await Call(37,[]);if(s.MapId!=map||s.Phase!="Dungeon")throw new InvalidDataException("Original boundary walk denied");}
+                        InstallFault(sql,seed.Id,target,field);
+                        foreach(var actor in Packets.BaseRoomMonsters(map)){
+                            if(s.KilledByMap.TryGetValue(map,out var killed)&&killed.Contains(actor.Item1))continue;
+                            var command=await Hit($"ordinary3-{field}-{target}-attempt-{attempt}-map-{map}-actor-{actor.Item1}",actor.Item1);
+                            if(command.GetProperty("FaultAfter").GetInt64()>command.GetProperty("FaultBefore").GetInt64()){
+                                ClearFault(sql);var repeat=await Hit($"ordinary3-{field}-{target}-repeat-after-fault",actor.Item1);families.Add(new{Name=$"ordinary3-{field}-{target}-boundary",Field=field,Target=target,SearchSessions=searched,Commands=new[]{command,repeat}});found=true;break;
+                            }
+                            if(command.GetProperty("Failure").ValueKind!=JsonValueKind.Null)throw new InvalidDataException($"Unrelated original boundary failure: {command}");
+                            if(field=="exp")throw new InvalidDataException("Original AddExp did not hit selective SQL trigger");
+                        }
+                        ClearFault(sql);
+                    }
+                }finally{stream.Observe=null;ClearFault(sql);Sql(sql,$"DROP TABLE IF EXISTS {Audit}");s.Stream=null;unregister.Invoke(game,[s]);}
+            }
+            if(!found)throw new InvalidDataException($"Actual Random.Shared never reached repairable durability save: {field}/{target}");
+        }
+        Console.WriteLine($"CSHARP_ORDINARY3_NETWORK_FAILURE_SOURCE_PASS families={families.Count} commands={families.Count*2} actual-selective-exp-wear-SQL=true audit=nontransactional-observation rng=original");return new{Cases=families};
+    }
 }
