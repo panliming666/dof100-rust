@@ -598,7 +598,7 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
         .as_array()
         .unwrap();
     let meta = &source["Game"]["OrdinaryThreeCardUi"]["Metadata"];
-    assert_eq!(cases.len(), 4);
+    assert_eq!(cases.len(), 7);
     let store = store();
     let mut db = sql();
     let (mut before_save, mut after_save) = (0, 0);
@@ -708,7 +708,7 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
             case["Name"], case["AfterRuntime"], case["Frames"]
         );
     }
-    assert_eq!((before_save, after_save), (1, 3));
+    assert_eq!((before_save, after_save), (1, 6));
     println!(
         "NATIVE_ORDINARY3_SETTLEMENT_PUBLISH_TRANSACTION_PASS cases={} before-save={before_save} after-save={after_save} original-IOException=true no-rollback-of-prior-save=true",
         cases.len()
