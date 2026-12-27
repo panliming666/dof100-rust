@@ -1,0 +1,56 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FreshRoot;
+using MySqlConnector;
+
+internal static class NativeEliteLoadingOracle
+{
+    private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+    private static object File(CharStore store)=>typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;
+    private static object Property(CharStore store,string name)=>File(store).GetType().GetProperty(name)!.GetValue(File(store))!;
+    private static JsonElement World(string connection){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",db);return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);}
+    private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
+    private static CharRow Career(CharRow prototype,int job){var row=NativeAppearanceOracle.Row(prototype with{Job=job,Level=100},0);var state=JsonNode.Parse(row.StateJson)!.AsObject();state["job"]=job;state["level"]=100;state["exp"]=CharStore.TotalExpForLevel(100);state["grow_type"]=0x21;state["completed_quests"]=new JsonArray(12217);state["skills"]=new JsonArray(new JsonArray(174,1,0),new JsonArray(101,999,254),new JsonArray(202,3,255),new JsonArray(512,8,1));return row with{StateJson=state.ToJsonString()};}
+    internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();var invoke=typeof(GameServer).GetMethod("LoadElitePartyAsync",Private)!;var register=typeof(GameServer).GetMethod("RegisterOnline",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;var dark=typeof(GameServer).GetMethod("DarkShip",Private)!;
+        for(int variant=0;variant<48;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"elite-loading-preview"));var store=fixture.Store;var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var rows=((List<CharRow>)Property(store,"Characters")).ToList();var owner=Career(rows.Single(row=>row.Id==prototype.Id),0);var friends=new List<CharRow>();
+            for(int index=1;index<=3;index++){int slot=Enumerable.Range(0,16).First(slot=>!rows.Any(row=>row.AccountId==owner.AccountId&&row.Slot==slot));var added=store.CreateCharacter(owner.AccountId,$"精锐载入{index}",index,slot,1)??throw new InvalidOperationException("Source elite loading actor creation");rows=((List<CharRow>)Property(store,"Characters")).ToList();friends.Add(Career(added,index));}
+            var first=friends[0];if(variant==1)first=NativeAppearanceOracle.Row(first,7);if(variant>=32)first=NativeCraftOracle.Row(first,variant-30);
+            var state=JsonNode.Parse(first.StateJson)!.AsObject();long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if(variant==2)state.Remove("skills");if(variant==3)state["skills"]=new JsonArray();if(variant==4)state["skills"]=new JsonArray(new JsonArray(101,1,1),new JsonArray(101,500,300),new JsonArray(174,0,0));
+            if(variant==5)first=first with{Name=""};if(variant==6)first=first with{Name=new string('x',31)};
+            if(variant==7)state["equipment"]=JsonSerializer.SerializeToNode(Enumerable.Range(0,256).Select(_=>new long[]{11,101011020}).ToArray());
+            if(variant==8)state["skills"]=JsonSerializer.SerializeToNode(Enumerable.Range(1,256).Select(id=>new int[]{id,1,1}).ToArray());
+            if(variant==9)state["equipment"]=new JsonArray(new JsonArray(11,101011020),new JsonArray(11,101011020));
+            if(variant==10)state["equipment"]=new JsonArray(new JsonArray(11,"ignored",101011020),new JsonArray(12,4294967297L),new JsonArray(99,1));
+            if(variant==11)state["equipment"]=new JsonArray();
+            if(variant==12)state["ex_equip_slot_stat"]=int.MaxValue;if(variant==13)state["ex_equip_slot_stat"]="broken";
+            if(variant==14){state["skills"]=new JsonArray(new JsonArray(174,5,0));var awakening=FixedSkillLevels.Awakening(first.Job,CharStore.GetGrowType(first));if(awakening>0)state["skills"]!.AsArray().Add(new JsonArray(awakening,1,2));}
+            if(variant==15){state["grow_type"]=0x11;state["skills"]=null;}
+            first=first with{StateJson=state.ToJsonString()};friends[0]=first;
+            if(variant==17)friends[1]=friends[1] with{Job=1};if(variant==18)friends[2]=friends[2] with{Level=99};
+            rows=rows.Select(row=>row.Id==owner.Id?owner:friends.FirstOrDefault(friend=>friend.Id==row.Id)??row).ToList();
+            var members=friends.Select(row=>(EliteMember?)new EliteMember(row.Id,[101,202])).ToArray();if(variant==16)members[0]=new(owner.Id,[]);if(variant==19)members[0]=null;
+            var selections=new{Groups=new Dictionary<int,EliteParty>{{1,new(1,members)},{2,new(2,members)}},Day=CharStore.AdventureServiceDay(),Deployed=new Dictionary<int,int>()};
+            var old=File(store);var next=old.GetType().GetMethod("StageRoster")!.Invoke(old,null)!;next.GetType().GetProperty("Characters")!.SetValue(next,rows);
+            var accounts=JsonSerializer.SerializeToNode(Property(store,"AdventureAccounts"))!.AsObject();accounts[owner.AccountId]=new JsonObject{["EliteState"]=JsonSerializer.Serialize(selections)};var property=next.GetType().GetProperty("AdventureAccounts")!;property.SetValue(next,JsonSerializer.Deserialize(accounts.ToJsonString(),property.PropertyType));
+            var premium=JsonSerializer.SerializeToNode(Property(store,"PremiumExpirations"))!.AsObject();premium[owner.AccountId]=new JsonObject{["27"]=variant==14?now+3600:now-3600};property=next.GetType().GetProperty("PremiumExpirations")!;property.SetValue(next,JsonSerializer.Deserialize(premium.ToJsonString(),property.PropertyType));typeof(CharStore).GetMethod("SaveFile",Private)!.Invoke(store,[next]);
+            int type=variant==16?68:variant==17?73:variant==18?78:variant==19?71:variant==20?22:74;
+            string script=$"[server]\n104\n1 `精锐测试` {type} `none` 0 0 0 0 0 0 0 0 0 0 0 `Lv.1~100`\n[/server]\n";var table=new ChannelTable(script);int port=table.Endpoints.First(endpoint=>endpoint.Def.Type==type).Port;
+            var game=new GameServer(fixture.Config,store,log,new AuthPending(),table);using var stream=new MemoryStream();var session=new GameSession{Authed=true,Selected=owner,Account=owner.AccountId,Stream=stream,GamePort=port,Phase=variant==30?"Dungeon":variant==31?"Roster":"Town",EliteOwner=12345,LoadedEliteParty=new(2,new EliteMember?[3])};
+            register.Invoke(game,[session]);
+            try{
+                if(variant==25)session.Authed=false;if(variant==26)session.Selected=null;if(variant==27)session.Account="wrong-elite-owner";if(variant==29)unregister.Invoke(game,[session]);
+                byte[] body=variant==21?[]:variant==22?[1,0,0]:variant==23?[0,0]:variant==28?[3,0]:variant==24||type is 68 or 73 or 78?[2,0]:[1,0];
+                var inputOwner=session.Selected;var inputWorld=World(preview);var account=JsonSerializer.SerializeToElement(Property(store,"Accounts")).EnumerateArray().Single(row=>row.GetProperty("Id").GetString()==owner.AccountId);bool owns=(bool)current.Invoke(game,[session])!;bool ship=(bool)dark.Invoke(game,[session])!;int beforeOwner=session.EliteOwner;
+                await (Task)invoke.Invoke(game,[stream,session,body])!;
+                cases.Add(new{Name=$"elite-loading-{variant}",Now=now,Owner=inputOwner,Account=account,Characters=rows.Where(row=>row.AccountId==owner.AccountId).ToArray(),Globals=inputWorld,AfterGlobals=World(preview),Context=new{session.Account,CurrentPlayer=owns,LoginChannelType=type,DarkShip=ship,EliteOwner=beforeOwner},Body=body,EliteOwner=session.EliteOwner,Loaded=session.LoadedEliteParty,Frames=await Frames(stream)});
+            }finally{session.Stream=null;unregister.Invoke(game,[session]);}
+        }
+        Console.WriteLine($"CSHARP_ELITE_LOADING_SOURCE_PASS cases={cases.Count} handler=LoadElitePartyAsync actors=actual details=actual nonempty=actual");
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases};
+    }
+}
