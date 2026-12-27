@@ -97,11 +97,13 @@ jobs:
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- --first-branch "$CSHARP_FIRST_BRANCH_JSON" 2>&1 | tee artifacts/first-branch/source.log
           grep -F 'CSHARP_FIRST_BRANCH_PASS matrix=61' artifacts/first-branch/source.log
+          grep -F 'CSHARP_FIRST_BRANCH_FAULT_PASS cases=19 send-failures=16' artifacts/first-branch/source.log
           sha256sum artifacts/first-branch/source.json > artifacts/first-branch/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test first_branch \
             actual_csharp_first_branch -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/first-branch/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/first-branch/rust.log
           grep -F 'NATIVE_FIRST_BRANCH_PASS matrix=61' artifacts/first-branch/rust.log
+          grep -F 'NATIVE_FIRST_BRANCH_FAULT_PASS cases=19 send-failures=16' artifacts/first-branch/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

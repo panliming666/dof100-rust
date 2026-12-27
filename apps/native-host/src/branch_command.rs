@@ -249,11 +249,14 @@ pub fn publish_adventure(
                     .ok_or_else(|| io::Error::other("original Arad notification"))?
                     .body
                     .clone();
-                send(&packet(0, op, body))?;
+                // The original self/peer SendToSession wrapper catches
+                // transport errors for these two Arad frames. A retired
+                // writer refuses later bytes, but the following original
+                // Challenge/Profile stage still executes.
+                let _ = send(&packet(0, op, body));
             }
         }
-        Err(StoreError::RevisionConflict | StoreError::InvalidRecord | StoreError::Unavailable) => {
-        }
+        Err(StoreError::RevisionConflict | StoreError::InvalidRecord) => {}
         Err(e) => return Err(io::Error::other(e)),
     }
     let catalog = crate::challenges::ChallengeCatalog::pinned().map_err(io::Error::other)?;

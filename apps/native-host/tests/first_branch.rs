@@ -422,6 +422,215 @@ fn check_step(
         assert!(frames.iter().any(|p| p[0] == 0 && opcode(p) == 1331));
     }
 }
+
+struct BranchFaultWriter<F> {
+    count: usize,
+    fail_at: usize,
+    inspect: F,
+    prefix: Vec<Vec<u8>>,
+}
+impl<F: FnMut(usize, &[u8])> Write for BranchFaultWriter<F> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.count += 1;
+        (self.inspect)(self.count, bytes);
+        if self.count == self.fail_at {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "actual C1880 writer failure",
+            ));
+        }
+        self.prefix.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+fn fault_matrix(store: &NativeMysqlStore, sql: &mut Conn, account: &AccountRecord, source: &Value) {
+    use dof100_native_host::{
+        adventure_session::AdventureSession,
+        branch_command::{self, BranchScope},
+        quest_abandon::ConfiguredQuestActivity,
+        selection_session::RequestedRoster,
+        selection_switch::source_selected_runtime,
+    };
+    use dof100_wire::{MessageKey, NativeServerWriter};
+    let cases = source["Faults"].as_array().unwrap();
+    assert_eq!(cases.len(), 19);
+    let mut failures = 0;
+    let mut sql_faults = 0;
+    for case in cases {
+        let fail_at = case["FailAt"].as_u64().unwrap() as usize;
+        let sql_fault = case["SqlFault"].as_bool().unwrap();
+        let label = format!(
+            "actual C1880 positive={} send failure {fail_at} arad SQL {sql_fault}",
+            case["Positive"]
+        );
+        let character = seed(sql, account, case);
+        let sibling = row(&case["Sibling"]);
+        let before = store.account_snapshot(&account.id).unwrap();
+        let authority = RequestedRoster::from_physical(&before, &character).unwrap();
+        same_row(&authority.row, row(&case["SelectedBefore"]), &label);
+        assert_eq!(authority.fixed_revision, case["Token"].as_i64());
+        let now = case["Now"].as_i64().unwrap();
+        let mut cache = AdventureSession::from_snapshot(&before, character.id, now).unwrap();
+        let activity = ConfiguredQuestActivity {
+            visible_events: Default::default(),
+            sanctuary_week: -1,
+        };
+        let result = branch_command::execute(
+            store,
+            BranchScope {
+                selected: Some(&character),
+                authority: Some(&authority),
+                account: Some(&account.id),
+                phase: "Town",
+                current_owner: true,
+                body: &decode(&case["Body"]),
+                now,
+                blade_song_open: false,
+                solo_stable: true,
+                adventure: Some(&cache),
+                guild: (0, 0),
+                activity: &activity,
+            },
+        )
+        .unwrap();
+        let saved = result.saved.unwrap();
+        let selected = saved.character;
+        let mut snapshot = saved.snapshot;
+        let logical = source_selected_runtime(&snapshot, &selected).unwrap();
+        let attempts = case["Attempts"].as_array().unwrap();
+        let mut triggered = false;
+        let mut writer = NativeServerWriter::new(BranchFaultWriter {
+            count: 0,
+            fail_at,
+            prefix: vec![],
+            inspect: |index: usize, bytes: &[u8]| {
+                let a = &attempts[index - 1];
+                compare(
+                    &[bytes.to_vec()],
+                    &json!([a["Frame"]]),
+                    &format!("{label} attempted {index}"),
+                );
+                let observed = store.account_snapshot(&account.id).unwrap();
+                same_row(
+                    observed
+                        .characters
+                        .iter()
+                        .find(|r| r.id == character.id)
+                        .unwrap(),
+                    row(&a["Role"]),
+                    &label,
+                );
+                same_row(
+                    observed
+                        .characters
+                        .iter()
+                        .find(|r| r.id == sibling.id)
+                        .unwrap(),
+                    row(&a["Sibling"]),
+                    &label,
+                );
+                assert_eq!(observed.revision, a["Revision"].as_i64().unwrap());
+                assert_eq!(observed.globals, a["Globals"]);
+                assert_eq!(documents(sql), a["Documents"]);
+                same_row(&logical, row(&a["Selected"]), &label);
+                if sql_fault && index == 5 {
+                    sql.query_drop("CREATE TRIGGER branch_arad_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='original Arad second-stage SQL fault'").unwrap();
+                    triggered = true;
+                }
+            },
+        });
+        let published = (|| -> io::Result<()> {
+            for packet in result.packets {
+                writer.write_packet(
+                    MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
+                )?;
+            }
+            branch_command::publish_adventure(
+                store,
+                &mut snapshot,
+                &mut cache,
+                &selected,
+                now,
+                |packet| {
+                    writer.write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                },
+            )
+        })();
+        if sql_fault {
+            sql_faults += 1;
+            assert_eq!(published.unwrap_err().kind(), io::ErrorKind::Other);
+            assert!(!writer.failed());
+        } else if fail_at > 0 {
+            failures += 1;
+            assert_eq!(published.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+            assert!(writer.failed());
+            assert_eq!(case["TransportFailed"], true);
+        } else {
+            published.unwrap();
+            assert!(!writer.failed());
+        }
+        let output = writer.into_inner();
+        assert_eq!(output.count, attempts.len());
+        compare(&output.prefix, &case["Frames"], &label);
+        drop(output);
+        if triggered {
+            sql.query_drop("DROP TRIGGER branch_arad_fault").unwrap();
+        }
+        assert_eq!(triggered, sql_fault);
+        let physical = store.account_snapshot(&account.id).unwrap();
+        same_row(
+            physical
+                .characters
+                .iter()
+                .find(|r| r.id == character.id)
+                .unwrap(),
+            row(&case["Final"]),
+            &label,
+        );
+        same_row(
+            physical
+                .characters
+                .iter()
+                .find(|r| r.id == sibling.id)
+                .unwrap(),
+            row(&case["FinalSibling"]),
+            &label,
+        );
+        assert_eq!(physical.revision, case["FinalRevision"].as_i64().unwrap());
+        assert_eq!(physical.globals, case["FinalGlobals"]);
+        assert_eq!(documents(sql), case["FinalDocuments"]);
+        same_row(
+            &source_selected_runtime(&physical, &selected).unwrap(),
+            row(&case["SelectedAfter"]),
+            &label,
+        );
+        assert_eq!(snapshot.revision, physical.revision);
+        assert_eq!(snapshot.globals, physical.globals);
+        if fail_at == 0 && !sql_fault {
+            let expected = AdventureSession::from_snapshot(&physical, character.id, now).unwrap();
+            assert_eq!(cache.progress, expected.progress);
+            assert_eq!(cache.challenges, expected.challenges);
+        }
+    }
+    assert_eq!(failures, 16);
+    assert_eq!(sql_faults, 1);
+    println!("NATIVE_FIRST_BRANCH_FAULT_PASS cases=19 send-failures=16 arad-sql-failure=actual");
+}
 #[test]
 #[ignore = "actual source first branch C1880 complete initial branch SQL/TCP; Actions only"]
 fn actual_csharp_first_branch() {
@@ -603,6 +812,7 @@ fn actual_csharp_first_branch() {
         game.stop();
     }
     assert_eq!(real_changes, 3);
+    fault_matrix(&store, &mut sql, &account, &source);
     println!(
         "NATIVE_FIRST_BRANCH_PASS matrix=61 paid={paid} commands={commands} actual-adventure=true actual-relogin=true"
     );

@@ -214,7 +214,59 @@ internal static class NativeFirstBranchOracle
             }
             finally{s.Stream=null;unregister.Invoke(game,[s]);}
         }
-        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit,RustCommit=rustCommit,Account=account,Matrix=matrix,Cases=cases}));
+
+        var faults=new List<object>();
+        foreach(var spec in new[]{(Positive:false,SqlFault:false),(Positive:true,SqlFault:false),(Positive:false,SqlFault:true)})
+        foreach(int failAt in Enumerable.Range(0,spec.SqlFault?1:9))
+        {
+            var f=NativeGameOracle.PreviewStore(options.ConnectionString,log,directory);string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var role=NativeGuildOracle.Seed(f.Store,prototype,0);
+            var state=JsonNode.Parse(role.StateJson)!.AsObject();
+            state["job"]=0;state["level"]=35;state["exp"]=CharStore.TotalExpForLevel(35);state["grow_type"]=0;state["tutorial_finished"]=true;state["sp_spent"]=0;
+            state["skills"]=JsonSerializer.SerializeToNode(SkillBranches.Initial(0,35,0));
+            state["inventory"]=spec.Positive?new JsonArray(new JsonArray(367,3037,60)):new JsonArray();
+            role=(CharRow)(commit.Invoke(f.Store,[role,state.ToJsonString(),35])??throw new InvalidDataException("Actual source fault branch seed"));
+            var sibling=f.Store.CreateCharacter(role.AccountId,"BranchOther",1,1,0)!;
+            var game=new GameServer(f.Config,f.Store,log,new AuthPending());
+            using var wire=new MemoryStream();var s=Session(f.Store,role,wire);
+            try
+            {
+                await Call(game,s,wire,4,SelectBody(s,role.Id));_=await Frames(wire);
+                await Call(game,s,wire,29,LearnBase());var learned=await Frames(wire);
+                if(learned.Length!=2||learned[0][16]!=1||CharStore.GetSkills(s.Selected).GetValueOrDefault(12).Level!=2)throw new InvalidDataException("Original fault fixture paid rank");
+                var before=Physical(sql,role.Id);var sib=Physical(sql,sibling.Id);var world=World(sql);var rev=Revision(sql);var docs=Docs(sql);var selectedBefore=s.Selected;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var body=SelectBranch(1);using var faultWire=new FaultStream(failAt);s.Stream=faultWire;
+                var attempts=new List<object>();var frames=new List<byte[]>();bool trigger=false;
+                faultWire.BeforeWrite=packet=>{
+                    attempts.Add(new{Frame=packet,Role=Physical(sql,role.Id),Sibling=Physical(sql,sibling.Id),Globals=World(sql),Revision=Revision(sql),Documents=Docs(sql),Selected=s.Selected});
+                    if(faultWire.Attempts!=failAt)frames.Add(packet);
+                    if(spec.SqlFault && faultWire.Attempts==5){
+                        Sql(sql,"CREATE TRIGGER branch_arad_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='original Arad second-stage SQL fault'");
+                        trigger=true;
+                    }
+                };
+                bool failed=false,sqlFailed=false;string error="";
+                try{await Call(game,s,faultWire,1880,body);}
+                catch(IOException ex) when(failAt>0){failed=true;error=ex.GetType().Name;}
+                catch(Exception ex) when(spec.SqlFault && trigger){sqlFailed=true;error=ex.GetType().Name;}
+                finally{if(trigger)Sql(sql,"DROP TRIGGER branch_arad_fault");}
+                if(spec.SqlFault){
+                    if(!sqlFailed||attempts.Count!=5||frames.Count!=5||Revision(sql)!=rev+1||Op(frames[^1])!=21)throw new InvalidDataException("Original independent Arad save failure");
+                } else if(failAt>0){
+                    if(!failed||!s.TransportFailed||attempts.Count!=failAt||frames.Count!=failAt-1)throw new InvalidDataException("Original C1880 failed writer prefix "+failAt);
+                }else{
+                    var recorded=await Frames(faultWire);
+                    if(recorded.Length!=8||!recorded.Select(Op).SequenceEqual(new ushort[]{1880,2,2,19,21,1880,1879,1331})||!recorded.Zip(frames).All(p=>p.First.SequenceEqual(p.Second)))
+                        throw new InvalidDataException("Original completed branch and Adventure wrapper");
+                }
+                if(CharStore.GetGrowType(s.Selected)!=1||CharStore.GetSpSpent(s.Selected)!=0)throw new InvalidDataException("Original branch committed before first send");
+                faults.Add(new{Positive=spec.Positive,SqlFault=spec.SqlFault,FailAt=failAt,Now=now,Body=body,PhysicalBefore=before,Sibling=sib,BeforeGlobals=world,BeforeRevision=rev,BeforeDocuments=docs,SelectedBefore=selectedBefore,Token=selectedBefore.FixedMaterialRevision,SelectedAfter=s.Selected,Attempts=attempts,Frames=frames,TransportFailed=s.TransportFailed,Error=error,Final=Physical(sql,role.Id),FinalSibling=Physical(sql,sibling.Id),FinalGlobals=World(sql),FinalRevision=Revision(sql),FinalDocuments=Docs(sql)});
+            }
+            finally{s.Stream=null;unregister.Invoke(game,[s]);}
+        }
+        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit,RustCommit=rustCommit,Account=account,Matrix=matrix,Cases=cases,Faults=faults}));
+        Console.WriteLine($"CSHARP_FIRST_BRANCH_FAULT_PASS cases={faults.Count} send-failures={faults.Count-3} arad-sql-failure=actual");
+
         Console.WriteLine("CSHARP_FIRST_BRANCH_PASS matrix=61 actual-C1880=true positive-hidden=true exact-refund=true");
     }
 }
