@@ -1452,6 +1452,27 @@ fn run_ordinary_toby_object(
 
 /// Called only while command_gate is held. Refresh the shared world revision,
 /// retaining the source Selected row and the process-wide auction cache.
+/// Preserve the existing source fixed-material owner token for a new C43
+/// asset save. A freshly read SQL snapshot is not a replacement for Selected's
+/// retained token, even if the pool now happens to contain the same quantities.
+fn ordinary_pickup_fixed_view_current(
+    session: &Session,
+    snapshot: &crate::store::NativeAccountSnapshot,
+    row: &crate::store::CharacterRecord,
+) -> Result<bool, StoreError> {
+    let positive = snapshot.globals["AccountFixedMaterials"][&row.account_id]["Counts"]
+        .as_array()
+        .is_some_and(|counts| counts.iter().any(|n| n.as_i64().is_some_and(|n| n > 0)));
+    if !positive {
+        return Ok(true);
+    }
+    let current = crate::selection_session::fixed_view_revision(snapshot, &row.account_id)?;
+    Ok(session
+        .roster_authority
+        .get(&row.id)
+        .is_some_and(|view| view.fixed_revision == current))
+}
+
 fn run_ordinary_three(
     writer: &mut SharedWriter,
     session: &mut Session,
@@ -1513,6 +1534,10 @@ fn run_ordinary_three(
         .store
         .account_snapshot(&row.account_id)
         .map_err(db)?;
+    if opcode == 43 {
+        context.pickup_fixed_view_current =
+            ordinary_pickup_fixed_view_current(session, &snapshot, &row).map_err(db)?;
+    }
     let mut auction = services
         .auction
         .lock()
@@ -1809,6 +1834,11 @@ fn run_ordinary_card_dispatch(
     // The full ordinary card dispatcher owns the real C43 route. It must
     // receive the same active Journey authority as the narrow core route.
     command.journey_visible = services.journey_schedule.enabled;
+    if opcode == 43 {
+        command.pickup_fixed_view_current =
+            ordinary_pickup_fixed_view_current(session, &state.snapshot, &state.character)
+                .map_err(db)?;
+    }
     let context = crate::ordinary3_card_dispatch::CardDispatchContext {
         command,
         free_fatigue: false,

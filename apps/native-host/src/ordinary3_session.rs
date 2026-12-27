@@ -35,6 +35,9 @@ pub struct OrdinaryCommandContext<'a> {
     pub opcode: u16,
     pub body: &'a [u8],
     pub current_owner: bool,
+    /// Existing host owner token, independently checked for a positive fixed-
+    /// material view. A read-only receipt replay need not save that view.
+    pub pickup_fixed_view_current: bool,
     pub battle_pass_open: bool,
     pub journey_visible: bool,
     pub pickup_rules: &'a Value,
@@ -59,6 +62,7 @@ impl<'a> OrdinaryCommandContext<'a> {
             opcode,
             body,
             current_owner,
+            pickup_fixed_view_current: true,
             battle_pass_open: false,
             journey_visible: false,
             pickup_rules,
@@ -860,11 +864,12 @@ where
     let original_runtime = result.state.runtime.clone();
     let original_row = result.state.character.clone();
     // Commit's byte-string CAS is separate from combat formula admission.
-    let selected_current = crate::ordinary3_card_session::selected_matches_current(
-        &result.state.snapshot,
-        &original_row,
-    )
-    .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+    let selected_current = context.pickup_fixed_view_current
+        && crate::ordinary3_card_session::selected_matches_current(
+            &result.state.snapshot,
+            &original_row,
+        )
+        .map_err(|error| failure(OrdinaryStage::Guard, error))?;
     let planning = OrdinaryPickupContext {
         runtime: &original_runtime,
         current_owner: context.current_owner,

@@ -37,6 +37,7 @@ fn actual_csharp_ordinary_three_non_dungeon_guards_key_order_and_no_mutation() {
             opcode: case["Opcode"].as_u64().unwrap() as u16,
             body: &body,
             current_owner: case["CurrentOwner"].as_bool().unwrap(),
+            pickup_fixed_view_current: true,
             battle_pass_open: case["BattlePassOpen"].as_bool().unwrap(),
             journey_visible: case["JourneyVisible"].as_bool().unwrap(),
             pickup_rules: &case["PickupRules"],
