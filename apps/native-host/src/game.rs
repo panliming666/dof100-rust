@@ -4614,3 +4614,7 @@ pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 #[path = "game_skill_owner_proof.rs"]
 mod game_skill_owner_proof;
+
+#[cfg(test)]
+#[path = "game_economy_retired_proof.rs"]
+mod game_economy_retired_proof;
