@@ -60,6 +60,9 @@ pub struct OrdinaryPickupPlan {
     pub packets: Vec<EntryPacket>,
     pub candidate: Option<CharacterRecord>,
     pub candidate_globals: Option<Value>,
+    /// Original UpdateJourneyAsync call after a newly committed pickup. The
+    /// independent document stage receives count=1, never the stack quantity.
+    pub journey_item_trigger: Option<i64>,
 }
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     EntryPacket {
@@ -82,10 +85,18 @@ pub fn pickup_supported(
     row: &CharacterRecord,
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<bool, StoreError> {
+    grant_supported(snapshot, row, context, false)
+}
+fn grant_supported(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    context: &OrdinaryPickupContext<'_>,
+    separate_journey: bool,
+) -> Result<bool, StoreError> {
     let state = row.state()?;
     Ok(
         crate::ordinary3_combat::combat_supported(snapshot, row, context.runtime)?
-            && !context.journey_visible
+            && (!context.journey_visible || separate_journey)
             && context
                 .pickup_rules
                 .as_array()
@@ -304,6 +315,26 @@ pub fn plan43(
     body: &[u8],
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
+    plan43_inner(snapshot, row, body, context, false)
+}
+/// Role/world/drop grant stage with an explicit later Journey document intent.
+/// The caller commits and adopts the drop before attempting that independent
+/// document CAS. A later failure preserves this result and original packets.
+pub fn plan43_grant(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryPickupContext<'_>,
+) -> Result<OrdinaryPickupPlan, StoreError> {
+    plan43_inner(snapshot, row, body, context, true)
+}
+fn plan43_inner(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryPickupContext<'_>,
+    separate_journey: bool,
+) -> Result<OrdinaryPickupPlan, StoreError> {
     let mut out = OrdinaryPickupPlan {
         globals: snapshot.globals.clone(),
         character: row.clone(),
@@ -311,6 +342,7 @@ pub fn plan43(
         packets: vec![],
         candidate: None,
         candidate_globals: None,
+        journey_item_trigger: None,
     };
     if !context.current_owner {
         out.packets.push(packet(1, 43, vec![0, 20, 0]));
@@ -330,7 +362,7 @@ pub fn plan43(
     if context.runtime.phase != "Dungeon" || drop.map != context.runtime.map_id {
         return Ok(out);
     }
-    if !pickup_supported(snapshot, row, context)? {
+    if !grant_supported(snapshot, row, context, separate_journey)? {
         return Err(invalid());
     }
     let state = row.state()?;
@@ -430,6 +462,12 @@ pub fn plan43(
             .get_mut(&key)
             .ok_or_else(invalid)?
             .picked = true;
+        if !drop.picked
+            && drop.count > 0
+            && wallet(&out.character.state()?, "gold") > wallet(&state, "gold")
+        {
+            out.journey_item_trigger = Some(0);
+        }
         out.packets.push(packet(1, 43, vec![1]));
         out.packets.push(packet(
             0,
@@ -451,6 +489,7 @@ pub fn plan43(
         let saved = out.runtime.ground_drops.get_mut(&key).ok_or_else(invalid)?;
         saved.picked = true;
         saved.slot = granted[0].0;
+        out.journey_item_trigger = Some(drop.item);
     }
     let drop = out.runtime.ground_drops.get(&key).ok_or_else(invalid)?;
     out.packets.push(packet(1, 43, vec![1]));
