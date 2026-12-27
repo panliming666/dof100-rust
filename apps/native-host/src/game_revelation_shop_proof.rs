@@ -439,7 +439,10 @@ fn actual_csharp_mia_shop_tcp() {
     }
     assert_eq!((commits, send_faults), (42, 4));
     // Source's actual BuyRevelationItem accepts controlled time; source direct
-    // next-week SQL is exact, and identical output stock uses the original
+    // the Mia ledger follows that time. The source's internal WithInventory
+    // is tied to actual wall time, not its controlled argument, while native
+    // uses one clock. Both timestamps are independently asserted against the
+    // source's exact DungeonCountsWeek outputs. Identical stock uses original
     // actual prior-week C21 receipt bytes (the week itself is not on wire).
     seed(&mut sql, &source["FutureBefore"]);
     let future = row(&source["FutureSelected"]);
@@ -479,10 +482,27 @@ fn actual_csharp_mia_shop_tcp() {
         &earlier_jar_frames.expect("actual current-week source jar response"),
         "actual controlled-source future receipt",
     );
+    let mut future_expected = source["FutureAfter"].clone();
+    let expected_role = future_expected["Characters"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|v| row(v).id == future.id)
+        .unwrap();
+    let mut expected_row = row(expected_role);
+    let mut future_state = expected_row.state().unwrap();
+    assert_eq!(
+        future_state["special_item_inventory_week"], source["SourceInventoryWeek"],
+        "original actual WithInventory wall-clock stamp"
+    );
+    assert_ne!(source["SourceInventoryWeek"], source["FutureInventoryWeek"]);
+    future_state["special_item_inventory_week"] = source["FutureInventoryWeek"].clone();
+    expected_row.state_json = future_state.to_string();
+    *expected_role = serde_json::to_value(expected_row).unwrap();
     compare(
         &mut sql,
-        &source["FutureAfter"],
-        "original source controlled next-week SQL",
+        &future_expected,
+        "original source controlled next-week SQL with exact source future week stamp",
     );
     eprintln!("Mia direct and original next-week source SQL passed");
     seed(&mut sql, &source["TcpInitial"]);

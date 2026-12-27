@@ -179,6 +179,11 @@ await Case("duplicate-unrelated",Buy(10318092),false,edit:s=>Add(s,66,10318090,1
 Seed(sibling);var futureSeed=Seed(role,edit:s=>Mark(s,jar,week));
 var futureBefore=Snapshot();var futureTime=DateTimeOffset.UtcNow.AddDays(7);
 if(store.BuyRevelationItem(futureSeed,jar,1,futureTime) is not {} futureResult||JsonNode.Parse(futureResult.Row.StateJson)![ledger]![jar.ToString()]!.GetValue<int>()!=week+1||Held(futureSeed,shard)-Held(futureResult.Row,shard)!=615||Held(futureSeed,ore)-Held(futureResult.Row,ore)!=100)throw new InvalidOperationException("Original next-week jar transaction");
+// The original store parameter controls the Mia ledger only; WithInventory
+// uses the actual UTC clock via SetSpiritWeek. Record both exact source weeks.
+var sourceInventoryWeek=CharStore.DungeonCountsWeek(DateTimeOffset.UtcNow);
+var futureInventoryWeek=CharStore.DungeonCountsWeek(futureTime);
+if(JsonNode.Parse(futureResult.Row.StateJson)!["special_item_inventory_week"]!.GetValue<string>()!=sourceInventoryWeek||futureInventoryWeek==sourceInventoryWeek)throw new InvalidOperationException("Original current and controlled-future weekly inventory stamps");
 var futureAfter=Snapshot();
 
 // Real permanent vendor, role-local limits and weekly jar re-login.
@@ -229,7 +234,7 @@ await Step(4,[1,0],"switch");
 await Step(36,Area(92,0,566,150),"move");
 await Step(21,Buy(jar),"commit");
 await Step(21,Buy(jar),"deny");
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Hashes=hashes,Catalog=catalog,Week=week,BoundaryBefore=thursdayBefore.ToUnixTimeSeconds(),BoundaryAfter=thursdayAfter.ToUnixTimeSeconds(),BeforeWeek=beforeWeek,AfterWeek=afterWeek,Cases=cases,Commits=commits,SendFaults=sendFaults,FutureBefore=futureBefore,FutureAfter=futureAfter,FutureSelected=futureSeed,FutureSelectedFixedRevision=futureSeed.FixedMaterialRevision,FutureNow=futureTime.ToUnixTimeSeconds(),TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,TcpCommits=tcpCommits}));
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Hashes=hashes,Catalog=catalog,Week=week,BoundaryBefore=thursdayBefore.ToUnixTimeSeconds(),BoundaryAfter=thursdayAfter.ToUnixTimeSeconds(),BeforeWeek=beforeWeek,AfterWeek=afterWeek,Cases=cases,Commits=commits,SendFaults=sendFaults,FutureBefore=futureBefore,FutureAfter=futureAfter,FutureSelected=futureSeed,FutureSelectedFixedRevision=futureSeed.FixedMaterialRevision,FutureNow=futureTime.ToUnixTimeSeconds(),SourceInventoryWeek=sourceInventoryWeek,FutureInventoryWeek=futureInventoryWeek,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,TcpCommits=tcpCommits}));
 Console.WriteLine($"CSHARP_MIA_SHOP_PASS catalog={catalog.Count} cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} tcpCommits={tcpCommits} sourceFuture=1 weekBoundary=1");
 sealed class FaultStream(int failAfter):MemoryStream{
     public int Attempts;public int FailAfter=failAfter;
