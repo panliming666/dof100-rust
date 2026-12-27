@@ -3661,6 +3661,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             opcode: packet.key.opcode,
                             body: &packet.body,
                             now: now as i64,
+                            tick: services.clock.monotonic_millis()?,
                         },
                     )?;
                     services

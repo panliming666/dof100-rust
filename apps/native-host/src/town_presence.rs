@@ -65,6 +65,7 @@ pub(crate) struct PartyInvitationCommand<'a> {
     pub opcode: u16,
     pub body: &'a [u8],
     pub now: i64,
+    pub tick: i64,
 }
 #[derive(Clone)]
 struct View {
@@ -152,6 +153,7 @@ impl TownPresence {
             opcode,
             body,
             now,
+            tick,
         } = command;
         let writer = &endpoint.writer;
         let kind = body.get(2).copied().unwrap_or(0);
@@ -237,7 +239,7 @@ impl TownPresence {
             if !self.views.get(&to_peer).is_some_and(|view| {
                 view.owner == to.binding && view.peers.contains(&from.binding.character)
             }) {
-                let packets = actors(store, &from, now / 1000).map_err(io::Error::other)?;
+                let packets = actors(store, &from, now / 1000, tick).map_err(io::Error::other)?;
                 for packet in packets {
                     if let Err(error) = to.send(2, &packet) {
                         if to.endpoint.writer.retired() {
