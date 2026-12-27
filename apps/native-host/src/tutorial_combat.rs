@@ -237,7 +237,7 @@ pub fn expert_level_packet(
     }
     Ok(Some(packet(0, 205, body)))
 }
-fn credit_capped_experience(
+pub(crate) fn credit_capped_experience(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     amount: u64,
@@ -568,7 +568,7 @@ fn worn_update(state: &Value, part: i32, item: u32) -> Result<Vec<u8>, StoreErro
     body.extend(row.encode());
     Ok(body)
 }
-fn combat_wear(
+pub(crate) fn combat_wear(
     row: &CharacterRecord,
     entropy: CombatEntropy,
     now: i64,
