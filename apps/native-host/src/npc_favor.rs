@@ -1,128 +1,681 @@
 //! Read-only original N733 complete character relationship projection.
 //! Source NpcFavorCN.Pvf.cs Leaders and CharStore.NpcFavor.cs NpcRelationships,
 //! pinned C# 68d38fbd5e2a26e6cbef6a500325a27299ddac1f.
-//! No gift, color mutation, or account challenge credit is authorized here.
+//! C806 operation 1 changes only the source owner’s appearance palette.
+//! Gift operations and account challenge credit are not authorized here.
 use crate::store::{CharacterRecord, StoreError};
 use serde_json::Value;
 
 // Original leaders only: shared location aliases do not own separate records.
-const CEILINGS: &[(i32, i32)] = &[
-    (1, 40000),
-    (2, 40000),
-    (3, 40000),
-    (4, 40000),
-    (5, 40000),
-    (6, 40000),
-    (7, 40000),
-    (9, 40000),
-    (11, 50000),
-    (12, 40000),
-    (17, 40000),
-    (18, 50000),
-    (19, 40000),
-    (26, 40000),
-    (27, 50000),
-    (28, 50000),
-    (29, 40000),
-    (30, 40000),
-    (36, 40000),
-    (39, 40000),
-    (41, 40000),
-    (45, 40000),
-    (57, 40000),
-    (58, 50000),
-    (59, 55000),
-    (60, 40000),
-    (64, 40000),
-    (65, 40000),
-    (66, 40000),
-    (72, 40000),
-    (76, 50000),
-    (77, 40000),
-    (78, 110000),
-    (79, 40000),
-    (123, 40000),
-    (124, 40000),
-    (125, 65000),
-    (126, 50000),
-    (133, 65000),
-    (144, 40000),
-    (146, 40000),
-    (149, 40000),
-    (150, 40000),
-    (155, 55000),
-    (157, 40000),
-    (303, 65000),
-    (304, 65000),
-    (305, 55000),
-    (308, 55000),
-    (309, 40000),
-    (310, 55000),
-    (311, 55000),
-    (313, 50000),
-    (318, 40000),
-    (331, 50000),
-    (332, 40000),
-    (333, 40000),
-    (334, 40000),
-    (335, 50000),
-    (336, 55000),
-    (338, 40000),
-    (342, 55000),
-    (344, 55000),
-    (345, 55000),
-    (346, 65000),
-    (347, 50000),
-    (348, 40000),
-    (349, 50000),
-    (352, 55000),
-    (353, 40000),
-    (357, 65000),
-    (384, 45000),
-    (385, 40000),
-    (444, 40000),
-    (469, 55000),
-    (470, 50000),
-    (471, 40000),
-    (472, 55000),
-    (473, 65000),
-    (481, 50000),
-    (486, 50000),
-    (564, 55000),
-    (599, 60000),
-    (605, 50000),
-    (609, 55000),
-    (610, 50000),
-    (611, 55000),
-    (8000, 50000),
-    (100000051, 70000),
-    (100000052, 60000),
-    (100000179, 40000),
-    (100000180, 55000),
-    (100000181, 70000),
-    (100000299, 70000),
-    (100000301, 70000),
-    (100000302, 70000),
-    (100000303, 70000),
-    (100000310, 65000),
-    (100000326, 60000),
-    (100000327, 50000),
-    (100000328, 70000),
-    (100000329, 40000),
-    (100000368, 70000),
-    (100000534, 40000),
-    (100000606, 50000),
-    (100000636, 70000),
-    (100000671, 70000),
-    (100000805, 70000),
+struct Leader {
+    id: i32,
+    close: i32,
+    ceiling: i32,
+    locations: &'static [(u32, u32)],
+}
+const LEADERS: &[Leader] = &[
+    Leader {
+        id: 1,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(38, 0)],
+    },
+    Leader {
+        id: 2,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(38, 1), (68, 0)],
+    },
+    Leader {
+        id: 3,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(39, 0)],
+    },
+    Leader {
+        id: 4,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(39, 3)],
+    },
+    Leader {
+        id: 5,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(39, 4), (45, 2)],
+    },
+    Leader {
+        id: 6,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(39, 0)],
+    },
+    Leader {
+        id: 7,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(39, 3), (45, 1)],
+    },
+    Leader {
+        id: 9,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(39, 3), (45, 1)],
+    },
+    Leader {
+        id: 11,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(40, 1), (40, 4), (40, 6)],
+    },
+    Leader {
+        id: 12,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(40, 2)],
+    },
+    Leader {
+        id: 17,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(39, 0)],
+    },
+    Leader {
+        id: 18,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(39, 0)],
+    },
+    Leader {
+        id: 19,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(40, 1), (40, 4), (40, 6)],
+    },
+    Leader {
+        id: 26,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(41, 1)],
+    },
+    Leader {
+        id: 27,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(39, 2), (45, 0)],
+    },
+    Leader {
+        id: 28,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(40, 2), (43, 0)],
+    },
+    Leader {
+        id: 29,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(40, 0), (40, 3)],
+    },
+    Leader {
+        id: 30,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(40, 0), (40, 3)],
+    },
+    Leader {
+        id: 36,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(40, 1), (40, 3)],
+    },
+    Leader {
+        id: 39,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(43, 0)],
+    },
+    Leader {
+        id: 41,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(43, 0)],
+    },
+    Leader {
+        id: 45,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(40, 3), (80, 0), (85, 2), (89, 0)],
+    },
+    Leader {
+        id: 57,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(6, 3)],
+    },
+    Leader {
+        id: 58,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(6, 0)],
+    },
+    Leader {
+        id: 59,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(6, 0)],
+    },
+    Leader {
+        id: 60,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(6, 3), (40, 1), (40, 6)],
+    },
+    Leader {
+        id: 64,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(39, 2), (41, 1), (42, 0), (45, 0)],
+    },
+    Leader {
+        id: 65,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(9, 1), (14, 0)],
+    },
+    Leader {
+        id: 66,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(9, 0)],
+    },
+    Leader {
+        id: 72,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(38, 5), (44, 0)],
+    },
+    Leader {
+        id: 76,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(14, 1)],
+    },
+    Leader {
+        id: 77,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(14, 1)],
+    },
+    Leader {
+        id: 78,
+        close: 100000,
+        ceiling: 110000,
+        locations: &[(14, 1), (76, 0), (79, 0)],
+    },
+    Leader {
+        id: 79,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(14, 0)],
+    },
+    Leader {
+        id: 123,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(11, 1)],
+    },
+    Leader {
+        id: 124,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(11, 1)],
+    },
+    Leader {
+        id: 125,
+        close: 60000,
+        ceiling: 65000,
+        locations: &[(11, 0), (40, 1), (40, 3)],
+    },
+    Leader {
+        id: 126,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(11, 0)],
+    },
+    Leader {
+        id: 133,
+        close: 50000,
+        ceiling: 65000,
+        locations: &[(6, 2), (20, 2)],
+    },
+    Leader {
+        id: 144,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(40, 0)],
+    },
+    Leader {
+        id: 146,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(40, 0)],
+    },
+    Leader {
+        id: 149,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(39, 0), (39, 1), (40, 3), (41, 0)],
+    },
+    Leader {
+        id: 150,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(17, 1), (70, 1)],
+    },
+    Leader {
+        id: 155,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(41, 1)],
+    },
+    Leader {
+        id: 157,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(39, 0)],
+    },
+    Leader {
+        id: 303,
+        close: 60000,
+        ceiling: 65000,
+        locations: &[(42, 2)],
+    },
+    Leader {
+        id: 304,
+        close: 60000,
+        ceiling: 65000,
+        locations: &[(42, 2)],
+    },
+    Leader {
+        id: 305,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(41, 0)],
+    },
+    Leader {
+        id: 308,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(38, 0), (39, 4), (45, 2)],
+    },
+    Leader {
+        id: 309,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(40, 3), (40, 4), (43, 0)],
+    },
+    Leader {
+        id: 310,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(39, 2), (45, 0), (92, 0), (94, 1)],
+    },
+    Leader {
+        id: 311,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(17, 1), (70, 1)],
+    },
+    Leader {
+        id: 313,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(17, 1), (70, 1)],
+    },
+    Leader {
+        id: 318,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(40, 1), (40, 6)],
+    },
+    Leader {
+        id: 331,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(22, 3), (30, 1), (40, 3), (40, 4)],
+    },
+    Leader {
+        id: 332,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(20, 1)],
+    },
+    Leader {
+        id: 333,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(18, 3)],
+    },
+    Leader {
+        id: 334,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(18, 3)],
+    },
+    Leader {
+        id: 335,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(20, 2)],
+    },
+    Leader {
+        id: 336,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(6, 2), (6, 3), (20, 2), (77, 0), (78, 0), (79, 1)],
+    },
+    Leader {
+        id: 338,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(6, 3), (20, 1)],
+    },
+    Leader {
+        id: 342,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(22, 1)],
+    },
+    Leader {
+        id: 344,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(6, 0), (6, 2), (22, 1)],
+    },
+    Leader {
+        id: 345,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(6, 2), (6, 3), (22, 1), (77, 0), (78, 0), (79, 1)],
+    },
+    Leader {
+        id: 346,
+        close: 60000,
+        ceiling: 65000,
+        locations: &[(6, 2), (6, 3), (22, 1), (30, 1), (77, 0), (78, 0), (79, 1)],
+    },
+    Leader {
+        id: 347,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(22, 3)],
+    },
+    Leader {
+        id: 348,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(22, 3), (30, 1)],
+    },
+    Leader {
+        id: 349,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(22, 4), (30, 1)],
+    },
+    Leader {
+        id: 352,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(22, 4)],
+    },
+    Leader {
+        id: 353,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(22, 4)],
+    },
+    Leader {
+        id: 357,
+        close: 60000,
+        ceiling: 65000,
+        locations: &[(39, 1), (40, 3)],
+    },
+    Leader {
+        id: 384,
+        close: 40000,
+        ceiling: 45000,
+        locations: &[(40, 0), (40, 3), (42, 0)],
+    },
+    Leader {
+        id: 385,
+        close: 20000,
+        ceiling: 40000,
+        locations: &[(42, 0)],
+    },
+    Leader {
+        id: 444,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(39, 3), (45, 1)],
+    },
+    Leader {
+        id: 469,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(31, 1), (60, 1), (63, 0)],
+    },
+    Leader {
+        id: 470,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(31, 1)],
+    },
+    Leader {
+        id: 471,
+        close: 30000,
+        ceiling: 40000,
+        locations: &[(31, 1), (54, 0), (54, 1), (60, 1), (63, 0)],
+    },
+    Leader {
+        id: 472,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(31, 1), (54, 0), (54, 1), (60, 1), (63, 0)],
+    },
+    Leader {
+        id: 473,
+        close: 60000,
+        ceiling: 65000,
+        locations: &[(31, 1)],
+    },
+    Leader {
+        id: 481,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(20, 1)],
+    },
+    Leader {
+        id: 486,
+        close: 40000,
+        ceiling: 50000,
+        locations: &[(35, 0)],
+    },
+    Leader {
+        id: 564,
+        close: 45000,
+        ceiling: 55000,
+        locations: &[(39, 4), (40, 3), (45, 2)],
+    },
+    Leader {
+        id: 599,
+        close: 40000,
+        ceiling: 60000,
+        locations: &[(39, 4)],
+    },
+    Leader {
+        id: 605,
+        close: 30000,
+        ceiling: 50000,
+        locations: &[(54, 0), (54, 1)],
+    },
+    Leader {
+        id: 609,
+        close: 40000,
+        ceiling: 55000,
+        locations: &[(54, 0), (54, 1)],
+    },
+    Leader {
+        id: 610,
+        close: 35000,
+        ceiling: 50000,
+        locations: &[(54, 0), (54, 1)],
+    },
+    Leader {
+        id: 611,
+        close: 50000,
+        ceiling: 55000,
+        locations: &[(54, 0), (54, 1)],
+    },
+    Leader {
+        id: 8000,
+        close: 30000,
+        ceiling: 50000,
+        locations: &[(54, 1), (60, 1), (63, 0), (68, 1)],
+    },
+    Leader {
+        id: 100000051,
+        close: 20000,
+        ceiling: 70000,
+        locations: &[(60, 1)],
+    },
+    Leader {
+        id: 100000052,
+        close: 25000,
+        ceiling: 60000,
+        locations: &[(60, 1)],
+    },
+    Leader {
+        id: 100000179,
+        close: 20000,
+        ceiling: 40000,
+        locations: &[(60, 1), (63, 0), (67, 1), (68, 1)],
+    },
+    Leader {
+        id: 100000180,
+        close: 30000,
+        ceiling: 55000,
+        locations: &[(31, 1), (60, 1), (63, 0), (67, 2), (68, 1)],
+    },
+    Leader {
+        id: 100000181,
+        close: 35000,
+        ceiling: 70000,
+        locations: &[(63, 0), (67, 1), (68, 1)],
+    },
+    Leader {
+        id: 100000299,
+        close: 35000,
+        ceiling: 70000,
+        locations: &[(6, 0)],
+    },
+    Leader {
+        id: 100000301,
+        close: 35000,
+        ceiling: 70000,
+        locations: &[(6, 0), (78, 0)],
+    },
+    Leader {
+        id: 100000302,
+        close: 35000,
+        ceiling: 70000,
+        locations: &[(6, 3)],
+    },
+    Leader {
+        id: 100000303,
+        close: 35000,
+        ceiling: 70000,
+        locations: &[(6, 2)],
+    },
+    Leader {
+        id: 100000310,
+        close: 45000,
+        ceiling: 65000,
+        locations: &[(80, 0), (92, 0)],
+    },
+    Leader {
+        id: 100000326,
+        close: 35000,
+        ceiling: 60000,
+        locations: &[(89, 0)],
+    },
+    Leader {
+        id: 100000327,
+        close: 30000,
+        ceiling: 50000,
+        locations: &[(39, 1), (40, 3), (89, 2), (92, 0), (93, 2)],
+    },
+    Leader {
+        id: 100000328,
+        close: 45000,
+        ceiling: 70000,
+        locations: &[(40, 3), (80, 0), (89, 1), (92, 0), (93, 1), (94, 1)],
+    },
+    Leader {
+        id: 100000329,
+        close: 20000,
+        ceiling: 40000,
+        locations: &[(40, 3), (81, 1), (89, 0)],
+    },
+    Leader {
+        id: 100000368,
+        close: 50000,
+        ceiling: 70000,
+        locations: &[(40, 0), (40, 3), (80, 0)],
+    },
+    Leader {
+        id: 100000534,
+        close: 20000,
+        ceiling: 40000,
+        locations: &[(39, 1), (77, 0), (79, 1)],
+    },
+    Leader {
+        id: 100000606,
+        close: 30000,
+        ceiling: 50000,
+        locations: &[(92, 0), (93, 1), (94, 1)],
+    },
+    Leader {
+        id: 100000636,
+        close: 40000,
+        ceiling: 70000,
+        locations: &[(80, 0), (92, 0), (93, 1), (94, 1)],
+    },
+    Leader {
+        id: 100000671,
+        close: 50000,
+        ceiling: 70000,
+        locations: &[(80, 0), (85, 1)],
+    },
+    Leader {
+        id: 100000805,
+        close: 50000,
+        ceiling: 70000,
+        locations: &[(80, 0)],
+    },
 ];
+fn leader(npc: i32) -> Option<&'static Leader> {
+    LEADERS
+        .binary_search_by_key(&npc, |v| v.id)
+        .ok()
+        .map(|i| &LEADERS[i])
+}
 
 fn int(v: &Value) -> Option<i32> {
     i32::try_from(v.as_i64()?).ok()
 }
 
 fn relation(npc: i32, entry: &Value, today: i32) -> Option<Vec<u8>> {
-    let ceiling = CEILINGS[CEILINGS.binary_search_by_key(&npc, |(id, _)| *id).ok()?].1;
+    let ceiling = leader(npc)?.ceiling;
     let (points, day, sent, colors) = if entry.is_null() {
         (0, today, 0, None)
     } else {
@@ -182,4 +735,145 @@ pub fn body(row: &CharacterRecord, now: i64) -> Result<Vec<u8>, StoreError> {
         }
     }
     Ok(out)
+}
+
+use crate::{
+    store::{NativeMysqlStore, PreparedSessionCommand},
+    town_entry::EntryPacket,
+};
+use serde_json::json;
+
+pub struct AppearanceResult {
+    pub saved: Option<PreparedSessionCommand>,
+    pub packets: Vec<EntryPacket>,
+}
+fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+fn rejection(
+    row: Option<&CharacterRecord>,
+    now: i64,
+    wrong_phase: bool,
+) -> Result<AppearanceResult, StoreError> {
+    let mut packets = vec![packet(1, 806, vec![0, 1, 0])];
+    let msg = if wrong_phase {
+        "请在城镇中赠礼。 未扣除礼物。"
+    } else {
+        "外观未更改。请确认已达到亲密阶段，并在原窗口重新选择颜色。"
+    };
+    crate::mailbox_commands::activity(&mut packets, msg, true)?;
+    if !wrong_phase && let Some(row) = row {
+        packets.push(packet(0, 733, body(row, now)?));
+    }
+    Ok(AppearanceResult {
+        saved: None,
+        packets,
+    })
+}
+fn candidate(
+    row: &CharacterRecord,
+    town: u32,
+    area: u32,
+    request: &[u8],
+    now: i64,
+) -> Option<CharacterRecord> {
+    if row.level < 20
+        || request.len() < 8
+        || request[0] != 1
+        || !(1..=4).contains(&request[5])
+        || request.len() != 6 + 2 * usize::from(request[5])
+    {
+        return None;
+    }
+    let npc = i32::from_le_bytes(request[1..5].try_into().ok()?);
+    let rule = leader(npc)?;
+    // Aliases are not their leader, even at a legitimate shared location.
+    if !rule.locations.contains(&(town, area)) {
+        return None;
+    }
+    let mut state = row.state().ok()?;
+    let grow = state.get("grow_type").and_then(int).unwrap_or(0) & 15;
+    if matches!(npc, 342 | 345 | 346 | 100000310 | 100000368 | 100000671) && row.job == 11
+        || npc == 100000636 && matches!(row.job, 4 | 14) && grow == 4
+    {
+        return None;
+    }
+    let entry = state
+        .get_mut("npc_favor_cn")?
+        .as_object_mut()?
+        .get_mut(&npc.to_string())?;
+    let current = relation(npc, entry, crate::journey::service_day(now).ok()?)?;
+    if i32::from_le_bytes(current[4..8].try_into().ok()?) < rule.close {
+        return None;
+    }
+    let mut colors = [0u8; 4];
+    for p in current[10..].chunks_exact(2) {
+        colors[usize::from(p[0])] = p[1];
+    }
+    let mut seen = 0u8;
+    for p in request[6..].chunks_exact(2) {
+        if p[0] >= 4 || p[1] > 47 || seen & (1 << p[0]) != 0 {
+            return None;
+        }
+        seen |= 1 << p[0];
+        colors[usize::from(p[0])] = p[1];
+    }
+    let entry = entry.as_object_mut()?;
+    if colors.iter().all(|&c| c == 0) {
+        entry.remove("colors");
+    } else {
+        entry.insert("colors".to_string(), json!(colors));
+    }
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    Some(next)
+}
+/// Source ChangeNpcAppearance has one CommitCharacterState, including an
+/// identical requested palette. SQL or stale CAS returns null and the
+/// handler refreshes the caller's existing (not newly fetched) N733.
+pub fn appearance(
+    store: &NativeMysqlStore,
+    row: Option<&CharacterRecord>,
+    owner: bool,
+    phase: &str,
+    (town, area): (u32, u32),
+    request: &[u8],
+    now: i64,
+) -> Result<AppearanceResult, StoreError> {
+    let Some(row) = row.filter(|_| owner && phase == "Town") else {
+        return rejection(row, now, true);
+    };
+    let Some(next) = candidate(row, town, area, request, now) else {
+        return rejection(Some(row), now, false);
+    };
+    let attempt = (|| {
+        let snapshot = store.account_snapshot(&row.account_id)?;
+        // Match the exact selected physical row. Existing verified source
+        // projection handles switch pruning; do not turn a stale view into
+        // a new write or invent a shared-wallet delta.
+        if !snapshot.characters.iter().any(|r| r == row) {
+            return Err(StoreError::RevisionConflict);
+        }
+        let next = crate::selection_switch::commit_projection(&snapshot, row, &next, now)?;
+        store.save_native_character_no_cera_delta_stage(&snapshot, &next)
+    })();
+    match attempt {
+        Ok(saved) => {
+            let mut ack = vec![1];
+            ack.extend_from_slice(request);
+            Ok(AppearanceResult {
+                saved: Some(saved),
+                packets: vec![packet(1, 806, ack)],
+            })
+        }
+        Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+            rejection(Some(row), now, false)
+        }
+        Err(e) => Err(e),
+    }
 }

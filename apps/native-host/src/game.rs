@@ -4352,6 +4352,37 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         })?;
                     }
                 }
+                806 if packet.body.first() == Some(&1) => {
+                    let owner = current_town_owner(&session, services)?;
+                    let result = crate::npc_favor::appearance(
+                        &services.store,
+                        session.selected.as_ref(),
+                        owner,
+                        &session.room_runtime.phase,
+                        (session.room_runtime.town, session.room_runtime.area),
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result.saved {
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                .map_err(db)?;
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for response in result.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: response.class,
+                                opcode: response.opcode,
+                            },
+                            &response.body,
+                            response.compressed,
+                        )?;
+                    }
+                }
                 op if crate::skin_slot_unlock::matches(op, &packet.body) => {
                     let owner = if let Some(row) = session.selected.as_ref() {
                         session.account.as_deref() == Some(row.account_id.as_str())
