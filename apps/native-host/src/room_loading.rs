@@ -70,6 +70,16 @@ impl NativeRoomLoadingCatalog {
 #[serde(rename_all = "PascalCase")]
 pub struct RoomRuntime {
     pub phase: String,
+    pub town: u32,
+    pub area: u32,
+    pub x: i32,
+    pub y: i32,
+    pub dir: u8,
+    pub pre_dungeon_town: u32,
+    pub pre_dungeon_area: u32,
+    pub pre_dungeon_x: i32,
+    pub pre_dungeon_y: i32,
+    pub pre_dungeon_dir: u8,
     pub dungeon_id: u32,
     pub dungeon_difficulty: u8,
     pub map_id: u32,
@@ -98,6 +108,16 @@ impl From<&TutorialRuntime> for RoomRuntime {
     fn from(source: &TutorialRuntime) -> Self {
         Self {
             phase: source.phase.to_owned(),
+            town: source.town,
+            area: source.area,
+            x: source.x,
+            y: source.y,
+            dir: source.dir,
+            pre_dungeon_town: source.pre_dungeon_town,
+            pre_dungeon_area: source.pre_dungeon_area,
+            pre_dungeon_x: source.pre_dungeon_x,
+            pre_dungeon_y: source.pre_dungeon_y,
+            pre_dungeon_dir: source.pre_dungeon_dir,
             dungeon_id: source.dungeon_id,
             dungeon_difficulty: source.dungeon_difficulty,
             map_id: source.map_id,

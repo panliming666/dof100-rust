@@ -9,7 +9,7 @@ internal static class NativeRoomLoadingOracle
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     internal const int Count=43;
     internal static object View(GameSession s)=>new{
-        s.Phase,s.DungeonId,s.DungeonDifficulty,s.MapId,s.Room,PendingRoom=s.PendingRoom is {} p?new uint[]{p.X,p.Y,p.Map}:null,
+        s.Phase,s.Town,s.Area,s.X,s.Y,s.Dir,s.PreDungeonTown,s.PreDungeonArea,s.PreDungeonX,s.PreDungeonY,s.PreDungeonDir,s.DungeonId,s.DungeonDifficulty,s.MapId,s.Room,PendingRoom=s.PendingRoom is {} p?new uint[]{p.X,p.Y,p.Map}:null,
         LoadedRooms=s.LoadedRooms.Select(p=>new uint[]{p.Key.X,p.Key.Y,p.Value}).ToArray(),
         DungeonEnteredAtTicks=s.DungeonEnteredAt.UtcTicks,RoomKills=s.RoomKills.Order().ToArray(),
         KilledByMap=s.KilledByMap.ToDictionary(p=>p.Key,p=>p.Value.Order().ToArray()),PickedDrops=s.PickedDrops.Order().ToArray(),GroundDrops=s.GroundDrops.ToDictionary(p=>p.Key,p=>new{p.Value.Key,p.Value.Scene,p.Value.Item,p.Value.Count,p.Value.Map,p.Value.Picked,p.Value.Slot,p.Value.Raw,CoinSource=p.Value.CoinSource is {} coin?new{coin.Owner,coin.Run,coin.Dungeon,coin.Room}:null}),s.SpecialPeerReadyMap,s.SpecialPeerPublishedMap,s.Kills,s.Op43Count,
