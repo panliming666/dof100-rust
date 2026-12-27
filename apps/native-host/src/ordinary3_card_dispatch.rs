@@ -1,0 +1,656 @@
+//! Ordinary solo card dispatch assembly. Every original store call remains an
+//! independent stage; publisher failure stops later stages without undoing an
+//! earlier asset, document, or confirmation commit.
+use crate::{
+    ordinary3_card_session::{self, CardClock, CardCommandAction, CardCommandContext, CardStage},
+    ordinary3_combat::{LootRandom, TrustedLootRandom},
+    ordinary3_exit::Ordinary3ExitContext,
+    ordinary3_exit_session,
+    ordinary3_session::{
+        self, OrdinaryCommandContext, OrdinarySessionResult, OrdinarySessionState, OrdinaryStage,
+    },
+    ordinary3_settlement::{self, CardUiContext},
+    store::{NativeMysqlStore, StoreError, TownRestOperation},
+    town_entry::EntryPacket,
+    town_rest::{TownRestCache, TownRestClock, TownRestContext},
+};
+
+#[derive(Clone)]
+pub struct CardDispatchState {
+    pub ordinary: OrdinarySessionState,
+    pub rest: Option<TownRestCache>,
+}
+#[derive(Clone, Copy)]
+pub struct CardDispatchClock {
+    pub card: CardClock,
+    pub monotonic: i64,
+}
+pub struct CardDispatchContext<'a> {
+    pub command: OrdinaryCommandContext<'a>,
+    pub free_fatigue: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardDispatchStage {
+    Guard,
+    Card(CardStage),
+    Ui,
+    ExitRest,
+    ExitTitle,
+    Exit,
+    TownRest,
+    Common(OrdinaryStage),
+    Appearance,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct CardDispatchFault {
+    pub stage: CardDispatchStage,
+    pub error: StoreError,
+}
+pub struct CardDispatchPublication {
+    pub stage: CardDispatchStage,
+    pub state: CardDispatchState,
+    pub packets: Vec<EntryPacket>,
+}
+pub struct CardDispatchResult {
+    pub state: CardDispatchState,
+    pub close_transport: bool,
+    pub failure: Option<CardDispatchFault>,
+    pub caught: Vec<CardDispatchFault>,
+}
+fn fault(stage: CardDispatchStage, error: StoreError) -> CardDispatchFault {
+    CardDispatchFault { stage, error }
+}
+fn publish<P, C>(
+    result: &mut CardDispatchResult,
+    stage: CardDispatchStage,
+    packets: Vec<EntryPacket>,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), CardDispatchFault>
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+{
+    if packets.is_empty() {
+        return publisher(CardDispatchPublication {
+            stage,
+            state: result.state.clone(),
+            packets,
+        })
+        .map_err(|e| fault(stage, e));
+    }
+    for packet in packets {
+        if packet.class == 0 && packet.opcode == 2 && !packet.body.is_empty() {
+            result.state.rest = crate::town_rest_session::profile(
+                Some(&result.state.ordinary.character),
+                &result.state.ordinary.runtime.phase,
+                result.state.rest.as_ref(),
+                clock().monotonic,
+                true,
+            )
+            .map_err(|e| fault(stage, e))?;
+        }
+        publisher(CardDispatchPublication {
+            stage,
+            state: result.state.clone(),
+            packets: vec![packet],
+        })
+        .map_err(|e| fault(stage, e))?;
+    }
+    Ok(())
+}
+fn cards<P, C, R>(
+    store: &NativeMysqlStore,
+    result: &mut CardDispatchResult,
+    context: &CardCommandContext<'_>,
+    random: &mut R,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<bool, CardDispatchFault>
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+    R: LootRandom,
+{
+    let old = result.state.ordinary.clone();
+    let at = clock;
+    let next = ordinary3_card_session::execute_observed(
+        store,
+        old,
+        context,
+        random,
+        || at().card,
+        |event| {
+            result.state.ordinary = event.state;
+            // Card core never emits N2, so a second clock borrow is unnecessary.
+            publisher(CardDispatchPublication {
+                stage: CardDispatchStage::Card(event.stage),
+                state: result.state.clone(),
+                packets: event.packets,
+            })
+        },
+    );
+    result.state.ordinary = next.state;
+    result.caught.extend(
+        next.caught
+            .into_iter()
+            .map(|e| fault(CardDispatchStage::Card(e.stage), e.error)),
+    );
+    if let Some(e) = next.failure {
+        return Err(fault(CardDispatchStage::Card(e.stage), e.error));
+    }
+    Ok(next.town_exit_requested)
+}
+pub fn execute<P, C>(
+    store: &NativeMysqlStore,
+    state: CardDispatchState,
+    context: &CardDispatchContext<'_>,
+    clock: C,
+    publisher: P,
+) -> CardDispatchResult
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+{
+    execute_observed(
+        store,
+        state,
+        context,
+        &mut TrustedLootRandom,
+        clock,
+        publisher,
+    )
+}
+/// Captured legal free choices are restricted to the source/catalog edge.
+pub fn execute_observed<P, C, R>(
+    store: &NativeMysqlStore,
+    state: CardDispatchState,
+    context: &CardDispatchContext<'_>,
+    random: &mut R,
+    mut clock: C,
+    mut publisher: P,
+) -> CardDispatchResult
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+    R: LootRandom,
+{
+    let mut result = CardDispatchResult {
+        state,
+        close_transport: false,
+        failure: None,
+        caught: Vec::new(),
+    };
+    if let Err(e) = dispatch(
+        store,
+        &mut result,
+        context,
+        random,
+        &mut clock,
+        &mut publisher,
+    ) {
+        result.close_transport = true;
+        result.failure = Some(e);
+    }
+    result
+}
+fn dispatch<P, C, R>(
+    store: &NativeMysqlStore,
+    result: &mut CardDispatchResult,
+    context: &CardDispatchContext<'_>,
+    random: &mut R,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), CardDispatchFault>
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+    R: LootRandom,
+{
+    let ctx = &context.command;
+    if !matches!(ctx.opcode, 43 | 69 | 70 | 71 | 72 | 1715)
+        || ctx.opcode == 1715 && !ctx.body.is_empty()
+        || ctx.battle_pass_open
+    {
+        return Err(fault(CardDispatchStage::Guard, StoreError::InvalidRecord));
+    }
+    let before = result.state.ordinary.character.clone();
+    if !ctx.current_owner && ctx.opcode != 1715 {
+        return publish(
+            result,
+            CardDispatchStage::Guard,
+            vec![EntryPacket {
+                class: 1,
+                opcode: ctx.opcode,
+                body: vec![0, 20, 0],
+                compressed: false,
+            }],
+            clock,
+            publisher,
+        );
+    }
+    // DispatchCore's original automatic hook precedes the opcode switch.
+    let poll = clock().card.ticks;
+    cards(
+        store,
+        result,
+        &CardCommandContext {
+            action: CardCommandAction::Automatic { poll_ticks: poll },
+            body: &[],
+            current_owner: ctx.current_owner,
+        },
+        random,
+        clock,
+        publisher,
+    )?;
+    let exit = match ctx.opcode {
+        71 | 72 => cards(
+            store,
+            result,
+            &CardCommandContext {
+                action: if ctx.opcode == 71 {
+                    CardCommandAction::Claim
+                } else {
+                    CardCommandAction::Choice
+                },
+                body: ctx.body,
+                current_owner: ctx.current_owner,
+            },
+            random,
+            clock,
+            publisher,
+        )?,
+        69 | 70 => {
+            ui(result, context, random, clock, publisher)?;
+            false
+        }
+        43 => {
+            let next = ordinary3_session::execute_core(
+                store,
+                result.state.ordinary.clone(),
+                ctx,
+                || clock().card.unix_seconds,
+                |event| {
+                    result.state.ordinary = event.state;
+                    publisher(CardDispatchPublication {
+                        stage: CardDispatchStage::Common(event.stage),
+                        state: result.state.clone(),
+                        packets: event.packets,
+                    })
+                },
+            );
+            adopt_common(result, next)?;
+            false
+        }
+        _ => false,
+    };
+    if exit {
+        leave(store, result, context, clock, publisher)?;
+    }
+    // Original wrapper: town rest, recovery, post-auto, then mail/205/Adventure.
+    rest(store, result, context, clock, publisher)?;
+    if result.state.ordinary.runtime.phase == "Town"
+        && (ctx.opcode == 72 || before != result.state.ordinary.character)
+    {
+        cards(
+            store,
+            result,
+            &CardCommandContext {
+                action: CardCommandAction::ResumeMail,
+                body: &[],
+                current_owner: ctx.current_owner,
+            },
+            random,
+            clock,
+            publisher,
+        )?;
+    }
+    let poll = clock().card.ticks;
+    cards(
+        store,
+        result,
+        &CardCommandContext {
+            action: CardCommandAction::Automatic { poll_ticks: poll },
+            body: &[],
+            current_owner: ctx.current_owner,
+        },
+        random,
+        clock,
+        publisher,
+    )?;
+    let mut common = OrdinarySessionResult {
+        state: result.state.ordinary.clone(),
+        close_transport: false,
+        failure: None,
+        caught: Vec::new(),
+    };
+    let completed = ordinary3_session::finish_core(
+        store,
+        &mut common,
+        &before,
+        ctx,
+        &mut || clock().card.unix_seconds,
+        &mut |event| {
+            result.state.ordinary = event.state;
+            publisher(CardDispatchPublication {
+                stage: CardDispatchStage::Common(event.stage),
+                state: result.state.clone(),
+                packets: event.packets,
+            })
+        },
+    );
+    adopt_common(result, common)?;
+    completed.map_err(|e| fault(CardDispatchStage::Common(e.stage), e.error))?;
+    appearance(result, context, clock, publisher)
+}
+fn adopt_common(
+    result: &mut CardDispatchResult,
+    next: OrdinarySessionResult,
+) -> Result<(), CardDispatchFault> {
+    result.state.ordinary = next.state;
+    result.caught.extend(
+        next.caught
+            .into_iter()
+            .map(|e| fault(CardDispatchStage::Common(e.stage), e.error)),
+    );
+    if let Some(e) = next.failure {
+        return Err(fault(CardDispatchStage::Common(e.stage), e.error));
+    }
+    Ok(())
+}
+fn ui<P, C, R>(
+    result: &mut CardDispatchResult,
+    context: &CardDispatchContext<'_>,
+    random: &mut R,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), CardDispatchFault>
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+    R: LootRandom,
+{
+    let state = &result.state.ordinary;
+    let plan = ordinary3_settlement::plan_ui(
+        &state.character,
+        &state.runtime.cards,
+        context.command.opcode,
+        context.command.body,
+        &CardUiContext {
+            phase: &state.runtime.phase,
+            settlement_published: state.runtime.settlement_published,
+            current_owner: context.command.current_owner,
+            now_ticks: clock().card.ticks,
+            remaining_fatigue: state
+                .character
+                .state()
+                .map_err(|e| fault(CardDispatchStage::Ui, e))?["fatigue"]
+                .as_u64()
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or_else(|| fault(CardDispatchStage::Ui, StoreError::InvalidRecord))?,
+            free_fatigue: context.free_fatigue,
+        },
+        random,
+    )
+    .map_err(|e| fault(CardDispatchStage::Ui, e))?;
+    result.state.ordinary.runtime.cards = plan.cards;
+    let published = result
+        .state
+        .ordinary
+        .runtime
+        .cards
+        .round
+        .as_mut()
+        .map(|round| {
+            let final_maps = (round.published_free.clone(), round.published_paid.clone());
+            round
+                .published_free
+                .remove(&result.state.ordinary.character.id);
+            round
+                .published_paid
+                .remove(&result.state.ordinary.character.id);
+            final_maps
+        });
+    for packet in plan.packets {
+        let owner = packet.class == 1 && packet.opcode == 71;
+        publish(
+            result,
+            CardDispatchStage::Ui,
+            vec![packet],
+            clock,
+            publisher,
+        )?;
+        if owner
+            && let Some((free, paid)) = published.as_ref()
+            && let Some(round) = result.state.ordinary.runtime.cards.round.as_mut()
+        {
+            round.published_free = free.clone();
+            round.published_paid = paid.clone();
+            publish(result, CardDispatchStage::Ui, Vec::new(), clock, publisher)?;
+        }
+    }
+    Ok(())
+}
+fn physical(state: &OrdinarySessionState) -> Result<crate::store::CharacterRecord, StoreError> {
+    state
+        .snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == state.character.id && r.account_id == state.character.account_id)
+        .cloned()
+        .ok_or(StoreError::InvalidRecord)
+}
+fn leave<P, C>(
+    store: &NativeMysqlStore,
+    result: &mut CardDispatchResult,
+    context: &CardDispatchContext<'_>,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), CardDispatchFault>
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+{
+    let state = &result.state.ordinary;
+    let at = clock();
+    let profile = crate::adventure::NativeAdventureProfile::from_snapshot(
+        &state.snapshot,
+        at.card.unix_seconds,
+    )
+    .map_err(|e| fault(CardDispatchStage::Exit, e))?;
+    let actor = ordinary3_exit_session::actor(
+        &state.snapshot,
+        &state.character,
+        &profile.name,
+        profile.level,
+        at.card.unix_seconds,
+        context.command.guild,
+    )
+    .map_err(|e| fault(CardDispatchStage::Exit, e))?;
+    let row = physical(state).map_err(|e| fault(CardDispatchStage::Exit, e))?;
+    let next = ordinary3_exit_session::prepare_exit_after_card_attempt(
+        store,
+        &state.snapshot,
+        &row,
+        &[],
+        &Ordinary3ExitContext {
+            selected: true,
+            current_owner: context.command.current_owner,
+            now: at.card.unix_seconds,
+            now_millis: at.card.unix_seconds.saturating_mul(1000),
+            runtime: &state.runtime,
+            actor: &actor,
+            rest_store_ok: true,
+            title_store_ok: true,
+            pending_clear: false,
+            unclaimed_free_card: !state.runtime.cards.free_card_claimed,
+        },
+        result.state.rest.as_ref(),
+        || Ok(clock().monotonic),
+    )
+    .map_err(|e| fault(CardDispatchStage::Exit, e))?;
+    result.state.ordinary.snapshot = next.snapshot;
+    result.state.ordinary.character = crate::selection_switch::source_selected_runtime(
+        &result.state.ordinary.snapshot,
+        &next.character,
+    )
+    .map_err(|e| fault(CardDispatchStage::Exit, e))?;
+    let old_avatar = (
+        result.state.ordinary.runtime.need_town_avatar_resend,
+        result.state.ordinary.runtime.town_avatar_refresh_pending,
+    );
+    result.state.ordinary.runtime = next.runtime;
+    let final_avatar = (
+        result.state.ordinary.runtime.need_town_avatar_resend,
+        result.state.ordinary.runtime.town_avatar_refresh_pending,
+    );
+    result.state.ordinary.runtime.need_town_avatar_resend = old_avatar.0;
+    result.state.ordinary.runtime.town_avatar_refresh_pending = old_avatar.1;
+    result.state.rest = next.rest_cache;
+    if let Some(e) = next.rest_failed {
+        result.caught.push(fault(CardDispatchStage::ExitRest, e));
+    }
+    if let Some(e) = next.title_failed {
+        result.caught.push(fault(CardDispatchStage::ExitTitle, e));
+    }
+    for packet in next.packets {
+        // Source raises these flags after its detailed N2, immediately before
+        // ACK42; earlier town scene frames still expose the prior flags.
+        if packet.class == 1 && packet.opcode == 42 {
+            result.state.ordinary.runtime.need_town_avatar_resend = final_avatar.0;
+            result.state.ordinary.runtime.town_avatar_refresh_pending = final_avatar.1;
+        }
+        publish(
+            result,
+            CardDispatchStage::Exit,
+            vec![packet],
+            clock,
+            publisher,
+        )?;
+    }
+    Ok(())
+}
+fn rest<P, C>(
+    store: &NativeMysqlStore,
+    result: &mut CardDispatchResult,
+    context: &CardDispatchContext<'_>,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), CardDispatchFault>
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+{
+    let at = clock();
+    let state = &result.state.ordinary;
+    let row = physical(state).map_err(|e| fault(CardDispatchStage::TownRest, e))?;
+    let mut next = crate::town_rest_session::prepare_step(
+        store,
+        &state.snapshot,
+        &row,
+        result.state.rest.as_ref(),
+        TownRestOperation::Update,
+        &TownRestContext {
+            phase: &state.runtime.phase,
+            current_owner: context.command.current_owner,
+            clock: TownRestClock {
+                current_tick: at.monotonic,
+                reset_tick: at.monotonic,
+            },
+            now: at.card.unix_seconds,
+            store_ok: true,
+        },
+    )
+    .map_err(|e| fault(CardDispatchStage::TownRest, e))?;
+    next.before_publish(clock().monotonic);
+    if let Some(snapshot) = next.snapshot.take() {
+        result.state.ordinary.snapshot = snapshot;
+        result.state.ordinary.character = crate::selection_switch::source_selected_runtime(
+            &result.state.ordinary.snapshot,
+            &next.character,
+        )
+        .map_err(|e| fault(CardDispatchStage::TownRest, e))?;
+    }
+    if let Some(e) = next.failed_save {
+        result.caught.push(fault(CardDispatchStage::TownRest, e));
+    }
+    result.state.rest = next.cache.clone();
+    publish(
+        result,
+        CardDispatchStage::TownRest,
+        std::mem::take(&mut next.packets),
+        clock,
+        publisher,
+    )?;
+    next.after_publish(clock().monotonic);
+    result.state.rest = next.cache;
+    publish(
+        result,
+        CardDispatchStage::TownRest,
+        Vec::new(),
+        clock,
+        publisher,
+    )
+}
+fn appearance<P, C>(
+    result: &mut CardDispatchResult,
+    context: &CardDispatchContext<'_>,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), CardDispatchFault>
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+{
+    if context.command.opcode != 1715 {
+        return Ok(());
+    }
+    let state = &result.state.ordinary;
+    let at = clock();
+    let profile = crate::adventure::NativeAdventureProfile::from_snapshot(
+        &state.snapshot,
+        at.card.unix_seconds,
+    )
+    .map_err(|e| fault(CardDispatchStage::Appearance, e))?;
+    let actor = ordinary3_exit_session::actor(
+        &state.snapshot,
+        &state.character,
+        &profile.name,
+        profile.level,
+        at.card.unix_seconds,
+        context.command.guild,
+    )
+    .map_err(|e| fault(CardDispatchStage::Appearance, e))?;
+    let view = state.runtime.exit_view();
+    let plan = crate::town_exit::appearance_after_readiness(
+        &state.character,
+        1715,
+        context.command.body,
+        &crate::town_exit::TownExitContext {
+            selected: true,
+            current_owner: context.command.current_owner,
+            now: at.card.unix_seconds,
+            runtime: &view,
+            actor: &actor,
+        },
+    )
+    .map_err(|e| fault(CardDispatchStage::Appearance, e))?;
+    let final_runtime = plan.runtime;
+    publish(
+        result,
+        CardDispatchStage::Appearance,
+        plan.packets,
+        clock,
+        publisher,
+    )?;
+    // CompleteInitialTownAppearance clears the flags after every avatar/pet
+    // frame was successfully written, rather than before the first N2.
+    result.state.ordinary.runtime.apply_exit(final_runtime);
+    publish(
+        result,
+        CardDispatchStage::Appearance,
+        Vec::new(),
+        clock,
+        publisher,
+    )
+}

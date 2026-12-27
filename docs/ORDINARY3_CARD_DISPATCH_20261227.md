@@ -1,0 +1,13 @@
+# 普通 3 卡牌完整调度证据
+
+源固定 C# dev 68d38fbd5e2a26e6cbef6a500325a27299ddac1f。NativeOrdinaryThreeCardNetworkOracle.Read(connection,log,output,prototype) 输出 Game.OrdinaryThreeCardNetwork；Count=4，全部从原 C4、C16、C37、六房 32 次有效 C39、C46、C69、C70建立输入。四组覆盖 C71 金币后的 Adventure 差分、过期 deadline 下 C70 前置自动免费牌、C72 成功 ACK 后 title6539 保存触发器拒绝但继续真实 C42、满包免费邮件确认只清缓存 marker 后真实 C43 Journey 继续使用同 revision 缓存。
+
+Step 调用原 socket 循环的 RefreshDailyFatigue、TracePlayerInteraction、ReconcileTicketProjection、DispatchAsync、HeldSeriaDoor、AltarResult、LoginWait、TownPresence、InitialTownAppearance。既保留全部包，又在每次实际 Write 时 SerializeToElement 冻结完整角色、owner roster、世界及真实 revision、拍卖 SQL 与缓存、唯一 Runtime.cards、Adventure 和 rest。ACK72 写出时另留 goto42 之前的 checkpoint。Setup 包和 128 次真实击杀保留。
+
+原公共后置顺序以 GameServer.cs2343..2393 为准：Core（内部 pre-auto 与 C72→42）→TownRest.Update→Town 恢复卡→post-auto→level100 mail→expert205→Adventure；socket 的外观就绪在其后。ordinary3_card_dispatch 复用卡牌独立存储服务、prepare_exit_after_card_attempt、TownRest 服务和 ordinary3_session::execute_core/finish_core，不把多个原 SaveFile/doc CAS 合成一次事务。C70 的 owner published 标记在 ACK71 真正写成功后采用；退出的 avatar pending 在详细 N2 后、ACK42 前设置；就绪外观的 pending 在全部帧完成后清除。
+
+CardDispatchState 仅包装既有 OrdinarySessionState 与 rest 缓存，卡牌仍只有 ordinary.runtime.cards 一份权威。execute 使用可信 RNG；execute_observed 是受信任目录/Source 测试入口。每次 publication（包括空 adoption）必须先采用 state，再写 wire；失败返回已经存活的 state、caught 或 close_transport，不回滚此前资产/邮件。
+
+本批组合支持普通 3 已准入 solo 轮次的 C69/70/71/72、同场 C43 与空 C1715 就绪。调用者仍保留原命令/世界和拍卖缓存 gate，并负责共享 socket 前置的日期/券投影及其他活动系统；不据此扩大特殊副本准入。独立普通3 C39 继续由既有 ordinary3_session 处理。
+
+Actions 专项 target ordinary3_card_dispatch_transaction，exact test full_dispatch::actual_csharp_ordinary_three_card_full_dispatch_sql_and_publications；marker RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS。沿用 RUST_CARD_TEST_DATABASE 隔离 schema，必须排在其他 card SQL 后且顺序执行。测试复用既有 card SQL harness，完整连续执行 15 命令，不每步重置 SQL/Runtime。对全部最终值及每帧发布瞬间的角色、世界/revision、Runtime、Adventure缓存、rest、文档持久/缓存双视图强比；N342 比较全部解压字节与协议头，保留 foreign row 和 unrelated doc 守恒。Source 文件上限 512 MiB。所有编译、测试与 SQL 执行交由 GitHub Actions。
