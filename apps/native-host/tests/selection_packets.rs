@@ -130,6 +130,25 @@ fn actual_csharp_selection_packets_all_frames_from_original_stage_rows() {
         reset_count += usize::from(reset);
         sync_changes += changed;
         frames_count += compare_stream(case, &packets);
+        if let Some(field) = match case["Variant"].as_u64() {
+            Some(14) => Some("completed_quests"),
+            Some(15) => Some("story_books"),
+            _ => None,
+        } {
+            let select_state = capture(case, "Select").1.state().unwrap();
+            let area_state = capture(case, "Area").1.state().unwrap();
+            let after_state = capture(case, "AfterMail").1.state().unwrap();
+            assert_ne!(
+                select_state[field], area_state[field],
+                "source late account sync {field} {}",
+                case["Name"]
+            );
+            assert_eq!(
+                area_state[field], after_state[field],
+                "source late account sync retained after mail {field} {}",
+                case["Name"]
+            );
+        }
     }
     assert!(reset_count >= 3);
     assert!(sync_changes >= 2);
@@ -236,8 +255,14 @@ fn publications(case: &Value) -> (Vec<EntryPacket>, bool, usize) {
         )
         .unwrap(),
     );
+    let select_state = select.state().unwrap();
+    let area_state = area.state().unwrap();
+    // Source SyncAccountQuests shares both completed quests and unlocked story
+    // books. Variant 14 exercises the former; variant 15 exercises only the latter.
     let changed = usize::from(
-        select.state().unwrap()["completed_quests"] != area.state().unwrap()["completed_quests"],
+        ["completed_quests", "story_books"]
+            .iter()
+            .any(|field| select_state[*field] != area_state[*field]),
     );
     assert_eq!(ack_snapshot.account.id, after_snapshot.account.id);
     assert_eq!(pre_snapshot.account.id, after_snapshot.account.id);
