@@ -1,7 +1,7 @@
 name: Native purify source parity
 on:
   push:
-    branches: ['ci/m4-purify-events-*']
+    branches: ['ci/m4-purify-events-*', 'ci/m4-purify-strict-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-purify-oracle/**'
