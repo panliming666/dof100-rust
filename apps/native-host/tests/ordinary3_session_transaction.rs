@@ -1301,6 +1301,41 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
                 for wear in CombatEntropy::legal_outcomes() {
                     seed(&mut db, &account, case);
                     let initial = state(&store, &account, case);
+                    if case["AdventureOpcodeGuard"] == true {
+                        let post = dof100_native_host::ordinary3_network::after_core(
+                            &initial.snapshot,
+                            &initial.character,
+                            &dof100_native_host::ordinary3_network::OrdinaryNetworkContext {
+                                before: &initial.character,
+                                runtime: &initial.runtime,
+                                cache: &initial.adventure,
+                                mailbox: (!case["MailboxBefore"].is_null())
+                                    .then_some(&case["MailboxBefore"]),
+                                current_owner: true,
+                                opcode: ctx.opcode,
+                                now,
+                                guild: (0, 0),
+                                core_mastery_experience: None,
+                                arad_refresh_at: ctx.arad_refresh_at,
+                            },
+                        )
+                        .unwrap();
+                        let core_packets = if ctx.opcode == 39 { 1 } else { 3 };
+                        let expected_suffix = Value::Array(
+                            case["Frames"].as_array().unwrap()[core_packets..].to_vec(),
+                        );
+                        assert!(same_packets(&post.packets, &expected_suffix));
+                        assert_eq!(
+                            post.cache.challenges,
+                            STANDARD
+                                .decode(case["AdventureAfter"]["Challenge1763"].as_str().unwrap())
+                                .unwrap()
+                        );
+                        assert_eq!(
+                            native_world::normalized(post.globals),
+                            native_world::normalized(case["AfterWorld"].clone())
+                        );
+                    }
                     let old = initial.character.clone();
                     let old_revision = initial.snapshot.revision;
                     let mut events = Vec::new();
