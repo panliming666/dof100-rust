@@ -83,7 +83,7 @@ internal static class NativeOrdinaryThreeNetworkOracle
                 cases.Add(new{Name=$"ordinary3-selected-family-{variant}",Variant=variant,StaleSelected=stale,PositiveFixedPool=pool,Commands=commands});
             }finally{stream.Observe=null;s.Stream=null;unregister.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_ORDINARY3_SELECTED_BOUNDARY_SOURCE_PASS families={cases.Count} commands={cases.Count*(pickupOnly?2:4)} pickup-only={pickupOnly} levels=10,100 stale-wallet=actual-commit fixed3033=23 physical=no-fixed-rows");return new{Cases=cases};
+        Console.WriteLine($"CSHARP_ORDINARY3_{(pickupOnly?"PICKUP_SELECTED":"SELECTED")}_BOUNDARY_SOURCE_PASS families={cases.Count} commands={cases.Count*(pickupOnly?2:4)} pickup-only={pickupOnly} levels=10,100 stale-wallet=actual-commit fixed3033=23 physical=no-fixed-rows");return new{Cases=cases};
     }
     private const string Audit="ordinary_network_fault_audit";
     private static void Sql(string connection,string statement){using var db=new MySqlConnection(connection);db.Open();using var command=new MySqlCommand(statement,db);command.ExecuteNonQuery();}

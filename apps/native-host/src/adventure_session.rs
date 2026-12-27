@@ -211,7 +211,10 @@ fn challenge_rows(body: &[u8]) -> Result<ChallengeRows<'_>, StoreError> {
     }
     Ok(ChallengeRows { rows, tail })
 }
-pub(crate) fn challenge_changes(before: &[u8], after: &[u8]) -> Result<Vec<EntryPacket>, StoreError> {
+pub(crate) fn challenge_changes(
+    before: &[u8],
+    after: &[u8],
+) -> Result<Vec<EntryPacket>, StoreError> {
     let ChallengeRows {
         rows: prior,
         tail: old_tail,
