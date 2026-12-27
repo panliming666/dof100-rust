@@ -127,6 +127,9 @@ fn state(store: &NativeMysqlStore, account: &AccountRecord, case: &Value) -> Ord
     if let Some(level) = case["Inputs"]["AdventureLevel"].as_u64() {
         adventure.progress.level = level as u8;
     }
+    if let Some(mastery) = case["MasteryBefore"].as_u64() {
+        adventure.last_mastery_experience = mastery;
+    }
     let mut runtime: dof100_native_host::room_loading::RoomRuntime =
         serde_json::from_value(case["BeforeRuntime"].clone()).unwrap();
     if let Some(cards) = case["BeforeRuntime"].get("Cards") {
@@ -614,6 +617,17 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
             serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
         let expected_physical: CharacterRecord =
             serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+        if expected.level == 100 {
+            assert!(
+                case["MasteryAuthorityAfter"].as_u64().unwrap()
+                    > case["MasteryBefore"].as_u64().unwrap()
+            );
+            if failed == 34 {
+                assert_eq!(case["MasteryAfter"], case["MasteryBefore"]);
+            } else {
+                assert_eq!(case["MasteryAfter"], case["MasteryAuthorityAfter"]);
+            }
+        }
         let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
         let command = command(&body, case);
         let input = &case["Inputs"];
