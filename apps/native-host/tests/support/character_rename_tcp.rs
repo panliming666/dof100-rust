@@ -6,7 +6,7 @@ use dof100_native_host::{
     game::{NativeGameConfig, NativeGameServer},
     store::{CharacterRecord, NativeMysqlStore},
 };
-use mysql::{Conn, params, prelude::Queryable};
+use mysql::{Conn, prelude::Queryable};
 use serde_json::Value;
 use std::{
     io::{self, Read, Write},
