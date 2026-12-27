@@ -73,7 +73,7 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_PERIOD_HOST_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/period-host/source.json"
           dotnet run --project tools/csharp-period-host-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_PERIOD_HOST_SOURCE_JSON" 2>&1 | tee artifacts/period-host/source.log
-          grep -q 'CSHARP_PERIOD_HOST_SOURCE_PASS cases=8 families=8 TCP=actual SQL=actual' artifacts/period-host/source.log
+          grep -q 'CSHARP_PERIOD_HOST_SOURCE_PASS cases=8 selects=10 families=8 TCP=actual SQL=actual' artifacts/period-host/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib game::game_skill_owner_proof::period_host_proof::actual_csharp_period_host_through_native_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/period-host/rust.log
           grep -Eq 'NATIVE_PERIOD_HOST_CSHARP_PASS cases=8 selects=10 frames=[0-9]+ actual_http_tcp=true' artifacts/period-host/rust.log
           grep -q 'test result: ok. 1 passed' artifacts/period-host/rust.log

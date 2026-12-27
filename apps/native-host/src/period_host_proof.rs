@@ -510,6 +510,7 @@ fn actual_csharp_period_host_through_native_tcp() {
     }
     assert_eq!(cases, source["Cases"].as_u64().unwrap() as usize);
     assert_eq!(cases, 8);
+    assert_eq!(selects, source["Selects"].as_u64().unwrap() as usize);
     assert_eq!(selects, 10);
     drop(peers);
     game.stop();

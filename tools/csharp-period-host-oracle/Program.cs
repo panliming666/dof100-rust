@@ -91,7 +91,7 @@ Physical Capture()
 
 var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();var game=new GameServer(cfg,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
-var operations=new List<object>();bool recording=false;int peerIndex=0,cases=0;
+var operations=new List<object>();bool recording=false;int peerIndex=0,cases=0,selects=0;
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 long Now()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 void Sql(string statement){using var conn=new MySqlConnection(connection);conn.Open();using var cmd=new MySqlCommand(statement,conn);cmd.ExecuteNonQuery();}
@@ -134,7 +134,7 @@ async Task Select(NativeClient c,int slot,string label,string mode){
         var selected=frames.Where(f=>f[0]==0&&Opcode(f)==13&&f.Length>16&&f[16] is 0 or 2 or 12).ToArray();
         if(!selected.Select(f=>f[16]).SequenceEqual(new byte[]{0,2,12}))throw new InvalidDataException("Source exact real three inventory containers on C4 "+label);
         SameAsset(label,before,after);
-        operations.Add(new{Kind="select",Peer=label,Now=call,Opcode=(ushort)4,Body=body,Frames=selected,Before=before,After=after,Mode=mode});
+        operations.Add(new{Kind="select",Peer=label,Now=call,Opcode=(ushort)4,Body=body,Frames=selected,Before=before,After=after,Mode=mode});selects++;
     }
 }
 async Task Release(NativeClient c,string label){
@@ -226,9 +226,9 @@ try{
         await Release(c,"current-writes");await Select(c,0,"current-writes","current");await Release(c,"current-writes");
     }
 }finally{await StopGame();}
-if(cases!=8)throw new InvalidDataException("Source incomplete period host matrix");
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Initial=initial,Operations=operations,Samples=samples,Slots=slots,Claims=cases,SourceCommit=Pin,RustCommit=rust,Complete=true}));
-Console.WriteLine($"CSHARP_PERIOD_HOST_SOURCE_PASS cases={cases} families={samples.Length} TCP=actual SQL=actual");
+if(cases!=8||selects!=10)throw new InvalidDataException("Source incomplete period host matrix");
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Initial=initial,Operations=operations,Samples=samples,Slots=slots,Cases=cases,Selects=selects,SourceCommit=Pin,RustCommit=rust,Complete=true}));
+Console.WriteLine($"CSHARP_PERIOD_HOST_SOURCE_PASS cases={cases} selects={selects} families={samples.Length} TCP=actual SQL=actual");
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);
 sealed class NativeClient:IDisposable
