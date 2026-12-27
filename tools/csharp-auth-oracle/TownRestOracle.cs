@@ -48,6 +48,7 @@ internal static class NativeTownRestOracle
                 if(variant==3){await Step("duplicate-c4",duplicate,duplicateStream,4,first.Id);await Step("disconnect",duplicate,duplicateStream);await Step("disconnect",s,stream);}
                 else if(variant==1){await Step("c4-repeat",s,stream,4,first.Id);Elapse(12001);await Step("disconnect",s,stream);}
                 else{
+                    if(variant==2){var rows=PhysicalOwner(sql,first.AccountId);var stale=s.Selected!;var current=fixture.Store.FindCharacter(first.Id)!;var state=JsonNode.Parse(current.StateJson)!.AsObject();state["gold"]=123456;if(commit.Invoke(fixture.Store,[current,state.ToJsonString(),20])==null)throw new InvalidDataException("Original independent role commit failed");steps.Add(new{Action="external-store-commit",Character=first.Id,SelectedBefore=stale,SelectedAfter=s.Selected,RowsBefore=rows,RowsAfter=PhysicalOwner(sql,first.AccountId)});}
                     await Step("c4-second",s,stream,4,second.Id);Elapse(12001);
                     if(variant==0){await Step("c4-repeat",s,stream,4,second.Id);Elapse(12001);}
                     if(variant==2){await Step("c4-first-again",s,stream,4,first.Id);Elapse(12001);}

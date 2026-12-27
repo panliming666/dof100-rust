@@ -34,6 +34,7 @@ fn actual_csharp_town_rest_two_role_reselection_repeats_and_online_ids() {
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
     let chains = data["Chains"].as_array().unwrap();
     assert_eq!(chains.len(), 6);
+    let mut independent = 0;
     let (
         mut selections,
         mut replacements,
@@ -50,6 +51,21 @@ fn actual_csharp_town_rest_two_role_reselection_repeats_and_online_ids() {
         assert_ne!(first, second);
         for step in chain["Steps"].as_array().unwrap() {
             let action = step["Action"].as_str().unwrap();
+            if action == "external-store-commit" {
+                let before = rows(&step["RowsBefore"]);
+                let after = rows(&step["RowsAfter"]);
+                let selected_before: CharacterRecord =
+                    serde_json::from_value(step["SelectedBefore"].clone()).unwrap();
+                let selected_after: CharacterRecord =
+                    serde_json::from_value(step["SelectedAfter"].clone()).unwrap();
+                assert_eq!(selected_before, selected_after);
+                assert_eq!(selected_before.id, first);
+                assert_eq!(row(&after, first).state().unwrap()["gold"], 123456);
+                assert_ne!(row(&before, first).state().unwrap()["gold"], 123456);
+                assert_ne!(selected_after.state().unwrap()["gold"], 123456);
+                independent += 1;
+                continue;
+            }
             if action == "trusted-elapsed" {
                 let before = cache(&step["CacheBefore"]).unwrap();
                 let after = cache(&step["CacheAfter"]).unwrap();
@@ -198,8 +214,8 @@ fn actual_csharp_town_rest_two_role_reselection_repeats_and_online_ids() {
                     .unwrap();
                     plan.cache.is_none()
                         && plan.packets.is_empty()
-                        && rest_seconds(plan.character.as_ref().unwrap()).unwrap()
-                            == rest_seconds(saved).unwrap()
+                && rest_seconds(plan.character.as_ref().unwrap()).unwrap()
+                    == rest_seconds(saved).unwrap()
                 }),
                 "source unregister/rest target {} {action}",
                 chain["Name"]
@@ -222,6 +238,7 @@ fn actual_csharp_town_rest_two_role_reselection_repeats_and_online_ids() {
         ),
         (13, 5, 2, 2, 5, 1, 2, 13)
     );
+    assert_eq!(independent, 1);
     println!(
         "NATIVE_TOWN_REST_SELECTION_SESSION_CSHARP_PASS chains=6 c4=13 selected-before-unregister=source direct-switch=5 repeat=2 c7=2 close=5 duplicate-login=actual-error failed-save=2 trusted-elapsed=13 owned-IDs=exact no-assumed-dual-login=verified"
     );
