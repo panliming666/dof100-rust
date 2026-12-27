@@ -2,12 +2,33 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FreshRoot;
+using MySqlConnector;
 
 // Only original rule inputs and constructor templates are exported here.
 // Actual dispatch/state cases are kept separate from production metadata.
 internal static class NativeTutorialCombatOracle
 {
     private const BindingFlags Static=BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
+    private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+    private static JsonElement World(string connection){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",db);return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);}
+    private static CharRow Physical(string connection,int id){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=@id",db);cmd.Parameters.AddWithValue("@id",id);return JsonSerializer.Deserialize<CharRow>((string)cmd.ExecuteScalar()!)!;}
+    private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
+    internal static async Task<object> ReadCompletion(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();var complete=typeof(GameServer).GetMethod("CompleteNativeTutorialRoomAsync",Private)!;
+        for(int routeIndex=0;routeIndex<TutorialCatalog.Routes.Length;routeIndex++)for(int variant=0;variant<7;variant++){
+            var route=TutorialCatalog.Routes[routeIndex];var layout=TutorialCatalog.Find(route.Dungeon);var map=variant==6?layout.Rooms.First():layout.Rooms.First(room=>room.X==layout.BossX&&room.Y==layout.BossY);var room=TutorialCatalog.Map(map.Id);
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"tutorial-completion-preview"));var sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var state=JsonNode.Parse(CharStore.NewState(route.Job,growType:(byte)route.Grow))!.AsObject();state["tutorial_finished"]=variant==4;
+            var seeded=prototype with{Job=route.Job,Level=1,StateJson=state.ToJsonString()};NativeGuildOracle.Seed(fixture.Store,seeded,0);var row=fixture.Store.FindCharacter(seeded.Id)!;
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var session=new GameSession{Authed=true,Account=row.AccountId,Selected=row,Roster=fixture.Store.ListCharacters(row.AccountId),Stream=stream,Phase="Dungeon",DungeonId=route.Dungeon,MapId=map.Id,DungeonEnteredAt=DateTimeOffset.UnixEpoch.AddDays(1),Op31Sent=variant==5,Perks=SoloPerks.Legacy,GamePort=10019};
+            var kills=variant switch{1=>room.Monsters.Where(m=>m.Length>3&&(m[3]==3||m[3]==8)).Select(m=>(uint)m[0]),2 or 4 or 5 or 6=>room.Enemies.Select(n=>(uint)n),3=>room.Enemies.SkipLast(1).Select(n=>(uint)n),_=>Enumerable.Empty<uint>()};
+            session.RoomKills.UnionWith(kills);var before=NativeRoomLoadingOracle.View(session);var physical=Physical(sql,row.Id);var world=World(sql);
+            await (Task)complete.Invoke(game,[stream,session])!;var frames=await Frames(stream);
+            cases.Add(new{Name=$"tutorial-completion-{routeIndex}-{variant}",Route=routeIndex,Variant=variant,Input=physical,RuntimeBefore=before,BeforeWorld=world,Final=Physical(sql,row.Id),RuntimeAfter=NativeRoomLoadingOracle.View(session),AfterWorld=World(sql),Frames=frames});
+        }
+        Console.WriteLine($"CSHARP_TUTORIAL_COMPLETION_SOURCE_PASS cases={cases.Count} routes=18 source=CompleteNativeTutorialRoomAsync enemies=actual bosses=actual flag=real-store");
+        return new{Cases=cases};
+    }
     internal static object ReadGrowth(){
         var method=typeof(CharStore).GetMethod("WithExpAndLevel",Static)!;var cases=new List<object>();
         foreach(int job in Enumerable.Range(0,16))foreach(int branch in Enumerable.Range(0,6)){
