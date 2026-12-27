@@ -154,11 +154,12 @@ jobs:
               assert warm['SourceCommit'] == os.environ['SOURCE_COMMIT']
               transport = game['SelectionTransport']
               assert transport['SourceCommit'] == os.environ['SOURCE_COMMIT']
-              coverage.update(warm_source_commit=warm['SourceCommit'], warm_main_cases=len(warm['Cases']), warm_other_cases=len(warm['OtherCases']), warm_stale_cases=len(warm['StaleCases']), warm_total_cases=len(warm['Cases']) + len(warm['OtherCases']) + len(warm['StaleCases']), selection_transport_cases=len(transport['Cases']))
+              coverage.update(warm_source_commit=warm['SourceCommit'], warm_main_cases=len(warm['Cases']), warm_other_cases=len(warm['OtherCases']), warm_stale_cases=len(warm['StaleCases']), warm_positive_cases=len(warm['PositiveCases']), warm_total_cases=len(warm['Cases']) + len(warm['OtherCases']) + len(warm['StaleCases']) + len(warm['PositiveCases']), selection_transport_cases=len(transport['Cases']))
               assert coverage['warm_main_cases'] == 3
               assert coverage['warm_other_cases'] == 2
               assert coverage['warm_stale_cases'] == 2
-              assert coverage['warm_total_cases'] == 7
+              assert coverage['warm_positive_cases'] == 2
+              assert coverage['warm_total_cases'] == 9
               assert coverage['selection_transport_cases'] == 7
               daily = game['DailySession']
               assert daily['SourceCommit'] == os.environ['SOURCE_COMMIT']

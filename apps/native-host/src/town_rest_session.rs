@@ -221,6 +221,21 @@ pub fn leave_registered(
     cache: &mut Option<TownRestCache>,
     context: &TownRestContext<'_>,
 ) -> Result<Option<TownRestStep>, StoreError> {
+    leave_registered_with_revision(store, owner, old_character, selected, cache, context, true)
+}
+
+/// Source's otherwise identical role JSON can have a stale transient
+/// fixed-material version. Remove the old rest timer as normal, but do not
+/// accept a stale selected view's attempted physical CAS.
+pub fn leave_registered_with_revision(
+    store: &NativeMysqlStore,
+    owner: &str,
+    old_character: u16,
+    selected: &mut Option<CharacterRecord>,
+    cache: &mut Option<TownRestCache>,
+    context: &TownRestContext<'_>,
+    selected_revision_current: bool,
+) -> Result<Option<TownRestStep>, StoreError> {
     if cache
         .as_ref()
         .is_none_or(|cache| cache.character != old_character)
@@ -269,7 +284,9 @@ pub fn leave_registered(
     };
     // The source CommitCharacterState returns null for a stale Selected row.
     // Its matching timer was removed before that failed compare-and-save.
-    if !snapshot.characters.iter().any(|current| current == row) {
+    if (selected_row.is_some() && !selected_revision_current)
+        || !snapshot.characters.iter().any(|current| current == row)
+    {
         return Ok(Some(TownRestStep {
             character: row.clone(),
             cache: None,

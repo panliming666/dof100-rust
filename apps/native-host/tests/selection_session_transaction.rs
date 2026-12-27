@@ -5,7 +5,8 @@ use dof100_native_host::{
     guild::GuildRuntime,
     room_loading::RoomRuntime,
     selection_session::{
-        SelectionContext, SelectionServiceStage, SelectionSessionState, execute, execute_observed,
+        RequestedRoster, SelectionContext, SelectionServiceStage, SelectionSessionState, execute,
+        execute_observed, execute_observed_requested, fixed_view_revision,
     },
     store::{
         AccountRecord, CharacterRecord, JourneyDocument, NativeAccountSnapshot, NativeMysqlConfig,
@@ -63,7 +64,7 @@ fn source_entropy(case: &Value) -> ObservedAradCampaignEntropy {
 // value to the actual observed dispatch window; UTC is never substituted.
 fn unregister_tick(case: &Value, cache: Option<&TownRestCache>) -> i64 {
     let before = case["TickBefore"].as_i64().unwrap();
-    if case["FaultInjected"] == true {
+    if case["FaultInjected"] == true || matches!(case["Variant"].as_u64(), Some(5 | 6 | 8)) {
         return before;
     }
     let Some(cache) = cache.filter(|c| c.left_ms > 0) else {
@@ -117,8 +118,10 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
         .unwrap()
         .iter()
         .chain(family["OtherCases"].as_array().unwrap())
+        .chain(family["StaleCases"].as_array().unwrap())
+        .chain(family["PositiveCases"].as_array().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(cases.len(), 5);
+    assert_eq!(cases.len(), 9);
     let (store, mut sql) = database();
     let mut rest_saves = 0;
     let mut rejected_rest = 0;
@@ -156,24 +159,60 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
             sql.query_drop(format!("CREATE TRIGGER selection_warm_leave_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF OLD.character_id={old} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual warm unregister rest save rejected'; END IF; END")).unwrap();
         }
         let entropy = source_entropy(case);
-        let result = execute_observed(
+        let requested = RequestedRoster {
+            row: serde_json::from_value(
+                case["InputSessionRoster"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["Id"].as_u64() == Some(u64::from(context.target)))
+                    .unwrap()
+                    .clone(),
+            )
+            .unwrap(),
+            fixed_revision: case["InputRequestedFixedRevision"].as_i64(),
+        };
+        let source_current_revision = case["InputCurrentFixedRevision"].as_i64();
+        assert_eq!(
+            fixed_view_revision(&initial.snapshot, &owner).unwrap(),
+            source_current_revision
+        );
+        let revision_matches = requested.fixed_revision == source_current_revision;
+        let stale = matches!(case["Variant"].as_u64(), Some(5 | 6 | 8));
+        if matches!(case["Variant"].as_u64(), Some(7 | 8)) {
+            let pool = &initial.snapshot.globals["AccountFixedMaterials"][owner.as_str()];
+            assert_eq!(pool["Counts"][0].as_i64(), Some(1));
+            assert!(source_current_revision.is_some());
+            assert_eq!(revision_matches, case["Variant"] == 7);
+        }
+        let result = execute_observed_requested(
             &store,
             initial,
             &context,
+            &requested,
             &entropy,
             || clock.get(),
             |publication, working| {
                 if publication.stage == SelectionServiceStage::Unregister {
                     assert!(!unregistered);
                     unregistered = true;
-                    let mut physical = working.selected.as_ref().map(|row| {
-                        dof100_native_host::selection_switch::source_selected_physical(
-                            &working.snapshot,
-                            row,
-                        )
-                        .unwrap()
-                    });
-                    let step = town_rest_session::leave_registered(
+                    let mut physical = if stale {
+                        working.selected.clone()
+                    } else {
+                        working.selected.as_ref().map(|row| {
+                            dof100_native_host::selection_switch::source_selected_physical(
+                                &working.snapshot,
+                                row,
+                            )
+                            .unwrap()
+                        })
+                    };
+                    assert_eq!(
+                        working.selected.as_ref(),
+                        Some(&requested.row),
+                        "actual requested roster row is installed before Unregister"
+                    );
+                    let step = town_rest_session::leave_registered_with_revision(
                         &store,
                         &owner,
                         old,
@@ -189,11 +228,12 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
                             now: clock.get(),
                             store_ok: true,
                         },
+                        revision_matches && !stale,
                     )?;
                     if let Some(step) = step {
                         assert_eq!(
                             step.failed_save.is_some(),
-                            case["FaultInjected"] == true,
+                            case["FaultInjected"] == true || stale,
                             "old-role failed rest save is caught while the new Selected survives"
                         );
                         if step.failed_save.is_some() {
@@ -363,10 +403,10 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
             expected["LastExperience"].as_u64().unwrap()
         );
     }
-    assert_eq!(rest_saves, 2);
-    assert_eq!(rejected_rest, 1);
+    assert_eq!(rest_saves, 3);
+    assert_eq!(rejected_rest, 4);
     println!(
-        "NATIVE_SELECTION_WARM_SQL_CSHARP_PASS cases={} frames={total_frames} Unregister-saves={rest_saves} rejected-rest={rejected_rest} updated-world=callback-adopted HUD=identity-aware post=independent",
+        "NATIVE_SELECTION_WARM_SQL_CSHARP_PASS cases={} frames={total_frames} Unregister-saves={rest_saves} rejected-rest={rejected_rest} updated-world=callback-adopted HUD=identity-aware post=independent stale=raw+hidden-fixed",
         cases.len()
     );
 }

@@ -29,6 +29,56 @@ pub struct SelectionSessionState {
     pub arad_refresh_at: i64,
     pub entry_quest_sync_pending: bool,
 }
+/// A native roster row includes the transient account-fixed-material view
+/// revision. Keep it out of physical JSON and retain it across commands.
+#[derive(Clone)]
+pub struct RequestedRoster {
+    pub row: CharacterRecord,
+    pub fixed_revision: Option<i64>,
+}
+impl RequestedRoster {
+    pub fn from_physical(
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+    ) -> Result<Self, StoreError> {
+        Ok(Self {
+            row: source_selected_runtime(snapshot, row)?,
+            fixed_revision: fixed_view_revision(snapshot, &row.account_id)?,
+        })
+    }
+}
+pub fn fixed_view_revision(
+    snapshot: &NativeAccountSnapshot,
+    account: &str,
+) -> Result<Option<i64>, StoreError> {
+    if snapshot.globals["AccountFixedMaterialBlocks"]
+        .get(account)
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let Some(pool) = snapshot.globals["AccountFixedMaterials"].get(account) else {
+        return Ok(None);
+    };
+    if pool["Version"].as_i64() != Some(1) {
+        return Err(StoreError::InvalidRecord);
+    }
+    let revision = pool["Revision"]
+        .as_i64()
+        .filter(|value| *value >= 0)
+        .ok_or(StoreError::InvalidRecord)?;
+    let counts = pool["Counts"]
+        .as_array()
+        .filter(|values| values.len() == 12)
+        .ok_or(StoreError::InvalidRecord)?;
+    if counts.iter().any(|v| {
+        v.as_i64()
+            .is_none_or(|n| !(0..=i64::from(i32::MAX)).contains(&n))
+    }) {
+        return Err(StoreError::InvalidRecord);
+    }
+    Ok((revision != 0 || counts.iter().any(|v| v.as_i64() != Some(0))).then_some(revision))
+}
 pub struct SelectionContext<'a> {
     pub target: u16,
     pub legacy_room: bool,
@@ -109,9 +159,9 @@ pub use crate::selection_switch::{source_selected_physical, source_selected_runt
 /// admit that substitution only when it is the exact source runtime row.
 /// Compare literal StateJson as well: source CAS uses record/string equality.
 /// A physical cached row must not be projected with a newer pool to make an
-/// older session appear current. The host retains its legacy path on failure.
-/// Source's hidden FixedMaterialRevision is not serialized in CharRow. Until
-/// the host retains that session token, only its null-view pool is provable.
+/// older session appear current. This compatibility check has no transient
+/// FixedMaterialRevision argument, so only its null-view pool is provable.
+/// New host C4 uses RequestedRoster and the independent Unregister boundary.
 pub fn validate_requested_roster(
     snapshot: &NativeAccountSnapshot,
     requested: &CharacterRecord,
@@ -236,9 +286,15 @@ fn character_stage<P>(
 where
     P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
 {
-    let logical = physical_selected(result)?;
     let cache = cached(result)?.clone();
     let source_cache = matches!(stage, SelectionStage::Starter | SelectionStage::MailMarker);
+    // EnsureStarterEquipment is a fresh-ID lookup after Unregister. An
+    // older fixed-material view must not be reparsed against the new pool.
+    let logical = if source_cache {
+        cache.clone()
+    } else {
+        physical_selected(result)?
+    };
     let level_reload = stage == SelectionStage::LevelDirect
         && selection_switch::reconcile_level_direct(&logical)
             .map_err(|e| fault(SelectionServiceStage::Save(stage), e))?
@@ -384,7 +440,7 @@ where
     P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
-    execute_inner(store, state, context, None, clock, publisher)
+    execute_inner(store, state, context, None, None, clock, publisher)
 }
 /// Trusted original campaign random observations; ordinary host execution
 /// retains system entropy. No persisted or derived output is supplied here.
@@ -400,12 +456,60 @@ where
     P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
-    execute_inner(store, state, context, Some(entropy), clock, publisher)
+    execute_inner(store, state, context, None, Some(entropy), clock, publisher)
+}
+/// Real host C4 starts from its actual cached roster; stale rows are
+/// intentional until the original Unregister and Starter lookup boundaries.
+pub fn execute_requested<P, C>(
+    store: &NativeMysqlStore,
+    state: SelectionSessionState,
+    context: &SelectionContext<'_>,
+    requested: &RequestedRoster,
+    clock: C,
+    publisher: P,
+) -> SelectionSessionResult
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    execute_inner(
+        store,
+        state,
+        context,
+        Some(requested),
+        None,
+        clock,
+        publisher,
+    )
+}
+pub fn execute_observed_requested<P, C>(
+    store: &NativeMysqlStore,
+    state: SelectionSessionState,
+    context: &SelectionContext<'_>,
+    requested: &RequestedRoster,
+    entropy: &crate::arad_progress::ObservedAradCampaignEntropy,
+    clock: C,
+    publisher: P,
+) -> SelectionSessionResult
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    execute_inner(
+        store,
+        state,
+        context,
+        Some(requested),
+        Some(entropy),
+        clock,
+        publisher,
+    )
 }
 fn execute_inner<P, C>(
     store: &NativeMysqlStore,
     state: SelectionSessionState,
     context: &SelectionContext<'_>,
+    requested: Option<&RequestedRoster>,
     entropy: Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
     mut clock: C,
     mut publisher: P,
@@ -425,6 +529,7 @@ where
         store,
         &mut result,
         context,
+        requested,
         entropy,
         &mut clock,
         &mut publisher,
@@ -438,6 +543,7 @@ fn run<P, C>(
     store: &NativeMysqlStore,
     result: &mut SelectionSessionResult,
     context: &SelectionContext<'_>,
+    requested: Option<&RequestedRoster>,
     entropy: Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
     clock: &mut C,
     publisher: &mut P,
@@ -512,10 +618,18 @@ where
         .cards
         .selection_changed(previous, Some(target.id))
         .map_err(|e| fault(SelectionServiceStage::Selected, e))?;
-    result.state.selected = Some(
+    result.state.selected = Some(if let Some(requested) = requested {
+        if requested.row.id != target.id || requested.row.account_id != target.account_id {
+            return Err(fault(
+                SelectionServiceStage::Selected,
+                StoreError::InvalidRecord,
+            ));
+        }
+        requested.row.clone()
+    } else {
         source_selected_runtime(&result.state.snapshot, &target)
-            .map_err(|e| fault(SelectionServiceStage::Selected, e))?,
-    );
+            .map_err(|e| fault(SelectionServiceStage::Selected, e))?
+    });
     result.state.entry_quest_sync_pending = false;
     result.state.runtime.seria_motion = None;
     result.state.runtime.potion_ready_at.clear();
