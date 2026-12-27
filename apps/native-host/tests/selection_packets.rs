@@ -1,5 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
+    adventure_session::AdventureSession,
     daily_fatigue::normalize_fatigue,
     entry_selection::ordinary_selection_bodies,
     mailbox::prepare_mail,
@@ -104,7 +105,7 @@ fn capture(
     let context = SelectionPacketContext {
         now: input["Now"].as_i64().unwrap(),
         legacy_room: true,
-        account_options_due: true,
+        account_options_due: case["InputOptionsDue"].as_bool().unwrap_or(true),
     };
     (snapshot, row, context)
 }
@@ -161,6 +162,20 @@ fn actual_csharp_selection_packets_all_frames_from_original_stage_rows() {
     );
 }
 
+pub(crate) fn old_adventure(case: &Value) -> Option<AdventureSession> {
+    let input = &case["InputAdventure"];
+    (!input.is_null()).then(|| AdventureSession {
+        owner: u16::try_from(input["Owner"].as_u64().unwrap()).unwrap(),
+        day: i32::try_from(input["Day"].as_i64().unwrap()).unwrap(),
+        progress: serde_json::from_value(input["Progress"].clone()).unwrap(),
+        challenges: input["Challenge1763"]
+            .as_str()
+            .map(|encoded| STANDARD.decode(encoded).unwrap())
+            .unwrap_or_default(),
+        mastery_level: u32::try_from(input["MasteryLevel"].as_u64().unwrap()).unwrap(),
+        last_mastery_experience: input["LastExperience"].as_u64().unwrap(),
+    })
+}
 fn publications(case: &Value) -> (Vec<EntryPacket>, bool, usize) {
     let mut reset = false;
     let (ack_snapshot, ack, ack_context) = capture(case, "Ack");
@@ -225,12 +240,13 @@ fn publications(case: &Value) -> (Vec<EntryPacket>, bool, usize) {
         .unwrap(),
     );
     packets.extend(
-        selection_packets::adventure_login(
+        selection_packets::adventure_login_cached(
             SelectionPacketView {
                 snapshot: &adventure_snapshot,
                 row: &adventure,
             },
             adventure_context,
+            old_adventure(case).as_ref(),
         )
         .unwrap(),
     );
@@ -650,5 +666,90 @@ fn actual_csharp_selection_packets_preserve_newer_shared_auction_cache() {
         "NATIVE_SELECTION_CACHED_PACKETS_CSHARP_PASS cases={} frames={} shared-cache=same-revision-newer-payload SQL-reload=none highest-doc=actual-CAS",
         cases.len(),
         frames
+    );
+}
+
+#[test]
+#[ignore = "actual repeated C4 preserves same-owner HUD and independently commits Unregister town rest; GitHub Actions only"]
+fn actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let family = &source["Game"]["SelectionWarm"];
+    assert_eq!(
+        family["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    let cases = family["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    let mut frames = 0;
+    for case in cases {
+        assert!(
+            case["Error"].is_null(),
+            "actual repeated C4 {}",
+            case["Name"]
+        );
+        assert_eq!(case["InputOptionsDue"], false);
+        let old = old_adventure(case).unwrap();
+        assert_eq!(u64::from(old.owner), case["Input"]["Id"].as_u64().unwrap());
+        assert!(
+            !old.challenges.is_empty(),
+            "first actual C4 warmed challenge cache"
+        );
+        let (packets, reset, _) = publications(case);
+        assert!(
+            !reset,
+            "repeat current-day C4 has no daily reset publication"
+        );
+        assert!(
+            !packets
+                .iter()
+                .any(|p| p.class == 0 && matches!(p.opcode, 173 | 1763)),
+            "same-owner C4 retains initialized options and challenges"
+        );
+        let mut core = case.clone();
+        core["Frames"] = case["CoreFrames"].clone();
+        frames += compare_stream(&core, &packets);
+        let variant = case["Variant"].as_u64().unwrap();
+        if variant == 1 {
+            let saves = case["WorldSaves"].as_array().unwrap();
+            assert!(
+                !saves.is_empty(),
+                "actual Unregister saved elapsed online rest"
+            );
+            let before: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+            let first: CharacterRecord = serde_json::from_value(saves[0]["Row"].clone()).unwrap();
+            assert_eq!(before.state().unwrap()["town_rest_seconds"], 600);
+            let remaining = first.state().unwrap()["town_rest_seconds"]
+                .as_i64()
+                .unwrap();
+            assert!(
+                (580..=588).contains(&remaining),
+                "trusted injected 12 seconds plus actual dispatch time"
+            );
+            assert!(
+                case["Captures"]["Ack"]["Revision"].as_i64().unwrap()
+                    >= saves[0]["Revision"].as_i64().unwrap(),
+                "Unregister save precedes ACK and migration CAS"
+            );
+            assert!(
+                case["PostFrames"].as_array().unwrap().iter().any(|f| {
+                    let bytes = STANDARD.decode(f.as_str().unwrap()).unwrap();
+                    bytes[0] == 0 && u16::from_le_bytes(bytes[1..3].try_into().unwrap()) == 4
+                }),
+                "Dispatch's common rest update follows C4 core"
+            );
+        }
+        if variant == 2 {
+            assert!(
+                packets.iter().any(|p| p.class == 0 && p.opcode == 1878),
+                "older HUD level forces exact source skill refresh"
+            );
+        }
+        assert_eq!(case["EntryQuestSyncPending"], true);
+    }
+    println!(
+        "NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS cases={} frames={frames} HUD=same-owner Unregister=SQL-before-ACK rest=monotonic core+post=separate",
+        cases.len()
     );
 }
