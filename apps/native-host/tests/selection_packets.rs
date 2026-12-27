@@ -294,20 +294,31 @@ fn compare_stream(case: &Value, packets: &[EntryPacket]) -> usize {
         "complete C4 frame count {}",
         case["Name"]
     );
-    let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
+    let mut sequence = case
+        .get("InputSequence")
+        .map_or(0, |value| u16::try_from(value.as_u64().unwrap()).unwrap());
+    let mut encoded = Vec::new();
     for p in packets {
-        writer
-            .write_packet(
+        let packet_sequence = if p.compressed {
+            0
+        } else {
+            let current = sequence;
+            sequence = sequence.wrapping_add(1);
+            current
+        };
+        encoded.extend(
+            dof100_wire::encode_native_server_packet(
                 dof100_wire::MessageKey {
                     class: p.class,
                     opcode: p.opcode,
                 },
+                packet_sequence,
                 &p.body,
                 p.compressed,
             )
-            .unwrap();
+            .unwrap(),
+        );
     }
-    let encoded = writer.into_inner();
     let mut cursor = std::io::Cursor::new(encoded);
     for (i, frame) in expected.iter().enumerate() {
         let mut header = [0; 16];
@@ -725,6 +736,15 @@ fn actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries() {
         );
         let mut core = case.clone();
         core["Frames"] = case["CoreFrames"].clone();
+        let sequence = u16::try_from(case["InputSequence"].as_u64().unwrap()).unwrap();
+        let first = STANDARD
+            .decode(case["CoreFrames"][0].as_str().unwrap())
+            .unwrap();
+        assert_eq!(
+            u16::from_le_bytes(first[11..13].try_into().unwrap()),
+            sequence,
+            "warm source retains the pre-command connection sequence"
+        );
         frames += compare_stream(&core, &packets);
         if matches!(variant, 1 | 3) {
             let saves = case["WorldSaves"].as_array().unwrap();
