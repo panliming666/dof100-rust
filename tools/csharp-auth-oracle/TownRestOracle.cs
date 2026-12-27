@@ -17,7 +17,36 @@ internal static class NativeTownRestOracle
     private static CharRow Physical(string connection,int id){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=@id",db);cmd.Parameters.AddWithValue("id",id);return JsonSerializer.Deserialize<CharRow>((string)cmd.ExecuteScalar()!)!;}
     private static (long Revision,JsonElement Globals) World(string connection){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT revision,globals_json FROM cn100_world WHERE singleton=1",db);using var reader=cmd.ExecuteReader();if(!reader.Read())throw new InvalidDataException();return(reader.GetInt64(0),JsonSerializer.Deserialize<JsonElement>(reader.GetString(1)));}
     private static void Fault(string connection,bool add){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand(add?"CREATE TRIGGER town_rest_source_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='source rest failure'":"DROP TRIGGER IF EXISTS town_rest_source_fault",db);cmd.ExecuteNonQuery();}
+    private static void LeaveFault(string connection,bool add){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand(add?"CREATE TRIGGER town_rest_leave_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='source leave rest failure'":"DROP TRIGGER IF EXISTS town_rest_leave_fault",db);cmd.ExecuteNonQuery();}
     private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
+    internal static async Task<object> ReadNetwork(string connection,FileLog log,string output,CharRow prototype){
+        var chains=new List<object>();var worlds=new List<JsonElement>();var indices=new Dictionary<string,int>();
+        int Index(JsonElement world){string text=world.GetRawText();if(indices.TryGetValue(text,out int index))return index;index=worlds.Count;indices.Add(text,index);worlds.Add(world);return index;}
+        var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var appearance=typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",Private)!;
+        for(int variant=0;variant<4;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"town-rest-network-preview"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var state=JsonNode.Parse(CharStore.NewState(0,20,1))!.AsObject();state["tutorial_finished"]=true;state["town_rest_seconds"]=600;state["gold"]=100000;var seed=prototype with{Job=0,Level=20,StateJson=state.ToJsonString()};NativeGuildOracle.Seed(fixture.Store,seed,0);seed=NativeSocialStateOracle.Seed(fixture.Store,seed,0);
+            var initial=Physical(sql,seed.Id);var initialWorld=World(sql);var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Stream=stream,Phase="Roster",GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};var steps=new List<object>();
+            async Task Send(ushort opcode,byte[] body){
+                var row=Physical(sql,seed.Id);var before=World(sql);var cache=Cache(game,s);bool selected=s.Selected!=null;string phase=s.Phase;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();long tick=Environment.TickCount64;stream.SetLength(0);stream.Position=0;
+                await (Task)dispatch.Invoke(game,[stream,s,"town-rest-network",opcode,body])!;await (Task)appearance.Invoke(game,[stream,s,opcode,body])!;long afterTick=Environment.TickCount64;var after=World(sql);
+                steps.Add(new{Opcode=opcode,Body=body,Now=now,TickBefore=tick,TickAfter=afterTick,Input=row,Final=Physical(sql,seed.Id),PhaseBefore=phase,PhaseAfter=s.Phase,SelectedBefore=selected,SelectedAfter=s.Selected!=null,CacheBefore=cache,CacheAfter=Cache(game,s),BeforeWorldIndex=Index(before.Globals),AfterWorldIndex=Index(after.Globals),BeforeRevision=before.Revision,AfterRevision=after.Revision,Frames=await Frames(stream)});
+            }
+            try{
+                await Send(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(row=>row.Id==seed.Id))));
+                // The fixture supplies a trusted elapsed timer, never a client
+                // request to set duration. The following commands are original.
+                Put(game,s,NewTimer(seed.Id,600000,Environment.TickCount64-(variant==2?600000:12001),true,50));var injected=Cache(game,s);
+                if(variant==1)await Send(9,new byte[2]);if(variant==2)await Send(1715,Array.Empty<byte>());
+                if(variant==3)LeaveFault(sql,true);try{await Send(7,Array.Empty<byte>());}finally{if(variant==3)LeaveFault(sql,false);}
+                var rosterRow=Physical(sql,seed.Id);if(variant==0&&CharStore.RestSeconds(rosterRow) is not (>0 and <600))throw new InvalidDataException("Actual C7 did not preserve elapsed town rest");if(variant==3&&CharStore.RestSeconds(rosterRow)!=600)throw new InvalidDataException("Failed C7 rest save did not retain original duration");if(variant is 1 or 2&&CharStore.RestSeconds(rosterRow)!=0)throw new InvalidDataException("Actual recovery did not clear the durable timer");
+                await Send(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(row=>row.Id==seed.Id))));await Send(1715,Array.Empty<byte>());var heartbeat=new byte[16];heartbeat[13]=7;heartbeat[14]=8;heartbeat[15]=9;await Send(1715,heartbeat);await Send(1715,heartbeat);await Send(9,new byte[]{1,0});
+                chains.Add(new{Name=$"town-rest-network-{variant}",Variant=variant,InitialRow=initial,InitialWorldIndex=Index(initialWorld.Globals),InjectedTimer=injected,LeaveStoreOk=variant!=3,Steps=steps,FinalRow=Physical(sql,seed.Id),FinalWorldIndex=Index(World(sql).Globals),FinalCache=Cache(game,s)});
+            }finally{s.Stream=null;unregister.Invoke(game,[s]);}
+        }
+        Console.WriteLine($"CSHARP_TOWN_REST_NETWORK_SOURCE_PASS chains={chains.Count} source=actual-dispatch-plus-appearance elapsed=trusted-fixture c7=save-or-real-failure c4=restore heartbeat=short-long-repeat c9=paid-inactive-free zero=actual");
+        return new{Chains=chains,Worlds=worlds};
+    }
     internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype){
         var cases=new List<object>();var worlds=new List<JsonElement>();var indices=new Dictionary<string,int>();
         int WorldIndex(JsonElement world){string text=world.GetRawText();if(indices.TryGetValue(text,out int index))return index;index=worlds.Count;indices.Add(text,index);worlds.Add(world);return index;}

@@ -296,3 +296,141 @@ fn actual_csharp_town_stamina_paid_inactive_free_and_post_dispatch_order() {
         "NATIVE_TOWN_STAMINA_CSHARP_PASS cases=60 paid={paid} declined={rejected} inactive-free=126 source-level-price=actual zero-double-N4=1 repeat=source feedback=exact core-then-update=exact"
     );
 }
+
+#[test]
+#[ignore = "actual C7 save, same-character C4 restore and short/long/repeated 1715 source chain; GitHub Actions only"]
+fn actual_csharp_town_rest_reselect_heartbeat_and_failed_leave_network() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let data = &source["Game"]["TownRestNetwork"];
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let chains = data["Chains"].as_array().unwrap();
+    assert_eq!(chains.len(), 4);
+    let mut leaves = 0;
+    let mut short = 0;
+    let mut long = 0;
+    for chain in chains {
+        let steps = chain["Steps"].as_array().unwrap();
+        assert_eq!(steps.iter().filter(|step| step["Opcode"] == 4).count(), 2);
+        assert_eq!(steps.iter().filter(|step| step["Opcode"] == 7).count(), 1);
+        for step in steps {
+            let opcode = step["Opcode"].as_u64().unwrap();
+            let row: CharacterRecord = serde_json::from_value(step["Input"].clone()).unwrap();
+            let expected: CharacterRecord = serde_json::from_value(step["Final"].clone()).unwrap();
+            let before = cache(&step["CacheBefore"]);
+            let wanted = frames(&step["Frames"]);
+            let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+            let start = step["TickBefore"].as_i64().unwrap();
+            let end = step["TickAfter"].as_i64().unwrap();
+            assert!((start..=start + 30_000).contains(&end));
+            let globals = &data["Worlds"][step["BeforeWorldIndex"].as_u64().unwrap() as usize];
+            let snap = snapshot(&account, &row, globals);
+            if opcode == 7 {
+                leaves += 1;
+                assert!(wanted.contains(&(1, 7, vec![1, 0, 0, 0, 0])));
+                assert!(!wanted.iter().any(|frame| frame.0 == 0 && frame.1 == 4));
+                assert!(step["CacheAfter"].is_null());
+                assert_eq!(step["SelectedAfter"], false);
+                let matched = (start..=end).any(|tick| {
+                    let ctx = TownRestContext {
+                        phase: step["PhaseBefore"].as_str().unwrap(),
+                        current_owner: true,
+                        clock: TownRestClock {
+                            current_tick: tick,
+                            reset_tick: end,
+                        },
+                        now: step["Now"].as_i64().unwrap(),
+                        store_ok: chain["LeaveStoreOk"].as_bool().unwrap(),
+                    };
+                    let plan = leave(
+                        &snap,
+                        Some(&row),
+                        &row.account_id,
+                        row.id,
+                        before.as_ref(),
+                        &ctx,
+                    )
+                    .unwrap();
+                    plan.character.as_ref().unwrap().state().unwrap() == expected.state().unwrap()
+                        && plan.cache.is_none()
+                        && plan.packets.is_empty()
+                });
+                assert!(
+                    matched,
+                    "original C7 saved remaining {} input={} expected={}",
+                    chain["Name"], step["Input"], step["Final"]
+                );
+            } else if opcode == 4 {
+                let remaining = rest_seconds(&expected).unwrap();
+                let published = wanted
+                    .iter()
+                    .filter(|frame| frame.0 == 0 && frame.1 == 4)
+                    .collect::<Vec<_>>();
+                if remaining > 0 {
+                    assert_eq!(published.len(), 1);
+                    assert_eq!(published[0].2, vec![stamina(remaining)]);
+                    assert_eq!(
+                        step["CacheAfter"]["LeftMs"].as_i64().unwrap(),
+                        i64::from(remaining) * 1000
+                    );
+                    assert_eq!(step["CacheAfter"]["Running"], true);
+                } else {
+                    assert!(published.is_empty());
+                }
+            } else if opcode == 1715 && body.len() < 16 {
+                short += 1;
+                assert!(!wanted.iter().any(|frame| frame.0 == 1 && frame.1 == 1715));
+                let matched = (start..=end).any(|tick| {
+                    let ctx = TownRestContext {
+                        phase: step["PhaseBefore"].as_str().unwrap(),
+                        current_owner: true,
+                        clock: TownRestClock {
+                            current_tick: tick,
+                            reset_tick: end,
+                        },
+                        now: step["Now"].as_i64().unwrap(),
+                        store_ok: true,
+                    };
+                    let plan = update(&snap, Some(&row), before.as_ref(), &ctx).unwrap();
+                    plan.character.as_ref().unwrap().state().unwrap() == expected.state().unwrap()
+                        && packets(&plan) == wanted
+                        && same_cache(
+                            plan.cache.as_ref(),
+                            &step["CacheAfter"],
+                            before.as_ref(),
+                            before.as_ref(),
+                            start,
+                            end,
+                        )
+                });
+                assert!(
+                    matched,
+                    "short heartbeat still runs real rest update {}",
+                    chain["Name"]
+                );
+            } else if opcode == 1715 {
+                long += 1;
+                assert_eq!(wanted[0], (1, 1715, vec![1, 7, 8, 9, 0]));
+                assert_eq!(row.state().unwrap(), expected.state().unwrap());
+                assert!(
+                    !wanted.iter().any(|frame| frame.0 == 0 && frame.1 == 4),
+                    "same display is not repeated on heartbeat"
+                );
+            }
+        }
+        let after_leave = steps.iter().find(|step| step["Opcode"] == 7).unwrap();
+        let row: CharacterRecord = serde_json::from_value(after_leave["Final"].clone()).unwrap();
+        match chain["Variant"].as_u64().unwrap() {
+            0 => assert!((1..600).contains(&rest_seconds(&row).unwrap())),
+            1 | 2 => assert_eq!(rest_seconds(&row).unwrap(), 0),
+            3 => assert_eq!(rest_seconds(&row).unwrap(), 600),
+            _ => unreachable!(),
+        }
+    }
+    assert_eq!((leaves, short, long), (4, 5, 8));
+    println!(
+        "NATIVE_TOWN_REST_NETWORK_CSHARP_PASS chains=4 c7=actual-save-and-failed-save c4=restored-stamina short1715=5 long-repeat1715=8 trusted-elapsed=explicit no-fixed-600-display=actual"
+    );
+}
