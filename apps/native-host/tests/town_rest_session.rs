@@ -142,3 +142,112 @@ fn actual_csharp_town_rest_session_profile_and_retreat_publish_once() {
         "NATIVE_TOWN_REST_PROFILE_RETREAT_CSHARP_PASS profiles=4 actual-c42-retreats={retreats} published-N4=source only-once=exact omitted-N4=global-update raw-stored-seconds=preserved"
     );
 }
+
+#[test]
+#[ignore = "actual ordinary C42 to readiness appearance and next heartbeat; GitHub Actions only"]
+fn actual_csharp_town_rest_exit_readiness_profile_then_next_heartbeat() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let data = &source["Game"]["TownRestExitReadiness"];
+    let account: dof100_native_host::store::AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let chains = data["Chains"].as_array().unwrap();
+    assert_eq!(chains.len(), 2);
+    let stamina_frames = |frames: &Value| -> Vec<Vec<u8>> {
+        frames
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|frame| STANDARD.decode(frame.as_str().unwrap()).unwrap())
+            .filter(|frame| frame[0] == 0 && u16::from_le_bytes([frame[1], frame[2]]) == 4)
+            .map(|frame| frame[16..].to_vec())
+            .collect()
+    };
+    for chain in chains {
+        let steps = chain["Steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 7);
+        assert_eq!(steps[3]["Opcode"], 42);
+        assert_eq!(steps[3]["CacheAfter"]["Display"], 50);
+        assert_eq!(steps[3]["PendingAfter"], true);
+        assert_eq!(stamina_frames(&steps[3]["CoreFrames"]), [vec![50]]);
+        let readiness = &steps[4];
+        assert_eq!(readiness["PendingBefore"], true);
+        assert_eq!(readiness["PendingAfter"], false);
+        assert_eq!(readiness["CoreCache"]["Display"], 50);
+        assert_eq!(readiness["CacheAfter"]["Display"], -1);
+        assert!(stamina_frames(&readiness["CoreFrames"]).is_empty());
+        assert!(stamina_frames(&readiness["AppearanceFrames"]).is_empty());
+        assert!(
+            readiness["AppearanceFrames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|f| {
+                    let b = STANDARD.decode(f.as_str().unwrap()).unwrap();
+                    b[0] == 0 && u16::from_le_bytes([b[1], b[2]]) == 2
+                })
+                .count()
+                >= 2
+        );
+        let row: CharacterRecord = serde_json::from_value(readiness["Final"].clone()).unwrap();
+        let core_cache = cache(&readiness["CoreCache"]);
+        let refreshed = profile(
+            Some(&row),
+            "Town",
+            core_cache.as_ref(),
+            readiness["CoreTickAfter"].as_i64().unwrap(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(refreshed, cache(&readiness["CacheAfter"]));
+        for (offset, step) in steps[5..].iter().enumerate() {
+            assert_eq!(step["Opcode"], 1715);
+            let row: CharacterRecord = serde_json::from_value(step["Input"].clone()).unwrap();
+            let before = cache(&step["CacheBefore"]);
+            let snapshot = dof100_native_host::store::NativeAccountSnapshot {
+                revision: 0,
+                account: account.clone(),
+                characters: vec![row.clone()],
+                globals: data["Worlds"][step["WorldIndex"].as_u64().unwrap() as usize].clone(),
+            };
+            let begin = step["TickBefore"].as_i64().unwrap();
+            let end = step["CoreTickAfter"].as_i64().unwrap();
+            let source_frames = stamina_frames(&step["CoreFrames"]);
+            assert!((begin..=end).any(|tick| {
+                let actual = update(
+                    &snapshot,
+                    Some(&row),
+                    before.as_ref(),
+                    &TownRestContext {
+                        phase: "Town",
+                        current_owner: true,
+                        clock: TownRestClock {
+                            current_tick: tick,
+                            reset_tick: end,
+                        },
+                        now: step["Now"].as_i64().unwrap(),
+                        store_ok: true,
+                    },
+                )
+                .unwrap();
+                actual
+                    .packets
+                    .iter()
+                    .map(|packet| packet.body.clone())
+                    .collect::<Vec<_>>()
+                    == source_frames
+                    && actual.cache == cache(&step["CoreCache"])
+            }));
+            assert_eq!(step["CoreCache"], step["CacheAfter"]);
+            assert_eq!(
+                source_frames,
+                if offset == 0 { vec![vec![50]] } else { vec![] }
+            );
+            assert!(step["AppearanceFrames"].as_array().unwrap().is_empty());
+        }
+    }
+    println!(
+        "NATIVE_TOWN_REST_EXIT_READINESS_CSHARP_PASS chains=2 ready=143-or-short1715 order=core-update-then-appearance display-after-appearance=-1 next-heartbeat-N4=once repeat-N4=zero actual-profile-fields=preserved"
+    );
+}
