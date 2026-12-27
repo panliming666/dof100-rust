@@ -2,7 +2,7 @@ name: Native faction questionnaire NPC331 C33 source parity
 
 on:
   push:
-    branches: ['feat/prd-faction-question-*', 'integration/prd-wave2-candidate-*', 'integration/prd-*-candidate-*']
+    branches: ['ci/faction-question-diagnostic-*', 'feat/prd-faction-question-*', 'integration/prd-wave2-candidate-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'

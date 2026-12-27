@@ -290,10 +290,16 @@ pub fn remember(
         now,
     ) {
         Ok(plan) => plan,
-        Err(StoreError::RevisionConflict) => return Ok(RememberOutcome::WriteConflict),
+        Err(StoreError::RevisionConflict) => {
+            #[cfg(test)]
+            eprintln!("FACTION_RESUME_PLAN_CONFLICT");
+            return Ok(RememberOutcome::WriteConflict);
+        }
         Err(StoreError::InvalidRecord) => return Ok(RememberOutcome::InvalidState),
         Err(error) => return Err(error),
     };
+    #[cfg(test)]
+    eprintln!("FACTION_RESUME_PLAN_ATTEMPT {}", plan.attempted);
     if !plan.attempted {
         return Ok(RememberOutcome::Unchanged);
     }
@@ -305,7 +311,11 @@ pub fn remember(
     ) {
         Ok(saved) => saved,
         Err(StoreError::CommitOutcomeUnknown) => return Ok(RememberOutcome::CommitOutcomeUnknown),
-        Err(_) => return Ok(RememberOutcome::WriteConflict),
+        Err(_error) => {
+            #[cfg(test)]
+            eprintln!("FACTION_RESUME_SQL_CONFLICT {_error:?}");
+            return Ok(RememberOutcome::WriteConflict);
+        }
     };
     state.selected = Some(source_selected_runtime(&saved.snapshot, &saved.character)?);
     state.snapshot = saved.snapshot;
@@ -450,6 +460,15 @@ impl SelectedResumeView {
         snapshot: &NativeAccountSnapshot,
         selected: &CharacterRecord,
     ) -> Result<Option<CharacterRecord>, StoreError> {
+        #[cfg(test)]
+        eprintln!(
+            "FACTION_RESUME_AUTH owner={} exact_selected={} raw_selected={} account={} cached_fixed={:?}",
+            selected.id,
+            self.matches_selected(selected),
+            self.selected.state_json == selected.state_json,
+            snapshot.account.id == selected.account_id,
+            self.logical.fixed_revision
+        );
         if !self.matches_selected(selected) || snapshot.account.id != selected.account_id {
             return Ok(None);
         }
@@ -461,6 +480,12 @@ impl SelectedResumeView {
             return Ok(None);
         };
         let current = crate::selection_session::RequestedRoster::from_physical(snapshot, current)?;
+        #[cfg(test)]
+        eprintln!(
+            "FACTION_RESUME_AUTH_CURRENT fixed={:?} raw_equal={}",
+            current.fixed_revision,
+            self.logical.row.state_json == current.row.state_json
+        );
         Ok((self.logical.fixed_revision == current.fixed_revision
             && self.logical.row.state_json == current.row.state_json)
             .then(|| self.logical.row.clone()))
@@ -479,6 +504,13 @@ pub fn host_selected(
     cached: Option<&SelectedResumeView>,
 ) -> Result<Option<CharacterRecord>, StoreError> {
     let current = crate::selection_session::fixed_view_revision(snapshot, &selected.account_id)?;
+    #[cfg(test)]
+    eprintln!(
+        "FACTION_RESUME_HOST owner={} current_fixed={:?} cached={}",
+        selected.id,
+        current,
+        cached.is_some()
+    );
     if current.is_none() && cached.is_none_or(|v| v.fixed_revision().is_none()) {
         return Ok(Some(selected.clone()));
     }

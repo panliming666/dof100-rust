@@ -915,6 +915,24 @@ fn cache_selected_resume_view(
             .ok()
             .flatten()
     });
+    #[cfg(test)]
+    if let Some(row) = session.selected.as_ref() {
+        let physical = snapshot.characters.iter().find(|p| p.id == row.id);
+        let projected = physical.and_then(|p| {
+            crate::selection_session::RequestedRoster::from_physical(snapshot, p).ok()
+        });
+        eprintln!(
+            "FACTION_RESUME_CAPTURE owner={} cached={} physical_raw={} physical_equal={} logical_raw={} fixed={:?}",
+            row.id,
+            session.selected_resume_view.is_some(),
+            physical.is_some_and(|p| p.state_json == row.state_json),
+            physical.is_some_and(|p| p == row),
+            projected
+                .as_ref()
+                .is_some_and(|p| p.row.state_json == row.state_json),
+            projected.as_ref().and_then(|p| p.fixed_revision)
+        );
+    }
 }
 fn adopt_town_resume(session: &mut Session, state: &crate::town_movement::resume::State) {
     session.room_runtime.in_login_room = state.runtime.in_login_room;
