@@ -345,6 +345,7 @@ jobs:
               parity selection_packets actual_csharp_selection_packets_all_frames_from_original_stage_rows selection-packets NATIVE_SELECTION_PACKETS_CSHARP_PASS CSHARP_SELECTION_PACKETS_SOURCE_PASS
               parity selection_packets actual_csharp_selection_packets_fixed_pool_runtime_and_foreign_serialization selection-fixed-packets NATIVE_SELECTION_FIXED_PACKETS_CSHARP_PASS CSHARP_SELECTION_PACKETS_SOURCE_PASS
               parity selection_packets actual_csharp_selection_packets_preserve_newer_shared_auction_cache selection-cached-packets NATIVE_SELECTION_CACHED_PACKETS_CSHARP_PASS CSHARP_SELECTION_PACKETS_SOURCE_PASS
+              parity selection_session_transaction character_rename_tcp::actual_csharp_character_rename_native_tcp character-rename-tcp NATIVE_CHARACTER_RENAME_CSHARP_TCP_PASS CSHARP_CHARACTER_RENAME_TCP_SOURCE_PASS
               parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS CSHARP_SELECTION_WARM_SOURCE_PASS
               parity selection_packets actual_csharp_selection_stale_roster_refreshes_only_after_unregistration selection-stale-roster NATIVE_SELECTION_STALE_ROSTER_CSHARP_PASS CSHARP_SELECTION_WARM_SOURCE_PASS
               parity selection_packets actual_csharp_selection_failed_saves_preserve_source_ack_and_continue_boundaries selection-failures NATIVE_SELECTION_FAILURES_CSHARP_PASS CSHARP_SELECTION_FAILURES_SOURCE_PASS
@@ -434,7 +435,7 @@ jobs:
                 if ! grep -F "NATIVE_SHOP_CLOSE_CSHARP_PASS mode=$stage frames=" "$evidence/shop-close-host-tcp.log"; then parity_failures=1; fi
                 if ! grep -F "CSHARP_SHOP_CLOSE_SOURCE_PASS mode=$stage positive-wallet=" "$evidence/source.log"; then parity_failures=1; fi
               done
-              test "$parity_count" = 54
+              test "$parity_count" = 55
               ;;
             combat)
               parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS

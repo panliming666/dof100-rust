@@ -342,6 +342,7 @@ struct Session {
     paid_skill_cubes: Option<crate::event_skill::Receipt>,
     previous_event_skill: Option<crate::event_skill::Previous>,
     recent_emotes: Vec<i32>,
+    rename_replay: Option<crate::character_rename::Replay>,
     terranium_window: Option<crate::terranium_sale::Window>,
 }
 impl Session {
@@ -1244,6 +1245,7 @@ fn try_staged_selection(
             adopt_selection(session, &publication.state)?;
             *auction = publication.state.auction;
             if publication.stage == SelectionServiceStage::Unregister {
+                session.rename_replay = None;
                 // Source UnregisterOnline clears PotionReadyAt even for a same-ID C4.
                 session.purify_ready_at.clear();
                 session.endpoint.bind(None)?;
@@ -3306,6 +3308,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         paid_skill_cubes: None,
         previous_event_skill: None,
         recent_emotes: Vec::new(),
+        rename_replay: None,
         terranium_window: None,
     };
     let mut command_guard = None;
@@ -3928,6 +3931,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .map_err(|_| io::Error::other("online session lock"))?
                             .retain(|_, owner| *owner != peer);
                         session.selected = None;
+                        session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
                         services
                             .handoff
@@ -4526,6 +4530,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .selection_changed(previous_selected, Some(selected.id))
                         .map_err(db)?;
                     session.recent_emotes.clear();
+                    session.rename_replay = None;
                     session.selected = Some(selected);
                     session.purify_ready_at.clear();
                     leave_rest_ids(&mut session, services, &old_ids)?;
@@ -5853,6 +5858,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     journey_time(&mut session, services, now, true, true)?;
                     let old_ids = registered_rest_ids(&session, services)?;
                     let previous_selected = session.selected.as_ref().map(|row| row.id);
+                    session.rename_replay = None;
                     session.purify_ready_at.clear();
                     session.selected = None;
                     session
@@ -5875,6 +5881,66 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.entry_quest_pending = false;
                     send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
                     publish_roster(&mut writer, &mut session, services, now)?;
+                }
+                135 => {
+                    let mut success = false;
+                    if session.selected.is_none()
+                        && session.options_sent
+                        && matches!(
+                            session.room_runtime.phase.as_str(),
+                            "Connected" | "CharacterList"
+                        )
+                        && let Some(owner) = session.account.clone()
+                        && let Some(request) =
+                            crate::character_rename::RenameRequest::read(&packet.body)
+                        && let Some(row) = session.roster.get(usize::from(request.index))
+                    {
+                        let inactive = !services
+                            .online
+                            .lock()
+                            .map_err(|_| io::Error::other("online session lock"))?
+                            .contains_key(&row.id);
+                        if inactive {
+                            if session.rename_replay.as_ref().is_some_and(|previous| {
+                                previous.owner == owner
+                                    && previous.request == request
+                                    && row.name == request.new.decoded()
+                            }) {
+                                success = true;
+                            } else {
+                                match services.store.rename_character(
+                                    &owner,
+                                    &session.roster,
+                                    &request,
+                                    (now / 1000) as i64,
+                                ) {
+                                    Ok(Some(snapshot)) => {
+                                        session.adopt_roster_snapshot(&snapshot);
+                                        session.owner_snapshot = Some(snapshot);
+                                        session.rename_replay =
+                                            Some(crate::character_rename::Replay {
+                                                owner,
+                                                request,
+                                            });
+                                        success = true;
+                                    }
+                                    Ok(None)
+                                    | Err(
+                                        StoreError::Unavailable
+                                        | StoreError::RevisionConflict
+                                        | StoreError::InvalidRecord,
+                                    ) => {}
+                                    Err(error) => return Err(db(error)),
+                                }
+                            }
+                        }
+                    }
+                    send(
+                        &mut writer,
+                        1,
+                        135,
+                        if success { &[1] } else { &[0, 19, 0] },
+                    )?;
                 }
                 684 => {
                     let name = packet

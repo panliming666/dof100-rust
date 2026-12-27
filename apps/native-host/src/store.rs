@@ -7,6 +7,7 @@ mod arad;
 mod entry;
 mod journey;
 mod ordinary3;
+mod rename;
 mod roles;
 mod selection;
 mod session;
