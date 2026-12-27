@@ -17,6 +17,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 const SCENE: &[u8] = include_bytes!("../resources/native-entry/TownUserInfo637.bin");
+const DUNGEON_SCENE: &[u8] = include_bytes!("../resources/native-entry/DungeonOp2_637.bin");
 const TOWN: &[u8] = include_bytes!("../resources/native-entry/TownUserInfo549.bin");
 const SELECTED: &[u8] = include_bytes!("../resources/native-entry/DungeonOp2_549.bin");
 
@@ -132,8 +133,23 @@ pub fn scene_actor(
     context: &ActorContext<'_>,
     now: i64,
 ) -> Result<Vec<u8>, StoreError> {
+    scene_from_template(row, context, SCENE, now)
+}
+pub fn dungeon_scene_actor(
+    row: &CharacterRecord,
+    context: &ActorContext<'_>,
+    now: i64,
+) -> Result<Vec<u8>, StoreError> {
+    scene_from_template(row, context, DUNGEON_SCENE, now)
+}
+fn scene_from_template(
+    row: &CharacterRecord,
+    context: &ActorContext<'_>,
+    template: &[u8],
+    now: i64,
+) -> Result<Vec<u8>, StoreError> {
     let state = plain_state(row)?;
-    let mut body = SCENE.to_vec();
+    let mut body = template.to_vec();
     body[3] = context.region;
     body[4] = context.channel;
     body[15] = 0;
@@ -229,10 +245,25 @@ pub fn detailed_actor(
     town: bool,
     now: i64,
 ) -> Result<Vec<u8>, StoreError> {
+    detailed_from_template(row, context, if town { TOWN } else { SELECTED }, town, now)
+}
+pub fn dungeon_detailed_actor(
+    row: &CharacterRecord,
+    context: &ActorContext<'_>,
+    now: i64,
+) -> Result<Vec<u8>, StoreError> {
+    detailed_from_template(row, context, SELECTED, true, now)
+}
+fn detailed_from_template(
+    row: &CharacterRecord,
+    context: &ActorContext<'_>,
+    template: &[u8],
+    wear: bool,
+    now: i64,
+) -> Result<Vec<u8>, StoreError> {
     let state = plain_state(row)?;
     let grow = grow(row, &state)?;
-    let template = if town { TOWN } else { SELECTED };
-    let worn = if town {
+    let worn = if wear {
         equipment(&state, now)?
     } else {
         Vec::new()
@@ -240,12 +271,12 @@ pub fn detailed_actor(
     if worn.len() > 255 {
         return Err(StoreError::InvalidRecord);
     }
-    let pets = if town {
+    let pets = if wear {
         pet_inventory::actor_rows(&pet_inventory::read_pets(row)?)?
     } else {
         Vec::new()
     };
-    let (talismans, runes) = if town {
+    let (talismans, runes) = if wear {
         crate::medal_rune::actor_rows_and_runes(&state)?
     } else {
         (Vec::new(), vec![0])
