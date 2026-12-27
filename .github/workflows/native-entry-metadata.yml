@@ -2,7 +2,7 @@ name: Native entry source metadata
 
 on:
   push:
-    branches: [dev, 'integration/**']
+    branches: [dev, 'integration/**', 'ci/metadata-ordinary1000']
     paths:
       - 'tools/csharp-auth-oracle/**'
       - '.github/workflows/native-entry-metadata.yml'
@@ -40,11 +40,9 @@ jobs:
           mkdir -p artifacts/entry-metadata
           dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
-            -- --entry-metadata "$GITHUB_WORKSPACE/artifacts/entry-metadata/entry-metadata.json" \
+            -- --ordinary-catalog "$GITHUB_WORKSPACE/artifacts/entry-metadata" \
             2>&1 | tee artifacts/entry-metadata/source.log
-          for marker in TUTORIAL PREMIUM ROOM_LOADING ROOM_TRANSITION TUTORIAL_COMBAT TOWN_EXIT SKILL_SWITCH TOWN_MOVEMENT ORDINARY3_ROOM; do
-            grep -F "CSHARP_${marker}_METADATA_SOURCE_PASS" artifacts/entry-metadata/source.log
-          done
+          grep -F "CSHARP_ORDINARY_DUNGEON1000_METADATA_PASS" artifacts/entry-metadata/source.log
           git -C .csharp-reference rev-parse HEAD > artifacts/entry-metadata/source-dev-commit.txt
       - name: Save source metadata evidence
         if: always()
