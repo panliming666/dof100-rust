@@ -20,8 +20,10 @@ internal static class NativeOrdinaryThreeNetworkOracle
     private sealed class ObservedStream:MemoryStream
     {
         internal Func<object>? Observe;
+        internal ushort? FaultOpcode;
+        internal int FaultAttempts;
         internal readonly List<object> Published=new();
-        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){token.ThrowIfCancellationRequested();base.Write(buffer.Span);if(Observe!=null)Published.Add(new{Class=buffer.Span[0],Opcode=BitConverter.ToUInt16(buffer.Span[1..3]),Frame=buffer.ToArray(),State=Observe()});return ValueTask.CompletedTask;}
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){token.ThrowIfCancellationRequested();if(buffer.Span[0]==0&&FaultOpcode==BitConverter.ToUInt16(buffer.Span[1..3])){FaultAttempts++;throw new IOException("original ordinary3 transport boundary");}base.Write(buffer.Span);if(Observe!=null)Published.Add(new{Class=buffer.Span[0],Opcode=BitConverter.ToUInt16(buffer.Span[1..3]),Frame=buffer.ToArray(),State=Observe()});return ValueTask.CompletedTask;}
         internal void Clear(){SetLength(0);Position=0;Published.Clear();}
     }
     private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
@@ -84,6 +86,27 @@ internal static class NativeOrdinaryThreeNetworkOracle
             }finally{stream.Observe=null;s.Stream=null;unregister.Invoke(game,[s]);}
         }
         Console.WriteLine($"CSHARP_ORDINARY3_{(pickupOnly?"PICKUP_SELECTED":"SELECTED")}_BOUNDARY_SOURCE_PASS families={cases.Count} commands={cases.Count*(pickupOnly?2:4)} pickup-only={pickupOnly} levels=10,100 stale-wallet=actual-commit fixed3033=23 physical=no-fixed-rows");return new{Cases=cases};
+    }
+    internal static async Task<object> ReadPublishFailures(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
+        foreach(ushort failed in new ushort[]{38,37,14}){
+            bool found=false;
+            for(int attempt=0;attempt<(failed==14?64:1)&&!found;attempt++){
+                var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"ordinary-three-publish-preview"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeCombatOracle.Seed(fixture.Store,prototype,6);var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new ObservedStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+                async Task Call(ushort op,byte[] body){stream.Clear();await(Task)dispatch.Invoke(game,[stream,s,"ordinary-three-publish-setup",op,body])!;}
+                try{
+                    await Call(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(r=>r.Id==seed.Id))));s.Phase="Town";s.Town=38;s.Area=2;s.X=300;s.Y=250;s.Dir=5;await Call(16,[3,0,0,0,0]);await Call(37,[]);
+                    var selected=s.Selected!;var physical=Physical(sql,seed.Id);var world=World(sql);var roster=Roster(sql,seed.AccountId);var runtime=NativeRoomLoadingOracle.View(s);var adventure=Adventure(s);var mailbox=Mailbox(fixture.Store);long revision=Revision(sql),now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var keys=s.GroundDrops.Keys.ToHashSet();uint actor=Packets.BaseRoomMonsters(s.MapId).First().Item1;byte[] body=BitConverter.GetBytes(actor);bool rawMatches=RawMatchesCurrent(fixture.Store,selected);bool owns=(bool)current.Invoke(game,[s])!;
+                    stream.Clear();stream.FaultOpcode=failed;stream.Observe=()=>new{PhysicalRow=Physical(sql,seed.Id),Selected=s.Selected,WorldRevision=Revision(sql),Runtime=NativeRoomLoadingOracle.View(s),Adventure=Adventure(s)};string? error=null;
+                    try{await(Task)dispatch.Invoke(game,[stream,s,"ordinary-three-publish-source",(ushort)39,body])!;}catch(Exception ex){error=ex.GetBaseException().GetType().FullName;}finally{stream.FaultOpcode=null;stream.Observe=null;}
+                    if(stream.FaultAttempts==0){if(error!=null)throw new InvalidDataException("Original C39 failed before searched durability publication: "+error);continue;}
+                    if(error!=typeof(IOException).FullName||stream.FaultAttempts!=1)throw new InvalidDataException("Original C39 transport failure was not one real write");
+                    cases.Add(new{Name=$"ordinary3-publish-{failed}",Opcode=39,Body=body,FailedPublishOpcode=failed,Failure=error,FailedWriteAttempts=stream.FaultAttempts,SearchAttempts=attempt+1,RawMatchesCurrent=rawMatches,Now=now,ClockAfter=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),SelectedBefore=selected,SelectedAfter=s.Selected,PhysicalBeforeRow=physical,PhysicalAfterRow=Physical(sql,seed.Id),BeforeWorld=world,AfterWorld=World(sql),BeforeRevision=revision,AfterRevision=Revision(sql),SourceOwnerRoster=roster,RuntimeBefore=runtime,RuntimeAfter=NativeRoomLoadingOracle.View(s),AdventureBefore=adventure,AdventureAfter=Adventure(s),MailboxBefore=mailbox,MailboxAfter=Mailbox(fixture.Store),CurrentOwner=owns,BattlePassOpen=(bool)typeof(GameServer).GetMethod("BattlePassOpen",Private)!.Invoke(game,[])!,JourneyVisible=(bool)typeof(GameServer).GetMethod("VisibleTogether",Private)!.Invoke(game,[new ushort[]{389}])!,PickupRules=fixture.Store.OperatingRules().Pickup,ObservedLoot=s.GroundDrops.Values.Where(d=>!keys.Contains(d.Key)).Select(d=>new{d.Item,d.Count}).ToArray(),Frames=await Frames(stream),PublishTrace=stream.Published.ToArray(),DispatchAborted=true,SocketContinuation=false});found=true;
+                }finally{stream.FaultOpcode=null;stream.Observe=null;s.Stream=null;unregister.Invoke(game,[s]);}
+            }
+            if(!found)throw new InvalidDataException("Original C39 durability write was not observed in bounded real RNG search");
+        }
+        Console.WriteLine($"CSHARP_ORDINARY3_PUBLISH_SOURCE_PASS cases={cases.Count} original-stream=IOException N38-before-XP=true N37-after-XP=true N14-after-wear-save=true original-wear-RNG=true no-socket-continuation=true");return new{Cases=cases};
     }
     private const string Audit="ordinary_network_fault_audit";
     private static void Sql(string connection,string statement){using var db=new MySqlConnection(connection);db.Open();using var command=new MySqlCommand(statement,db);command.ExecuteNonQuery();}
