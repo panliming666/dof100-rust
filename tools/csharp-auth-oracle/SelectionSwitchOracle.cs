@@ -21,23 +21,23 @@ internal static class NativeSelectionSwitchOracle
         var cases=new List<object>();
         for(int variant=0;variant<NativeSwitchLoadingOracle.Count;variant++){
             var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-switch-preview"));var store=fixture.Store;var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
-            var seeded=NativeSwitchLoadingOracle.Seed(store,prototype,variant);var state=JsonNode.Parse(seeded.StateJson)!.AsObject();state.Remove("level100_highest_mail_sent");Replace(store,seeded with{StateJson=state.ToJsonString()});
-            var row=store.ListCharacters(seeded.AccountId).Single(role=>role.Id==seeded.Id);var initial=Physical(preview,row.Id);var globals=World(preview);var roster=PhysicalRoster(preview,row.AccountId);var account=Account(store,row.AccountId);var stages=new Dictionary<string,CharRow>();var at=DateTimeOffset.UtcNow;
-            stages["Initial"]=initial;var starter=store.EnsureStarterEquipment(row.AccountId,row.Id);if(starter.Row!=null)row=starter.Row;stages["Starter"]=Physical(preview,row.Id);
-            bool levelReconcile=CharStore.LevelForTotalExp(CharStore.GetExp(row))>row.Level;if(levelReconcile){store.AddExp(row.AccountId,row.Id,0);row=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);}stages["Level"]=Physical(preview,row.Id);
-            row=store.ReconcileGrowthAtSelection(row);stages["Growth"]=Physical(preview,row.Id);
-            row=store.RepairMissingGuideReward(row);stages["Guide"]=Physical(preview,row.Id);
+            var seeded=NativeSwitchLoadingOracle.Seed(store,prototype,variant);var state=JsonNode.Parse(seeded.StateJson)!.AsObject();state.Remove("level100_highest_mail_sent");if(variant==2)state["fatigue_day"]="20000101";Replace(store,seeded with{StateJson=state.ToJsonString()});
+            var row=store.ListCharacters(seeded.AccountId).Single(role=>role.Id==seeded.Id);var initial=Physical(preview,row.Id);var globals=World(preview);var roster=PhysicalRoster(preview,row.AccountId);var account=Account(store,row.AccountId);var stages=new Dictionary<string,CharRow>();var revisions=new Dictionary<string,long>();void Stage(string name){stages[name]=Physical(preview,row.Id);revisions[name]=Revision(preview);}var at=DateTimeOffset.UtcNow;
+            stages["Initial"]=initial;revisions["Initial"]=Revision(preview);var starter=store.EnsureStarterEquipment(row.AccountId,row.Id);if(starter.Row!=null)row=starter.Row;Stage("Starter");
+            bool levelReconcile=CharStore.LevelForTotalExp(CharStore.GetExp(row))>row.Level;if(levelReconcile){store.AddExp(row.AccountId,row.Id,0);row=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);}Stage("Level");
+            row=store.ReconcileGrowthAtSelection(row);Stage("Growth");
+            row=store.RepairMissingGuideReward(row);Stage("Guide");
             var accepted=CharStore.GetAcceptedQuests(row);bool appended=EpicQuests.AddNextSteps(accepted,CharStore.GetCompletedQuests(row));if(appended)row=store.CommitQuestList(row,accepted)??throw new InvalidOperationException("Actual next-step commit rejected");
-            var retained=QuestCatalog.EffectiveAccepted(row,accepted,retainUnequippedPet:true).ToList();if(!retained.SequenceEqual(accepted))row=store.CommitQuestList(row,retained)??throw new InvalidOperationException("Actual accepted cleanup rejected");stages["Accepted"]=Physical(preview,row.Id);
-            row=store.ResumeStoryHuntEvents(row);stages["Hunt"]=Physical(preview,row.Id);
-            row=store.ApplyRoomAndDiamond(row,SoloPerks.Legacy,at);stages["Perks"]=Physical(preview,row.Id);
-            row=store.NormalizeAvatarOptions(row)??throw new InvalidOperationException("Actual avatar repair rejected");stages["Avatar"]=Physical(preview,row.Id);
-            row=store.RefreshDailyFatigue(row,at)??throw new InvalidOperationException("Actual daily reset rejected");stages["DailyFatigue"]=Physical(preview,row.Id);
-            row=store.NormalizeDenseOre(row);stages["DenseOre"]=Physical(preview,row.Id);
-            row=store.MigrateMedals(row);stages["Medals"]=Physical(preview,row.Id);
-            row=store.SyncAccountQuests(row);stages["SharedQuests"]=Physical(preview,row.Id);
-            row=store.MarkLevel100HighestMailSent(row)??throw new InvalidOperationException("Actual mail marker rejected");stages["Mail"]=Physical(preview,row.Id);
-            cases.Add(new{Name=$"selection-switch-{variant}",Now=at.ToUnixTimeSeconds(),Account=account,Characters=roster,Globals=globals,AfterGlobals=World(preview),Stages=stages,StarterGranted=starter.Granted,LevelReconcile=levelReconcile,Appended=appended});
+            var retained=QuestCatalog.EffectiveAccepted(row,accepted,retainUnequippedPet:true).ToList();if(!retained.SequenceEqual(accepted))row=store.CommitQuestList(row,retained)??throw new InvalidOperationException("Actual accepted cleanup rejected");Stage("Accepted");
+            row=store.ResumeStoryHuntEvents(row);Stage("Hunt");
+            row=store.ApplyRoomAndDiamond(row,SoloPerks.Legacy,at);Stage("Perks");
+            row=store.NormalizeAvatarOptions(row)??throw new InvalidOperationException("Actual avatar repair rejected");Stage("Avatar");
+            row=store.RefreshDailyFatigue(row,at)??throw new InvalidOperationException("Actual daily reset rejected");Stage("DailyFatigue");
+            row=store.NormalizeDenseOre(row);Stage("DenseOre");
+            row=store.MigrateMedals(row);Stage("Medals");
+            row=store.SyncAccountQuests(row);Stage("SharedQuests");
+            row=store.MarkLevel100HighestMailSent(row)??throw new InvalidOperationException("Actual mail marker rejected");Stage("Mail");
+            cases.Add(new{Name=$"selection-switch-{variant}",Now=at.ToUnixTimeSeconds(),Account=account,Characters=roster,Globals=globals,AfterGlobals=World(preview),Stages=stages,Revisions=revisions,StarterGranted=starter.Granted,LevelReconcile=levelReconcile,Appended=appended});
         }
         var commits=new List<object>();var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;var withInventory=typeof(CharStore).GetMethod("WithInventory",Static,null,[typeof(string),typeof(List<(int,long,long)>)],null)!;
         for(int variant=0;variant<18;variant++){
