@@ -79,6 +79,10 @@ impl Client {
         self.send(637, &[]);
         self.until_barrier()
     }
+    fn probe(&mut self) -> Vec<Vec<u8>> {
+        self.send(637, &[]);
+        self.until_barrier()
+    }
     fn until_barrier(&mut self) -> Vec<Vec<u8>> {
         let mut frames = Vec::new();
         for _ in 0..512 {
@@ -542,7 +546,7 @@ fn source_adventure_day() {
         if owner == "peer" {
             let mut b = connect(auth_address, address, session(&source, "peer1"));
             select(&mut b, 1);
-            clients.get_mut("peer").unwrap().exchange(637, &[]);
+            clients.get_mut("peer").unwrap().probe();
             clients.insert("peer1", b);
         }
     }
@@ -551,7 +555,7 @@ fn source_adventure_day() {
     select(&mut daily, 0);
     clients.insert("daily", daily);
     let mut barrier = connect(auth_address, address, session(&source, "barrier"));
-    barrier.exchange(637, &[]);
+    barrier.probe();
     clock.0.store(now, Ordering::SeqCst);
     let mut cases = Vec::new();
     for owner in ["daily", "week"] {
@@ -571,7 +575,7 @@ fn source_adventure_day() {
         "peer",
         (now / 1000) as i64,
     ));
-    let peer_frames = clients.get_mut("peer1").unwrap().exchange(637, &[]);
+    let peer_frames = clients.get_mut("peer1").unwrap().probe();
     let after_peer = snapshot(&mut sql);
     let peer_frames = compare_scope(
         &peer_frames,
