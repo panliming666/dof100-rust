@@ -89,7 +89,8 @@ await Cases("AfterC7",old,true);
 active.Area=2;active.X=300;active.Y=250;active.Dir=5;
 var entry=await Dispatch(game,active,wire,16,[3,0,0,0,0]);
 if(!entry.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==16&&f[16]==1))throw new InvalidOperationException("Source real C16");
-await Dispatch(game,active,wire,37,[]);
+var load=await Dispatch(game,active,wire,37,[]);
+var loadAck=load.Single(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==37&&f.AsSpan(16).SequenceEqual(new byte[]{1}));
 if(active.Phase!="Dungeon")throw new InvalidOperationException("Source real C37");
 await Cases("Dungeon",active,false);
 int faults=0;
@@ -101,7 +102,7 @@ foreach(var (admitted,body) in new (bool,byte[])[]{(true,[1,3]),(true,[2,3,3]),(
     if(!failed||broken.Attempts!=1||broken.ToArray().Length!=0||!faultSession.TransportFailed||Physical()!=before)throw new InvalidDataException("Source expedition send fault");
     faults++;
 }
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Initial=initial,Now=now,Cases=cases,Faults=faults}));
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Initial=initial,Now=now,Cases=cases,Faults=faults,DungeonLoadAck=loadAck}));
 Console.WriteLine($"CSHARP_LEGACY_EXPEDITION_PASS cases={cases.Count} sendFaults={faults} dungeon=1");
 sealed class FaultStream:MemoryStream{
     public int Attempts;

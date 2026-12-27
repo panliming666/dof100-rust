@@ -286,12 +286,14 @@ fn actual_csharp_legacy_expedition_tcp() {
     );
     request(&mut active, &mut active_seq, 37, &[]);
     let loaded = barrier(&mut active, &mut active_seq);
-    assert!(
-        loaded
-            .iter()
-            .any(|f| f[..3] == [0, 29, 0] || f[..3] == [0, 37, 0]),
-        "actual dungeon C37"
-    );
+    let load_ack = loaded
+        .iter()
+        .find(|f| f[..3] == [1, 37, 0])
+        .expect("actual dungeon C37 succeeds");
+    let expected = decode(&source["DungeonLoadAck"]);
+    assert_eq!(&load_ack[..7], &expected[..7]);
+    assert_eq!(&load_ack[13..], &expected[13..]);
+    assert_eq!(&load_ack[16..], &[1]);
     count += check_cases(&mut active, &mut active_seq, &source, "Dungeon", &mut sql);
     assert_eq!(count, 1995);
     drop(old);
