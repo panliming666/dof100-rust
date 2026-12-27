@@ -698,11 +698,16 @@ fn adopt_ordinary(session: &mut Session, state: &crate::ordinary3_session::Ordin
     session.journey_shown = state.journey_shown.clone();
 }
 
-fn adopt_daily(session: &mut Session, state: &crate::daily_session::DailySessionState) {
+fn adopt_daily(
+    session: &mut Session,
+    state: &crate::daily_session::DailySessionState,
+    saved: bool,
+) {
     session.selected = state.selected.clone();
     session.owner_snapshot = Some(state.snapshot.clone());
     session.room_runtime = state.runtime.clone();
-    if let Some(selected) = state.selected.as_ref()
+    if saved
+        && let Some(selected) = state.selected.as_ref()
         && let Some(rostered) = session
             .roster
             .iter_mut()
@@ -753,7 +758,7 @@ fn refresh_daily_before_command(
             epic: false,
         },
         |publication| {
-            adopt_daily(session, &publication.state);
+            adopt_daily(session, &publication.state, publication.wrote);
             for packet in publication.packets {
                 writer
                     .write_packet(
@@ -769,7 +774,7 @@ fn refresh_daily_before_command(
             Ok(())
         },
     );
-    adopt_daily(session, &result.state);
+    adopt_daily(session, &result.state, result.wrote);
     if let Some((_, error)) = result.failure {
         return Err(db(error));
     }
