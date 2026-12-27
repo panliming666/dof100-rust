@@ -530,6 +530,30 @@ where
         true,
     )
 }
+/// Trusted Source/catalog edge only. Production dispatch uses execute_core;
+/// this adapter retains early publications and stops before wrapper hooks.
+pub fn execute_core_observed<P, C>(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &OrdinaryCommandContext<'_>,
+    observed: &OrdinaryObservedCombat<'_>,
+    clock: C,
+    publisher: P,
+) -> OrdinarySessionResult
+where
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    execute_inner(
+        store,
+        state,
+        context,
+        Some(observed),
+        clock,
+        publisher,
+        false,
+    )
+}
 fn execute_inner<P, C>(
     store: &NativeMysqlStore,
     state: OrdinarySessionState,
