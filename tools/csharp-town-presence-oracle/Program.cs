@@ -44,7 +44,7 @@ var game=new GameServer(cfg,store,log,pending);
 var defaults=game.Activities.Read();
 var settings=game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
 var gameLoop=game.RunAsync(listener,stop.Token);
-var sessions=new List<object>();var cases=new List<object>();var partyCases=new List<object>();var membershipCases=new List<object>();
+var sessions=new List<object>();var cases=new List<object>();var partyCases=new List<object>();var membershipCases=new List<object>();var endpointCases=new List<object>();
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 async Task<NativeClient> Open(string account,string label)
 {
@@ -67,7 +67,7 @@ async Task<NativeClient> Open(string account,string label)
     var mid=new List<byte>();Wire.PutU32(mid,(uint)account.Length);mid.AddRange(Encoding.ASCII.GetBytes(account));mid.Add(0);Wire.PutU32(mid,0);mid.Add(0);Wire.PutU32(mid,0);Wire.PutU32(mid,512);mid.AddRange(new byte[512+12+2]);
     var login=await c.Exchange(1,mid.ToArray());if(!login.Any(f=>f[0]==1&&Opcode(f)==1&&f[16]==1))throw new InvalidDataException("Source TCP login rejected");
     var roster=await c.Exchange(8,[]);if(!roster.Any(f=>Opcode(f)==2))throw new InvalidDataException("Source roster missing");
-    sessions.Add(new{Account=account,Label=label,LoginBody=loginBody,LoginReply=loginReply,RosterFrames=roster.Where(f=>Opcode(f)==108).ToArray()});
+    sessions.Add(new{Account=account,Label=label,Peer=BinaryPrimitives.ReadUInt32LittleEndian(welcome.AsSpan(21,4)),LoginBody=loginBody,LoginReply=loginReply,RosterFrames=roster.Where(f=>Opcode(f)==108).ToArray()});
     return c;
 }
 byte[] Area(uint town,byte area,ushort x,ushort y,byte dir=5){var b=new byte[20];BitConverter.GetBytes(town).CopyTo(b,0);b[4]=area;BitConverter.GetBytes(x).CopyTo(b,5);BitConverter.GetBytes(y).CopyTo(b,7);b[9]=dir;return b;}
@@ -103,6 +103,25 @@ async Task MembershipCase(NativeClient client,string label,string name,ushort op
     if(!scoped.Select(f=>(f[0],Opcode(f))).SequenceEqual(expected))throw new InvalidDataException($"Membership source {name}: {string.Join(",",scoped.Select(f=>$"{f[0]}:{Opcode(f)}:{Convert.ToHexString(f.AsSpan(16))}"))}");
     if(opcode is 10 or 11 or 12 or 13 or 637 && JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidDataException($"Membership source {name}: unexpected SQL commit");
     membershipCases.Add(new{Name=name,Label=label,Opcode=opcode,Body=body,Now=now,Frames=scoped,Before=before,After=after});
+}
+byte[] UdpReport(byte kind,byte addressTail0,byte addressTail1,ushort port,uint size,bool shortForm=false,bool invalidTail=false)
+{
+    byte[] body=new byte[shortForm?19:31];body[0]=kind;
+    new byte[]{127,0,0,addressTail0}.CopyTo(body,1);new byte[]{127,0,0,addressTail1}.CopyTo(body,5);
+    BitConverter.GetBytes(port).CopyTo(body,9);BitConverter.GetBytes(size).CopyTo(body,11);
+    BitConverter.GetBytes(invalidTail?11:body.Length-19).CopyTo(body,15);
+    if(!shortForm)Encoding.ASCII.GetBytes("aabbccddee10").CopyTo(body,19);
+    return body;
+}
+async Task EndpointCase(NativeClient client,string label,string name,ushort opcode,byte[] body,params (byte Class,ushort Op)[] expected)
+{
+    var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
+    var frames=opcode==637?await client.Probe():await client.Exchange(opcode,body);
+    var after=Capture();
+    var scoped=frames.Where(f=>f[0]==0&&Opcode(f) is 7 or 8 or 9 or 11 or 26 || f[0]==1&&Opcode(f) is 2 or 10 or 11 or 12 or 13).ToArray();
+    if(!scoped.Select(f=>(f[0],Opcode(f))).SequenceEqual(expected))throw new InvalidDataException($"Endpoint source {name}: {string.Join(",",scoped.Select(f=>$"{f[0]}:{Opcode(f)}:{Convert.ToHexString(f.AsSpan(16))}"))}");
+    if(opcode is 2 or 10 or 11 or 12 or 13 or 637 && JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidDataException($"Endpoint source {name}: unexpected SQL commit");
+    endpointCases.Add(new{Name=name,Label=label,Opcode=opcode,Body=body,Now=now,Frames=scoped,Before=before,After=after});
 }
 try
 {
@@ -215,11 +234,64 @@ try
     await MembershipCase(alien,"alien","roster-cleanup-remaining-member",637,[],(0,9));
     await MembershipCase(alien,"alien","final-leave",13,new byte[4],(1,13),(0,9));
 
+    await EndpointCase(reconnect,"reconnect","owner-reselect-no-party",4,[0,0]);
+    await EndpointCase(reconnect,"reconnect","owner-town-public",36,Area(38,0,622,196));
+    await EndpointCase(alien,"alien","other-peer-no-early-endpoint",637,[]);
+    await EndpointCase(reconnect,"reconnect","owner-first-report",2,UdpReport(1,1,2,21001,1200),(1,2));
+    await EndpointCase(alien,"alien","no-peer-map-before-membership",637,[]);
+    await EndpointCase(alien,"alien","alien-first-report",2,UdpReport(2,3,4,21002,1300),(1,2));
+    await EndpointCase(reconnect,"reconnect","no-cross-peer-report",637,[]);
+    await EndpointCase(reconnect,"reconnect","create-with-valid-report",12,create,(1,12),(0,9));
+    await EndpointCase(reconnect,"reconnect","invite-with-valid-reports",10,PartyRequest(foreign.Id),(1,10));
+    await EndpointCase(alien,"alien","reported-invite-delivery",637,[],(0,7));
+    await EndpointCase(alien,"alien","accept-with-endpoints",11,PartyRefuse(row.Id,0),(1,11),(0,11),(0,9));
+    await EndpointCase(reconnect,"reconnect","leader-endpoint-before-roster",637,[],(0,11),(0,9));
+    await EndpointCase(reconnect,"reconnect","owner-update-report",2,UdpReport(3,5,6,21003,1400),(0,11),(1,2));
+    await EndpointCase(alien,"alien","alien-receives-replaced-endpoint",637,[],(0,11));
+    await EndpointCase(reconnect,"reconnect","owner-invalid-tail-no-replace",2,UdpReport(4,7,8,21004,1401,invalidTail:true),(1,2));
+    await EndpointCase(alien,"alien","invalid-tail-no-notification",637,[]);
+    await EndpointCase(reconnect,"reconnect","short-report-with-bound-mac-not-admitted",2,UdpReport(4,7,8,21004,1401,shortForm:true));
+    await EndpointCase(alien,"alien","short-report-not-published",637,[]);
+    await EndpointCase(alien,"alien","alien-refresh-keeps-last-owner-valid",2,UdpReport(4,9,10,21005,1500),(0,11),(1,2));
+    await EndpointCase(reconnect,"reconnect","owner-receives-alien-refresh",637,[],(0,11));
+    await EndpointCase(reconnect,"reconnect","valid-zero-port-report",2,UdpReport(5,5,6,0,1400),(0,11),(1,2));
+    await EndpointCase(alien,"alien","zero-port-no-n11",637,[]);
+    await EndpointCase(alien,"alien","alien-update-owner-zero",2,UdpReport(6,11,12,21006,1501),(1,2));
+    await EndpointCase(reconnect,"reconnect","owner-still-receives-alien",637,[],(0,11));
+    await EndpointCase(reconnect,"reconnect","owner-restores-report",2,UdpReport(7,13,14,21007,1402),(0,11),(1,2));
+    await EndpointCase(alien,"alien","restored-owner-endpoint",637,[],(0,11));
+    await EndpointCase(alien,"alien","endpoint-member-leaves",13,new byte[4],(1,13),(0,9));
+    await EndpointCase(reconnect,"reconnect","endpoint-leader-remains",637,[],(0,9));
+    await EndpointCase(alien,"alien","former-member-report",2,UdpReport(8,15,16,21008,1502),(1,2));
+    await EndpointCase(reconnect,"reconnect","no-former-member-broadcast",637,[]);
+    await EndpointCase(alien,"alien","endpoint-application",10,PartyRequest(row.Id),(1,10));
+    await EndpointCase(reconnect,"reconnect","endpoint-application-delivery",637,[],(0,7));
+    await EndpointCase(reconnect,"reconnect","endpoint-application-accept",11,PartyRefuse(foreign.Id,0),(1,11),(0,11),(0,9));
+    await EndpointCase(alien,"alien","endpoint-application-accepted",637,[],(0,11),(0,9));
+    alien.Dispose();for(int i=0;i<100&&game.IsOnline(foreign.Id);i++)await Task.Delay(20);
+    if(game.IsOnline(foreign.Id))throw new InvalidDataException("Disconnected endpoint peer still online");
+    await EndpointCase(reconnect,"reconnect","endpoint-disconnect-remaining",637,[],(0,9));
+    using var freshAlien=await Open("foreign_account","fresh-alien");
+    await EndpointCase(freshAlien,"fresh-alien","fresh-peer-same-character",4,[0,0]);
+    await EndpointCase(freshAlien,"fresh-alien","fresh-peer-public",36,Area(38,0,630,200));
+    await EndpointCase(reconnect,"reconnect","fresh-peer-no-stale-endpoint",637,[]);
+    await EndpointCase(reconnect,"reconnect","invite-fresh-peer-without-report",10,PartyRequest(foreign.Id),(1,10));
+    await EndpointCase(freshAlien,"fresh-alien","fresh-peer-invite",637,[],(0,7));
+    await EndpointCase(freshAlien,"fresh-alien","fresh-accept-only-leader-endpoint",11,PartyRefuse(row.Id,0),(1,11),(0,11),(0,9),(0,26));
+    await EndpointCase(reconnect,"reconnect","leader-no-replay-old-endpoint",637,[],(0,9));
+    await EndpointCase(freshAlien,"fresh-alien","fresh-valid-report",2,UdpReport(9,17,18,21009,1600),(0,11),(1,2));
+    await EndpointCase(reconnect,"reconnect","leader-receives-new-peer-identity",637,[],(0,11));
+    await EndpointCase(freshAlien,"fresh-alien","fresh-leaves",13,new byte[4],(1,13),(0,9));
+    await EndpointCase(reconnect,"reconnect","leader-after-fresh-leave",637,[],(0,9));
+    await EndpointCase(reconnect,"reconnect","endpoint-final-leave",13,new byte[4],(1,13),(0,9));
+
+
 
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=27||partyCases.Count!=39||membershipCases.Count!=26||sessions.Count!=4)throw new InvalidDataException("Source town fixture incomplete");
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Sessions=sessions,Cases=cases,PartyCases=partyCases,MembershipCases=membershipCases,Owner=row.Id,Sibling=sibling.Id,Foreign=foreign.Id,Complete=true}));
+if(cases.Count!=27||partyCases.Count!=39||membershipCases.Count!=26||endpointCases.Count!=47||sessions.Count!=5)throw new InvalidDataException("Source town fixture incomplete");
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Sessions=sessions,Cases=cases,PartyCases=partyCases,MembershipCases=membershipCases,EndpointCases=endpointCases,Owner=row.Id,Sibling=sibling.Id,Foreign=foreign.Id,Complete=true}));
+Console.WriteLine($"CSHARP_PARTY_ENDPOINT_SOURCE_PASS cases={endpointCases.Count} actual-loopback-reports=true SQL=actual TCP=actual");
 Console.WriteLine($"CSHARP_PARTY_MEMBERSHIP_SOURCE_PASS cases={membershipCases.Count} SQL=actual TCP=actual no-udp-reports=true");
 Console.WriteLine($"CSHARP_PARTY_INVITATION_SOURCE_PASS cases={partyCases.Count} actual-expiry=true SQL=actual TCP=actual");
 Console.WriteLine($"CSHARP_TOWN_PRESENCE_SOURCE_PASS cases={cases.Count} SQL=actual TCP=actual source={Pin} rust={rust}");

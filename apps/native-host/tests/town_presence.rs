@@ -128,7 +128,12 @@ fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -
         outbound: 0,
         inbound: 0,
     };
-    assert_eq!(client.frame()[..3], [1, 1, 0]);
+    let welcome = client.frame();
+    assert_eq!(welcome[..3], [1, 1, 0]);
+    assert_eq!(
+        u32::from_le_bytes(welcome[21..25].try_into().unwrap()),
+        source["Peer"].as_u64().unwrap() as u32
+    );
     let mut report = vec![0; 8];
     report.extend_from_slice(b"aabbccddee10");
     client.send(585, &report);
@@ -521,6 +526,112 @@ fn source_town_presence() {
         membership_evidence.push(json!({"Name":name,"Label":label,"Frames":scoped.iter().map(|f|STANDARD.encode(f)).collect::<Vec<_>>(),"Before":before,"After":after}));
     }
     println!("NATIVE_PARTY_MEMBERSHIP_PASS cases=26 SQL=actual TCP=actual no-udp-reports=true");
+    let endpoint_cases = source["EndpointCases"].as_array().unwrap();
+    assert_eq!(endpoint_cases.len(), 47);
+    let mut endpoint_evidence = Vec::new();
+    for case in endpoint_cases {
+        let name = case["Name"].as_str().unwrap();
+        let label = case["Label"].as_str().unwrap();
+        let opcode = case["Opcode"].as_u64().unwrap() as u16;
+        let now = case["Now"].as_u64().unwrap();
+        clock.0.store(now, Ordering::SeqCst);
+        clock
+            .1
+            .store(1_000_000 + now - first_time, Ordering::SeqCst);
+        if name == "endpoint-disconnect-remaining" {
+            drop(clients.remove("alien").unwrap());
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        if !clients.contains_key(label) {
+            let fixture = source["Sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["Label"] == label)
+                .unwrap();
+            clients.insert(label.to_owned(), connect(auth_address, address, fixture));
+        }
+        let before = snapshot(&mut sql);
+        let frames = if opcode == 637 {
+            clients.get_mut(label).unwrap().probe()
+        } else {
+            clients
+                .get_mut(label)
+                .unwrap()
+                .exchange(opcode, &decode(&case["Body"]))
+        };
+        let scoped = frames
+            .iter()
+            .filter(|f| {
+                (f[0] == 0 && matches!(op(f), 7..=9 | 11 | 26))
+                    || (f[0] == 1 && matches!(op(f), 2 | 10..=13))
+            })
+            .collect::<Vec<_>>();
+        let expected = case["Frames"].as_array().unwrap();
+        assert_eq!(
+            scoped.len(),
+            expected.len(),
+            "{name}: actual {:?}",
+            scoped
+                .iter()
+                .map(|f| (f[0], op(f), &f[16..]))
+                .collect::<Vec<_>>()
+        );
+        for (frame, want) in scoped.iter().zip(expected) {
+            compare_frame(frame, want);
+        }
+        let after = snapshot(&mut sql);
+        if matches!(opcode, 2 | 10..=13 | 637) {
+            assert_eq!(
+                case["Before"], case["After"],
+                "{name}: original durable state"
+            );
+            assert_eq!(before, after, "{name}: native durable state");
+        }
+        endpoint_evidence.push(json!({"Name":name,"Label":label,"Frames":scoped.iter().map(|f|STANDARD.encode(f)).collect::<Vec<_>>(),"Before":before,"After":after}));
+    }
+    println!(
+        "NATIVE_PARTY_ENDPOINT_PASS cases=47 actual-loopback-reports=true SQL=actual TCP=actual"
+    );
+    // A documentation-only non-loopback address is packet data, not a
+    // network destination. The unverified route may not open a new party.
+    let before = snapshot(&mut sql);
+    let mut outside = decode(
+        &endpoint_cases
+            .iter()
+            .find(|c| c["Name"] == "owner-restores-report")
+            .unwrap()["Body"],
+    );
+    outside[1..5].copy_from_slice(&[192, 0, 2, 1]);
+    let ack = clients.get_mut("reconnect").unwrap().exchange(2, &outside);
+    assert!(
+        ack.iter()
+            .any(|f| f[0] == 1 && op(f) == 2 && f[16..] == [1])
+    );
+    let mut create = [0; 15];
+    create[1] = 1;
+    create[2] = 4;
+    let refused = clients.get_mut("reconnect").unwrap().exchange(12, &create);
+    assert!(
+        refused
+            .iter()
+            .any(|f| f[0] == 1 && op(f) == 12 && f[16..] == [0, 20, 0])
+    );
+    assert!(
+        !refused
+            .iter()
+            .any(|f| f[0] == 0 && matches!(op(f), 9 | 11 | 26))
+    );
+    assert!(
+        !clients
+            .get_mut("fresh-alien")
+            .unwrap()
+            .probe()
+            .iter()
+            .any(|f| f[0] == 0 && op(f) == 11)
+    );
+    assert_eq!(snapshot(&mut sql), before);
+    println!("NATIVE_PARTY_NON_LOOPBACK_REPORT_CLOSED_PASS");
     assert_eq!(game.peer_delivery_failures(), 0);
     drop(clients);
     drop(game);
@@ -528,7 +639,7 @@ fn source_town_presence() {
     std::fs::write(
         std::env::var("RUST_TOWN_PRESENCE_EVIDENCE").unwrap(),
         serde_json::to_vec(
-            &json!({"Cases":evidence,"PartyCases":party_evidence,"MembershipCases":membership_evidence,"PeerDeliveryFailures":0}),
+            &json!({"Cases":evidence,"PartyCases":party_evidence,"MembershipCases":membership_evidence,"EndpointCases":endpoint_evidence,"PeerDeliveryFailures":0}),
         )
         .unwrap(),
     )

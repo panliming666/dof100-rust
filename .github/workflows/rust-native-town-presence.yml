@@ -96,10 +96,13 @@ jobs:
           export CSHARP_TOWN_PRESENCE_JSON="$evidence/source.json"
           export RUST_TOWN_PRESENCE_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-town-presence-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_TOWN_PRESENCE_JSON" 2>&1 | tee "$evidence/source.log"
+          grep -F 'CSHARP_PARTY_ENDPOINT_SOURCE_PASS cases=47 actual-loopback-reports=true SQL=actual TCP=actual' "$evidence/source.log"
           grep -F 'CSHARP_PARTY_MEMBERSHIP_SOURCE_PASS cases=26 SQL=actual TCP=actual no-udp-reports=true' "$evidence/source.log"
           grep -F 'CSHARP_PARTY_INVITATION_SOURCE_PASS cases=39 actual-expiry=true SQL=actual TCP=actual' "$evidence/source.log"
           grep -F 'CSHARP_TOWN_PRESENCE_SOURCE_PASS cases=27 SQL=actual TCP=actual' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test town_presence --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
+          grep -F 'NATIVE_PARTY_ENDPOINT_PASS cases=47 actual-loopback-reports=true SQL=actual TCP=actual' "$evidence/rust.log"
+          grep -F 'NATIVE_PARTY_NON_LOOPBACK_REPORT_CLOSED_PASS' "$evidence/rust.log"
           grep -F 'NATIVE_PARTY_SOLO_ADMISSION_CLOSED_PASS' "$evidence/rust.log"
           grep -F 'NATIVE_PARTY_MEMBERSHIP_PASS cases=26 SQL=actual TCP=actual no-udp-reports=true' "$evidence/rust.log"
           grep -F 'NATIVE_PARTY_INVITATION_PASS cases=39 actual-source-expiry=true SQL=actual TCP=actual no-membership=true' "$evidence/rust.log"
@@ -184,7 +187,34 @@ jobs:
           for name,party,chars in [('create-single',1,[owner]),('accept-leader-invite',1,[owner,alien]),('leader-receives-member',1,[owner,alien]),('leader-remains',1,[owner]),('leader-accepts-application',1,[owner,alien]),('remaining-member-becomes-leader',1,[alien]),('accept-creates-new-party',2,[owner,alien]),('roster-cleanup-remaining-member',2,[alien])]:roster(name,party,chars)
           for name,party in [('member-leaves-self-not-raw-target',1),('leader-leaves-self',1),('last-member-leaves',1),('final-leave',2)]:
               assert membership[name]==[(b'\x01\x0d\x00',b'\x01'),(b'\x00\x09\x00',b'\x01\x00'+(9999).to_bytes(2,'little')+party.to_bytes(2,'little')+bytes([99,14,0,3,0]))]
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':27,'party_cases':39,'membership_cases':26,'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
+          assert len(src['EndpointCases'])==len(rust['EndpointCases'])==47
+          endpoint={}
+          for a,b in zip(src['EndpointCases'],rust['EndpointCases']):
+              assert a['Name']==b['Name'] and a['Label']==b['Label']
+              assert [body(f) for f in a['Frames']]==[body(f) for f in b['Frames']]
+              frames=[body(f) for f in b['Frames']]
+              if a['Opcode'] in (2,10,11,12,13,637):assert a['Before']==a['After'] and b['Before']==b['After']
+              endpoint[a['Name']]=(a,frames)
+          peers={s['Label']:s['Peer'] for s in src['Sessions']}
+          assert peers['alien']!=peers['fresh-alien'] and len(set(peers.values()))==5
+          def check_endpoint(name,report_name,character,peer):
+              report=base64.b64decode(endpoint[report_name][0]['Body'])
+              expected=bytes([1])+character.to_bytes(2,'little')+report[1:11]+peer.to_bytes(4,'little')+report[:1]+report[11:15]+bytes([100])
+              result=[p for k,p in endpoint[name][1] if k==b'\x00\x0b\x00']
+              assert result==[expected],(name,result,expected)
+          check_endpoint('accept-with-endpoints','owner-first-report',owner,peers['reconnect'])
+          check_endpoint('leader-endpoint-before-roster','alien-first-report',alien,peers['alien'])
+          check_endpoint('alien-receives-replaced-endpoint','owner-update-report',owner,peers['reconnect'])
+          check_endpoint('alien-refresh-keeps-last-owner-valid','owner-update-report',owner,peers['reconnect'])
+          check_endpoint('restored-owner-endpoint','owner-restores-report',owner,peers['reconnect'])
+          check_endpoint('endpoint-application-accept','former-member-report',alien,peers['alien'])
+          check_endpoint('fresh-accept-only-leader-endpoint','owner-restores-report',owner,peers['reconnect'])
+          check_endpoint('leader-receives-new-peer-identity','fresh-valid-report',alien,peers['fresh-alien'])
+          for name in ('no-peer-map-before-membership','no-cross-peer-report','invalid-tail-no-notification','short-report-not-published','zero-port-no-n11','no-former-member-broadcast','endpoint-disconnect-remaining','fresh-peer-no-stale-endpoint','leader-no-replay-old-endpoint'):
+              assert not any(k==b'\x00\x0b\x00' for k,p in endpoint[name][1])
+          assert [k for k,p in endpoint['accept-with-endpoints'][1]]==[b'\x01\x0b\x00',b'\x00\x0b\x00',b'\x00\x09\x00']
+          assert [k for k,p in endpoint['fresh-accept-only-leader-endpoint'][1]]==[b'\x01\x0b\x00',b'\x00\x0b\x00',b'\x00\x09\x00',b'\x00\x1a\x00']
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':27,'party_cases':39,'membership_cases':26,'endpoint_cases':47,'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
           rust_path.with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_TOWN_PRESENCE_INDEPENDENT_PASS',proof)
           PY

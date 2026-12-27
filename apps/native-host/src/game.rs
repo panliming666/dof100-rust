@@ -2380,6 +2380,7 @@ fn sync_town_presence(
                 dir: runtime.dir,
                 guild: (session.scene_guild, session.scene_circle),
                 door_sent: runtime.seria_door_sent_until,
+                rest_cache: session.rest_cache.clone(),
             })
     } else {
         None
@@ -2764,6 +2765,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             opcode: packet.key.opcode,
                             body: &packet.body,
                             now: now as i64,
+                            tick: services.clock.monotonic_millis()?,
                         },
                     )?;
                     services
@@ -2862,13 +2864,43 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             session.list_due = None;
                             publish_roster(&mut writer, &mut session, services, now)?;
                         }
-                        if valid_report && packet.body[9..11] != [0, 0] {
-                            services
+                        if valid_report
+                            && session.account.is_some()
+                            && session.verified_mac.is_some()
+                        {
+                            let failed = services
                                 .town_presence
                                 .lock()
                                 .map_err(|_| io::Error::other("town-view lock"))?
-                                .note_udp_report(session.peer);
+                                .note_udp_report(
+                                    session.peer,
+                                    &packet.body,
+                                    services.clock.monotonic_millis()?,
+                                    remote_ip.is_loopback(),
+                                )?;
+                            services
+                                .peer_delivery_failures
+                                .fetch_add(failed, Ordering::AcqRel);
                         }
+                        send(&mut writer, 1, 2, &[1])?;
+                    } else if packet.body.len() == 19
+                        && session.account.is_some()
+                        && session.verified_mac.as_deref() == Some("")
+                        && packet.body[15..19] == [0; 4]
+                    {
+                        let failed = services
+                            .town_presence
+                            .lock()
+                            .map_err(|_| io::Error::other("town-view lock"))?
+                            .note_udp_report(
+                                session.peer,
+                                &packet.body,
+                                services.clock.monotonic_millis()?,
+                                remote_ip.is_loopback(),
+                            )?;
+                        services
+                            .peer_delivery_failures
+                            .fetch_add(failed, Ordering::AcqRel);
                         send(&mut writer, 1, 2, &[1])?;
                     }
                 }

@@ -23,6 +23,7 @@ pub(crate) struct Member {
     pub dir: u8,
     pub guild: (u32, u32),
     pub door_sent: i64,
+    pub rest_cache: Option<crate::town_rest::TownRestCache>,
 }
 impl Member {
     fn public(&self) -> bool {
@@ -53,7 +54,39 @@ pub(crate) struct TownPresence {
     parties: BTreeMap<u16, Vec<(u32, Member)>>,
     next_party: u16,
     host_sent: BTreeSet<u32>,
-    udp_reported: BTreeSet<u32>,
+    udp_reports: BTreeMap<u32, UdpReport>,
+}
+/// Source PartyUdp.ParseReport fields are transport presentation, never login
+/// or membership authority. No network send is performed using this address.
+struct UdpReport {
+    kind: u8,
+    addr0: [u8; 4],
+    addr1: [u8; 4],
+    port: [u8; 2],
+    native_size: [u8; 4],
+    local_transport: bool,
+}
+impl UdpReport {
+    fn parse(body: &[u8], local_transport: bool) -> Option<Self> {
+        if !matches!(body.len(), 19 | 31)
+            || i32::from_le_bytes(body[15..19].try_into().ok()?) != (body.len() - 19) as i32
+        {
+            return None;
+        }
+        Some(Self {
+            kind: body[0],
+            addr0: body[1..5].try_into().ok()?,
+            addr1: body[5..9].try_into().ok()?,
+            port: body[9..11].try_into().ok()?,
+            native_size: body[11..15].try_into().ok()?,
+            local_transport,
+        })
+    }
+}
+impl UdpReport {
+    fn supported(&self) -> bool {
+        self.local_transport && self.addr0[0] == 127 && self.addr1[0] == 127
+    }
 }
 struct Invitation {
     from_peer: u32,
@@ -71,6 +104,7 @@ pub(crate) struct PartyInvitationCommand<'a> {
     pub opcode: u16,
     pub body: &'a [u8],
     pub now: i64,
+    pub tick: i64,
 }
 #[derive(Clone)]
 struct View {
@@ -147,8 +181,100 @@ impl TownPresence {
             .find(|(_, members)| members.iter().any(|(id, m)| *id == peer && m.current()))
             .map_or(0, |(id, _)| *id)
     }
-    pub(crate) fn note_udp_report(&mut self, peer: u32) {
-        self.udp_reported.insert(peer);
+    /// Valid C2 report changes only the presenting socket's address. The
+    /// source resends the complete non-empty member endpoint list before ACK2.
+    pub(crate) fn note_udp_report(
+        &mut self,
+        peer: u32,
+        body: &[u8],
+        tick: i64,
+        local_transport: bool,
+    ) -> io::Result<u32> {
+        let Some(report) = UdpReport::parse(body, local_transport) else {
+            return Ok(0);
+        };
+        self.udp_reports.insert(peer, report);
+        let party = self.party_id(peer);
+        if party == 0 {
+            return Ok(0);
+        }
+        let mut failures = self.publish_endpoints(party, tick)?;
+        failures += self.publish_hosts(party)?;
+        Ok(failures)
+    }
+    fn unsupported_udp(&self, peer: u32) -> bool {
+        self.udp_reports
+            .get(&peer)
+            .is_some_and(|r| r.port != [0, 0] && !r.supported())
+    }
+    fn publish_endpoints(&self, party: u16, tick: i64) -> io::Result<u32> {
+        let Some(members) = self.parties.get(&party) else {
+            return Ok(0);
+        };
+        let mut failures = 0;
+        for (target_peer, target) in members {
+            // Ordinary Town peers only. Shared dungeon networking is not an
+            // admitted parent route; no endpoint map is sent to non-town actors.
+            if self.unsupported_udp(*target_peer)
+                || !target.current()
+                || !self
+                    .members
+                    .get(target_peer)
+                    .is_some_and(|m| m.binding == target.binding && m.current())
+            {
+                continue;
+            }
+            let mut packet = vec![0];
+            for (other_peer, other) in members {
+                if target_peer == other_peer || *other_peer == 0 || !other.current() {
+                    continue;
+                }
+                let Some(current) = self
+                    .members
+                    .get(other_peer)
+                    .filter(|m| m.binding == other.binding && m.current())
+                else {
+                    continue;
+                };
+                let Some(report) = self
+                    .udp_reports
+                    .get(other_peer)
+                    .filter(|r| r.port != [0, 0] && r.supported())
+                else {
+                    continue;
+                };
+                packet.extend(other.binding.character.to_le_bytes());
+                packet.extend(report.addr0);
+                packet.extend(report.addr1);
+                packet.extend(report.port);
+                packet.extend(other_peer.to_le_bytes());
+                packet.push(report.kind);
+                packet.extend(report.native_size);
+                let seconds = current
+                    .rest_cache
+                    .as_ref()
+                    .filter(|r| r.character == other.binding.character)
+                    .map_or(0, |r| r.current(tick));
+                packet.push(crate::town_rest::stamina(seconds));
+                packet[0] += 1;
+            }
+            if packet[0] > 0 {
+                failures += Self::peer_send(target, 11, &packet)?;
+            }
+        }
+        Ok(failures)
+    }
+    fn publish_hosts(&mut self, party: u16) -> io::Result<u32> {
+        let Some(members) = self.parties.get(&party) else {
+            return Ok(0);
+        };
+        let mut failures = 0;
+        for (peer, member) in members {
+            if member.current() && self.host_sent.insert(*peer) {
+                failures += Self::peer_send(member, 26, &[0])?;
+            }
+        }
+        Ok(failures)
     }
     fn create_party(&mut self, peer: u32, member: Member) -> io::Result<u16> {
         self.next_party = self
@@ -263,10 +389,10 @@ impl TownPresence {
     }
     pub(crate) fn forget_connection(&mut self, peer: u32) {
         self.host_sent.remove(&peer);
-        self.udp_reported.remove(&peer);
+        self.udp_reports.remove(&peer);
     }
-    /// Ordinary town membership; UDP endpoint-bearing sessions remain closed
-    /// until their distinct source N11 and relay path has been verified.
+    /// Ordinary town membership, including source N11 report publication.
+    /// This does not admit UDP relay traffic or shared dungeon runs.
     /// The command gate surrounds all membership lookup and publication.
     pub(crate) fn party_invitation(
         &mut self,
@@ -280,6 +406,7 @@ impl TownPresence {
             opcode,
             body,
             now,
+            tick,
         } = command;
         let writer = &endpoint.writer;
         let kind = body.get(2).copied().unwrap_or(0);
@@ -311,7 +438,7 @@ impl TownPresence {
                 return Ok(0);
             };
             if party != 0
-                || self.udp_reported.contains(&peer)
+                || self.unsupported_udp(peer)
                 || body.len() != 15
                 || body[0] > 1
                 || body[1] != 1
@@ -421,7 +548,7 @@ impl TownPresence {
                 deny()?;
                 return Ok(0);
             }
-            if self.udp_reported.contains(&peer) || self.udp_reported.contains(&to_peer) {
+            if self.unsupported_udp(peer) || self.unsupported_udp(to_peer) {
                 deny()?;
                 return Ok(0);
             }
@@ -544,8 +671,8 @@ impl TownPresence {
             if leader_party != invite.party
                 || self.party_id(applicant_peer) != 0
                 || leader.binding.account == applicant.binding.account
-                || self.udp_reported.contains(&leader_peer)
-                || self.udp_reported.contains(&applicant_peer)
+                || self.unsupported_udp(leader_peer)
+                || self.unsupported_udp(applicant_peer)
                 || (leader_party != 0
                     && (self.parties[&leader_party].len() >= 4
                         || self.parties[&leader_party][0].0 != leader_peer
@@ -584,12 +711,9 @@ impl TownPresence {
                     }
                 }
             }
+            failures += self.publish_endpoints(id, tick)?;
             failures += self.broadcast_party(store, id, now / 1000)?;
-            for (member_peer, member) in &members {
-                if self.host_sent.insert(*member_peer) {
-                    failures += Self::peer_send(member, 26, &[0])?;
-                }
-            }
+            failures += self.publish_hosts(id)?;
             return Ok(failures);
         }
         ack(&[1, body[0], body[1], 0])?;
