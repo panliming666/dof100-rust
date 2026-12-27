@@ -660,7 +660,465 @@ fn actual_csharp_faction_question_tcp() {
         drop(stream);
         game.stop();
     }
+    fault_matrix(&store, &mut sql, &account, &source);
+    wrong_phase(&store, &mut sql, &account, &source);
+    stale(&store, &mut sql, &account, &source);
     println!(
         "NATIVE_FACTION_QUESTION_PASS cases=5 completed-source-C34=5 commands={commands} real-NPC331=true"
     );
+}
+
+struct FactionFaultWriter<F> {
+    count: usize,
+    fail_at: usize,
+    inspect: F,
+    prefix: Vec<Vec<u8>>,
+}
+impl<F: FnMut(usize, &[u8])> Write for FactionFaultWriter<F> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.count += 1;
+        (self.inspect)(self.count, bytes);
+        if self.count == self.fail_at {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "actual C33 writer failure",
+            ));
+        }
+        self.prefix.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+fn fault_matrix(store: &NativeMysqlStore, sql: &mut Conn, account: &AccountRecord, source: &Value) {
+    use crate::{
+        faction_question::{self, Scope},
+        selection_session::RequestedRoster,
+        selection_switch::source_selected_runtime,
+    };
+    use dof100_wire::{MessageKey, NativeServerWriter};
+    let cases = source["Faults"].as_array().unwrap();
+    assert_eq!(cases.len(), 30);
+    let mut fails = 0;
+    for case in cases {
+        let label = format!(
+            "actual C33 fault {} positive={} fail={}",
+            case["Kind"], case["Positive"], case["FailAt"]
+        );
+        let role = seed(sql, account, case);
+        let sibling = row(&case["Sibling"]);
+        let before = store.account_snapshot(&account.id).unwrap();
+        let authority = RequestedRoster::from_physical(&before, &role).unwrap();
+        same_row(&authority.row, row(&case["SelectedBefore"]), &label);
+        assert_eq!(authority.fixed_revision, case["Token"].as_i64());
+        assert_eq!(
+            case["Admission"].as_array().unwrap().last().unwrap()["Town"],
+            22
+        );
+        assert_eq!(
+            case["Admission"].as_array().unwrap().last().unwrap()["Area"],
+            3
+        );
+        if case["Kind"] == "completed" {
+            assert!(
+                case["SourceC34Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(decode)
+                    .any(|p| p[0] == 1 && opcode(&p) == 34 && p[16] == 1)
+            );
+        }
+        if case["SqlFault"] == true {
+            sql.query_drop("CREATE TRIGGER faction_send_sql BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='original faction before send SQL fault'").unwrap();
+        }
+        let result = faction_question::execute(
+            store,
+            Scope {
+                selected: Some(&role),
+                authority: Some(&authority),
+                account: Some(&account.id),
+                current: true,
+                phase: "Town",
+                town: 22,
+                area: 3,
+                now: case["Now"].as_i64().unwrap(),
+                body: &decode(&case["Body"]),
+            },
+        )
+        .unwrap();
+        assert_eq!(result.saved.is_some(), case["Save"] == true);
+        let (selected, snapshot) = if let Some(saved) = result.saved {
+            (saved.character, saved.snapshot)
+        } else {
+            (role.clone(), before.clone())
+        };
+        let logical = source_selected_runtime(&snapshot, &selected).unwrap();
+        let attempts = case["Attempts"].as_array().unwrap();
+        let fail_at = case["FailAt"].as_u64().unwrap() as usize;
+        let mut writer = NativeServerWriter::new(FactionFaultWriter {
+            count: 0,
+            fail_at,
+            prefix: vec![],
+            inspect: |index: usize, bytes: &[u8]| {
+                let a = &attempts[index - 1];
+                compare(
+                    &[bytes.to_vec()],
+                    &json!([a["Frame"]]),
+                    &format!("{label} attempted {index}"),
+                );
+                let observed = store.account_snapshot(&account.id).unwrap();
+                same_row(
+                    observed
+                        .characters
+                        .iter()
+                        .find(|r| r.id == role.id)
+                        .unwrap(),
+                    row(&a["Role"]),
+                    &label,
+                );
+                same_row(
+                    observed
+                        .characters
+                        .iter()
+                        .find(|r| r.id == sibling.id)
+                        .unwrap(),
+                    row(&a["Sibling"]),
+                    &label,
+                );
+                assert_eq!(observed.revision, a["Revision"].as_i64().unwrap());
+                assert_eq!(observed.globals, a["Globals"]);
+                assert_eq!(documents(sql), a["Documents"]);
+                same_row(&logical, row(&a["Selected"]), &label);
+            },
+        });
+        let published = faction_question::publish(result.packets, |p| {
+            writer.write_packet(
+                MessageKey {
+                    class: p.class,
+                    opcode: p.opcode,
+                },
+                &p.body,
+                p.compressed,
+            )
+        });
+        if fail_at > 0 {
+            fails += 1;
+            assert_eq!(published.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+            assert!(writer.failed());
+            assert_eq!(case["TransportFailed"], true);
+        } else {
+            published.unwrap();
+            assert!(!writer.failed());
+        }
+        let output = writer.into_inner();
+        assert_eq!(output.count, attempts.len());
+        compare(&output.prefix, &case["Frames"], &label);
+        drop(output);
+        if case["SqlFault"] == true {
+            sql.query_drop("DROP TRIGGER faction_send_sql").unwrap();
+        }
+        let final_state = store.account_snapshot(&account.id).unwrap();
+        same_row(
+            final_state
+                .characters
+                .iter()
+                .find(|r| r.id == role.id)
+                .unwrap(),
+            row(&case["Final"]),
+            &label,
+        );
+        same_row(
+            final_state
+                .characters
+                .iter()
+                .find(|r| r.id == sibling.id)
+                .unwrap(),
+            row(&case["FinalSibling"]),
+            &label,
+        );
+        assert_eq!(
+            final_state.revision,
+            case["FinalRevision"].as_i64().unwrap()
+        );
+        assert_eq!(final_state.globals, case["FinalGlobals"]);
+        assert_eq!(documents(sql), case["FinalDocuments"]);
+        same_row(
+            &source_selected_runtime(&final_state, &selected).unwrap(),
+            row(&case["SelectedAfter"]),
+            &label,
+        );
+    }
+    assert_eq!(fails, 18);
+    println!("NATIVE_FACTION_QUESTION_FAULT_PASS cases=30 send-failures=18");
+}
+fn enter_case(
+    store: &Arc<NativeMysqlStore>,
+    sql: &mut Conn,
+    account: &AccountRecord,
+    case: &Value,
+) -> (
+    NativeGameServer,
+    Arc<PendingLogins>,
+    std::net::SocketAddr,
+    CharacterRecord,
+    CharacterRecord,
+    TcpStream,
+    u16,
+    u64,
+) {
+    let seed_case = &case["Seed"];
+    let role = seed(sql, account, seed_case);
+    let sibling = row(&seed_case["Sibling"]);
+    let now = seed_case["Now"].as_u64().unwrap() * 1000;
+    let selector = u16::from_le_bytes(decode(&seed_case["SelectionBody"]).try_into().unwrap());
+    let pending = Arc::new(PendingLogins::default());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let game = NativeGameServer::start_with_clock(
+        listener,
+        store.clone(),
+        pending.clone(),
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        Arc::new(Clock(now)),
+    )
+    .unwrap();
+    let (mut stream, mut seq, selected) = join(
+        addr,
+        store.clone(),
+        pending.clone(),
+        account,
+        "aabbccddee64",
+        now,
+        selector,
+    );
+    let expected = seed_case["SelectionFrames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(decode)
+        .collect::<Vec<_>>();
+    assert_eq!(last_body(&selected, 19), last_body(&expected, 19));
+    for step in case["Admission"].as_array().unwrap() {
+        observed_step(
+            store,
+            sql,
+            account,
+            (&role, &sibling),
+            &mut stream,
+            &mut seq,
+            step,
+            false,
+        );
+    }
+    (game, pending, addr, role, sibling, stream, seq, now)
+}
+fn wrong_phase(
+    store: &Arc<NativeMysqlStore>,
+    sql: &mut Conn,
+    account: &AccountRecord,
+    source: &Value,
+) {
+    let cases = source["WrongPhase"].as_array().unwrap();
+    assert_eq!(cases.len(), 2);
+    for case in cases {
+        let (game, _, _, role, sibling, mut stream, mut seq, _) =
+            enter_case(store, sql, account, case);
+        for step in case["Movement"].as_array().unwrap() {
+            observed_step(
+                store,
+                sql,
+                account,
+                (&role, &sibling),
+                &mut stream,
+                &mut seq,
+                step,
+                false,
+            );
+        }
+        request(&mut stream, &mut seq, 16, &[3, 0, 0, 0, 0]);
+        let entered = fence(&mut stream, &mut seq, false);
+        compare(
+            &[entered
+                .iter()
+                .find(|p| p[0] == 1 && opcode(p) == 16)
+                .unwrap()
+                .clone()],
+            &json!([case["EnterAck"]]),
+            "actual ordinary C16",
+        );
+        assert_eq!(
+            entered
+                .iter()
+                .find(|p| p[0] == 1 && opcode(p) == 16)
+                .unwrap()[16],
+            1
+        );
+        for key in ["BeforeLoad", "AfterLoad"] {
+            if key == "AfterLoad" {
+                request(&mut stream, &mut seq, 37, &[]);
+                let loaded = fence(&mut stream, &mut seq, false);
+                compare(
+                    &[loaded
+                        .iter()
+                        .find(|p| p[0] == 1 && opcode(p) == 37)
+                        .unwrap()
+                        .clone()],
+                    &json!([case["LoadAck"]]),
+                    "actual ordinary C37",
+                );
+                assert_eq!(
+                    loaded
+                        .iter()
+                        .find(|p| p[0] == 1 && opcode(p) == 37)
+                        .unwrap()[16],
+                    1
+                );
+            }
+            let step = &case[key];
+            assert_eq!(
+                step["Phase"],
+                if key == "BeforeLoad" {
+                    "DungeonSelect"
+                } else {
+                    "Dungeon"
+                }
+            );
+            let before = store.account_snapshot(&account.id).unwrap();
+            let docs = documents(sql);
+            request(&mut stream, &mut seq, 33, &decode(&step["Body"]));
+            let out = fence(&mut stream, &mut seq, false);
+            compare(&out, &step["Frames"], key);
+            assert_eq!(out.len(), 1);
+            assert_eq!(&out[0][16..], &[0, 7, 0]);
+            let after = store.account_snapshot(&account.id).unwrap();
+            assert_eq!(before.characters, after.characters);
+            assert_eq!(before.globals, after.globals);
+            assert_eq!(before.revision, after.revision);
+            assert_eq!(docs, documents(sql));
+            for field in ["Role", "Sibling", "Globals", "Revision", "Documents"] {
+                assert_eq!(
+                    step[format!("Before{field}")],
+                    step[format!("After{field}")]
+                );
+            }
+        }
+        drop(stream);
+        game.stop();
+    }
+    println!("NATIVE_FACTION_QUESTION_WRONG_PHASE_PASS cases=2 phases=2");
+}
+fn inject_aba(store: &NativeMysqlStore, sql: &mut Conn, account: &AccountRecord, step: &Value) {
+    let before = store.account_snapshot(&account.id).unwrap();
+    let old = &before.globals["AccountFixedMaterials"][&account.id];
+    let new = &step["BeforeGlobals"]["AccountFixedMaterials"][&account.id];
+    assert_eq!(old["Counts"], new["Counts"]);
+    assert_eq!(
+        new["Revision"].as_i64().unwrap(),
+        old["Revision"].as_i64().unwrap() + 2
+    );
+    let sibling = row(&step["BeforeSibling"]);
+    sql.exec_drop(
+        "UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=:id",
+        params! {"row"=>serde_json::to_string(&sibling).unwrap(),"id"=>sibling.id},
+    )
+    .unwrap();
+    sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>step["BeforeRevision"].as_i64().unwrap(),"globals"=>step["BeforeGlobals"].to_string()}).unwrap();
+}
+fn stale(store: &Arc<NativeMysqlStore>, sql: &mut Conn, account: &AccountRecord, source: &Value) {
+    let case = &source["Stale"];
+    let (game, pending, addr, role, sibling, mut main, mut ms, now) =
+        enter_case(store, sql, account, case);
+    let step = &case["Write"];
+    inject_aba(store, sql, account, step);
+    assert_eq!(&decode(&step["Frames"][0])[16..], &[0, 7, 0]);
+    assert_eq!(step["BeforeRevision"], step["AfterRevision"]);
+    observed_step(
+        store,
+        sql,
+        account,
+        (&role, &sibling),
+        &mut main,
+        &mut ms,
+        step,
+        false,
+    );
+    {
+        let _gate = game.test_services.command_gate.lock().unwrap();
+        assert!(
+            game.test_services
+                .online
+                .lock()
+                .unwrap()
+                .remove(&role.id)
+                .is_some()
+        );
+    }
+    let (mut live, mut ls, reselected) = join(
+        addr,
+        store.clone(),
+        pending,
+        account,
+        "aabbccddee65",
+        now,
+        0,
+    );
+    let source_selection = case["RejoinFrames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(decode)
+        .collect::<Vec<_>>();
+    assert_eq!(last_body(&reselected, 19), last_body(&source_selection, 19));
+    for step in case["Moves"].as_array().unwrap() {
+        observed_step(
+            store,
+            sql,
+            account,
+            (&role, &sibling),
+            &mut live,
+            &mut ls,
+            step,
+            false,
+        );
+    }
+    let step = &case["Retry"];
+    assert_eq!(decode(&step["Frames"][0])[16], 1);
+    assert_eq!(
+        step["AfterRevision"].as_i64().unwrap(),
+        step["BeforeRevision"].as_i64().unwrap() + 1
+    );
+    observed_step(
+        store,
+        sql,
+        account,
+        (&role, &sibling),
+        &mut live,
+        &mut ls,
+        step,
+        false,
+    );
+    let step = &case["Same"];
+    inject_aba(store, sql, account, step);
+    assert_eq!(decode(&step["Frames"][0])[16], 1);
+    assert_eq!(step["BeforeRevision"], step["AfterRevision"]);
+    observed_step(
+        store,
+        sql,
+        account,
+        (&role, &sibling),
+        &mut live,
+        &mut ls,
+        step,
+        false,
+    );
+    drop(main);
+    drop(live);
+    game.stop();
+    println!("NATIVE_FACTION_QUESTION_STALE_PASS same-value-ABA=actual");
 }

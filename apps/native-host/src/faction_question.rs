@@ -251,3 +251,15 @@ pub fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<ResultPlan,
         Err(e) => Err(e),
     }
 }
+
+/// Original direct writer: a failure in ACK/active/empty-completed prefix
+/// stops publication; committed answer or old read-only state is retained.
+pub(crate) fn publish(
+    packets: Vec<EntryPacket>,
+    mut send: impl FnMut(&EntryPacket) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    for packet in &packets {
+        send(packet)?;
+    }
+    Ok(())
+}

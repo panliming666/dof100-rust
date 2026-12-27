@@ -97,11 +97,15 @@ jobs:
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- --faction-question "$CSHARP_FACTION_QUESTION_JSON" 2>&1 | tee artifacts/faction-question/source.log
           grep -F 'CSHARP_FACTION_QUESTION_PASS cases=5' artifacts/faction-question/source.log
+          grep -F 'CSHARP_FACTION_QUESTION_FAULT_PASS cases=30 send-failures=18 wrongphase=2 stale=actual' artifacts/faction-question/source.log
           sha256sum artifacts/faction-question/source.json > artifacts/faction-question/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game::game_faction_question_proof::actual_csharp_faction_question_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/faction-question/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/faction-question/rust.log
           grep -F 'NATIVE_FACTION_QUESTION_PASS cases=5' artifacts/faction-question/rust.log
+          grep -F 'NATIVE_FACTION_QUESTION_FAULT_PASS cases=30 send-failures=18' artifacts/faction-question/rust.log
+          grep -F 'NATIVE_FACTION_QUESTION_WRONG_PHASE_PASS cases=2 phases=2' artifacts/faction-question/rust.log
+          grep -F 'NATIVE_FACTION_QUESTION_STALE_PASS same-value-ABA=actual' artifacts/faction-question/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

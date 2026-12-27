@@ -4635,7 +4635,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         cache_selected_resume_view(&mut session, &saved.snapshot);
                         session.owner_snapshot = Some(saved.snapshot);
                     }
-                    for response in result.packets {
+                    crate::faction_question::publish(result.packets, |response| {
                         writer.write_packet(
                             MessageKey {
                                 class: response.class,
@@ -4643,8 +4643,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             },
                             &response.body,
                             response.compressed,
-                        )?;
-                    }
+                        )
+                    })?;
                 }
                 31 => {
                     let current = if let Some(row) = session.selected.as_ref() {
