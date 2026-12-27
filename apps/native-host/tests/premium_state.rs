@@ -221,6 +221,14 @@ fn actual_csharp_premium_state_and_skill_reconcile() {
         }
     }
 
+    println!(
+        "NATIVE_PREMIUM_STATE_CSHARP_PASS profiles=16 receipts=48 flags=576 parsers=13 types=all-byte refunds={refund} cascade=actual reconcile=complete claims=isolated"
+    );
+}
+
+#[test]
+#[ignore = "requires pinned C# complete skill metadata; GitHub Actions only"]
+fn actual_csharp_premium_reconcile_metadata() {
     let path =
         std::env::var("CSHARP_ENTRY_METADATA_JSON").expect("actual skill metadata bootstrap");
     assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
@@ -282,7 +290,5 @@ fn actual_csharp_premium_state_and_skill_reconcile() {
             "actual ordered initial floors/slots job{job} grow{grow}"
         );
     }
-    println!(
-        "NATIVE_PREMIUM_STATE_CSHARP_PASS profiles=16 receipts=48 flags=576 definitions=4096 initial=385 types=all-byte refunds={refund} cascade=actual reconcile=complete claims=isolated"
-    );
+    println!("NATIVE_PREMIUM_METADATA_CSHARP_PASS definitions=4096 initial=385 source=actual");
 }

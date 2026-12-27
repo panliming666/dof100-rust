@@ -41,7 +41,20 @@ impl PremiumView {
     pub fn read(globals: &Value, owner: &str) -> Result<Self, StoreError> {
         let expirations = owned(globals, "PremiumExpirations", owner)?.map_or_else(
             || Ok(BTreeMap::new()),
-            |v| serde_json::from_value(v.clone()).map_err(|_| invalid()),
+            |value| {
+                let mut expirations = BTreeMap::new();
+                for (key, value) in value.as_object().ok_or_else(invalid)? {
+                    // C#'s byte dictionary converter accepts leading decimal
+                    // zeros, while signs, spaces and non-ASCII digits fail.
+                    if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_digit()) {
+                        return Err(invalid());
+                    }
+                    let kind = key.parse::<u8>().map_err(|_| invalid())?;
+                    let deadline = value.as_i64().ok_or_else(invalid)?;
+                    expirations.insert(kind, deadline);
+                }
+                Ok(expirations)
+            },
         )?;
         Ok(Self { expirations })
     }
