@@ -1,0 +1,39 @@
+using System.Reflection;
+using System.Text.Json;
+using FreshRoot;
+using MySqlConnector;
+
+internal static class NativeSwitchLoadingOracle
+{
+    private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+    private static object File(CharStore store)=>typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;
+    private static JsonElement World(string connection){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",db);return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);}
+    private static CharRow Physical(string connection,int id){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=@id",db);cmd.Parameters.AddWithValue("@id",id);return JsonSerializer.Deserialize<CharRow>((string)cmd.ExecuteScalar()!)!;}
+    private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
+    private static void Contracts(CharStore store,string owner,int variant){
+        var old=File(store);var next=old.GetType().GetMethod("StageRoster")!.Invoke(old,null)!;var property=next.GetType().GetProperty("PremiumExpirations")!;var previous=(Dictionary<string,Dictionary<byte,long>>)property.GetValue(old)!;
+        var owned=new Dictionary<byte,long>(previous.GetValueOrDefault(owner)??new());long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();owned[22]=variant%2==1?now+3600:0;owned[27]=variant%4>=2?now+3600:0;
+        property.SetValue(next,new Dictionary<string,Dictionary<byte,long>>(previous){[owner]=owned});typeof(CharStore).GetMethod("SaveFile",Private)!.Invoke(store,[next]);
+    }
+    internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
+        var refresh=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",Private)!;var projection=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",Private)!;var privilege=typeof(GameServer).GetMethod("FestivalDiscount",Private)!;
+        for(int variant=0;variant<24;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"switch-loading-preview"));var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var cleared=NativeGuildOracle.Seed(fixture.Store,prototype,0);var row=NativeSkillSwitchOracle.Seed(fixture.Store,cleared,variant%NativeSkillSwitchOracle.Count);Contracts(fixture.Store,row.AccountId,variant);
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var session=new GameSession{Authed=true,Account=row.AccountId,Roster=fixture.Store.ListCharacters(row.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            try{
+                await (Task)dispatch.Invoke(game,[stream,session,"switch-loading-c4",(ushort)4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(role=>role.Id==row.Id)))])!;var selection=await Frames(stream);stream.SetLength(0);stream.Position=0;
+                session.Phase="DungeonSelect";session.DungeonId=3;session.DungeonDifficulty=0;session.MapId=58548;session.Room=0;session.PendingRoom=(0,0,58548);session.DungeonEnteredAt=DateTimeOffset.UtcNow;
+                await (Task)refresh.Invoke(game,[stream,session])!;await (Task)projection.Invoke(game,[stream,session,(ushort)37])!;stream.SetLength(0);stream.Position=0;
+                if(variant==16)session.Phase="Town";if(variant==17)session.Phase="Roster";if(variant==18)session.Selected=null;if(variant==19)session.Account="switch-wrong-owner";if(variant==20)session.Authed=false;if(variant==21)unregister.Invoke(game,[session]);if(variant==22)session.DungeonId=0;if(variant==23)session.MapId=0;
+                var input=Physical(preview,row.Id);var before=NativeRoomLoadingOracle.View(session);var world=World(preview);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();bool owns=(bool)current.Invoke(game,[session])!;
+                var deadlines=fixture.Store.PremiumExpirations(row.AccountId);bool contract22=deadlines.GetValueOrDefault((byte)22)>now,contract27=deadlines.GetValueOrDefault((byte)27)>now;var loadout=session.Selected==null?new SkillSwitchCN.Loadout(0,[]):fixture.Store.ActiveSwitch(session.Selected);
+                await (Task)dispatch.Invoke(game,[stream,session,"switch-loading-c37",(ushort)37,Array.Empty<byte>()])!;
+                cases.Add(new{Name=$"switch-loading-{variant}",Variant=variant,Now=now,Input=input,Final=Physical(preview,row.Id),InputWorld=world,AfterWorld=World(preview),BeforeRuntime=before,Runtime=NativeRoomLoadingOracle.View(session),Selected=session.Selected!=null,CurrentOwner=owns,HasRoom=session.Perks.HasRoom,RoomType=session.Perks.RoomType,SkillContract=contract27,GrowthContract=contract22,PrivilegeEnabled=(bool)privilege.Invoke(game,[session])!,PrivilegeUntil=session.PrivilegeTo.ToUnixTimeSeconds(),Loadout=loadout,SelectionFrames=selection,Frames=await Frames(stream)});
+            }finally{session.Stream=null;unregister.Invoke(game,[session]);}
+        }
+        Console.WriteLine($"CSHARP_SWITCH_LOADING_SOURCE_PASS cases={cases.Count} C4=actual C37=actual nonempty=source contracts22+27=independent");
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases};
+    }
+}

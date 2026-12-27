@@ -221,6 +221,49 @@ pub fn pc_room_transition(
     }
     Ok((buff, packets))
 }
+fn loading_allowed(
+    row: Option<&CharacterRecord>,
+    runtime: &RoomRuntime,
+    context: &RoomLoadingContext,
+) -> bool {
+    context.current_owner
+        && row.is_some()
+        && matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
+        && runtime.map_id != 0
+        && runtime.dungeon_id != 0
+}
+
+/// Generic C37 with its complete saved switch UI. The original row remains the
+/// live-reference authority; the temporary generic projection is never stored.
+/// Premium 22 controls wear eligibility independently of Premium 27 display.
+pub fn plan_loading_with_switch(
+    row: Option<&CharacterRecord>,
+    runtime: &RoomRuntime,
+    context: &RoomLoadingContext,
+    growth_contract22: bool,
+) -> Result<RoomLoadingPlan, StoreError> {
+    if !loading_allowed(row, runtime, context) {
+        return plan_loading(row, runtime, context);
+    }
+    let original = row.ok_or_else(invalid)?;
+    let mut generic = original.clone();
+    let mut state = generic.state()?;
+    if let Some(object) = state.as_object_mut() {
+        object.remove("skill_switch_cn");
+    }
+    generic.state_json = state.to_string();
+    let mut plan = plan_loading(Some(&generic), runtime, context)?;
+    let loadout =
+        crate::skill_switch_projection::active_switch(original, context.now, growth_contract22)?;
+    let body = crate::skill_switch_projection::inventory_body(&loadout)?;
+    let notification = plan
+        .packets
+        .iter_mut()
+        .find(|packet| packet.class == 0 && packet.opcode == 1361)
+        .ok_or_else(invalid)?;
+    notification.body = body;
+    Ok(plan)
+}
 /// The request body is intentionally absent: source C37 ignores its contents.
 /// Boss completion, story resume and service repair follow the generic packets
 /// as separate plans; this helper never fabricates their persisted outcomes.
@@ -230,12 +273,7 @@ pub fn plan_loading(
     context: &RoomLoadingContext,
 ) -> Result<RoomLoadingPlan, StoreError> {
     let mut next = runtime.clone();
-    if !context.current_owner
-        || row.is_none()
-        || !matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
-        || runtime.map_id == 0
-        || runtime.dungeon_id == 0
-    {
+    if !loading_allowed(row, runtime, context) {
         return Ok(RoomLoadingPlan {
             runtime: next,
             packets: vec![packet(1, 37, vec![0, 20, 0])],
