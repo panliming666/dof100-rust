@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FreshRoot;
@@ -15,7 +16,7 @@ internal static class NativeEliteDeploymentOracle
     private sealed record NotificationResult(EliteParty[]? Parties,byte[]? Body,bool Rejected);
     private static NotificationResult Notification(CharStore store,string owner){EliteParty[]? parties=null;try{parties=store.EliteParties(owner);return new(parties,EliteParty.Notification(parties),false);}catch(Exception error)when(error is NullReferenceException or ArgumentException or JsonException){return new(parties,null,true);}}
     internal static object Read(string connection,FileLog log,string output,CharRow prototype){
-        var cases=new List<object>();
+        var cases=new List<object>();var saveCases=new List<object>();
         for(int variant=0;variant<39;variant++){
             var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"elite-deployment-preview"));var store=fixture.Store;var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
             var rows=((List<CharRow>)Property(store,"Characters")).ToList();var owner=Career(rows.Single(r=>r.Id==prototype.Id),0,100);var friends=new List<CharRow>();
@@ -50,10 +51,40 @@ internal static class NativeEliteDeploymentOracle
             var input=new{session.Account,session.DungeonId,session.MapId,session.EliteOwner,session.PartyId,SoloRaidSquad=(bool)typeof(CharStore).GetMethod("SoloRaidSquad",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[session])!,Loaded=session.LoadedEliteParty,Dark=beforeDark};
             try{store.NoteEliteDeployment(session);}catch(Exception ex)when(ex is NullReferenceException or IndexOutOfRangeException or ArgumentException or JsonException){rejected=true;error=ex.GetType().Name;}
             var after=World(preview);cases.Add(new{Name=$"elite-deployment-{variant}",Variant=variant,Now=now,Account=account,Characters=rows.Where(r=>r.AccountId==owner.AccountId).ToArray(),Owner=session.Selected,Globals=before,AfterGlobals=after,Context=input,Dark=Dark(session),Notification=notification,Rejected=rejected,Error=error,Changed=before.GetRawText()!=after.GetRawText()});
+            var saveBefore=World(preview);var inputMembers=(variant%8) switch{
+                1=>new EliteMember?[]{members[0],members[0],null},
+                2=>new EliteMember?[]{members[1],null,null},
+                3=>new EliteMember?[]{new(owner.Id,[101]),null,null},
+                4=>new EliteMember?[]{new(int.MaxValue,[]),null,null},
+                5=>new EliteMember?[3],_=>friends.Select(row=>(EliteMember?)new EliteMember(row.Id,[511,1,202])).ToArray()};
+            var inputParty=new EliteParty(variant%8==6?0:variant%8==7?3:variant%2==0?1:2,inputMembers);
+            bool saveRejected=false,saved=false;try{saved=store.SaveEliteParty(owner,inputParty);}catch(Exception error)when(error is NullReferenceException or ArgumentException or JsonException){saveRejected=true;}
+            var saveAfter=World(preview);
+            saveCases.Add(new{Name=$"elite-save-{variant}",Now=now,Account=account,Characters=rows.Where(row=>row.AccountId==owner.AccountId).ToArray(),Owner=owner,Party=inputParty,Globals=saveBefore,AfterGlobals=saveAfter,Saved=saved,Rejected=saveRejected,Changed=saveBefore.GetRawText()!=saveAfter.GetRawText()});
         }
-        var eligibility=new List<object>();for(int job=0;job<16;job++)for(int grow=0;grow<256;grow++)foreach(int level in new[]{99,100}){var row=prototype with{Job=job,Level=level,StateJson=$"{{\"grow_type\":{grow}}}"};eligibility.Add(new{Job=job,Grow=grow,Level=level,Key=EliteParty.Eligible(row)?(int?)AdventureRules.Key(row):null});}
+        var readCases=new List<object>();
+        for(int variant=0;variant<32;variant++){
+            var body=new byte[0x213];BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(13),1);
+            for(int slot=1;slot<=3;slot++){BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(35+slot*4),100+slot);BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(51+4*slot*30),101);}
+            void I32(int at,int value)=>BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(at),value);
+            if(variant is 1 or 2 or 3 or 25)BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(13),variant==1?(ushort)2:variant==2?(ushort)0:variant==3?(ushort)3:ushort.MaxValue);
+            if(variant==4)Array.Resize(ref body,body.Length-1);if(variant==5)Array.Resize(ref body,body.Length+1);
+            if(variant==6)I32(39,0);if(variant==7)I32(39,-2);if(variant==8)I32(39,int.MaxValue);
+            if(variant is 9 or 10 or 11)body[16+variant-9]=1;
+            if(variant is 12 or 13 or 14 or 15 or 26 or 27)I32(171,variant==12?-1:variant==13?512:variant==14?511:variant==15?1:variant==26?int.MaxValue:int.MinValue);
+            if(variant==16){I32(175,101);I32(179,202);I32(183,101);}
+            if(variant==17)I32(171,0);
+            if(variant==18)for(int slot=1;slot<=3;slot++)I32(35+slot*4,-1);
+            if(variant==19)I32(43,-1);if(variant==20){I32(39,-1);I32(171,int.MinValue);}
+            if(variant==21){I32(35,int.MinValue);body[15]=255;I32(51,int.MaxValue);}
+            if(variant==22)I32(51+4*(3*30+29),512);if(variant==23)body[18]=255;if(variant==24)body[^1]=255;
+            if(variant==28){I32(39,-1);body[16]=1;}if(variant==29)I32(39,-1);
+            if(variant==30)for(int slot=1;slot<=3;slot++)I32(51+4*slot*30,0);
+            if(variant==31)for(int index=0;index<30;index++)I32(171+index*4,30-index);
+            readCases.Add(new{Name=$"elite-read-{variant}",Body=body,Parsed=EliteParty.Read(body)});
+        }        var eligibility=new List<object>();for(int job=0;job<16;job++)for(int grow=0;grow<256;grow++)foreach(int level in new[]{99,100}){var row=prototype with{Job=job,Level=level,StateJson=$"{{\"grow_type\":{grow}}}"};eligibility.Add(new{Job=job,Grow=grow,Level=level,Key=EliteParty.Eligible(row)?(int?)AdventureRules.Key(row):null});}
         var boundaries=new HashSet<uint>{0,7115,9650,100000342,100000548,100000527,uint.MaxValue};foreach(var range in new[]{(400000897u,400000916u),(100000447u,100000476u),(400001556u,400001560u)})for(uint value=range.Item1-1;value<=range.Item2+1;value++)boundaries.Add(value);
         Console.WriteLine($"CSHARP_ELITE_DEPLOYMENT_SOURCE_PASS cases={cases.Count} eligibility={eligibility.Count} first-load=actual saved+loaded=actual day=actual dark-observe=actual");
-        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,Eligibility=eligibility,Groups=boundaries.Order().Select(dungeon=>new{Dungeon=dungeon,Group=EliteParty.GroupOf(dungeon)}).ToArray()};
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,SaveCases=saveCases,ReadCases=readCases,Eligibility=eligibility,Groups=boundaries.Order().Select(dungeon=>new{Dungeon=dungeon,Group=EliteParty.GroupOf(dungeon)}).ToArray()};
     }
 }

@@ -156,3 +156,91 @@ fn actual_csharp_elite_deployment_bindings_days_and_trace_observation() {
         "NATIVE_ELITE_DEPLOYMENT_CSHARP_PASS cases=39 eligibility=8192 writes={changed} rejected={rejected} loaded=required days=source trace=one-time foreign=preserved"
     );
 }
+
+#[test]
+#[ignore = "actual pinned C# C1718 block reader and SaveEliteParty MySQL writes; GitHub Actions only"]
+fn actual_csharp_elite_preset_reader_and_store_save() {
+    use dof100_native_host::elite_deployment::{plan_elite_edit, read_elite_party};
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
+    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let data = &source["Game"]["EliteDeployment"];
+    assert_eq!(
+        data["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    let read = data["ReadCases"].as_array().unwrap();
+    assert_eq!(read.len(), 32);
+    for case in read {
+        let body = base64::engine::general_purpose::STANDARD
+            .decode(case["Body"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(read_elite_party(&body)).unwrap(),
+            case["Parsed"],
+            "source C1718 exact parser {}",
+            case["Name"]
+        );
+    }
+    let saves = data["SaveCases"].as_array().unwrap();
+    assert_eq!(saves.len(), 39);
+    let mut saved = 0;
+    let mut refused = 0;
+    let mut exceptions = 0;
+    for case in saves {
+        let snapshot = NativeAccountSnapshot {
+            revision: 0,
+            account: serde_json::from_value(case["Account"].clone()).unwrap(),
+            globals: case["Globals"].clone(),
+            characters: serde_json::from_value(case["Characters"].clone()).unwrap(),
+        };
+        let owner: CharacterRecord = serde_json::from_value(case["Owner"].clone()).unwrap();
+        let party: EliteParty = serde_json::from_value(case["Party"].clone()).unwrap();
+        let plan = plan_elite_edit(&snapshot, &owner, &party, case["Now"].as_i64().unwrap());
+        assert_eq!(
+            plan.is_err(),
+            case["Rejected"].as_bool().unwrap(),
+            "source save exception {}",
+            case["Name"]
+        );
+        match plan {
+            Ok(plan) => {
+                assert_eq!(
+                    plan.saved,
+                    case["Saved"].as_bool().unwrap(),
+                    "source save predicate {}",
+                    case["Name"]
+                );
+                assert_eq!(
+                    plan.changed,
+                    case["Changed"].as_bool().unwrap(),
+                    "source durable write {}",
+                    case["Name"]
+                );
+                assert_eq!(
+                    plan.globals, case["AfterGlobals"],
+                    "source complete account preservation {}",
+                    case["Name"]
+                );
+                if plan.saved {
+                    saved += 1;
+                } else {
+                    refused += 1;
+                }
+            }
+            Err(_) => {
+                exceptions += 1;
+                assert_eq!(case["Globals"], case["AfterGlobals"]);
+            }
+        }
+    }
+    assert!(saved > 0 && refused > 0 && exceptions > 0);
+    println!(
+        "NATIVE_ELITE_EDIT_CSHARP_PASS read={} saves={} accepted={} refused={} exceptions={}",
+        read.len(),
+        saves.len(),
+        saved,
+        refused,
+        exceptions
+    );
+}

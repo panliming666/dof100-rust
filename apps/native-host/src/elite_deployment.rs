@@ -414,3 +414,159 @@ pub fn plan_elite_deployment(
     );
     Ok(result)
 }
+
+/// Original C1718 block reader. Position zero belongs to the owner and is not
+/// validated by this command; only the three selectable positions are parsed.
+pub fn read_elite_party(body: &[u8]) -> Option<EliteParty> {
+    if body.len() != 0x213 {
+        return None;
+    }
+    let group = i32::from(u16::from_le_bytes(body[13..15].try_into().ok()?));
+    if !matches!(group, 1 | 2) {
+        return None;
+    }
+    let mut members = Vec::new();
+    for slot in 1..=3 {
+        if body[15 + slot] != 0 {
+            return None;
+        }
+        let at = 35 + slot * 4;
+        let character = i32::from_le_bytes(body[at..at + 4].try_into().ok()?);
+        if character == -1 {
+            members.push(None);
+            continue;
+        }
+        if character <= 0 {
+            return None;
+        }
+        let mut skills = Vec::new();
+        for index in 0..30 {
+            let at = 51 + 4 * (slot * 30 + index);
+            let skill = i32::from_le_bytes(body[at..at + 4].try_into().ok()?);
+            if skill == 0 {
+                continue;
+            }
+            if !(1..512).contains(&skill) {
+                return None;
+            }
+            if !skills.contains(&skill) {
+                skills.push(skill);
+            }
+        }
+        members.push(Some(EliteMember {
+            character,
+            skills: Some(skills),
+        }));
+    }
+    Some(EliteParty {
+        group,
+        members: Some(members),
+    })
+}
+
+pub struct EliteEditPlan {
+    pub globals: Value,
+    pub saved: bool,
+    pub changed: bool,
+}
+
+/// The MySQL SaveEliteParty store operation. The C1718 caller must apply the
+/// source CurrentPlayer/owner/Town guards before invoking this store writer.
+/// A refused preset does not persist a lazy daily reset or normalized account.
+pub fn plan_elite_edit(
+    snapshot: &NativeAccountSnapshot,
+    owner: &CharacterRecord,
+    party: &EliteParty,
+    now: i64,
+) -> Result<EliteEditPlan, StoreError> {
+    let mut result = EliteEditPlan {
+        globals: snapshot.globals.clone(),
+        saved: false,
+        changed: false,
+    };
+    if !matches!(party.group, 1 | 2)
+        || !snapshot
+            .characters
+            .iter()
+            .any(|row| row.account_id == owner.account_id && row.id == owner.id)
+    {
+        return Ok(result);
+    }
+    if owner.account_id != snapshot.account.id {
+        return Err(invalid());
+    }
+    let accounts = snapshot.globals.get("AdventureAccounts");
+    if accounts.is_some_and(|v| !v.is_object()) {
+        return Err(invalid());
+    }
+    let previous = accounts
+        .and_then(|a| a.get(&owner.account_id))
+        .filter(|v| !v.is_null());
+    let mut account = normalized_account(previous, now)?;
+    let today = i32::try_from(FatigueDay::from_unix_seconds(now).ordinal() + 719_162)
+        .map_err(|_| invalid())?;
+    let mut state = Selections::read(account.get("EliteState"), today)?;
+    let mut candidates = BTreeMap::new();
+    for row in snapshot
+        .characters
+        .iter()
+        .filter(|row| row.account_id == owner.account_id)
+    {
+        if let Some(key) = eligible_key(row)?
+            && candidates.insert(i32::from(row.id), key).is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    let visible = state.visible(&candidates)?;
+    let mut used = visible
+        .iter()
+        .filter(|saved| saved.group != party.group)
+        .filter_map(|saved| saved.members.as_ref())
+        .flatten()
+        .flatten()
+        .map(|member| member.character)
+        .collect::<BTreeSet<_>>();
+    let mut jobs = BTreeSet::new();
+    for member in party.members.as_ref().ok_or_else(invalid)?.iter().flatten() {
+        let Some(&job) = candidates.get(&member.character) else {
+            return Ok(result);
+        };
+        if !used.insert(member.character) || !jobs.insert(job) {
+            return Ok(result);
+        }
+        let deployed = state
+            .deployed
+            .as_ref()
+            .ok_or_else(invalid)?
+            .iter()
+            .find(|pair| pair.0 == member.character)
+            .map_or(party.group, |pair| pair.1);
+        if deployed != party.group {
+            return Ok(result);
+        }
+    }
+    let groups = state.groups.as_mut().ok_or_else(invalid)?;
+    if let Some(prior) = groups.iter_mut().find(|pair| pair.0 == party.group) {
+        prior.1 = Some(party.clone());
+    } else {
+        groups.push((party.group, Some(party.clone())));
+    }
+    let serialized = state.serialize()?;
+    result.saved = true;
+    if account.get("EliteState").and_then(Value::as_str) != Some(serialized.as_str()) {
+        account["EliteState"] = json!(serialized);
+        account = account_challenges(previous, &account, now)?;
+        let accounts = result
+            .globals
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .entry("AdventureAccounts")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(invalid)?;
+        accounts.insert(owner.account_id.clone(), account);
+        result.changed = true;
+    }
+    Ok(result)
+}
