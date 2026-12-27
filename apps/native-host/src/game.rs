@@ -38,6 +38,8 @@ pub struct NativeGameServer {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     peer_counter: Arc<AtomicU32>,
+    #[cfg(test)]
+    test_services: Arc<Services>,
 }
 struct Services {
     store: Arc<NativeMysqlStore>,
@@ -157,6 +159,8 @@ impl NativeGameServer {
             pickup_rules,
             town_resume,
         });
+        #[cfg(test)]
+        let test_services = Arc::clone(&services);
         let peers = Arc::clone(&peer_counter);
         let handle = thread::spawn(move || {
             let mut clients = Vec::new();
@@ -188,6 +192,8 @@ impl NativeGameServer {
             stop,
             thread: Some(handle),
             peer_counter,
+            #[cfg(test)]
+            test_services,
         })
     }
     pub fn stop(mut self) {
@@ -2491,3 +2497,7 @@ pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
     body.extend(flags.to_le_bytes());
     Ok(body)
 }
+
+#[cfg(test)]
+#[path = "game_skill_owner_proof.rs"]
+mod game_skill_owner_proof;
