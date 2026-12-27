@@ -420,7 +420,22 @@ where
     P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
-    execute_inner(store, state, context, None, clock, publisher)
+    execute_inner(store, state, context, None, clock, publisher, true)
+}
+/// Production core-only composition point. The game may run automatic cards
+/// and the other real wrapper hooks before calling finish_core exactly once.
+pub fn execute_core<P, C>(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &OrdinaryCommandContext<'_>,
+    clock: C,
+    publisher: P,
+) -> OrdinarySessionResult
+where
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    execute_inner(store, state, context, None, clock, publisher, false)
 }
 pub fn execute_observed<P, C>(
     store: &NativeMysqlStore,
@@ -434,7 +449,15 @@ where
     P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
-    execute_inner(store, state, context, Some(observed), clock, publisher)
+    execute_inner(
+        store,
+        state,
+        context,
+        Some(observed),
+        clock,
+        publisher,
+        true,
+    )
 }
 fn execute_inner<P, C>(
     store: &NativeMysqlStore,
@@ -443,6 +466,7 @@ fn execute_inner<P, C>(
     observed: Option<&OrdinaryObservedCombat<'_>>,
     mut clock: C,
     mut publisher: P,
+    full: bool,
 ) -> OrdinarySessionResult
 where
     P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
@@ -481,7 +505,7 @@ where
         Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))
     };
     let completed = match completed {
-        Ok(()) if context.current_owner => finish_core(
+        Ok(()) if context.current_owner && full => finish_core(
             store,
             &mut result,
             &before,
