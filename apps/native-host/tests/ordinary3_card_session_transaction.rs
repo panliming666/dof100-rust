@@ -16,6 +16,7 @@ use dof100_native_host::{
 use dof100_wire::{MessageKey, encode_native_server_packet};
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::{Value, json};
+use std::cell::Cell;
 #[path = "support/native_world.rs"]
 mod native_world;
 fn database() -> String {
@@ -218,6 +219,26 @@ fn clock(case: &Value) -> CardClock {
         ticks,
     }
 }
+fn new_mail_times(case: &Value) -> Vec<i64> {
+    let previous = case["CacheBefore"]["Mails"].as_array();
+    let times = case["CacheAfter"]["Mails"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|mail| previous.is_none_or(|old| !old.iter().any(|p| p["Id"] == mail["Id"])))
+        .map(|mail| {
+            let created = mail["CreatedAt"].as_i64().unwrap();
+            assert!(
+                (case["Now"].as_i64().unwrap()..=case["ClockAfter"].as_i64().unwrap())
+                    .contains(&created)
+            );
+            assert_eq!(mail["ExpiresAt"].as_i64().unwrap() - created, 30 * 86400);
+            created
+        })
+        .collect::<Vec<_>>();
+    assert!(times.windows(2).all(|pair| pair[0] <= pair[1]));
+    times
+}
 struct NoDraw;
 impl LootRandom for NoDraw {
     fn draw(&mut self, _: DrawKind, _: i64, _: i64) -> Result<i64, StoreError> {
@@ -315,14 +336,30 @@ fn actual_csharp_ordinary_three_card_service_independent_sql_stages() {
                 current_owner: case["CurrentOwner"].as_bool().unwrap(),
             };
             let at = clock(case);
+            let mail_times = new_mail_times(case);
+            let mail_index = Cell::new(0);
             let mut published = Vec::<CardPublication>::new();
             let result = execute_observed(
                 &store,
                 initial,
                 &ctx,
                 &mut NoDraw,
-                || at,
+                || CardClock {
+                    unix_seconds: mail_times
+                        .get(mail_index.get())
+                        .copied()
+                        .unwrap_or(at.unix_seconds),
+                    ..at
+                },
                 |event| {
+                    // Each real source mail samples its own creation time.
+                    // Advance only after the independent document stage, so
+                    // a second mail may cross a second without rewriting it.
+                    if event.stage == CardStage::MailDocument
+                        && mail_index.get() + 1 < mail_times.len()
+                    {
+                        mail_index.set(mail_index.get() + 1);
+                    }
                     published.push(event);
                     Ok(())
                 },
