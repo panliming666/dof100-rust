@@ -646,7 +646,6 @@ fn actual_csharp_ordinary_three_two_entries_preserve_card_receipt_boundaries() {
                     &[],
                     &dof100_native_host::ordinary3_settlement::CardUiContext {
                         phase: "Dungeon",
-                        dungeon_id: 3,
                         settlement_published: true,
                         current_owner: true,
                         now_ticks: ticks,
