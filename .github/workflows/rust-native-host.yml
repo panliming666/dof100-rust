@@ -170,6 +170,8 @@ jobs:
           parity town_rest actual_csharp_town_stamina_paid_inactive_free_and_post_dispatch_order town-stamina NATIVE_TOWN_STAMINA_CSHARP_PASS
           parity town_rest actual_csharp_town_rest_reselect_heartbeat_and_failed_leave_network town-rest-network NATIVE_TOWN_REST_NETWORK_CSHARP_PASS
           parity town_rest_transaction actual_csharp_town_rest_atomic_payment_clock_save_failure_and_replay town-rest-transaction NATIVE_TOWN_REST_TRANSACTION_PASS
+          parity town_rest_session actual_csharp_town_rest_session_profile_and_retreat_publish_once town-rest-profile-retreat NATIVE_TOWN_REST_PROFILE_RETREAT_CSHARP_PASS
+          parity town_rest_transaction actual_csharp_town_rest_session_atomic_core_post_and_reset_stages town-rest-session-transaction NATIVE_TOWN_REST_SESSION_TRANSACTION_PASS
           parity elite_deployment actual_csharp_elite_preset_reader_and_store_save elite-edit NATIVE_ELITE_EDIT_CSHARP_PASS
           parity cargo_period actual_csharp_revival_coin_inventory_writer revival-inventory NATIVE_REVIVAL_INVENTORY_CSHARP_PASS
           parity tutorial_life actual_csharp_tutorial_death_payload_cooldowns_duplicates_and_guards tutorial-death NATIVE_TUTORIAL_DEATH_CSHARP_PASS
