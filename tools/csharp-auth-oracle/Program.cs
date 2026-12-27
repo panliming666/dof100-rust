@@ -35,6 +35,9 @@ if(args.Length==2&&args[0]=="--quest-abandon"){
     return;
 }
 
+if(args.Length==2&&args[0]=="--training-projection-regression"){await NativeTrainingProjectionRegressionOracle.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--skill-training-proof"){await NativeSkillTrainingProofOracle.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--skill-training-retired"){await NativeSkillTrainingRetiredOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--skill-training"){
     await NativeSkillTrainingOracle.Run(args[1]);
     return;

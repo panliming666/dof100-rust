@@ -519,6 +519,11 @@ fn refresh_completion_projection(
         other => other,
     };
     match result {
+        Ok(prepared) if prepared.packets.is_empty() => {
+            // Source stage-zero/no-slot-events path marks only the character.
+            // It must not refresh a stale selected fixed view.
+            session.completion_projection_character = Some(id);
+        }
         Ok(prepared) => {
             session.room_runtime.accepted_quests =
                 crate::quests::accepted_ids(&prepared.character.state().map_err(db)?)
@@ -3396,43 +3401,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 483, &result.ack)?;
                 }
                 29 => {
-                    let result = crate::skill_training::execute(
-                        &services.store,
-                        session.selected.as_ref(),
-                        session.account.as_deref(),
-                        &session.room_runtime.phase,
-                        &packet.body,
-                        (now / 1000) as i64,
-                    )
-                    .map_err(db)?;
-                    if let Some(saved) = result.saved {
-                        session.selected = Some(saved.character);
-                        session.owner_snapshot = Some(saved.snapshot.clone());
-                        session.adopt_roster_snapshot(&saved.snapshot);
-                    }
-                    send(&mut writer, 1, 29, &result.ack)?;
-                    if let Some(row) = session
+                    let authority = session
                         .selected
                         .as_ref()
-                        .filter(|r| session.account.as_deref() == Some(r.account_id.as_str()))
-                    {
-                        let snapshot = services
-                            .store
-                            .account_snapshot(&row.account_id)
-                            .map_err(db)?;
-                        let premium = crate::premium_state::PremiumView::read(
-                            &snapshot.globals,
-                            &row.account_id,
-                        )
-                        .map_err(db)?;
-                        let panel = crate::skills::skill19_body(
-                            row,
-                            crate::skills::NativeTpCatalog::pinned().map_err(db)?,
-                            premium.skill_contract((now / 1000) as i64),
-                        )
-                        .map_err(db)?;
-                        send(&mut writer, 0, 19, &panel)?;
+                        .and_then(|row| session.roster_authority.get(&row.id));
+                    let result = crate::skill_training::execute_scoped(
+                        &services.store,
+                        crate::skill_training::TrainingScope {
+                            row: session.selected.as_ref(),
+                            account: session.account.as_deref(),
+                            phase: &session.room_runtime.phase,
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                            authority,
+                        },
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result.saved.as_ref() {
+                        session.adopt_roster_snapshot(&saved.snapshot);
                     }
+                    result.publish_training(
+                        crate::skill_training::TrainingPublication {
+                            store: &services.store,
+                            selected: &mut session.selected,
+                            owner_snapshot: &mut session.owner_snapshot,
+                            roster: &mut session.roster,
+                            account: session.account.as_deref(),
+                            now: (now / 1000) as i64,
+                        },
+                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                    )?;
                 }
                 34 => {
                     let current = if let Some(row) = session.selected.as_ref() {
@@ -4614,3 +4612,7 @@ pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 #[path = "game_skill_owner_proof.rs"]
 mod game_skill_owner_proof;
+
+#[cfg(test)]
+#[path = "game_skill_training_owner_proof.rs"]
+mod game_skill_training_owner_proof;
