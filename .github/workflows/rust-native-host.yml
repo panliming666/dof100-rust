@@ -79,12 +79,13 @@ jobs:
           tutorial_db="dnf100_tutorial_rust_$GITHUB_RUN_ID"
           bootstrap_db="dnf100_bootstrap_rust_$GITHUB_RUN_ID"
           completion_db="dnf100_completion_rust_$GITHUB_RUN_ID"
+          room_session_db="dnf100_room_session_rust_$GITHUB_RUN_ID"
           game_source_db="dnf100_game_source_$GITHUB_RUN_ID"
           game_rust_db="dnf100_game_rust_$GITHUB_RUN_ID"
           game_preview_db="dnf100_game_preview_$GITHUB_RUN_ID"
           {
             printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
-            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$completion_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
+            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$completion_db" "$room_session_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
             done
           } | sql
@@ -108,6 +109,7 @@ jobs:
           export RUST_TUTORIAL_TEST_DATABASE="$tutorial_db"
           export RUST_BOOTSTRAP_TEST_DATABASE="$bootstrap_db"
           export RUST_COMPLETION_TEST_DATABASE="$completion_db"
+          export RUST_ROOM_SESSION_TEST_DATABASE="$room_session_db"
           export RUST_GAME_TEST_DATABASE="$game_rust_db"
           parity_failures=0
           require_marker() {
@@ -137,6 +139,7 @@ jobs:
           parity completion_projection_transaction actual_csharp_completion_projection_commit_rollback_and_zero_write completion-projection-transaction NATIVE_COMPLETION_PROJECTION_TRANSACTION_PASS
           parity tutorial_combat actual_csharp_tutorial_growth_skills_refunds_and_expert_refresh tutorial-growth NATIVE_TUTORIAL_GROWTH_CSHARP_PASS
           parity tutorial_combat actual_csharp_tutorial_boss_completion_enemies_flags_and_duplicates tutorial-completion NATIVE_TUTORIAL_COMPLETION_CSHARP_PASS
+          parity room_session_transaction actual_csharp_room_session_commit_noop_rollback_and_retained_run room-session-transaction NATIVE_ROOM_SESSION_TRANSACTION_PASS
           parity room_loading actual_csharp_room_loading_routes_replays_guards_and_pc_days room-loading NATIVE_ROOM_LOADING_CSHARP_PASS
           parity room_transition actual_csharp_tutorial_room_transition_routes_revisits_and_guards room-transition RUST_ROOM_TRANSITION_SOURCE_PASS
           parity roles actual_csharp_creation_roster_and_atomic_native_records roles NATIVE_ROLES_CSHARP_MYSQL_PASS

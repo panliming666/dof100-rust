@@ -196,6 +196,9 @@ fn refresh_completion_projection(
     };
     match result {
         Ok(prepared) => {
+            session.room_runtime.accepted_quests =
+                crate::quests::accepted_ids(&prepared.character.state().map_err(db)?)
+                    .map_err(db)?;
             session.selected = Some(prepared.character);
             session.roster = prepared.snapshot.characters;
             for packet in prepared.packets {
@@ -482,8 +485,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.guild_circles = prepared.guild_circles;
                 session.room_runtime = crate::room_loading::RoomRuntime {
                     phase: "Town".to_owned(),
+                    town: 38,
+                    area: 1,
+                    x: 450,
+                    y: 234,
+                    dir: 5,
                     ..Default::default()
                 };
+                session.room_runtime.accepted_quests = crate::quests::accepted_ids(
+                    &session
+                        .selected
+                        .as_ref()
+                        .expect("selected entry row")
+                        .state()
+                        .map_err(db)?,
+                )
+                .map_err(db)?;
                 session.scene_guild = prepared.scene_guild;
                 session.scene_circle = prepared.scene_circle;
                 session.completion_projection_character = None;
@@ -690,7 +707,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.selected = Some(prepared.character);
                     session.roster = prepared.snapshot.characters;
                     if let Some(runtime) = runtime {
+                        let accepted = session.room_runtime.accepted_quests.clone();
                         session.room_runtime = crate::room_loading::RoomRuntime::from(&runtime);
+                        session.room_runtime.accepted_quests = accepted;
                         session.room_runtime.dungeon_entered_at_ticks =
                             crate::room_session::entered_at_ticks(now).map_err(db)?;
                     }

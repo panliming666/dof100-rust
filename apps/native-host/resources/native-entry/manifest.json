@@ -282,5 +282,13 @@
       }
     ],
     "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+  },
+  "town_exit_catalog": {
+    "artifact_id": 17951354725,
+    "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "workflow_run": 52051103439,
+    "file": "town-exit-catalog.json",
+    "artifact_sha256": "ff5b555e3c67ae53327a89ca7f7ca7b2b5338c9d431ba0426042aa4917b1e03b",
+    "sha256": "2de5ef99fde2068288615c4db92fb05cc70f44b4bf8c3265dfbe885d0c4f3919"
   }
 }
