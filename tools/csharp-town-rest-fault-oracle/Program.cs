@@ -119,10 +119,19 @@ try
     // Actual kernel socket failure while the zero save is blocked.
     using var c=await Open("tcp_account","reset");var selected=await c.Exchange(4,[4,0]);
     if(!selected.Any(f=>f[0]==0&&Opcode(f)==4&&f[16]==50))throw new InvalidDataException("Source rest initial N4");
-    int id=roles[4].Id;Age(online[id],600100);var oldDb=Capture();
+    // A C637 ACK precedes its own common post-dispatch. A second,
+    // independently authenticated but unselected socket passing the original
+    // serialized command gate proves the first socket's previous post has
+    // completed before the test advances its rest timer.
+    using var barrier=await Open("tcp_account","post-c637-barrier");
+    var barrierFrames=await barrier.Exchange(469,[]);
+    if(barrierFrames.Length!=1||barrierFrames[0][0]!=0||Opcode(barrierFrames[0])!=402)throw new InvalidDataException("Source independent command barrier");
+    int id=roles[4].Id;var oldDb=Capture();
+    if(Rest(oldDb,id)!=600)throw new InvalidDataException("Source rest cleared before trigger");
     string old="CAST(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.town_rest_seconds') AS CHAR)";
     string next="CAST(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.town_rest_seconds') AS CHAR)";
     Sql($"CREATE TRIGGER rest_fault_delay BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={id} AND NOT ({next}<=>{old}) THEN DO SLEEP(2); END IF; END");
+    Age(online[id],600100);
     byte[] notice;using(var token=new CancellationTokenSource(TimeSpan.FromSeconds(20)))
     {
         await c.Send(469,[],token.Token);notice=await c.Read(token.Token);if(Opcode(notice)!=402)throw new InvalidDataException("Source pre-save heartbeat");
@@ -134,10 +143,10 @@ try
     using var back=await Open("tcp_account","reconnect");
     var frames=await back.Exchange(4,[4,0]);var probe=await back.Exchange(469,[]);var again=Capture();
     if(Rest(again,id)!=0||frames.Concat(probe).Any(f=>f[0]==0&&Opcode(f)==4))throw new InvalidDataException("Source reconnect replayed cleared rest");
-    reset=new{Role=id,Before=oldDb,After=newDb,Reconnect=again,Notice=notice,Frames=frames.Where(f=>f[0]==0&&Opcode(f)==4).ToArray(),Blocked=true};await back.Exchange(7,[]);
+    reset=new{Role=id,Before=oldDb,After=newDb,Reconnect=again,Notice=notice,BarrierFrames=barrierFrames,Frames=frames.Where(f=>f[0]==0&&Opcode(f)==4).ToArray(),Blocked=true};await back.Exchange(7,[]);
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(boundaries.Count!=4||natural==null||reset==null||sessions.Count!=2)throw new InvalidDataException("Incomplete original rest failure fixture");
+if(boundaries.Count!=4||natural==null||reset==null||sessions.Count!=3)throw new InvalidDataException("Incomplete original rest failure fixture");
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Sessions=sessions,Boundaries=boundaries,Natural=natural,Reset=reset,Complete=true}));
 Console.WriteLine($"CSHARP_TOWN_REST_FAULT_SOURCE_PASS boundaries={boundaries.Count} natural=1 reset=1 SQL=actual TCP=actual source={Pin} rust={rust}");
 sealed class FaultStream:MemoryStream

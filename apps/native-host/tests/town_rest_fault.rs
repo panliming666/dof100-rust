@@ -513,11 +513,26 @@ fn source_town_rest_fault() {
             .iter()
             .any(|f| f[0] == 0 && op(f) == 4 && f[16] == 50)
     );
-    clock.age(clock.now(), 600100);
+    // The first C637 ACK precedes its own common post-dispatch.
+    // An independently authenticated unselected socket completing a command
+    // proves the serialized native command gate has completed that previous
+    // post before advancing the first role's test timer.
+    assert_eq!(source["Sessions"].as_array().unwrap().len(), 3);
+    let mut barrier = connect(auth_address, address, &source["Sessions"][1]);
+    let barrier_frames = barrier.exchange(469, &[]);
+    let expected_barrier = e["BarrierFrames"].as_array().unwrap();
+    assert_eq!(barrier_frames.len(), 1);
+    assert_eq!(barrier_frames.len(), expected_barrier.len());
+    assert_eq!((barrier_frames[0][0], op(&barrier_frames[0])), (0, 402));
+    for (actual, expected) in barrier_frames.iter().zip(expected_barrier) {
+        compare_frame(actual, expected);
+    }
     let before = snapshot(&mut sql);
+    assert_eq!(rest(&before, id), 600);
     let old = "CAST(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.town_rest_seconds') AS CHAR)";
     let next = "CAST(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.town_rest_seconds') AS CHAR)";
     sql.query_drop(format!("CREATE TRIGGER rest_fault_delay BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={id} AND NOT ({next}<=>{old}) THEN DO SLEEP(2); END IF; END")).unwrap();
+    clock.age(clock.now(), 600100);
     c.send(469, &[]);
     let notice = c.frame();
     compare_frame(&notice, &e["Notice"]);
@@ -538,7 +553,7 @@ fn source_town_rest_fault() {
     sql.query_drop("DROP TRIGGER rest_fault_delay").unwrap();
     let after = snapshot(&mut sql);
     assert_eq!((rest(&before, id), rest(&after, id)), (600, 0));
-    let mut back = connect(auth_address, address, &source["Sessions"][1]);
+    let mut back = connect(auth_address, address, &source["Sessions"][2]);
     let selected = back.exchange(4, &[4, 0]);
     ack(&selected, 4);
     let probe = back.exchange(469, &[]);
@@ -552,9 +567,10 @@ fn source_town_rest_fault() {
     assert_eq!(rest(&again, id), 0);
     back.exchange(7, &[]);
     drop(back);
+    drop(barrier);
     drop(game);
     drop(auth);
-    let reset = json!({"Role":id,"Before":before,"After":after,"Reconnect":again,"Notice":STANDARD.encode(&notice),"Frames":[],"Blocked":blocked});
+    let reset = json!({"Role":id,"Before":before,"After":after,"Reconnect":again,"Notice":STANDARD.encode(&notice),"BarrierFrames":barrier_frames.iter().map(|f|STANDARD.encode(f)).collect::<Vec<_>>(),"Frames":[],"Blocked":blocked});
     assert_eq!(boundaries.len(), 4);
     let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Boundaries":boundaries,"Natural":natural,"Reset":reset});
     std::fs::write(

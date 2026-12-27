@@ -134,6 +134,8 @@ jobs:
           assert wire(src['Natural']['FailedFrame'])==wire(rust['Natural']['FailedFrame'])
           assert cache(src['Natural']['AfterCache'])==cache(rust['Natural']['AfterCache'])
           assert wire(src['Reset']['Notice'])==wire(rust['Reset']['Notice'])
+          assert len(src['Reset']['BarrierFrames'])==len(rust['Reset']['BarrierFrames'])==1
+          assert payloads(src['Reset']['BarrierFrames'])==payloads(rust['Reset']['BarrierFrames'])
           proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'boundaries':4,'natural':1,'reset':1,'files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
           paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_TOWN_REST_FAULT_INDEPENDENT_PASS',proof)
