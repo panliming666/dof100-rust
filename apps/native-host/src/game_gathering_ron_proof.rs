@@ -436,7 +436,11 @@ fn actual_csharp_gathering_ron_tcp() {
             }
             "restore" | "relog-restore" => {
                 actual_packets(&frames, &step["Frames"], &label);
-                assert_eq!(physical(&mut sql), prior, "{label}: exact public exit no write");
+                assert_eq!(
+                    physical(&mut sql),
+                    prior,
+                    "{label}: exact public exit no write"
+                );
                 compare(&mut sql, &step["After"], &label);
                 restores += 1;
             }
