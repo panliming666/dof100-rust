@@ -145,7 +145,9 @@ internal static class NativeSelectionWarmOracle
                         Checkpoint("replay-c36-keeps-login-room");
                         // Repeating C585 cannot reuse the consumed ticket, even while
                         // the authorized selected owner remains online.
+                        operations.Add(new{Kind="suspend-connection",Now=Now(),Tick=Environment.TickCount64});
                         using(var repeated=await Login585("aabbccddee10",false)){await Exchange(repeated.GetStream(),4,BitConverter.GetBytes(index),4);}Checkpoint("used-no-write");
+                        operations.Add(new{Kind="resume-connection",Now=Now(),Tick=Environment.TickCount64});
                         await Exit(first.GetStream(),1);
                     }
                     using(var second=await Login585("aabbccddee10",true)){
