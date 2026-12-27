@@ -866,6 +866,13 @@ pub struct TutorialRoomCompletion {
 /// has no phase/owner check; C37 and C39 establish their own command boundary.
 /// In particular, defeating every boss is sufficient while normal enemies
 /// remain. Dungeon 7115 uses its separate final-room C39 notification.
+fn completion_catalog() -> Result<&'static Value, StoreError> {
+    static CATALOG: OnceLock<Result<Value, StoreError>> = OnceLock::new();
+    CATALOG
+        .get_or_init(NativeTutorialCatalog::metadata)
+        .as_ref()
+        .map_err(|error| *error)
+}
 pub fn complete_native_room(
     row: &CharacterRecord,
     runtime: &RoomRuntime,
@@ -879,7 +886,7 @@ pub fn complete_native_room(
     if runtime.dungeon_id == 7115 || runtime.op31_sent {
         return Ok(result);
     }
-    let catalog = NativeTutorialCatalog::metadata()?;
+    let catalog = completion_catalog()?;
     let layouts = catalog["Layouts"].as_array().ok_or_else(invalid)?;
     if !layouts
         .iter()

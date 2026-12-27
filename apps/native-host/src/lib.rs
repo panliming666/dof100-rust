@@ -31,6 +31,7 @@ pub mod inventory;
 pub mod mailbox;
 pub mod medal_rune;
 pub mod ordinary3_entry;
+pub mod ordinary3_exit;
 pub mod period_inventory;
 pub mod personal_cargo;
 pub mod pet_inventory;

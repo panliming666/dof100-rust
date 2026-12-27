@@ -542,6 +542,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     x: 450,
                     y: 234,
                     dir: 5,
+                    backpack_init_sent: true,
+                    in_login_room: true,
+                    pc_room_buff: 1249,
                     ..Default::default()
                 };
                 session.room_runtime.accepted_quests = crate::quests::accepted_ids(

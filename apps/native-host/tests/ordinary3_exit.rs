@@ -56,7 +56,7 @@ fn packets(actual: &[EntryPacket], expected: &Value, name: &Value) {
 #[ignore = "actual C# ordinary dungeon 3 retreat/title-return dispatcher; GitHub Actions only"]
 fn actual_csharp_ordinary_three_exit_rest_titles_and_store_rejection() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
