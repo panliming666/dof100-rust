@@ -1179,8 +1179,15 @@ fn actual_csharp_selection_early_roster_wait_tcp() {
     run_native_selection_tcp("login-wait");
 }
 
+#[test]
+#[ignore = "actual simultaneous C585 single use, disconnected replay and fresh approval; GitHub Actions only"]
+fn actual_csharp_selection_login_replay_race_tcp() {
+    run_native_selection_tcp("login-race");
+}
+
 fn run_native_selection_tcp(mode: &str) {
-    let login_wait = mode == "login-wait";
+    let login_race = mode == "login-race";
+    let login_wait = mode == "login-wait" || login_race;
     let cold_clean = mode == "cold-clean";
     let cold = mode == "cold" || cold_clean;
     let landing = mode == "landing";
@@ -1247,6 +1254,7 @@ fn run_native_selection_tcp(mode: &str) {
         "cold" => "ColdTcpCase",
         "cold-clean" => "ColdCleanTcpCase",
         "login-wait" => "LoginWaitTcpCase",
+        "login-race" => "LoginReplayRaceTcpCase",
         "reconnect" => "ReconnectTcpCase",
         "landing" => "ReconnectLandingTcpCase",
         "opaque-raw" => "OpaqueRawTcpCase",
@@ -1461,6 +1469,71 @@ fn run_native_selection_tcp(mode: &str) {
                     );
                     connection = None;
                 }
+            }
+            "login-race-report" => {
+                assert!(login_race);
+                let mut a = suspended_connection.take().unwrap();
+                let mut b = connection.take().unwrap();
+                let bytes_a = STANDARD
+                    .decode(operation["RequestA"].as_str().unwrap())
+                    .unwrap();
+                let bytes_b = STANDARD
+                    .decode(operation["RequestB"].as_str().unwrap())
+                    .unwrap();
+                assert_eq!(
+                    bytes_a, bytes_b,
+                    "concurrent reports really use the same approved token"
+                );
+                assert_eq!(&bytes_a[..3], &[1, 73, 2]);
+                let barrier = std::sync::Barrier::new(2);
+                std::thread::scope(|scope| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        a.write_all(&bytes_a).unwrap();
+                    });
+                    scope.spawn(|| {
+                        barrier.wait();
+                        b.write_all(&bytes_b).unwrap();
+                    });
+                });
+                let first_a = frame(&mut a);
+                let first_b = frame(&mut b);
+                let accepted = |frame: &[u8]| &frame[..3] == [0, 2, 0];
+                let accepted_a = accepted(&first_a);
+                let accepted_b = accepted(&first_b);
+                assert_ne!(
+                    accepted_a, accepted_b,
+                    "actual same-token competing connections must have exactly one winner"
+                );
+                assert!(
+                    operation["Winner"]
+                        .as_u64()
+                        .is_some_and(|winner| winner <= 1)
+                );
+                for (wire, initial, won) in
+                    [(&mut a, first_a, accepted_a), (&mut b, first_b, accepted_b)]
+                {
+                    let expected = operation[if won { "Accepted" } else { "Rejected" }]
+                        .as_array()
+                        .unwrap();
+                    assert_eq!(expected.len(), if won { 7 } else { 3 });
+                    assert_eq!(
+                        initial,
+                        STANDARD.decode(expected[0].as_str().unwrap()).unwrap()
+                    );
+                    for next in &expected[1..] {
+                        assert_eq!(
+                            frame(wire),
+                            STANDARD.decode(next.as_str().unwrap()).unwrap()
+                        );
+                    }
+                    compared += expected.len();
+                }
+                // Either real winner is legal. Compare each byte-exact
+                // source outcome, then continue on the corresponding owner.
+                let (winner, loser) = if accepted_a { (a, b) } else { (b, a) };
+                suspended_connection = Some(winner);
+                connection = Some(loser);
             }
             "login-wait-silent" => {
                 assert!(login_wait);
@@ -1757,6 +1830,16 @@ fn run_native_selection_tcp(mode: &str) {
             }
             kind => panic!("unknown stale-positive native operation {kind}"),
         }
+    }
+    if login_race {
+        assert_eq!((selections, exits, checkpoints, mutations), (2, 4, 3, 0));
+        assert!(connection.is_none() && suspended_connection.is_none());
+        game.stop();
+        auth.stop();
+        println!(
+            "NATIVE_SELECTION_LOGIN_REPLAY_RACE_TCP_CSHARP_PASS frames={compared} checkpoints={checkpoints} simultaneous=true winners=1 loser-role-denied=true bound-repeat-silent=true retired-replay-denied=true fresh-auth-required=true no-write=true"
+        );
+        return;
     }
     if login_wait {
         assert_eq!((selections, exits, checkpoints, mutations), (0, 3, 3, 0));
