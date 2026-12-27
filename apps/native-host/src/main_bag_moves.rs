@@ -191,30 +191,48 @@ fn move_dates(
     let Some(map) = next[KEY].as_object_mut() else {
         return false;
     };
-    map.remove(&first);
-    map.remove(&second);
-    if let Some(a) = a {
-        if legacy_split
-            && a.as_array().is_some_and(|v| {
-                v.len() == 2
-                    && v[0].as_i64() == Some(PROTOTYPE)
-                    && v[1].as_i64().is_some_and(|end| end > 0)
-            })
-        {
-            map.insert(first.clone(), a.clone());
+    // JsonObject.Remove keeps surviving insertion order. Reconstruct
+    // unaffected records in their original order even if the generic
+    // effective-inventory writer removed an expired bag key by swap.
+    let mut ordered = serde_json::Map::new();
+    if let Some(original) = state.get(KEY).and_then(Value::as_object) {
+        for key in original.keys() {
+            if key != &first
+                && key != &second
+                && let Some(value) = map.get(key)
+            {
+                ordered.insert(key.clone(), value.clone());
+            }
         }
-        map.insert(second, a);
     }
-    // The source swaps both original expiry keys even for plain stacks;
-    // the separate prototype split exception replaces the remaining source
-    // key with its original exact deadline, not a newly generated one.
-    if let Some(b) = b
-        && (!legacy_split || !map.contains_key(&first))
+    for (key, value) in map.iter() {
+        if key != &first && key != &second && !ordered.contains_key(key) {
+            ordered.insert(key.clone(), value.clone());
+        }
+    }
+    *map = ordered;
+    if let Some(a) = &a {
+        map.insert(second, a.clone());
+    }
+    if let Some(b) = b {
+        map.insert(first.clone(), b);
+    }
+    // The source's legacy split exception follows the two-position swap.
+    // Both visible copies retain the original, never an invented deadline.
+    if legacy_split
+        && let Some(a) = a
+        && a.as_array().is_some_and(|v| {
+            v.len() == 2
+                && v[0].as_i64() == Some(PROTOTYPE)
+                && v[1].as_i64().is_some_and(|end| end > 0)
+        })
     {
-        map.insert(first, b);
+        map.insert(first, a);
     }
     if map.is_empty() {
-        next.as_object_mut().expect("object").remove(KEY);
+        next.as_object_mut()
+            .expect("object")
+            .retain(|key, _| key != KEY);
     }
     true
 }
