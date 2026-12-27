@@ -6,6 +6,26 @@ use dof100_native_host::{
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::Value;
 
+struct FaultWriter {
+    fail_after: i64,
+    frames: Vec<Vec<u8>>,
+    attempts: usize,
+}
+impl std::io::Write for FaultWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let index = self.attempts;
+        self.attempts += 1;
+        if self.fail_after == index as i64 {
+            return Err(std::io::Error::other("Rust unseal transport fault"));
+        }
+        self.frames.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn row(value: &Value) -> CharacterRecord {
     serde_json::from_value(value.clone()).unwrap()
 }
@@ -139,7 +159,7 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
         assert!(random.0.next().is_none(), "Rust omitted source RNG calls");
     }
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 26);
+    assert_eq!(cases.len(), 28);
     let mut success = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
@@ -186,11 +206,47 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
             );
             assert_eq!(actual.character, physical);
             assert_eq!(actual.packets.len(), 2, "{name}");
+            let fail_after = case["SendFailureAfter"].as_i64().unwrap();
             assert_eq!(
                 frames.len(),
-                2,
-                "{name}: actual source C393 has two N14 only"
+                if fail_after < 0 {
+                    2
+                } else {
+                    fail_after as usize
+                },
+                "{name}: original send prefix"
             );
+            let mut writer = dof100_wire::NativeServerWriter::new(FaultWriter {
+                fail_after,
+                frames: Vec::new(),
+                attempts: 0,
+            });
+            let publication = unseal::publish(&actual, |packet| {
+                writer.write_packet(
+                    dof100_wire::MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
+                )
+            });
+            assert_eq!(publication.is_err(), fail_after >= 0);
+            assert_eq!(writer.failed(), case["TransportFailed"].as_bool().unwrap());
+            let sent = writer.into_inner();
+            assert_eq!(sent.frames.len(), frames.len());
+            if fail_after >= 0 {
+                assert_eq!(
+                    sent.attempts,
+                    case["WriteAttempts"].as_u64().unwrap() as usize
+                );
+                assert_eq!(case["TransportError"], "IOException");
+                assert_eq!(
+                    sql_row(&mut sql, before.id),
+                    physical,
+                    "{name}: committed row survives send failure"
+                );
+            }
             for (i, (packet, expected)) in actual.packets.iter().zip(frames).enumerate() {
                 let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
                 assert_eq!(
@@ -201,6 +257,14 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
                         expected[15] != 0
                     )
                 );
+                let wire = &sent.frames[i];
+                assert_eq!(&wire[..7], &expected[..7], "{name}: native frame header");
+                assert_eq!(&wire[11..16], &expected[11..16], "{name}: native sequence");
+                assert_eq!(
+                    dof100_wire::checksum(&wire[11..]),
+                    u32::from_le_bytes(wire[7..11].try_into().unwrap())
+                );
+                assert_eq!(&wire[16..], &packet.body);
                 let body = expected[16..].to_vec();
                 if i == 0 {
                     assert_eq!(
@@ -246,7 +310,7 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
             "{name}: unrelated role"
         );
     }
-    assert_eq!(success, 8);
+    assert_eq!(success, 10);
     println!(
         "NATIVE_UNSEAL_SOURCE_PASS cases={} commits={success} source-frames=exact-except-observed-roll real-mysql=true",
         cases.len()

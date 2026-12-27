@@ -42,7 +42,7 @@ void Sql(string sql){using var cmd=new MySqlCommand(sql,db);cmd.ExecuteNonQuery(
 byte[] Body(int slot,ushort tool=ushort.MaxValue)=>BitConverter.GetBytes((ushort)slot).Concat(BitConverter.GetBytes(tool)).ToArray();
 var cases=new List<object>();
 
-async Task Case(string name,int slot,int item,int gold,Action<JsonObject>? change=null,byte[]? body=null,bool owner=true,bool fault=false,bool stale=false,bool retry=false){
+async Task Case(string name,int slot,int item,int gold,Action<JsonObject>? change=null,byte[]? body=null,bool owner=true,bool fault=false,bool stale=false,bool retry=false,int failAfter=-1){
     var actual=store.FindCharacter(role.Id)!;
     var state=JsonNode.Parse(actual.StateJson)!.AsObject();
     state["inventory"]=new JsonArray(new JsonArray(slot,item,1));
@@ -63,7 +63,7 @@ async Task Case(string name,int slot,int item,int gold,Action<JsonObject>? chang
         var other=JsonNode.Parse(seeded.StateJson)!.AsObject();other["unknown_test"]!["retained"]=456;
         if(commitState.Invoke(store,[seeded,other.ToJsonString()])==null)throw new InvalidDataException("Source stale seed");
     }
-    using var stream=new MemoryStream();
+    using var stream=new FaultStream(failAfter);
     var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=selected,Roster=store.ListCharacters(seeded.AccountId),Phase="Town",Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019};
     if(owner)online[seeded.Id]=s;
     var request=body??Body(slot);
@@ -71,11 +71,14 @@ async Task Case(string name,int slot,int item,int gold,Action<JsonObject>? chang
         var before=Physical(role.Id);var beforeSibling=Physical(sibling.Id);var beforeWorld=World();var logical=s.Selected;
         if(fail)Sql("CREATE TRIGGER unseal_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='unseal save fault'");
         stream.SetLength(0);stream.Position=0;
+        string? transportError=null;
         try{await(Task)handler.Invoke(game,[stream,s,request])!;}
+        catch(IOException error)when(failAfter>=0){transportError=error.GetType().Name;}
         finally{if(fail)Sql("DROP TRIGGER unseal_fault");}
-        stream.Position=0;var frames=new List<byte[]>();
-        while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
-        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,Request=request,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Item=item,Slot=slot,Account=Account()};
+        if(failAfter>=0 && (transportError==null || !s.TransportFailed || stream.CanWrite))throw new InvalidDataException("Original transport fault not observed "+name);
+        using var copy=new MemoryStream(stream.ToArray(),writable:false);var frames=new List<byte[]>();
+        while(copy.Position<copy.Length)frames.Add(await Wire.ReadServerFrameAsync(copy,CancellationToken.None));
+        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,Request=request,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Item=item,Slot=slot,Account=Account()};
     }
     cases.Add(await Call("first",fault));
     if(retry)cases.Add(await Call("retry",false));
@@ -109,6 +112,8 @@ await Case("stale-selected",9,20195,500,stale:true);
 // preservation cases unchanged; independently seed an ordinary admissible
 // role for the real native-host C393 TCP entry, with no synthetic extension.
 await Case("tcp-clean",9,20195,150,s=>s.Remove("unknown_test"));
+await Case("transport-first",9,20195,500,failAfter:0);
+await Case("transport-second",9,20195,500,failAfter:1);
 var rolls=new List<object>();
 foreach(int item in new[]{20195,2201102,2200102,2260102,440345,102030243}){
     for(int variant=0;variant<3;variant++){
@@ -124,5 +129,14 @@ sealed class TraceRandom(int variant):Random {
     public override int Next(int maxValue){
         int value=variant switch{0=>0,1=>maxValue-1,_=>maxValue/2};
         Draws.Add(new{Max=maxValue,Value=value});return value;
+    }
+}
+
+sealed class FaultStream(int failAfter):MemoryStream {
+    public int Attempts;
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){
+        int index=Attempts++;
+        if(index==failAfter)throw new IOException("Source unseal transport fault");
+        return base.WriteAsync(buffer,token);
     }
 }

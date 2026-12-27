@@ -416,3 +416,16 @@ pub fn execute(
         .collect();
     Ok(Some(prepared))
 }
+
+/// Publish exactly the planned source notification prefix on the caller's
+/// real native writer. A transport error stops subsequent notifications, but
+/// the prior SQL commit must never be undone.
+pub fn publish<E>(
+    prepared: &PreparedSessionCommand,
+    mut publish: impl FnMut(&EntryPacket) -> Result<(), E>,
+) -> Result<(), E> {
+    for packet in &prepared.packets {
+        publish(packet)?;
+    }
+    Ok(())
+}

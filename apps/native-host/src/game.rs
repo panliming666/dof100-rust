@@ -1293,10 +1293,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )
                         .map_err(db)?
                     {
-                        session.selected = Some(prepared.character);
+                        session.selected = Some(prepared.character.clone());
                         session.owner_snapshot = Some(prepared.snapshot.clone());
-                        session.roster = prepared.snapshot.characters;
-                        for packet in prepared.packets {
+                        session.roster = prepared.snapshot.characters.clone();
+                        crate::unseal::publish(&prepared, |packet| {
                             writer.write_packet(
                                 MessageKey {
                                     class: packet.class,
@@ -1304,8 +1304,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 },
                                 &packet.body,
                                 packet.compressed,
-                            )?;
-                        }
+                            )
+                        })?;
                     }
                 }
                 120 if session.account.is_some() => {
