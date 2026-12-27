@@ -20,6 +20,10 @@ use serde_json::Value;
 use std::{cell::Cell, io::Read};
 #[path = "selection_packets.rs"]
 mod packet_support;
+#[path = "support/selection_fault_tcp.rs"]
+mod selection_fault_tcp;
+#[path = "support/selection_transport_tcp.rs"]
+mod selection_transport_tcp;
 
 fn source() -> Value {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
@@ -1291,7 +1295,19 @@ fn actual_csharp_selection_cross_role_native_tcp() {
     run_native_selection_tcp("cross-role-fault");
 }
 
+#[test]
+#[ignore = "real all stale roster raw/header/hidden revision cases with fresh re-login; GitHub Actions only"]
+fn actual_csharp_selection_all_stale_roster_native_tcp() {
+    for variant in 0..7 {
+        run_native_selection_tcp(&format!("stale-family-{variant}"));
+    }
+}
+
 fn run_native_selection_tcp(mode: &str) {
+    let stale_variant = mode
+        .strip_prefix("stale-family-")
+        .map(|number| number.parse::<usize>().unwrap());
+    let stale_family = stale_variant.is_some();
     let cross_role = mode.starts_with("cross-role");
     let cross_fault = mode == "cross-role-fault";
     let online_owner = mode == "online-owner";
@@ -1362,25 +1378,29 @@ fn run_native_selection_tcp(mode: &str) {
     }
 
     let source = source();
-    let case = &source["Game"]["SelectionWarm"][match mode {
-        "cold" => "ColdTcpCase",
-        "cold-clean" => "ColdCleanTcpCase",
-        "login-wait" => "LoginWaitTcpCase",
-        "login-race" => "LoginReplayRaceTcpCase",
-        "same-role-warm" => "SameRoleWarmTcpCase",
-        "same-role-warm-fault" => "SameRoleWarmFaultTcpCase",
-        "online-owner" => "OnlineOwnerTcpCase",
-        "cross-role" => "CrossRoleTcpCase",
-        "cross-role-fault" => "CrossRoleFaultTcpCase",
-        "reconnect" => "ReconnectTcpCase",
-        "landing" => "ReconnectLandingTcpCase",
-        "opaque-raw" => "OpaqueRawTcpCase",
-        "opaque-fault" => "OpaqueFaultTcpCase",
-        "opaque-guard" => "OpaqueReservedTcpCase",
-        "opaque-positive" => "OpaquePositiveTcpCase",
-        "pc-reward" => "PcRewardTcpCase",
-        _ => "TcpCase",
-    }];
+    let case = if let Some(variant) = stale_variant {
+        &source["Game"]["SelectionWarm"]["StaleFamilyTcpCases"][variant]
+    } else {
+        &source["Game"]["SelectionWarm"][match mode {
+            "cold" => "ColdTcpCase",
+            "cold-clean" => "ColdCleanTcpCase",
+            "login-wait" => "LoginWaitTcpCase",
+            "login-race" => "LoginReplayRaceTcpCase",
+            "same-role-warm" => "SameRoleWarmTcpCase",
+            "same-role-warm-fault" => "SameRoleWarmFaultTcpCase",
+            "online-owner" => "OnlineOwnerTcpCase",
+            "cross-role" => "CrossRoleTcpCase",
+            "cross-role-fault" => "CrossRoleFaultTcpCase",
+            "reconnect" => "ReconnectTcpCase",
+            "landing" => "ReconnectLandingTcpCase",
+            "opaque-raw" => "OpaqueRawTcpCase",
+            "opaque-fault" => "OpaqueFaultTcpCase",
+            "opaque-guard" => "OpaqueReservedTcpCase",
+            "opaque-positive" => "OpaquePositiveTcpCase",
+            "pc-reward" => "PcRewardTcpCase",
+            _ => "TcpCase",
+        }]
+    };
     if cold {
         assert_eq!(case["InputRoster"].as_array().unwrap().len(), 2);
         let owner = case["Account"]["Id"].as_str().unwrap();
@@ -1398,6 +1418,7 @@ fn run_native_selection_tcp(mode: &str) {
         && !online_owner
         && !cross_role
         && !pc_reward
+        && !stale_family
     {
         assert!(case["RequestedFixedRevision"].as_i64().is_some());
         assert_ne!(case["RequestedFixedRevision"], case["CurrentFixedRevision"]);
@@ -1453,6 +1474,8 @@ fn run_native_selection_tcp(mode: &str) {
     let mut exits = 0;
     let mut warm_initial_cache: Option<Value> = None;
     let mut cross_initial_roles: Option<Vec<CharacterRecord>> = None;
+    let mut stale_external: Option<(CharacterRecord, CharacterRecord, i64)> = None;
+    let mut stale_repeated: Option<(CharacterRecord, i64)> = None;
     let mut last_owner_checkpoint: Option<(i64, Value, CharacterRecord, Value)> = None;
     let mut first_arad = None;
     let mut first_source_raw: Option<String> = None;
@@ -1559,6 +1582,25 @@ fn run_native_selection_tcp(mode: &str) {
                                 &snapshot.characters[0],
                                 &expected,
                                 "repeat C4 ACK follows physical rest boundary",
+                            );
+                        }
+                        if stale_family && selections == 2 && actual[0] == 1 && opcode == 4 {
+                            let next = operations[index + 1..]
+                                .iter()
+                                .find(|op| op["Kind"] == "stale-checkpoint")
+                                .unwrap();
+                            let snapshot = store.account_snapshot(&owner).unwrap();
+                            assert_eq!(
+                                snapshot.revision,
+                                next["Revision"].as_i64().unwrap(),
+                                "source stale roster CAS resolved before repeat ACK"
+                            );
+                            let expected: CharacterRecord =
+                                serde_json::from_value(next["Row"].clone()).unwrap();
+                            equal(
+                                &snapshot.characters[0],
+                                &expected,
+                                "actual stale roster commit-before-ACK",
                             );
                         }
                         if cross_role && selections == 2 && actual[0] == 1 && opcode == 4 {
@@ -1684,7 +1726,8 @@ fn run_native_selection_tcp(mode: &str) {
                         || same_role_warm
                         || online_owner
                         || cross_role
-                        || pc_reward)
+                        || pc_reward
+                        || stale_family)
                         && request[..3] == [1, 3, 0])
                 {
                     if request[..3] == [1, 3, 0] {
@@ -1763,6 +1806,139 @@ fn run_native_selection_tcp(mode: &str) {
                 }
                 last_owner_checkpoint =
                     Some((snapshot.revision, snapshot.globals, physical.clone(), docs));
+                checkpoints += 1;
+            }
+            "stale-mutation" => {
+                let variant = stale_variant.unwrap();
+                assert_eq!(operation["Variant"].as_u64(), Some(variant as u64));
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                let old: CharacterRecord =
+                    serde_json::from_value(operation["BeforeRow"].clone()).unwrap();
+                assert_eq!(snapshot.characters[0], old);
+                assert_eq!(
+                    snapshot.revision,
+                    operation["BeforeRevision"].as_i64().unwrap()
+                );
+                assert_eq!(snapshot.globals, operation["BeforeGlobals"]);
+                let requested: CharacterRecord =
+                    serde_json::from_value(operation["Requested"].clone()).unwrap();
+                let logical: CharacterRecord =
+                    serde_json::from_value(operation["Current"].clone()).unwrap();
+                let physical: CharacterRecord =
+                    serde_json::from_value(operation["Row"].clone()).unwrap();
+                let before_fixed = fixed_view_revision(&snapshot, &owner).unwrap();
+                assert_eq!(before_fixed, operation["RequestedFixed"].as_i64());
+                match variant {
+                    0 => {
+                        assert_ne!(requested.state_json, logical.state_json);
+                        assert_eq!(
+                            logical.state().unwrap()["gold"].as_i64().unwrap(),
+                            requested.state().unwrap()["gold"].as_i64().unwrap() + 1
+                        );
+                    }
+                    1 => {
+                        assert_ne!(requested.state_json, logical.state_json);
+                        assert_eq!(requested.state().unwrap(), logical.state().unwrap());
+                    }
+                    2..=4 => {
+                        assert_eq!(requested.state_json, logical.state_json);
+                        assert_ne!(requested, logical);
+                    }
+                    5 | 6 => {
+                        assert_eq!(requested.state_json, logical.state_json);
+                        assert_ne!(operation["RequestedFixed"], operation["CurrentFixed"]);
+                        assert_eq!(old, physical);
+                        assert_eq!(
+                            operation["Globals"]["AccountFixedMaterials"][&owner]["Counts"][0],
+                            if variant == 5 { 1 } else { 0 }
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+                let revision = operation["Revision"].as_i64().unwrap();
+                assert_eq!(
+                    revision,
+                    snapshot.revision + if variant >= 5 { 2 } else { 1 }
+                );
+                // Replay only the actual independently committed trusted SQL
+                // writer. The live game session keeps its existing Selected
+                // and Roster, so the repeat C4 genuinely exercises stale CAS.
+                sql.query_drop("START TRANSACTION").unwrap();
+                sql.exec_drop("UPDATE cn100_characters SET character_name=:name,snapshot_json=:row WHERE character_id=:id",params!{"name"=>&physical.name,"row"=>serde_json::to_string(&physical).unwrap(),"id"=>physical.id}).unwrap();
+                sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>revision,"globals"=>operation["Globals"].to_string()}).unwrap();
+                sql.query_drop("COMMIT").unwrap();
+                let committed = store.account_snapshot(&owner).unwrap();
+                assert_eq!(committed.characters[0], physical);
+                assert_eq!(committed.globals, operation["Globals"]);
+                assert_eq!(
+                    fixed_view_revision(&committed, &owner).unwrap(),
+                    operation["CurrentFixed"].as_i64()
+                );
+                stale_external = Some((old, physical, revision));
+                mutations += 1;
+            }
+            "stale-checkpoint" => {
+                let variant = stale_variant.unwrap();
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                let expected: CharacterRecord =
+                    serde_json::from_value(operation["Row"].clone()).unwrap();
+                let physical = &snapshot.characters[0];
+                equal(physical, &expected, "all stale roster real SQL checkpoint");
+                assert_eq!(snapshot.revision, operation["Revision"].as_i64().unwrap());
+                assert_eq!(snapshot.globals, operation["Globals"]);
+                let (old, external, revision) = stale_external.as_ref().unwrap();
+                let label = operation["Label"].as_str().unwrap();
+                if label == "external-current" {
+                    assert_eq!(physical, external);
+                    assert_eq!(snapshot.revision, *revision);
+                } else if label == "repeat-same-role" {
+                    if matches!(variant, 2..=4) {
+                        assert_eq!(
+                            (&physical.name, physical.level, physical.job),
+                            (&old.name, old.level, old.job),
+                            "source rest save adopts old Selected header"
+                        );
+                        assert!(
+                            (595..600).contains(
+                                &physical.state().unwrap()["town_rest_seconds"]
+                                    .as_i64()
+                                    .unwrap()
+                            )
+                        );
+                        assert_eq!(snapshot.revision, *revision + 1);
+                    } else {
+                        assert_eq!(
+                            physical, external,
+                            "raw or hidden stale cannot accept old rest save"
+                        );
+                        assert_eq!(physical.state().unwrap()["town_rest_seconds"], 600);
+                        assert_eq!(snapshot.revision, *revision);
+                    }
+                    stale_repeated = Some((physical.clone(), snapshot.revision));
+                } else {
+                    assert_eq!(label, "fresh-relogin");
+                    let (row, revision) = stale_repeated.as_ref().unwrap();
+                    assert_eq!(physical, row);
+                    assert_eq!(snapshot.revision, *revision);
+                }
+                let saves:Vec<(i64,String,String)>=sql.query("SELECT revision,globals_json,role_json FROM selection_warm_audit ORDER BY ordinal_value").unwrap();
+                let source_saves = operation["WorldSaves"].as_array().unwrap();
+                assert_eq!(saves.len(), source_saves.len());
+                for ((revision, globals, row), source) in saves.into_iter().zip(source_saves) {
+                    assert_eq!(revision, source["Revision"].as_i64().unwrap());
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&globals).unwrap(),
+                        source["Globals"]
+                    );
+                    equal(
+                        &serde_json::from_str::<CharacterRecord>(&row).unwrap(),
+                        &serde_json::from_value::<CharacterRecord>(source["Row"].clone()).unwrap(),
+                        "actual stale roster old rest save audit",
+                    );
+                }
+                let docs: Vec<(String,i64,String)> = sql.query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key").unwrap();
+                let docs: Vec<Value> = docs.into_iter().map(|(key, revision, raw)| serde_json::json!({"Key":key,"Revision":revision,"Payload":serde_json::from_str::<Value>(&raw).unwrap()})).collect();
+                assert_eq!(Value::Array(docs), operation["Documents"]);
                 checkpoints += 1;
             }
             "cross-checkpoint" => {
@@ -1886,7 +2062,7 @@ fn run_native_selection_tcp(mode: &str) {
                 checkpoints += 1;
             }
             "warm-audit-on" => {
-                assert!(same_role_warm || cross_role);
+                assert!(same_role_warm || cross_role || stale_family);
                 sql.query_drop("CREATE TABLE selection_warm_audit (ordinal_value BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,revision BIGINT NOT NULL,globals_json LONGTEXT NOT NULL,role_json LONGTEXT NOT NULL) ENGINE=InnoDB").unwrap();
                 sql.query_drop(format!("CREATE TRIGGER selection_warm_world AFTER UPDATE ON cn100_world FOR EACH ROW INSERT INTO selection_warm_audit(revision,globals_json,role_json) SELECT NEW.revision,NEW.globals_json,snapshot_json FROM cn100_characters WHERE character_id={}",initial_row.id)).unwrap();
             }
@@ -2407,6 +2583,29 @@ fn run_native_selection_tcp(mode: &str) {
         auth.stop();
         println!(
             "NATIVE_PC_REWARD_CSHARP_TCP_PASS selections={selections} frames={compared} checkpoints={checkpoints} account-login-once=true role-rent-twice=true full=denied rollback=actual relog=durable unowned=denied"
+        );
+        return;
+    }
+    if let Some(variant) = stale_variant {
+        assert_eq!((selections, exits, checkpoints, mutations), (3, 2, 3, 1));
+        assert!(connection.is_none());
+        game.stop();
+        auth.stop();
+        let snapshot = store.account_snapshot(&owner).unwrap();
+        let expected: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
+        equal(
+            &snapshot.characters[0],
+            &expected,
+            "all stale final fresh relog",
+        );
+        assert_eq!(snapshot.revision, case["AfterRevision"].as_i64().unwrap());
+        assert_eq!(snapshot.globals, case["AfterGlobals"]);
+        sql.query_drop("DROP TRIGGER IF EXISTS selection_warm_world")
+            .unwrap();
+        sql.query_drop("DROP TABLE IF EXISTS selection_warm_audit")
+            .unwrap();
+        println!(
+            "NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant={variant} selections={selections} frames={compared} checkpoints={checkpoints} source-old-roster=true header-vs-raw=true hidden-fixed=true relogin=true"
         );
         return;
     }

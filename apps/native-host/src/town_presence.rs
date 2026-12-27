@@ -57,7 +57,12 @@ struct View {
     owner: OwnerBinding,
     peers: BTreeSet<u16>,
 }
-fn actors(store: &NativeMysqlStore, member: &Member, now: i64) -> Result<[Vec<u8>; 2], StoreError> {
+fn actors(
+    store: &NativeMysqlStore,
+    member: &Member,
+    now: i64,
+    tick: i64,
+) -> Result<[Vec<u8>; 2], StoreError> {
     let snapshot = store.account_snapshot(&member.binding.account)?;
     let raw = snapshot
         .characters
@@ -65,9 +70,6 @@ fn actors(store: &NativeMysqlStore, member: &Member, now: i64) -> Result<[Vec<u8
         .find(|r| r.id == member.binding.character)
         .ok_or(StoreError::InvalidRecord)?;
     crate::town_entry::validate_ordinary_entry_character_with_switch(raw)?;
-    if crate::town_rest::rest_seconds(raw)? != 0 {
-        return Err(StoreError::InvalidRecord);
-    }
     let mut row = raw.clone();
     let mut state = row.state()?;
     if state
@@ -100,6 +102,7 @@ fn actors(store: &NativeMysqlStore, member: &Member, now: i64) -> Result<[Vec<u8
     let craft = crate::craft::NativeCraftView::read(&row.state()?)?;
     craft.project_packet(0, 2, &mut summary)?;
     craft.project_packet(0, 2, &mut details)?;
+    member.endpoint.note_rest_profile(&member.binding, tick)?;
     Ok([summary, details])
 }
 fn area_users(owner: &Member, peers: &[&Member]) -> io::Result<Vec<u8>> {
@@ -124,6 +127,32 @@ impl TownPresence {
             .retain(|id, m| online.get(&m.binding.character) == Some(id));
     }
 
+    /// Only viewers which the source actor was independently published to
+    /// may receive its face playback; no cross-town or private-room fanout.
+    pub(crate) fn emote(&self, source: u32, body: &[u8]) -> io::Result<u32> {
+        let Some(member) = self.members.get(&source).filter(|m| m.current()) else {
+            return Ok(0);
+        };
+        let mut failures = 0;
+        for (id, target) in &self.members {
+            if !target.current()
+                || !member.shares(target)
+                || !self.views.get(id).is_some_and(|v| {
+                    v.owner == target.binding && v.peers.contains(&member.binding.character)
+                })
+            {
+                continue;
+            }
+            if let Err(error) = target.send(1523, body) {
+                if target.endpoint.writer.retired() {
+                    failures += 1;
+                } else {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(failures)
+    }
     pub(crate) fn sync(
         &mut self,
         store: &NativeMysqlStore,
@@ -131,8 +160,9 @@ impl TownPresence {
         member: Option<Member>,
         opcode: u16,
         body: &[u8],
-        now: i64,
+        time: (i64, i64),
     ) -> io::Result<u32> {
+        let (now, tick) = time;
         if let Some(member) = member {
             self.members.insert(source, member);
         } else {
@@ -167,7 +197,7 @@ impl TownPresence {
                 }
                 actors_cache
                     .entry(peer.binding.character)
-                    .or_insert_with(|| actors(store, peer, now))
+                    .or_insert_with(|| actors(store, peer, now, tick))
                     .is_ok()
             });
             let ids: BTreeSet<_> = peers.iter().map(|p| p.binding.character).collect();

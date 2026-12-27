@@ -1,0 +1,173 @@
+name: Native weekly attendance total source parity
+
+on:
+  push:
+    branches: ['ci/weekly-attendance-total-*', 'integration/prd-*-candidate-*']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-weekly-attendance-total-oracle/**'
+      - 'crates/domain/**'
+      - 'crates/wire/**'
+      - '.github/workflows/rust-native-weekly-attendance-total.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-weekly-attendance-total-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  actual-fallback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify pinned revisions and format and lint the actual Rust target
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/weekly-attendance-total
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git rev-parse HEAD > artifacts/weekly-attendance-total/rust-commit.txt
+          git -C .csharp-reference rev-parse HEAD > artifacts/weekly-attendance-total/source-commit.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test weekly_attendance_total --locked --offline -- -D warnings
+      - name: Execute original CSharp TCP and isolated MySQL, then Rust native TCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/artifacts/weekly-attendance-total"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-weekly-attendance-total-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_weekly_attendance_total_source_$suffix"
+          rust_db="dnf100_weekly_attendance_total_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_AUTH_TEST_PASSWORD="$password" RUST_WEEKLY_ATTENDANCE_TOTAL_DATABASE="$rust_db"
+          export CSHARP_WEEKLY_ATTENDANCE_TOTAL_JSON="$evidence/source.json"
+          export RUST_WEEKLY_ATTENDANCE_TOTAL_EVIDENCE="$evidence/rust-evidence.json"
+          dotnet run --project tools/csharp-weekly-attendance-total-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_WEEKLY_ATTENDANCE_TOTAL_JSON" 2>&1 | tee "$evidence/source.log"
+          grep -F 'CSHARP_WEEKLY_ATTENDANCE_TOTAL_SOURCE_PASS cases=29 boundaries=5 reset=1 race=1 duplicate=1 retired=2 SQL=actual TCP=actual' "$evidence/source.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test weekly_attendance_total --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
+          grep -F 'NATIVE_WEEKLY_ATTENDANCE_TOTAL_PASS cases=29 boundaries=5 reset=1 race=1 duplicate=1' "$evidence/rust.log"
+          python3 - <<'PY'
+          import base64,hashlib,json,os,zlib
+          from pathlib import Path
+          paths=[Path(os.environ[x]) for x in ('CSHARP_WEEKLY_ATTENDANCE_TOTAL_JSON','RUST_WEEKLY_ATTENDANCE_TOTAL_EVIDENCE')]
+          src,rust=[json.loads(p.read_bytes()) for p in paths]
+          def doc(s):return json.loads(next(d['Raw'] for d in s['Documents'] if d['Key']=='auction-mailbox'))
+          def card(s,owner):return doc(s)['Festivals'][owner]['Weekly03']
+          def checksum(data):
+              crc=0xffffffff
+              for b in data:
+                  crc^=b
+                  for _ in range(8):crc=(crc>>1)^(0x4db89129 if crc&1 else 0)
+              return (~crc)&0xffffffff
+          def wire(raw):
+              f=base64.b64decode(raw);assert len(f)==int.from_bytes(f[3:7],'little')
+              if f[15]==1:
+                  assert f[7:16]==bytes([1,0,0,0,0,0,0,0,1]);return f[:3],zlib.decompress(f[16:])
+              assert checksum(f[11:])==int.from_bytes(f[7:11],'little')
+              return f[:3],f[16:]
+          def payloads(raws):return [wire(x) for x in raws]
+          def revision(s):return next(d['Revision'] for d in s['Documents'] if d['Key']=='auction-mailbox')
+          def mails(s,owner):return [m for m in doc(s)['Mails'] if m['ToAccount']==owner]
+          def normalized(m):
+              m=dict(m);assert m['ExpiresAt']-m['CreatedAt']==30*86400
+              for key in ('Id','CreatedAt','ExpiresAt'):m.pop(key)
+              return m
+          def check(row,grants):
+              owner=row['Account'];before,after=row['Before'],row['After'];a,b=card(before,owner),card(after,owner)
+              assert len(mails(after,owner))-len(mails(before,owner))==grants
+              assert revision(after)-revision(before)==bool(grants)
+              assert all(a[k]==b[k] for k in ('Stamps','Extra','Proper','Signed','Recipients','Entry','Character','First','Week'))
+              ids=[m['Id'] for m in doc(after)['Mails']]
+              assert len(ids)==len(set(ids))
+              assert doc(after)['NextId']-doc(before)['NextId']==grants
+              if grants:
+                  added=mails(after,owner)[-grants:];due=[(3,490022662,1),(6,490022661,2)]
+                  expected=[(n,i,c) for n,i,c in due if a['Stamps']>=n and not a['Claimed']&(1<<n)]
+                  assert len(expected)==grants and b['Claimed']==a['Claimed']|sum(1<<n for n,i,c in expected)
+                  for m,(n,i,c) in zip(added,expected):
+                      assert m['Items'][0]['ItemId']==i and m['Items'][0]['Count']==c
+                      assert m['ToCharId']==b['TotalRecipients'][n-1] and m['ExpiresAt']-m['CreatedAt']==30*86400
+                      assert m['ToAccount']==owner and m['Sender']=='赛丽亚' and m['Title']=='周周惊喜乐开怀' and not m['Read'] and not m['Claimed'] and m['Gold']==m['Cera']==0
+              else:assert a==b
+          for fixture in (src,rust):
+              assert fixture['Complete'] and fixture['RustCommit']==os.environ['RUST_COMMIT'] and fixture['SourceCommit']==os.environ['SOURCE_COMMIT']
+              assert len(fixture['Cases'])==29 and len(fixture['Boundaries'])==5 and fixture['Reset']['Blocked']
+              for e in fixture['Cases']+fixture['Boundaries']+[fixture['Reset'],fixture['Race']]:check(e,e['Grants'])
+              r=fixture['Race'];winner=r['Winner'];assert winner in (0,1)
+              for i,frames in enumerate(r['Frames']):
+                  a=payloads(frames);ack=[b for k,b in a if k==bytes([1,169,2])]
+                  assert len(ack)==1 and ack[0][0]==int(i==winner)
+          for a,b in zip(src['Cases']+src['Boundaries']+[src['Reset']],rust['Cases']+rust['Boundaries']+[rust['Reset']]):
+              assert a['Account']==b['Account']
+              if 'Frames' in a:assert payloads(a['Frames'])==payloads(b['Frames'])
+              for k in ('Before','After'):assert card(a[k],a['Account'])==card(b[k],b['Account'])
+              if len(mails(a['After'],a['Account'])):
+                  assert [normalized(m) for m in mails(a['After'],a['Account'])]==[normalized(m) for m in mails(b['After'],b['Account'])]
+              if 'FailedFrame' in a:assert wire(a['FailedFrame'])==wire(b['FailedFrame'])
+          for fixture in (src,rust):assert fixture['Duplicate']['Before']==fixture['Duplicate']['After'] and fixture['Duplicate']['Frames']==[]
+          e=src['Retired'];assert e['Before']==e['After']
+          assert payloads(e['Frames'])==[(bytes([1,83,4]),bytes([0,20,0])),(bytes([1,169,2]),bytes([0,20,0]))]
+          proof={'source_commit':src['SourceCommit'],'rust_commit':rust['RustCommit'],'cases':29,'boundaries':5,'reset':1,'race':1,'duplicate':1,'source_retired':2,'files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
+          print('NATIVE_WEEKLY_ATTENDANCE_TOTAL_INDEPENDENT_PASS',proof)
+          PY
+          printf '%s\n' "NATIVE_WEEKLY_ATTENDANCE_TOTAL_FOCUSED_PASS source=$SOURCE_COMMIT rust=$RUST_COMMIT" > "$evidence/result.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-weekly-attendance-total-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/weekly-attendance-total
+          if-no-files-found: error

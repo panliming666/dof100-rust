@@ -365,7 +365,7 @@ impl NativeJourneyCatalog {
         }
         Ok(value)
     }
-    fn festival(&self, document: &Value, owner: &str) -> Result<Value, StoreError> {
+    pub(crate) fn festival(&self, document: &Value, owner: &str) -> Result<Value, StoreError> {
         let saved = document["Festivals"]
             .as_object()
             .ok_or_else(invalid)?

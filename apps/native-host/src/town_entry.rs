@@ -195,8 +195,12 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         // an object can restore a public location after ordinary C4 admission.
         "last_public_town",
         "pending_story_card_mail",
+        "skin_choices_cn", // only the implemented type3 scope, checked below
     ];
-    if !(1..=100).contains(&row.level) || row.job > 15 {
+    if !crate::skins::emote_only_role_choices(&state)
+        || !(1..=100).contains(&row.level)
+        || row.job > 15
+    {
         return Err(invalid());
     }
     for key in state.as_object().ok_or_else(invalid)?.keys() {
@@ -740,7 +744,11 @@ fn guild_packets(
     out.push(packet(1617, TownLiteral::N1617.body()));
     out.push(packet(86, town86_body(row.id)));
     out.push(packet(251, TownLiteral::N251.body()));
-    for skin in skin_packets(row, catalog, None)? {
+    for skin in skin_packets(
+        row,
+        catalog,
+        crate::skins::read_emotes(&snapshot.globals, &row.account_id).as_ref(),
+    )? {
         out.push(packet(skin.opcode, skin.body));
     }
     out.push(packet(

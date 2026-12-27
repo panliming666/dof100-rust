@@ -1781,15 +1781,59 @@ where
         globals["Guilds"] = book;
     }
     // GuildLogin is direct SaveFile: do not prune its spent-item references.
-    world_save(
-        store,
-        result,
-        SelectionServiceStage::GuildSave,
-        &plan.row,
-        &globals,
-        attempted,
-        publisher,
-    )?;
+    // A definite storage rejection is a GuildDo failure reply, not a
+    // selection abort. Publication failures and unknown commits remain fatal.
+    match store.save_native_world_stage(&result.state.snapshot, &plan.row, &globals, attempted) {
+        Ok(saved) => {
+            result.state.snapshot = saved.snapshot;
+            publish(
+                result,
+                SelectionServiceStage::GuildSave,
+                Vec::new(),
+                attempted,
+                publisher,
+            )?;
+        }
+        Err(error @ StoreError::Unavailable) if attempted => {
+            result
+                .caught
+                .push(fault(SelectionServiceStage::GuildSave, error));
+            let rejected = NativeGuildEntry::rejected_save(
+                &result.state.snapshot.globals,
+                &physical_selected(result)?,
+                &roster,
+                now,
+                context.guild_runtime,
+            )
+            .map_err(|e| fault(SelectionServiceStage::GuildSave, e))?;
+            let mut rejected_packets = rejected.packets.into_iter();
+            if !rejected_packets
+                .next()
+                .is_some_and(|p| p.class == 0 && p.opcode == 308)
+            {
+                return Err(fault(
+                    SelectionServiceStage::GuildPending,
+                    StoreError::InvalidRecord,
+                ));
+            }
+            publish(
+                result,
+                SelectionServiceStage::GuildSave,
+                Vec::new(),
+                false,
+                publisher,
+            )?;
+            result.state.guild_circles = rejected.circles;
+            return publish(
+                result,
+                SelectionServiceStage::GuildPublish,
+                rejected_packets.collect(),
+                false,
+                publisher,
+            );
+        }
+        Err(error) => return Err(fault(SelectionServiceStage::GuildSave, error)),
+    }
     if attempted {
         reload_selected(result)?;
         refresh_accepted(result)?;

@@ -367,3 +367,9 @@ fn actual_csharp_skill_edit_matrix_and_retired_native_tcp() {
         cases.len()
     );
 }
+
+#[path = "notice_prefetch_proof.rs"]
+mod notice_prefetch_proof;
+
+#[path = "receipt_lexical_proof.rs"]
+mod receipt_lexical_proof;

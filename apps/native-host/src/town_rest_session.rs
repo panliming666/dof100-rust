@@ -33,6 +33,35 @@ impl TownRestStep {
     pub fn before_publish(&mut self, tick: i64) {
         self.finish_reset(ResetStage::BeforePublish, tick);
     }
+    /// Source has prepared/committed the durable duration before N4, but
+    /// Display is assigned only after a successful send. Natural-zero Reset
+    /// is later too; if the socket fails, LeaveRest still sees the source
+    /// pre-send volatile timer against the already adopted durable row.
+    pub fn cache_at_send(
+        &self,
+        original: &CharacterRecord,
+        prior: Option<&TownRestCache>,
+        operation: TownRestOperation<'_>,
+        context: &TownRestContext<'_>,
+    ) -> Result<Option<TownRestCache>, StoreError> {
+        if !matches!(operation, TownRestOperation::Update)
+            || !self.packets.iter().any(|p| p.class == 0 && p.opcode == 4)
+        {
+            return Ok(self.cache.clone());
+        }
+        let mut old =
+            town_rest::restore(original, context.phase, prior, context.clock.current_tick)?;
+        let seconds = old.current(context.clock.current_tick);
+        if old.running != (context.phase == "Town") && seconds > 0 {
+            let tick = self
+                .cache
+                .as_ref()
+                .map_or(context.clock.reset_tick, |cache| cache.tick);
+            old.reset(seconds, context.phase == "Town", tick);
+        }
+        Ok(Some(old))
+    }
+
     /// Call after this step's packets have actually been published. Only the
     /// natural-zero Update reset belongs here; do not defer C9's core reset.
     pub fn after_publish(&mut self, tick: i64) {
@@ -177,6 +206,18 @@ pub fn prepare_step(
         }
         Err(error) => Err(error),
     }
+}
+
+/// SelectedUserInfo549For (SelectBurst) is an equipment-free mode1
+/// and does NOT call ApplyTownRest. The later Town full profile does.
+pub fn selection_full_profile(
+    stage: crate::selection_session::SelectionServiceStage,
+    packet: &EntryPacket,
+) -> bool {
+    stage != crate::selection_session::SelectionServiceStage::SelectBurst
+        && packet.class == 0
+        && packet.opcode == 2
+        && packet.body.first() == Some(&1)
 }
 
 /// Build the same full-profile hook used by C4 and town actor refreshes. It

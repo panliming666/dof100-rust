@@ -13,6 +13,9 @@ impl IdleProbe {
     fn new() -> Self {
         let mut connection = sql();
         connection
+            .query_drop("DROP TRIGGER IF EXISTS settlement_recovery_role_fault")
+            .unwrap();
+        connection
             .query_drop("DROP TRIGGER IF EXISTS card_boundary_idle_fault")
             .unwrap();
         connection
@@ -25,6 +28,9 @@ impl IdleProbe {
     }
     fn enable(&mut self) {
         self.connection.query_drop("CREATE TRIGGER card_boundary_idle_fault BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN INSERT INTO card_boundary_attempts(marker) VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='native automatic card SQL rollback'; END").unwrap();
+    }
+    fn enable_role(&mut self, id: u16) {
+        self.connection.query_drop(format!("CREATE TRIGGER settlement_recovery_role_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={id} THEN INSERT INTO card_boundary_attempts(marker) VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='native C46 role EXP rollback'; END IF; END")).unwrap();
     }
     fn disable(&mut self) {
         self.connection
@@ -40,6 +46,9 @@ impl IdleProbe {
 }
 impl Drop for IdleProbe {
     fn drop(&mut self) {
+        let _ = self
+            .connection
+            .query_drop("DROP TRIGGER IF EXISTS settlement_recovery_role_fault");
         let _ = self
             .connection
             .query_drop("DROP TRIGGER IF EXISTS card_boundary_idle_fault");
@@ -1716,6 +1725,821 @@ mod host_tcp {
     }
 
     #[test]
+    #[ignore = "original C16 N28/N29/N36 write rejection and real native TCP disconnect, fresh run and durable fatigue; Actions only"]
+    fn actual_source_ordinary_entry_transport_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let families = game["OrdinaryThreeCardNetwork"]["EntryTransport"]
+            .as_array()
+            .unwrap();
+        assert_eq!(families.len(), 3);
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        let mut observed = std::collections::BTreeSet::new();
+        for family in families {
+            let rejection = family["Reject"].as_u64().unwrap() as u16;
+            assert!(observed.insert(rejection));
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["Id"] == id)
+                .unwrap();
+            seed(
+                &mut db,
+                &account,
+                &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+            );
+            let now = family["Now"].as_u64().unwrap();
+            let steps = family["Steps"].as_array().unwrap();
+            let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+            let start = |time| {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let pending = Arc::new(PendingLogins::default());
+                let auth = AuthService::new(store.clone(), pending.clone());
+                let host = NativeGameServer::start_with_clock(
+                    listener,
+                    store.clone(),
+                    pending,
+                    NativeGameConfig {
+                        public_address: Ipv4Addr::LOCALHOST,
+                        relay_port: 20181,
+                        roster_slots: 50,
+                    },
+                    Arc::new(Clock(AtomicU64::new(time))),
+                )
+                .unwrap();
+                let (peer, _) = connect_mail_peer(address, &auth, &account, time, &select);
+                (peer, host)
+            };
+            let fatigue = |row: &CharacterRecord| row.state().unwrap()["fatigue"].as_i64().unwrap();
+            let expected_frames = |step: &Value| {
+                step["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let mut connection = Some(start(now));
+            let mut consumed = 0;
+            let mut last_fatigue = None;
+            for step in steps.iter().skip(1) {
+                let name = step["Name"].as_str().unwrap();
+                let op = step["Opcode"].as_u64().unwrap() as u16;
+                let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+                let expected = expected_frames(step);
+                println!("entry transport N{rejection} {name}");
+                if matches!(name, "restart-select" | "final-select") {
+                    if let Some((peer, host)) = connection.take() {
+                        drop(peer);
+                        host.stop();
+                    }
+                    let before = read_row(&mut db, id);
+                    let before_document = document(&mut db);
+                    connection = Some(start(
+                        now + if name == "restart-select" { 1000 } else { 2000 },
+                    ));
+                    let after = read_row(&mut db, id);
+                    assert_eq!(fatigue(&after), fatigue(&before));
+                    assert_eq!(last_fatigue, Some(fatigue(&after)));
+                    assert_eq!(fatigue(&after), step["After"]["Fatigue"].as_i64().unwrap());
+                    assert_eq!(
+                        after.effective_experience().unwrap(),
+                        before.effective_experience().unwrap()
+                    );
+                    assert_eq!(gold(&after), gold(&before));
+                    assert_eq!(document(&mut db), before_document);
+                    continue;
+                }
+                let before = read_row(&mut db, id);
+                let before_doc = document(&mut db);
+                let rev = store.account_snapshot(&account.id).unwrap().revision;
+                let (peer, _) = connection.as_mut().unwrap();
+                if name == "entry-send-fault" {
+                    assert_eq!(step["Rejected"], 1);
+                    assert_eq!(step["Error"], "IOException");
+                    assert!(expected.iter().all(|f| packet_key(f) != (0, rejection)));
+                    let boundary = match rejection {
+                        28 => (1, 16),
+                        29 => (0, 28),
+                        36 => (0, 29),
+                        _ => unreachable!(),
+                    };
+                    peer.send(16, &body);
+                    let mut frames = Vec::new();
+                    loop {
+                        let frame = peer.read();
+                        let key = packet_key(&frame);
+                        frames.push(frame);
+                        if key == boundary {
+                            break;
+                        }
+                        assert!(frames.len() < 128);
+                    }
+                    // The actual TCP disconnect after the observed prefix is
+                    // not a deterministic rejection of a particular OS write.
+                    assert_eq!(require(&frames, 1, 16), require(&expected, 1, 16));
+                    if rejection > 28 {
+                        assert_eq!(require(&frames, 0, 28), require(&expected, 0, 28));
+                    }
+                    if rejection > 29 {
+                        assert_eq!(require(&frames, 0, 29), require(&expected, 0, 29));
+                    }
+                    peer.stream.shutdown(std::net::Shutdown::Both).unwrap();
+                    let (peer, host) = connection.take().unwrap();
+                    drop(peer);
+                    host.stop();
+                    let after = read_row(&mut db, id);
+                    assert_eq!(fatigue(&before) - fatigue(&after), 1);
+                    assert_eq!(fatigue(&after), step["After"]["Fatigue"].as_i64().unwrap());
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision - rev,
+                        step["After"]["Revision"].as_i64().unwrap()
+                            - step["Before"]["Revision"].as_i64().unwrap()
+                    );
+                    assert_eq!(document(&mut db), before_doc);
+                    assert_eq!(
+                        after.effective_experience().unwrap(),
+                        before.effective_experience().unwrap()
+                    );
+                    assert_eq!(gold(&after), gold(&before));
+                    last_fatigue = Some(fatigue(&after));
+                    consumed += 1;
+                    continue;
+                }
+                let frames = peer.command(op, &body);
+                let after = read_row(&mut db, id);
+                match name {
+                    "new-entry" => {
+                        for (class, opcode) in [(1, 16), (0, 28), (0, 29), (0, 36)] {
+                            assert_eq!(
+                                require(&frames, class, opcode),
+                                require(&expected, class, opcode)
+                            );
+                        }
+                        assert_eq!(fatigue(&before) - fatigue(&after), 1);
+                        assert_eq!(fatigue(&after), step["After"]["Fatigue"].as_i64().unwrap());
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().revision - rev,
+                            1
+                        );
+                        assert_eq!(document(&mut db), before_doc);
+                        last_fatigue = Some(fatigue(&after));
+                        consumed += 1;
+                    }
+                    "restart-stale-load" | "repeat-entry" | "load" | "repeat-load" => {
+                        assert_eq!(
+                            frames.iter().map(|f| packet_key(f)).collect::<Vec<_>>(),
+                            expected.iter().map(|f| packet_key(f)).collect::<Vec<_>>()
+                        );
+                        for f in &expected {
+                            let (class, opcode) = packet_key(f);
+                            assert_eq!(require(&frames, class, opcode), &f[16..]);
+                        }
+                        assert_eq!(before, after);
+                        assert_eq!(store.account_snapshot(&account.id).unwrap().revision, rev);
+                        assert_eq!(document(&mut db), before_doc);
+                    }
+                    "exit" => {
+                        assert_eq!(require(&frames, 1, 42), require(&expected, 1, 42));
+                        assert_eq!(require(&frames, 0, 23), require(&expected, 0, 23));
+                        assert_eq!(fatigue(&after), last_fatigue.unwrap());
+                    }
+                    "town" | "area" | "movement" | "gate" => {}
+                    _ => panic!("unexpected C16 transport step {name}"),
+                }
+            }
+            assert_eq!(consumed, 2);
+            let (peer, host) = connection.take().unwrap();
+            drop(peer);
+            host.stop();
+        }
+        assert_eq!(observed, std::collections::BTreeSet::from([28, 29, 36]));
+        println!(
+            "NATIVE_ORDINARY_ENTRY_TRANSPORT_TCP_PASS families=3 source-N28-N29-N36-send-failure=true actual-peer-disconnect-after-ACK16-N28-N29=true durable-entry-payments=6 fresh-run=true stale-and-repeat-no-write=true relog=true"
+        );
+    }
+
+    #[test]
+    #[ignore = "actual 4 ordinary clears: paid affordability/full bag, source ACK71 fault and native TCP close, persistent relog; Actions only"]
+    fn actual_source_ordinary_paid_publication_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let families = game["OrdinaryThreeCardNetwork"]["PaidPublication"]
+            .as_array()
+            .unwrap();
+        assert_eq!(families.len(), 4);
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        let mut kills = 0;
+        let mut ack_faults = 0;
+        let mut rejected_paid = 0;
+        for family in families {
+            let variant = family["Variant"].as_u64().unwrap();
+            println!("paid publication variant {variant}");
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["Id"] == id)
+                .unwrap();
+            seed(
+                &mut db,
+                &account,
+                &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+            );
+            let now = family["Now"].as_u64().unwrap();
+            let steps = family["Steps"].as_array().unwrap();
+            let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+            let start = || {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let pending = Arc::new(PendingLogins::default());
+                let auth = AuthService::new(store.clone(), pending.clone());
+                let host = NativeGameServer::start_with_clock(
+                    listener,
+                    store.clone(),
+                    pending,
+                    NativeGameConfig {
+                        public_address: Ipv4Addr::LOCALHOST,
+                        relay_port: 20181,
+                        roster_slots: 50,
+                    },
+                    Arc::new(Clock(AtomicU64::new(now))),
+                )
+                .unwrap();
+                let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+                (peer, host)
+            };
+            let has_receipt = |row: &CharacterRecord, prefix: &str| {
+                row.state().unwrap()["dungeon_reward_receipts"]
+                    .as_object()
+                    .is_some_and(|receipts| {
+                        receipts
+                            .iter()
+                            .any(|(key, v)| key.starts_with(prefix) && *v == true)
+                    })
+            };
+            let expected_frames = |step: &Value| {
+                step["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let mut connection = Some(start());
+            let mut frozen = None;
+            let mut receipt_count = 0;
+            let mut saved_after_card = None;
+            let mut saved_document = None;
+            for step in steps.iter().skip(1) {
+                let name = step["Name"].as_str().unwrap();
+                let op = step["Opcode"].as_u64().unwrap() as u16;
+                let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+                let expected = expected_frames(step);
+                if name != "kill" {
+                    println!("card publication {variant} {name}");
+                }
+                if name == "restart-select" {
+                    if let Some((peer, host)) = connection.take() {
+                        drop(peer);
+                        host.stop();
+                    }
+                    let before = read_row(&mut db, id);
+                    let before_doc = document(&mut db);
+                    connection = Some(start());
+                    let after = read_row(&mut db, id);
+                    assert_eq!(gold(&after), gold(&before));
+                    assert_eq!(
+                        after.state().unwrap()["inventory"],
+                        before.state().unwrap()["inventory"]
+                    );
+                    assert_eq!(
+                        after.state().unwrap()["dungeon_reward_receipts"],
+                        before.state().unwrap()["dungeon_reward_receipts"]
+                    );
+                    assert_eq!(document(&mut db), before_doc);
+                    if let Some(saved) = saved_after_card.as_ref() {
+                        assert_eq!(&before, saved);
+                    }
+                    if let Some(doc) = saved_document.as_ref() {
+                        assert_eq!(&document(&mut db), doc);
+                    }
+                    continue;
+                }
+                let (peer, _) = connection.as_mut().unwrap();
+                let before = read_row(&mut db, id);
+                let rev = store.account_snapshot(&account.id).unwrap().revision;
+                let before_doc = document(&mut db);
+                if name == "ack-send-fault" {
+                    let (free, amount, paid, cost) = frozen.unwrap();
+                    assert_eq!(step["Rejected"], 1);
+                    assert_eq!(step["Error"], "IOException");
+                    assert_eq!(step["EmptyAtWrite"], true);
+                    let cards = &step["After"]["Cards"]["Round"];
+                    assert_eq!(cards["PublishedFree"][id.to_string()], json!([]));
+                    assert_eq!(cards["PublishedPaid"][id.to_string()], json!([]));
+                    assert!(expected.iter().all(|f| packet_key(f) != (1, 71)));
+                    assert_eq!(
+                        expected.iter().filter(|f| packet_key(f) == (0, 14)).count(),
+                        2
+                    );
+                    peer.send(71, &body);
+                    let mut reward_frames = 0;
+                    loop {
+                        let frame = peer.read();
+                        let key = packet_key(&frame);
+                        assert_ne!(
+                            key,
+                            (1, 71),
+                            "actual TCP boundary must observe both asset frames before ACK71"
+                        );
+                        if key == (0, 14) {
+                            reward_frames += 1;
+                            if reward_frames == 2 {
+                                break;
+                            }
+                        }
+                    }
+                    // The real TCP peer disconnects after the two already-paid
+                    // asset publications; the OS may have queued ACK71 already.
+                    peer.stream.shutdown(std::net::Shutdown::Both).unwrap();
+                    let (peer, host) = connection.take().unwrap();
+                    drop(peer);
+                    host.stop();
+                    let after = read_row(&mut db, id);
+                    let (item, delta, prefix) = if variant == 2 {
+                        (free, i64::from(amount), "card:")
+                    } else {
+                        (paid, -i64::from(cost), "paid-card:")
+                    };
+                    assert_eq!(gold(&after) - gold(&before), delta);
+                    assert_eq!(item_count(&after, item) - item_count(&before, item), 1);
+                    assert!(has_receipt(&after, prefix));
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev + 1
+                    );
+                    assert_eq!(document(&mut db), before_doc);
+                    saved_document = Some(before_doc);
+                    saved_after_card = Some(after);
+                    ack_faults += 1;
+                    receipt_count += 1;
+                    continue;
+                }
+                let frames = peer.command(op, &body);
+                let after = read_row(&mut db, id);
+                match name {
+                    "entry" => assert_eq!(require(&frames, 1, 16), require(&expected, 1, 16)),
+                    "kill" => {
+                        require(&frames, 0, 38);
+                        require(&frames, 0, 37);
+                        kills += 1;
+                    }
+                    "settle" => {
+                        let reward = require(&frames, 0, 35);
+                        let num = |offset: usize| {
+                            u32::from_le_bytes(reward[offset..offset + 4].try_into().unwrap())
+                        };
+                        frozen = Some((num(168), num(164), num(188), num(199)));
+                        assert_eq!(num(199), 4000);
+                    }
+                    "scroll" | "layout" => assert_eq!(require(&frames, 1, op)[0], 1),
+                    "paid-denied" | "paid-full-after-free" | "old-paid" | "old-free" => {
+                        assert_eq!(require(&frames, 1, 71), require(&expected, 1, 71));
+                        assert_eq!(before, after);
+                        assert_eq!(store.account_snapshot(&account.id).unwrap().revision, rev);
+                        assert_eq!(document(&mut db), before_doc);
+                        if name.starts_with("paid-") {
+                            if variant == 0 {
+                                assert_eq!(gold(&before), 3999);
+                            }
+                            if variant == 1 {
+                                for slot in 9..=40 {
+                                    assert!(
+                                        before.state().unwrap()["inventory"]
+                                            .as_array()
+                                            .unwrap()
+                                            .iter()
+                                            .any(|v| v[0] == slot)
+                                    );
+                                }
+                            }
+                            assert!(!has_receipt(&after, "paid-card:"));
+                            rejected_paid += 1;
+                        }
+                    }
+                    "free-success" => {
+                        let (free, amount, _, _) = frozen.unwrap();
+                        assert_eq!(require(&frames, 1, 71)[0], 1);
+                        assert_eq!(gold(&after) - gold(&before), i64::from(amount));
+                        assert!(has_receipt(&after, "card:"));
+                        if variant == 0 {
+                            assert_eq!(item_count(&after, free) - item_count(&before, free), 1);
+                            assert!(gold(&after) >= 4000);
+                            assert_eq!(document(&mut db), before_doc);
+                        } else {
+                            assert_eq!(
+                                after.state().unwrap()["inventory"],
+                                before.state().unwrap()["inventory"]
+                            );
+                            let doc = document(&mut db);
+                            assert_eq!(doc.revision, before_doc.revision + 1);
+                            let mails = matching_card_mails(doc.document.as_ref().unwrap(), id);
+                            assert_eq!(mails.len(), 1);
+                            assert_eq!(mails[0]["Items"].as_array().unwrap().len(), 1);
+                            assert_eq!(mails[0]["Items"][0]["ItemId"], free);
+                            assert_eq!(mails[0]["Items"][0]["Count"], 1);
+                            assert!(
+                                after
+                                    .state()
+                                    .unwrap()
+                                    .get("pending_story_card_mail")
+                                    .is_none()
+                            );
+                        }
+                        receipt_count += 1;
+                    }
+                    "paid-success" => {
+                        let (_, _, paid, cost) = frozen.unwrap();
+                        assert_eq!(require(&frames, 1, 71)[0], 1);
+                        assert_eq!(gold(&before) - gold(&after), i64::from(cost));
+                        assert_eq!(item_count(&after, paid) - item_count(&before, paid), 1);
+                        assert!(has_receipt(&after, "paid-card:"));
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().revision,
+                            rev + 1
+                        );
+                        assert_eq!(document(&mut db), before_doc);
+                        receipt_count += 1;
+                    }
+                    "free-repeat" | "paid-repeat" => {
+                        assert_eq!(require(&frames, 1, 71)[0], 1);
+                        assert_eq!(before, after);
+                        assert_eq!(store.account_snapshot(&account.id).unwrap().revision, rev);
+                        assert_eq!(document(&mut db), before_doc);
+                    }
+                    "town" | "area" | "movement" | "gate" | "load" | "move" => {}
+                    _ => panic!("unexpected paid-publication command {name}"),
+                }
+            }
+            assert_eq!(receipt_count, if variant == 0 { 2 } else { 1 });
+            let final_row = read_row(&mut db, id);
+            assert_eq!(
+                final_row.state().unwrap()["dungeon_reward_receipts"]
+                    .as_object()
+                    .unwrap()
+                    .len(),
+                receipt_count
+            );
+            let (peer, host) = connection.take().unwrap();
+            drop(peer);
+            host.stop();
+        }
+        assert_eq!(kills, 128);
+        assert_eq!(ack_faults, 2);
+        assert_eq!(rejected_paid, 3);
+        println!(
+            "NATIVE_ORDINARY_PAID_PUBLICATION_TCP_PASS families=4 kills=128 wallet-3999-reject-then-paid=true fullbag-paid-no-mail=true free-mail-single=true source-free-paid-ACK71-fault=true real-TCP-close-after-two-N14=true receipt-no-duplicate-relog=true"
+        );
+    }
+
+    #[test]
+    #[ignore = "actual 4 ordinary clears: C46 role/world SQL and N35 failure, C70 owner restore N261 source failure, real TCP relog; Actions only"]
+    fn actual_source_ordinary_settlement_recovery_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let families = game["OrdinaryThreeCardNetwork"]["SettlementRecovery"]
+            .as_array()
+            .unwrap();
+        assert_eq!(families.len(), 4);
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        let mut kills = 0;
+        let mut sql_faults = 0;
+        let mut transport_faults = 0;
+        let mut reopened = 0;
+        for family in families {
+            let variant = family["Variant"].as_u64().unwrap();
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["Id"] == id)
+                .unwrap();
+            seed(
+                &mut db,
+                &account,
+                &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+            );
+            let now = family["Now"].as_u64().unwrap();
+            let steps = family["Steps"].as_array().unwrap();
+            let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+            let start = || {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let pending = Arc::new(PendingLogins::default());
+                let auth = AuthService::new(store.clone(), pending.clone());
+                let host = NativeGameServer::start_with_clock(
+                    listener,
+                    store.clone(),
+                    pending,
+                    NativeGameConfig {
+                        public_address: Ipv4Addr::LOCALHOST,
+                        relay_port: 20181,
+                        roster_slots: 50,
+                    },
+                    Arc::new(Clock(AtomicU64::new(now))),
+                )
+                .unwrap();
+                let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+                (peer, host)
+            };
+            let frames_of = |step: &Value| {
+                step["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let mut connection = Some(start());
+            let mut frozen = None;
+            let mut first_reopened: Option<Vec<u8>> = None;
+            let mut final_assets: Option<CharacterRecord> = None;
+            for step in steps.iter().skip(1) {
+                let name = step["Name"].as_str().unwrap();
+                let op = step["Opcode"].as_u64().unwrap() as u16;
+                let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+                let expected = frames_of(step);
+                if name != "kill" {
+                    println!("settlement recovery {variant} {name}");
+                }
+                if name == "restart-select" {
+                    assert!(connection.is_none());
+                    let before = read_row(&mut db, id);
+                    let before_doc = document(&mut db);
+                    let before_global = store.account_snapshot(&account.id).unwrap();
+                    assert_eq!(final_assets.as_ref(), Some(&before));
+                    connection = Some(start());
+                    let after = read_row(&mut db, id);
+                    assert_eq!(gold(&after), gold(&before));
+                    assert_eq!(
+                        after.effective_experience().unwrap(),
+                        before.effective_experience().unwrap()
+                    );
+                    assert_eq!(
+                        after.state().unwrap()["inventory"],
+                        before.state().unwrap()["inventory"]
+                    );
+                    assert_eq!(
+                        after.state().unwrap()["dungeon_reward_receipts"],
+                        before.state().unwrap()["dungeon_reward_receipts"]
+                    );
+                    assert_eq!(document(&mut db), before_doc);
+                    if variant == 1 {
+                        let after_global = store.account_snapshot(&account.id).unwrap();
+                        assert_eq!(
+                            after_global.globals["AdventureAccounts"][&account.id],
+                            before_global.globals["AdventureAccounts"][&account.id]
+                        );
+                    }
+                    continue;
+                }
+                let before = read_row(&mut db, id);
+                let snapshot = store.account_snapshot(&account.id).unwrap();
+                let before_doc = document(&mut db);
+                let (peer, _) = connection.as_mut().unwrap();
+                if name == "settlement-sql-fault" {
+                    assert!(expected.is_empty());
+                    assert!(!step["Error"].is_null());
+                    assert_eq!(step["SqlAttempts"], 1);
+                    assert_eq!(step["After"]["Runtime"]["SettlementPublished"], true);
+                    assert!(!step["After"]["Cards"]["Round"].is_null());
+                    let mut probe = IdleProbe::new();
+                    if variant == 0 {
+                        probe.enable_role(id);
+                    } else {
+                        probe.enable();
+                    }
+                    peer.send(46, &body);
+                    let mut byte = [0];
+                    match peer.stream.read(&mut byte) {
+                        Ok(0) => {}
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+                            ) => {}
+                        other => {
+                            panic!("actual C46 SQL fault must close without result: {other:?}")
+                        }
+                    }
+                    assert_eq!(probe.attempts(), 1);
+                    drop(probe);
+                    let (peer, host) = connection.take().unwrap();
+                    drop(peer);
+                    host.stop();
+                    let after = read_row(&mut db, id);
+                    assert_eq!(after, before);
+                    let saved = store.account_snapshot(&account.id).unwrap();
+                    assert_eq!(saved.revision, snapshot.revision);
+                    assert_eq!(saved.globals, snapshot.globals);
+                    assert_eq!(document(&mut db), before_doc);
+                    final_assets = Some(after);
+                    sql_faults += 1;
+                    continue;
+                }
+                if matches!(name, "settlement-N35-fault" | "layout-N261-fault") {
+                    assert_eq!(step["Rejected"], 1);
+                    assert_eq!(step["Error"], "IOException");
+                    let boundary = if variant == 2 { (0, 37) } else { (1, 70) };
+                    if variant == 2 {
+                        assert!(expected.iter().any(|f| packet_key(f) == (0, 34)));
+                        assert!(expected.iter().all(|f| packet_key(f) != (0, 35)));
+                    } else {
+                        assert_eq!(
+                            expected.iter().map(|f| packet_key(f)).collect::<Vec<_>>(),
+                            vec![(1, 70)]
+                        );
+                        let source_round = &step["After"]["Cards"]["Round"];
+                        assert!(source_round["PublishedFree"].get(id.to_string()).is_none());
+                        assert!(source_round["PublishedPaid"].get(id.to_string()).is_none());
+                        assert_eq!(
+                            source_round["FreeOwners"],
+                            step["Before"]["Cards"]["Round"]["FreeOwners"]
+                        );
+                        assert_eq!(
+                            source_round["PaidOwners"],
+                            step["Before"]["Cards"]["Round"]["PaidOwners"]
+                        );
+                    }
+                    peer.send(op, &body);
+                    let mut frames = Vec::new();
+                    loop {
+                        let frame = peer.read();
+                        let key = packet_key(&frame);
+                        frames.push(frame);
+                        if key == boundary {
+                            break;
+                        }
+                        assert!(frames.len() < 128);
+                    }
+                    // Actual TCP close after the relevant source prefix, not a
+                    // claim that the OS rejected the next particular write.
+                    assert_eq!(
+                        require(&frames, boundary.0, boundary.1),
+                        require(&expected, boundary.0, boundary.1)
+                    );
+                    peer.stream.shutdown(std::net::Shutdown::Both).unwrap();
+                    let (peer, host) = connection.take().unwrap();
+                    drop(peer);
+                    host.stop();
+                    let after = read_row(&mut db, id);
+                    if variant == 2 {
+                        let delta = step["After"]["RoleExp"].as_u64().unwrap()
+                            - step["Before"]["RoleExp"].as_u64().unwrap();
+                        assert!(delta > 0);
+                        assert_eq!(
+                            after.effective_experience().unwrap()
+                                - before.effective_experience().unwrap(),
+                            delta
+                        );
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().revision,
+                            snapshot.revision + 1
+                        );
+                    } else {
+                        assert_eq!(after, before);
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().revision,
+                            snapshot.revision
+                        );
+                    }
+                    assert_eq!(document(&mut db), before_doc);
+                    final_assets = Some(after);
+                    transport_faults += 1;
+                    continue;
+                }
+                let frames = peer.command(op, &body);
+                let after = read_row(&mut db, id);
+                match name {
+                    "entry" => assert_eq!(require(&frames, 1, 16), require(&expected, 1, 16)),
+                    "kill" => {
+                        require(&frames, 0, 38);
+                        require(&frames, 0, 37);
+                        kills += 1;
+                    }
+                    "settle" => {
+                        let reward = require(&frames, 0, 35);
+                        let num = |offset: usize| {
+                            u32::from_le_bytes(reward[offset..offset + 4].try_into().unwrap())
+                        };
+                        frozen = Some((num(168), num(164), num(188), num(199)));
+                        assert_eq!(num(199), 4000);
+                        let delta = step["After"]["RoleExp"].as_u64().unwrap()
+                            - step["Before"]["RoleExp"].as_u64().unwrap();
+                        assert_eq!(
+                            after.effective_experience().unwrap()
+                                - before.effective_experience().unwrap(),
+                            delta
+                        );
+                    }
+                    "scroll" | "layout" => {
+                        assert_eq!(require(&frames, 1, op), require(&expected, 1, op))
+                    }
+                    "free" | "paid" => {
+                        let (free, amount, paid, cost) = frozen.unwrap();
+                        let (item, delta) = if name == "free" {
+                            (free, i64::from(amount))
+                        } else {
+                            (paid, -i64::from(cost))
+                        };
+                        assert_eq!(require(&frames, 1, 71)[0], 1);
+                        assert_eq!(gold(&after) - gold(&before), delta);
+                        assert_eq!(item_count(&after, item) - item_count(&before, item), 1);
+                    }
+                    "reopen-layout" => {
+                        assert_eq!(
+                            frames.iter().map(|f| packet_key(f)).collect::<Vec<_>>(),
+                            expected.iter().map(|f| packet_key(f)).collect::<Vec<_>>()
+                        );
+                        for (class, opcode) in [(1, 70), (0, 261)] {
+                            assert_eq!(
+                                require(&frames, class, opcode),
+                                require(&expected, class, opcode)
+                            );
+                        }
+                        let owners = require(&frames, 1, 71);
+                        // C70 resends the full two adopted owners. Random reward
+                        // IDs are verified against this native round, not copied from C#.
+                        let (_, _, paid, _) = frozen.unwrap();
+                        assert_eq!(&owners[..8], &[1, 0, 255, 0, 0, 255, 0, 2]);
+                        assert_eq!(u32::from_le_bytes(owners[16..20].try_into().unwrap()), paid);
+                        assert_eq!(u32::from_le_bytes(owners[20..24].try_into().unwrap()), 1);
+                        assert_eq!(owners[24], 0);
+                        assert_eq!(&owners[25..], &[255, 255, 0, 0].repeat(6));
+                        if let Some(previous) = first_reopened.as_ref() {
+                            assert_eq!(owners, previous.as_slice());
+                        } else {
+                            first_reopened = Some(owners.to_vec());
+                        }
+                        assert_eq!(before, after);
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().revision,
+                            snapshot.revision
+                        );
+                        assert_eq!(document(&mut db), before_doc);
+                        reopened += 1;
+                    }
+                    "old-result" | "old-ui" => {
+                        assert_eq!(
+                            frames.iter().map(|f| packet_key(f)).collect::<Vec<_>>(),
+                            expected.iter().map(|f| packet_key(f)).collect::<Vec<_>>()
+                        );
+                        if name == "old-ui" {
+                            assert_eq!(require(&frames, 1, op), require(&expected, 1, op));
+                        }
+                        assert_eq!(before, after);
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().revision,
+                            snapshot.revision
+                        );
+                        assert_eq!(document(&mut db), before_doc);
+                    }
+                    "deselect" | "town" | "area" | "movement" | "gate" | "load" | "move" => {}
+                    _ => panic!("unexpected settlement recovery step {name}"),
+                }
+            }
+            let (peer, host) = connection.take().unwrap();
+            drop(peer);
+            host.stop();
+        }
+        assert_eq!(kills, 128);
+        assert_eq!(sql_faults, 2);
+        assert_eq!(transport_faults, 2);
+        assert_eq!(reopened, 2);
+        println!(
+            "NATIVE_ORDINARY_SETTLEMENT_RECOVERY_TCP_PASS families=4 kills=128 C46-role-world-SQL-real-EOF=true C46-N35-source-failure-native-close-after-N37=true C70-repeat-frozen-owners=true C70-N261-source-failure-native-close-after-ACK70=true relog-stale-C46-69-70-no-write=true"
+        );
+    }
+
+    #[test]
     #[ignore = "actual source C37 full first/replay/late frames, native TCP disconnect and persistent restart; Actions only"]
     fn actual_source_ordinary_three_loading_lifecycle_tcp() {
         let source = source();
@@ -2929,6 +3753,7 @@ mod host_tcp {
         let mut kills = 0;
         let mut source_faults = 0;
         let mut emotion_failures = 0;
+        let mut ineligible_kills = 0;
         for family in families {
             let variant = family["Variant"].as_u64().unwrap();
             println!("mastery variant {variant} initial C4");
@@ -2976,6 +3801,11 @@ mod host_tcp {
                     data["Extra"].as_u64().unwrap_or(0),
                     data["Capsule"].as_u64().unwrap_or(0),
                 )
+            };
+            let no_personal_ledger_entry = || {
+                let snap = store.account_snapshot(&account.id).unwrap();
+                let data = &snap.globals["AdventureAccounts"][&account.id];
+                data["MasteryByCharacter"].get(id.to_string()).is_none()
             };
             let source_emotions = || {
                 let snap = store.account_snapshot(&account.id).unwrap();
@@ -3194,6 +4024,14 @@ mod host_tcp {
                         before.effective_experience().unwrap()
                     );
                     assert_eq!(read_row(&mut db, id).level, 100);
+                    if variant == 3 {
+                        assert_eq!(authority().0, 0);
+                        assert!(no_personal_ledger_entry());
+                        if matches!(name, "kill" | "settle") {
+                            assert!(authority().1 > before_authority.1);
+                            assert!(authority().2 > before_authority.2);
+                        }
+                    }
                     if matches!(name, "repeat-kill" | "repeat-settle") {
                         assert_eq!(authority(), before_authority);
                         assert_eq!(
@@ -3216,6 +4054,9 @@ mod host_tcp {
                         if name == "kill" {
                             require(&frames, 0, 38);
                             kills += 1;
+                            if variant == 3 {
+                                ineligible_kills += 1;
+                            }
                         }
                         if name == "settle" {
                             require(&frames, 0, 34);
@@ -3244,6 +4085,10 @@ mod host_tcp {
                 .unwrap();
             assert_eq!(authority(), expected_authority(last));
             assert_eq!(authority().0, family["FinalMastery"].as_u64().unwrap());
+            if variant == 3 {
+                assert_eq!(authority().0, 0);
+                assert!(no_personal_ledger_entry());
+            }
             if variant == 1 {
                 assert_eq!(
                     authority(),
@@ -3303,11 +4148,12 @@ mod host_tcp {
                 host.stop();
             }
         }
-        assert_eq!(kills, 96);
+        assert_eq!(kills, 128);
+        assert_eq!(ineligible_kills, 32);
         assert_eq!(source_faults, 2);
         assert_eq!(emotion_failures, 1);
         println!(
-            "NATIVE_ORDINARY_MASTERY_HOST_TCP_PASS families=3 kills=96 eligible100=true N37-authority-display=true saturation=true C39-world-close=true source-C46-N37-failure=true native-close-after-N34=true emotion57-independent-reject-retry=true fresh-relog=true"
+            "NATIVE_ORDINARY_MASTERY_HOST_TCP_PASS families=4 kills=128 eligible100=true ineligible100-team-only=true N37-authority-display=true saturation=true C39-world-close=true source-C46-N37-failure=true native-close-after-N34=true emotion57-independent-reject-retry=true fresh-relog=true"
         );
     }
 
@@ -3342,6 +4188,20 @@ mod host_tcp {
         dungeon_entry_denial(9, 8, "DungeonNineFatigue", true);
         base_loot_tapes(9, "DungeonNine", 55);
         run_source_dungeon_base(9, 55, 7);
+    }
+    #[test]
+    #[ignore = "source full-width dungeon1000 entry, selector, loading, loot, cards and physical TCP/MySQL; Actions only"]
+    fn actual_source_dungeon_thousand_complete_tcp() {
+        dungeon_entry_denial(1000, 14, "DungeonThousandLow", false);
+        dungeon_entry_denial(1000, 14, "DungeonThousandFatigue", true);
+        base_loot_tapes(1000, "DungeonThousand", 63);
+        run_source_dungeon_base(1000, 63, 7);
+    }
+    fn dungeon_request(dungeon: u32, difficulty: u8) -> [u8; 5] {
+        let mut body = [0; 5];
+        body[..4].copy_from_slice(&dungeon.to_le_bytes());
+        body[4] = difficulty;
+        body
     }
     fn base_loot_tapes(dungeon: u32, source_key: &str, expected_actors: usize) {
         use dof100_native_host::ordinary3_combat::{LootContext, roll_loot};
@@ -3430,6 +4290,7 @@ mod host_tcp {
             7 => "DungeonSeven",
             8 => "DungeonEight",
             9 => "DungeonNine",
+            1000 => "DungeonThousand",
             _ => panic!("unexpected source base route"),
         }];
         assert_eq!(family["OnEntryCandidates"], json!([]));
@@ -3472,7 +4333,8 @@ mod host_tcp {
                     && row["Dungeon"] != 6
                     && row["Dungeon"] != 7
                     && row["Dungeon"] != 8
-                    && row["Dungeon"] != 9)
+                    && row["Dungeon"] != 9
+                    && row["Dungeon"] != 1000)
                 .all(
                     |row| !dof100_native_host::ordinary_catalog::native_ordinary(
                         row["Dungeon"].as_u64().unwrap() as u32
@@ -3520,7 +4382,7 @@ mod host_tcp {
         let (mut peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
         peer.command(1715, &[]);
         let before = read_row(&mut db, id);
-        let rejected = peer.command(16, &[dungeon as u8, 0, 0, 0, 0]);
+        let rejected = peer.command(16, &dungeon_request(dungeon, 0));
         assert_eq!(require(&rejected, 1, 16), &[0, 20, 0]);
         assert_eq!(read_row(&mut db, id), before);
         peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
@@ -3542,6 +4404,9 @@ mod host_tcp {
             let op = step["Opcode"].as_u64().unwrap() as u16;
             let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
             let name = step["Name"].as_str().unwrap();
+            if name == "restart-select" {
+                break;
+            }
             let before = read_row(&mut db, id);
             let rev_before = store.account_snapshot(&account.id).unwrap().revision;
             let frames = if matches!(
@@ -3875,11 +4740,54 @@ mod host_tcp {
             paid_fault_attempts,
             family["PaidFaultAttempts"].as_u64().unwrap()
         );
-        if dungeon == 9 {
+        if matches!(dungeon, 9 | 1000) {
             assert_eq!((selector_count, rejected_progress), (2, 4));
         }
         drop(peer);
         host.stop();
+        if dungeon == 1000 {
+            let before = read_row(&mut db, id);
+            let source_step = steps.last().unwrap();
+            assert_eq!(source_step["Name"], "restart-select");
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let pending = Arc::new(PendingLogins::default());
+            let auth = AuthService::new(store.clone(), pending.clone());
+            let host = NativeGameServer::start_with_clock(
+                listener,
+                store.clone(),
+                pending,
+                NativeGameConfig {
+                    public_address: Ipv4Addr::LOCALHOST,
+                    relay_port: 20181,
+                    roster_slots: 50,
+                },
+                Arc::new(Clock(AtomicU64::new(now))),
+            )
+            .unwrap();
+            let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+            let after = read_row(&mut db, id);
+            assert_eq!(gold(&after), gold(&before));
+            assert_eq!(
+                after.effective_experience().unwrap(),
+                before.effective_experience().unwrap()
+            );
+            assert_eq!(
+                after.state().unwrap()["fatigue"],
+                before.state().unwrap()["fatigue"]
+            );
+            assert_eq!(
+                after.state().unwrap()["inventory"],
+                before.state().unwrap()["inventory"]
+            );
+            assert_eq!(
+                after.state().unwrap()["dungeon_reward_receipts"],
+                before.state().unwrap()["dungeon_reward_receipts"]
+            );
+            drop(peer);
+            host.stop();
+            println!("NATIVE_ORDINARY_DUNGEON1000_RELOG_TCP_PASS assets-and-receipts=true");
+        }
         println!(
             "NATIVE_ORDINARY_DUNGEON{dungeon}_TCP_PASS directory={} kills={kills} rooms={} actual-pickup=true fixed-normal=true paid-fatigue=1 repeat-kill=true repeat-clear=true repeat-card=true exit-original-position=true entry-sql-fault-attempts={sql_fault_attempts} pickup-sql-fault-attempts={pickup_fault_attempts} card-sql-fault-attempts={card_fault_attempts} paid-sql-fault-attempts={paid_fault_attempts} selectors-no-run={selector_count} stale-or-phase-guards={rejected_progress}",
             entries.len(),
@@ -3940,7 +4848,7 @@ mod host_tcp {
             assert_eq!(before.state().unwrap()["fatigue"], 0);
         }
         let rev = store.account_snapshot(&account.id).unwrap().revision;
-        let frames = peer.command(16, &[dungeon as u8, 0, 0, 0, 0]);
+        let frames = peer.command(16, &dungeon_request(dungeon, 0));
         let source_frames = low["Frames"]
             .as_array()
             .unwrap()

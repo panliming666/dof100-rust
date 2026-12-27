@@ -218,6 +218,64 @@ impl NativeMysqlStore {
         })
     }
 
+    /// C507 action203 consumes one collection voucher and registers exactly
+    /// its account face at the same native world CAS boundary.
+    pub(crate) fn save_native_emote_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        item: i64,
+        now: i64,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|r| r.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if next.account_id != expected.account.id || source_cera(before)? != source_cera(next)? {
+            return Err(StoreError::InvalidRecord);
+        }
+        let skin = crate::instant_emotes::face(item).ok_or(StoreError::InvalidRecord)?;
+        let mut globals = expected.globals.clone();
+        let previous = globals
+            .get("AdventureAccounts")
+            .and_then(|v| v.get(&expected.account.id));
+        let mut data = crate::adventure_account::normalized_account(previous, now)?;
+        let mut emotes = crate::skins::read_emotes(&expected.globals, &expected.account.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        let owned = emotes.account.get_or_insert_with(Vec::new);
+        if owned.len() == usize::from(u16::MAX) || owned.contains(&skin) {
+            return Err(StoreError::InvalidRecord);
+        }
+        owned.push(skin);
+        let selected = data["Emotes"]
+            .get("Selected")
+            .cloned()
+            .unwrap_or(Value::Null);
+        data["Emotes"] = serde_json::json!({"Account": owned, "Selected":selected});
+        let data = crate::adventure_account::account_challenges(previous, &data, now)?;
+        if globals.get("AdventureAccounts").is_none() {
+            globals["AdventureAccounts"] = serde_json::json!({});
+        }
+        globals["AdventureAccounts"]
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .insert(expected.account.id.clone(), data);
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     /// ReceiveMail's character receipt and shared account Cera are one
     /// SaveFile boundary. The mailbox document is deliberately independent.
     pub fn save_mail_wallet_stage(
@@ -321,6 +379,38 @@ impl NativeMysqlStore {
             &globals,
             true,
             CeraSaveMode::MirrorDebitedOwner,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
+    /// Original C18 removes only from the selected owner's fresh bag and its
+    /// canonical fixed-material pool. This boundary cannot mint a balance.
+    pub(crate) fn save_native_bag_delete_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        remaining: &[i64; 12],
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|r| r.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if source_cera(before)? != source_cera(next)? {
+            return Err(StoreError::InvalidRecord);
+        }
+        let globals = crate::bag_delete::remaining_globals(expected, &next.account_id, remaining)?;
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
         )?;
         Ok(PreparedSessionCommand {
             snapshot: result.snapshot,

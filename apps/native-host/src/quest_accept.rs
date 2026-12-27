@@ -11,7 +11,10 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -137,12 +140,14 @@ pub struct AcceptResult {
     pub ack: Vec<u8>,
     pub refresh: bool,
     pub saved: Option<PreparedSessionCommand>,
+    pub reset_accepted: Option<Vec<u32>>,
 }
 fn fail(code: u8) -> AcceptResult {
     AcceptResult {
         ack: vec![0, code, 0],
         refresh: false,
         saved: None,
+        reset_accepted: None,
     }
 }
 fn success(id: u32) -> Vec<u8> {
@@ -161,6 +166,54 @@ pub fn execute(
     body: &[u8],
     now: i64,
 ) -> Result<AcceptResult, StoreError> {
+    let events = BTreeSet::new();
+    execute_scoped(
+        store,
+        AcceptScope {
+            row,
+            account,
+            current,
+            phase,
+            body,
+            now,
+            authority: None,
+            session_accepted: None,
+            environment: &QuestEnvironment {
+                visible_events: &events,
+                sanctuary_week: -1,
+            },
+        },
+    )
+}
+
+pub struct AcceptScope<'a> {
+    pub row: Option<&'a CharacterRecord>,
+    pub account: Option<&'a str>,
+    pub current: bool,
+    pub phase: &'a str,
+    pub body: &'a [u8],
+    pub now: i64,
+    pub authority: Option<&'a crate::selection_session::RequestedRoster>,
+    pub session_accepted: Option<&'a [u32]>,
+    pub environment: &'a QuestEnvironment<'a>,
+}
+
+pub fn execute_scoped(
+    store: &NativeMysqlStore,
+    scope: AcceptScope<'_>,
+) -> Result<AcceptResult, StoreError> {
+    use crate::selection_switch::source_selected_physical;
+    let AcceptScope {
+        row,
+        account,
+        current,
+        phase,
+        body,
+        now,
+        authority,
+        session_accepted,
+        environment,
+    } = scope;
     let (Some(row), Some(account), Some(raw)) = (row, account, body.get(2..4)) else {
         return Ok(fail(20));
     };
@@ -169,22 +222,26 @@ pub fn execute(
     }
     let id = u32::from(u16::from_le_bytes(raw.try_into().expect("two bytes")));
     let catalog = NativeQuestCatalog::pinned()?;
-    if !catalog.manual_acceptance_scope(id) {
+    let logical = authority.map_or(row, |a| &a.row);
+    let state = logical.state()?;
+    let previous = accepted_ids(&state)?;
+    let done_list = ids(&state, "completed_quests")?;
+    let done = done_list.iter().copied().collect::<BTreeSet<_>>();
+    if !catalog.acceptance_plain_scope(id)
+        && (catalog.knows_quest(id) || !previous.contains(&id) && !done.contains(&id))
+    {
         return Ok(fail(20));
     }
     let faction = (3870..=3874).contains(&id);
     if faction && phase != "Town" {
         return Ok(fail(7));
     }
-    let state = row.state()?;
-    let done = ids(&state, "completed_quests")?
-        .into_iter()
-        .collect::<BTreeSet<_>>();
-    if !catalog.acceptance_character_eligible(row, id)? || !historical_eligible(row, id, &done)? {
+    if !catalog.acceptance_character_eligible(logical, id)?
+        || !historical_eligible(logical, id, &done)?
+    {
         return Ok(fail(20));
     }
-    let mut active = accepted_ids(&state)?;
-    let previous = active.clone();
+    let mut active = session_accepted.unwrap_or(&previous).to_vec();
     let completed = done.contains(&id);
     let repeated = active.contains(&id);
     if completed {
@@ -192,78 +249,121 @@ pub fn execute(
             active.remove(index);
         }
     } else {
-        let events = BTreeSet::new();
-        let env = QuestEnvironment {
-            visible_events: &events,
-            sanctuary_week: -1,
-        };
-        if !catalog.accept_conditions(row, id, &env)? {
+        if !catalog.accept_conditions(logical, id, environment)? {
             return Ok(fail(20));
         }
         if !repeated {
             active.push(id);
         }
         catalog.append_accept_steps(&mut active, &done);
-        // Source repeat may auto-hand-in a pending event child in town. Do not
-        // present an ACK-only success before that separate transaction exists.
+        // A not-yet-earned story event remains an ordinary repeat ACK;
+        // the actually ready auto-hand-in is still a distinct unsupported
+        // transaction and must not be represented as an ACK-only completion.
         if repeated
             && phase == "Town"
-            && catalog.next_accept_step(id, &done).is_some_and(|s| {
-                matches!(
-                    s,
-                    3609 | 3610
-                        | 5149
-                        | 3613
-                        | 3472
-                        | 3474
-                        | 3817
-                        | 3680
-                        | 3687
-                        | 3688
-                        | 3689
-                        | 3693
-                        | 3763
-                        | 3767
-                )
-            })
+            && let Some(step) = catalog.next_accept_step(id, &done)
+            && matches!(
+                step,
+                3609 | 3610
+                    | 5149
+                    | 3613
+                    | 3472
+                    | 3474
+                    | 3817
+                    | 3680
+                    | 3687
+                    | 3688
+                    | 3689
+                    | 3693
+                    | 3763
+                    | 3767
+            )
+            && active.contains(&step)
         {
-            return Ok(fail(20));
+            let mut prospective = logical.clone();
+            let mut root = state.clone();
+            root["accepted_quests"] = json!(active);
+            prospective.state_json = root.to_string();
+            let progress = NativeQuestProgressView::new(
+                &prospective,
+                catalog,
+                NativeQuestProgressCatalog::pinned()?,
+                now,
+            )?;
+            let effective = catalog.effective_completed(logical)?.into_iter().collect();
+            if catalog.requirements_state(id, &effective)
+                && catalog.acceptance_character_eligible(logical, step)?
+                && progress.remaining(step)? == 0
+            {
+                return Ok(fail(20));
+            }
         }
     }
     let mut result = AcceptResult {
         ack: if completed { fail(20).ack } else { success(id) },
         refresh: completed || !repeated,
         saved: None,
+        reset_accepted: Some(previous.clone()),
     };
     if active == previous {
         return Ok(result);
     }
     let attempt = (|| {
         let snapshot = store.account_snapshot(account)?;
-        if !snapshot.characters.iter().any(|r| r == row) {
+        if crate::selection_session::fixed_view_revision(&snapshot, account)?
+            != authority.and_then(|a| a.fixed_revision)
+        {
+            return Err(StoreError::RevisionConflict);
+        }
+        let before = snapshot
+            .characters
+            .iter()
+            .find(|p| p.id == row.id)
+            .ok_or(StoreError::RevisionConflict)?;
+        if source_selected_physical(&snapshot, logical)? != *before
+            || (row != before && source_selected_physical(&snapshot, row)? != *before)
+        {
             return Err(StoreError::RevisionConflict);
         }
         let mut next = state;
         next["accepted_quests"] = json!(active);
-        if faction && !previous.contains(&id) && !completed {
-            if row.level < 85
-                || !catalog.requirements_state(id, &done)
-                || active.iter().filter(|q| (3870..=3874).contains(*q)).count() != 1
+        for added in active.iter().copied().filter(|q| !previous.contains(q)) {
+            if added == 5654
+                || dof100_domain::native_pet_quest_step_metadata::pet_quest_source_step(added)
+                    .is_some()
             {
                 return Ok(None);
             }
-            next["faction_choice"] = json!(id);
+            if (3870..=3874).contains(&added) {
+                let effective = catalog.effective_completed(logical)?.into_iter().collect();
+                if row.level < 85
+                    || !catalog.acceptance_character_eligible(logical, added)?
+                    || !catalog.requirements_state(added, &effective)
+                    || !crate::quests::faction_visible(
+                        &logical.state()?,
+                        added,
+                        &previous,
+                        &done_list,
+                    )
+                    || active.iter().filter(|q| (3870..=3874).contains(*q)).count() != 1
+                {
+                    return Ok(None);
+                }
+                next["faction_choice"] = json!(added);
+            }
         }
-        let mut candidate = row.clone();
+        let mut candidate = logical.clone();
         candidate.state_json = next.to_string();
+        let candidate = source_selected_physical(&snapshot, &candidate)?;
         let candidate =
-            crate::selection_switch::commit_projection(&snapshot, row, &candidate, now)?;
+            crate::selection_switch::commit_projection(&snapshot, before, &candidate, now)?;
         store
             .save_native_character_no_cera_delta_stage(&snapshot, &candidate)
             .map(Some)
     })();
     match attempt {
         Ok(Some(saved)) => {
+            result.reset_accepted = Some(accepted_ids(&saved.character.state()?)?);
             result.saved = Some(saved);
             Ok(result)
         }
@@ -271,7 +371,9 @@ pub fn execute(
             if completed {
                 Ok(result)
             } else {
-                Ok(fail(20))
+                let mut rejected = fail(20);
+                rejected.reset_accepted = Some(previous);
+                Ok(rejected)
             }
         }
         Err(error) => Err(error),
@@ -283,19 +385,26 @@ pub fn snapshot_packets(
     row: &CharacterRecord,
     now: i64,
 ) -> Result<Vec<EntryPacket>, StoreError> {
-    let catalog = NativeQuestCatalog::pinned()?;
     let runtime = crate::inventory::runtime_row(snapshot, row, now)?;
-    let progress = NativeQuestProgressView::new(
-        &runtime,
-        catalog,
-        NativeQuestProgressCatalog::pinned()?,
-        now,
-    )?;
     let events = BTreeSet::new();
-    let env = QuestEnvironment {
-        visible_events: &events,
-        sanctuary_week: -1,
-    };
+    snapshot_packets_logical(
+        &runtime,
+        now,
+        &QuestEnvironment {
+            visible_events: &events,
+            sanctuary_week: -1,
+        },
+    )
+}
+
+fn snapshot_packets_logical(
+    row: &CharacterRecord,
+    now: i64,
+    env: &QuestEnvironment<'_>,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let catalog = NativeQuestCatalog::pinned()?;
+    let progress =
+        NativeQuestProgressView::new(row, catalog, NativeQuestProgressCatalog::pinned()?, now)?;
     let packet = |opcode, body, compressed| EntryPacket {
         class: 0,
         opcode,
@@ -308,11 +417,64 @@ pub fn snapshot_packets(
         packet(342, catalog.completed342_body(row)?, true),
         packet(
             21,
-            catalog
-                .entry_view(&runtime, &env)?
-                .available_quest21()
-                .to_vec(),
+            catalog.entry_view(row, env)?.available_quest21().to_vec(),
             false,
         ),
     ])
+}
+
+pub struct AcceptPublication<'a> {
+    pub selected: &'a mut Option<CharacterRecord>,
+    pub owner_snapshot: &'a mut Option<NativeAccountSnapshot>,
+    pub roster: &'a mut [CharacterRecord],
+    pub authority: &'a mut BTreeMap<u16, crate::selection_session::RequestedRoster>,
+    pub accepted: &'a mut Vec<u32>,
+    pub now: i64,
+    pub environment: &'a QuestEnvironment<'a>,
+}
+
+impl AcceptResult {
+    /// PersistAcceptedQuests resets the active list to Selected on failure,
+    /// replaces only the selected roster entry on success, then sends C31.
+    /// Completed-task refresh must retain the stale Selected if save failed.
+    pub fn publish(
+        self,
+        publication: AcceptPublication<'_>,
+        mut send: impl FnMut(EntryPacket) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        let io = std::io::Error::other;
+        if let Some(accepted) = self.reset_accepted {
+            *publication.accepted = accepted;
+        }
+        if let Some(saved) = self.saved {
+            let row = saved.character;
+            let view =
+                crate::selection_session::RequestedRoster::from_physical(&saved.snapshot, &row)
+                    .map_err(io)?;
+            if let Some(cached) = publication.roster.iter_mut().find(|r| r.id == row.id) {
+                *cached = row.clone();
+            }
+            publication.authority.insert(row.id, view);
+            *publication.selected = Some(row);
+            *publication.owner_snapshot = Some(saved.snapshot);
+        }
+        send(EntryPacket {
+            class: 1,
+            opcode: 31,
+            body: self.ack,
+            compressed: false,
+        })?;
+        if self.refresh
+            && let Some(row) = publication.selected.as_ref()
+        {
+            let logical = publication.authority.get(&row.id).map_or(row, |a| &a.row);
+            for packet in
+                snapshot_packets_logical(logical, publication.now, publication.environment)
+                    .map_err(io)?
+            {
+                send(packet)?;
+            }
+        }
+        Ok(())
+    }
 }

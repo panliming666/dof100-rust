@@ -52,12 +52,10 @@ fn plain_state(row: &CharacterRecord) -> Result<Value, StoreError> {
     // Avatar, dye, pet and ordinary seal records use their native layouts.
     // Remaining appearance systems need their codecs before admission;
     // never discard their saved actor fields.
-    for key in [
-        "skin_choices_cn",
-        "talismans",
-        "worn_talismans",
-        "avatar_tints",
-    ] {
+    if !crate::skins::emote_only_role_choices(&state) {
+        return Err(StoreError::InvalidRecord);
+    }
+    for key in ["talismans", "worn_talismans", "avatar_tints"] {
         if let Some(value) = state.get(key) {
             if !value.is_null()
                 && !value.as_object().is_some_and(|v| v.is_empty())

@@ -5,6 +5,22 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// The account ledger is the original persistent Emotes field; malformed
+/// ledgers never grant a face.
+pub(crate) fn read_emotes(globals: &Value, account: &str) -> Option<InstantEmotes> {
+    let raw = globals
+        .get("AdventureAccounts")
+        .and_then(|v| v.get(account))
+        .and_then(|v| v.get("Emotes"));
+    match raw.filter(|v| !v.is_null()) {
+        None => Some(InstantEmotes::default()),
+        Some(v) => serde_json::from_value::<InstantEmotes>(v.clone())
+            .ok()
+            .filter(InstantEmotes::valid),
+    }
+}
+
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default, Deserialize, Serialize)]
@@ -12,6 +28,17 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct InstantEmotes {
     pub account: Option<Vec<i32>>,
     pub selected: Option<BTreeMap<i32, Option<Vec<i32>>>>,
+}
+/// Native type3 choices do not project into actor equipment bytes. Other
+/// nonempty categories still require their own mutation/appearance coverage.
+pub(crate) fn emote_only_role_choices(state: &Value) -> bool {
+    state.get("skin_choices_cn").is_none_or(|value| {
+        value.is_null()
+            || value.as_array().is_some_and(|v| v.is_empty())
+            || value
+                .as_object()
+                .is_some_and(|v| v.keys().all(|k| k == "3"))
+    })
 }
 pub struct SkinPacket {
     pub opcode: u16,
@@ -33,7 +60,7 @@ fn request_frame(id: i32) -> bool {
     matches!(id,50000..=50008|440000000..=440000003)
 }
 impl InstantEmotes {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         self.account.as_ref().is_none_or(|v| {
             v.len() <= usize::from(u16::MAX)
                 && v.iter().all(|&id| id > 0)
@@ -88,11 +115,30 @@ pub fn skin_packets(
     catalog: &AradCatalog,
     old: Option<&InstantEmotes>,
 ) -> Result<Vec<SkinPacket>, StoreError> {
+    skin_packets_for(row, catalog, old, 0..=4)
+}
+pub(crate) fn emote_packets(
+    row: &CharacterRecord,
+    catalog: &AradCatalog,
+    old: Option<&InstantEmotes>,
+) -> Result<Vec<SkinPacket>, StoreError> {
+    skin_packets_for(row, catalog, old, 3..=3)
+}
+fn skin_packets_for(
+    row: &CharacterRecord,
+    catalog: &AradCatalog,
+    old: Option<&InstantEmotes>,
+    kinds: std::ops::RangeInclusive<u8>,
+) -> Result<Vec<SkinPacket>, StoreError> {
     let state = row.state()?;
     let old = old.filter(|v| v.valid());
-    let trained = weapon_trained(row, &state)?;
+    let trained = if kinds.contains(&4) {
+        weapon_trained(row, &state)?
+    } else {
+        false
+    };
     let mut result = Vec::with_capacity(10);
-    for kind in 0..=4u8 {
+    for kind in kinds {
         let list = catalog
             .skins
             .iter()

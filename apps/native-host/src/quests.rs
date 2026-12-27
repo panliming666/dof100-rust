@@ -633,6 +633,18 @@ impl NativeQuestCatalog {
             && !matches!(id,5654|2636|2941|3273|20737|20738|17000..=17004|8891..=8893|8736..=8746|16001|12435|2670..=2679|4740..=4745|6592..=6594|20698..=20701|12443..=12461|12486..=12497)
         )
     }
+    /// C31's ordinary persistence path has no grade restriction. Keep only
+    /// handlers with their own unimplemented receipt or location guard closed.
+    pub(crate) fn acceptance_plain_scope(&self, id: u32) -> bool {
+        self.rows.iter().find(|q|q.id==id).is_some_and(|q|
+            q.chain != 10
+            && q.event==0 && !q.event_only
+            && !matches!(id,5654|2636|2941|3273|20737|20738|17000..=17004|8891..=8893|8736|8744|8746|16001|12435|2670..=2679|4740..=4745|6592..=6594|20698..=20701|12443..=12461|12486..=12497)
+        )
+    }
+    pub(crate) fn knows_quest(&self, id: u32) -> bool {
+        self.rows.iter().any(|q| q.id == id)
+    }
     pub(crate) fn acceptance_character_eligible(
         &self,
         row: &CharacterRecord,
@@ -650,23 +662,55 @@ impl NativeQuestCatalog {
         id: u32,
         env: &QuestEnvironment<'_>,
     ) -> Result<bool, StoreError> {
-        // Existing accepted quests bypass only the offer/range/prerequisite
-        // checks, not the source character/step/faction/completion checks.
+        // CanAccept is not the displayed Available list: the original also
+        // accepts legal hidden/system tasks, and retains an unknown old active
+        // ID. Known active tasks bypass the new offer gates only.
         let state = row.state()?;
         let active_list = accepted_ids(&state)?;
         let active = active_list.iter().copied().collect::<BTreeSet<_>>();
         let done_list = self.effective_completed(row)?;
         let done = done_list.iter().copied().collect::<BTreeSet<_>>();
-        if !faction_visible(&state, id, &active_list, &done_list)
-            || done.contains(&id)
-            || !self.step(id, &active, &done)
+        if !faction_visible(&state, id, &active_list, &done_list) {
+            return Ok(false);
+        }
+        if (17000..=17004).contains(&id)
+            && !(env.sanctuary_week >= 0
+                && env.sanctuary_week < 3
+                && (!matches!(id, 17001..=17003) || id - 17001 <= env.sanctuary_week as u32))
         {
+            return Ok(false);
+        }
+        let Some(q) = self.rows.iter().find(|q| q.id == id) else {
+            return Ok(active.contains(&id));
+        };
+        if done.contains(&id) || !self.step(id, &active, &done) {
             return Ok(false);
         }
         if active.contains(&id) {
             return Ok(true);
         }
-        Ok(self.available(row, env)?.contains(&id))
+        let title_hidden = q.grade == "`[title]`"
+            && matches!(id,6600..=6648|6546..=6548|6555..=6562|6649|6650|6754..=6759|8907..=8912|6713..=6718|6741..=6753|6760|8913|7009|8918|8727|7027|6511|6514|6538);
+        let books = ids(&state, "story_books")?;
+        if title_hidden
+            || q.grade == "`[sub]`" && self.parent(id).is_none()
+            || q.event_only
+            || q.event != 0 && !env.visible_events.contains(&q.event)
+            || q.book_item != 0 && !books.contains(&id)
+            || matches!(
+                q.grade.as_str(),
+                "`[automission]`" | "`[auto daily mission]`"
+            )
+            || self.daily.contains_key(&id)
+            || q.excluded.iter().any(|q| active.contains(q))
+            || northmyre(id) && active.iter().copied().any(northmyre)
+        {
+            return Ok(false);
+        }
+        let level = i32::from(row.level);
+        Ok(level >= q.min
+            && (level <= q.max || id == 6250 && done.contains(&3944) && !done.contains(&3989))
+            && self.requirements_state(id, &done))
     }
     pub(crate) fn append_accept_steps(&self, active: &mut Vec<u32>, done: &BTreeSet<u32>) {
         if active.contains(&8736)

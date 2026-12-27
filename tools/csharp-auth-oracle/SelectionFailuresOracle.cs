@@ -24,7 +24,22 @@ internal static class NativeSelectionFailuresOracle
         var cases=new List<object>();
         foreach(var target in targets)cases.Add(new{target.Stage,target.Variant,SqlTriggerPredicate=target.Predicate,Case=await NativeSelectionPacketsOracle.ReadCase(connection,log,output,prototype,target.Variant,target.Predicate,freshHighest:target.Stage=="Mail")});
         cases.Add(new{Stage="MailDocument",Variant=0,SqlTriggerPredicate="auction-mailbox document UPDATE rejected",Case=await NativeSelectionPacketsOracle.ReadCase(connection,log,output,prototype,0,freshHighest:true,rejectHighestDocument:true)});
+        var tcpCases=new List<object>();
+        foreach(var target in targets)tcpCases.Add(await NativeSelectionFaultTcpOracle.Read(connection,log,output,prototype,target.Stage,target.Variant,target.Predicate,freshHighest:target.Stage=="Mail"));
+        tcpCases.Add(await NativeSelectionFaultTcpOracle.Read(connection,log,output,prototype,"MailDocument",0,"auction-mailbox document UPDATE rejected",freshHighest:true,rejectDocument:true));
+        uint book=System.Text.Json.JsonSerializer.SerializeToElement(NativeSelectionMetadata.Read()).GetProperty("StoryQuests")[0].GetUInt32();
+        var extraTargets=new (string Stage,int Variant,string Predicate,bool WorldFault)[]{
+            ("DenseOre",8,$"JSON_CONTAINS({State("OLD","inventory")},'[[3,490023247,2]]')=1 AND JSON_CONTAINS({State("NEW","inventory")},'[[121,490023247,2]]')=1",false),
+            ("Medals",9,$"{State("OLD","medal_inventory")} IS NULL AND {State("NEW","medal_inventory")} IS NOT NULL",false),
+            ("SharedQuestCompleted",14,$"JSON_CONTAINS({State("NEW","completed_quests")},'3100')=1 AND COALESCE(JSON_CONTAINS({State("OLD","completed_quests")},'3100'),0)=0",false),
+            ("SharedQuestBooks",15,$"JSON_CONTAINS({State("NEW","story_books")},'{book}')=1 AND COALESCE(JSON_CONTAINS({State("OLD","story_books")},'{book}'),0)=0",false),
+            ("AdventureLogin",0,"JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.tcp_account.LoginDay')<>JSON_EXTRACT(OLD.globals_json,'$.AdventureAccounts.tcp_account.LoginDay')",true),
+            ("ChallengeRoster",0,"JSON_UNQUOTE(JSON_EXTRACT(OLD.globals_json,'$.AdventureAccounts.tcp_account.ChallengeState'))='' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.tcp_account.ChallengeState')))>0",true),
+            ("GuildSave",0,"NOT (JSON_EXTRACT(NEW.globals_json,'$.Guilds') <=> JSON_EXTRACT(OLD.globals_json,'$.Guilds'))",true)
+        };
+        var extraTcpCases=new List<object>();
+        foreach(var target in extraTargets)extraTcpCases.Add(await NativeSelectionFaultTcpOracle.Read(connection,log,output,prototype,target.Stage,target.Variant,target.Predicate,worldFault:target.WorldFault));
         Console.WriteLine($"CSHARP_SELECTION_FAILURES_SOURCE_PASS cases={cases.Count} failure=SQL-trigger path=actual-full-C4 attempts=field-specific");
-        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases};
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,TcpCases=tcpCases,ExtraTcpCases=extraTcpCases};
     }
 }

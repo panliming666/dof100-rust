@@ -236,6 +236,22 @@ jobs:
           require_marker CSHARP_ORDINARY_DUNGEON9_LOW_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_ORDINARY_DUNGEON9_FATIGUE_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_ORDINARY_DUNGEON9_LOOT_SOURCE_PASS artifacts/auth/source.log
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_thousand_complete_tcp ordinary-dungeon1000-tcp NATIVE_ORDINARY_DUNGEON1000_TCP_PASS
+          require_marker NATIVE_ORDINARY_DUNGEON1000_LOW_TCP_PASS artifacts/auth/ordinary-dungeon1000-tcp.log
+          require_marker NATIVE_ORDINARY_DUNGEON1000_FATIGUE_TCP_PASS artifacts/auth/ordinary-dungeon1000-tcp.log
+          require_marker NATIVE_ORDINARY_DUNGEON1000_LOOT_SOURCE_PASS artifacts/auth/ordinary-dungeon1000-tcp.log
+          require_marker CSHARP_ORDINARY_DUNGEON1000_TCP_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_ORDINARY_DUNGEON1000_LOW_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_ORDINARY_DUNGEON1000_FATIGUE_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_ORDINARY_DUNGEON1000_LOOT_SOURCE_PASS artifacts/auth/source.log
+          require_marker NATIVE_ORDINARY_DUNGEON1000_RELOG_TCP_PASS artifacts/auth/ordinary-dungeon1000-tcp.log
+          require_marker CSHARP_ORDINARY_DUNGEON1000_RELOG_SOURCE_PASS artifacts/auth/source.log
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_entry_transport_tcp ordinary-entry-transport-tcp NATIVE_ORDINARY_ENTRY_TRANSPORT_TCP_PASS
+          require_marker CSHARP_ORDINARY_ENTRY_TRANSPORT_SOURCE_PASS artifacts/auth/source.log
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_paid_publication_tcp ordinary-paid-publication-tcp NATIVE_ORDINARY_PAID_PUBLICATION_TCP_PASS
+          require_marker CSHARP_ORDINARY_PAID_PUBLICATION_SOURCE_PASS artifacts/auth/source.log
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_settlement_recovery_tcp ordinary-settlement-recovery-tcp NATIVE_ORDINARY_SETTLEMENT_RECOVERY_TCP_PASS
+          require_marker CSHARP_ORDINARY_SETTLEMENT_RECOVERY_SOURCE_PASS artifacts/auth/source.log
           parity ordinary3_session_transaction actual_csharp_ordinary_three_original_transport_failures_keep_each_prior_save ordinary3-publish-transaction NATIVE_ORDINARY3_PUBLISH_TRANSACTION_PASS
           parity ordinary3_session_transaction actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_new_grant ordinary3-receipt-transaction NATIVE_ORDINARY3_RECEIPT_TRANSACTION_PASS
           require_marker CSHARP_ORDINARY3_PUBLISH_SOURCE_PASS artifacts/auth/source.log
@@ -299,6 +315,64 @@ jobs:
           require_marker 'NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS mode=cross-role-fault selections=' artifacts/auth/selection-cross-role-tcp.log
           require_marker 'CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant=0' artifacts/auth/source.log
           require_marker 'CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant=1' artifacts/auth/source.log
+          parity selection_session_transaction actual_csharp_selection_all_stale_roster_native_tcp selection-stale-family-tcp NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=0 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=0' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=1 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=1' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=2 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=2' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=3 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=3' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=4 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=4' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=5 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=5' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=6 selections=' artifacts/auth/selection-stale-family-tcp.log
+          require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=6' artifacts/auth/source.log
+          parity selection_session_transaction selection_transport_tcp::actual_csharp_fragmented_and_half_native_tcp selection-native-transport-tcp NATIVE_SELECTION_TRANSPORT_TCP_CSHARP_PASS
+          require_marker CSHARP_SELECTION_TRANSPORT_TCP_SOURCE_PASS artifacts/auth/source.log
+          parity selection_session_transaction selection_transport_tcp::actual_native_long_partial_read_deadline_guard selection-native-transport-long NATIVE_SELECTION_TRANSPORT_LONG_PARTIAL_DIFFERENCE_PASS
+          require_marker CSHARP_SELECTION_TRANSPORT_LONG_PARTIAL_SOURCE_PASS artifacts/auth/source.log
+
+          parity selection_session_transaction selection_fault_tcp::actual_csharp_selection_independent_faults_native_tcp selection-native-fault-tcp NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Starter attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Starter variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Level attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Level variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Growth attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Growth variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Guide attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Guide variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=AcceptedAppend attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=AcceptedAppend variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=AcceptedRetain attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=AcceptedRetain variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Hunt:3458 attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Hunt:3458 variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Avatar attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Avatar variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=DailyFatigue attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=DailyFatigue variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Mail attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Mail variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=MailDocument attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=MailDocument variant=' artifacts/auth/source.log
+          parity selection_session_transaction selection_fault_tcp::actual_csharp_selection_additional_faults_native_tcp selection-native-fault-extra-tcp NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=DenseOre attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=DenseOre variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Medals attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Medals variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=SharedQuestCompleted attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=SharedQuestCompleted variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=SharedQuestBooks attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=SharedQuestBooks variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=AdventureLogin attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=AdventureLogin variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=ChallengeRoster attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=ChallengeRoster variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=GuildSave attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=GuildSave variant=' artifacts/auth/source.log
           require_marker CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_STALE_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS
