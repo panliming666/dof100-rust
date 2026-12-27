@@ -53,3 +53,25 @@ header+="".join(f"# {name} sha256={hashlib.sha256((root/name).read_bytes()).hexd
 header+=f"# skill-switch-catalog.json sha256={hashlib.sha256(skills.read_bytes()).hexdigest()}\n"
 (out/"amplify-targets.txt").write_text(header+" ".join(encoded)+"\n")
 print(f"AMPLIFY_TARGETS count={len(eligible)} runs={len(runs)} remodel={len(remodel)}")
+# The source uses the framework cryptographic RNG in this exact handler.
+# Capture the actual source's inclusive/exclusive domains and both grade switches.
+source=(root/"CharStore.EquipmentCraft.cs").read_text(encoding="utf-8-sig")
+gold_match=re.search(r"GoldAmplificationBook\(long item\) => item is (.*?);",source,re.S)
+assert gold_match
+gold_ids=sorted(map(int,re.findall(r"\d+",gold_match[1])))
+type_match=re.search(r"rule\[1\]==6\?System\.Security\.Cryptography\.RandomNumberGenerator\.GetInt32\((\d+),(\d+)\)",source)
+bound_match=re.search(r"int draw=System\.Security\.Cryptography\.RandomNumberGenerator\.GetInt32\((\d+)\);",source)
+grade_match=re.search(r"int grade=bookItem==(\d+)\s*\? draw switch\{(.*?)\}\s*:\s*draw switch\{(.*?)\};",source,re.S)
+assert type_match and bound_match and grade_match and len(gold_ids)==5
+bound=int(bound_match[1])
+def bands(text):
+    result=[]
+    for part in text.split(","):
+        a,b=part.strip().split("=>")
+        result.append([bound if a=="_" else int(a.removeprefix("<")),int(b)])
+    assert result[-1][0]==bound
+    return result
+random={"GoldIds":gold_ids,"TypeRange":[int(type_match[1]),int(type_match[2])],
+        "GoldBound":bound,"SpecialGold":int(grade_match[1]),
+        "SpecialBands":bands(grade_match[2]),"RegularBands":bands(grade_match[3])}
+(out/"amplify-random.json").write_text(json.dumps(random,sort_keys=True,separators=(",",":"))+"\n")

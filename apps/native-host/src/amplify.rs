@@ -1,10 +1,12 @@
-//! Deterministic original C205 amplification books and type conversion.
-//! Random-type and golden books are deliberately not opened by this route.
+//! Original C205 amplification books, conversion, random-type and golden books.
+//! Production randomness is host-trusted and never supplied by the client.
 use crate::{
     craft::{CraftState, NativeCraftView},
+    ordinary3_combat::{DrawKind, LootRandom, TrustedLootRandom},
     store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
     town_entry::EntryPacket,
 };
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -36,30 +38,103 @@ fn rules() -> Result<&'static BTreeMap<i64, [i32; 4]>, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
-fn deterministic_rule(item: i64) -> Result<Option<&'static [i32; 4]>, StoreError> {
-    Ok(rules()?.get(&item).filter(|rule| rule[1] != 6))
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RandomCatalog {
+    gold_ids: Vec<i64>,
+    type_range: [i64; 2],
+    gold_bound: i64,
+    special_gold: i64,
+    special_bands: Vec<[i64; 2]>,
+    regular_bands: Vec<[i64; 2]>,
+}
+fn random_catalog() -> Result<&'static RandomCatalog, StoreError> {
+    static DATA: OnceLock<Result<RandomCatalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let data: RandomCatalog = serde_json::from_str(include_str!(
+            "../resources/native-entry/amplify-random.json"
+        ))
+        .map_err(|_| invalid())?;
+        if data.gold_ids.len() != 5
+            || !data.gold_ids.contains(&data.special_gold)
+            || data.type_range != [1, 5]
+            || data.gold_bound != 100
+            || data.gold_ids.windows(2).any(|v| v[0] >= v[1])
+        {
+            return Err(invalid());
+        }
+        for bands in [&data.special_bands, &data.regular_bands] {
+            if bands.len() != 4
+                || bands[0][0] <= 0
+                || bands.last().is_none_or(|b| b[0] != data.gold_bound)
+                || bands
+                    .windows(2)
+                    .any(|v| v[0][0] >= v[1][0] || v[0][1] + 1 != v[1][1])
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+pub fn gold_book(item: i64) -> Result<bool, StoreError> {
+    Ok(random_catalog()?.gold_ids.binary_search(&item).is_ok())
+}
+pub fn gold_grade(item: i64, draw: i64) -> Result<i32, StoreError> {
+    let data = random_catalog()?;
+    if !gold_book(item)? || !(0..data.gold_bound).contains(&draw) {
+        return Err(invalid());
+    }
+    let bands = if item == data.special_gold {
+        &data.special_bands
+    } else {
+        &data.regular_bands
+    };
+    bands
+        .iter()
+        .find(|b| draw < b[0])
+        .and_then(|v| i32::try_from(v[1]).ok())
+        .ok_or_else(invalid)
+}
+fn known_book(item: i64) -> Result<bool, StoreError> {
+    Ok(rules()?.contains_key(&item) || gold_book(item)?)
+}
+fn book_rule(item: i64, action: u8) -> Result<Option<([i32; 4], bool)>, StoreError> {
+    if gold_book(item)? {
+        Ok(Some(([i32::from(action), 5, 1, 99], true)))
+    } else {
+        Ok(rules()?.get(&item).copied().map(|r| (r, false)))
+    }
 }
 pub fn event_of(item: i64) -> u16 {
     match item {
-        490020766 => 601,
-        490022049 | 490022051 => 2557,
-        490025099 => 2631,
-        490710302 => 2520,
+        490020766 | 490020776 => 601,
+        490022048 | 490022049 | 490022051 => 2557,
+        490025095 | 490025099 => 2631,
+        490710302 | 490710306 => 2520,
         490025673 => 4182,
         490025789 => 2370,
         490711034 | 490711035 => 2636,
         490026167 => 615,
+        490026186 => 389,
         _ => 0,
     }
 }
 pub fn visible_book_events(file: Option<&std::path::Path>) -> Result<BTreeSet<u16>, StoreError> {
     Ok(crate::skin_slot_unlock::visible_configured_events(file)?
         .into_iter()
-        .filter(|id| matches!(id, 601 | 2557 | 2631 | 2520 | 4182 | 2370 | 2636 | 615))
+        .filter(|id| {
+            matches!(
+                id,
+                601 | 2557 | 2631 | 2520 | 4182 | 2370 | 2636 | 615 | 389
+            )
+        })
         .collect())
 }
 pub fn material_range(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
-    Ok(rules()?.contains_key(&item).then_some((65, 120)))
+    Ok(known_book(item)?.then_some((65, 120)))
 }
 type TargetRanges = Vec<(u32, u32, u8)>;
 fn target_ranges() -> Result<&'static TargetRanges, StoreError> {
@@ -181,8 +256,9 @@ fn plan(
     row: &CharacterRecord,
     req: Request,
     context: &Context<'_>,
+    random: &mut impl LootRandom,
 ) -> Result<Option<Planned>, StoreError> {
-    let Some(rule) = deterministic_rule(req.book_id)? else {
+    let Some((rule, gold)) = book_rule(req.book_id, req.action)? else {
         return Ok(None);
     };
     if i32::from(req.action) != rule[0]
@@ -240,13 +316,20 @@ fn plan(
     if old.item != req.item
         || old.growth_until != 0
         || old.upgrade < 0
-        || req.action == 0 && (old.r#type != 0 || old.upgrade != 0)
+        || req.action == 0 && (old.r#type != 0 || !gold && old.upgrade != 0)
         || req.action == 1 && (!(1..=4).contains(&old.r#type) || old.upgrade > rule[3])
     {
         return Ok(None);
     }
     let kind = if rule[1] == 5 {
         i32::from(req.choice)
+    } else if rule[1] == 6 {
+        let [min, max] = random_catalog()?.type_range;
+        let draw = random.draw(DrawKind::NextRange, min, max)?;
+        if !(min..max).contains(&draw) {
+            return Err(invalid());
+        }
+        i32::try_from(draw).map_err(|_| invalid())?
     } else {
         rule[1]
     };
@@ -256,6 +339,12 @@ fn plan(
     {
         return Ok(None);
     }
+    let upgrade = if gold {
+        let max = random_catalog()?.gold_bound;
+        gold_grade(req.book_id, random.draw(DrawKind::NextMax, 0, max)?)?
+    } else {
+        old.upgrade
+    };
     let remaining = inv[at].2 - cost;
     if remaining == 0 {
         inv.remove(at);
@@ -290,7 +379,7 @@ fn plan(
     let key = req.target.to_string();
     if let Some(record) = records.get_mut(&key).and_then(Value::as_object_mut) {
         record.insert("Type".into(), serde_json::json!(kind));
-        record.insert("Upgrade".into(), serde_json::json!(old.upgrade));
+        record.insert("Upgrade".into(), serde_json::json!(upgrade));
         for (name, value) in [
             ("Forge", i32::from(old.forge)),
             ("Value", old.value),
@@ -304,6 +393,7 @@ fn plan(
     } else {
         let next = CraftState {
             r#type: kind,
+            upgrade,
             ..old.clone()
         };
         records.insert(key, serde_json::to_value(next).map_err(|_| invalid())?);
@@ -365,7 +455,7 @@ pub fn open_dialog(
         error.extend(code.to_le_bytes());
         Some(vec![packet(1, 44, error)])
     };
-    let known_code = deterministic_rule(i64::from(code))?.is_some();
+    let known_code = known_book(i64::from(code))?;
     let Some(row) = selected else {
         return Ok(if known_code { reject() } else { None });
     };
@@ -374,10 +464,9 @@ pub fn open_dialog(
     let inv = crate::tutorial_flags::inventory(&state, now);
     let actual = inv.iter().find(|i| i.0 == slot && i.2 > 0);
     let known_actual = actual
-        .map(|i| deterministic_rule(i.1))
+        .map(|i| known_book(i.1))
         .transpose()?
-        .flatten()
-        .is_some();
+        .unwrap_or(false);
     if !known_code && !known_actual {
         return Ok(None);
     }
@@ -424,6 +513,15 @@ pub fn execute(
     body: &[u8],
     context: &Context<'_>,
 ) -> Result<Outcome, StoreError> {
+    execute_with_random(store, selected, body, context, &mut TrustedLootRandom)
+}
+pub fn execute_with_random(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    context: &Context<'_>,
+    random: &mut impl LootRandom,
+) -> Result<Outcome, StoreError> {
     let reject = || Outcome {
         prepared: None,
         before: None,
@@ -435,7 +533,7 @@ pub fn execute(
     let Some(req) = request(body) else {
         return Ok(reject());
     };
-    let Some(plan) = plan(row, req, context)? else {
+    let Some(plan) = plan(row, req, context, random)? else {
         return Ok(reject());
     };
     let snapshot = store.account_snapshot(&row.account_id)?;

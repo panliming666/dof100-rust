@@ -1,7 +1,7 @@
 name: Native amplify source parity
 on:
   push:
-    branches: ['ci/m4-amplify-deterministic-*']
+    branches: ['ci/m4-amplify-random-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-amplify-oracle/**'
@@ -50,7 +50,8 @@ jobs:
           python3 tools/metadata/project_amplify_catalog.py "$src" apps/native-host/resources/native-entry/skill-switch-catalog.json artifacts/amplify
           cmp artifacts/amplify/amplify-books.json apps/native-host/resources/native-entry/amplify-books.json
           cmp artifacts/amplify/amplify-targets.txt apps/native-host/resources/native-entry/amplify-targets.txt
-          sha256sum artifacts/amplify/amplify-books.json artifacts/amplify/amplify-targets.txt > artifacts/amplify/catalog.sha256
+          cmp artifacts/amplify/amplify-random.json apps/native-host/resources/native-entry/amplify-random.json
+          sha256sum artifacts/amplify/amplify-books.json artifacts/amplify/amplify-targets.txt artifacts/amplify/amplify-random.json > artifacts/amplify/catalog.sha256
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
           cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
@@ -99,7 +100,7 @@ jobs:
           export AMPLIFY_SOURCE_JSON="$evidence/source.json"
           src="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
           dotnet run --no-build --configuration Release --project tools/csharp-amplify-oracle/Oracle.csproj "-p:CSharpSourceRoot=$src" -- "$AMPLIFY_SOURCE_JSON" | tee "$evidence/source.log"
-          grep -F 'CSHARP_AMPLIFY_SOURCE_PASS cases=225 rules=152 open=8 eligible=36296' "$evidence/source.log"
+          grep -F 'CSHARP_AMPLIFY_SOURCE_PASS cases=485 rules=152 open=20 eligible=36296 random=220' "$evidence/source.log"
           sha256sum "$AMPLIFY_SOURCE_JSON" > "$evidence/source.sha256"
           parity() {
             local test="$1" marker="$2"
@@ -107,10 +108,15 @@ jobs:
             grep -F "$marker" "$evidence/$test.log"
             grep -F 'test result: ok. 1 passed; 0 failed' "$evidence/$test.log"
           }
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test amplify --locked --offline random_book_boundaries_and_exact_source_probability -- --exact --nocapture | tee "$evidence/random-boundaries.log"
+          grep -F 'NATIVE_AMPLIFY_RANDOM_BOUNDARIES_PASS domains=1..5,0..100 weighted=exact' "$evidence/random-boundaries.log"
           parity actual_csharp_amplify_sql_materials_and_native_frames NATIVE_AMPLIFY_SOURCE_PASS
-          grep -F "NATIVE_AMPLIFY_OPEN_PASS cases=8 commits=0" "$evidence/actual_csharp_amplify_sql_materials_and_native_frames.log"
+          grep -F 'NATIVE_AMPLIFY_OBSERVED_SOURCE_RNG_PASS cases=220' "$evidence/actual_csharp_amplify_sql_materials_and_native_frames.log"
+          grep -F "NATIVE_AMPLIFY_OPEN_PASS cases=20 commits=0" "$evidence/actual_csharp_amplify_sql_materials_and_native_frames.log"
           parity real_native_host_amplify_and_relogin NATIVE_AMPLIFY_TCP_PASS
           parity real_native_host_amplify_event_and_relogin NATIVE_AMPLIFY_EVENT_TCP_PASS
+          parity real_native_host_amplify_random_type_and_relogin NATIVE_AMPLIFY_RANDOM_TYPE_TCP_PASS
+          parity real_native_host_amplify_gold_and_relogin NATIVE_AMPLIFY_GOLD_TCP_PASS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

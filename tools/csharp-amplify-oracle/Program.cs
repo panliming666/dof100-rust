@@ -45,7 +45,10 @@ byte[] Body(byte action,int target,uint item,int book,uint code,byte choice)=>ne
 byte[] Open(int slot,uint item,bool compact=false)=>BitConverter.GetBytes((ushort)slot).Concat(compact?Array.Empty<byte>():new byte[]{0}).Concat(BitConverter.GetBytes(777u)).Concat(BitConverter.GetBytes(item)).Concat(compact?Array.Empty<byte>():new byte[4]).ToArray();
 var cases=new List<object>();var openCases=new List<object>();
 var rules=EquipmentCraftCatalog.Data.Value.Books;
-var categories=rules.Keys.Order().Select(item=>new{Item=item,Range=CharStore.CategoryRange(item).Start,End=CharStore.CategoryRange(item).End,Event=FestivalSupplies.EventOf(item)}).ToArray();
+long[] goldIds=[490020776,490022048,490025095,490026186,490710306];
+if(goldIds.Any(item=>!CharStore.GoldAmplificationBook(item))||rules.Keys.Any(CharStore.GoldAmplificationBook))throw new InvalidDataException("Gold book source predicate");
+var randomObserved=new List<object>();
+var categories=rules.Keys.Concat(goldIds).Order().Select(item=>new{Item=item,Range=CharStore.CategoryRange(item).Start,End=CharStore.CategoryRange(item).End,Event=FestivalSupplies.EventOf(item)}).ToArray();
 Console.WriteLine("AMPLIFY_CATEGORIES "+string.Join(",",categories.Where(c=>c.Range!=65||c.End!=120||c.Event!=0).Select(c=>$"{c.Item}:{c.Range}-{c.End}:event={c.Event}")));
 var activities=store.ActivitySwitches;
 var metadata=((Lazy<Dictionary<int,int[]>>)typeof(EquipmentMetadata).GetField("Data",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!).Value;
@@ -94,7 +97,12 @@ async Task Case(string name,int target=9,uint item=10135,int book=65,long code=1
         if(failAfter>=0 && (transportError==null || !s.TransportFailed || stream.CanWrite))throw new InvalidDataException("Source amplify send fault not exercised "+name);
         using var copy=new MemoryStream(stream.ToArray(),writable:false);var frames=new List<byte[]>();
         while(copy.Position<copy.Length)frames.Add(await Wire.ReadServerFrameAsync(copy,CancellationToken.None));
-        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,ExpectedCommit=expected&&!fail&&!opener&&(!retry||command=="first"||fault),Request=currentRequest,Activity=activities.Read(),VisibleEvents=activities.VisibleEventIds().ToArray(),OrdinaryChannel=!special,Tick=tick,AfterTick=afterTick,ReadyBefore=readyBefore,ReadyAfter=readyAfter,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
+        var afterRow=Physical(role.Id);
+        if(afterRow.StateJson!=before.StateJson&&(code==10316417||CharStore.GoldAmplificationBook(code))){
+            var result=CharStore.GetCraftState(afterRow).GetValueOrDefault(target)??throw new InvalidDataException("Missing actual random result");
+            randomObserved.Add(new{Name=name+"-"+command,Book=code,Type=result.Type,Upgrade=result.Upgrade});
+        }
+        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,ExpectedCommit=expected&&!fail&&!opener&&(!retry||command=="first"||fault),Request=currentRequest,Activity=activities.Read(),VisibleEvents=activities.VisibleEventIds().ToArray(),OrdinaryChannel=!special,Tick=tick,AfterTick=afterTick,ReadyBefore=readyBefore,ReadyAfter=readyAfter,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=afterRow,AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
     }
     var sink=opener?openCases:cases;
     sink.Add(await Call("first",fault));
@@ -160,8 +168,34 @@ await Case("open-locked-compact",body:Open(65,1286,true),opener:true,edit:s=>s["
 await Case("open-event-closed",code:490020766,body:Open(65,490020766),opener:true);
 await Case("open-event-active",code:490020766,body:Open(65,490020766),opener:true,eventEnabled:true);
 await Case("open-mismatch",body:Open(65,1186),opener:true);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,OpenCases=openCases,Rules=rules,Categories=categories,EligibleTargets=targets}));
-Console.WriteLine($"CSHARP_AMPLIFY_SOURCE_PASS cases={cases.Count} rules={rules.Count} open={openCases.Count} eligible={targets.Count}");
+for(int i=0;i<48;i++)await Case($"random-type-sample-{i}",code:10316417,choice:(byte)(i%2==0?0:255));
+await Case("random-type-replay",code:10316417,retry:true,choice:255);
+await Case("random-type-wrong-action",code:10316417,action:1,kind:1,expected:false);
+await Case("random-type-save-fault",code:10316417,fault:true,retry:true);
+for(int i=0;i<3;i++)await Case("random-type-transport-"+i,code:10316417,failAfter:i);
+await Case("tcp-random-type-clean",code:10316417,choice:255,clean:true);
+foreach(long id in goldIds){
+    for(int i=0;i<32;i++){
+        byte action=(byte)(i%2);
+        await Case($"gold-{id}-sample-{i}",code:id,action:action,kind:action==0?0:1,upgrade:4,choice:2,eventEnabled:true);
+    }
+    await Case($"gold-{id}-closed",code:id,eventEnabled:false,expected:false);
+    await Case($"gold-{id}-master-off",code:id,eventEnabled:true,master:false,expected:false);
+    await Case($"gold-{id}-special",code:id,eventEnabled:true,special:true,expected:false);
+    await Case($"gold-{id}-choice-zero",code:id,eventEnabled:true,choice:0,expected:false);
+    await Case($"gold-{id}-already-type",code:id,eventEnabled:true,kind:1,expected:false);
+    await Case($"gold-{id}-over-max",code:id,eventEnabled:true,action:1,kind:1,upgrade:100,expected:false);
+    await Case($"gold-{id}-low-rank",code:id,item:26339,eventEnabled:true,expected:false);
+    await Case($"gold-{id}-open-active",code:id,body:Open(65,(uint)id),opener:true,eventEnabled:true);
+    await Case($"gold-{id}-open-closed",code:id,body:Open(65,(uint)id),opener:true);
+}
+await Case("gold-replay",code:490710306,upgrade:4,eventEnabled:true,retry:true);
+await Case("gold-save-fault",code:490710306,upgrade:4,eventEnabled:true,fault:true,retry:true);
+for(int i=0;i<3;i++)await Case("gold-transport-"+i,code:490710306,eventEnabled:true,upgrade:4,failAfter:i);
+await Case("tcp-gold-clean",code:490710306,eventEnabled:true,upgrade:4,clean:true);
+await Case("open-random-type",code:10316417,body:Open(65,10316417),opener:true,retry:true);
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,OpenCases=openCases,Rules=rules,Categories=categories,EligibleTargets=targets,GoldIds=goldIds,RandomObserved=randomObserved}));
+Console.WriteLine($"CSHARP_AMPLIFY_SOURCE_PASS cases={cases.Count} rules={rules.Count} open={openCases.Count} eligible={targets.Count} random={randomObserved.Count}");
 sealed class FaultStream(int failAfter):MemoryStream {
     public int Attempts;
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){

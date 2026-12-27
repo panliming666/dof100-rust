@@ -1,12 +1,90 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
     amplify::{self, Context},
+    ordinary3_combat::{DrawKind, LootRandom},
     store::{AccountRecord, CharacterRecord, NativeMysqlConfig, NativeMysqlStore, StoreError},
 };
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+/// Source C# uses an opaque cryptographic RNG. For exact SQL/frame comparison
+/// replay a representative draw *compatible with the observed source result*,
+/// not a claim about its hidden random bits. Production TCP uses TrustedLootRandom.
+struct ObservedRandom {
+    draw: Option<(DrawKind, i64, i64, i64)>,
+    calls: usize,
+}
+impl LootRandom for ObservedRandom {
+    fn draw(&mut self, kind: DrawKind, min: i64, max: i64) -> Result<i64, StoreError> {
+        self.calls += 1;
+        let expected = self
+            .draw
+            .take()
+            .expect("unexpected draw in deterministic or rejected case");
+        assert_eq!((kind, min, max), (expected.0, expected.1, expected.2));
+        assert!((min..max).contains(&expected.3));
+        Ok(expected.3)
+    }
+}
+fn random_catalog() -> Value {
+    serde_json::from_str(include_str!(
+        "../resources/native-entry/amplify-random.json"
+    ))
+    .unwrap()
+}
+fn band_draw(catalog: &Value, book: i64, grade: i64) -> i64 {
+    let bands = if book == catalog["SpecialGold"].as_i64().unwrap() {
+        &catalog["SpecialBands"]
+    } else {
+        &catalog["RegularBands"]
+    };
+    let mut lower = 0;
+    for b in bands.as_array().unwrap() {
+        if b[1].as_i64().unwrap() == grade {
+            return lower;
+        }
+        lower = b[0].as_i64().unwrap();
+    }
+    panic!("source RNG output outside the projected source bands: {book} {grade}");
+}
+#[test]
+fn random_book_boundaries_and_exact_source_probability() {
+    let c = random_catalog();
+    assert_eq!(c["TypeRange"], serde_json::json!([1, 5]));
+    assert_eq!(c["GoldBound"], 100);
+    for id in c["GoldIds"].as_array().unwrap() {
+        let item = id.as_i64().unwrap();
+        let bands = if item == 490710306 {
+            &c["SpecialBands"]
+        } else {
+            &c["RegularBands"]
+        };
+        let mut histogram = BTreeMap::<i32, i32>::new();
+        for draw in 0..100 {
+            let source = bands
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|b| draw < b[0].as_i64().unwrap())
+                .unwrap()[1]
+                .as_i64()
+                .unwrap() as i32;
+            let actual = amplify::gold_grade(item, draw).unwrap();
+            assert_eq!(source, actual);
+            *histogram.entry(actual).or_default() += 1;
+        }
+        let expected = if item == 490710306 {
+            BTreeMap::from([(9, 45), (10, 45), (11, 8), (12, 2)])
+        } else {
+            BTreeMap::from([(3, 40), (4, 30), (5, 20), (6, 10)])
+        };
+        assert_eq!(histogram, expected);
+        assert!(amplify::gold_grade(item, -1).is_err());
+        assert!(amplify::gold_grade(item, 100).is_err());
+    }
+    println!("NATIVE_AMPLIFY_RANDOM_BOUNDARIES_PASS domains=1..5,0..100 weighted=exact");
+}
 struct FaultWriter {
     fail_after: i64,
     attempts: usize,
@@ -36,7 +114,12 @@ fn activity_fixture(case: &Value, label: &str) -> (std::path::PathBuf, BTreeSet<
         .unwrap()
         .iter()
         .filter_map(|v| v.as_u64().and_then(|n| u16::try_from(n).ok()))
-        .filter(|id| matches!(id, 601 | 2557 | 2631 | 2520 | 2370 | 2636 | 615 | 4182))
+        .filter(|id| {
+            matches!(
+                id,
+                601 | 2557 | 2631 | 2520 | 2370 | 2636 | 615 | 4182 | 389
+            )
+        })
         .collect();
     assert_eq!(
         actual, expected,
@@ -103,6 +186,28 @@ fn actual_csharp_amplify_sql_materials_and_native_frames() {
         serde_json::from_str(include_str!("../resources/native-entry/amplify-books.json")).unwrap();
     assert_eq!(rules.as_object().unwrap().len(), 152);
     assert_eq!(rules, source["Rules"]);
+    let rng_catalog = random_catalog();
+    assert_eq!(rng_catalog["GoldIds"], source["GoldIds"]);
+    let observations = source["RandomObserved"].as_array().unwrap();
+    assert_eq!(observations.len(), 220);
+    let mut observed_counts = BTreeMap::<(i64, i64), usize>::new();
+    for obs in observations {
+        let book = obs["Book"].as_i64().unwrap();
+        let result = if book == 10316417 {
+            let ty = obs["Type"].as_i64().unwrap();
+            assert!((1..5).contains(&ty));
+            ty
+        } else {
+            let grade = obs["Upgrade"].as_i64().unwrap();
+            assert_eq!(
+                amplify::gold_grade(book, band_draw(&rng_catalog, book, grade)).unwrap(),
+                grade as i32
+            );
+            grade
+        };
+        *observed_counts.entry((book, result)).or_default() += 1;
+    }
+    println!("NATIVE_AMPLIFY_OBSERVED_SOURCE_RNG_PASS cases=220 observed={observed_counts:?}");
     assert_eq!(
         amplify::eligible_targets().unwrap(),
         serde_json::from_value::<Vec<(u32, u8)>>(source["EligibleTargets"].clone()).unwrap()
@@ -155,7 +260,7 @@ fn actual_csharp_amplify_sql_materials_and_native_frames() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 225);
+    assert_eq!(cases.len(), 485);
     let mut success = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
@@ -177,7 +282,35 @@ fn actual_csharp_amplify_sql_materials_and_native_frames() {
         if fault {
             sql.query_drop("CREATE TRIGGER amplify_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual Rust amplify failure'").unwrap();
         }
-        let outcome = amplify::execute(&store, Some(&selected), &request, &context).unwrap();
+        let book = request
+            .get(9..13)
+            .map(|v| i64::from(u32::from_le_bytes(v.try_into().unwrap())))
+            .unwrap_or(0);
+        let observed = observations.iter().find(|o| o["Name"] == case["Name"]);
+        let draw = if book == 10316417 {
+            Some((
+                DrawKind::NextRange,
+                1,
+                5,
+                observed.map_or(1, |o| o["Type"].as_i64().unwrap()),
+            ))
+        } else if amplify::gold_book(book).unwrap() {
+            let value = observed.map_or(0, |o| {
+                band_draw(&rng_catalog, book, o["Upgrade"].as_i64().unwrap())
+            });
+            Some((DrawKind::NextMax, 0, 100, value))
+        } else {
+            None
+        };
+        let mut random = ObservedRandom { draw, calls: 0 };
+        let outcome =
+            amplify::execute_with_random(&store, Some(&selected), &request, &context, &mut random)
+                .unwrap();
+        if observed.is_some() {
+            assert_eq!(random.calls, 1, "{name}: exactly one source-domain draw");
+        } else {
+            assert!(random.calls <= 1, "{name}");
+        }
         if fault {
             sql.query_drop("DROP TRIGGER amplify_fault").unwrap();
         }
@@ -297,9 +430,9 @@ fn actual_csharp_amplify_sql_materials_and_native_frames() {
             "{name}: sibling unchanged"
         );
     }
-    assert_eq!(success, 164);
+    assert_eq!(success, 384);
     let open_cases = source["OpenCases"].as_array().unwrap();
-    assert_eq!(open_cases.len(), 8);
+    assert_eq!(open_cases.len(), 20);
     for case in open_cases {
         let name = case["Name"].as_str().unwrap();
         setup(&mut sql, case);
@@ -352,7 +485,7 @@ fn actual_csharp_amplify_sql_materials_and_native_frames() {
             "{name}"
         );
     }
-    println!("NATIVE_AMPLIFY_OPEN_PASS cases=8 commits=0");
+    println!("NATIVE_AMPLIFY_OPEN_PASS cases=20 commits=0");
     println!(
         "NATIVE_AMPLIFY_SOURCE_PASS cases={} commits={success} real-mysql=true source-frames=exact",
         cases.len()
@@ -362,14 +495,27 @@ fn actual_csharp_amplify_sql_materials_and_native_frames() {
 #[test]
 #[ignore = "actual native-host TCP C205 ordinary with real MySQL; Actions only"]
 fn real_native_host_amplify_and_relogin() {
-    real_native_host_variant(false);
+    real_native_host_variant("ordinary");
 }
 #[test]
 #[ignore = "actual native-host TCP C205 enabled event and portable cooldown reset; Actions only"]
 fn real_native_host_amplify_event_and_relogin() {
-    real_native_host_variant(true);
+    real_native_host_variant("event");
 }
-fn real_native_host_variant(event: bool) {
+#[test]
+#[ignore = "actual native-host TCP random type with real MySQL; Actions only"]
+fn real_native_host_amplify_random_type_and_relogin() {
+    real_native_host_variant("random-type");
+}
+#[test]
+#[ignore = "actual native-host TCP golden book with real MySQL; Actions only"]
+fn real_native_host_amplify_gold_and_relogin() {
+    real_native_host_variant("gold");
+}
+fn real_native_host_variant(variant: &str) {
+    let event = matches!(variant, "event" | "gold");
+    let random_type = variant == "random-type";
+    let gold = variant == "gold";
     use dof100_native_host::{
         auth::{AuthService, PendingLogins},
         auth_http::HostClock,
@@ -443,7 +589,13 @@ fn real_native_host_variant(event: bool) {
         .find(|case| {
             case["Name"]
                 == if event {
-                    "tcp-event-clean-first"
+                    if gold {
+                        "tcp-gold-clean-first"
+                    } else {
+                        "tcp-event-clean-first"
+                    }
+                } else if random_type {
+                    "tcp-random-type-clean-first"
                 } else {
                     "tcp-clean-first"
                 }
@@ -575,7 +727,13 @@ fn real_native_host_variant(event: bool) {
         .find(|c| {
             c["Name"]
                 == if event {
-                    "open-event-active-first"
+                    if gold {
+                        "gold-490710306-open-active-first"
+                    } else {
+                        "open-event-active-first"
+                    }
+                } else if random_type {
+                    "open-random-type-first"
                 } else {
                     "open-basic-first"
                 }
@@ -595,19 +753,62 @@ fn real_native_host_variant(event: bool) {
     let frames = through_barrier(&mut stream, &mut sequence);
     let expected_frames = case["Frames"].as_array().unwrap();
     assert_eq!(frames.len(), expected_frames.len());
-    for (actual, expected) in frames.iter().zip(expected_frames) {
-        let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
-        assert_eq!(&actual[..3], &expected[..3]);
-        assert_eq!(&actual[16..], &expected[16..]);
-    }
     let after = sql_row(&mut sql, initial.id);
     let state = after.state().unwrap();
-    assert_eq!(state["equipment_craft"]["9"]["Type"], 2);
-    assert_eq!(state["equipment_craft"]["9"]["Value"], 33);
-    assert_eq!(
-        state["inventory"],
-        row(&case["After"]).state().unwrap()["inventory"]
-    );
+    let actual_type = state["equipment_craft"]["9"]["Type"].as_u64().unwrap() as u8;
+    let actual_upgrade = state["equipment_craft"]["9"]["Upgrade"].as_u64().unwrap() as u8;
+    let source_state = row(&case["After"]).state().unwrap();
+    let source_type = source_state["equipment_craft"]["9"]["Type"]
+        .as_u64()
+        .unwrap() as u8;
+    let source_upgrade = source_state["equipment_craft"]["9"]["Upgrade"]
+        .as_u64()
+        .unwrap() as u8;
+    if random_type {
+        assert!((1..=4).contains(&actual_type) && (1..=4).contains(&source_type));
+    } else {
+        assert_eq!(actual_type, 2);
+    }
+    if gold {
+        assert!((9..=12).contains(&actual_upgrade) && (9..=12).contains(&source_upgrade));
+    } else {
+        assert_eq!(actual_upgrade, source_upgrade);
+    }
+    for (actual, expected) in frames.iter().zip(expected_frames) {
+        let mut expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
+        assert_eq!(&actual[..3], &expected[..3]);
+        if random_type && actual[..3] == [1, 205, 0] {
+            assert_eq!(actual[26], actual_type);
+            assert_eq!(expected[26], source_type);
+            expected[26] = actual_type;
+        }
+        if actual[..3] == [0, 14, 0] && u16::from_le_bytes([actual[19], actual[20]]) == 9 {
+            if random_type {
+                assert_eq!(actual[38], actual_type);
+                assert_eq!(expected[38], source_type);
+                expected[38] = actual_type;
+            }
+            if gold {
+                assert_eq!(actual[29], actual_upgrade);
+                assert_eq!(expected[29], source_upgrade);
+                expected[29] = actual_upgrade;
+            }
+        }
+        assert_eq!(
+            &actual[16..],
+            &expected[16..],
+            "only measured source-domain random fields may differ"
+        );
+    }
+    let mut expected_craft = source_state["equipment_craft"]["9"].clone();
+    if random_type {
+        expected_craft["Type"] = serde_json::json!(actual_type);
+    }
+    if gold {
+        expected_craft["Upgrade"] = serde_json::json!(actual_upgrade);
+    }
+    assert_eq!(state["equipment_craft"]["9"], expected_craft);
+    assert_eq!(state["inventory"], source_state["inventory"]);
     let revision_after = revision(&mut sql);
     send(&mut stream, 205, &request, &mut sequence);
     let repeated = through_barrier(&mut stream, &mut sequence);
@@ -647,12 +848,21 @@ fn real_native_host_variant(event: bool) {
         "amplify re-login C4"
     );
     let reopened = sql_row(&mut sql, initial.id).state().unwrap();
-    assert_eq!(reopened["equipment_craft"]["9"]["Type"], 2);
+    assert_eq!(reopened["equipment_craft"]["9"]["Type"], actual_type);
+    assert_eq!(reopened["equipment_craft"]["9"]["Upgrade"], actual_upgrade);
     assert_eq!(
         reopened["inventory"],
         row(&case["After"]).state().unwrap()["inventory"]
     );
-    if event {
+    if random_type {
+        println!(
+            "NATIVE_AMPLIFY_RANDOM_TYPE_TCP_PASS actual-source-domain=true commits=1 repeated-rejected=true relogin=true"
+        );
+    } else if gold {
+        println!(
+            "NATIVE_AMPLIFY_GOLD_TCP_PASS actual-source-domain=true commits=1 repeated-rejected=true relogin=true"
+        );
+    } else if event {
         println!("NATIVE_AMPLIFY_EVENT_TCP_PASS commits=1 repeated-rejected=true relogin=true");
     } else {
         println!("NATIVE_AMPLIFY_TCP_PASS commits=1 repeated-rejected=true relogin=true");
