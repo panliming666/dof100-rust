@@ -1,0 +1,531 @@
+{
+  "schema": 1,
+  "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+  "binaries": {
+    "account_cargo": {
+      "mode": "project",
+      "game_keys": [
+        "AccountCargo"
+      ],
+      "top_level_keys": []
+    },
+    "adventure_session": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialAccepted",
+        "TutorialAdvanced",
+        "TutorialNetworkChains"
+      ],
+      "top_level_keys": []
+    },
+    "auth": {
+      "mode": "full",
+      "reason": "Original HTTP authentication fixture reads top-level account/password/clock/operation/world arrays and exercises a real TCP endpoint; keep the complete original Source."
+    },
+    "cargo_period": {
+      "mode": "project",
+      "game_keys": [
+        "CargoPeriods"
+      ],
+      "top_level_keys": []
+    },
+    "completion_projection": {
+      "mode": "project",
+      "game_keys": [
+        "CompletionProjection",
+        "InitialAccount"
+      ],
+      "top_level_keys": []
+    },
+    "completion_projection_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "CompletionProjection",
+        "InitialAccount"
+      ],
+      "top_level_keys": []
+    },
+    "daily_session": {
+      "mode": "project",
+      "game_keys": [
+        "DailySession",
+        "SelectionFailures",
+        "SelectionMutations",
+        "SelectionPackets",
+        "SelectionWarm"
+      ],
+      "top_level_keys": []
+    },
+    "elite_deployment": {
+      "mode": "project",
+      "game_keys": [
+        "EliteDeployment"
+      ],
+      "top_level_keys": []
+    },
+    "elite_loading": {
+      "mode": "project",
+      "game_keys": [
+        "EliteLoading"
+      ],
+      "top_level_keys": []
+    },
+    "game": {
+      "mode": "full",
+      "reason": "Original continuous HTTP/TCP login, roster, creation, town-history and entry test aliases the complete Game object and uses broad protocol/document evidence; keep the complete original Source."
+    },
+    "journey": {
+      "mode": "project",
+      "game_keys": [
+        "Journey",
+        "JourneyPickup",
+        "JourneyProjection"
+      ],
+      "top_level_keys": []
+    },
+    "journey_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "Journey",
+        "JourneyCardHandoff",
+        "JourneyProjection"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_auction_restore": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "JourneyRestore"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_card_dispatch_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCardClaim",
+        "OrdinaryThreeCardFlow",
+        "OrdinaryThreeCardNetwork"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_card_session_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCardClaim",
+        "OrdinaryThreeCardFlow"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_cards": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCardClaim",
+        "OrdinaryThreeCardCycle",
+        "OrdinaryThreeCardFlow",
+        "OrdinaryThreeCardSelection"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_combat": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCombat",
+        "OrdinaryThreeCombatFlow"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_entry": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TownMovement"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_exit": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeExit"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_exit_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeExit"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_guards": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCombat",
+        "OrdinaryThreeNetworkGuards"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_network": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCombat",
+        "OrdinaryThreeNetwork",
+        "OrdinaryThreeNetworkFailures",
+        "OrdinaryThreePickupLoadFailures",
+        "OrdinaryThreePickupNetworkFailures"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_object": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeObject"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_pickup": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreePickup"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_room": {
+      "mode": "project",
+      "game_keys": [
+        "OrdinaryThreeRoom"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_session_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCombat",
+        "OrdinaryThreeNetwork",
+        "OrdinaryThreeNetworkFailures",
+        "OrdinaryThreePickupLoadFailures",
+        "OrdinaryThreePickupNetworkFailures",
+        "OrdinaryThreePickupSelectedBoundaries",
+        "OrdinaryThreePublishFailures",
+        "OrdinaryThreeReceipt",
+        "OrdinaryThreeSelectedBoundaries"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_settlement": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCardUi",
+        "OrdinaryThreeSettlementFlow"
+      ],
+      "top_level_keys": []
+    },
+    "ordinary3_settlement_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCardUi",
+        "OrdinaryThreeSettlementFlow",
+        "OrdinaryThreeSettlementPublishFailures"
+      ],
+      "top_level_keys": []
+    },
+    "personal_cargo": {
+      "mode": "project",
+      "game_keys": [
+        "PersonalCargo"
+      ],
+      "top_level_keys": []
+    },
+    "premium_state": {
+      "mode": "project",
+      "game_keys": [
+        "PremiumState"
+      ],
+      "top_level_keys": []
+    },
+    "roles": {
+      "mode": "full",
+      "reason": "Original role/actor/catalog regression consumes many top-level fields plus broad Game and metadata families; keep the complete original Source."
+    },
+    "room_loading": {
+      "mode": "project",
+      "game_keys": [
+        "RoomLoading"
+      ],
+      "top_level_keys": []
+    },
+    "room_session_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeRoom",
+        "RoomLoading",
+        "TownExit",
+        "TownMovement",
+        "TutorialBossCheck",
+        "TutorialCompletion",
+        "TutorialFinish",
+        "TutorialGold"
+      ],
+      "top_level_keys": []
+    },
+    "room_transition": {
+      "mode": "project",
+      "game_keys": [
+        "RoomTransition"
+      ],
+      "top_level_keys": []
+    },
+    "selection_accepted": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionAccepted"
+      ],
+      "top_level_keys": []
+    },
+    "selection_allowance": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionAllowance"
+      ],
+      "top_level_keys": []
+    },
+    "selection_fragments": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionFragments"
+      ],
+      "top_level_keys": []
+    },
+    "selection_mutations": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionMutations"
+      ],
+      "top_level_keys": []
+    },
+    "selection_packets": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionFailures",
+        "SelectionMutations",
+        "SelectionPackets",
+        "SelectionWarm"
+      ],
+      "top_level_keys": []
+    },
+    "selection_session_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionFailures",
+        "SelectionMutations",
+        "SelectionPackets",
+        "SelectionTransport",
+        "SelectionWarm"
+      ],
+      "top_level_keys": []
+    },
+    "selection_story_hunt": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionStoryHunt"
+      ],
+      "top_level_keys": []
+    },
+    "selection_switch": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionFixedShape",
+        "SelectionSwitch"
+      ],
+      "top_level_keys": []
+    },
+    "selection_sync": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionSync"
+      ],
+      "top_level_keys": []
+    },
+    "selection_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionFixedShape",
+        "SelectionMutations"
+      ],
+      "top_level_keys": []
+    },
+    "skill_switch_projection": {
+      "mode": "project",
+      "game_keys": [
+        "SkillSwitch"
+      ],
+      "top_level_keys": []
+    },
+    "social_state": {
+      "mode": "project",
+      "game_keys": [
+        "SocialState"
+      ],
+      "top_level_keys": []
+    },
+    "switch_loading": {
+      "mode": "project",
+      "game_keys": [
+        "SwitchLoading"
+      ],
+      "top_level_keys": []
+    },
+    "town_exit": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TownExit"
+      ],
+      "top_level_keys": []
+    },
+    "town_movement": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TownMovement"
+      ],
+      "top_level_keys": []
+    },
+    "town_rest": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TownRest",
+        "TownRestClock",
+        "TownRestNetwork"
+      ],
+      "top_level_keys": []
+    },
+    "town_rest_host": {
+      "mode": "full",
+      "reason": "Original TCP host lifecycle regression is intentionally retained on the complete Source for this first projection manifest; no packet/SQL/roster evidence is narrowed."
+    },
+    "town_rest_selection_sessions": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TownRestSelectionSessions"
+      ],
+      "top_level_keys": []
+    },
+    "town_rest_session": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeExit",
+        "TownRest",
+        "TownRestExitReadiness"
+      ],
+      "top_level_keys": []
+    },
+    "town_rest_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TownRest",
+        "TownRestNetwork",
+        "TownRestSelectionSessions"
+      ],
+      "top_level_keys": []
+    },
+    "tutorial_advanced_network": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialAdvancedNetwork"
+      ],
+      "top_level_keys": []
+    },
+    "tutorial_bootstrap": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialBootstrap"
+      ],
+      "top_level_keys": []
+    },
+    "tutorial_bootstrap_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialBootstrap"
+      ],
+      "top_level_keys": []
+    },
+    "tutorial_combat": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialAccepted",
+        "TutorialAdvanced",
+        "TutorialCombat",
+        "TutorialCompletion",
+        "TutorialGold",
+        "TutorialGrowth"
+      ],
+      "top_level_keys": []
+    },
+    "tutorial_finish": {
+      "mode": "project",
+      "game_keys": [
+        "TutorialBossCheck",
+        "TutorialFinish"
+      ],
+      "top_level_keys": []
+    },
+    "tutorial_flags": {
+      "mode": "project",
+      "game_keys": [
+        "TutorialFlags"
+      ],
+      "top_level_keys": []
+    },
+    "tutorial_life": {
+      "mode": "project",
+      "game_keys": [
+        "TutorialDeath",
+        "TutorialLifeNetwork",
+        "TutorialRevival"
+      ],
+      "top_level_keys": []
+    },
+    "tutorial_life_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialDeath",
+        "TutorialRevival"
+      ],
+      "top_level_keys": []
+    },
+    "tutorial_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialFlags"
+      ],
+      "top_level_keys": []
+    }
+  }
+}

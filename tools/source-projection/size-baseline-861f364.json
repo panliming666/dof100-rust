@@ -1,0 +1,1383 @@
+{
+  "schema": 1,
+  "kind": "historical_actions_size_analysis_only",
+  "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+  "rust_commit_prefix": "861f364",
+  "actions_run_id": 52080261945,
+  "artifact_id": 17965489206,
+  "artifact_path": "D:/dnf/rust-parity-audit/native-host-861f364/source.json",
+  "source_bytes": 287510652,
+  "source_sha256": "0f0e840c5453ab13c0702a5ca00528c771233f31e9ce4efa185b63e4531e098c",
+  "root_value_spans": {
+    "InitialAccount": {
+      "start": 18,
+      "end": 174,
+      "bytes": 156
+    },
+    "Password": {
+      "start": 186,
+      "end": 218,
+      "bytes": 32
+    },
+    "InitialClock": {
+      "start": 234,
+      "end": 247,
+      "bytes": 13
+    },
+    "Operations": {
+      "start": 261,
+      "end": 7846,
+      "bytes": 7585
+    },
+    "Accounts": {
+      "start": 7858,
+      "end": 8502,
+      "bytes": 644
+    },
+    "WorldRevision": {
+      "start": 8519,
+      "end": 8520,
+      "bytes": 1
+    },
+    "Globals": {
+      "start": 8531,
+      "end": 9246,
+      "bytes": 715
+    },
+    "RoleSteps": {
+      "start": 9259,
+      "end": 588211,
+      "bytes": 578952
+    },
+    "Projections": {
+      "start": 588226,
+      "end": 592304,
+      "bytes": 4078
+    },
+    "Actors": {
+      "start": 592314,
+      "end": 914757,
+      "bytes": 322443
+    },
+    "Profiles": {
+      "start": 914769,
+      "end": 1153723,
+      "bytes": 238954
+    },
+    "Bags": {
+      "start": 1153731,
+      "end": 1169865,
+      "bytes": 16134
+    },
+    "AdventureAccountCases": {
+      "start": 1169890,
+      "end": 1201201,
+      "bytes": 31311
+    },
+    "Game": {
+      "start": 1201209,
+      "end": 273095799,
+      "bytes": 271894590
+    },
+    "Metadata": {
+      "start": 273095811,
+      "end": 274730678,
+      "bytes": 1634867
+    },
+    "QuestMetadata": {
+      "start": 274730695,
+      "end": 275738258,
+      "bytes": 1007563
+    },
+    "QuestCases": {
+      "start": 275738272,
+      "end": 275846324,
+      "bytes": 108052
+    },
+    "QuestProgressMetadata": {
+      "start": 275846349,
+      "end": 282065860,
+      "bytes": 6219511
+    },
+    "QuestProgressCases": {
+      "start": 282065882,
+      "end": 286194609,
+      "bytes": 4128727
+    },
+    "SkillMetadata": {
+      "start": 286194626,
+      "end": 286204356,
+      "bytes": 9730
+    },
+    "SkillCases": {
+      "start": 286204370,
+      "end": 286322904,
+      "bytes": 118534
+    },
+    "SkinCases": {
+      "start": 286322917,
+      "end": 286936118,
+      "bytes": 613201
+    },
+    "EliteCases": {
+      "start": 286936132,
+      "end": 286969398,
+      "bytes": 33266
+    },
+    "WeeklyCases": {
+      "start": 286969413,
+      "end": 286976854,
+      "bytes": 7441
+    },
+    "ChallengeMetadata": {
+      "start": 286976875,
+      "end": 287005531,
+      "bytes": 28656
+    },
+    "ChallengeCases": {
+      "start": 287005549,
+      "end": 287230225,
+      "bytes": 224676
+    },
+    "WornCases": {
+      "start": 287230238,
+      "end": 287480487,
+      "bytes": 250249
+    },
+    "FatigueCases": {
+      "start": 287480503,
+      "end": 287510080,
+      "bytes": 29577
+    },
+    "DailyQuestIds": {
+      "start": 287510097,
+      "end": 287510651,
+      "bytes": 554
+    }
+  },
+  "game_value_spans": {
+    "SelectionFailures": {
+      "start": 1201230,
+      "end": 3807647,
+      "bytes": 2606417
+    },
+    "OrdinaryThreeCardFlow": {
+      "start": 3807672,
+      "end": 5583841,
+      "bytes": 1776169
+    },
+    "OrdinaryThreeCardCycle": {
+      "start": 5583867,
+      "end": 8072925,
+      "bytes": 2489058
+    },
+    "OrdinaryThreeCardSelection": {
+      "start": 8072955,
+      "end": 9481288,
+      "bytes": 1408333
+    },
+    "JourneyCardHandoff": {
+      "start": 9481310,
+      "end": 9676789,
+      "bytes": 195479
+    },
+    "OrdinaryThreePickupLoadFailures": {
+      "start": 9676824,
+      "end": 10049848,
+      "bytes": 373024
+    },
+    "OrdinaryThreeNetworkGuards": {
+      "start": 10049878,
+      "end": 10498074,
+      "bytes": 448196
+    },
+    "SelectionFragments": {
+      "start": 10498096,
+      "end": 11631142,
+      "bytes": 1133046
+    },
+    "SelectionPackets": {
+      "start": 11631162,
+      "end": 16541159,
+      "bytes": 4909997
+    },
+    "SelectionMutations": {
+      "start": 16541181,
+      "end": 32746474,
+      "bytes": 16205293
+    },
+    "OrdinaryThreePickupNetworkFailures": {
+      "start": 32746512,
+      "end": 34348996,
+      "bytes": 1602484
+    },
+    "OrdinaryThreeCardClaim": {
+      "start": 34349022,
+      "end": 42065691,
+      "bytes": 7716669
+    },
+    "OrdinaryThreeNetwork": {
+      "start": 42065715,
+      "end": 54961378,
+      "bytes": 12895663
+    },
+    "OrdinaryThreeNetworkFailures": {
+      "start": 54961410,
+      "end": 55692961,
+      "bytes": 731551
+    },
+    "TownRestHost": {
+      "start": 55692977,
+      "end": 57438914,
+      "bytes": 1745937
+    },
+    "SourceBaselineDocuments": {
+      "start": 57438941,
+      "end": 57446366,
+      "bytes": 7425
+    },
+    "JourneyPickup": {
+      "start": 57446383,
+      "end": 60104100,
+      "bytes": 2657717
+    },
+    "SelectionAccepted": {
+      "start": 60104121,
+      "end": 60931093,
+      "bytes": 826972
+    },
+    "SelectionStoryHunt": {
+      "start": 60931115,
+      "end": 63198648,
+      "bytes": 2267533
+    },
+    "Journey": {
+      "start": 63198659,
+      "end": 68481519,
+      "bytes": 5282860
+    },
+    "JourneyProjection": {
+      "start": 68481540,
+      "end": 70980524,
+      "bytes": 2498984
+    },
+    "SelectionFixedShape": {
+      "start": 70980547,
+      "end": 71445777,
+      "bytes": 465230
+    },
+    "OrdinaryThreeSettlementFlow": {
+      "start": 71445808,
+      "end": 78324766,
+      "bytes": 6878958
+    },
+    "OrdinaryThreeSettlement": {
+      "start": 78324793,
+      "end": 85203751,
+      "bytes": 6878958
+    },
+    "OrdinaryThreeCardUi": {
+      "start": 85203774,
+      "end": 85892599,
+      "bytes": 688825
+    },
+    "SelectionAllowance": {
+      "start": 85892621,
+      "end": 88869350,
+      "bytes": 2976729
+    },
+    "SelectionSync": {
+      "start": 88869367,
+      "end": 90000330,
+      "bytes": 1130963
+    },
+    "OrdinaryThreePickup": {
+      "start": 90000353,
+      "end": 128816883,
+      "bytes": 38816530
+    },
+    "OrdinaryThreeCombatFlow": {
+      "start": 128816910,
+      "end": 131810415,
+      "bytes": 2993505
+    },
+    "TownRestSelectionSessions": {
+      "start": 131810444,
+      "end": 132923543,
+      "bytes": 1113099
+    },
+    "TownRestExitReadiness": {
+      "start": 132923568,
+      "end": 133176315,
+      "bytes": 252747
+    },
+    "OrdinaryThreeCombat": {
+      "start": 133176338,
+      "end": 133348575,
+      "bytes": 172237
+    },
+    "SelectionSwitch": {
+      "start": 133348594,
+      "end": 138826570,
+      "bytes": 5477976
+    },
+    "TownRestNetwork": {
+      "start": 138826589,
+      "end": 139505527,
+      "bytes": 678938
+    },
+    "TownRest": {
+      "start": 139505539,
+      "end": 139857045,
+      "bytes": 351506
+    },
+    "SwitchLoading": {
+      "start": 139857062,
+      "end": 143323076,
+      "bytes": 3466014
+    },
+    "OrdinaryThreeObject": {
+      "start": 143323099,
+      "end": 146438305,
+      "bytes": 3115206
+    },
+    "OrdinaryThreeRoom": {
+      "start": 146438326,
+      "end": 150264559,
+      "bytes": 3826233
+    },
+    "EliteLoading": {
+      "start": 150264575,
+      "end": 152645143,
+      "bytes": 2380568
+    },
+    "TownRestClock": {
+      "start": 152645160,
+      "end": 152687543,
+      "bytes": 42383
+    },
+    "OrdinaryThreeExit": {
+      "start": 152687564,
+      "end": 155276139,
+      "bytes": 2588575
+    },
+    "TownMovement": {
+      "start": 155276155,
+      "end": 164720474,
+      "bytes": 9444319
+    },
+    "TutorialDeath": {
+      "start": 164720491,
+      "end": 165087942,
+      "bytes": 367451
+    },
+    "TutorialRevival": {
+      "start": 165087961,
+      "end": 165652464,
+      "bytes": 564503
+    },
+    "TutorialLifeNetwork": {
+      "start": 165652487,
+      "end": 168578925,
+      "bytes": 2926438
+    },
+    "TutorialFinish": {
+      "start": 168578943,
+      "end": 169455797,
+      "bytes": 876854
+    },
+    "TutorialBossCheck": {
+      "start": 169455818,
+      "end": 170346066,
+      "bytes": 890248
+    },
+    "TutorialAdvancedNetwork": {
+      "start": 170346093,
+      "end": 173988921,
+      "bytes": 3642828
+    },
+    "TutorialAccepted": {
+      "start": 173988941,
+      "end": 175860595,
+      "bytes": 1871654
+    },
+    "EliteDeployment": {
+      "start": 175860614,
+      "end": 177548992,
+      "bytes": 1688378
+    },
+    "TutorialAdvanced": {
+      "start": 177549012,
+      "end": 187075762,
+      "bytes": 9526750
+    },
+    "TutorialGold": {
+      "start": 187075778,
+      "end": 187628149,
+      "bytes": 552371
+    },
+    "SkillSwitch": {
+      "start": 187628164,
+      "end": 188515028,
+      "bytes": 886864
+    },
+    "TownExit": {
+      "start": 188515040,
+      "end": 192389718,
+      "bytes": 3874678
+    },
+    "TutorialCombat": {
+      "start": 192389736,
+      "end": 213401195,
+      "bytes": 21011459
+    },
+    "TutorialNetworkChains": {
+      "start": 213401220,
+      "end": 218205214,
+      "bytes": 4803994
+    },
+    "TutorialCompletion": {
+      "start": 218205236,
+      "end": 220217159,
+      "bytes": 2011923
+    },
+    "RoomLoading": {
+      "start": 220217174,
+      "end": 225035651,
+      "bytes": 4818477
+    },
+    "TutorialGrowth": {
+      "start": 225035669,
+      "end": 228884909,
+      "bytes": 3849240
+    },
+    "RoomTransition": {
+      "start": 228884927,
+      "end": 235293698,
+      "bytes": 6408771
+    },
+    "CompletionProjection": {
+      "start": 235293722,
+      "end": 235723994,
+      "bytes": 430272
+    },
+    "TutorialBootstrap": {
+      "start": 235724015,
+      "end": 238688647,
+      "bytes": 2964632
+    },
+    "PremiumState": {
+      "start": 238688663,
+      "end": 239030201,
+      "bytes": 341538
+    },
+    "SocialState": {
+      "start": 239030216,
+      "end": 239102104,
+      "bytes": 71888
+    },
+    "TutorialFlags": {
+      "start": 239102121,
+      "end": 240444129,
+      "bytes": 1342008
+    },
+    "CargoPeriods": {
+      "start": 240444145,
+      "end": 240992692,
+      "bytes": 548547
+    },
+    "PersonalCargo": {
+      "start": 240992709,
+      "end": 241114456,
+      "bytes": 121747
+    },
+    "AccountCargo": {
+      "start": 241114472,
+      "end": 241540343,
+      "bytes": 425871
+    },
+    "MedalRune": {
+      "start": 241540356,
+      "end": 241784737,
+      "bytes": 244381
+    },
+    "InitialAccount": {
+      "start": 241784755,
+      "end": 241784909,
+      "bytes": 154
+    },
+    "Operations": {
+      "start": 241784923,
+      "end": 241791259,
+      "bytes": 6336
+    },
+    "Role": {
+      "start": 241791267,
+      "end": 241792321,
+      "bytes": 1054
+    },
+    "MailItems": {
+      "start": 241792334,
+      "end": 242093945,
+      "bytes": 301611
+    },
+    "OzmaCases": {
+      "start": 242093958,
+      "end": 242114907,
+      "bytes": 20949
+    },
+    "Festivals": {
+      "start": 242114920,
+      "end": 242292940,
+      "bytes": 178020
+    },
+    "Guilds": {
+      "start": 242292950,
+      "end": 243147183,
+      "bytes": 854233
+    },
+    "Appearance": {
+      "start": 243147197,
+      "end": 243458143,
+      "bytes": 310946
+    },
+    "Craft": {
+      "start": 243458152,
+      "end": 243874365,
+      "bytes": 416213
+    },
+    "AradCases": {
+      "start": 243874378,
+      "end": 244048106,
+      "bytes": 173728
+    },
+    "AradProgressCases": {
+      "start": 244048127,
+      "end": 244077928,
+      "bytes": 29801
+    },
+    "AradSyncCases": {
+      "start": 244077945,
+      "end": 244103509,
+      "bytes": 25564
+    },
+    "AradMaterialCases": {
+      "start": 244103530,
+      "end": 244127790,
+      "bytes": 24260
+    },
+    "AradPrepare": {
+      "start": 244127805,
+      "end": 244150612,
+      "bytes": 22807
+    },
+    "TownTrace": {
+      "start": 244150625,
+      "end": 273022638,
+      "bytes": 28872013
+    },
+    "Constants": {
+      "start": 273022651,
+      "end": 273023043,
+      "bytes": 392
+    },
+    "ChannelTime": {
+      "start": 273023058,
+      "end": 273023148,
+      "bytes": 90
+    },
+    "Entry": {
+      "start": 273023157,
+      "end": 273095798,
+      "bytes": 72641
+    }
+  },
+  "notes": [
+    "Sizes exclude each property key, colon and surrounding separator whitespace.",
+    "Every span is an absolute half-open UTF-8 byte range in this exact historical artifact.",
+    "This report is for performance sizing only. Runtime projections must use newly generated Source JSON from the same Actions run as Rust."
+  ],
+  "mapping_sha256": "cb03364145d66ad8c4e71beb0caa276c81a6a2d20e832475c37f4db5b2408ca2",
+  "binary_projections": {
+    "account_cargo": {
+      "mode": "project",
+      "game_keys": [
+        "AccountCargo"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 425871,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 425897
+    },
+    "adventure_session": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialAccepted",
+        "TutorialAdvanced",
+        "TutorialNetworkChains"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 16202552,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 16202645
+    },
+    "auth": {
+      "mode": "full",
+      "bytes": 287510652
+    },
+    "cargo_period": {
+      "mode": "project",
+      "game_keys": [
+        "CargoPeriods"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 548547,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 548573
+    },
+    "completion_projection": {
+      "mode": "project",
+      "game_keys": [
+        "CompletionProjection",
+        "InitialAccount"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 430426,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 430478
+    },
+    "completion_projection_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "CompletionProjection",
+        "InitialAccount"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 430426,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 430478
+    },
+    "elite_deployment": {
+      "mode": "project",
+      "game_keys": [
+        "EliteDeployment"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 1688378,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 1688407
+    },
+    "elite_loading": {
+      "mode": "project",
+      "game_keys": [
+        "EliteLoading"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 2380568,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 2380594
+    },
+    "game": {
+      "mode": "full",
+      "bytes": 287510652
+    },
+    "journey": {
+      "mode": "project",
+      "game_keys": [
+        "Journey",
+        "JourneyPickup",
+        "JourneyProjection"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 10439561,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 10439620
+    },
+    "journey_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "Journey",
+        "JourneyCardHandoff",
+        "JourneyProjection"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 7977477,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 7977559
+    },
+    "ordinary3_auction_restore": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "JourneyRestore"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 154,
+      "missing_game_keys": [
+        "JourneyRestore"
+      ],
+      "missing_top_level_keys": [],
+      "bytes": null
+    },
+    "ordinary3_card_dispatch_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCardClaim",
+        "OrdinaryThreeCardFlow",
+        "OrdinaryThreeCardNetwork"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 9492992,
+      "missing_game_keys": [
+        "OrdinaryThreeCardNetwork"
+      ],
+      "missing_top_level_keys": [],
+      "bytes": null
+    },
+    "ordinary3_card_session_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCardClaim",
+        "OrdinaryThreeCardFlow"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 9492992,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 9493071
+    },
+    "ordinary3_cards": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCardClaim",
+        "OrdinaryThreeCardCycle",
+        "OrdinaryThreeCardFlow",
+        "OrdinaryThreeCardSelection"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 13390383,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 13390518
+    },
+    "ordinary3_combat": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCombat",
+        "OrdinaryThreeCombatFlow"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 3165896,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 3165974
+    },
+    "ordinary3_entry": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TownMovement"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 9444473,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 9444517
+    },
+    "ordinary3_exit": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeExit"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 2588729,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 2588778
+    },
+    "ordinary3_exit_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeExit"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 2588729,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 2588778
+    },
+    "ordinary3_guards": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCombat",
+        "OrdinaryThreeNetworkGuards"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 620587,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 620668
+    },
+    "ordinary3_network": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCombat",
+        "OrdinaryThreeNetwork",
+        "OrdinaryThreeNetworkFailures",
+        "OrdinaryThreePickupLoadFailures",
+        "OrdinaryThreePickupNetworkFailures"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 15775113,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 15775293
+    },
+    "ordinary3_object": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeObject"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 3115360,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 3115411
+    },
+    "ordinary3_pickup": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreePickup"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 38816684,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 38816735
+    },
+    "ordinary3_room": {
+      "mode": "project",
+      "game_keys": [
+        "OrdinaryThreeRoom"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 3826233,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 3826264
+    },
+    "ordinary3_session_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCombat",
+        "OrdinaryThreeNetwork",
+        "OrdinaryThreeNetworkFailures",
+        "OrdinaryThreePickupLoadFailures",
+        "OrdinaryThreePickupNetworkFailures",
+        "OrdinaryThreePickupSelectedBoundaries",
+        "OrdinaryThreePublishFailures",
+        "OrdinaryThreeReceipt",
+        "OrdinaryThreeSelectedBoundaries"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 15775113,
+      "missing_game_keys": [
+        "OrdinaryThreePickupSelectedBoundaries",
+        "OrdinaryThreePublishFailures",
+        "OrdinaryThreeReceipt",
+        "OrdinaryThreeSelectedBoundaries"
+      ],
+      "missing_top_level_keys": [],
+      "bytes": null
+    },
+    "ordinary3_settlement": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCardUi",
+        "OrdinaryThreeSettlementFlow"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 7567937,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 7568019
+    },
+    "ordinary3_settlement_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeCardUi",
+        "OrdinaryThreeSettlementFlow",
+        "OrdinaryThreeSettlementPublishFailures"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 7567937,
+      "missing_game_keys": [
+        "OrdinaryThreeSettlementPublishFailures"
+      ],
+      "missing_top_level_keys": [],
+      "bytes": null
+    },
+    "personal_cargo": {
+      "mode": "project",
+      "game_keys": [
+        "PersonalCargo"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 121747,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 121774
+    },
+    "premium_state": {
+      "mode": "project",
+      "game_keys": [
+        "PremiumState"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 341538,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 341564
+    },
+    "roles": {
+      "mode": "full",
+      "bytes": 287510652
+    },
+    "room_loading": {
+      "mode": "project",
+      "game_keys": [
+        "RoomLoading"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 4818477,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 4818502
+    },
+    "room_session_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeRoom",
+        "RoomLoading",
+        "TownExit",
+        "TownMovement",
+        "TutorialBossCheck",
+        "TutorialCompletion",
+        "TutorialFinish",
+        "TutorialGold"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 26295257,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 26295426
+    },
+    "room_transition": {
+      "mode": "project",
+      "game_keys": [
+        "RoomTransition"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 6408771,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 6408799
+    },
+    "selection_accepted": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionAccepted"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 826972,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 827003
+    },
+    "selection_allowance": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionAllowance"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 2976729,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 2976761
+    },
+    "selection_fragments": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionFragments"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 1133046,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 1133078
+    },
+    "selection_mutations": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionMutations"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 16205293,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 16205325
+    },
+    "selection_packets": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionFailures",
+        "SelectionMutations",
+        "SelectionPackets",
+        "SelectionWarm"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 23721707,
+      "missing_game_keys": [
+        "SelectionWarm"
+      ],
+      "missing_top_level_keys": [],
+      "bytes": null
+    },
+    "selection_session_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionFailures",
+        "SelectionMutations",
+        "SelectionPackets",
+        "SelectionTransport",
+        "SelectionWarm"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 23721707,
+      "missing_game_keys": [
+        "SelectionTransport",
+        "SelectionWarm"
+      ],
+      "missing_top_level_keys": [],
+      "bytes": null
+    },
+    "selection_story_hunt": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionStoryHunt"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 2267533,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 2267565
+    },
+    "selection_switch": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionFixedShape",
+        "SelectionSwitch"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 5943206,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 5943258
+    },
+    "selection_sync": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionSync"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 1130963,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 1130990
+    },
+    "selection_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "SelectionFixedShape",
+        "SelectionMutations"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 16670523,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 16670578
+    },
+    "skill_switch_projection": {
+      "mode": "project",
+      "game_keys": [
+        "SkillSwitch"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 886864,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 886889
+    },
+    "social_state": {
+      "mode": "project",
+      "game_keys": [
+        "SocialState"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 71888,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 71913
+    },
+    "switch_loading": {
+      "mode": "project",
+      "game_keys": [
+        "SwitchLoading"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 3466014,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 3466041
+    },
+    "town_exit": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TownExit"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 3874832,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 3874872
+    },
+    "town_movement": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TownMovement"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 9444473,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 9444517
+    },
+    "town_rest": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TownRest",
+        "TownRestClock",
+        "TownRestNetwork"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 1072981,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 1073057
+    },
+    "town_rest_host": {
+      "mode": "full",
+      "bytes": 287510652
+    },
+    "town_rest_selection_sessions": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TownRestSelectionSessions"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 1113253,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 1113310
+    },
+    "town_rest_session": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "OrdinaryThreeExit",
+        "TownRest",
+        "TownRestExitReadiness"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 3192982,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 3193068
+    },
+    "town_rest_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TownRest",
+        "TownRestNetwork",
+        "TownRestSelectionSessions"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 2143697,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 2143785
+    },
+    "tutorial_advanced_network": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialAdvancedNetwork"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 3642982,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 3643037
+    },
+    "tutorial_bootstrap": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialBootstrap"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 2964786,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 2964835
+    },
+    "tutorial_bootstrap_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialBootstrap"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 2964786,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 2964835
+    },
+    "tutorial_combat": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialAccepted",
+        "TutorialAdvanced",
+        "TutorialCombat",
+        "TutorialCompletion",
+        "TutorialGold",
+        "TutorialGrowth"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 38823551,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 38823693
+    },
+    "tutorial_finish": {
+      "mode": "project",
+      "game_keys": [
+        "TutorialBossCheck",
+        "TutorialFinish"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 1767102,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 1767151
+    },
+    "tutorial_flags": {
+      "mode": "project",
+      "game_keys": [
+        "TutorialFlags"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 1342008,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 1342035
+    },
+    "tutorial_life": {
+      "mode": "project",
+      "game_keys": [
+        "TutorialDeath",
+        "TutorialLifeNetwork",
+        "TutorialRevival"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 3858392,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 3858461
+    },
+    "tutorial_life_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialDeath",
+        "TutorialRevival"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 932108,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 932172
+    },
+    "tutorial_transaction": {
+      "mode": "project",
+      "game_keys": [
+        "InitialAccount",
+        "TutorialFlags"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 1342162,
+      "missing_game_keys": [],
+      "missing_top_level_keys": [],
+      "bytes": 1342207
+    },
+    "daily_session": {
+      "mode": "project",
+      "game_keys": [
+        "DailySession",
+        "SelectionFailures",
+        "SelectionMutations",
+        "SelectionPackets",
+        "SelectionWarm"
+      ],
+      "top_level_keys": [],
+      "available_raw_value_bytes": 23721707,
+      "missing_game_keys": [
+        "DailySession",
+        "SelectionWarm"
+      ],
+      "missing_top_level_keys": [],
+      "bytes": null
+    }
+  }
+}
