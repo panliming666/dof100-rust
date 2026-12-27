@@ -92,7 +92,7 @@ jobs:
           export SKIN_SOURCE_JSON="$evidence/source.json"
           src="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
           dotnet run --no-build --configuration Release --project tools/csharp-skin-slot-oracle/Oracle.csproj "-p:CSharpSourceRoot=$src" -- "$SKIN_SOURCE_JSON" | tee "$evidence/source.log"
-          grep -F 'CSHARP_SKIN_SLOT_SOURCE_PASS cases=36' "$evidence/source.log"
+          grep -F 'CSHARP_SKIN_SLOT_SOURCE_PASS cases=47' "$evidence/source.log"
           sha256sum "$SKIN_SOURCE_JSON" > "$evidence/source.sha256"
           parity() {
             local test="$1" marker="$2"

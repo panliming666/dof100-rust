@@ -115,7 +115,7 @@ fn actual_csharp_skin_slot_source_sql_packets_and_event_guards() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 36);
+    assert_eq!(cases.len(), 47);
     let activity_path =
         std::env::temp_dir().join(format!("skin_slot_source_{}.json", std::process::id()));
     let mut success = 0;
@@ -145,8 +145,15 @@ fn actual_csharp_skin_slot_source_sql_packets_and_event_guards() {
         if fault {
             sql.query_drop("CREATE TRIGGER skin_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual Rust skin slot failure'").unwrap();
         }
-        let outcome =
-            skin_slot_unlock::execute(&store, Some(&selected), opcode, &body, &context).unwrap();
+        let outcome = skin_slot_unlock::execute(
+            &store,
+            Some(&selected),
+            opcode,
+            &body,
+            &context,
+            case["SelectedFixedRevision"].as_i64(),
+        )
+        .unwrap();
         if fault {
             sql.query_drop("DROP TRIGGER skin_fault").unwrap();
         }
@@ -154,6 +161,14 @@ fn actual_csharp_skin_slot_source_sql_packets_and_event_guards() {
         if let Some(prepared) = outcome.prepared.as_ref() {
             success += 1;
             assert_eq!(prepared.character, physical);
+            let mut source_header = expected_after.clone();
+            source_header.state_json = physical.state_json.clone();
+            assert_eq!(physical, source_header, "{name}: physical row header");
+            assert_eq!(
+                physical.state().unwrap().to_string(),
+                expected_after.state().unwrap().to_string(),
+                "{name}: source physical property order"
+            );
             assert_eq!(
                 row(&case["SelectedAfter"]).state().unwrap(),
                 expected_after.state().unwrap(),
@@ -255,6 +270,17 @@ fn actual_csharp_skin_slot_source_sql_packets_and_event_guards() {
             case["AfterWorld"]["Globals"],
             "{name}: world globals"
         );
+        let account: String = sql
+            .query_first(
+                "SELECT snapshot_json FROM cn100_accounts WHERE account_id='skin_slot_account'",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&account).unwrap(),
+            case["Account"],
+            "{name}: independent account row"
+        );
         assert_eq!(
             sql_row(&mut sql, sibling.id),
             row(&case["AfterSibling"]),
@@ -262,7 +288,7 @@ fn actual_csharp_skin_slot_source_sql_packets_and_event_guards() {
         );
     }
     std::fs::remove_file(activity_path).unwrap();
-    assert_eq!(success, 17);
+    assert_eq!(success, 23);
     println!(
         "NATIVE_SKIN_SLOT_SOURCE_PASS cases={} commits={success} real-mysql=true source-frames=exact",
         cases.len()
@@ -272,6 +298,16 @@ fn actual_csharp_skin_slot_source_sql_packets_and_event_guards() {
 #[test]
 #[ignore = "actual native-host TCP C857/C507 with real MySQL source fixture; GitHub Actions only"]
 fn real_native_host_skin_slot_and_repeated_request() {
+    for fixture_name in [
+        "tcp-clean-first",
+        "pixel-tcp-first",
+        "airship-tcp-first",
+        "shared-fixed-positive-tcp-first",
+    ] {
+        real_native_host_variant(fixture_name);
+    }
+}
+fn real_native_host_variant(fixture_name: &str) {
     use dof100_native_host::{
         auth::{AuthService, PendingLogins},
         auth_http::HostClock,
@@ -338,7 +374,7 @@ fn real_native_host_skin_slot_and_repeated_request() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|case| case["Name"] == "tcp-clean-first")
+        .find(|case| case["Name"] == fixture_name)
         .unwrap();
     let database = std::env::var("RUST_SKIN_TEST_DATABASE").unwrap();
     assert!(
@@ -401,7 +437,12 @@ fn real_native_host_skin_slot_and_repeated_request() {
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let game = NativeGameServer::start_with_clock(
+    let activity_path = std::env::temp_dir().join(format!(
+        "skin-slot-tcp-{}-{fixture_name}.json",
+        std::process::id()
+    ));
+    std::fs::write(&activity_path, case["Activity"].to_string()).unwrap();
+    let game = NativeGameServer::start_with_clock_and_activity_file(
         listener,
         store.clone(),
         pending,
@@ -411,6 +452,7 @@ fn real_native_host_skin_slot_and_repeated_request() {
             roster_slots: 50,
         },
         Arc::new(Clock(now)),
+        Some(activity_path.clone()),
     )
     .unwrap();
     let mut stream = TcpStream::connect(address).unwrap();
@@ -457,18 +499,48 @@ fn real_native_host_skin_slot_and_repeated_request() {
     );
     let before = sql_row(&mut sql, initial.id);
     assert_eq!(before.state().unwrap()["ex_equip_slot_stat"], 19);
-    // Use C507 action 230 for the real successful operation; C857 repeats
-    // the same target and must reject without consuming the second coupon.
-    let mut action = [0; 19];
-    action[0] = 65;
-    action[7] = 230;
-    send(&mut stream, 507, &action, &mut sequence);
+    let rev_before = revision(&mut sql);
+    for invalid in [&[65, 0, 33][..], &[65, 0, 33, 0, 0][..], &[65][..]] {
+        send(&mut stream, 857, invalid, &mut sequence);
+        let reply = through_barrier(&mut stream, &mut sequence);
+        assert_eq!(reply.len(), 1);
+        assert_eq!(reply[0][..3], [1, 89, 3]);
+        assert_eq!(reply[0][16..], [0, u8::from(invalid.len() == 1), 0, 33, 0]);
+        assert_eq!(sql_row(&mut sql, initial.id), before);
+        assert_eq!(revision(&mut sql), rev_before);
+    }
+    if matches!(fixture_name, "pixel-tcp-first" | "airship-tcp-first") {
+        let mut disabled = case["Activity"].clone();
+        disabled["MasterEnabled"] = serde_json::json!(false);
+        std::fs::write(&activity_path, disabled.to_string()).unwrap();
+        send(&mut stream, 857, &[65, 0, 33, 0], &mut sequence);
+        let denied = through_barrier(&mut stream, &mut sequence);
+        assert_eq!(denied.len(), 1);
+        assert_eq!(denied[0][16..], [0, 0, 0, 33, 0]);
+        assert_eq!(sql_row(&mut sql, initial.id), before);
+        assert_eq!(revision(&mut sql), rev_before);
+        std::fs::write(&activity_path, case["Activity"].to_string()).unwrap();
+    }
+    if fixture_name == "shared-fixed-positive-tcp-first" {
+        let mut action = [0; 19];
+        action[0] = 65;
+        action[7] = 230;
+        send(&mut stream, 507, &action, &mut sequence);
+    } else {
+        send(&mut stream, 857, &[65, 0, 33, 0], &mut sequence);
+    }
     let frames = through_barrier(&mut stream, &mut sequence);
     assert_eq!(frames.len(), 7);
-    assert_eq!(frames[0][..3], [1, 251, 1]);
-    assert_eq!(frames[0][16..], [1, 65, 0, 0, 230, 0, 0, 0]);
+    if fixture_name == "shared-fixed-positive-tcp-first" {
+        assert_eq!(frames[0][..3], [1, 251, 1]);
+        assert_eq!(frames[0][16..], [1, 65, 0, 0, 230, 0, 0, 0]);
+    } else {
+        assert_eq!(frames[0][..3], [1, 89, 3]);
+        assert_eq!(frames[0][16..], [1, 33, 0]);
+    }
     assert_eq!(frames[1][..3], [0, 13, 0]);
     assert_eq!(frames[6][..3], [0, 2, 0]);
+    assert_eq!(frames[6][16 + 132], 51);
     let after = sql_row(&mut sql, initial.id);
     let state = after.state().unwrap();
     assert_eq!(state["ex_equip_slot_stat"], 51);
@@ -477,7 +549,7 @@ fn real_native_host_skin_slot_and_repeated_request() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|row| row == &serde_json::json!([65, 490703887, 1]))
+            .any(|row| row == &serde_json::json!([65, case["Item"], 1]))
     );
     let revision_after = revision(&mut sql);
     send(&mut stream, 857, &[65, 0, 33, 0], &mut sequence);
@@ -487,15 +559,31 @@ fn real_native_host_skin_slot_and_repeated_request() {
     assert_eq!(repeated[0][16..], [0, 0, 0, 33, 0]);
     assert_eq!(sql_row(&mut sql, initial.id), after);
     assert_eq!(revision(&mut sql), revision_after);
-    send(&mut stream, 3, &[0], &mut sequence);
-    let exited = frame(&mut stream);
-    assert_eq!(exited[..3], [1, 3, 0]);
-    assert_eq!(
-        stream.read(&mut [0]).unwrap(),
-        0,
-        "old native connection closed"
-    );
-    drop(stream);
+    if fixture_name == "shared-fixed-positive-tcp-first" {
+        let mut world = store.world_globals().unwrap();
+        let rev = world["AccountFixedMaterials"]["skin_slot_account"]["Revision"]
+            .as_i64()
+            .unwrap();
+        world["AccountFixedMaterials"]["skin_slot_account"]["Revision"] =
+            serde_json::json!(rev + 2);
+        sql.exec_drop(
+            "UPDATE cn100_world SET revision=revision+2,globals_json=:world WHERE singleton=1",
+            params! {"world"=>world.to_string()},
+        )
+        .unwrap();
+        let old = sql_row(&mut sql, initial.id);
+        let rev = revision(&mut sql);
+        send(&mut stream, 857, &[121, 0, 11, 0], &mut sequence);
+        let denied = through_barrier(&mut stream, &mut sequence);
+        assert_eq!(denied.len(), 1);
+        assert_eq!(denied[0][16..], [0, 0, 0, 11, 0]);
+        assert_eq!(sql_row(&mut sql, initial.id), old);
+        assert_eq!(revision(&mut sql), rev);
+    }
+    let mut retired_stream = stream;
+    let mut retired_sequence = sequence;
+    send(&mut retired_stream, 7, &[], &mut retired_sequence);
+    let _ = through_barrier(&mut retired_stream, &mut retired_sequence);
     assert_eq!(auth.login(br#"{"account":"skin_slot_account","password":"skin_slot-test-only","mac":"aabbccddee10"}"#,now).unwrap().status,200);
     let mut stream = TcpStream::connect(address).unwrap();
     stream
@@ -523,16 +611,62 @@ fn real_native_host_skin_slot_and_repeated_request() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|row| row == &serde_json::json!([65, 490703887, 1]))
+            .any(|row| row == &serde_json::json!([65, case["Item"], 1]))
     );
     send(&mut stream, 857, &[65, 0, 33, 0], &mut sequence);
     let repeated = through_barrier(&mut stream, &mut sequence);
     assert_eq!(repeated.len(), 1);
     assert_eq!(repeated[0][16..], [0, 0, 0, 33, 0]);
     assert_eq!(sql_row(&mut sql, initial.id), reopened);
+    assert!(
+        entry
+            .iter()
+            .any(|f| f[..3] == [0, 13, 0] && f[16..] == frames[1][16..]),
+        "relogin main bag matches original refresh"
+    );
+    assert!(
+        entry
+            .iter()
+            .any(|f| f[..3] == [0, 2, 0] && f.get(16 + 132) == Some(&51)),
+        "relogin publishes skin bit"
+    );
+    let old_revision = revision(&mut sql);
+    send(
+        &mut retired_stream,
+        857,
+        &[121, 0, 11, 0],
+        &mut retired_sequence,
+    );
+    let late = through_barrier(&mut retired_stream, &mut retired_sequence);
+    assert_eq!(late.len(), 1);
+    assert_eq!(late[0][..3], [1, 89, 3]);
+    assert_eq!(late[0][16..], [0, 0, 0, 11, 0]);
+    assert_eq!(sql_row(&mut sql, initial.id), reopened);
+    assert_eq!(revision(&mut sql), old_revision);
+    drop(retired_stream);
+    send(&mut stream, 857, &[121, 0, 11, 0], &mut sequence);
+    let aura = through_barrier(&mut stream, &mut sequence);
+    assert_eq!(aura.len(), 7);
+    assert_eq!(aura[0][16..], [1, 11, 0]);
+    assert_eq!(aura[6][16 + 132], 59);
+    let committed = sql_row(&mut sql, initial.id);
+    assert_eq!(committed.state().unwrap()["ex_equip_slot_stat"], 59);
+    assert!(
+        committed.state().unwrap()["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r[1] != 490700411)
+    );
+    send(&mut stream, 857, &[121, 0, 11, 0], &mut sequence);
+    let deny = through_barrier(&mut stream, &mut sequence);
+    assert_eq!(deny.len(), 1);
+    assert_eq!(deny[0][16..], [0, 0, 0, 11, 0]);
+    assert_eq!(sql_row(&mut sql, initial.id), committed);
     drop(stream);
     game.stop();
+    std::fs::remove_file(activity_path).unwrap();
     println!(
-        "NATIVE_SKIN_SLOT_TCP_PASS commits=1 routes=857,507 repeated-rejected=true relogin=true"
+        "NATIVE_SKIN_SLOT_TCP_PASS variant={fixture_name} commits=2 routes=857,507 repeated-rejected=true relogin=true retired-peer=true"
     );
 }

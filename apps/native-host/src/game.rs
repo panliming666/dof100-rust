@@ -3735,6 +3735,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         op,
                         &packet.body,
                         &context,
+                        session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
                     )
                     .map_err(db)?;
                     // Source adopts Selected before ACK, so a send failure
