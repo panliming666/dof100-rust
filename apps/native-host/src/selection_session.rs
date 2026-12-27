@@ -101,7 +101,7 @@ fn selected(result: &SelectionSessionResult) -> Result<&CharacterRecord, Selecti
         .as_ref()
         .ok_or_else(|| fault(SelectionServiceStage::Guard, StoreError::InvalidRecord))
 }
-pub use crate::selection_switch::source_selected_runtime;
+pub use crate::selection_switch::{source_selected_physical, source_selected_runtime};
 fn cached(result: &SelectionSessionResult) -> Result<&CharacterRecord, SelectionFault> {
     let row = selected(result)?;
     result
@@ -113,26 +113,8 @@ fn cached(result: &SelectionSessionResult) -> Result<&CharacterRecord, Selection
         .ok_or_else(|| fault(SelectionServiceStage::Guard, StoreError::InvalidRecord))
 }
 fn physical_selected(result: &SelectionSessionResult) -> Result<CharacterRecord, SelectionFault> {
-    let row = selected(result)?;
-    let stored = cached(result)?;
-    let mut state = row
-        .state()
-        .map_err(|e| fault(SelectionServiceStage::Guard, e))?;
-    crate::selection_story_hunt::physical(&mut state, &result.state.snapshot, &row.account_id)
-        .map_err(|e| fault(SelectionServiceStage::Guard, e))?;
-    let mut metadata = row.clone();
-    metadata.state_json = stored.state_json.clone();
-    if metadata == *stored
-        && state
-            == stored
-                .state()
-                .map_err(|e| fault(SelectionServiceStage::Guard, e))?
-    {
-        return Ok(stored.clone());
-    }
-    let mut physical = row.clone();
-    physical.state_json = state.to_string();
-    Ok(physical)
+    source_selected_physical(&result.state.snapshot, selected(result)?)
+        .map_err(|e| fault(SelectionServiceStage::Guard, e))
 }
 fn publish<P>(
     result: &mut SelectionSessionResult,

@@ -476,6 +476,20 @@ fn actual_csharp_selection_fixed_pool_commit_physical_bag_shape() {
                     "zero pool keeps the source raw returned JSON {returned}"
                 );
             }
+            let mut cached = snapshot(case);
+            for stored in &mut cached.characters {
+                if stored.id == actual.id {
+                    *stored = row(&case[physical]);
+                }
+            }
+            let inverse =
+                dof100_native_host::selection_switch::source_selected_physical(&cached, &actual)
+                    .unwrap();
+            assert_eq!(
+                inverse,
+                row(&case[physical]),
+                "runtime inverse keeps exact source physical row {physical}"
+            );
         }
         for key in ["After", "DirectAfter", "PeerAfter", "PeerDirectAfter"] {
             let state = row(&case[key]).state().unwrap();

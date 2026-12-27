@@ -42,6 +42,47 @@ pub fn source_selected_runtime(
     }
     Ok(row)
 }
+/// Inverse of the raw source view at a physical CAS boundary. Zero pools do
+/// not serialize the state at all: equal JSON values with different strings
+/// can still be a genuinely stale Source Selected row. A verified positive
+/// view reuses its cached physical bytes when its complete role value matches.
+pub fn source_selected_physical(
+    snapshot: &NativeAccountSnapshot,
+    runtime: &CharacterRecord,
+) -> Result<CharacterRecord, StoreError> {
+    let blocked = snapshot
+        .globals
+        .get("AccountFixedMaterialBlocks")
+        .and_then(|v| v.get(&runtime.account_id))
+        .is_some();
+    let positive = !blocked
+        && snapshot
+            .globals
+            .get("AccountFixedMaterials")
+            .and_then(|v| v.get(&runtime.account_id))
+            .and_then(|v| v.get("Counts"))
+            .and_then(Value::as_array)
+            .is_some_and(|v| v.iter().any(|v| v.as_i64().is_some_and(|v| v > 0)));
+    if !positive {
+        return Ok(runtime.clone());
+    }
+    let mut state = runtime.state()?;
+    crate::selection_story_hunt::physical(&mut state, snapshot, &runtime.account_id)?;
+    if let Some(cached) = snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == runtime.id && row.account_id == runtime.account_id)
+    {
+        let mut metadata = runtime.clone();
+        metadata.state_json = cached.state_json.clone();
+        if metadata == *cached && state == cached.state()? {
+            return Ok(cached.clone());
+        }
+    }
+    let mut row = runtime.clone();
+    row.state_json = state.to_string();
+    Ok(row)
+}
 
 pub(crate) fn commit_view(
     snapshot: &NativeAccountSnapshot,
