@@ -502,7 +502,9 @@ fn actual_csharp_package_wallet_through_native_tcp() {
                     } else {
                         true
                     };
-                    let compare = json!({"Frames":frames_equal,"BeforeWallet":before_wallet,"AfterWallet":after_wallet,"BeforeAssets":before_assets,"AfterAssets":after_assets,"WorldDelta":rev_delta,"Fixed":fixed,"AccountsDocuments":no_other,"ChangedKeys":changed});
+                    let selected_cera = opcode != 4
+                        || role(&after, id).state().unwrap()["cera"] == op["SelectedCera"];
+                    let compare = json!({"Frames":frames_equal,"C4SelectedCera":selected_cera,"BeforeWallet":before_wallet,"AfterWallet":after_wallet,"BeforeAssets":before_assets,"AfterAssets":after_assets,"WorldDelta":rev_delta,"Fixed":fixed,"AccountsDocuments":no_other,"ChangedKeys":changed});
                     let name = if opcode == 4 {
                         "select".to_owned()
                     } else {

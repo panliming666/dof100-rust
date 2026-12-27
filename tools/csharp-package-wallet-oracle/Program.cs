@@ -101,9 +101,12 @@ async Task Select(NativeClient c,int slot,string label,string account){
     if(!online.TryGetValue(selected,out var live)||live.Selected?.Id!=selected||live.Account!=account)throw new InvalidDataException("Source actual selected owner "+account);
     if(recording){
         var wallet=frames.Where(f=>f[0]==0&&Opcode(f)==53).ToArray();
-        if(wallet.Length!=1)throw new InvalidDataException("Source actual C4 wallet display");
+        // The original wallet notification belongs to C63, not C4.
+        // Record/compare the exact actual absence and the selected row amount.
+        if(wallet.Length!=0)throw new InvalidDataException("Unexpected source C4 wallet notification count "+wallet.Length);
+        int selectedCera=CharStore.GetCera(live.Selected!);
         if(!SameRaw(before,after))throw new InvalidDataException("Source warmed C4 must not reconcile wallet before real asset write "+label);
-        operations.Add(new{Kind="select",Peer=label,Now=call,Opcode=(ushort)4,Body=body,Frames=wallet,Before=before,After=after,Account=account,Selected=selected});
+        operations.Add(new{Kind="select",Peer=label,Now=call,Opcode=(ushort)4,Body=body,Frames=wallet,Before=before,After=after,Account=account,Selected=selected,SelectedCera=selectedCera});
     }
 }
 async Task Release(NativeClient c,string label){
