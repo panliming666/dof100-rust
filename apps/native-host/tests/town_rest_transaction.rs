@@ -814,3 +814,188 @@ fn run(service: bool) {
         );
     }
 }
+
+#[test]
+#[ignore = "actual two-role source unregister boundaries through real rest service transactions; GitHub Actions only"]
+fn actual_csharp_town_rest_registered_role_selection_and_close_transactions() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let data = &source["Game"]["TownRestSelectionSessions"];
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let store = match NativeMysqlStore::initialize_empty(config()) {
+        Ok(store) => store,
+        Err(StoreError::AlreadyInitialized) => NativeMysqlStore::open(config()).unwrap(),
+        Err(error) => panic!("isolated selection-rest schema initialization failed: {error}"),
+    };
+    let mut sql = sql();
+    let mut saves = 0;
+    let mut failures = 0;
+    let mut cross = 0;
+    let mut matched = 0;
+    let mut fresh_gold = false;
+    let chains = data["Chains"].as_array().unwrap();
+    assert_eq!(chains.len(), 6);
+    for (chain_index, chain) in chains.iter().enumerate() {
+        for (step_index, witness) in chain["Steps"].as_array().unwrap().iter().enumerate() {
+            let action = witness["Action"].as_str().unwrap();
+            if matches!(
+                action,
+                "trusted-elapsed" | "external-store-commit" | "duplicate-c4"
+            ) {
+                continue;
+            }
+            let owned = witness["OwnedBefore"].as_array().unwrap();
+            if owned.is_empty() {
+                continue;
+            }
+            assert_eq!(owned.len(), 1);
+            let old = owned[0].as_u64().unwrap() as u16;
+            let before: Vec<CharacterRecord> =
+                serde_json::from_value(witness["RowsBefore"].clone()).unwrap();
+            let after: Vec<CharacterRecord> =
+                serde_json::from_value(witness["RowsAfter"].clone()).unwrap();
+            assert_eq!(before.len(), 2);
+            let row = before.iter().find(|row| row.id == old).unwrap();
+            let wanted = after.iter().find(|row| row.id == old).unwrap();
+            let initial_cache = cache(&witness["CacheBefore"]);
+            let globals = &data["Worlds"][witness["WorldIndex"].as_u64().unwrap() as usize];
+            let foreign = import(
+                &mut sql,
+                &account,
+                &before[0],
+                globals,
+                6000 + (chain_index * 100 + step_index) as i64,
+            );
+            let peer = &before[1];
+            sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:account,:slot,:name,2,:record)",params!{"id"=>peer.id,"account"=>&peer.account_id,"slot"=>peer.slot,"name"=>&peer.name,"record"=>serde_json::to_string(peer).unwrap()}).unwrap();
+            let initial = image(&mut sql);
+            let snapshot = store.account_snapshot(&account.id).unwrap();
+            assert_eq!(snapshot.characters.len(), 2);
+            let is_selection = witness["Opcode"] == 4;
+            let selected_id = if action == "c7" {
+                None
+            } else if is_selection {
+                Some(witness["Requested"].as_u64().unwrap() as u16)
+            } else {
+                witness["SelectedBefore"].as_u64().map(|id| id as u16)
+            };
+            let mut selected =
+                selected_id.map(|id| before.iter().find(|row| row.id == id).unwrap().clone());
+            let target_before = selected.clone();
+            let fault = witness["Fault"].as_bool().unwrap();
+            let begin = witness["TickBefore"].as_i64().unwrap();
+            let end = witness["TickAfter"].as_i64().unwrap();
+            let tick = (begin..=end)
+                .find(|tick| {
+                    let plan = pure(
+                        &snapshot,
+                        row,
+                        initial_cache.as_ref(),
+                        TownRestOperation::Leave,
+                        &TownRestContext {
+                            phase: if action == "c7" {
+                                "CharacterList"
+                            } else {
+                                "Town"
+                            },
+                            current_owner: action != "c7",
+                            clock: TownRestClock {
+                                current_tick: *tick,
+                                reset_tick: end,
+                            },
+                            now: witness["Now"].as_i64().unwrap(),
+                            store_ok: !fault,
+                        },
+                    );
+                    same_role(plan.character.as_ref().unwrap(), wanted)
+                })
+                .unwrap_or_else(|| {
+                    panic!(
+                        "source old-role boundary mismatch {} {action}",
+                        chain["Name"]
+                    )
+                });
+            let context = TownRestContext {
+                phase: if action == "c7" {
+                    "CharacterList"
+                } else {
+                    "Town"
+                },
+                current_owner: action != "c7",
+                clock: TownRestClock {
+                    current_tick: tick,
+                    reset_tick: end,
+                },
+                now: witness["Now"].as_i64().unwrap(),
+                store_ok: true,
+            };
+            let mut detached = initial_cache;
+            if fault {
+                sql.query_drop("CREATE TRIGGER rest_registered_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='real registered-role rest failure'").unwrap();
+            }
+            let actual = dof100_native_host::town_rest_session::leave_registered(
+                &store,
+                &account.id,
+                old,
+                &mut selected,
+                &mut detached,
+                &context,
+            )
+            .unwrap()
+            .unwrap();
+            if fault {
+                sql.query_drop("DROP TRIGGER rest_registered_fault")
+                    .unwrap();
+            }
+            assert!(detached.is_none() && actual.cache.is_none());
+            assert!(actual.packets.is_empty());
+            same_row(&actual.character, wanted);
+            if selected_id == Some(old) {
+                matched += 1;
+                same_row(selected.as_ref().unwrap(), wanted);
+            } else {
+                cross += 1;
+                assert_eq!(
+                    selected, target_before,
+                    "saving old A must never overwrite newly selected B or cleared Selected"
+                );
+            }
+            let persisted = store.characters(&account.id).unwrap();
+            same_row(persisted.iter().find(|row| row.id == old).unwrap(), wanted);
+            let untouched = before.iter().find(|row| row.id != old).unwrap();
+            same_row(
+                persisted.iter().find(|row| row.id == untouched.id).unwrap(),
+                untouched,
+            );
+            assert_eq!(store.characters(&foreign.account_id).unwrap(), [foreign]);
+            let final_image = image(&mut sql);
+            assert_eq!(final_image.accounts, initial.accounts);
+            assert_eq!(final_image.documents, initial.documents);
+            assert_eq!(
+                serde_json::from_str::<Value>(&final_image.world.1).unwrap(),
+                *globals
+            );
+            if fault {
+                assert_eq!(actual.failed_save, Some(StoreError::Unavailable));
+                assert_eq!(final_image, initial);
+                failures += 1;
+            } else {
+                assert!(actual.failed_save.is_none());
+                assert_eq!(final_image.world.0, initial.world.0 + 1);
+                saves += 1;
+            }
+            if chain["Variant"] == 2 && action == "c4-second" {
+                assert_eq!(wanted.state().unwrap()["gold"], 123456);
+                assert_eq!(actual.character.state().unwrap()["gold"], 123456);
+                fresh_gold = true;
+            }
+        }
+    }
+    assert_eq!((saves, failures, cross, matched), (11, 2, 7, 6));
+    assert!(fresh_gold);
+    println!(
+        "NATIVE_TOWN_REST_REGISTERED_TRANSACTION_PASS source-lanes=6 saves=11 failures=2 selected-match=6 fresh-old-row=7 independent-gold=preserved target-role=preserved cache-removal=before-save owner-roster=actual-two foreign=preserved documents=preserved"
+    );
+}
