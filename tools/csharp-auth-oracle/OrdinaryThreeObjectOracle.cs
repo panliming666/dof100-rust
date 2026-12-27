@@ -37,7 +37,21 @@ internal static class NativeOrdinaryThreeObjectOracle
         {
             var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"ordinary-three-object-socket-sequence"));var seed=Seed(fixture.Store,prototype,0);string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var input=Physical(sql,seed);var world=World(sql);var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
             async Task<byte[][]> Call(ushort op,byte[] body){stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,s,"ordinary-three-object-sequence",op,body])!;return await Frames(stream);}
-            try{await Call(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(r=>r.Id==seed.Id))));s.Phase="Town";s.Town=38;s.Area=2;s.X=300;s.Y=250;s.Dir=5;await Call(16,[3,0,0,0,0]);var commands=new List<object>();foreach(var command in new(ushort Op,byte[] Body)[]{(39,Body(100)),(39,Body()),(37,[]),(45,new byte[64]),(37,[])}){if(command.Op==45)command.Body[1]=1;var before=NativeRoomLoadingOracle.View(s);var frames=await Call(command.Op,command.Body);commands.Add(new{Opcode=command.Op,Body=command.Body,BeforeRuntime=before,AfterRuntime=NativeRoomLoadingOracle.View(s),Frames=frames,PhysicalAfterRow=Physical(sql,seed)});}sequences.Add(new{PhysicalInputRow=input,BeforeWorld=world,Commands=commands,PhysicalFinalRow=Physical(sql,seed),AfterWorld=World(sql)});}finally{s.Stream=null;unregister.Invoke(game,[s]);}
+            try{
+                var selectionFrames=await Call(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(r=>r.Id==seed.Id))));
+                var selectionCheckpoint=new{World=World(sql),PhysicalRow=Physical(sql,seed),Runtime=NativeRoomLoadingOracle.View(s),Frames=selectionFrames};
+                s.Phase="Town";s.Town=38;s.Area=2;s.X=300;s.Y=250;s.Dir=5;
+                var entryFrames=await Call(16,[3,0,0,0,0]);
+                var entryCheckpoint=new{World=World(sql),PhysicalRow=Physical(sql,seed),Runtime=NativeRoomLoadingOracle.View(s),Frames=entryFrames};
+                var commands=new List<object>();
+                foreach(var command in new(ushort Op,byte[] Body)[]{(39,Body(100)),(39,Body()),(37,[]),(45,new byte[64]),(37,[])}){
+                    if(command.Op==45)command.Body[1]=1;
+                    var before=NativeRoomLoadingOracle.View(s);var beforeWorld=World(sql);var beforeRow=Physical(sql,seed);
+                    var frames=await Call(command.Op,command.Body);
+                    commands.Add(new{Opcode=command.Op,Body=command.Body,BeforeRuntime=before,AfterRuntime=NativeRoomLoadingOracle.View(s),Frames=frames,PhysicalBeforeRow=beforeRow,PhysicalAfterRow=Physical(sql,seed),BeforeWorld=beforeWorld,AfterWorld=World(sql)});
+                }
+                sequences.Add(new{PhysicalInputRow=input,BeforeWorld=world,SelectionCheckpoint=selectionCheckpoint,EntryCheckpoint=entryCheckpoint,Commands=commands,PhysicalFinalRow=Physical(sql,seed),AfterWorld=World(sql)});
+            }finally{s.Stream=null;unregister.Invoke(game,[s]);}
         }
         Console.WriteLine($"CSHARP_ORDINARY3_OBJECT_SOURCE_PASS cases={cases.Count} guards={guards.Count} sequences={sequences.Count} object=13099 step=3157 next=3054 pending=actual-entry save-retry=source");return new{Metadata=Metadata(prototype),Cases=cases,GuardCases=guards,Sequences=sequences};
     }

@@ -218,7 +218,51 @@ fn actual_csharp_ordinary_three_toby_object_pending_resume_and_retry() {
             .unwrap()
             .contains(&json!(3157))
     );
-    assert_eq!(sequence["BeforeWorld"], sequence["AfterWorld"]);
+    // Selection synchronizes the Arad roster against the newly seeded account roster.
+    // Audit that legitimate C4 change separately from the subsequent object sequence.
+    let selected = &sequence["SelectionCheckpoint"];
+    let entered = &sequence["EntryCheckpoint"];
+    let owner = sequence["PhysicalInputRow"]["AccountId"].as_str().unwrap();
+    let mut initial_world = sequence["BeforeWorld"].clone();
+    let before_arad = &mut initial_world["AdventureAccounts"][owner]["AradState"];
+    let selected_arad = &selected["World"]["AdventureAccounts"][owner]["AradState"];
+    let mut arad: Value = serde_json::from_str(before_arad.as_str().unwrap()).unwrap();
+    let after_arad: Value = serde_json::from_str(selected_arad.as_str().unwrap()).unwrap();
+    assert_eq!(after_arad["Roster"]["Heroes"], json!([]));
+    arad["Roster"]["Heroes"] = after_arad["Roster"]["Heroes"].clone();
+    assert_eq!(arad, after_arad, "C4 only prunes the stale Arad heroes");
+    *before_arad = selected_arad.clone();
+    assert_eq!(
+        initial_world, selected["World"],
+        "all other C4 globals retained"
+    );
+    assert_eq!(selected["World"], entered["World"], "C16 preserves globals");
+    let mut world = &entered["World"];
+    let mut physical = &entered["PhysicalRow"];
+    let mut runtime = &entered["Runtime"];
+    for command in sequence["Commands"].as_array().unwrap() {
+        assert_eq!(
+            world, &command["BeforeWorld"],
+            "continuous world checkpoint"
+        );
+        assert_eq!(
+            physical, &command["PhysicalBeforeRow"],
+            "continuous physical row"
+        );
+        assert_eq!(
+            runtime, &command["BeforeRuntime"],
+            "continuous session state"
+        );
+        assert_eq!(
+            command["BeforeWorld"], command["AfterWorld"],
+            "C39/C37/C45 preserve all globals"
+        );
+        world = &command["AfterWorld"];
+        physical = &command["PhysicalAfterRow"];
+        runtime = &command["AfterRuntime"];
+    }
+    assert_eq!(world, &sequence["AfterWorld"]);
+    assert_eq!(physical, &sequence["PhysicalFinalRow"]);
     println!(
         "RUST_ORDINARY3_OBJECT_SOURCE_PASS cases={} commands={commands} commits={commits} candidates={candidates} rejected={rejected} held={held} sequence=early39,37,45,37 object=13099 step=3157",
         cases.len()
