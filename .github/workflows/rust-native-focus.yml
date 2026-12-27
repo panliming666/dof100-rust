@@ -204,6 +204,11 @@ jobs:
               coverage.update(online_owner_tcp_operations=len(online),online_owner_tcp_frames=sum(len(op.get('Responses', [])) for op in online))
               assert coverage['online_owner_tcp_frames']>300 and sum(op['Kind']=='owner-checkpoint' for op in online)==8
               assert sum(op['Kind']=='owner-duplicate-close' for op in online)==1
+              for key in ('CrossRoleTcpCase','CrossRoleFaultTcpCase'):
+                  ops=warm[key]['Operations']
+                  coverage[key+'_frames']=sum(len(op.get('Responses', [])) for op in ops)
+                  assert coverage[key+'_frames']>400 and sum(op['Kind']=='cross-checkpoint' for op in ops)==4
+
 
 
               assert coverage['selection_transport_cases'] == 7
@@ -311,6 +316,14 @@ jobs:
               parity selection_session_transaction actual_csharp_selection_early_roster_wait_tcp selection-login-wait-tcp NATIVE_SELECTION_LOGIN_WAIT_TCP_CSHARP_PASS CSHARP_SELECTION_LOGIN_WAIT_TCP_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_login_replay_race_tcp selection-login-race-tcp NATIVE_SELECTION_LOGIN_REPLAY_RACE_TCP_CSHARP_PASS CSHARP_SELECTION_LOGIN_REPLAY_RACE_TCP_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_unique_online_owner_tcp selection-online-owner-tcp NATIVE_SELECTION_ONLINE_OWNER_TCP_CSHARP_PASS CSHARP_SELECTION_ONLINE_OWNER_TCP_SOURCE_PASS
+              parity selection_session_transaction actual_csharp_selection_cross_role_native_tcp selection-cross-role-tcp NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS
+              for variant in cross-role cross-role-fault; do
+                if ! grep -F "NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS mode=$variant selections=" "$evidence/selection-cross-role-tcp.log"; then parity_failures=1; fi
+              done
+              for variant in 0 1; do
+                if ! grep -F "CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant=$variant" "$evidence/source.log"; then parity_failures=1; fi
+              done
+
               parity selection_session_transaction actual_csharp_selection_same_role_warm_native_tcp selection-same-role-warm-tcp NATIVE_SELECTION_SAME_ROLE_WARM_TCP_CSHARP_PASS CSHARP_SELECTION_SAME_ROLE_WARM_TCP_SOURCE_PASS
               for variant in same-role-warm same-role-warm-fault; do
                 if ! grep -F "NATIVE_SELECTION_SAME_ROLE_WARM_TCP_CSHARP_PASS mode=$variant selections=" "$evidence/selection-same-role-warm-tcp.log"; then parity_failures=1; fi
@@ -333,7 +346,7 @@ jobs:
               parity selection_allowance actual_csharp_selection_room_and_diamond_allowance_ledgers selection-allowance NATIVE_SELECTION_ALLOWANCE_CSHARP_PASS CSHARP_SELECTION_ALLOWANCE_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_complete_catalogue selection-sync-catalogue NATIVE_SELECTION_SYNC_CATALOGUE_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_physical_plan_and_commit_boundary selection-sync NATIVE_SELECTION_SYNC_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
-              test "$parity_count" = 42
+              test "$parity_count" = 43
               ;;
             combat)
               parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS

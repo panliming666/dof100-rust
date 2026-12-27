@@ -267,6 +267,11 @@ jobs:
           require_marker 'CSHARP_SELECTION_SAME_ROLE_WARM_TCP_SOURCE_PASS variant=1' artifacts/auth/source.log
           parity selection_session_transaction actual_csharp_selection_unique_online_owner_tcp selection-online-owner-tcp NATIVE_SELECTION_ONLINE_OWNER_TCP_CSHARP_PASS
           require_marker CSHARP_SELECTION_ONLINE_OWNER_TCP_SOURCE_PASS artifacts/auth/source.log
+          parity selection_session_transaction actual_csharp_selection_cross_role_native_tcp selection-cross-role-tcp NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS mode=cross-role selections=' artifacts/auth/selection-cross-role-tcp.log
+          require_marker 'NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS mode=cross-role-fault selections=' artifacts/auth/selection-cross-role-tcp.log
+          require_marker 'CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant=0' artifacts/auth/source.log
+          require_marker 'CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant=1' artifacts/auth/source.log
           require_marker CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_STALE_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS
