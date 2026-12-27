@@ -1,0 +1,117 @@
+using FreshRoot;
+using MySqlConnector;
+using System.Collections.Concurrent;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+const string SourceCommit = "68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+if(args.Length != 1)throw new ArgumentException("Explicit output path required");
+string connection = Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
+var options = new MySqlConnectionStringBuilder(connection);
+if(options.Server != "127.0.0.1" || options.Port != 33360 || options.UserID != "cn100_audit" ||
+    !Regex.IsMatch(options.Database,"^dnf100_game_source_[0-9]+$") || string.IsNullOrEmpty(options.Password))
+    throw new InvalidOperationException("Dedicated unseal source schema required");
+string commit = Environment.GetEnvironmentVariable("ECONOMY_SOURCE_COMMIT")!;
+if(commit != SourceCommit)throw new InvalidDataException("Source commitment");
+var rustCommit=Environment.GetEnvironmentVariable("ECONOMY_RUST_COMMIT")!;
+if(!Regex.IsMatch(rustCommit,"^[a-f0-9]{40}$"))throw new InvalidDataException("Rust commitment");
+string output=Path.GetFullPath(args[0]);string dir=Path.GetDirectoryName(output)!;
+Directory.CreateDirectory(dir);
+var cfg=new AppConfig();CharStore.InitializeMySql(cfg);
+var log=new FileLog(Path.Combine(dir,"source-log"));
+var store=new CharStore(cfg,log,Path.Combine(dir,"source-world"));
+if(store.Counts() != (0,0) || !store.CreateAccount("unseal_account","unseal-test-only"))
+    throw new InvalidDataException("Empty source fixture");
+var role=store.CreateCharacter("unseal_account","封印角色",0,0,0)!;
+if(role==null)throw new InvalidDataException("Source role");
+var sibling=store.CreateCharacter("unseal_account","旁源角色",0,1,0)!;
+if(sibling==null)throw new InvalidDataException("Source sibling");
+var commitState=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
+var handler=typeof(GameServer).GetMethod("HandleUnsealAsync",Private)!;
+var game=new GameServer(cfg,store,log,new AuthPending());
+var online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",Private)!.GetValue(game)!;
+using var db=new MySqlConnection(connection);db.Open();
+string Scalar(string sql){using var cmd=new MySqlCommand(sql,db);return Convert.ToString(cmd.ExecuteScalar(),System.Globalization.CultureInfo.InvariantCulture)!;}
+object World()=>new{Revision=long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1")),Globals=JsonSerializer.Deserialize<JsonElement>(Scalar("SELECT globals_json FROM cn100_world WHERE singleton=1"))};
+CharRow Physical(int id)=>JsonSerializer.Deserialize<CharRow>(Scalar($"SELECT snapshot_json FROM cn100_characters WHERE character_id={id}"))!;
+JsonElement Account()=>JsonSerializer.Deserialize<JsonElement>(Scalar("SELECT snapshot_json FROM cn100_accounts WHERE account_id='unseal_account'"));
+void Sql(string sql){using var cmd=new MySqlCommand(sql,db);cmd.ExecuteNonQuery();}
+byte[] Body(int slot,ushort tool=ushort.MaxValue)=>BitConverter.GetBytes((ushort)slot).Concat(BitConverter.GetBytes(tool)).ToArray();
+var cases=new List<object>();
+
+async Task Case(string name,int slot,int item,int gold,Action<JsonObject>? change=null,byte[]? body=null,bool owner=true,bool fault=false,bool stale=false,bool retry=false){
+    var actual=store.FindCharacter(role.Id)!;
+    var state=JsonNode.Parse(actual.StateJson)!.AsObject();
+    state["inventory"]=new JsonArray(new JsonArray(slot,item,1));
+    state["gold"]=gold;
+    state["inventory_expansion_stage"]=0;
+    foreach(var key in new[]{"unsealed","equipment_lock","inventory_locks","sort_lock","equipment_craft","durability","skill_switch_cn"})state.Remove(key);
+    state["unknown_test"]=new JsonObject{{"retained",123}};
+    change?.Invoke(state);
+    var seeded=(CharRow?)commitState.Invoke(store,[actual,state.ToJsonString()])??throw new InvalidDataException("Source seed "+name);
+    if(stale){
+        var other=JsonNode.Parse(seeded.StateJson)!.AsObject();other["unknown_test"]!["retained"]=456;
+        if(commitState.Invoke(store,[seeded,other.ToJsonString()])==null)throw new InvalidDataException("Source stale seed");
+    }
+    using var stream=new MemoryStream();
+    var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=seeded,Roster=store.ListCharacters(seeded.AccountId),Phase="Town",Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019};
+    if(owner)online[seeded.Id]=s;
+    var request=body??Body(slot);
+    async Task<object> Call(string command,bool fail){
+        var before=Physical(role.Id);var beforeSibling=Physical(sibling.Id);var beforeWorld=World();var logical=s.Selected;
+        if(fail)Sql("CREATE TRIGGER unseal_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='unseal save fault'");
+        stream.SetLength(0);stream.Position=0;
+        try{await(Task)handler.Invoke(game,[stream,s,request])!;}
+        finally{if(fail)Sql("DROP TRIGGER unseal_fault");}
+        stream.Position=0;var frames=new List<byte[]>();
+        while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
+        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,Request=request,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Item=item,Slot=slot,Account=Account()};
+    }
+    cases.Add(await Call("first",fault));
+    if(retry)cases.Add(await Call("retry",false));
+    online.TryRemove(seeded.Id,out _);
+}
+
+await Case("rare-low",9,20195,150,retry:true);
+await Case("rare-armor",9,2260102,1000,s=>s["durability"]=new JsonObject{{"9",5}});
+await Case("unique",40,102030243,1000);
+await Case("group1000",9,2201102,500);
+await Case("group1001",9,2200102,500);
+await Case("expired-growth",9,102030243,500,s=>s["equipment_craft"]=new JsonObject{{"9",new JsonObject{{"Item",102030243},{"GrowthUntil",1}}}});
+await Case("expanded",64,440345,1000,s=>s["inventory_expansion_stage"]=3);
+await Case("one-below-fee",9,20195,149);
+await Case("locked",9,20195,500,s=>s["equipment_lock"]=new JsonObject{{"9",false}});
+await Case("sort-locked",9,20195,500,s=>s["sort_lock"]=new JsonObject{{"9",null}});
+await Case("malformed-lock",9,20195,500,s=>s["inventory_locks"]=true);
+await Case("old-malformed-seal",9,20195,500,s=>s["unsealed"]=new JsonObject{{"9",false}});
+await Case("old-valid-seal",9,20195,500,s=>s["unsealed"]=new JsonObject{{"9",new JsonObject{{"count",1},{"ids",new JsonArray(96)},{"w1",new JsonArray(5)},{"w2",new JsonArray(5)}}}});
+await Case("duplicate",9,20195,500,s=>s["inventory"]=new JsonArray(new JsonArray(9,20195,1),new JsonArray(9,20195,1)));
+await Case("stack",9,20195,500,s=>s["inventory"]=new JsonArray(new JsonArray(9,20195,2)));
+await Case("unknown",9,999999,500);
+await Case("quick-slot",3,20195,500);
+await Case("locked-expansion",41,20195,500);
+await Case("short-body",9,20195,500,body:[9,0,255]);
+await Case("tool-body",9,20195,500,body:Body(9,65));
+await Case("unowned",9,20195,500,owner:false);
+await Case("save-fail-then-retry",9,20195,500,fault:true,retry:true);
+await Case("stale-selected",9,20195,500,stale:true);
+var rolls=new List<object>();
+foreach(int item in new[]{20195,2201102,2200102,2260102,440345,102030243}){
+    for(int variant=0;variant<3;variant++){
+        var random=new TraceRandom(variant);
+        var (count,ids,w1,w2)=SealCatalog.Roll(item,random);
+        rolls.Add(new{Item=item,Variant=variant,Draws=random.Draws,Seal=new{count,ids=ids.Select(v=>(int)v).ToArray(),w1=w1.Select(v=>(int)v).ToArray(),w2=w2.Select(v=>(int)v).ToArray()}});
+    }
+}
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,Rolls=rolls}));
+Console.WriteLine($"CSHARP_UNSEAL_SOURCE_PASS cases={cases.Count} rolls={rolls.Count}");
+sealed class TraceRandom(int variant):Random {
+    public readonly List<object> Draws=new();
+    public override int Next(int maxValue){
+        int value=variant switch{0=>0,1=>maxValue-1,_=>maxValue/2};
+        Draws.Add(new{Max=maxValue,Value=value});return value;
+    }
+}

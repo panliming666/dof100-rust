@@ -600,7 +600,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .get(&row.id)
                     != Some(&peer)
             {
-                send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                // C393 has no rejection frame, even for a retired owner.
+                if packet.key.opcode != 393 {
+                    send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                }
                 continue;
             }
             match packet.key.opcode {
@@ -1277,6 +1280,32 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     } else {
                         send(&mut writer, 1, 143, &[1, 0])?;
+                    }
+                }
+                393 => {
+                    if let Some(row) = session.selected.as_ref()
+                        && session.account.as_deref() == Some(row.account_id.as_str())
+                        && let Some(prepared) = crate::unseal::execute(
+                            &services.store,
+                            row,
+                            &packet.body,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                    {
+                        session.selected = Some(prepared.character);
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.roster = prepared.snapshot.characters;
+                        for packet in prepared.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
                     }
                 }
                 120 if session.account.is_some() => {

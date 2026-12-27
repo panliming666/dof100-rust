@@ -77,4 +77,5 @@ pub mod tutorial_combat;
 pub mod tutorial_finish;
 pub mod tutorial_flags;
 pub mod tutorial_life;
+pub mod unseal;
 pub mod worn_inventory;

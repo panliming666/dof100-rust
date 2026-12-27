@@ -1,0 +1,434 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_native_host::{
+    store::{AccountRecord, CharacterRecord, NativeMysqlConfig, NativeMysqlStore, StoreError},
+    unseal::{self, Seal},
+};
+use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+use serde_json::Value;
+
+fn row(value: &Value) -> CharacterRecord {
+    serde_json::from_value(value.clone()).unwrap()
+}
+fn seal(state: &Value, slot: i32) -> Seal {
+    serde_json::from_value(state["unsealed"][slot.to_string()].clone()).unwrap()
+}
+fn view(mut value: Value, slot: i32, actual_seal: &Seal) -> Value {
+    value["unsealed"][slot.to_string()] = serde_json::to_value(actual_seal).unwrap();
+    value
+}
+fn body_with_roll(mut expected: Vec<u8>, seal: &Seal) -> Vec<u8> {
+    // Only the random seal bytes differ. Decode independently observed source
+    // and Rust state, validate each, and reconstruct the exact Rust expected
+    // bytes with the Rust roll. Everything else is still an exact comparison.
+    expected[74] = seal.count;
+    expected[75..84].fill(0);
+    for (i, field) in [&seal.ids, &seal.w1, &seal.w2].into_iter().enumerate() {
+        expected[75 + i * 3..75 + i * 3 + field.len()].copy_from_slice(field);
+    }
+    expected
+}
+fn sql_row(sql: &mut Conn, id: u16) -> CharacterRecord {
+    let value: String = sql
+        .exec_first(
+            "SELECT snapshot_json FROM cn100_characters WHERE character_id=:id",
+            params! {"id"=>id},
+        )
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(&value).unwrap()
+}
+fn revision(sql: &mut Conn) -> i64 {
+    sql.query_first("SELECT revision FROM cn100_world WHERE singleton=1")
+        .unwrap()
+        .unwrap()
+}
+fn setup(sql: &mut Conn, case: &Value) {
+    sql.query_drop("DROP TRIGGER IF EXISTS unseal_fault")
+        .unwrap();
+    for table in ["cn100_documents", "cn100_characters", "cn100_accounts"] {
+        sql.query_drop(format!("DELETE FROM {table}")).unwrap();
+    }
+    let account: AccountRecord = serde_json::from_value(case["Account"].clone()).unwrap();
+    sql.exec_drop(
+        "INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,0,:row)",
+        params! {"id"=>&account.id,"row"=>serde_json::to_string(&account).unwrap()},
+    )
+    .unwrap();
+    for (i, role) in [row(&case["Before"]), row(&case["BeforeSibling"])]
+        .iter()
+        .enumerate()
+    {
+        sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ordinal,:row)",params!{"id"=>role.id,"owner"=>&role.account_id,"slot"=>role.slot,"name"=>&role.name,"ordinal"=>i as i32,"row"=>serde_json::to_string(role).unwrap()}).unwrap();
+    }
+    sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>case["BeforeWorld"]["Revision"].as_i64().unwrap(),"globals"=>case["BeforeWorld"]["Globals"].to_string()}).unwrap();
+}
+
+#[test]
+#[ignore = "actual pinned C# C393 and isolated real MySQL; GitHub Actions only"]
+fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("ECONOMY_SOURCE_JSON").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    assert_eq!(
+        source["RustCommit"].as_str().unwrap(),
+        std::env::var("ECONOMY_RUST_COMMIT").unwrap()
+    );
+    let database = std::env::var("RUST_UNSEAL_TEST_DATABASE").unwrap();
+    assert!(
+        database
+            .strip_prefix("dnf100_unseal_rust_")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let config = || {
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &database,
+            "cn100_audit",
+            password.clone(),
+        )
+        .unwrap()
+    };
+    let store = match NativeMysqlStore::initialize_empty(config()) {
+        Ok(store) => store,
+        Err(StoreError::AlreadyInitialized) => NativeMysqlStore::open(config()).unwrap(),
+        Err(error) => panic!("{error}"),
+    };
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(&database))
+            .user(Some("cn100_audit"))
+            .pass(Some(&password)),
+    )
+    .unwrap();
+    struct Replay<'a>(std::slice::Iter<'a, Value>);
+    impl dof100_native_host::ordinary3_combat::LootRandom for Replay<'_> {
+        fn draw(
+            &mut self,
+            kind: dof100_native_host::ordinary3_combat::DrawKind,
+            min: i64,
+            max: i64,
+        ) -> Result<i64, StoreError> {
+            let expected = self.0.next().expect("unexpected extra RNG call");
+            assert_eq!(
+                kind,
+                dof100_native_host::ordinary3_combat::DrawKind::NextMax
+            );
+            assert_eq!(min, 0);
+            assert_eq!(max, expected["Max"].as_i64().unwrap());
+            Ok(expected["Value"].as_i64().unwrap())
+        }
+    }
+    let rolls = source["Rolls"].as_array().unwrap();
+    assert_eq!(rolls.len(), 18);
+    for expected in rolls {
+        let mut random = Replay(expected["Draws"].as_array().unwrap().iter());
+        let actual = unseal::roll(expected["Item"].as_i64().unwrap(), &mut random).unwrap();
+        assert_eq!(
+            actual,
+            serde_json::from_value::<Seal>(expected["Seal"].clone()).unwrap()
+        );
+        assert!(random.0.next().is_none(), "Rust omitted source RNG calls");
+    }
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 25);
+    let mut success = 0;
+    for case in cases {
+        let name = case["Name"].as_str().unwrap();
+        setup(&mut sql, case);
+        let before = row(&case["Before"]);
+        let selected = row(&case["SelectedBefore"]);
+        let sibling = row(&case["BeforeSibling"]);
+        let expected_after = row(&case["After"]);
+        let request = STANDARD.decode(case["Request"].as_str().unwrap()).unwrap();
+        let now = case["Now"].as_i64().unwrap();
+        let fault = case["Fault"].as_bool().unwrap();
+        let owner = case["CurrentOwner"].as_bool().unwrap();
+        if fault {
+            sql.query_drop("CREATE TRIGGER unseal_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual Rust unseal failure'").unwrap();
+        }
+        let actual = if owner {
+            unseal::execute(&store, &selected, &request, now).unwrap()
+        } else {
+            None
+        };
+        if fault {
+            sql.query_drop("DROP TRIGGER unseal_fault").unwrap();
+        }
+        let physical = sql_row(&mut sql, before.id);
+        let frames = case["Frames"].as_array().unwrap();
+        if let Some(actual) = actual {
+            success += 1;
+            let slot = case["Slot"].as_i64().unwrap() as i32;
+            let item = case["Item"].as_i64().unwrap();
+            let rust_seal = seal(&physical.state().unwrap(), slot);
+            let source_seal = seal(&expected_after.state().unwrap(), slot);
+            assert!(
+                unseal::valid_roll(item, &rust_seal).unwrap(),
+                "{name}: Rust observed roll"
+            );
+            assert!(
+                unseal::valid_roll(item, &source_seal).unwrap(),
+                "{name}: source observed roll"
+            );
+            assert_eq!(
+                physical.state().unwrap(),
+                view(expected_after.state().unwrap(), slot, &rust_seal),
+                "{name}: full source physical JSON except observed random values"
+            );
+            assert_eq!(actual.character, physical);
+            assert_eq!(actual.packets.len(), 2, "{name}");
+            assert_eq!(
+                frames.len(),
+                2,
+                "{name}: actual source C393 has two N14 only"
+            );
+            for (i, (packet, expected)) in actual.packets.iter().zip(frames).enumerate() {
+                let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
+                assert_eq!(
+                    (packet.class, packet.opcode, packet.compressed),
+                    (
+                        expected[0],
+                        u16::from_le_bytes([expected[1], expected[2]]),
+                        expected[15] != 0
+                    )
+                );
+                let body = expected[16..].to_vec();
+                if i == 0 {
+                    assert_eq!(
+                        body,
+                        body_with_roll(body.clone(), &source_seal),
+                        "{name}: source wire roll agrees with its persisted state"
+                    );
+                }
+                assert_eq!(
+                    packet.body,
+                    if i == 0 {
+                        body_with_roll(body, &rust_seal)
+                    } else {
+                        body
+                    },
+                    "{name} frame {i}"
+                );
+            }
+        } else {
+            assert!(frames.is_empty(), "{name}: source is not silent");
+            assert_eq!(
+                physical, before,
+                "{name}: rejection leaves raw state untouched"
+            );
+            assert_eq!(
+                expected_after, before,
+                "{name}: source rejection row unchanged"
+            );
+        }
+        assert_eq!(
+            revision(&mut sql),
+            case["AfterWorld"]["Revision"].as_i64().unwrap(),
+            "{name}: source revision"
+        );
+        assert_eq!(
+            store.world_globals().unwrap(),
+            case["AfterWorld"]["Globals"],
+            "{name}: world unchanged except revision"
+        );
+        assert_eq!(
+            sql_row(&mut sql, sibling.id),
+            row(&case["AfterSibling"]),
+            "{name}: unrelated role"
+        );
+    }
+    assert_eq!(success, 7);
+    println!(
+        "NATIVE_UNSEAL_SOURCE_PASS cases={} commits={success} source-frames=exact-except-observed-roll real-mysql=true",
+        cases.len()
+    );
+}
+
+#[test]
+#[ignore = "actual native-host TCP C393 with real MySQL source fixture; GitHub Actions only"]
+fn real_native_host_unseal_and_repeated_request() {
+    use dof100_native_host::{
+        auth::{AuthService, PendingLogins},
+        auth_http::HostClock,
+        game::{NativeGameConfig, NativeGameServer},
+    };
+    use std::{
+        io::{self, Read, Write},
+        net::{Ipv4Addr, TcpListener, TcpStream},
+        sync::Arc,
+        time::Duration,
+    };
+    struct Clock(u64);
+    impl HostClock for Clock {
+        fn unix_millis(&self) -> io::Result<u64> {
+            Ok(self.0)
+        }
+    }
+    fn send(stream: &mut TcpStream, opcode: u16, body: &[u8], sequence: &mut u16) {
+        let mut frame = vec![0; 13];
+        frame[0] = 1;
+        frame[1..3].copy_from_slice(&opcode.to_le_bytes());
+        frame[3..7].copy_from_slice(&((13 + body.len()) as u32).to_le_bytes());
+        frame[11..13].copy_from_slice(&sequence.to_le_bytes());
+        *sequence = sequence.wrapping_add(1);
+        frame.extend(body);
+        let checksum = dof100_wire::checksum(&frame[11..]);
+        frame[7..11].copy_from_slice(&checksum.to_le_bytes());
+        stream.write_all(&frame).unwrap();
+    }
+    fn frame(stream: &mut TcpStream) -> Vec<u8> {
+        let mut header = [0; 16];
+        stream.read_exact(&mut header).unwrap();
+        let size = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
+        assert!((16..=1_048_576).contains(&size));
+        let mut full = header.to_vec();
+        full.resize(size, 0);
+        stream.read_exact(&mut full[16..]).unwrap();
+        if full[15] == 0 {
+            assert_eq!(
+                dof100_wire::checksum(&full[11..]),
+                u32::from_le_bytes(full[7..11].try_into().unwrap())
+            );
+        }
+        full
+    }
+    // A known C637 response marks the end of the preceding command stream:
+    // read every frame before it, not merely the first success frame.
+    fn through_barrier(stream: &mut TcpStream, sequence: &mut u16) -> Vec<Vec<u8>> {
+        send(stream, 637, &[], sequence);
+        let mut result = Vec::new();
+        for _ in 0..400 {
+            let frame = frame(stream);
+            if frame[..3] == [1, 125, 2] {
+                return result;
+            }
+            result.push(frame);
+        }
+        panic!("no C637 barrier");
+    }
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("ECONOMY_SOURCE_JSON").unwrap()).unwrap(),
+    )
+    .unwrap();
+    let case = &source["Cases"][0];
+    assert_eq!(case["Name"], "rare-low-first");
+    let database = std::env::var("RUST_UNSEAL_TEST_DATABASE").unwrap();
+    assert!(
+        database
+            .strip_prefix("dnf100_unseal_rust_")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let config = || {
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &database,
+            "cn100_audit",
+            password.clone(),
+        )
+        .unwrap()
+    };
+    let store = Arc::new(match NativeMysqlStore::initialize_empty(config()) {
+        Ok(store) => store,
+        Err(StoreError::AlreadyInitialized) => NativeMysqlStore::open(config()).unwrap(),
+        Err(error) => panic!("{error}"),
+    });
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(&database))
+            .user(Some("cn100_audit"))
+            .pass(Some(&password)),
+    )
+    .unwrap();
+    setup(&mut sql, case);
+    let initial = row(&case["Before"]);
+    let now = case["Now"].as_u64().unwrap() * 1000;
+    let pending = Arc::new(PendingLogins::default());
+    let auth = AuthService::new(store.clone(), pending.clone());
+    assert_eq!(
+        auth.login(
+            br#"{"account":"unseal_account","password":"unseal-test-only","mac":"aabbccddee10"}"#,
+            now
+        )
+        .unwrap()
+        .status,
+        200
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let game = NativeGameServer::start_with_clock(
+        listener,
+        store.clone(),
+        pending,
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        Arc::new(Clock(now)),
+    )
+    .unwrap();
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    stream.set_nodelay(true).unwrap();
+    let _ = frame(&mut stream);
+    let mut sequence = 0;
+    send(&mut stream, 393, &[9, 0, 255, 255], &mut sequence);
+    assert!(through_barrier(&mut stream, &mut sequence).is_empty());
+    assert_eq!(sql_row(&mut sql, initial.id), initial);
+    let report = [vec![0; 8], b"aabbccddee10".to_vec()].concat();
+    send(&mut stream, 585, &report, &mut sequence);
+    let account = b"unseal_account";
+    let mut login = Vec::new();
+    login.extend((account.len() as u32).to_le_bytes());
+    login.extend(account);
+    login.push(0);
+    login.extend(0u32.to_le_bytes());
+    login.push(0);
+    login.extend(0u32.to_le_bytes());
+    login.extend(512u32.to_le_bytes());
+    login.extend([0; 526]);
+    send(&mut stream, 1, &login, &mut sequence);
+    send(&mut stream, 8, &[], &mut sequence);
+    let roster = through_barrier(&mut stream, &mut sequence);
+    assert!(roster.iter().any(|f| f[..3] == [1, 8, 0]));
+    send(&mut stream, 4, &[0, 0], &mut sequence);
+    let entry = through_barrier(&mut stream, &mut sequence);
+    assert!(entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
+    let before = sql_row(&mut sql, initial.id);
+    let gold = before.state().unwrap()["gold"].as_u64().unwrap();
+    assert!(gold >= 150);
+    let request = [9, 0, 255, 255];
+    send(&mut stream, 393, &request, &mut sequence);
+    let frames = through_barrier(&mut stream, &mut sequence);
+    assert_eq!(frames.len(), 2);
+    assert!(frames.iter().all(|f| f[..3] == [0, 14, 0]));
+    let after = sql_row(&mut sql, initial.id);
+    let after_state = after.state().unwrap();
+    let actual = seal(&after_state, 9);
+    assert!(unseal::valid_roll(20195, &actual).unwrap());
+    assert_eq!(after_state["gold"], gold - 150);
+    assert_eq!(frames[0][16 + 74], actual.count);
+    let revision_after = revision(&mut sql);
+    send(&mut stream, 393, &request, &mut sequence);
+    assert!(through_barrier(&mut stream, &mut sequence).is_empty());
+    assert_eq!(sql_row(&mut sql, initial.id), after);
+    assert_eq!(revision(&mut sql), revision_after);
+    drop(stream);
+    game.stop();
+    println!("NATIVE_UNSEAL_TCP_PASS commits=1 repeated-silent=true");
+}
