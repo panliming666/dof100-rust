@@ -4,6 +4,15 @@ use crate::{
     arad_state::{AradAccountState, AradCampaignState, AradSeat},
     store::StoreError,
 };
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Trusted observations of the original random outcomes, never a replacement
+/// campaign state. All deterministic progression still runs through the engine.
+pub struct ObservedAradCampaignEntropy {
+    pub limit_region: Option<i32>,
+    pub daily_attributes: BTreeMap<i32, Vec<i32>>,
+    pub formation: BTreeMap<i32, i32>,
+}
 
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
@@ -55,6 +64,27 @@ fn draw_attributes(count: usize) -> Result<Vec<i32>, StoreError> {
     }
     Ok(traits)
 }
+fn observed_attributes(
+    key: i32,
+    count: usize,
+    observed: Option<&ObservedAradCampaignEntropy>,
+) -> Result<Vec<i32>, StoreError> {
+    let Some(observed) = observed else {
+        return draw_attributes(count);
+    };
+    let traits = observed.daily_attributes.get(&key).ok_or_else(invalid)?;
+    if !(3..=23).contains(&count)
+        || traits.len() != count
+        || !(1..=14).contains(&traits[0])
+        || !(15..=19).contains(&traits[1])
+        || !(20..=23).contains(&traits[2])
+        || traits.iter().any(|value| !(1..=23).contains(value))
+        || traits.iter().collect::<BTreeSet<_>>().len() != count
+    {
+        return Err(invalid());
+    }
+    Ok(traits.clone())
+}
 /// Clone first so malformed state or an entropy failure cannot publish a partial reset.
 pub fn advance_campaign(
     saved: &AradCampaignState,
@@ -62,9 +92,63 @@ pub fn advance_campaign(
     now: i64,
     was_online: bool,
 ) -> Result<AradCampaignState, StoreError> {
+    advance_campaign_inner(saved, catalog, now, was_online, None)
+}
+pub fn advance_campaign_observed(
+    saved: &AradCampaignState,
+    catalog: &AradCatalog,
+    now: i64,
+    was_online: bool,
+    observed: &ObservedAradCampaignEntropy,
+) -> Result<AradCampaignState, StoreError> {
+    advance_campaign_inner(saved, catalog, now, was_online, Some(observed))
+}
+fn advance_campaign_inner(
+    saved: &AradCampaignState,
+    catalog: &AradCatalog,
+    now: i64,
+    was_online: bool,
+    observed: Option<&ObservedAradCampaignEntropy>,
+) -> Result<AradCampaignState, StoreError> {
     let mut state = saved.clone();
     let today = day(now)?;
     let week = today / 7;
+    if let Some(observed) = observed {
+        let daily_keys = if today > state.day {
+            catalog
+                .campaign
+                .areas
+                .iter()
+                .filter(|a| a.mode == 0)
+                .map(|a| a.region)
+                .chain(catalog.campaign.raids.iter().map(|r| r.id))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        let formation_keys = if week > state.week {
+            catalog
+                .campaign
+                .raids
+                .iter()
+                .filter(|r| r.scene != 2)
+                .map(|r| r.area)
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        if observed.limit_region.is_some() != (today > state.day)
+            || observed
+                .daily_attributes
+                .keys()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                != daily_keys
+            || observed.formation.keys().copied().collect::<BTreeSet<_>>() != formation_keys
+        {
+            return Err(invalid());
+        }
+    }
     for id in &state.cleared {
         if catalog.campaign.raids.iter().any(|r| r.id == *id) {
             state.settled_conquests.insert(*id);
@@ -80,22 +164,31 @@ pub fn advance_campaign(
             .iter()
             .filter(|a| a.mode == 2)
             .collect::<Vec<_>>();
-        state.limit_region = choices
-            .get(random(choices.len())?)
-            .ok_or_else(invalid)?
-            .region;
+        state.limit_region = if let Some(observed) = observed {
+            let region = observed.limit_region.ok_or_else(invalid)?;
+            choices
+                .iter()
+                .find(|area| area.region == region)
+                .ok_or_else(invalid)?
+                .region
+        } else {
+            choices
+                .get(random(choices.len())?)
+                .ok_or_else(invalid)?
+                .region
+        };
         state.daily_attributes.clear();
         for area in catalog.campaign.areas.iter().filter(|a| a.mode == 0) {
             state
                 .daily_attributes
                 .entry(area.region)
-                .or_insert(draw_attributes(3)?);
+                .or_insert(observed_attributes(area.region, 3, observed)?);
         }
         for raid in &catalog.campaign.raids {
             state
                 .daily_attributes
                 .entry(raid.id)
-                .or_insert(draw_attributes(raid.attributes)?);
+                .or_insert(observed_attributes(raid.id, raid.attributes, observed)?);
         }
     }
     if week > state.week {
@@ -117,7 +210,16 @@ pub fn advance_campaign(
                     .formations
                     .get(&raid.area)
                     .ok_or_else(invalid)?;
-                entry.insert(random(pool.len())? as i32);
+                let index = if let Some(observed) = observed {
+                    usize::try_from(*observed.formation.get(&raid.area).ok_or_else(invalid)?)
+                        .map_err(|_| invalid())?
+                } else {
+                    random(pool.len())?
+                };
+                if index >= pool.len() {
+                    return Err(invalid());
+                }
+                entry.insert(index as i32);
             }
         }
     }
