@@ -139,6 +139,8 @@ pub fn plan(
     context: &Ordinary3ExitContext<'_, '_>,
 ) -> Result<Ordinary3ExitPlan, StoreError> {
     let mut runtime = context.runtime.clone();
+    // DispatchAsync consumes room-load timing even when C42 is denied.
+    runtime.room_load = false;
     let mut character = row.clone();
     let mut result = Ordinary3ExitPlan {
         character: row.clone(),
@@ -224,5 +226,15 @@ pub fn plan(
     result.runtime = serde_json::from_value(full).map_err(|_| invalid())?;
     result.character = restored.character;
     result.packets = restored.packets;
+    // DispatchTestSerializedAsync calls UpdateTownRestAsync after the ACK.
+    // A successful retreat reset starts at 600 seconds / native stamina 50.
+    if result.town_rest_reset.is_some() {
+        result.packets.push(EntryPacket {
+            class: 0,
+            opcode: 4,
+            body: vec![50],
+            compressed: false,
+        });
+    }
     Ok(result)
 }

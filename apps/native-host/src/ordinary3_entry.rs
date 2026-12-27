@@ -405,8 +405,15 @@ pub fn plan(
     runtime.settlement_started = false;
     runtime.settlement_published = false;
     runtime.entry_pet_serial = pet_serial(&character)?;
-    runtime.material_run_paid = false;
-    runtime.pet_fatigue_paid = 0;
+    // DispatchTestSerializedAsync observes actual fatigue after C16's core.
+    // This ledger is independent of having a pet or a material-run reward.
+    let paid = readable.saturating_sub(remaining).max(0);
+    runtime.material_run_paid = paid > 0;
+    runtime.pet_fatigue_paid = if runtime.entry_pet_serial != 0 {
+        paid
+    } else {
+        0
+    };
     runtime.dungeon_entered_at_ticks = context.entered_ticks;
     runtime.op31_sent = false;
     runtime.special_peer_ready_map = 0;
