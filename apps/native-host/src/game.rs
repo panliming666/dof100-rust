@@ -497,6 +497,193 @@ fn poll_town_door(
     Ok(())
 }
 
+fn adopt_selection(session: &mut Session, state: &crate::selection_session::SelectionSessionState) {
+    session.selected = state.selected.clone();
+    session.roster = state.snapshot.characters.clone();
+    session.owner_snapshot = Some(state.snapshot.clone());
+    session.room_runtime = state.runtime.clone();
+    session.adventure_cache = state.adventure.clone();
+    session.entry_quest_pending = state.entry_quest_sync_pending;
+    session.guild_circles = state.guild_circles.clone();
+    session.arad_refresh_at = state.arad_refresh_at;
+    session.scene_guild = state.scene_guild;
+    session.scene_circle = state.scene_circle;
+}
+
+/// The legacy entry transaction remains available for archive shapes whose
+/// additional source mutations have not yet entered the staged service.
+fn try_staged_selection(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    target: u16,
+    now: u64,
+) -> io::Result<bool> {
+    use crate::selection_session::{
+        SelectionContext, SelectionServiceStage, SelectionSessionState,
+    };
+    let account = session
+        .account
+        .as_deref()
+        .ok_or_else(|| io::Error::other("selection owner"))?;
+    let (snapshot, all_characters) = services
+        .store
+        .account_snapshot_with_all_characters(account)
+        .map_err(db)?;
+    let Some(row) = snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == target)
+        .cloned()
+    else {
+        return Ok(false);
+    };
+    let (old_ids, guild_runtime) = {
+        let online = services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?;
+        if online
+            .get(&target)
+            .is_some_and(|owner| *owner != session.peer)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "character already online",
+            ));
+        }
+        (
+            online
+                .iter()
+                .filter_map(|(&id, &peer)| (peer == session.peer).then_some(id))
+                .collect::<Vec<_>>(),
+            crate::guild::GuildRuntime {
+                online: online
+                    .iter()
+                    .filter_map(|(&id, &peer)| (peer != session.peer).then_some(id))
+                    .collect(),
+                circles: session.guild_circles.clone(),
+            },
+        )
+    };
+    let mut auction = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    let state = SelectionSessionState {
+        snapshot,
+        selected: session.selected.clone(),
+        runtime: session.room_runtime.clone(),
+        adventure: session.adventure_cache.clone(),
+        auction: auction.clone(),
+        guild_circles: session.guild_circles.clone(),
+        arad_refresh_at: session.arad_refresh_at,
+        entry_quest_sync_pending: session.entry_quest_pending,
+        scene_guild: session.scene_guild,
+        scene_circle: session.scene_circle,
+    };
+    let context = SelectionContext {
+        target,
+        legacy_room: true,
+        black_diamond: false,
+        account_options_due: !session.options_sent,
+        channel_reconnect: false,
+        room_type: 128,
+        all_characters: &all_characters,
+        guild_runtime: &guild_runtime,
+    };
+    if crate::town_entry::validate_ordinary_entry_character_with_switch(&row).is_err()
+        || crate::town_entry::pristine_account(&state.snapshot).is_err()
+        || crate::selection_session::validate_admission(&state, &row, &context, (now / 1000) as i64)
+            .is_err()
+    {
+        return Ok(false);
+    }
+    let result = crate::selection_session::execute(
+        &services.store,
+        state,
+        &context,
+        || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
+        |publication, current| {
+            adopt_selection(session, &publication.state);
+            *auction = publication.state.auction;
+            if publication.stage == SelectionServiceStage::Unregister {
+                let logical = session.selected.clone();
+                let physical = logical
+                    .as_ref()
+                    .map(|row| {
+                        crate::selection_switch::source_selected_physical(&current.snapshot, row)
+                    })
+                    .transpose()?;
+                session.selected = physical.clone();
+                services
+                    .online
+                    .lock()
+                    .map_err(|_| StoreError::Unavailable)?
+                    .retain(|_, owner| *owner != session.peer);
+                leave_rest_ids(session, services, &old_ids).map_err(|_| StoreError::Unavailable)?;
+                let snapshot = session
+                    .owner_snapshot
+                    .as_ref()
+                    .ok_or(StoreError::InvalidRecord)?;
+                session.selected = if session.selected == physical {
+                    logical
+                } else {
+                    session
+                        .selected
+                        .as_ref()
+                        .map(|row| crate::selection_switch::source_selected_runtime(snapshot, row))
+                        .transpose()?
+                };
+                current.snapshot = snapshot.clone();
+                current.selected = session.selected.clone();
+                services
+                    .online
+                    .lock()
+                    .map_err(|_| StoreError::Unavailable)?
+                    .insert(target, session.peer);
+            }
+            for packet in publication.packets {
+                if packet.class == 0 && packet.opcode == 2 && !packet.body.is_empty() {
+                    session.rest_cache = crate::town_rest_session::profile(
+                        session.selected.as_ref(),
+                        &session.room_runtime.phase,
+                        session.rest_cache.as_ref(),
+                        services
+                            .clock
+                            .monotonic_millis()
+                            .map_err(|_| StoreError::Unavailable)?,
+                        true,
+                    )?;
+                }
+                writer
+                    .write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
+            }
+            Ok(())
+        },
+    );
+    adopt_selection(session, &result.state);
+    *auction = result.state.auction;
+    if result.close_transport {
+        return Err(db(result
+            .failure
+            .map_or(StoreError::Unavailable, |failure| failure.error)));
+    }
+    if result.completed {
+        session.options_sent = true;
+        session.completion_projection_character = None;
+    }
+    Ok(true)
+}
+
 fn adopt_ordinary(session: &mut Session, state: &crate::ordinary3_session::OrdinarySessionState) {
     session.selected = Some(state.character.clone());
     session.roster = state.snapshot.characters.clone();
@@ -978,6 +1165,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 4, &[0, 20, 0])?;
                         continue;
                     };
+                    if try_staged_selection(&mut writer, &mut session, services, selected.id, now)?
+                    {
+                        continue;
+                    }
                     let mut online = services
                         .online
                         .lock()

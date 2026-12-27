@@ -191,6 +191,15 @@ impl NativeMysqlStore {
     /// One repeatable-read view of the native world and exact owner roster.
     /// Packet producers cannot join an old list with a newer account ledger.
     pub fn account_snapshot(&self, account: &str) -> Result<NativeAccountSnapshot, StoreError> {
+        self.account_snapshot_with_all_characters(account)
+            .map(|(snapshot, _)| snapshot)
+    }
+    /// Guild selection needs foreign rows from the same world read as the
+    /// owner roster. Keep both views in one transaction.
+    pub fn account_snapshot_with_all_characters(
+        &self,
+        account: &str,
+    ) -> Result<(NativeAccountSnapshot, Vec<CharacterRecord>), StoreError> {
         let mut sql = Self::connection(&self.config)?;
         Self::require_schema(&mut sql)?;
         let mut tx = sql
@@ -212,20 +221,27 @@ impl NativeMysqlStore {
         if record.id != account || revision < 0 {
             return Err(StoreError::InvalidRecord);
         }
-        let mut characters = roles::read_roles(&mut tx)?;
-        characters.retain(|r| r.account_id == account);
+        let all_characters = roles::read_roles(&mut tx)?;
+        let mut characters: Vec<_> = all_characters
+            .iter()
+            .filter(|r| r.account_id == account)
+            .cloned()
+            .collect();
         characters.sort_by_key(|r| r.slot);
         let globals: Value =
             serde_json::from_str(&globals).map_err(|_| StoreError::InvalidRecord)?;
         if !globals.is_object() {
             return Err(StoreError::InvalidRecord);
         }
-        Ok(NativeAccountSnapshot {
-            revision,
-            globals,
-            account: record,
-            characters,
-        })
+        Ok((
+            NativeAccountSnapshot {
+                revision,
+                globals,
+                account: record,
+                characters,
+            },
+            all_characters,
+        ))
     }
 }
 impl AccountRepository for NativeMysqlStore {
