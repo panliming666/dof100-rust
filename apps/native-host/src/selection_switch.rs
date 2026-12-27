@@ -74,6 +74,25 @@ pub fn commit_projection(
     Ok(row)
 }
 
+/// Only an absent equipment property authorizes the original legacy kit.
+/// Explicit null, an empty array or damaged existing data is retained exactly.
+pub fn restore_starter_equipment(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<CharacterRecord, StoreError> {
+    let mut state = row.state()?;
+    if state.get("equipment").is_some() {
+        return Ok(row.clone());
+    }
+    state["equipment"] = serde_json::to_value(
+        crate::skill_switch_projection::legacy_starter_equipment(row.job)?,
+    )
+    .map_err(|_| invalid())?;
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    commit_projection(snapshot, row, &next, now)
+}
 /// Source C4 AddExp(account,id,0) is a direct SaveRosterRow operation. Its
 /// WithExpAndLevel growth grants do not run the switch commit hook.
 pub fn reconcile_level_direct(row: &CharacterRecord) -> Result<CharacterRecord, StoreError> {
@@ -117,7 +136,7 @@ fn commit_step(
     Ok(())
 }
 /// The currently implemented ordinary C4 migration chain, in original source
-/// order. Callers must separately account for source starter/reward/hunt/
+/// order. Callers must separately account for source reward/hunt/
 /// allowance/dense-ore/shared-quest paths before admitting their trigger states.
 pub fn prepare_character(
     snapshot: &NativeAccountSnapshot,
@@ -127,8 +146,12 @@ pub fn prepare_character(
     if expected.account_id != snapshot.account.id {
         return Err(invalid());
     }
-    let mut row = reconcile_level_direct(expected)?;
+    let mut row = restore_starter_equipment(snapshot, expected, now)?;
     let mut commits = Vec::new();
+    if row != *expected {
+        commits.push("Starter");
+    }
+    row = reconcile_level_direct(&row)?;
     let premium = PremiumView::read(&snapshot.globals, &expected.account_id)?;
     let after = reconcile_growth(&row, &premium, now)?;
     commit_step(snapshot, &mut row, after, now, &mut commits, "Growth")?;

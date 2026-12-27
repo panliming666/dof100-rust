@@ -248,3 +248,45 @@ fn actual_csharp_selection_level_reconciliation_preserves_stale_switch_reference
         changed
     );
 }
+
+#[test]
+#[ignore = "actual pinned C# original missing-equipment migration; GitHub Actions only"]
+fn actual_csharp_selection_legacy_starter_write_and_explicit_null_preservation() {
+    use dof100_native_host::selection_switch::restore_starter_equipment;
+    let source = source();
+    let cases = source["Game"]["SelectionSwitch"]["StarterCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 64);
+    let mut granted = 0;
+    for case in cases {
+        let before = row(&case["Before"]);
+        let expected = row(&case["After"]);
+        let actual =
+            restore_starter_equipment(&snapshot(case), &before, case["Now"].as_i64().unwrap())
+                .unwrap();
+        equal(&actual, &expected, case["Name"].as_str().unwrap());
+        assert_eq!(case["Globals"], case["AfterGlobals"]);
+        if case["Granted"].as_bool().unwrap() {
+            granted += 1;
+            assert_eq!(
+                actual.state().unwrap()["equipment"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                6
+            );
+        } else {
+            assert_eq!(
+                actual, before,
+                "source does not replace or prune an existing null/empty/damaged equipment property"
+            );
+        }
+    }
+    assert_eq!(granted, 16);
+    println!(
+        "NATIVE_SELECTION_LEGACY_STARTER_CSHARP_PASS cases={} grants={} jobs=16 kit=original missing=commit existing-null,empty,damaged=preserved",
+        cases.len(),
+        granted
+    );
+}

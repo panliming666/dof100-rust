@@ -457,6 +457,23 @@ pub fn active_switch(
     parts.sort_by_key(|part| part.target);
     Ok(SwitchLoadout { skill, parts })
 }
+/// EnsureStarterEquipment uses the original job-only legacy kit, independently
+/// of modern branch-specific new-character creation equipment.
+pub(crate) fn legacy_starter_equipment(job: u8) -> Result<Vec<[i64; 2]>, StoreError> {
+    let catalog = SkillSwitchCatalog::pinned()?;
+    let weapon = *catalog
+        .starter_weapons
+        .get(usize::from(job))
+        .ok_or_else(invalid)?;
+    Ok(vec![
+        [11, weapon],
+        [12, 14400],
+        [13, 10400],
+        [14, 16400],
+        [15, 12400],
+        [16, 18400],
+    ])
+}
 /// The original early N19 requirement is its explicit light-saber resource,
 /// separate from the more general per-weapon equip permission rules.
 pub fn wears_learned_light_sword(row: &CharacterRecord, now: i64) -> Result<bool, StoreError> {
