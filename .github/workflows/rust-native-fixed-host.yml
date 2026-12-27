@@ -1,0 +1,84 @@
+name: Native F111 complete fixed material view C4 and stale token C19 parity
+on:
+  push:
+    branches: ['feat/prd-f111-fixed-host', 'feat/prd-f111-fixed-host-wave11', 'integration/prd-*-candidate-*']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-fixed-host-oracle/**'
+      - '.github/workflows/rust-native-fixed-host.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-fixed-host-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  inbox-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build native inbox page gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --tests --locked --offline -- -D warnings
+      - name: Actual CSharp and native TCP inbox page against separate schemas
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/fixed-host
+          test "$(git -C .csharp-reference rev-parse HEAD)" = 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          git rev-parse HEAD > artifacts/fixed-host/rust-sha.txt
+          export RUST_COMMIT=$(git rev-parse HEAD)
+          export SOURCE_COMMIT=$(git -C .csharp-reference rev-parse HEAD)
+          git -C .csharp-reference rev-parse HEAD > artifacts/fixed-host/source-sha.txt
+          source_root=".csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          sha256sum "$source_root/GameServer.cs" "$source_root/GameServer.Transport.cs" "$source_root/CharStore.AccountFixedMaterials.cs" "$source_root/CharStore.cs" "$source_root/CharStore.Bag.cs" apps/native-host/src/game.rs apps/native-host/src/inventory.rs apps/native-host/src/selection_session.rs apps/native-host/src/main_bag_moves.rs apps/native-host/src/fixed_host_proof.rs > artifacts/fixed-host/resource-sha256.txt
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$MYSQL_ROOT_PASSWORD"
+          echo "::add-mask::$password"
+          label="native-fixed-host-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          trap 'if [[ "$(docker inspect --format "{{index .Config.Labels \"dof100-audit\"}}" "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi' EXIT
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_fixed_host_source_$suffix"
+          rust_db="dnf100_fixed_host_rust_$suffix"
+          { printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"; for database in "$source_db" "$rust_db"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"; done; } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_FIXED_HOST_TEST_DATABASE="$rust_db"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export CSHARP_FIXED_HOST_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/fixed-host/source.json"
+          dotnet run --project tools/csharp-fixed-host-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_FIXED_HOST_SOURCE_JSON" 2>&1 | tee artifacts/fixed-host/source.log
+          grep -q 'CSHARP_FIXED_HOST_SOURCE_PASS cases=2 selects=10 producers=50 slots=12 TCP=actual SQL=actual' artifacts/fixed-host/source.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib game::game_skill_owner_proof::fixed_host_proof::actual_csharp_fixed_host_through_native_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/fixed-host/rust.log
+          grep -Eq 'NATIVE_FIXED_HOST_CSHARP_PASS cases=2 selects=10 frames=[0-9]+ producers=50 slots=12 actual_http_tcp=true' artifacts/fixed-host/rust.log
+          grep -q 'test result: ok. 1 passed' artifacts/fixed-host/rust.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-fixed-host-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/fixed-host

@@ -388,3 +388,6 @@ mod mail_null_proof;
 
 #[path = "mail_silent_proof.rs"]
 mod mail_silent_proof;
+
+#[path = "fixed_host_proof.rs"]
+mod fixed_host_proof;
