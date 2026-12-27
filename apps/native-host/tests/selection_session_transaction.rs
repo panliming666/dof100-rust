@@ -1192,7 +1192,14 @@ fn actual_csharp_selection_same_role_warm_native_tcp() {
     run_native_selection_tcp("same-role-warm-fault");
 }
 
+#[test]
+#[ignore = "actual same-character competing peer, old socket late requests and authorized owner handover; GitHub Actions only"]
+fn actual_csharp_selection_unique_online_owner_tcp() {
+    run_native_selection_tcp("online-owner");
+}
+
 fn run_native_selection_tcp(mode: &str) {
+    let online_owner = mode == "online-owner";
     let same_role_warm = mode.starts_with("same-role-warm");
     let warm_fault = mode == "same-role-warm-fault";
     let login_race = mode == "login-race";
@@ -1266,6 +1273,7 @@ fn run_native_selection_tcp(mode: &str) {
         "login-race" => "LoginReplayRaceTcpCase",
         "same-role-warm" => "SameRoleWarmTcpCase",
         "same-role-warm-fault" => "SameRoleWarmFaultTcpCase",
+        "online-owner" => "OnlineOwnerTcpCase",
         "reconnect" => "ReconnectTcpCase",
         "landing" => "ReconnectLandingTcpCase",
         "opaque-raw" => "OpaqueRawTcpCase",
@@ -1284,7 +1292,7 @@ fn run_native_selection_tcp(mode: &str) {
             .unwrap(),
             AradAccountState::default()
         );
-    } else if !reconnect && !opaque && !login_wait && !same_role_warm {
+    } else if !reconnect && !opaque && !login_wait && !same_role_warm && !online_owner {
         assert!(case["RequestedFixedRevision"].as_i64().is_some());
         assert_ne!(case["RequestedFixedRevision"], case["CurrentFixedRevision"]);
     }
@@ -1336,6 +1344,7 @@ fn run_native_selection_tcp(mode: &str) {
     let mut last_landing_checkpoint: Option<(i64, Value, CharacterRecord)> = None;
     let mut exits = 0;
     let mut warm_initial_cache: Option<Value> = None;
+    let mut last_owner_checkpoint: Option<(i64, Value, CharacterRecord, Value)> = None;
     let mut first_arad = None;
     let mut first_source_raw: Option<String> = None;
     let mut first_actual_raw: Option<String> = None;
@@ -1494,7 +1503,7 @@ fn run_native_selection_tcp(mode: &str) {
                     }
                 }
                 if operation["Kind"] == "close-exchange"
-                    || ((reconnect || opaque || cold || login_wait || same_role_warm)
+                    || ((reconnect || opaque || cold || login_wait || same_role_warm || online_owner)
                         && request[..3] == [1, 3, 0])
                 {
                     if request[..3] == [1, 3, 0] {
@@ -1508,6 +1517,68 @@ fn run_native_selection_tcp(mode: &str) {
                     );
                     connection = None;
                 }
+            }
+            "owner-swap" => {
+                assert!(online_owner && connection.is_some() && suspended_connection.is_some());
+                std::mem::swap(&mut connection, &mut suspended_connection);
+            }
+            "owner-duplicate-close" => {
+                assert!(online_owner && suspended_connection.is_some());
+                let request = STANDARD
+                    .decode(operation["Request"].as_str().unwrap())
+                    .unwrap();
+                assert_eq!(&request[..3], &[1, 4, 0]);
+                let stream = connection.as_mut().unwrap();
+                stream.write_all(&request).unwrap();
+                let mut byte = [0];
+                match stream.read(&mut byte) {
+                    Ok(0) => {}
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+                        ) => {}
+                    result => panic!("competing owner must close without accepting queued traffic: {result:?}"),
+                }
+                connection = None;
+                selections += 1;
+            }
+            "owner-checkpoint" => {
+                assert!(online_owner);
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                let physical = &snapshot.characters[0];
+                let expected: CharacterRecord =
+                    serde_json::from_value(operation["Row"].clone()).unwrap();
+                equal(physical, &expected, "current owner physical row");
+                assert_eq!(snapshot.revision, operation["Revision"].as_i64().unwrap());
+                assert_eq!(snapshot.globals, operation["Globals"]);
+                let docs: Vec<(String,i64,String)> = sql.query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key").unwrap();
+                let docs: Vec<Value> = docs.into_iter().map(|(key, revision, raw)| serde_json::json!({"Key":key,"Revision":revision,"Payload":serde_json::from_str::<Value>(&raw).unwrap()})).collect();
+                let docs = Value::Array(docs);
+                assert_eq!(docs, operation["Documents"]);
+                let label = operation["Label"].as_str().unwrap();
+                assert_eq!(operation["Online"], label != "primary-returned-roster");
+                if let Some((revision, globals, prior, old_docs)) = &last_owner_checkpoint {
+                    if matches!(
+                        label,
+                        "competing-no-write" | "old-late-and-exit-no-write" | "durable-fresh-relogin"
+                    ) {
+                        assert_eq!(snapshot.revision, *revision);
+                        assert_eq!(&snapshot.globals, globals);
+                        assert_eq!(physical, prior);
+                        assert_eq!(&docs, old_docs);
+                    }
+                    if label == "new-owner-assets-claimed" {
+                        assert_eq!(
+                            physical.state().unwrap()["gold"].as_i64().unwrap(),
+                            prior.state().unwrap()["gold"].as_i64().unwrap() + 1234
+                        );
+                        assert!(snapshot.revision > *revision);
+                    }
+                }
+                last_owner_checkpoint =
+                    Some((snapshot.revision, snapshot.globals, physical.clone(), docs));
+                checkpoints += 1;
             }
             "warm-audit-on" => {
                 assert!(same_role_warm);
@@ -1831,11 +1902,11 @@ fn run_native_selection_tcp(mode: &str) {
                 checkpoints += 1;
             }
             "suspend-connection" => {
-                assert!((landing || login_wait) && suspended_connection.is_none());
+                assert!((landing || login_wait || online_owner) && suspended_connection.is_none());
                 suspended_connection = Some(connection.take().unwrap());
             }
             "resume-connection" => {
-                assert!(landing || login_wait);
+                assert!(landing || login_wait || online_owner);
                 connection = Some(suspended_connection.take().unwrap());
             }
             "opaque-fault-on" | "opaque-fault-off" => {
@@ -1962,6 +2033,19 @@ fn run_native_selection_tcp(mode: &str) {
             }
             kind => panic!("unknown stale-positive native operation {kind}"),
         }
+    }
+    if online_owner {
+        assert_eq!((selections, exits, checkpoints, mutations), (4, 3, 8, 0));
+        assert!(connection.is_none() && suspended_connection.is_none());
+        game.stop();
+        auth.stop();
+        let snapshot = store.account_snapshot(&owner).unwrap();
+        let expected: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
+        equal(&snapshot.characters[0], &expected, "unique online owner final relog");
+        assert_eq!(snapshot.revision, case["AfterRevision"].as_i64().unwrap());
+        assert_eq!(snapshot.globals, case["AfterGlobals"]);
+        println!("NATIVE_SELECTION_ONLINE_OWNER_TCP_CSHARP_PASS selections={selections} frames={compared} checkpoints={checkpoints} competing-queued-denied=true primary-preserved=true legal-new-owner=true old-late-denied=true old-exit-safe=true actual-assets=true actual-mail=true fresh-relogin=true");
+        return;
     }
     if same_role_warm {
         assert_eq!((selections, exits, checkpoints, mutations), (3, 2, 3, 0));
