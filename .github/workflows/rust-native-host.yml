@@ -145,6 +145,12 @@ jobs:
           parity journey_transaction actual_csharp_journey_projection_sql_login_then_sync_failure_and_retry journey-projection-transaction NATIVE_JOURNEY_PROJECTION_TRANSACTION_PASS
           parity ordinary3_settlement actual_csharp_ordinary_three_settlement_card_pools_and_packet_components ordinary3-settlement-components RUST_ORDINARY3_SETTLEMENT_COMPONENT_SOURCE_PASS
           parity ordinary3_settlement actual_csharp_ordinary_three_settlement_experience_cards_and_partial_failure ordinary3-settlement-core RUST_ORDINARY3_SETTLEMENT_CORE_SOURCE_PASS
+          parity ordinary3_cards actual_csharp_ordinary_three_free_paid_cards_and_mail_partial_saves ordinary3-card-claim RUST_ORDINARY3_CARD_CLAIM_SOURCE_PASS
+          parity ordinary3_network actual_csharp_ordinary_three_full_dispatch_mail_expert_adventure_and_pickup ordinary3-network NATIVE_ORDINARY3_NETWORK_CSHARP_PASS
+          parity ordinary3_network actual_csharp_ordinary_three_experience_wear_independent_failures_and_replays ordinary3-network-failures NATIVE_ORDINARY3_NETWORK_FAILURE_CSHARP_PASS
+          for marker in ORDINARY3_CARD_CLAIM ORDINARY3_NETWORK ORDINARY3_NETWORK_FAILURE; do
+            require_marker "CSHARP_${marker}_SOURCE_PASS" artifacts/auth/source.log
+          done
           parity ordinary3_settlement actual_csharp_ordinary_three_card_scroll_layout_deadline_and_owner_replay ordinary3-card-ui RUST_ORDINARY3_CARD_UI_SOURCE_PASS
           parity selection_switch actual_csharp_selection_fixed_pool_commit_physical_bag_shape selection-fixed-shape NATIVE_SELECTION_FIXED_SHAPE_CSHARP_PASS
           for marker in JOURNEY JOURNEY_PROJECTION ORDINARY3_SETTLEMENT ORDINARY3_CARD_UI SELECTION_FIXED_SHAPE; do
