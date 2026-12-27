@@ -105,3 +105,9 @@ publisher接收owned `OrdinaryPublication{stage,state,packets}`，应先采用st
 限定无剧情地图的普通3路由：TCP Core C39/42/43/46/69/70/71/72 与空 C1715 共用真实庞大状态和全序独立保存服务。宿主跳过这些命令既有 `post_dispatch` 以避免重复休息及外观。其余命令在前后检查真实牌局到期，空闲超时在同一全局 command gate 下单独调用 Automatic 核心，不模拟 C1715，也不运行 Adventure/休息后置。C42 补领免费牌再走真实退出，C72 ACK 后复用退出服务；剧情地图、特殊地图、组队及不同目标地图不在此候选。普通3 的 C16 仍只接纳 Town，不能宣称其它入口重选的 fallback 已完成。
 
 专项 `host_tcp::actual_source_ordinary_three_cards_native_tcp_and_idle` 由 Source 的 `EntrySeed` 物理初始记录构造独立 MySQL，真实发出登录、选角、移动、32次原地图击杀、结算及牌界面；两个家族分别实际手动翻牌/重复/付费/C72 与仅经空闲到期自动领取/C42。对随机结果直接读 N35 并核对实际源牌池、原金币范围、真实 MySQL 层资产及二次请求不重复，检查 C72 ACK 在 C42 前，空闲自动不运行冒险团后缀。该验收是生产 TCP 实际通过候选门禁所需证据，不是所有 Source 随机帧的逐字节对照；原17个 focused exact仍保留。尚未验收时不得计交付。
+
+### 后继 F043/F046 边界验收
+
+原 GameServer.cs C16 在 `Dungeon` 且普通3不属于 Conquest、Luke、Ruby 特殊续关时静默拒绝，不能走到后面的 `ClaimFreeCardOnExitAsync` 或再次扣疲劳。真实普通3 结算未开C69/C70牌页时直接C42才执行原免费补领并先发C71再发回城ACK42。新增 `BoundaryCases` 从原独立SQL角色真实32击杀构造每个家族；记录帧送出前的物理行、world revision、mailbox、牌局、会话cache。原 idle 的生产时间入参允许显式控钟；失败用真实 world UPDATE trigger 拒绝资产保存，MyISAM观察表仅在测试保留实际SQL尝试（1），失败无帧、无资产、冻结牌局仍保留，`AutoCardDue` 比原实际保存失败采样晚5秒；早一tick不执行；到点重试只发布真实奖励；重复 idle 不重领。
+
+`full_dispatch::actual_csharp_ordinary_three_card_direct_exit_and_idle_retry_boundaries` 逐帧及状态比较；`host_tcp::actual_source_ordinary_three_card_exit_and_idle_retry_real_tcp` 从同一个原预C4 SQL初态走真实TCP普通3和MySQL，验证直接C42补领、Dungeon C16静默、无命令的真实idle失败尝试、早一毫秒不领取、到点后真实core帧/资产及不重领。两者不覆盖特殊地图C16续关、真实客户端UI或组队；旧18 exact不删除。

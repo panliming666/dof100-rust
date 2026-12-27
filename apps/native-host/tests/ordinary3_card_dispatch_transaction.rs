@@ -3,6 +3,52 @@
 // Actions selects only full_dispatch::actual_csharp_ordinary_three_card_full_dispatch_sql_and_publications here.
 include!("ordinary3_card_session_transaction.rs");
 
+/// Isolated test-only SQL observation. MyISAM retains a trigger's attempted
+/// write counter when the actual native InnoDB transaction rolls back. The
+/// service never reads this probe; it proves an idle attempt really happened.
+struct IdleProbe {
+    connection: Conn,
+}
+impl IdleProbe {
+    fn new() -> Self {
+        let mut connection = sql();
+        connection
+            .query_drop("DROP TRIGGER IF EXISTS card_boundary_idle_fault")
+            .unwrap();
+        connection
+            .query_drop("DROP TABLE IF EXISTS card_boundary_attempts")
+            .unwrap();
+        connection
+            .query_drop("CREATE TABLE card_boundary_attempts(marker INT NOT NULL) ENGINE=MyISAM")
+            .unwrap();
+        Self { connection }
+    }
+    fn enable(&mut self) {
+        self.connection.query_drop("CREATE TRIGGER card_boundary_idle_fault BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN INSERT INTO card_boundary_attempts(marker) VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='native automatic card SQL rollback'; END").unwrap();
+    }
+    fn disable(&mut self) {
+        self.connection
+            .query_drop("DROP TRIGGER IF EXISTS card_boundary_idle_fault")
+            .unwrap();
+    }
+    fn attempts(&mut self) -> u64 {
+        self.connection
+            .query_first::<u64, _>("SELECT COUNT(*) FROM card_boundary_attempts")
+            .unwrap()
+            .unwrap()
+    }
+}
+impl Drop for IdleProbe {
+    fn drop(&mut self) {
+        let _ = self
+            .connection
+            .query_drop("DROP TRIGGER IF EXISTS card_boundary_idle_fault");
+        let _ = self
+            .connection
+            .query_drop("DROP TABLE IF EXISTS card_boundary_attempts");
+    }
+}
+
 mod full_dispatch {
     use super::*;
     use dof100_native_host::{
@@ -195,6 +241,233 @@ mod full_dispatch {
         };
         sql.query_drop(statement).unwrap();
     }
+    fn compare_boundary_publications(
+        actual: &[(
+            CardDispatchState,
+            JourneyDocument,
+            CharacterRecord,
+            EntryPacket,
+        )],
+        case: &Value,
+        id: u16,
+    ) {
+        let expected = case["Published"].as_array().unwrap();
+        assert_eq!(actual.len(), expected.len(), "{} frame count", case["Name"]);
+        for ((state, doc, physical, packet), expected) in actual.iter().zip(expected) {
+            let label = format!("{}/{}:{}", case["Name"], packet.class, packet.opcode);
+            same_packet(packet, &expected["Frame"]);
+            same_view(state, &expected["State"], &label);
+            assert_eq!(
+                doc.document.clone().unwrap_or(Value::Null),
+                expected["State"]["Mailbox"]
+            );
+            assert_eq!(
+                doc.revision,
+                expected["State"]["DocumentRevision"].as_i64().unwrap()
+            );
+            same_row(
+                physical,
+                expected["State"]["Rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["Id"] == id)
+                    .unwrap(),
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "actual Source C16 and C42 full dispatch plus original idle retry and live SQL failure probe; Actions only"]
+    fn actual_csharp_ordinary_three_card_direct_exit_and_idle_retry_boundaries() {
+        let source = source();
+        let families = source["Game"]["OrdinaryThreeCardNetwork"]["BoundaryCases"]
+            .as_array()
+            .unwrap();
+        assert_eq!(families.len(), 2);
+        let account: AccountRecord =
+            serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+        let store = store();
+        let mut sql = sql();
+        let (mut frames, mut commands) = (0, 0);
+        for family in families {
+            assert_eq!(family["KillerCommands"], 32);
+            let cases = family["Commands"].as_array().unwrap();
+            if family["Variant"] == 0 {
+                let denied = &cases[0];
+                assert_eq!(denied["Opcode"], 16);
+                assert_eq!(denied["Frames"], json!([]));
+                for key in ["Rows", "Revision", "World", "Cards", "Mailbox"] {
+                    assert_eq!(
+                        denied["Before"][key], denied["After"][key],
+                        "source ordinary C16 leaves {key}"
+                    );
+                }
+                assert_eq!(denied["After"]["Runtime"]["Phase"], "Dungeon");
+                let case = &cases[1];
+                seed(&mut sql, &account, &fixture(case));
+                let live = initial(&store, &account, case);
+                let id = live.ordinary.character.id;
+                same_view(&live, &case["Before"], "direct C42 input");
+                assert!(!live.ordinary.runtime.cards.card_layout_ready);
+                let at = CardDispatchClock {
+                    card: clock(&fixture(case)),
+                    monotonic: case["TickBefore"].as_i64().unwrap(),
+                };
+                let mut random = ChosenFree {
+                    card: case["After"]["Cards"]["FreeCardIndex"].as_i64().unwrap() as i32,
+                    calls: 0,
+                };
+                let mut actual = Vec::new();
+                let result = execute_dispatch(
+                    &store,
+                    live,
+                    &CardDispatchContext {
+                        command: OrdinaryCommandContext::source_factory_default(
+                            42,
+                            &[],
+                            true,
+                            &family["PickupRules"],
+                            (0, 0),
+                            case["Before"]["Adventure"]["AradRefreshAt"]
+                                .as_i64()
+                                .unwrap(),
+                        ),
+                        free_fatigue: false,
+                        settlement: None,
+                    },
+                    &mut random,
+                    || at,
+                    |event| {
+                        let doc = document(&mut sql);
+                        let row = read_row(&mut sql, id);
+                        for packet in event.packets {
+                            actual.push((event.state.clone(), doc.clone(), row.clone(), packet));
+                        }
+                        Ok(())
+                    },
+                );
+                assert!(
+                    result.failure.is_none() && !result.close_transport,
+                    "direct C42 {:?}",
+                    result.failure
+                );
+                assert_eq!(random.calls, 1);
+                compare_boundary_publications(&actual, case, id);
+                same_view(&result.state, &case["After"], "direct C42 final");
+                assert_eq!(result.state.ordinary.runtime.phase, "Town");
+                assert!(result.state.ordinary.runtime.cards.free_card_claimed);
+                let keys = actual
+                    .iter()
+                    .map(|(_, _, _, p)| (p.class, p.opcode))
+                    .collect::<Vec<_>>();
+                assert!(
+                    keys.iter().position(|k| *k == (1, 71)).unwrap()
+                        < keys.iter().position(|k| *k == (1, 42)).unwrap()
+                );
+                assert!(!keys.contains(&(1, 72)));
+                frames += actual.len();
+                commands += 2;
+            } else {
+                assert_eq!(cases.len(), 4);
+                seed(&mut sql, &account, &fixture(&cases[0]));
+                let mut live = initial(&store, &account, &cases[0]);
+                let id = live.ordinary.character.id;
+                let foreign = read_row(&mut sql, 60001);
+                let mut probe = IdleProbe::new();
+                for case in cases {
+                    same_view(&live, &case["Before"], case["Name"].as_str().unwrap());
+                    let mut random = ChosenFree {
+                        card: case["After"]["Cards"]["FreeCardIndex"]
+                            .as_i64()
+                            .unwrap()
+                            .max(0) as i32,
+                        calls: 0,
+                    };
+                    let at = clock(&fixture(case));
+                    let previous_rest = live.rest.clone();
+                    let mut actual = Vec::new();
+                    assert_eq!(probe.attempts(), case["AttemptsBefore"].as_u64().unwrap());
+                    let should_fault = case["SqlFault"].as_bool().unwrap();
+                    if should_fault {
+                        probe.enable();
+                    }
+                    let result = execute_observed(
+                        &store,
+                        live.ordinary,
+                        &CardCommandContext {
+                            action: CardCommandAction::Automatic {
+                                poll_ticks: case["PollTicks"].as_i64().unwrap(),
+                            },
+                            body: &[],
+                            current_owner: true,
+                        },
+                        &mut random,
+                        || at,
+                        |event| {
+                            let doc = document(&mut sql);
+                            let row = read_row(&mut sql, id);
+                            for packet in event.packets {
+                                actual.push((
+                                    CardDispatchState {
+                                        ordinary: event.state.clone(),
+                                        rest: previous_rest.clone(),
+                                    },
+                                    doc.clone(),
+                                    row.clone(),
+                                    packet,
+                                ));
+                            }
+                            Ok(())
+                        },
+                    );
+                    if should_fault {
+                        probe.disable();
+                    }
+                    assert!(
+                        result.failure.is_none() && !result.close_transport,
+                        "idle {:?}",
+                        result.failure
+                    );
+                    assert_eq!(probe.attempts(), case["AttemptsAfter"].as_u64().unwrap());
+                    if should_fault {
+                        assert_eq!(result.caught.len(), 1);
+                        assert_eq!(result.caught[0].stage, CardStage::AssetSave);
+                        assert!(actual.is_empty());
+                        assert!(!result.state.runtime.cards.free_card_claimed);
+                        assert_eq!(
+                            result.state.runtime.cards.auto_card_due_ticks,
+                            at.ticks + 50_000_000
+                        );
+                    }
+                    compare_boundary_publications(&actual, case, id);
+                    live = CardDispatchState {
+                        ordinary: result.state,
+                        rest: previous_rest,
+                    };
+                    same_view(&live, &case["After"], case["Name"].as_str().unwrap());
+                    assert_eq!(read_row(&mut sql, 60001), foreign);
+                    assert!(
+                        !actual
+                            .iter()
+                            .any(|(_, _, _, p)| p.class == 0
+                                && matches!(p.opcode, 1337 | 1763 | 1765)),
+                        "idle must not run command wrapper"
+                    );
+                    frames += actual.len();
+                    commands += 1;
+                }
+                assert_eq!(probe.attempts(), 1);
+                assert!(live.ordinary.runtime.cards.free_card_claimed);
+                assert_eq!(live.ordinary.runtime.cards.auto_card_due_ticks, 0);
+            }
+        }
+        assert_eq!(commands, 6);
+        println!(
+            "NATIVE_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS families=2 commands={commands} exact-frames={frames} direct-C42=true idle-trigger-attempt=1 five-second-retry=true original-C16-silent=true"
+        );
+    }
+
     #[test]
     #[ignore = "actual full card Dispatch, independent SQL and each publication; GitHub Actions only"]
     fn actual_csharp_ordinary_three_card_full_dispatch_sql_and_publications() {
@@ -552,7 +825,7 @@ mod host_tcp {
             Arc,
             atomic::{AtomicU64, Ordering},
         },
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     struct Clock(AtomicU64);
@@ -843,6 +1116,272 @@ mod host_tcp {
         assert_eq!((kills, manual, idle), (64, 1, 1));
         println!(
             "NATIVE_ORDINARY3_CARD_HOST_TCP_PASS kills={kills} manual={manual} idle={idle} real-native-reader=true observed-random-source-pool=true actual-mysql=true no-synthetic-heartbeat=true"
+        );
+    }
+
+    fn no_idle_frames(peer: &Peer, reason: &str) {
+        peer.stream
+            .set_read_timeout(Some(Duration::from_millis(750)))
+            .unwrap();
+        let received = peer.stream.peek(&mut [0]);
+        peer.stream
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        assert!(
+            matches!(received,Err(error) if matches!(error.kind(),io::ErrorKind::TimedOut|io::ErrorKind::WouldBlock)),
+            "{reason}: real socket emitted bytes or disconnected"
+        );
+    }
+
+    fn require_asset_delta(
+        before: &CharacterRecord,
+        after: &CharacterRecord,
+        item: u32,
+        amount: u32,
+    ) {
+        assert_eq!(gold(after), gold(before) + i64::from(amount));
+        assert_eq!(item_count(after, item), item_count(before, item) + 1);
+    }
+
+    #[test]
+    #[ignore = "real native TCP direct C42 unopened cards, C16 silent gate, failed idle SQL trigger and timed retry; Actions only"]
+    fn actual_source_ordinary_three_card_exit_and_idle_retry_real_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let families = game["OrdinaryThreeCardNetwork"]["BoundaryCases"]
+            .as_array()
+            .unwrap();
+        let pools = game["OrdinaryThreeCardUi"]["Metadata"]["CardPools"]
+            .as_array()
+            .unwrap();
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        let mut kills = 0;
+        for family in families {
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["Id"] == id)
+                .unwrap();
+            seed(
+                &mut db,
+                &account,
+                &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+            );
+            let steps = family["Commands"].as_array().unwrap();
+            let now = ((steps[0]["NowTicks"].as_i64().unwrap() - 621_355_968_000_000_000) / 10_000)
+                as u64;
+            let clock = Arc::new(Clock(AtomicU64::new(now)));
+            let pending = Arc::new(PendingLogins::default());
+            let auth = AuthService::new(store.clone(), pending.clone());
+            assert_eq!(auth.login(&serde_json::to_vec(&json!({"account":account.id,"password":"tcp-test-only","mac":"aabbccddee77"})).unwrap(),now).unwrap().status,200);
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let host = NativeGameServer::start_with_clock(
+                listener,
+                store.clone(),
+                pending,
+                NativeGameConfig {
+                    public_address: Ipv4Addr::LOCALHOST,
+                    relay_port: 20181,
+                    roster_slots: 50,
+                },
+                clock.clone(),
+            )
+            .unwrap();
+            let stream = TcpStream::connect(address).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(15)))
+                .unwrap();
+            stream.set_nodelay(true).unwrap();
+            let mut peer = Peer {
+                stream,
+                incoming: 0,
+                outgoing: 0,
+            };
+            assert_eq!(packet_key(&peer.read()), (1, 1));
+            let mut login = vec![0; 8];
+            login.extend(b"aabbccddee77");
+            peer.command(585, &login);
+            peer.command(8, &[]);
+            let setup = family["Setup"].as_array().unwrap();
+            assert_eq!(setup[0]["Opcode"], 4);
+            assert_eq!(
+                require(
+                    &peer.command(
+                        4,
+                        &STANDARD.decode(setup[0]["Body"].as_str().unwrap()).unwrap()
+                    ),
+                    1,
+                    4
+                )[0],
+                1
+            );
+            peer.command(1715, &[]);
+            peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
+            peer.command(35, &[194, 1, 74, 1, 2, 0, 0]);
+            peer.command(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
+            let mut frozen = None;
+            for step in setup.iter().skip(2) {
+                let op = step["Opcode"].as_u64().unwrap() as u16;
+                let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+                let before = read_row(&mut db, id);
+                let frames = peer.command(op, &body);
+                match op {
+                    16 => assert_eq!(require(&frames, 1, 16)[0], 1),
+                    39 => {
+                        require(&frames, 0, 38);
+                        require(&frames, 0, 37);
+                        kills += 1;
+                    }
+                    46 => {
+                        let reward = require(&frames, 0, 35);
+                        let number = |offset: usize| {
+                            u32::from_le_bytes(reward[offset..offset + 4].try_into().unwrap())
+                        };
+                        let item = number(168);
+                        let amount = number(164);
+                        let pool =
+                            &pools.iter().find(|p| p["Level"] == before.level).unwrap()["Items"];
+                        assert!(pool.as_array().unwrap().contains(&json!(item)));
+                        assert!(
+                            (u32::from(before.level) * 170..=u32::from(before.level) * 230)
+                                .contains(&amount)
+                        );
+                        frozen = Some((item, amount));
+                    }
+                    69 => assert_eq!(require(&frames, 1, 69)[0], 1),
+                    70 => assert_eq!(require(&frames, 1, 70)[0], 1),
+                    37 | 45 => {}
+                    _ => panic!("unexpected boundary setup C{op}"),
+                }
+            }
+            let (free, amount) = frozen.unwrap();
+            let before = read_row(&mut db, id);
+            let before_snapshot = store.account_snapshot(&account.id).unwrap();
+            let before_document = document(&mut db);
+            if family["Variant"] == 0 {
+                assert!(
+                    !setup
+                        .iter()
+                        .any(|step| step["Opcode"] == 69 || step["Opcode"] == 70),
+                    "never opened result layout"
+                );
+                assert_eq!(steps[0]["Frames"], json!([]));
+                assert!(
+                    peer.command(16, &[3, 0, 0, 0, 0]).is_empty(),
+                    "valid C16 in ordinary Dungeon remains silent"
+                );
+                assert_eq!(read_row(&mut db, id), before);
+                let denied = store.account_snapshot(&account.id).unwrap();
+                assert_eq!(denied.revision, before_snapshot.revision);
+                assert_eq!(denied.globals, before_snapshot.globals);
+                assert_eq!(document(&mut db), before_document);
+                let exit = peer.command(42, &[]);
+                let keys = exit
+                    .iter()
+                    .map(|frame| packet_key(frame))
+                    .collect::<Vec<_>>();
+                let card = keys.iter().position(|key| *key == (1, 71)).unwrap();
+                let ack = keys.iter().position(|key| *key == (1, 42)).unwrap();
+                assert!(card < ack);
+                assert!(!keys.contains(&(1, 72)));
+                assert!(keys[..card].iter().filter(|k| **k == (0, 14)).count() >= 2);
+                assert_eq!(require(&exit, 1, 42)[0], 1);
+                let after = read_row(&mut db, id);
+                require_asset_delta(&before, &after, free, amount);
+                let actual_writes = store.account_snapshot(&account.id).unwrap().revision
+                    - before_snapshot.revision;
+                let source_writes = steps[1]["After"]["Revision"].as_i64().unwrap()
+                    - steps[1]["Before"]["Revision"].as_i64().unwrap();
+                assert_eq!(actual_writes, source_writes);
+                let returned = peer.command(42, &[]);
+                assert!(!returned.iter().any(|f| packet_key(f) == (1, 71)));
+                assert_eq!(gold(&read_row(&mut db, id)), gold(&after));
+                assert_eq!(
+                    item_count(&read_row(&mut db, id), free),
+                    item_count(&after, free)
+                );
+            } else {
+                assert!(setup.iter().any(|step| step["Opcode"] == 70));
+                let mut probe = IdleProbe::new();
+                probe.enable();
+                clock.0.fetch_add(9000, Ordering::SeqCst);
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let expected_attempts = steps[0]["AttemptsAfter"].as_u64().unwrap();
+                assert_eq!(expected_attempts, 1);
+                while probe.attempts() < expected_attempts {
+                    assert!(
+                        Instant::now() < deadline,
+                        "idle reached original asset SQL failure without a client command"
+                    );
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                no_idle_frames(&peer, "failed idle no client ACK");
+                assert_eq!(probe.attempts(), expected_attempts);
+                assert_eq!(read_row(&mut db, id), before);
+                let failed = store.account_snapshot(&account.id).unwrap();
+                assert_eq!(failed.revision, before_snapshot.revision);
+                assert_eq!(failed.globals, before_snapshot.globals);
+                assert_eq!(document(&mut db), before_document);
+                probe.disable();
+                clock.0.fetch_add(4999, Ordering::SeqCst);
+                no_idle_frames(&peer, "one millisecond before retry deadline");
+                assert_eq!(read_row(&mut db, id), before);
+                assert_eq!(
+                    store.account_snapshot(&account.id).unwrap().revision,
+                    before_snapshot.revision
+                );
+                clock.0.fetch_add(1, Ordering::SeqCst);
+                let mut granted = Vec::new();
+                loop {
+                    let frame = peer.read();
+                    let done = packet_key(&frame) == (1, 71);
+                    granted.push(frame);
+                    assert!(granted.len() < 32);
+                    if done {
+                        break;
+                    }
+                }
+                let source_keys = steps[2]["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| packet_key(&STANDARD.decode(p.as_str().unwrap()).unwrap()))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    granted.iter().map(|f| packet_key(f)).collect::<Vec<_>>(),
+                    source_keys,
+                    "idle emits only original core frames"
+                );
+                assert_eq!(require(&granted, 1, 71)[0], 1);
+                let saved = read_row(&mut db, id);
+                require_asset_delta(&before, &saved, free, amount);
+                let revision = store.account_snapshot(&account.id).unwrap().revision;
+                let source_writes = steps[2]["After"]["Revision"].as_i64().unwrap()
+                    - steps[2]["Before"]["Revision"].as_i64().unwrap();
+                assert_eq!(revision - before_snapshot.revision, source_writes);
+                clock.0.fetch_add(6000, Ordering::SeqCst);
+                no_idle_frames(&peer, "subsequent idle cannot grant twice");
+                assert_eq!(read_row(&mut db, id), saved);
+                assert_eq!(
+                    store.account_snapshot(&account.id).unwrap().revision,
+                    revision
+                );
+                assert_eq!(probe.attempts(), 1);
+                assert_eq!(require(&peer.command(42, &[]), 1, 42)[0], 1);
+            }
+            drop(peer);
+            host.stop();
+        }
+        assert_eq!(kills, 64);
+        println!(
+            "NATIVE_ORDINARY3_CARD_BOUNDARY_TCP_PASS kills={kills} C16-in-dungeon-silent=true C42-before-layout-grants=true actual-idle-SQL-attempt=1 failed-idle-silent=true retry-at-5s=true no-double-grant=true"
         );
     }
 }
