@@ -133,6 +133,9 @@ jobs:
           parity selection_story_hunt actual_csharp_selection_story_hunt_complete_reward_definitions selection-story-hunt-rewards NATIVE_SELECTION_STORY_HUNT_REWARDS_CSHARP_PASS
           parity selection_story_hunt actual_csharp_selection_story_hunt_retry_and_transaction_plan selection-story-hunt NATIVE_SELECTION_STORY_HUNT_CSHARP_PASS
           require_marker CSHARP_SELECTION_STORY_HUNT_SOURCE_PASS artifacts/auth/source.log
+          parity selection_accepted actual_csharp_selection_accepted_automatic_append_scope selection-accepted-scope NATIVE_SELECTION_ACCEPTED_SCOPE_CSHARP_PASS
+          parity selection_accepted actual_csharp_selection_accepted_two_commit_physical_stages selection-accepted NATIVE_SELECTION_ACCEPTED_CSHARP_PASS
+          require_marker CSHARP_SELECTION_ACCEPTED_SOURCE_PASS artifacts/auth/source.log
           parity journey actual_csharp_journey_windows_rollover_cache_and_two_document_boundaries journey-projection NATIVE_JOURNEY_PROJECTION_CSHARP_PASS
           parity ordinary3_settlement actual_csharp_ordinary_three_settlement_card_pools_and_packet_components ordinary3-settlement-components RUST_ORDINARY3_SETTLEMENT_COMPONENT_SOURCE_PASS
           parity ordinary3_settlement actual_csharp_ordinary_three_settlement_experience_cards_and_partial_failure ordinary3-settlement-core RUST_ORDINARY3_SETTLEMENT_CORE_SOURCE_PASS
