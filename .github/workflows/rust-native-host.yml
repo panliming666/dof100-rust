@@ -139,6 +139,8 @@ jobs:
           parity selection_accepted actual_csharp_selection_accepted_two_commit_physical_stages selection-accepted NATIVE_SELECTION_ACCEPTED_CSHARP_PASS
           require_marker CSHARP_SELECTION_ACCEPTED_SOURCE_PASS artifacts/auth/source.log
           parity journey actual_csharp_journey_windows_rollover_cache_and_two_document_boundaries journey-projection NATIVE_JOURNEY_PROJECTION_CSHARP_PASS
+          parity journey actual_csharp_journey_pickup_grant_first_failure_repeat_and_fixed_tutorial_paths journey-pickup-boundary NATIVE_JOURNEY_PICKUP_BOUNDARY_CSHARP_PASS
+          require_marker CSHARP_JOURNEY_PICKUP_SOURCE_PASS artifacts/auth/source.log
           parity journey_transaction actual_csharp_journey_document_cas_fault_stale_owner_and_no_world_dependency journey-transaction NATIVE_JOURNEY_TRANSACTION_PASS
           parity journey_transaction actual_csharp_journey_projection_sql_login_then_sync_failure_and_retry journey-projection-transaction NATIVE_JOURNEY_PROJECTION_TRANSACTION_PASS
           parity ordinary3_settlement actual_csharp_ordinary_three_settlement_card_pools_and_packet_components ordinary3-settlement-components RUST_ORDINARY3_SETTLEMENT_COMPONENT_SOURCE_PASS
