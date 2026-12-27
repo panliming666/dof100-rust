@@ -1,0 +1,154 @@
+name: Native town title failure and handoff source parity
+
+on:
+  push:
+    branches: ['ci/town-title-fault-*', 'integration/prd-*-candidate-*']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-town-title-fault-oracle/**'
+      - 'crates/domain/**'
+      - 'crates/wire/**'
+      - '.github/workflows/rust-native-town-title-fault.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-town-title-fault-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  actual-fallback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify pinned revisions and format and lint the actual Rust target
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/town-title-fault
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git rev-parse HEAD > artifacts/town-title-fault/rust-commit.txt
+          git -C .csharp-reference rev-parse HEAD > artifacts/town-title-fault/source-commit.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test town_title_fault --locked --offline -- -D warnings
+      - name: Execute original CSharp TCP and isolated MySQL, then Rust native TCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/artifacts/town-title-fault"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-town-title-fault-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_town_title_fault_source_$suffix"
+          rust_db="dnf100_town_title_fault_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_AUTH_TEST_PASSWORD="$password" RUST_TOWN_TITLE_FAULT_DATABASE="$rust_db"
+          export CSHARP_TOWN_TITLE_FAULT_JSON="$evidence/source.json"
+          export RUST_TOWN_TITLE_FAULT_EVIDENCE="$evidence/rust-evidence.json"
+          dotnet run --project tools/csharp-town-title-fault-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_TOWN_TITLE_FAULT_JSON" 2>&1 | tee "$evidence/source.log"
+          grep -F 'CSHARP_TOWN_TITLE_FAULT_SOURCE_PASS cases=13 boundaries=8 resets=2 SQL=actual TCP=actual' "$evidence/source.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test town_title_fault --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
+          grep -F 'NATIVE_TOWN_TITLE_FAULT_PASS cases=13 boundaries=8 resets=2' "$evidence/rust.log"
+          python3 - <<'PY'
+          import base64,hashlib,json,os,zlib
+          from pathlib import Path
+          paths=[Path(os.environ[x]) for x in ('CSHARP_TOWN_TITLE_FAULT_JSON','RUST_TOWN_TITLE_FAULT_EVIDENCE')]
+          src,rust=[json.loads(p.read_bytes()) for p in paths]
+          def st(s,id):return json.loads(next(r['StateJson'] for raw in s['Characters'] if (r:=json.loads(raw))['Id']==id))
+          def fact(s,id):return (st(s,id).get('title_actions') or {}).get('6595',0)
+          def held(s,id):return sum(r[2] for r in st(s,id)['inventory'] if r[1]==26704)
+          def checksum(data):
+              crc=0xffffffff
+              for b in data:
+                  crc^=b
+                  for _ in range(8):crc=(crc>>1)^(0x4db89129 if crc&1 else 0)
+              return (~crc)&0xffffffff
+          def wire(raw):
+              f=base64.b64decode(raw);assert len(f)==int.from_bytes(f[3:7],'little')
+              if f[15]==1:
+                  assert f[7:16]==bytes([1,0,0,0,0,0,0,0,1]);return f[:3],zlib.decompress(f[16:])
+              assert checksum(f[11:])==int.from_bytes(f[7:11],'little')
+              return f[:3],f[16:]
+          def payloads(raws):return [wire(x) for x in raws]
+          for data in (src,rust):
+              assert data['Complete'] and data['RustCommit']==os.environ['RUST_COMMIT'] and data['SourceCommit']==os.environ['SOURCE_COMMIT']
+              assert len(data['Cases'])==13 and len(data['Boundaries'])==8 and len(data['Resets'])==2
+              for e in data['Boundaries']:
+                  id=e['Role'];a,b=e['Before'],e['After']
+                  assert len(e['Frames'])==e['Index']
+                  if e['Kind']=='title':assert (fact(a,id),fact(b,id))==(0,1) and held(a,id)==held(b,id)
+                  else:assert held(b,id)-held(a,id)==1 and 6595 in st(b,id)['completed_quests'] and 6595 not in st(b,id)['accepted_quests']
+              for e in data['Resets']:
+                  assert e['Blocked'];id=e['Role'];a,b=e['Before'],e['After']
+                  if e['Opcode']==469:assert (fact(a,id),fact(b,id))==(0,1)
+                  else:assert held(b,id)-held(a,id)==1 and 6595 in st(b,id)['completed_quests']
+              assert [e['Name'] for e in data['Cases'][:3]]==['pre-handoff','post-handoff-fresh','post-handoff-earned']
+              assert [fact(e['After'],e['Role']) for e in data['Cases'][:3]]==[0,0,1]
+          for a,b in zip(src['Boundaries'],rust['Boundaries']):
+              assert (a['Slot'],a['Role'],a['Index'],a['Kind'])==(b['Slot'],b['Role'],b['Index'],b['Kind'])
+              assert payloads(a['Frames'])==payloads(b['Frames']) and wire(a['FailedFrame'])==wire(b['FailedFrame'])
+              assert b['Attempts']==b['Index']+1
+          for a,b in zip(src['Cases'],rust['Cases']):
+              assert (a['Name'],a['Role'])==(b['Name'],b['Role']) and payloads(a['Frames'])==payloads(b['Frames'])
+              id=a['Role'];assert fact(a['After'],id)==fact(b['After'],id) and held(a['After'],id)==held(b['After'],id)
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':13,'boundaries':8,'resets':2,'files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
+          print('NATIVE_TOWN_TITLE_FAULT_INDEPENDENT_PASS',proof)
+          PY
+          printf '%s\n' "NATIVE_TOWN_TITLE_FAULT_FOCUSED_PASS source=$SOURCE_COMMIT rust=$RUST_COMMIT" > "$evidence/result.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-town-title-fault-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/town-title-fault
+          if-no-files-found: error

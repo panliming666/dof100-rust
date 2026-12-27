@@ -1613,69 +1613,30 @@ fn observe_town_title(
     if stay.credited || tick.saturating_sub(stay.started) < 18_000_000 {
         return Ok(());
     }
-    let mut state = row.state().map_err(db)?;
-    if state["completed_quests"]
-        .as_array()
-        .is_some_and(|done| done.iter().any(|id| id.as_u64() == Some(6595)))
-        || state["title_actions"]["6595"]
-            .as_i64()
-            .and_then(|n| i32::try_from(n).ok())
-            .is_some_and(|n| n >= 1)
-    {
-        stay.credited = true;
-        return Ok(());
-    }
-    if state.get("title_actions").is_none_or(Value::is_null) {
-        state["title_actions"] = serde_json::json!({});
-    }
-    let Some(actions) = state["title_actions"].as_object_mut() else {
-        return Ok(());
-    };
-    actions.insert("6595".to_owned(), serde_json::json!(1));
     let now = (services.clock.unix_millis()? / 1000) as i64;
-    let save = (|| {
-        let snapshot = services.store.account_snapshot(&row.account_id)?;
-        if !snapshot.characters.iter().any(|r| r == &row) {
-            return Err(StoreError::RevisionConflict);
+    let saved = match crate::town_title::record(&services.store, &row, now).map_err(db)? {
+        crate::town_title::Outcome::Already => {
+            stay.credited = true;
+            return Ok(());
         }
-        let mut next = row.clone();
-        next.state_json = state.to_string();
-        let next = crate::selection_switch::commit_projection(&snapshot, &row, &next, now)?;
-        services
-            .store
-            .save_native_character_no_cera_delta_stage(&snapshot, &next)
-    })();
-    let Ok(saved) = save else { return Ok(()) };
+        crate::town_title::Outcome::Deferred => return Ok(()),
+        crate::town_title::Outcome::Saved(saved) => saved,
+    };
     stay.credited = true;
     session.selected = Some(saved.character.clone());
     session.owner_snapshot = Some(saved.snapshot.clone());
     session.adopt_roster_snapshot(&saved.snapshot);
-    if state["accepted_quests"]
-        .as_array()
-        .is_some_and(|list| list.iter().any(|id| id.as_u64() == Some(6595)))
-    {
-        let catalog = crate::quests::NativeQuestCatalog::pinned().map_err(db)?;
-        let view_row =
-            crate::inventory::runtime_row(&saved.snapshot, &saved.character, now).map_err(db)?;
-        let progress = crate::quest_progress::NativeQuestProgressView::new(
-            &view_row,
-            catalog,
-            crate::quest_progress::NativeQuestProgressCatalog::pinned().map_err(db)?,
-            now,
+    let packets = crate::town_title::notifications(&saved, now).map_err(db)?;
+    crate::town_title::publish(&packets, |packet| {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
         )
-        .map_err(db)?;
-        send(writer, 0, 561, &progress.active561().map_err(db)?)?;
-    }
-    send(
-        writer,
-        0,
-        488,
-        &crate::town_entry::activity_body(
-            "已在城镇连续停留 5 小时，可在称号簿领取对应称号。",
-            false,
-        )
-        .map_err(db)?,
-    )?;
+    })?;
     Ok(())
 }
 
@@ -3552,7 +3513,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.selected = Some(saved.character);
                         session.owner_snapshot = Some(saved.snapshot.clone());
                         session.adopt_roster_snapshot(&saved.snapshot);
-                        for packet in packets {
+                        crate::town_title::publish(&packets, |packet| {
                             writer.write_packet(
                                 MessageKey {
                                     class: packet.class,
@@ -3560,8 +3521,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 },
                                 &packet.body,
                                 packet.compressed,
-                            )?;
-                        }
+                            )
+                        })?;
                     } else {
                         for packet in crate::quest_complete::failure_packets(&result).map_err(db)? {
                             writer.write_packet(
