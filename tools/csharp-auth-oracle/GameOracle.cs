@@ -372,7 +372,7 @@ internal static class NativeGameOracle
         var journeyCardHandoff=await NativeJourneyCardHandoffOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var ordinaryThreePickupLoadFailures=await NativeOrdinaryThreeNetworkOracle.ReadPickupLoadFailures(options.ConnectionString,log,output,componentPrototype!);
         var ordinaryThreeNetworkGuards=await NativeOrdinaryThreeNetworkOracle.ReadGuards(options.ConnectionString,log,output,componentPrototype!);
-        var selectionFragments=await NativeSelectionFragmentsOracle.Read(options.ConnectionString,log,output,componentPrototype!);
+        var selectionFragments=NativeSelectionFragmentsOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var selectionPackets=await NativeSelectionPacketsOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var journey=await NativeJourneyOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var journeyProjection=await NativeJourneyOracle.ReadProjection(options.ConnectionString,log,output,componentPrototype!);
