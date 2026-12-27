@@ -11,7 +11,7 @@ use serde_json::Value;
 #[ignore = "actual original WithExpAndLevel/GrantGrowthSkills; GitHub Actions only"]
 fn actual_csharp_tutorial_growth_skills_refunds_and_expert_refresh() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let cases = source["Game"]["TutorialGrowth"]["Cases"]
         .as_array()
@@ -65,7 +65,7 @@ fn actual_csharp_tutorial_growth_skills_refunds_and_expert_refresh() {
 #[ignore = "actual original tutorial boss completion and stored flag; GitHub Actions only"]
 fn actual_csharp_tutorial_boss_completion_enemies_flags_and_duplicates() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let cases = source["Game"]["TutorialCompletion"]["Cases"]
         .as_array()
@@ -118,7 +118,7 @@ fn actual_csharp_tutorial_boss_completion_enemies_flags_and_duplicates() {
 #[ignore = "actual C# tutorial C39 core with native C4/C120/C37/C45 setup; GitHub Actions only"]
 fn actual_csharp_tutorial_combat_kills_repeats_scene_drop_and_experience() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let combat = &source["Game"]["TutorialCombat"];
     assert_eq!(combat_metadata().unwrap(), combat["Metadata"]);

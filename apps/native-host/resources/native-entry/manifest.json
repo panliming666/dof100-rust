@@ -290,5 +290,23 @@
     "file": "town-exit-catalog.json",
     "artifact_sha256": "ff5b555e3c67ae53327a89ca7f7ca7b2b5338c9d431ba0426042aa4917b1e03b",
     "sha256": "2de5ef99fde2068288615c4db92fb05cc70f44b4bf8c3265dfbe885d0c4f3919"
+  },
+  "combat_switch_catalogs": {
+    "artifact_sha256": "8d25c9d48e846efc70ae39dbaa072ab7cd1b6032883ec4073759fa967d97da8f",
+    "files": [
+      {
+        "file": "skill-switch-catalog.json",
+        "size": 10646080,
+        "sha256": "572390f32448750fcd91ea18deac10168974f8030d9c80979e1280cfe953d9ea"
+      },
+      {
+        "file": "tutorial-combat-catalog.json",
+        "size": 40740,
+        "sha256": "0654c7615e80ca4564127bb6d2af6fdab757c640c3681752ed970e8e57a4bc4d"
+      }
+    ],
+    "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "artifact_id": 17952138677,
+    "workflow_run": 52052019941
   }
 }

@@ -38,7 +38,7 @@ fn equal_packets(actual: &[EntryPacket], expected: &Value, name: &str) {
 #[ignore = "actual pinned C# C4/C120/C37 and C42/C16 ordinary dispatcher; GitHub Actions only"]
 fn actual_csharp_room_loading_routes_replays_guards_and_pc_days() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["RoomLoading"];
     assert_eq!(

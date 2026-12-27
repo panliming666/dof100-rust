@@ -85,7 +85,7 @@ fn verify(step: &Value) -> (usize, usize) {
 #[ignore = "actual C# tutorial room dispatcher and source templates; GitHub Actions only"]
 fn actual_csharp_tutorial_room_transition_routes_revisits_and_guards() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["RoomTransition"];
     assert_eq!(

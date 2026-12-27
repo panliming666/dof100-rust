@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 #[ignore = "actual C# account-cargo snapshots and packet publishers; GitHub Actions only"]
 fn actual_csharp_account_cargo_snapshot_virtual_and_packets() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let source = &source["Game"]["AccountCargo"];
     assert_eq!(json!(attribute_fields()), source["Attributes"]);

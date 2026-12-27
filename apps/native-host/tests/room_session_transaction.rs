@@ -281,9 +281,8 @@ fn actual_csharp_room_session_commit_noop_rollback_and_retained_run() {
         assert_eq!(after.killed_by_map, runtime.killed_by_map);
         let completion: Vec<_> = prepared
             .packets
-            .iter()
+            .into_iter()
             .filter(|p| p.opcode == 31)
-            .cloned()
             .collect();
         packets(&completion, &case["Frames"]);
         assert_eq!(store.characters(&foreign.account_id).unwrap(), [foreign]);

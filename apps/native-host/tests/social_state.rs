@@ -14,7 +14,7 @@ fn optional_bytes(value: &Value) -> Option<Vec<u8>> {
 #[ignore = "actual C# social account publisher; GitHub Actions only"]
 fn actual_csharp_social_state_standing_block_list_and_limits() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let social = &source["Game"]["SocialState"];
     let cases = social["Cases"].as_array().unwrap();
