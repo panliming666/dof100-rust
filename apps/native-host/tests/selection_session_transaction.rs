@@ -1167,9 +1167,96 @@ fn actual_csharp_selection_opaque_positive_fixed_native_tcp() {
     run_native_selection_tcp("opaque-positive");
 }
 
+#[test]
+#[ignore = "original PC reward account/character/day/rollback native MySQL TCP; GitHub Actions only"]
+fn actual_csharp_pc_reward_native_tcp() {
+    run_native_selection_tcp("pc-reward");
+}
+
+#[test]
+#[ignore = "original PC reward grade/day receipts against independent MySQL; GitHub Actions only"]
+fn actual_csharp_pc_reward_grades_sql() {
+    use dof100_native_host::pc_rewards::{self, PcRewardGrade};
+    use dof100_native_host::premium_state::PcClaimView;
+    let source = source();
+    let family = &source["Game"]["SelectionWarm"]["PcRewardGrades"]["Cases"];
+    assert_eq!(family.as_array().unwrap().len(), 9);
+    let (store, mut sql) = database();
+    let mut steps = 0;
+    let mut grants = 0;
+    let mut stale = 0;
+    for case in family.as_array().unwrap() {
+        for op in case["Steps"].as_array().unwrap() {
+            let (snapshot, _) = seed(&mut sql, op);
+            let physical = &snapshot.characters[0];
+            let requested = RequestedRoster::from_physical(&snapshot, physical).unwrap();
+            let grade = match op["Grade"].as_u64().unwrap() {
+                0 => PcRewardGrade::None,
+                1 => PcRewardGrade::Legendary,
+                2 => PcRewardGrade::Epic,
+                3 => PcRewardGrade::RoomOnly,
+                _ => panic!("source grade"),
+            };
+            let opcode = op["Opcode"].as_u64().unwrap() as u16;
+            let request_now = op["RequestNow"].as_i64().unwrap();
+            let stock_now = op["StockNow"].as_i64().unwrap();
+            let candidate =
+                pc_rewards::plan(&snapshot, &requested, grade, opcode, request_now, stock_now)
+                    .unwrap();
+            assert_eq!(
+                candidate.is_some(),
+                op["Accepted"].as_bool().unwrap(),
+                "grade {} case {} op {opcode}",
+                op["Grade"],
+                case["Variant"]
+            );
+            if request_now != stock_now {
+                assert!(candidate.is_none());
+                stale += 1;
+            }
+            if let Some(grant) = candidate {
+                assert_eq!(grant.slot, op["Grant"]["Slot"].as_i64().unwrap() as i32);
+                assert_eq!(grant.item, op["Grant"]["Item"].as_i64().unwrap());
+                assert_eq!(grant.count, op["Grant"]["Count"].as_i64().unwrap());
+                store
+                    .save_native_world_stage(&snapshot, &grant.character, &grant.globals, true)
+                    .unwrap();
+                grants += 1;
+            }
+            let saved = store.account_snapshot(&snapshot.account.id).unwrap();
+            let expected: CharacterRecord = serde_json::from_value(op["Final"].clone()).unwrap();
+            equal(&saved.characters[0], &expected, "PC grade durable role");
+            assert_eq!(saved.revision, op["AfterRevision"].as_i64().unwrap());
+            assert_eq!(saved.globals, op["AfterGlobals"]);
+            if op["Accepted"] == false {
+                assert_eq!(
+                    saved.characters[0], *physical,
+                    "PC grade denied raw unchanged"
+                );
+                assert_eq!(saved.revision, snapshot.revision);
+            }
+            assert_eq!(
+                serde_json::to_value(
+                    PcClaimView::read(&saved.globals, &snapshot.account.id, stock_now)
+                        .unwrap()
+                        .receipt
+                )
+                .unwrap(),
+                op["Claim"]
+            );
+            steps += 1;
+        }
+    }
+    assert_eq!((steps, stale), (27, 9));
+    println!(
+        "NATIVE_PC_REWARD_GRADES_SQL_CSHARP_PASS cases=9 steps={steps} grants={grants} stale-day={stale} old-receipts=true future=true grade-distinction=true"
+    );
+}
+
 fn run_native_selection_tcp(mode: &str) {
     let cold = mode == "cold";
     let landing = mode == "landing";
+    let pc_reward = mode == "pc-reward";
     let opaque_positive = mode == "opaque-positive";
     let opaque = mode.starts_with("opaque-") && !opaque_positive;
     let opaque_guard = mode == "opaque-guard";
@@ -1237,11 +1324,12 @@ fn run_native_selection_tcp(mode: &str) {
         "opaque-fault" => "OpaqueFaultTcpCase",
         "opaque-guard" => "OpaqueReservedTcpCase",
         "opaque-positive" => "OpaquePositiveTcpCase",
+        "pc-reward" => "PcRewardTcpCase",
         _ => "TcpCase",
     }];
     if cold {
         assert_eq!(case["InputRoster"].as_array().unwrap().len(), 2);
-    } else if !reconnect && !opaque {
+    } else if !reconnect && !opaque && !pc_reward {
         assert!(case["RequestedFixedRevision"].as_i64().is_some());
         assert_ne!(case["RequestedFixedRevision"], case["CurrentFixedRevision"]);
     }
@@ -1250,6 +1338,7 @@ fn run_native_selection_tcp(mode: &str) {
     let initial_row = initial.characters.first().unwrap().clone();
     let initial_revision = initial.revision;
     let initial_globals = initial.globals.clone();
+    let initial_rows = initial.characters.clone();
     let owner = initial.account.id;
     let store = Arc::new(store);
     let clock = Arc::new(Clock {
@@ -1287,6 +1376,7 @@ fn run_native_selection_tcp(mode: &str) {
     let mut checkpoints = 0;
     let mut opaque_rejects = 0;
     let mut last_landing_checkpoint: Option<(i64, Value, CharacterRecord)> = None;
+    let mut pc_checkpoint = (initial_revision, initial_globals.clone(), initial_rows);
     let mut exits = 0;
     let mut first_arad = None;
     let operations = case["Operations"].as_array().unwrap();
@@ -1393,9 +1483,9 @@ fn run_native_selection_tcp(mode: &str) {
                     }
                 }
                 if operation["Kind"] == "close-exchange"
-                    || ((reconnect || opaque) && request[..3] == [1, 3, 0])
+                    || ((reconnect || opaque || pc_reward) && request[..3] == [1, 3, 0])
                 {
-                    if reconnect || opaque {
+                    if reconnect || opaque || pc_reward {
                         exits += 1;
                     }
                     let mut end = [0];
@@ -1477,6 +1567,57 @@ fn run_native_selection_tcp(mode: &str) {
             "resume-connection" => {
                 assert!(landing);
                 connection = Some(suspended_connection.take().unwrap());
+            }
+            "pc-fault-on" | "pc-fault-off" => {
+                assert!(pc_reward);
+                if operation["Kind"] == "pc-fault-on" {
+                    sql.query_drop("CREATE TRIGGER pc_reward_claim_fault BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN IF NOT (JSON_EXTRACT(OLD.globals_json,'$.PcRoomClaims.pc_reward_fixture') <=> JSON_EXTRACT(NEW.globals_json,'$.PcRoomClaims.pc_reward_fixture')) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual PC reward account receipt rejected'; END IF; END").unwrap();
+                } else {
+                    sql.query_drop("DROP TRIGGER IF EXISTS pc_reward_claim_fault")
+                        .unwrap();
+                }
+            }
+            "pc-checkpoint" => {
+                assert!(pc_reward);
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                let expected: Vec<CharacterRecord> =
+                    serde_json::from_value(operation["Rows"].clone()).unwrap();
+                let label = operation["Label"].as_str().unwrap();
+                for actual in &snapshot.characters {
+                    equal(
+                        actual,
+                        expected.iter().find(|r| r.id == actual.id).unwrap(),
+                        label,
+                    );
+                }
+                assert_eq!(
+                    snapshot.revision,
+                    operation["Revision"].as_i64().unwrap(),
+                    "PC reward {label} source revision"
+                );
+                assert_eq!(
+                    snapshot.globals, operation["Globals"],
+                    "PC reward {label} source globals"
+                );
+                if label.ends_with("no-write") {
+                    assert_eq!(
+                        snapshot.revision, pc_checkpoint.0,
+                        "PC denied claims zero world SQL"
+                    );
+                    assert_eq!(snapshot.globals, pc_checkpoint.1);
+                    assert_eq!(
+                        snapshot.characters, pc_checkpoint.2,
+                        "PC denied claims preserve actual raw role rows"
+                    );
+                } else {
+                    assert_eq!(
+                        snapshot.revision,
+                        pc_checkpoint.0 + 1,
+                        "PC original receipt and item in one write"
+                    );
+                }
+                pc_checkpoint = (snapshot.revision, snapshot.globals, snapshot.characters);
+                checkpoints += 1;
             }
             "opaque-fault-on" | "opaque-fault-off" => {
                 assert!(opaque && !opaque_guard);
@@ -1602,6 +1743,26 @@ fn run_native_selection_tcp(mode: &str) {
             }
             kind => panic!("unknown stale-positive native operation {kind}"),
         }
+    }
+    if pc_reward {
+        assert_eq!((selections, exits, checkpoints), (4, 2, 9));
+        for metadata in case["Metadata"].as_array().unwrap() {
+            assert_eq!(metadata["Start"], 65);
+            assert_eq!(metadata["End"], 120);
+            if metadata["Item"] == 490018656 {
+                assert_eq!(metadata["Capacity"], i32::MAX);
+                assert_eq!(metadata["Separate"], false);
+            } else {
+                assert_eq!(metadata["Capacity"], 1);
+            }
+        }
+        drop(connection);
+        game.stop();
+        auth.stop();
+        println!(
+            "NATIVE_PC_REWARD_CSHARP_TCP_PASS selections={selections} frames={compared} checkpoints={checkpoints} account-login-once=true role-rent-twice=true full=denied rollback=actual relog=durable unowned=denied"
+        );
+        return;
     }
     if opaque_guard {
         assert_eq!((selections, opaque_rejects), (1, 1));

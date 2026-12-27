@@ -48,6 +48,7 @@ pub mod ordinary3_room;
 pub mod ordinary3_session;
 pub mod ordinary3_settlement;
 pub mod ordinary3_settlement_session;
+pub mod pc_rewards;
 pub mod period_inventory;
 pub mod personal_cargo;
 pub mod pet_inventory;

@@ -1081,6 +1081,98 @@ fn refresh_daily_before_command(
     Ok(())
 }
 
+/// The existing native ordinary listener models only the source Legacy Epic
+/// room identity. Reward claims do not grant or switch entitlement tiers.
+fn handle_pc_reward(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    now: u64,
+) -> io::Result<()> {
+    use crate::pc_rewards::{self, PcRewardGrade};
+    let grade = PcRewardGrade::Epic;
+    let packets = if !current_town_owner(session, services)? {
+        pc_rewards::rejected_unowned(opcode)
+    } else {
+        let selected = session
+            .selected
+            .as_ref()
+            .ok_or_else(|| db(StoreError::InvalidRecord))?
+            .clone();
+        let owner = selected.account_id.clone();
+        let snapshot = services.store.account_snapshot(&owner).map_err(db)?;
+        let previous = session
+            .owner_snapshot
+            .as_ref()
+            .ok_or_else(|| db(StoreError::InvalidRecord))?;
+        let requested = crate::selection_session::RequestedRoster {
+            row: crate::selection_switch::source_selected_runtime(previous, &selected)
+                .map_err(db)?,
+            fixed_revision: session
+                .roster_authority
+                .get(&selected.id)
+                .and_then(|view| view.fixed_revision),
+        };
+        let request_now = (now / 1000) as i64;
+        let stamp_now = (services.clock.unix_millis()? / 1000) as i64;
+        let candidate =
+            pc_rewards::plan(&snapshot, &requested, grade, opcode, request_now, stamp_now)
+                .map_err(db)?;
+        let mut committed = None;
+        if let Some(grant) = candidate
+            && crate::period_inventory::calendar(request_now).day
+                == crate::period_inventory::calendar((services.clock.unix_millis()? / 1000) as i64)
+                    .day
+        {
+            match services.store.save_native_world_stage(
+                &snapshot,
+                &grant.character,
+                &grant.globals,
+                true,
+            ) {
+                Ok(prepared) => {
+                    let packets = pc_rewards::accepted(
+                        &prepared.snapshot,
+                        &grant,
+                        grade,
+                        opcode,
+                        request_now,
+                    )
+                    .map_err(db)?;
+                    session.selected = Some(prepared.character);
+                    session.adopt_roster_snapshot(&prepared.snapshot);
+                    session.owner_snapshot = Some(prepared.snapshot);
+                    committed = Some(packets);
+                }
+                Err(
+                    StoreError::Unavailable
+                    | StoreError::RevisionConflict
+                    | StoreError::InvalidRecord,
+                ) => {}
+                Err(error) => return Err(db(error)),
+            }
+        }
+        if let Some(packets) = committed {
+            packets
+        } else {
+            let latest = services.store.account_snapshot(&owner).map_err(db)?;
+            pc_rewards::rejected(&latest, selected.id, grade, opcode, request_now).map_err(db)?
+        }
+    };
+    for packet in packets {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    Ok(())
+}
+
 /// Called only while command_gate is held. Refresh the shared world revision,
 /// retaining the source Selected row and the process-wide auction cache.
 fn run_ordinary_three(
@@ -1339,7 +1431,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 (now / 1000) as i64,
             )?;
             if let Some(row) = session.selected.as_ref()
-                && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1715)
+                && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1542 | 1629 | 1715)
                 && services
                     .online
                     .lock()
@@ -1398,6 +1490,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                     send(&mut writer, 1, 3, &[1, 0, 0, 0, 0])?;
                     break;
+                }
+                1542 | 1629 => {
+                    handle_pc_reward(&mut writer, &mut session, services, packet.key.opcode, now)?
                 }
                 469 => send(&mut writer, 0, 402, &[0])?,
                 71 | 72 if session.selected.is_none() => {
