@@ -595,7 +595,50 @@ fn actual_csharp_room_session_commit_noop_rollback_and_retained_run() {
     }
     assert_eq!(ordinary_entries, 18);
     assert!(entry_rollback);
+    let ordinary = &source["Game"]["OrdinaryThreeRoom"];
+    let mut ordinary_moves = 0;
+    let commands = ordinary["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|route| route["Commands"].as_array().unwrap())
+        .chain(ordinary["ProbeCases"].as_array().unwrap());
+    for case in commands.filter(|case| {
+        case["Opcode"] == 45 && case["Selected"] == true && case["CurrentOwner"] == true
+    }) {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let runtime: RoomRuntime = serde_json::from_value(case["BeforeRuntime"].clone()).unwrap();
+        let foreign = import(
+            &mut sql,
+            &account,
+            &row,
+            &case["BeforeWorld"],
+            14000 + ordinary_moves,
+        );
+        let before = image(&mut sql);
+        no_update_triggers(&mut sql, true);
+        let (prepared, after) = store
+            .prepare_room_transition(
+                &row,
+                &runtime,
+                &decode(&case["Body"]),
+                case["Now"].as_i64().unwrap(),
+            )
+            .unwrap();
+        no_update_triggers(&mut sql, false);
+        assert_eq!(
+            image(&mut sql),
+            before,
+            "ordinary room movement never writes account or character"
+        );
+        same_row(&prepared.character, &row);
+        assert_eq!(serde_json::to_value(after).unwrap(), case["AfterRuntime"]);
+        packets(&prepared.packets, &case["Frames"]);
+        assert_eq!(store.characters(&foreign.account_id).unwrap(), [foreign]);
+        ordinary_moves += 1;
+    }
+    assert!(ordinary_moves >= 87);
     println!(
-        "NATIVE_ROOM_SESSION_TRANSACTION_PASS loading={loading} completion=126 exits={exits} pickups={pickups} finish-boss={finish_commands} ordinary-entry={ordinary_entries} receipts={receipts} noops={noops} rollback=actual,exit,gold,finish,entry run=retained stale=rejected owner=isolated"
+        "NATIVE_ROOM_SESSION_TRANSACTION_PASS loading={loading} completion=126 exits={exits} pickups={pickups} finish-boss={finish_commands} ordinary-entry={ordinary_entries} ordinary-moves={ordinary_moves} receipts={receipts} noops={noops} rollback=actual,exit,gold,finish,entry run=retained stale=rejected owner=isolated"
     );
 }

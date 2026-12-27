@@ -156,7 +156,7 @@ fn snapshot(
 #[ignore = "real original UpdateTownRest, LeaveRest and ApplyTownRest, including failed storage; GitHub Actions only"]
 fn actual_csharp_town_rest_pause_zero_leave_profile_and_failed_saves() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["TownRest"];
     let account: AccountRecord =
@@ -227,7 +227,7 @@ fn actual_csharp_town_rest_pause_zero_leave_profile_and_failed_saves() {
 #[ignore = "real original C9 followed by UpdateTownRest, paid/free inactive failures and replays; GitHub Actions only"]
 fn actual_csharp_town_stamina_paid_inactive_free_and_post_dispatch_order() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["TownRest"];
     let account: AccountRecord =

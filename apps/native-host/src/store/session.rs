@@ -332,6 +332,22 @@ impl NativeMysqlStore {
     ) -> Result<(PreparedSessionCommand, crate::room_loading::RoomRuntime), StoreError> {
         let mut next = runtime.clone();
         let prepared = self.prepare_session_command(expected, |snapshot, row| {
+            if runtime.dungeon_id == 3 {
+                let plan = crate::ordinary3_room::plan(
+                    row,
+                    body,
+                    &crate::ordinary3_room::Ordinary3RoomContext {
+                        selected: true,
+                        current_owner: true,
+                        now,
+                        loopback: true,
+                        siroco_chain_quest: runtime.siroco_chain_quest,
+                        runtime,
+                    },
+                )?;
+                next = plan.runtime;
+                return Ok((snapshot.globals.clone(), plan.character, plan.packets));
+            }
             let view = runtime.transition_view();
             let plan = crate::room_transition::plan(
                 row,
