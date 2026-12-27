@@ -458,11 +458,11 @@ pub fn combat_supported(
         && runtime.siroco_chain_quest == 0
         && runtime.accepted_quests.is_empty()
         && crate::quests::accepted_ids(&row.state()?)?.is_empty()
-        && !snapshot
+        && snapshot
             .globals
             .get("DevilServices")
             .and_then(|v| v.get(&row.account_id))
-            .is_some_and(|v| !v.is_null())
+            .is_none_or(Value::is_null)
         && maps()?
             .maps
             .iter()

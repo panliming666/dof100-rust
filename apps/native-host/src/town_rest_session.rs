@@ -221,9 +221,9 @@ pub fn leave_registered(
     cache: &mut Option<TownRestCache>,
     context: &TownRestContext<'_>,
 ) -> Result<Option<TownRestStep>, StoreError> {
-    if !cache
+    if cache
         .as_ref()
-        .is_some_and(|cache| cache.character == old_character)
+        .is_none_or(|cache| cache.character != old_character)
     {
         return Ok(None);
     }
