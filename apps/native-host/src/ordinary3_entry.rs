@@ -248,6 +248,7 @@ pub fn save_failed(
     let mut runtime = before.clone();
     runtime.dungeon_id = 3;
     runtime.dungeon_difficulty = 0;
+    runtime.in_login_room = false;
     runtime.pre_dungeon_town = runtime.town;
     runtime.pre_dungeon_area = runtime.area;
     runtime.pre_dungeon_x = runtime.x;
@@ -315,6 +316,7 @@ pub fn plan(
     let data = catalog()?;
     runtime.dungeon_id = 3;
     runtime.dungeon_difficulty = 0;
+    runtime.in_login_room = false;
     runtime.pre_dungeon_town = runtime.town;
     runtime.pre_dungeon_area = runtime.area;
     runtime.pre_dungeon_x = runtime.x;
