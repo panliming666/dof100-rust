@@ -2211,6 +2211,277 @@ mod host_tcp {
     }
 
     #[test]
+    #[ignore = "actual C# gate2 C15/C16 fixed normal difficulty, denial/rollback/reload/relog; Actions only"]
+    fn actual_source_ordinary_fixed_difficulty_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let families = game["OrdinaryThreeCardNetwork"]["EntryDifficulty"]
+            .as_array()
+            .unwrap();
+        assert_eq!(families.len(), 6);
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        let mut selectors = 0;
+        let mut entries = 0;
+        let mut wrong_gates = 0;
+        let mut malformed = 0;
+        let mut conditions = 0;
+        let mut faults = 0;
+        let mut repeats = 0;
+        let compare = |actual: &[Vec<u8>], original: &[Vec<u8>], op: u16| {
+            let wanted = |k: (u8, u16)| match op {
+                15 => matches!(k, (0, 561) | (0, 342) | (0, 21) | (1, 15) | (0, 27)),
+                16 => matches!(k, (1, 16) | (0, 488) | (0, 28) | (0, 29) | (0, 36)),
+                37 => k == (1, 37),
+                42 => matches!(k, (1, 42) | (0, 23)),
+                _ => false,
+            };
+            let project = |frames: &[Vec<u8>]| {
+                frames
+                    .iter()
+                    .filter(|f| wanted(packet_key(f)))
+                    .map(|f| {
+                        let k = packet_key(f);
+                        let body = if k == (0, 342) {
+                            let mut decoded = Vec::new();
+                            flate2::read::ZlibDecoder::new(&f[16..])
+                                .read_to_end(&mut decoded)
+                                .unwrap();
+                            decoded
+                        } else {
+                            f[16..].to_vec()
+                        };
+                        (k, body)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                project(actual),
+                project(original),
+                "exact relevant C{op} packets"
+            );
+        };
+        for family in families {
+            let variant = family["Variant"].as_u64().unwrap();
+            let minimum = family["Minimum"].as_u64().unwrap();
+            assert_eq!(family["Door"]["Gate"], 2);
+            assert_eq!(family["Door"]["FixedDifficulty"], 0);
+            assert_eq!(family["Door"]["StartCost"], 1);
+            assert_eq!(family["Gate"]["Id"], 2);
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["Id"] == id)
+                .unwrap();
+            seed(
+                &mut db,
+                &account,
+                &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+            );
+            let steps = family["Steps"].as_array().unwrap();
+            let select = STANDARD
+                .decode(
+                    steps
+                        .iter()
+                        .find(|s| s["Name"] == "initial-select")
+                        .unwrap()["Body"]
+                        .as_str()
+                        .unwrap(),
+                )
+                .unwrap();
+            let now = (steps[0]["NowTicks"].as_u64().unwrap() - 621355968000000000) / 10000;
+            let start = || {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let pending = Arc::new(PendingLogins::default());
+                let auth = AuthService::new(store.clone(), pending.clone());
+                let host = NativeGameServer::start_with_clock(
+                    listener,
+                    store.clone(),
+                    pending,
+                    NativeGameConfig {
+                        public_address: Ipv4Addr::LOCALHOST,
+                        relay_port: 20181,
+                        roster_slots: 50,
+                    },
+                    Arc::new(Clock(AtomicU64::new(now))),
+                )
+                .unwrap();
+                let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+                (peer, host)
+            };
+            let (mut peer, host) = start();
+            for step in steps {
+                let name = step["Name"].as_str().unwrap();
+                if name.starts_with("fresh-") {
+                    break;
+                }
+                if name.starts_with("initial-") {
+                    continue;
+                }
+                let op = step["Opcode"].as_u64().unwrap() as u16;
+                let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+                let previous = read_row(&mut db, id);
+                let snapshot = store.account_snapshot(&account.id).unwrap();
+                let doc = document(&mut db);
+                let probed = matches!(
+                    name,
+                    "wrong-entrance"
+                        | "difficulty-5"
+                        | "difficulty-255"
+                        | "short-entry"
+                        | "live-condition-denial"
+                        | "entry-sql-denial"
+                );
+                let mut probe = probed.then(IdleProbe::new);
+                if let Some(p) = probe.as_mut() {
+                    p.enable();
+                }
+                let frames = peer.command(op, &body);
+                if let Some(p) = probe.as_mut() {
+                    assert_eq!(p.attempts(), step["Attempts"].as_u64().unwrap());
+                    assert_eq!(p.attempts(), u64::from(name == "entry-sql-denial"));
+                }
+                drop(probe);
+                if !matches!(op, 15 | 16 | 37 | 42) {
+                    continue;
+                }
+                let original = step["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                    .collect::<Vec<_>>();
+                compare(&frames, &original, op);
+                let after = read_row(&mut db, id);
+                let next = store.account_snapshot(&account.id).unwrap();
+                let state = after.state().unwrap();
+                let source_after: CharacterRecord =
+                    serde_json::from_value(step["After"]["Physical"].clone()).unwrap();
+                let no_write = || {
+                    assert_eq!(previous, after, "{name}: physical");
+                    assert_eq!(next.revision, snapshot.revision, "{name}: revision");
+                    assert_eq!(next.globals, snapshot.globals, "{name}: world");
+                };
+                match name {
+                    "selector-away" | "selector-first" | "selector-repeat" => {
+                        assert_eq!(require(&frames, 1, 15), &[1, 1, 0]);
+                        assert_eq!(require(&frames, 0, 27), &[0; 47]);
+                        no_write();
+                        assert_eq!(document(&mut db), doc);
+                        selectors += 1;
+                    }
+                    "wrong-entrance" => {
+                        assert_eq!(require(&frames, 1, 16), &[0, 20, 0]);
+                        no_write();
+                        assert_eq!(document(&mut db), doc);
+                        wrong_gates += 1;
+                    }
+                    "difficulty-5" | "difficulty-255" | "short-entry" => {
+                        assert_eq!(require(&frames, 1, 16), &[0, 0, 0]);
+                        no_write();
+                        assert_eq!(document(&mut db), doc);
+                        malformed += 1;
+                    }
+                    "live-condition-denial" => {
+                        assert_eq!(require(&frames, 1, 16), &[0, 20, 0]);
+                        if variant == 4 {
+                            assert_eq!(u64::from(previous.level), minimum - 1);
+                        } else {
+                            assert_eq!(previous.state().unwrap()["fatigue"], 0);
+                        }
+                        no_write();
+                        assert_eq!(document(&mut db), doc);
+                        conditions += 1;
+                    }
+                    "entry-sql-denial" => {
+                        assert_eq!(require(&frames, 1, 16), &[0, 20, 0]);
+                        no_write();
+                        assert_eq!(document(&mut db), doc);
+                        faults += 1;
+                    }
+                    "entry-success" => {
+                        assert_eq!(body[4], family["Requested"].as_u64().unwrap() as u8);
+                        assert_eq!(step["After"]["Runtime"]["DungeonDifficulty"], 0);
+                        assert_eq!(step["After"]["Runtime"]["Phase"], "DungeonSelect");
+                        assert_eq!(step["After"]["Runtime"]["DungeonId"], family["Dungeon"]);
+                        assert_eq!(
+                            previous.state().unwrap()["fatigue"].as_i64().unwrap()
+                                - state["fatigue"].as_i64().unwrap(),
+                            1
+                        );
+                        assert_eq!(state["fatigue"], source_after.state().unwrap()["fatigue"]);
+                        assert_eq!(next.revision, snapshot.revision + 1);
+                        assert_eq!(document(&mut db), doc);
+                        entries += 1;
+                    }
+                    "entry-loading-repeat" | "entry-dungeon-repeat" => {
+                        assert!(frames.is_empty() && original.is_empty());
+                        no_write();
+                        assert_eq!(document(&mut db), doc);
+                        repeats += 1;
+                    }
+                    "load" => {
+                        assert_eq!(step["After"]["Runtime"]["Phase"], "Dungeon");
+                        no_write();
+                        assert_eq!(document(&mut db), doc);
+                    }
+                    "exit" => {
+                        assert_eq!(step["After"]["Runtime"]["Phase"], "Town");
+                        assert_eq!(step["After"]["Runtime"]["Town"], 38);
+                        assert_eq!(step["After"]["Runtime"]["Area"], 2);
+                        assert_eq!(step["After"]["Runtime"]["X"], 300);
+                        assert_eq!(step["After"]["Runtime"]["Y"], 250);
+                        for field in ["fatigue", "gold", "inventory", "dungeon_reward_receipts"] {
+                            assert_eq!(state[field], source_after.state().unwrap()[field]);
+                        }
+                    }
+                    _ => panic!("unhandled actual C{op} {name}"),
+                }
+            }
+            let saved = read_row(&mut db, id);
+            drop(peer);
+            host.stop();
+            let (peer, host) = start();
+            let restored = read_row(&mut db, id);
+            let expected: CharacterRecord =
+                serde_json::from_value(family["Final"]["Physical"].clone()).unwrap();
+            for field in ["fatigue", "gold", "inventory", "dungeon_reward_receipts"] {
+                assert_eq!(
+                    saved.state().unwrap()[field],
+                    restored.state().unwrap()[field]
+                );
+                assert_eq!(
+                    restored.state().unwrap()[field],
+                    expected.state().unwrap()[field]
+                );
+            }
+            drop(peer);
+            host.stop();
+        }
+        assert_eq!(
+            (
+                selectors,
+                entries,
+                wrong_gates,
+                malformed,
+                conditions,
+                faults,
+                repeats
+            ),
+            (18, 4, 6, 18, 2, 4, 8)
+        );
+        println!(
+            "NATIVE_ORDINARY_FIXED_DIFFICULTY_TCP_PASS families=6 actual-C15={selectors} fixed-normal={entries} wrong-gate={wrong_gates} invalid-difficulty={malformed} condition-denial={conditions} SQL-rollback={faults} duplicate-running={repeats} C37-C42-relog=true"
+        );
+    }
+
+    #[test]
     #[ignore = "actual source C30 denominations/guard/SQL and send recovery, Town/Dungeon/C41 and no C44 double use; Actions only"]
     fn actual_source_revival_refill_tcp() {
         let source = source();
