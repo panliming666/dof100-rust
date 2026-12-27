@@ -1,7 +1,7 @@
 name: Native purify source parity
 on:
   push:
-    branches: ['ci/m4-purify-events-*', 'ci/m4-purify-strict-*']
+    branches: ['ci/m4-purify-events-*', 'ci/m4-purify-strict-*', 'ci/m4-purify-reselect-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-purify-oracle/**'
@@ -100,7 +100,7 @@ jobs:
           export PURIFY_SOURCE_JSON="$evidence/source.json"
           src="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
           dotnet run --no-build --configuration Release --project tools/csharp-purify-oracle/Oracle.csproj "-p:CSharpSourceRoot=$src" -- "$PURIFY_SOURCE_JSON" | tee "$evidence/source.log"
-          grep -F 'CSHARP_PURIFY_SOURCE_PASS cases=143 rules=63 open=16 eligible=50983' "$evidence/source.log"
+          grep -F 'CSHARP_PURIFY_SOURCE_PASS cases=146 rules=63 open=16 eligible=50983' "$evidence/source.log"
           sha256sum "$PURIFY_SOURCE_JSON" > "$evidence/source.sha256"
           parity() {
             local test="$1" marker="$2"

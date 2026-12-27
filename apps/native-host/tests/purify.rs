@@ -157,7 +157,7 @@ fn actual_csharp_purify_sql_materials_and_native_frames() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 143);
+    assert_eq!(cases.len(), 146);
     let mut success = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
@@ -363,7 +363,7 @@ fn actual_csharp_purify_sql_materials_and_native_frames() {
             "{name}: sibling unchanged"
         );
     }
-    assert_eq!(success, 85);
+    assert_eq!(success, 87);
     let open_cases = source["OpenCases"].as_array().unwrap();
     assert_eq!(open_cases.len(), 16);
     for case in open_cases {
@@ -434,15 +434,16 @@ fn actual_csharp_purify_sql_materials_and_native_frames() {
 #[test]
 #[ignore = "actual native-host TCP C204 ordinary with real MySQL; Actions only"]
 fn real_native_host_purify_and_relogin() {
-    real_native_host_variant(false, false);
-    real_native_host_variant(false, true);
+    real_native_host_variant(false, false, false);
+    real_native_host_variant(false, true, false);
 }
 #[test]
 #[ignore = "actual native-host TCP C204 enabled event and portable cooldown reset; Actions only"]
 fn real_native_host_purify_event_and_relogin() {
-    real_native_host_variant(true, false);
+    real_native_host_variant(true, false, false);
+    real_native_host_variant(true, false, true);
 }
-fn real_native_host_variant(event: bool, positive: bool) {
+fn real_native_host_variant(event: bool, positive: bool, same_role: bool) {
     use dof100_native_host::{
         auth::{AuthService, PendingLogins},
         auth_http::HostClock,
@@ -515,7 +516,9 @@ fn real_native_host_variant(event: bool, positive: bool) {
         .iter()
         .find(|case| {
             case["Name"]
-                == if event {
+                == if same_role {
+                    "tcp-event-same-role-first"
+                } else if event {
                     "tcp-event-clean-first"
                 } else if positive {
                     "shared-fixed-positive-tcp-first"
@@ -706,7 +709,9 @@ fn real_native_host_variant(event: bool, positive: bool) {
         .iter()
         .find(|c| {
             c["Name"]
-                == if event {
+                == if same_role {
+                    "tcp-event-same-role-reset"
+                } else if event {
                     "tcp-event-clean-reset"
                 } else if positive {
                     "shared-fixed-positive-tcp-retry"
@@ -725,6 +730,39 @@ fn real_native_host_variant(event: bool, positive: bool) {
     assert_eq!(repeated[0][16..], [0, 20, 0]);
     assert_eq!(sql_row(&mut sql, initial.id), after);
     assert_eq!(revision(&mut sql), revision_after);
+    if same_role {
+        // This peer has a fixed test monotonic clock. It is provably still
+        // within the portable timer when reselecting the same role.
+        send(&mut stream, 4, &[0, 0], &mut sequence);
+        let entry = through_barrier(&mut stream, &mut sequence);
+        assert!(
+            entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1),
+            "same-role C4 reselect"
+        );
+        let before = sql_row(&mut sql, initial.id);
+        assert_eq!(before.state().unwrap()["equipment_craft"]["9"]["Type"], 0);
+        let rev = revision(&mut sql);
+        send(&mut stream, 204, &valid_second, &mut sequence);
+        let fresh = through_barrier(&mut stream, &mut sequence);
+        let expected = next_case["Frames"].as_array().unwrap();
+        assert_eq!(fresh.len(), expected.len());
+        for (got, exp) in fresh.iter().zip(expected) {
+            let exp = STANDARD.decode(exp.as_str().unwrap()).unwrap();
+            assert_eq!(&got[..3], &exp[..3]);
+            assert_eq!(&got[16..], &exp[16..]);
+        }
+        assert_eq!(revision(&mut sql), rev + 1);
+        assert_eq!(
+            sql_row(&mut sql, initial.id).state().unwrap(),
+            row(&next_case["After"]).state().unwrap()
+        );
+        drop(stream);
+        game.stop();
+        println!(
+            "NATIVE_PURIFY_EVENT_TCP_PASS same-role-C4-cleared=true commits=2 cooldown-rejected=true"
+        );
+        return;
+    }
     if positive {
         let mut world = store.world_globals().unwrap();
         let old = world["AccountFixedMaterials"]["purify_account"]["Revision"]

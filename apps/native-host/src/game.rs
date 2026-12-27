@@ -961,6 +961,8 @@ fn try_staged_selection(
             adopt_selection(session, &publication.state)?;
             *auction = publication.state.auction;
             if publication.stage == SelectionServiceStage::Unregister {
+                // Source UnregisterOnline clears PotionReadyAt even for a same-ID C4.
+                session.purify_ready_at.clear();
                 session.endpoint.bind(None)?;
                 let logical = session.selected.clone();
                 let physical = if authority_current {
@@ -2848,6 +2850,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .selection_changed(previous_selected, Some(selected.id))
                         .map_err(db)?;
                     session.selected = Some(selected);
+                    session.purify_ready_at.clear();
                     leave_rest_ids(&mut session, services, &old_ids)?;
                     let selected = session.selected.as_ref().expect("selected C4 row");
                     let guild_runtime = crate::guild::GuildRuntime {
