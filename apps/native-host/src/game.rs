@@ -2049,6 +2049,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?
                     {
                         if let Some(saved) = result.prepared {
+                            if result.coin_credited {
+                                session.adventure_cache = Some(
+                                    crate::adventure_session::AdventureSession::from_snapshot(
+                                        &saved.snapshot,
+                                        saved.character.id,
+                                        (now / 1000) as i64,
+                                    )
+                                    .map_err(db)?,
+                                );
+                            }
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
                             session.roster = saved.snapshot.characters;
