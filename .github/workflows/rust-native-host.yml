@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: native-host-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_INCREMENTAL: '0'
@@ -136,11 +136,12 @@ jobs:
           parity completion_projection actual_csharp_completion_projection_socket_hook completion-projection RUST_COMPLETION_PROJECTION_SOURCE_PASS
           parity completion_projection_transaction actual_csharp_completion_projection_commit_rollback_and_zero_write completion-projection-transaction NATIVE_COMPLETION_PROJECTION_TRANSACTION_PASS
           parity tutorial_combat actual_csharp_tutorial_growth_skills_refunds_and_expert_refresh tutorial-growth NATIVE_TUTORIAL_GROWTH_CSHARP_PASS
+          parity tutorial_combat actual_csharp_tutorial_boss_completion_enemies_flags_and_duplicates tutorial-completion NATIVE_TUTORIAL_COMPLETION_CSHARP_PASS
           parity room_loading actual_csharp_room_loading_routes_replays_guards_and_pc_days room-loading NATIVE_ROOM_LOADING_CSHARP_PASS
           parity room_transition actual_csharp_tutorial_room_transition_routes_revisits_and_guards room-transition RUST_ROOM_TRANSITION_SOURCE_PASS
           parity roles actual_csharp_creation_roster_and_atomic_native_records roles NATIVE_ROLES_CSHARP_MYSQL_PASS
           parity game actual_csharp_tcp_http_pending_roster_and_creation game NATIVE_TCP_CSHARP_MYSQL_PASS
-          for marker in ROLE QUEST_PROGRESS DAILY_FATIGUE LEVEL100_MAIL_ITEMS OZMA_DRAFT FESTIVAL_VIEW PC_BUFF_CLOCK GUILD_LOGIN APPEARANCE CRAFT_DISPLAY MEDAL_RUNE CARGO_PERIOD PERSONAL_CARGO ACCOUNT_CARGO PREMIUM_STATE SOCIAL_STATE TUTORIAL_FLAGS TUTORIAL_BOOTSTRAP COMPLETION_PROJECTION TUTORIAL_GROWTH ROOM_TRANSITION ROOM_LOADING TCP_GAME; do
+          for marker in ROLE QUEST_PROGRESS DAILY_FATIGUE LEVEL100_MAIL_ITEMS OZMA_DRAFT FESTIVAL_VIEW PC_BUFF_CLOCK GUILD_LOGIN APPEARANCE CRAFT_DISPLAY MEDAL_RUNE CARGO_PERIOD PERSONAL_CARGO ACCOUNT_CARGO PREMIUM_STATE SOCIAL_STATE TUTORIAL_FLAGS TUTORIAL_BOOTSTRAP COMPLETION_PROJECTION TUTORIAL_GROWTH TUTORIAL_COMPLETION ROOM_TRANSITION ROOM_LOADING TCP_GAME; do
             require_marker "CSHARP_${marker}_SOURCE_PASS" artifacts/auth/source.log
           done
           for marker in ACTOR ADVENTURE_PROFILE MAIN_BAG ARAD_RESTORE ARAD_PACKETS ARAD_PROGRESS ARAD_SYNC ARAD_MATERIALS ADVENTURE_ACCOUNT ENTRY_LITERALS QUEST_AVAILABILITY QUEST_PROGRESS DAILY_FATIGUE LEVEL100_MAIL_ITEMS OZMA_DRAFT FESTIVAL_VIEW PC_BUFF_CLOCK GUILD_LOGIN APPEARANCE CRAFT_DISPLAY MEDAL_RUNE SELECTION_COMPONENTS SKILL_PANEL SKIN ELITE_WEEKLY CHALLENGE WORN_PET; do

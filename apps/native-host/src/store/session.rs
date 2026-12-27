@@ -12,6 +12,71 @@ pub struct PreparedSessionCommand {
 }
 
 impl NativeMysqlStore {
+    pub fn prepare_room_loading(
+        &self,
+        expected: &CharacterRecord,
+        runtime: &crate::room_loading::RoomRuntime,
+        now: i64,
+    ) -> Result<(PreparedSessionCommand, crate::room_loading::RoomRuntime), StoreError> {
+        let mut next = runtime.clone();
+        let prepared = self.prepare_session_command(expected, |snapshot, row| {
+            let premium =
+                crate::premium_state::PremiumView::read(&snapshot.globals, &snapshot.account.id)?;
+            // Ordinary town admission currently permits only default festival
+            // privilege and no DevilServices. Tutorial entries have group zero,
+            // no special run and no pending on-entry story quest.
+            let context = crate::room_loading::RoomLoadingContext {
+                current_owner: true,
+                now,
+                has_room: true,
+                room_type: Some(128),
+                skill_contract: premium.skill_contract(now),
+                privilege_enabled: false,
+                privilege_until: 0,
+            };
+            let mut plan = crate::room_loading::plan_loading(Some(row), runtime, &context)?;
+            let mut character = row.clone();
+            if plan.accepted {
+                let complete = crate::tutorial_combat::complete_native_room(row, &plan.runtime)?;
+                character = complete.character;
+                plan.runtime = complete.runtime;
+                plan.packets.extend(complete.packets);
+                if let Some(life) = crate::room_loading::preserved_life(&character, &plan.runtime) {
+                    plan.packets.push(life);
+                }
+            }
+            next = plan.runtime;
+            Ok((snapshot.globals.clone(), character, plan.packets))
+        })?;
+        Ok((prepared, next))
+    }
+
+    pub fn prepare_room_transition(
+        &self,
+        expected: &CharacterRecord,
+        runtime: &crate::room_loading::RoomRuntime,
+        body: &[u8],
+        now: i64,
+    ) -> Result<(PreparedSessionCommand, crate::room_loading::RoomRuntime), StoreError> {
+        let mut next = runtime.clone();
+        let prepared = self.prepare_session_command(expected, |snapshot, row| {
+            let view = runtime.transition_view();
+            let plan = crate::room_transition::plan(
+                row,
+                body,
+                &crate::room_transition::RoomTransitionContext {
+                    selected: true,
+                    current_owner: true,
+                    now,
+                    runtime: &view,
+                },
+            )?;
+            next.apply_transition(plan.runtime);
+            Ok((snapshot.globals.clone(), plan.character, plan.packets))
+        })?;
+        Ok((prepared, next))
+    }
+
     pub fn prepare_completion_projection(
         &self,
         expected: &CharacterRecord,

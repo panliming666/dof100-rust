@@ -150,8 +150,7 @@ struct Session {
     selected: Option<CharacterRecord>,
     entry_quest_pending: bool,
     guild_circles: Value,
-    phase: &'static str,
-    tutorial_runtime: Option<crate::tutorial_bootstrap::TutorialRuntime>,
+    room_runtime: crate::room_loading::RoomRuntime,
     scene_guild: u32,
     scene_circle: u32,
     completion_projection_character: Option<u16>,
@@ -164,7 +163,7 @@ fn refresh_completion_projection(
     opcode: u16,
     now: i64,
 ) -> io::Result<()> {
-    if !matches!(opcode, 1715 | 485 | 29 | 31) || session.phase != "Town" {
+    if !matches!(opcode, 1715 | 485 | 29 | 31) || session.room_runtime.phase != "Town" {
         return Ok(());
     }
     let Some(row) = session.selected.as_ref().filter(|row| {
@@ -279,8 +278,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         selected: None,
         entry_quest_pending: false,
         guild_circles: Value::Null,
-        phase: "Connected",
-        tutorial_runtime: None,
+        room_runtime: crate::room_loading::RoomRuntime {
+            phase: "Connected".to_owned(),
+            ..Default::default()
+        },
         scene_guild: 0,
         scene_circle: 0,
         completion_projection_character: None,
@@ -479,11 +480,54 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.options_sent = true;
                 session.entry_quest_pending = true;
                 session.guild_circles = prepared.guild_circles;
-                session.phase = "Town";
-                session.tutorial_runtime = None;
+                session.room_runtime = crate::room_loading::RoomRuntime {
+                    phase: "Town".to_owned(),
+                    ..Default::default()
+                };
                 session.scene_guild = prepared.scene_guild;
                 session.scene_circle = prepared.scene_circle;
                 session.completion_projection_character = None;
+                for packet in prepared.packets {
+                    writer.write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )?;
+                }
+            }
+            37 | 45 => {
+                let Some(row) = session.selected.as_ref() else {
+                    send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                    continue;
+                };
+                let prepared = if packet.key.opcode == 37 {
+                    services.store.prepare_room_loading(
+                        row,
+                        &session.room_runtime,
+                        (now / 1000) as i64,
+                    )
+                } else {
+                    services.store.prepare_room_transition(
+                        row,
+                        &session.room_runtime,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                };
+                let (prepared, runtime) = match prepared {
+                    Ok(prepared) => prepared,
+                    Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                        send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                        continue;
+                    }
+                    Err(error) => return Err(db(error)),
+                };
+                session.room_runtime = runtime;
+                session.selected = Some(prepared.character);
+                session.roster = prepared.snapshot.characters;
                 for packet in prepared.packets {
                     writer.write_packet(
                         MessageKey {
@@ -507,13 +551,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 if let Some(row) = session.selected.as_ref() {
                     let context = crate::tutorial_flags::TutorialContext {
-                        phase: session.phase,
+                        phase: &session.room_runtime.phase,
                         current_player: true,
-                        dungeon: session
-                            .tutorial_runtime
-                            .as_ref()
-                            .map_or(0, |r| r.dungeon_id),
-                        room: session.tutorial_runtime.as_ref().map_or(0, |r| r.room),
+                        dungeon: session.room_runtime.dungeon_id,
+                        room: session.room_runtime.room,
                     };
                     if packet.body[0] == 0 {
                         let flag = packet.body[1];
@@ -624,7 +665,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             120 if session.account.is_some() => {
                 if let Some(row) = session.selected.as_ref() {
                     let context = crate::tutorial_bootstrap::TutorialBootstrapContext {
-                        phase: session.phase,
+                        phase: &session.room_runtime.phase,
                         current_owner: true,
                         now: (now / 1000) as i64,
                         location: crate::tutorial_bootstrap::TutorialLocation {
@@ -649,8 +690,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.selected = Some(prepared.character);
                     session.roster = prepared.snapshot.characters;
                     if let Some(runtime) = runtime {
-                        session.phase = runtime.phase;
-                        session.tutorial_runtime = Some(runtime);
+                        session.room_runtime = crate::room_loading::RoomRuntime::from(&runtime);
+                        session.room_runtime.dungeon_entered_at_ticks =
+                            crate::room_session::entered_at_ticks(now).map_err(db)?;
                     }
                     for packet in prepared.packets {
                         writer.write_packet(
@@ -681,7 +723,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     &[1, packet.body[13], packet.body[14], packet.body[15], 0],
                 )?;
                 if session.entry_quest_pending
-                    && session.phase == "Town"
+                    && session.room_runtime.phase == "Town"
                     && let Some(row) = session.selected.as_ref()
                 {
                     let catalog = crate::quests::NativeQuestCatalog::pinned().map_err(db)?;
@@ -737,8 +779,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(|_| io::Error::other("online session lock"))?
                     .retain(|_, owner| *owner != peer);
                 session.selected = None;
-                session.phase = "Roster";
-                session.tutorial_runtime = None;
+                session.room_runtime = crate::room_loading::RoomRuntime {
+                    phase: "Roster".to_owned(),
+                    ..Default::default()
+                };
                 session.completion_projection_character = None;
                 session.entry_quest_pending = false;
                 send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;

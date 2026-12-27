@@ -552,13 +552,14 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let town = &source["TownTrace"];
     let expected_histories = town["HistoryCount"].as_u64().unwrap() as usize;
     let entry_count = town["EntryCount"].as_u64().unwrap();
-    assert_eq!((expected_histories, entry_count), (186, 203));
+    assert_eq!((expected_histories, entry_count), (204, 222));
     assert_eq!(town["PersonalCargoCount"], 16);
     assert_eq!(town["AccountCargoCount"], 16);
     assert_eq!(town["BagPeriodCount"], 8);
     assert_eq!(town["PremiumCount"], 16);
     assert_eq!(town["SocialCount"], 16);
     assert_eq!(town["TutorialCount"], 16);
+    assert_eq!(town["RoomCount"], 18);
     let mut rollback_globals = town["Before"]["Globals"].clone();
     rollback_globals["AdventureAccounts"]["tcp_account"]["LoginDay"] = serde_json::json!(0);
     sql.exec_drop(
