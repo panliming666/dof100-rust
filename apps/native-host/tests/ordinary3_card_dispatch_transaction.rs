@@ -1702,6 +1702,295 @@ mod host_tcp {
     }
 
     #[test]
+    #[ignore = "actual 4 ordinary clears: paid affordability/full bag, source ACK71 fault and native TCP close, persistent relog; Actions only"]
+    fn actual_source_ordinary_paid_publication_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let families = game["OrdinaryThreeCardNetwork"]["PaidPublication"]
+            .as_array()
+            .unwrap();
+        assert_eq!(families.len(), 4);
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        let mut kills = 0;
+        let mut ack_faults = 0;
+        let mut rejected_paid = 0;
+        for family in families {
+            let variant = family["Variant"].as_u64().unwrap();
+            println!("paid publication variant {variant}");
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["Id"] == id)
+                .unwrap();
+            seed(
+                &mut db,
+                &account,
+                &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+            );
+            let now = family["Now"].as_u64().unwrap();
+            let steps = family["Steps"].as_array().unwrap();
+            let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+            let start = || {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let pending = Arc::new(PendingLogins::default());
+                let auth = AuthService::new(store.clone(), pending.clone());
+                let host = NativeGameServer::start_with_clock(
+                    listener,
+                    store.clone(),
+                    pending,
+                    NativeGameConfig {
+                        public_address: Ipv4Addr::LOCALHOST,
+                        relay_port: 20181,
+                        roster_slots: 50,
+                    },
+                    Arc::new(Clock(AtomicU64::new(now))),
+                )
+                .unwrap();
+                let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+                (peer, host)
+            };
+            let has_receipt = |row: &CharacterRecord, prefix: &str| {
+                row.state().unwrap()["dungeon_reward_receipts"]
+                    .as_object()
+                    .is_some_and(|receipts| {
+                        receipts
+                            .iter()
+                            .any(|(key, v)| key.starts_with(prefix) && *v == true)
+                    })
+            };
+            let expected_frames = |step: &Value| {
+                step["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let mut connection = Some(start());
+            let mut frozen = None;
+            let mut receipt_count = 0;
+            let mut saved_after_card = None;
+            let mut saved_document = None;
+            for step in steps.iter().skip(1) {
+                let name = step["Name"].as_str().unwrap();
+                let op = step["Opcode"].as_u64().unwrap() as u16;
+                let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+                let expected = expected_frames(step);
+                if name != "kill" {
+                    println!("card publication {variant} {name}");
+                }
+                if name == "restart-select" {
+                    if let Some((peer, host)) = connection.take() {
+                        drop(peer);
+                        host.stop();
+                    }
+                    let before = read_row(&mut db, id);
+                    let before_doc = document(&mut db);
+                    connection = Some(start());
+                    let after = read_row(&mut db, id);
+                    assert_eq!(gold(&after), gold(&before));
+                    assert_eq!(
+                        after.state().unwrap()["inventory"],
+                        before.state().unwrap()["inventory"]
+                    );
+                    assert_eq!(
+                        after.state().unwrap()["dungeon_reward_receipts"],
+                        before.state().unwrap()["dungeon_reward_receipts"]
+                    );
+                    assert_eq!(document(&mut db), before_doc);
+                    if let Some(saved) = saved_after_card.as_ref() {
+                        assert_eq!(&before, saved);
+                    }
+                    if let Some(doc) = saved_document.as_ref() {
+                        assert_eq!(&document(&mut db), doc);
+                    }
+                    continue;
+                }
+                let (peer, _) = connection.as_mut().unwrap();
+                let before = read_row(&mut db, id);
+                let rev = store.account_snapshot(&account.id).unwrap().revision;
+                let before_doc = document(&mut db);
+                if name == "ack-send-fault" {
+                    let (free, amount, paid, cost) = frozen.unwrap();
+                    assert_eq!(step["Rejected"], 1);
+                    assert_eq!(step["Error"], "IOException");
+                    assert_eq!(step["EmptyAtWrite"], true);
+                    let cards = &step["After"]["Cards"]["Round"];
+                    assert_eq!(cards["PublishedFree"][id.to_string()], json!([]));
+                    assert_eq!(cards["PublishedPaid"][id.to_string()], json!([]));
+                    assert!(expected.iter().all(|f| packet_key(f) != (1, 71)));
+                    assert_eq!(
+                        expected.iter().filter(|f| packet_key(f) == (0, 14)).count(),
+                        2
+                    );
+                    peer.send(71, &body);
+                    let mut reward_frames = 0;
+                    loop {
+                        let frame = peer.read();
+                        let key = packet_key(&frame);
+                        assert_ne!(
+                            key,
+                            (1, 71),
+                            "actual TCP boundary must observe both asset frames before ACK71"
+                        );
+                        if key == (0, 14) {
+                            reward_frames += 1;
+                            if reward_frames == 2 {
+                                break;
+                            }
+                        }
+                    }
+                    // The real TCP peer disconnects after the two already-paid
+                    // asset publications; the OS may have queued ACK71 already.
+                    peer.stream.shutdown(std::net::Shutdown::Both).unwrap();
+                    let (peer, host) = connection.take().unwrap();
+                    drop(peer);
+                    host.stop();
+                    let after = read_row(&mut db, id);
+                    let (item, delta, prefix) = if variant == 2 {
+                        (free, i64::from(amount), "card:")
+                    } else {
+                        (paid, -i64::from(cost), "paid-card:")
+                    };
+                    assert_eq!(gold(&after) - gold(&before), delta);
+                    assert_eq!(item_count(&after, item) - item_count(&before, item), 1);
+                    assert!(has_receipt(&after, prefix));
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev + 1
+                    );
+                    assert_eq!(document(&mut db), before_doc);
+                    saved_document = Some(before_doc);
+                    saved_after_card = Some(after);
+                    ack_faults += 1;
+                    receipt_count += 1;
+                    continue;
+                }
+                let frames = peer.command(op, &body);
+                let after = read_row(&mut db, id);
+                match name {
+                    "entry" => assert_eq!(require(&frames, 1, 16), require(&expected, 1, 16)),
+                    "kill" => {
+                        require(&frames, 0, 38);
+                        require(&frames, 0, 37);
+                        kills += 1;
+                    }
+                    "settle" => {
+                        let reward = require(&frames, 0, 35);
+                        let num = |offset: usize| {
+                            u32::from_le_bytes(reward[offset..offset + 4].try_into().unwrap())
+                        };
+                        frozen = Some((num(168), num(164), num(188), num(199)));
+                        assert_eq!(num(199), 4000);
+                    }
+                    "scroll" | "layout" => assert_eq!(require(&frames, 1, op)[0], 1),
+                    "paid-denied" | "paid-full-after-free" | "old-paid" | "old-free" => {
+                        assert_eq!(require(&frames, 1, 71), require(&expected, 1, 71));
+                        assert_eq!(before, after);
+                        assert_eq!(store.account_snapshot(&account.id).unwrap().revision, rev);
+                        assert_eq!(document(&mut db), before_doc);
+                        if name.starts_with("paid-") {
+                            if variant == 0 {
+                                assert_eq!(gold(&before), 3999);
+                            }
+                            if variant == 1 {
+                                for slot in 9..=40 {
+                                    assert!(
+                                        before.state().unwrap()["inventory"]
+                                            .as_array()
+                                            .unwrap()
+                                            .iter()
+                                            .any(|v| v[0] == slot)
+                                    );
+                                }
+                            }
+                            assert!(!has_receipt(&after, "paid-card:"));
+                            rejected_paid += 1;
+                        }
+                    }
+                    "free-success" => {
+                        let (free, amount, _, _) = frozen.unwrap();
+                        assert_eq!(require(&frames, 1, 71)[0], 1);
+                        assert_eq!(gold(&after) - gold(&before), i64::from(amount));
+                        assert!(has_receipt(&after, "card:"));
+                        if variant == 0 {
+                            assert_eq!(item_count(&after, free) - item_count(&before, free), 1);
+                            assert!(gold(&after) >= 4000);
+                            assert_eq!(document(&mut db), before_doc);
+                        } else {
+                            assert_eq!(
+                                after.state().unwrap()["inventory"],
+                                before.state().unwrap()["inventory"]
+                            );
+                            let doc = document(&mut db);
+                            assert_eq!(doc.revision, before_doc.revision + 1);
+                            let mails = matching_card_mails(doc.document.as_ref().unwrap(), id);
+                            assert_eq!(mails.len(), 1);
+                            assert_eq!(mails[0]["Items"].as_array().unwrap().len(), 1);
+                            assert_eq!(mails[0]["Items"][0]["ItemId"], free);
+                            assert_eq!(mails[0]["Items"][0]["Count"], 1);
+                            assert!(
+                                after
+                                    .state()
+                                    .unwrap()
+                                    .get("pending_story_card_mail")
+                                    .is_none()
+                            );
+                        }
+                        receipt_count += 1;
+                    }
+                    "paid-success" => {
+                        let (_, _, paid, cost) = frozen.unwrap();
+                        assert_eq!(require(&frames, 1, 71)[0], 1);
+                        assert_eq!(gold(&before) - gold(&after), i64::from(cost));
+                        assert_eq!(item_count(&after, paid) - item_count(&before, paid), 1);
+                        assert!(has_receipt(&after, "paid-card:"));
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().revision,
+                            rev + 1
+                        );
+                        assert_eq!(document(&mut db), before_doc);
+                        receipt_count += 1;
+                    }
+                    "free-repeat" | "paid-repeat" => {
+                        assert_eq!(require(&frames, 1, 71)[0], 1);
+                        assert_eq!(before, after);
+                        assert_eq!(store.account_snapshot(&account.id).unwrap().revision, rev);
+                        assert_eq!(document(&mut db), before_doc);
+                    }
+                    "town" | "area" | "movement" | "gate" | "load" | "move" => {}
+                    _ => panic!("unexpected paid-publication command {name}"),
+                }
+            }
+            assert_eq!(receipt_count, if variant == 0 { 2 } else { 1 });
+            let final_row = read_row(&mut db, id);
+            assert_eq!(
+                final_row.state().unwrap()["dungeon_reward_receipts"]
+                    .as_object()
+                    .unwrap()
+                    .len(),
+                receipt_count
+            );
+            let (peer, host) = connection.take().unwrap();
+            drop(peer);
+            host.stop();
+        }
+        assert_eq!(kills, 128);
+        assert_eq!(ack_faults, 2);
+        assert_eq!(rejected_paid, 3);
+        println!(
+            "NATIVE_ORDINARY_PAID_PUBLICATION_TCP_PASS families=4 kills=128 wallet-3999-reject-then-paid=true fullbag-paid-no-mail=true free-mail-single=true source-free-paid-ACK71-fault=true real-TCP-close-after-two-N14=true receipt-no-duplicate-relog=true"
+        );
+    }
+
+    #[test]
     #[ignore = "actual source C37 full first/replay/late frames, native TCP disconnect and persistent restart; Actions only"]
     fn actual_source_ordinary_three_loading_lifecycle_tcp() {
         let source = source();
