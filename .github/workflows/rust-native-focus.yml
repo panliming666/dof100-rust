@@ -188,8 +188,11 @@ jobs:
               assert coverage['card_service_families'] == 7
               assert coverage['card_network_families'] == 4
               assert coverage['card_network_commands'] == 15
-              assert coverage['settlement_publish_cases'] == 7
-              assert coverage['failed_publish_opcodes'] == [32, 34, 34, 35, 35, 37, 37]
+              assert coverage['settlement_publish_cases'] == 10
+              assert coverage['failed_publish_opcodes'] == [32, 34, 34, 34, 35, 35, 35, 37, 37, 37]
+              mastery_boundaries = sorted((case['Seed'], case['FailedPublishOpcode'], case['MasteryEligible']) for case in publish)
+              assert mastery_boundaries == [(4, 34, False), (4, 35, False), (4, 37, False), (5, 34, True), (5, 35, True), (5, 37, True), (6, 32, False), (6, 34, False), (6, 35, False), (6, 37, False)]
+              coverage['settlement_mastery_boundaries'] = mastery_boundaries
           source_path.with_name('source-coverage.json').write_text(json.dumps(coverage, indent=2) + '\n', encoding='utf-8')
           print('FOCUSED_SOURCE_COVERAGE', json.dumps(coverage, separators=(',', ':')))
           sizes = {'profile': os.environ['PROFILE'], 'source_bytes': len(source_bytes), 'metadata_bytes': len(metadata_bytes)}

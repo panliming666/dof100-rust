@@ -288,6 +288,13 @@ impl OrdinaryCardState {
     }
 }
 impl OrdinaryCardRound {
+    /// Source SendCardOwnersAsync creates both viewer buckets before awaiting
+    /// the write. A failed write retains these buckets, but not the new owners.
+    pub(crate) fn begin_owner_publication(&mut self, viewer: u16) {
+        self.published_free.entry(viewer).or_default();
+        self.published_paid.entry(viewer).or_default();
+    }
+
     pub fn solo(character: u16, draw: CardDraw) -> Self {
         Self {
             members: vec![character],
