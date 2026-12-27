@@ -1,0 +1,60 @@
+using System.Collections;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FreshRoot;
+using MySqlConnector;
+
+internal static class NativeSelectionSwitchOracle
+{
+    private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+    private const BindingFlags Static=BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public;
+    private static object File(CharStore store)=>typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;
+    private static object Property(CharStore store,string name)=>File(store).GetType().GetProperty(name)!.GetValue(File(store))!;
+    private static JsonElement World(string connection){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",db);return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);}
+    private static CharRow Physical(string connection,int id){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=@id",db);cmd.Parameters.AddWithValue("@id",id);return JsonSerializer.Deserialize<CharRow>((string)cmd.ExecuteScalar()!)!;}
+    private static CharRow[] PhysicalRoster(string connection,string owner){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE account_id=@owner ORDER BY slot_value,character_id",db);cmd.Parameters.AddWithValue("@owner",owner);using var reader=cmd.ExecuteReader();var rows=new List<CharRow>();while(reader.Read())rows.Add(JsonSerializer.Deserialize<CharRow>(reader.GetString(0))!);return rows.ToArray();}
+    private static void Replace(CharStore store,CharRow row){var old=File(store);var next=old.GetType().GetMethod("StageRoster")!.Invoke(old,null)!;next.GetType().GetProperty("Characters")!.SetValue(next,((List<CharRow>)Property(store,"Characters")).Select(current=>current.Id==row.Id&&current.AccountId==row.AccountId?row:current).ToList());typeof(CharStore).GetMethod("SaveFile",Private)!.Invoke(store,[next]);}
+    private static object Account(CharStore store,string owner)=>JsonSerializer.SerializeToElement(Property(store,"Accounts")).EnumerateArray().Single(row=>row.GetProperty("Id").GetString()==owner);
+    internal static object Read(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();
+        for(int variant=0;variant<NativeSwitchLoadingOracle.Count;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-switch-preview"));var store=fixture.Store;var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var seeded=NativeSwitchLoadingOracle.Seed(store,prototype,variant);var state=JsonNode.Parse(seeded.StateJson)!.AsObject();state.Remove("level100_highest_mail_sent");Replace(store,seeded with{StateJson=state.ToJsonString()});
+            var row=store.ListCharacters(seeded.AccountId).Single(role=>role.Id==seeded.Id);var initial=Physical(preview,row.Id);var globals=World(preview);var roster=PhysicalRoster(preview,row.AccountId);var account=Account(store,row.AccountId);var stages=new Dictionary<string,CharRow>();var at=DateTimeOffset.UtcNow;
+            stages["Initial"]=initial;var starter=store.EnsureStarterEquipment(row.AccountId,row.Id);if(starter.Row!=null)row=starter.Row;stages["Starter"]=Physical(preview,row.Id);
+            bool levelReconcile=CharStore.LevelForTotalExp(CharStore.GetExp(row))>row.Level;if(levelReconcile){store.AddExp(row.AccountId,row.Id,0);row=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);}stages["Level"]=Physical(preview,row.Id);
+            row=store.ReconcileGrowthAtSelection(row);stages["Growth"]=Physical(preview,row.Id);
+            row=store.RepairMissingGuideReward(row);stages["Guide"]=Physical(preview,row.Id);
+            var accepted=CharStore.GetAcceptedQuests(row);bool appended=EpicQuests.AddNextSteps(accepted,CharStore.GetCompletedQuests(row));if(appended)row=store.CommitQuestList(row,accepted)??throw new InvalidOperationException("Actual next-step commit rejected");
+            var retained=QuestCatalog.EffectiveAccepted(row,accepted,retainUnequippedPet:true).ToList();if(!retained.SequenceEqual(accepted))row=store.CommitQuestList(row,retained)??throw new InvalidOperationException("Actual accepted cleanup rejected");stages["Accepted"]=Physical(preview,row.Id);
+            row=store.ResumeStoryHuntEvents(row);stages["Hunt"]=Physical(preview,row.Id);
+            row=store.ApplyRoomAndDiamond(row,SoloPerks.Legacy,at);stages["Perks"]=Physical(preview,row.Id);
+            row=store.NormalizeAvatarOptions(row)??throw new InvalidOperationException("Actual avatar repair rejected");stages["Avatar"]=Physical(preview,row.Id);
+            row=store.RefreshDailyFatigue(row,at)??throw new InvalidOperationException("Actual daily reset rejected");stages["DailyFatigue"]=Physical(preview,row.Id);
+            row=store.NormalizeDenseOre(row);stages["DenseOre"]=Physical(preview,row.Id);
+            row=store.MigrateMedals(row);stages["Medals"]=Physical(preview,row.Id);
+            row=store.SyncAccountQuests(row);stages["SharedQuests"]=Physical(preview,row.Id);
+            row=store.MarkLevel100HighestMailSent(row)??throw new InvalidOperationException("Actual mail marker rejected");stages["Mail"]=Physical(preview,row.Id);
+            cases.Add(new{Name=$"selection-switch-{variant}",Now=at.ToUnixTimeSeconds(),Account=account,Characters=roster,Globals=globals,AfterGlobals=World(preview),Stages=stages,StarterGranted=starter.Granted,LevelReconcile=levelReconcile,Appended=appended});
+        }
+        var commits=new List<object>();var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;var withInventory=typeof(CharStore).GetMethod("WithInventory",Static,null,[typeof(string),typeof(List<(int,long,long)>)],null)!;
+        for(int variant=0;variant<12;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-switch-commit-preview"));var store=fixture.Store;var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seeded=NativeSwitchLoadingOracle.Seed(store,prototype,2);var row=store.ListCharacters(seeded.AccountId).Single(role=>role.Id==seeded.Id);
+            int amount=variant is 0 or 9 or 10?0:variant==2?2:1;
+            if(amount>0){var inventory=CharStore.GetInventory(row);inventory.Add((363,3033,amount));string added=(string)withInventory.Invoke(null,[row.StateJson,inventory])!;row=(CharRow?)commit.Invoke(store,[row,added])??throw new InvalidOperationException("Actual fixed-pool fixture credit rejected");}
+            var state=JsonNode.Parse(row.StateJson)!.AsObject();state.Remove("level100_highest_mail_sent");state["proof_unrelated"]=new JsonObject{["nested"]=new JsonArray(7,9)};
+            var parts=new[]{new SkillSwitchCN.Part(12,0,363,3033,0,0,0),new SkillSwitchCN.Part(13,0,60000,710,0,0,0)};
+            state[SkillSwitchCN.Key]=JsonSerializer.SerializeToNode(new SkillSwitchCN.Loadout(variant==10?(ushort)0:(ushort)38,variant is 3 or 11?[parts[0]]:parts));
+            if(variant==4)state.Remove(SkillSwitchCN.Key);if(variant==5)state[SkillSwitchCN.Key]=null;if(variant==6)state[SkillSwitchCN.Key]!["Parts"]=null;if(variant==7)state[SkillSwitchCN.Key]!["Parts"]=new JsonArray();if(variant==8)state[SkillSwitchCN.Key]!["Parts"]!.AsArray().Add(JsonSerializer.SerializeToNode(parts[0]));if(variant==11)state[SkillSwitchCN.Key]!["UnknownReferenceField"]="preserved";
+            string raw=state.ToJsonString();if(variant==9)raw=raw.Replace("\"skill_switch_cn\"","\"\\u0073kill_switch_cn\"",StringComparison.Ordinal);Replace(store,row with{StateJson=raw});row=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);
+            var before=Physical(preview,row.Id);var world=World(preview);var roster=PhysicalRoster(preview,row.AccountId);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var direct=store.SetGold(row.AccountId,row.Id,CharStore.GetGold(row)==int.MaxValue?int.MaxValue-1:CharStore.GetGold(row)+1)??throw new InvalidOperationException("Actual direct SaveRosterRow fixture rejected");var directAfter=Physical(preview,direct.Id);Replace(store,row);row=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);
+            var nextState=JsonNode.Parse(before.StateJson)!.AsObject();nextState["level100_highest_mail_sent"]=true;var requested=before with{StateJson=nextState.ToJsonString()};
+            var result=store.MarkLevel100HighestMailSent(row)??throw new InvalidOperationException("Actual fixed-pool mail marker rejected");
+            commits.Add(new{Name=$"switch-snapshot-commit-{variant}",Now=now,Account=Account(store,row.AccountId),Characters=roster,Globals=world,AfterGlobals=World(preview),Before=before,DirectAfter=directAfter,Next=requested,After=Physical(preview,result.Id),FixedCount=amount});
+        }
+        Console.WriteLine($"CSHARP_SELECTION_SWITCH_SOURCE_PASS stages={cases.Count} snapshot-commits={commits.Count} writers=actual fixedpool=actual mail=actual direct-save=no-prune");
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,CommitCases=commits};
+    }
+}

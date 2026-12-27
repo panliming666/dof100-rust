@@ -1,0 +1,179 @@
+use dof100_native_host::{
+    selection_switch::{commit_projection, prepare_character},
+    store::{CharacterRecord, NativeAccountSnapshot},
+};
+use serde_json::Value;
+fn snapshot(case: &Value) -> NativeAccountSnapshot {
+    NativeAccountSnapshot {
+        revision: 0,
+        account: serde_json::from_value(case["Account"].clone()).unwrap(),
+        globals: case["Globals"].clone(),
+        characters: serde_json::from_value(case["Characters"].clone()).unwrap(),
+    }
+}
+fn row(value: &Value) -> CharacterRecord {
+    serde_json::from_value(value.clone()).unwrap()
+}
+fn equal(actual: &CharacterRecord, expected: &CharacterRecord, name: &str) {
+    assert_eq!(actual.id, expected.id, "source id {name}");
+    assert_eq!(
+        actual.account_id, expected.account_id,
+        "source owner {name}"
+    );
+    assert_eq!(actual.level, expected.level, "source level {name}");
+    assert_eq!(actual.job, expected.job, "source job {name}");
+    assert_eq!(
+        actual.state().unwrap(),
+        expected.state().unwrap(),
+        "source physical state {name}"
+    );
+}
+fn source() -> Value {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        source["Game"]["SelectionSwitch"]["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    source
+}
+
+#[test]
+#[ignore = "actual pinned C# selection mutators and physical character stages; GitHub Actions only"]
+fn actual_csharp_selection_switch_mutator_order_and_physical_stages() {
+    let source = source();
+    let cases = source["Game"]["SelectionSwitch"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 16);
+    let mut writes = 0;
+    for case in cases {
+        let snapshot = snapshot(case);
+        let stages = &case["Stages"];
+        let initial = row(&stages["Initial"]);
+        let now = case["Now"].as_i64().unwrap();
+        for (before, after) in [
+            ("Initial", "Starter"),
+            ("Starter", "Level"),
+            ("Growth", "Guide"),
+            ("Accepted", "Hunt"),
+            ("Hunt", "Perks"),
+            ("DailyFatigue", "DenseOre"),
+            ("Medals", "SharedQuests"),
+        ] {
+            assert_eq!(
+                row(&stages[before]).state().unwrap(),
+                row(&stages[after]).state().unwrap(),
+                "this family must not bypass an unimplemented source migration {} {before}->{after}",
+                case["Name"]
+            );
+        }
+        assert_eq!(case["StarterGranted"], false);
+        assert_eq!(case["LevelReconcile"], false);
+        let plan = prepare_character(&snapshot, &initial, now).unwrap();
+        equal(
+            &plan.character,
+            &row(&stages["SharedQuests"]),
+            case["Name"].as_str().unwrap(),
+        );
+        let mut expected = Vec::new();
+        for (before, after, name) in [
+            ("Level", "Growth", "Growth"),
+            ("Guide", "Accepted", "Accepted"),
+            ("Perks", "Avatar", "Avatar"),
+            ("Avatar", "DailyFatigue", "DailyFatigue"),
+            ("DenseOre", "Medals", "Medals"),
+        ] {
+            if row(&stages[before]).state().unwrap() != row(&stages[after]).state().unwrap() {
+                expected.push(name);
+            }
+        }
+        assert_eq!(
+            plan.commits, expected,
+            "source actual CommitCharacterState steps {}",
+            case["Name"]
+        );
+        writes += plan.commits.len();
+        assert_eq!(
+            plan.reset,
+            row(&stages["Avatar"]).state().unwrap()
+                != row(&stages["DailyFatigue"]).state().unwrap()
+        );
+        let before_mail = row(&stages["SharedQuests"]);
+        let mut next = before_mail.clone();
+        let mut state = next.state().unwrap();
+        state["level100_highest_mail_sent"] = Value::Bool(true);
+        next.state_json = state.to_string();
+        let final_row = commit_projection(&snapshot, &before_mail, &next, now).unwrap();
+        equal(
+            &final_row,
+            &row(&stages["Mail"]),
+            "source mail CommitCharacterState",
+        );
+        assert_eq!(
+            case["Globals"], case["AfterGlobals"],
+            "source character migration keeps fixed-material pool and account state unchanged"
+        );
+    }
+    assert!(writes > 0);
+    println!(
+        "NATIVE_SELECTION_SWITCH_CSHARP_PASS cases={} real-commits={} order=growth,accepted,avatar,daily,medal mail=source fixedpool=physical",
+        cases.len(),
+        writes
+    );
+}
+
+#[test]
+#[ignore = "actual pinned C# account-material projections and mail commits; GitHub Actions only"]
+fn actual_csharp_switch_commit_fixed_pool_presence_and_direct_save_exclusion() {
+    let source = source();
+    let cases = source["Game"]["SelectionSwitch"]["CommitCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 12);
+    let mut preserved = 0;
+    for case in cases {
+        let snapshot = snapshot(case);
+        let before = row(&case["Before"]);
+        let next = row(&case["Next"]);
+        let expected = row(&case["After"]);
+        let now = case["Now"].as_i64().unwrap();
+        let actual = commit_projection(&snapshot, &before, &next, now).unwrap();
+        equal(&actual, &expected, case["Name"].as_str().unwrap());
+        assert_eq!(
+            actual.state().unwrap()["inventory"],
+            next.state().unwrap()["inventory"],
+            "temporary account rows never enter physical storage"
+        );
+        assert_eq!(
+            actual.state().unwrap()["proof_unrelated"],
+            next.state().unwrap()["proof_unrelated"]
+        );
+        let direct = row(&case["DirectAfter"]);
+        assert_eq!(
+            direct.state().unwrap().get("skill_switch_cn"),
+            before.state().unwrap().get("skill_switch_cn"),
+            "actual SetGold direct SaveRosterRow must not prune missing references"
+        );
+        assert_eq!(
+            case["Globals"], case["AfterGlobals"],
+            "source mail marker never debits or rewrites account pool"
+        );
+        if actual.state().unwrap().get("skill_switch_cn")
+            == next.state().unwrap().get("skill_switch_cn")
+        {
+            preserved += 1;
+            assert_eq!(
+                actual.state_json, next.state_json,
+                "unchanged registrations preserve exact next JSON"
+            );
+        }
+    }
+    assert!(preserved >= 5);
+    println!(
+        "NATIVE_SWITCH_COMMIT_PROJECTION_CSHARP_PASS cases={} unchanged={} pool=source count1=presence direct-save=no-prune physical=unchanged",
+        cases.len(),
+        preserved
+    );
+}
