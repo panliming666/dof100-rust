@@ -612,7 +612,7 @@ fn source_journey_claim_matrix() {
         let failed = failed.unwrap();
         compare_frame(&failed, &case["FailedFrame"]);
         if case["AlarmCaught"] == true {
-            assert_eq!(attempts, [99, 488]);
+            assert_eq!(attempts, [99, 680]);
         }
         assert_eq!(serde_json::to_value(&shown).unwrap(), case["AfterShown"]);
         let after = snapshot(&mut sql);

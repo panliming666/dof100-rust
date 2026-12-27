@@ -162,7 +162,7 @@ jobs:
               assert [body(f) for f in a['Frames']]==[body(f) for f in b['Frames']]
               assert body(a['FailedFrame'])==body(b['FailedFrame'])
               assert doc(a['After'])==doc(b['After'])
-              if a['AlarmCaught']:assert b['Attempts']==[99,488]
+              if a['AlarmCaught']:assert b['Attempts']==[99,680]
           proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':314,'boundaries':10,'regular':9,'challenge_tiers':108,'gifts':27,
               'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
           rust_path.with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')

@@ -98,9 +98,10 @@ pub fn committed_notifications(
     Ok(out)
 }
 
-/// The original AlarmMailboxAsync catches its N99 failure. A failed transport
-/// stays failed; the very next direct receipt send is still attempted and
-/// terminates the dispatch. All other writes propagate the first failure.
+/// The original AlarmMailboxAsync catches its N99 failure. The failed
+/// transport invalidates CurrentPlayer, so the receipt and progress notices
+/// are suppressed, but the caller still attempts its C680 ACK on that closed
+/// transport. All other direct writes propagate the first failure.
 pub fn publish_claim_prefix(
     notifications: Vec<EntryPacket>,
     request: &[u8],
@@ -115,7 +116,9 @@ pub fn publish_claim_prefix(
     }
     for packet in notifications {
         if packet.class == 0 && packet.opcode == 99 {
-            let _ = send(&packet);
+            if send(&packet).is_err() {
+                break;
+            }
         } else {
             send(&packet)?;
         }

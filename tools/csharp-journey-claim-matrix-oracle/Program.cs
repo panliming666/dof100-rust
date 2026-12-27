@@ -224,7 +224,7 @@ try
         if(Book(after,account)["Version"]!.GetValue<long>()!=Book(before,account)["Version"]!.GetValue<long>()+1)throw new InvalidDataException("Source claim failed to retain committed reward "+i);
         var failed=stream.FailedFrame??throw new InvalidDataException();
         var logs=File.ReadAllText(Path.Combine(dir,"matrix-source-log","log","server.log"));
-        if(i==0&&!logs.Contains($"native-send-disconnected opcode=488 account={account}"))throw new InvalidDataException("Source N99 catch did not attempt next direct receipt");
+        if(i==0&&!logs.Contains($"native-send-disconnected opcode=680 account={account}"))throw new InvalidDataException("Source N99 catch did not attempt direct ACK after suppressing receipts");
         boundaries.Add(new{Account=account,Index=fail,Body=body,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Before=before,After=after,PriorShown=prior,AfterShown=s.JourneyShown,Frames=stream.Successful,FailedFrame=failed,AlarmCaught=i==0});
         unregister.Invoke(game,[s]);
     }
