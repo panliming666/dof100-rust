@@ -429,6 +429,9 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     }
     out.push(packet(13, main_bag_body(snapshot, row, now)?));
     out.push(packet(733, vec![0]));
+    for body in crate::inventory::quickbar_updates(snapshot, row, now)? {
+        out.push(packet(14, body));
+    }
     out.push(packet(13, crate::avatar_inventory::bag_body(row, now)?));
     out.push(packet(105, pet_details_body(&pets)?));
     out.push(packet(13, pet_bag_body(&pets)?));

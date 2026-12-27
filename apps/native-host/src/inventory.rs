@@ -228,6 +228,35 @@ pub fn runtime_row(
     Ok(view)
 }
 
+/// Source sends one bare UpdateItem14 per current quickbar row after N733.
+/// Seal/durability are not supplied on this path; the common craft projection
+/// is applied by the packet publisher, as for the original SendAsync.
+pub fn quickbar_updates(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<Vec<Vec<u8>>, StoreError> {
+    let mut quick = projected_inventory(snapshot, row, now)?;
+    quick.retain(|(slot, _, _)| (3..=8).contains(slot));
+    quick.sort_by_key(|(slot, _, _)| *slot);
+    Ok(quick
+        .into_iter()
+        .map(|(slot, item, count)| {
+            let mut body = vec![0, 1, 0];
+            body.extend(
+                InventoryRow153 {
+                    slot: slot as u16,
+                    template: item.clamp(0, i64::from(u32::MAX)) as u32,
+                    quantity: count.clamp(0, i64::from(u32::MAX)) as u32,
+                    attributes: [0; 143],
+                }
+                .encode(),
+            );
+            body
+        })
+        .collect())
+}
+
 /// Main N13 from the actual account pool and stored role, preserving the two
 /// wallet rows and the source's 153-byte seal/durability field placement.
 /// Periodic and expiring rows use the shared native read resolver; their
