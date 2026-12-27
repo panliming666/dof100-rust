@@ -223,8 +223,8 @@ fn commit_step(
     Ok(())
 }
 /// The currently implemented ordinary C4 migration chain, in original source
-/// order. Callers must separately account for source reward/hunt/
-/// allowance/shared-quest paths before admitting their trigger states.
+/// order. Callers must separately account for source guide-reward/story-hunt/
+/// allowance paths before admitting their trigger states.
 pub fn prepare_character(
     snapshot: &NativeAccountSnapshot,
     expected: &CharacterRecord,
@@ -261,6 +261,12 @@ pub fn prepare_character(
     }
     let after = migrate_medals(&row, now)?;
     commit_step(snapshot, &mut row, after, now, &mut commits, "Medals")?;
+    let (after, attempted) =
+        crate::selection_sync::synchronize_account_quests(snapshot, &row, now)?;
+    if attempted {
+        row = after;
+        commits.push("SharedQuests");
+    }
     Ok(SelectionCharacterPlan {
         character: row,
         reset,
