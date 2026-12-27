@@ -334,7 +334,7 @@ fn actual_csharp_mia_shop_tcp() {
         source["AfterWeek"].as_i64().unwrap(),
         source["BeforeWeek"].as_i64().unwrap() + 1
     );
-    assert_eq!(source["Commits"], 41);
+    assert_eq!(source["Commits"], 42);
     assert_eq!(source["SendFaults"], 4);
     assert_eq!(source["TcpCommits"], 8);
     let db = std::env::var("RUST_MIA_SHOP_DATABASE").unwrap();
@@ -366,7 +366,7 @@ fn actual_csharp_mia_shop_tcp() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 74);
+    assert_eq!(cases.len(), 75);
     let mut commits = 0;
     let mut send_faults = 0;
     let mut earlier_jar_frames = None;
@@ -437,7 +437,7 @@ fn actual_csharp_mia_shop_tcp() {
             earlier_jar_frames = Some(case["Frames"].clone());
         }
     }
-    assert_eq!((commits, send_faults), (41, 4));
+    assert_eq!((commits, send_faults), (42, 4));
     // Source's actual BuyRevelationItem accepts controlled time; source direct
     // next-week SQL is exact, and identical output stock uses the original
     // actual prior-week C21 receipt bytes (the week itself is not on wire).
@@ -599,6 +599,6 @@ fn actual_csharp_mia_shop_tcp() {
     drop(wire);
     game.stop();
     println!(
-        "NATIVE_MIA_SHOP_PASS catalog=13 cases=74 commits=41 sendFaults=4 tcp=21 tcpCommits=8 sourceFuture=1 weekBoundary=1 nativeFuture=1"
+        "NATIVE_MIA_SHOP_PASS catalog=13 cases=75 commits=42 sendFaults=4 tcp=21 tcpCommits=8 sourceFuture=1 weekBoundary=1 nativeFuture=1"
     );
 }

@@ -196,7 +196,7 @@ pub(crate) fn execute(
         || context.runtime.town != 92
         || context.runtime.area != 0
         || (i64::from(context.runtime.x) - 566).abs() > 180
-        || (i64::from(context.runtime.y) - 150).abs() > 100
+        || (i64::from(context.runtime.y) - 150).abs() > 130
         || selected.level < 100
     {
         return reject();

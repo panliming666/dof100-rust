@@ -96,12 +96,12 @@ jobs:
           dotnet run --project tools/csharp-revelation-shop-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- "$MIA_SHOP_SOURCE_JSON" 2>&1 | tee artifacts/mia-shop/source.log
-          grep -F 'CSHARP_MIA_SHOP_PASS catalog=13 cases=74 commits=41 sendFaults=4 tcp=21 tcpCommits=8 sourceFuture=1 weekBoundary=1' artifacts/mia-shop/source.log
+          grep -F 'CSHARP_MIA_SHOP_PASS catalog=13 cases=75 commits=42 sendFaults=4 tcp=21 tcpCommits=8 sourceFuture=1 weekBoundary=1' artifacts/mia-shop/source.log
           sha256sum artifacts/mia-shop/source.json > artifacts/mia-shop/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game::game_revelation_shop_proof::actual_csharp_mia_shop_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/mia-shop/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/mia-shop/rust.log
-          grep -F 'NATIVE_MIA_SHOP_PASS catalog=13 cases=74 commits=41 sendFaults=4 tcp=21 tcpCommits=8 sourceFuture=1 weekBoundary=1 nativeFuture=1' artifacts/mia-shop/rust.log
+          grep -F 'NATIVE_MIA_SHOP_PASS catalog=13 cases=75 commits=42 sendFaults=4 tcp=21 tcpCommits=8 sourceFuture=1 weekBoundary=1 nativeFuture=1' artifacts/mia-shop/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
