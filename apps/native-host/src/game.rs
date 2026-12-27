@@ -698,6 +698,84 @@ fn adopt_ordinary(session: &mut Session, state: &crate::ordinary3_session::Ordin
     session.journey_shown = state.journey_shown.clone();
 }
 
+fn adopt_daily(session: &mut Session, state: &crate::daily_session::DailySessionState) {
+    session.selected = state.selected.clone();
+    session.owner_snapshot = Some(state.snapshot.clone());
+    session.room_runtime = state.runtime.clone();
+    if let Some(selected) = state.selected.as_ref()
+        && let Some(rostered) = session
+            .roster
+            .iter_mut()
+            .find(|row| row.id == selected.id && row.account_id == selected.account_id)
+    {
+        *rostered = selected.clone();
+    }
+}
+
+/// Source refreshes the old Selected before resolving any command, including
+/// invalid C4 indices. Current-day commands retain the zero-SQL fast path.
+fn refresh_daily_before_command(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    now: i64,
+) -> io::Result<()> {
+    let (Some(account), Some(selected)) = (session.account.as_ref(), session.selected.as_ref())
+    else {
+        return Ok(());
+    };
+    if selected.account_id != *account {
+        return Ok(());
+    }
+    let before = selected.state().map_err(db)?;
+    if crate::daily_fatigue::normalize_fatigue(&before, now).map_err(db)? == before {
+        return Ok(());
+    }
+    let account = account.clone();
+    let snapshot = match services.store.account_snapshot(&account) {
+        Ok(snapshot) => snapshot,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict) => return Ok(()),
+        Err(error) => return Err(db(error)),
+    };
+    let initial = crate::daily_session::DailySessionState {
+        snapshot,
+        selected: session.selected.clone(),
+        runtime: session.room_runtime.clone(),
+    };
+    let result = crate::daily_session::execute(
+        &services.store,
+        initial,
+        &crate::daily_session::DailyContext {
+            account: &account,
+            now,
+            room_type: 128,
+            has_reward_grade: true,
+            epic: false,
+        },
+        |publication| {
+            adopt_daily(session, &publication.state);
+            for packet in publication.packets {
+                writer
+                    .write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
+            }
+            Ok(())
+        },
+    );
+    adopt_daily(session, &result.state);
+    if let Some((_, error)) = result.failure {
+        return Err(db(error));
+    }
+    Ok(())
+}
+
 /// Called only while command_gate is held. Refresh the shared world revision,
 /// retaining the source Selected row and the process-wide auction cache.
 fn run_ordinary_three(
@@ -914,6 +992,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 body: packet.body.clone(),
                 now,
             });
+            refresh_daily_before_command(&mut writer, &mut session, services, (now / 1000) as i64)?;
             refresh_completion_projection(
                 &mut writer,
                 &mut session,
