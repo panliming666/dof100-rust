@@ -499,7 +499,19 @@ impl ChallengeCatalog {
             }
         }
         if changed {
-            data["ChallengeState"] = json!(serde_json::to_string(&state).map_err(|_| invalid())?);
+            let original = data
+                .get("ChallengeState")
+                .map_or(Some(""), Value::as_str)
+                .ok_or_else(invalid)?;
+            let ordered: Value = serde_json::from_str(&state.serialize_with_order(original)?)
+                .map_err(|_| invalid())?;
+            let mut encoded = serde_json::to_value(&state).map_err(|_| invalid())?;
+            // Keep old Dictionary keys ahead of newly observed rule IDs, while
+            // retaining this refresh's complete Distinct and other mutations.
+            for name in ["Counts", "Finished"] {
+                encoded[name] = ordered[name].clone();
+            }
+            data["ChallengeState"] = json!(encoded.to_string());
         }
         Ok(RefreshedChallenges {
             account: data,
