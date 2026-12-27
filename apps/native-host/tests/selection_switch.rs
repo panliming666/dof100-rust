@@ -475,6 +475,44 @@ fn actual_csharp_selection_fixed_pool_commit_physical_bag_shape() {
         normalized += usize::from(positive);
     }
     assert_eq!(normalized, 4);
+    let stable = source["Game"]["SelectionFixedShape"]["StablePeers"]
+        .as_array()
+        .unwrap();
+    assert_eq!(stable.len(), 4);
+    for case in stable {
+        assert_eq!(case["UpdateTriggerProtected"], true);
+        let before = row(&case["Before"]);
+        let next = row(&case["Next"]);
+        let actual = commit_projection(
+            &snapshot(case),
+            &before,
+            &next,
+            case["Now"].as_i64().unwrap(),
+        )
+        .unwrap();
+        equal(
+            &actual,
+            &row(&case["After"]),
+            case["Name"].as_str().unwrap(),
+        );
+        for (before, after) in [
+            ("PeerBefore", "PeerAfter"),
+            ("ForeignBefore", "ForeignAfter"),
+        ] {
+            let before = row(&case[before]);
+            let after = row(&case[after]);
+            assert_eq!(
+                before, after,
+                "source rejects any UPDATE of the canonical unselected/foreign peer"
+            );
+            assert_eq!(
+                before.state_json, after.state_json,
+                "source preserves insertion order and original encoder bytes"
+            );
+            assert_eq!(before.state().unwrap()["inventory"], serde_json::json!([]));
+        }
+        assert_eq!(case["Globals"], case["AfterGlobals"]);
+    }
     println!(
         "NATIVE_SELECTION_FIXED_SHAPE_CSHARP_PASS cases={} positive={} startup=actual commits=source direct-save=source sibling-effect=recorded pool=unchanged",
         cases.len(),
