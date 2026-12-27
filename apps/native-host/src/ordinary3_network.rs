@@ -236,7 +236,12 @@ pub fn after_core(
     let Some(index) = next.characters.iter().position(|r| r.id == character.id) else {
         return Err(StoreError::InvalidRecord);
     };
-    next.characters[index] = character.clone();
+    // The supplied snapshot is the committed physical authority. Selected may
+    // be an older replay view or include transient fixed rows. Only an actual
+    // post-core mail-marker candidate belongs in the projected next roster.
+    if character != *row {
+        next.characters[index] = character.clone();
+    }
     let mut cache = context.cache.clone();
     if let Some(total) = context.core_mastery_experience {
         cache.last_mastery_experience = total;
