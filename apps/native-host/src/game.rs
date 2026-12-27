@@ -337,6 +337,7 @@ struct Session {
     owner_snapshot: Option<crate::store::NativeAccountSnapshot>,
     rest_cache: Option<crate::town_rest::TownRestCache>,
     purify_ready_at: BTreeMap<i64, i64>,
+    recent_emotes: Vec<i32>,
 }
 impl Session {
     /// Retain the source's logical fixed-material view alongside the physical
@@ -1093,6 +1094,7 @@ fn adopt_ordinary(
     session: &mut Session,
     state: &crate::ordinary3_session::OrdinarySessionState,
 ) -> Result<(), StoreError> {
+    session.recent_emotes.clear();
     session.selected = Some(state.character.clone());
     session.adopt_roster_snapshot(&state.snapshot);
     session.owner_snapshot = Some(state.snapshot.clone());
@@ -2251,6 +2253,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         owner_snapshot: None,
         rest_cache: None,
         purify_ready_at: BTreeMap::new(),
+        recent_emotes: Vec::new(),
     };
     let mut command_guard = None;
     let result = (|| -> io::Result<()> {
@@ -3031,6 +3034,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .cards
                         .selection_changed(previous_selected, Some(selected.id))
                         .map_err(db)?;
+                    session.recent_emotes.clear();
                     session.selected = Some(selected);
                     leave_rest_ids(&mut session, services, &old_ids)?;
                     let selected = session.selected.as_ref().expect("selected C4 row");
@@ -3889,6 +3893,149 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         })?;
                     }
                 }
+                507 if crate::instant_emotes::is_voucher_request(&packet.body) => {
+                    if let Some(row) = session
+                        .selected
+                        .as_ref()
+                        .filter(|row| session.account.as_deref() == Some(row.account_id.as_str()))
+                        && let Some(outcome) = crate::instant_emotes::execute(
+                            &services.store,
+                            row,
+                            &packet.body,
+                            &session.room_runtime.phase,
+                            (now / 1000) as i64,
+                            session
+                                .roster_authority
+                                .get(&row.id)
+                                .and_then(|v| v.fixed_revision),
+                        )
+                        .map_err(db)?
+                    {
+                        if let Some(saved) = outcome.prepared.as_ref() {
+                            session.selected = Some(saved.character.clone());
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        send(&mut writer, 1, 507, &outcome.ack())?;
+                        if outcome.prepared.is_some() {
+                            send(&mut writer, 0, 14, &outcome.inventory_packet().map_err(db)?)?;
+                        }
+                        for view in crate::skins::emote_packets(
+                            &outcome.row,
+                            crate::arad_catalog::AradCatalog::pinned().map_err(db)?,
+                            outcome.emotes.as_ref(),
+                        )
+                        .map_err(db)?
+                        {
+                            send(&mut writer, 0, view.opcode, &view.body)?;
+                        }
+                        if outcome.prepared.is_some() {
+                            let face = crate::instant_emotes::face(outcome.item)
+                                .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                            if !session.recent_emotes.contains(&face) {
+                                session.recent_emotes.push(face);
+                            }
+                            if session.recent_emotes.len() > 255 {
+                                session.recent_emotes.remove(0);
+                            }
+                            let mut recent = vec![session.recent_emotes.len() as u8];
+                            for id in &session.recent_emotes {
+                                recent.push(3);
+                                recent.extend(id.to_le_bytes());
+                            }
+                            send(&mut writer, 0, 1547, &recent)?;
+                        }
+                        let text = format!("{}。", outcome.reason);
+                        for short in [false, true] {
+                            send(
+                                &mut writer,
+                                0,
+                                488,
+                                &crate::town_entry::activity_body(&text, short).map_err(db)?,
+                            )?;
+                        }
+                    }
+                }
+                1565 if packet.body.get(..4) == Some(&3i32.to_le_bytes()) => {
+                    if let Some(row) = session
+                        .selected
+                        .as_ref()
+                        .filter(|r| session.account.as_deref() == Some(r.account_id.as_str()))
+                    {
+                        let (ok, prepared, view) = crate::instant_emotes::select(
+                            &services.store,
+                            row,
+                            &session.room_runtime.phase,
+                            &packet.body,
+                            (now / 1000) as i64,
+                            session
+                                .roster_authority
+                                .get(&row.id)
+                                .and_then(|v| v.fixed_revision),
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = prepared {
+                            session.selected = Some(saved.character.clone());
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        let ack = if ok {
+                            let mut b = vec![1];
+                            b.extend(&packet.body);
+                            b
+                        } else {
+                            vec![0, 20, 0]
+                        };
+                        send(&mut writer, 1, 1565, &ack)?;
+                        send(&mut writer, 0, 1546, &view)?;
+                        if !ok {
+                            for short in [false, true] {
+                                send(
+                                    &mut writer,
+                                    0,
+                                    488,
+                                    &crate::town_entry::activity_body(
+                                        "皮肤选择未保存，请回到城镇检查职业、栏位和可用外观。",
+                                        short,
+                                    )
+                                    .map_err(db)?,
+                                )?;
+                            }
+                        }
+                    }
+                }
+                1551 => {
+                    if let Some(row) = session
+                        .selected
+                        .as_ref()
+                        .filter(|r| session.account.as_deref() == Some(r.account_id.as_str()))
+                        && let Some(body) = crate::instant_emotes::playback(
+                            &services.store,
+                            row,
+                            &session.room_runtime.phase,
+                            &packet.body,
+                        )
+                        .map_err(db)?
+                    {
+                        send(&mut writer, 0, 1523, &body)?;
+                        if session.room_runtime.phase == "Town" {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            let mut presence = services
+                                .town_presence
+                                .lock()
+                                .map_err(|_| io::Error::other("town-view lock"))?;
+                            presence.retain_online(&online);
+                            drop(online);
+                            let failed = presence.emote(session.peer, &body)?;
+                            services
+                                .peer_delivery_failures
+                                .fetch_add(failed, Ordering::AcqRel);
+                        }
+                    }
+                }
                 op if crate::skin_slot_unlock::matches(op, &packet.body) => {
                     let owner = if let Some(row) = session.selected.as_ref() {
                         session.account.as_deref() == Some(row.account_id.as_str())
@@ -4658,3 +4805,7 @@ pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 #[path = "game_skill_owner_proof.rs"]
 mod game_skill_owner_proof;
+
+#[cfg(test)]
+#[path = "game_instant_emotes_proof.rs"]
+mod game_instant_emotes_proof;

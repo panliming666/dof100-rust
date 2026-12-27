@@ -33,6 +33,7 @@ pub mod festival;
 pub mod game;
 pub mod guild;
 pub mod guild_packets;
+pub(crate) mod instant_emotes;
 pub mod inventory;
 pub mod journey;
 pub mod journey_rewards;

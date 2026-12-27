@@ -124,6 +124,32 @@ impl TownPresence {
             .retain(|id, m| online.get(&m.binding.character) == Some(id));
     }
 
+    /// Only viewers which the source actor was independently published to
+    /// may receive its face playback; no cross-town or private-room fanout.
+    pub(crate) fn emote(&self, source: u32, body: &[u8]) -> io::Result<u32> {
+        let Some(member) = self.members.get(&source).filter(|m| m.current()) else {
+            return Ok(0);
+        };
+        let mut failures = 0;
+        for (id, target) in &self.members {
+            if !target.current()
+                || !member.shares(target)
+                || !self.views.get(id).is_some_and(|v| {
+                    v.owner == target.binding && v.peers.contains(&member.binding.character)
+                })
+            {
+                continue;
+            }
+            if let Err(error) = target.send(1523, body) {
+                if target.endpoint.writer.retired() {
+                    failures += 1;
+                } else {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(failures)
+    }
     pub(crate) fn sync(
         &mut self,
         store: &NativeMysqlStore,

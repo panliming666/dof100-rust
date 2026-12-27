@@ -740,7 +740,11 @@ fn guild_packets(
     out.push(packet(1617, TownLiteral::N1617.body()));
     out.push(packet(86, town86_body(row.id)));
     out.push(packet(251, TownLiteral::N251.body()));
-    for skin in skin_packets(row, catalog, None)? {
+    for skin in skin_packets(
+        row,
+        catalog,
+        crate::skins::read_emotes(&snapshot.globals, &row.account_id).as_ref(),
+    )? {
         out.push(packet(skin.opcode, skin.body));
     }
     out.push(packet(
