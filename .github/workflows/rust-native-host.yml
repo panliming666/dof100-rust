@@ -382,6 +382,8 @@ jobs:
           parity daily_session actual_csharp_daily_precommand_sql_frames_and_runtime_order daily-session-transaction NATIVE_DAILY_SESSION_SQL_CSHARP_PASS
           parity daily_session actual_csharp_daily_precommand_transport_failure_retains_saved_role daily-session-transport-transaction NATIVE_DAILY_SESSION_TRANSPORT_CSHARP_PASS
           require_marker CSHARP_DAILY_SESSION_SOURCE_PASS artifacts/auth/source.log
+          parity selection_session_transaction character_rename_tcp::actual_csharp_character_rename_native_tcp character-rename-tcp NATIVE_CHARACTER_RENAME_CSHARP_TCP_PASS
+          require_marker CSHARP_CHARACTER_RENAME_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_WARM_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_MUTATIONS_SOURCE_PASS artifacts/auth/source.log
           for marker in ORDINARY3_CARD_CLAIM ORDINARY3_NETWORK ORDINARY3_NETWORK_FAILURE; do

@@ -160,6 +160,14 @@ impl NativeEncodedRoleName {
         })
     }
 
+    /// C135 is stricter than C684's availability query. Use the same
+    /// verified .NET UTF-16 whitespace table, rather than a guessed locale.
+    pub fn valid_rename_name(&self) -> Result<bool, NativeEncodedNameError> {
+        let t = table()?;
+        Ok(!self.decoded.encode_utf16().any(|u| flag(&t.whitespace, u))
+            && !self.decoded.chars().any(|c| "\\/:*?\"<>|".contains(c)))
+    }
+
     pub fn profile(&self) -> VerifiedNativeNameProfile {
         self.profile
     }
