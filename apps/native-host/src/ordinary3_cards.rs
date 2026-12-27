@@ -308,9 +308,16 @@ fn proposal(
         globals: credit_gold(snapshot, row, gold, now)?,
     }))
 }
-fn apply(out: &mut CardClaimPlan, row: CharacterRecord, globals: Value) -> Result<(), StoreError> {
+fn apply(
+    snapshot: &NativeAccountSnapshot,
+    out: &mut CardClaimPlan,
+    row: CharacterRecord,
+    globals: Value,
+) -> Result<(), StoreError> {
     out.runtime.accepted_quests = crate::quests::accepted_ids(&row.state()?)?;
-    out.character = row.clone();
+    let mut projected = snapshot.clone();
+    projected.globals = globals.clone();
+    out.character = crate::selection_switch::source_selected_runtime(&projected, &row)?;
     out.stored_character = row;
     out.globals = globals;
     Ok(())
@@ -435,7 +442,7 @@ fn deliver(
         out.confirm_candidate = Some(candidate.clone());
         if context.confirm_store_ok {
             let globals = out.globals.clone();
-            apply(out, candidate, globals)?;
+            apply(snapshot, out, candidate, globals)?;
             runtime
                 .get_mut("StoryCardDeliveries")
                 .and_then(Value::as_array_mut)
@@ -499,6 +506,15 @@ pub fn plan71(
     selected: &CharacterRecord,
     body: &[u8],
     context: &CardClaimContext<'_>,
+) -> Result<CardClaimPlan, StoreError> {
+    plan71_stage(snapshot, selected, body, context, true)
+}
+fn plan71_stage(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    body: &[u8],
+    context: &CardClaimContext<'_>,
+    with_mail: bool,
 ) -> Result<CardClaimPlan, StoreError> {
     let current = snapshot
         .characters
@@ -598,7 +614,12 @@ pub fn plan71(
                 return Err(invalid());
             }
             if has_receipt(current, &key)? {
-                apply(&mut out, current.clone(), snapshot.globals.clone())?;
+                apply(
+                    snapshot,
+                    &mut out,
+                    current.clone(),
+                    snapshot.globals.clone(),
+                )?;
                 saved = true;
             }
         } else {
@@ -619,7 +640,7 @@ pub fn plan71(
             {
                 let row = asset.character.clone();
                 let globals = asset.globals.clone();
-                apply(&mut out, row, globals)?;
+                apply(snapshot, &mut out, row, globals)?;
                 saved = true;
             }
             if !saved && !paid {
@@ -640,7 +661,7 @@ pub fn plan71(
                 {
                     let row = asset.character.clone();
                     let globals = asset.globals.clone();
-                    apply(&mut out, row, globals)?;
+                    apply(snapshot, &mut out, row, globals)?;
                     saved = true;
                 }
             }
@@ -674,7 +695,9 @@ pub fn plan71(
                 .ok_or_else(invalid)?
                 .free_owners
                 .insert(card, 0);
-            deliver(snapshot, &mut out, context)?;
+            if with_mail {
+                deliver(snapshot, &mut out, context)?;
+            }
         }
         let source = crate::inventory::runtime_row(snapshot, &out.character, context.now)?;
         let rows = crate::tutorial_flags::inventory(&source.state()?, context.now);
@@ -733,6 +756,7 @@ fn random_free(
     selected: &CharacterRecord,
     context: &CardClaimContext<'_>,
     random: &mut impl crate::ordinary3_combat::LootRandom,
+    with_mail: bool,
 ) -> Result<(CardClaimPlan, bool), StoreError> {
     let round = context.cards.round.as_ref().ok_or_else(invalid)?;
     let available = (0..4)
@@ -749,7 +773,7 @@ fn random_free(
     let card = *available
         .get(usize::try_from(draw).map_err(|_| invalid())?)
         .ok_or_else(invalid)?;
-    let mut plan = plan71(snapshot, selected, &[card as u8], context)?;
+    let mut plan = plan71_stage(snapshot, selected, &[card as u8], context, with_mail)?;
     let success = plan.cards.free_card_claimed && plan.cards.free_card_index == card;
     if !success {
         // Private ClaimFreeCard returns false; only its caller owns a failure
@@ -766,6 +790,16 @@ pub fn plan_automatic(
     context: &CardClaimContext<'_>,
     poll_ticks: i64,
     random: &mut impl crate::ordinary3_combat::LootRandom,
+) -> Result<CardActionPlan, StoreError> {
+    automatic_stage(snapshot, selected, context, poll_ticks, random, true)
+}
+fn automatic_stage(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    context: &CardClaimContext<'_>,
+    poll_ticks: i64,
+    random: &mut impl crate::ordinary3_combat::LootRandom,
+    with_mail: bool,
 ) -> Result<CardActionPlan, StoreError> {
     let empty = unchanged(snapshot, selected, context)?;
     let due = context
@@ -793,7 +827,7 @@ pub fn plan_automatic(
     if context.runtime.dungeon_id != 3 || context.runtime.active_dungeon_route.is_some() {
         return Err(invalid());
     }
-    let (grant, success) = random_free(snapshot, selected, context, random)?;
+    let (grant, success) = random_free(snapshot, selected, context, random, with_mail)?;
     Ok(CardActionPlan {
         grant,
         attempted: true,
@@ -833,6 +867,15 @@ pub fn plan_exit_free(
     context: &CardClaimContext<'_>,
     random: &mut impl crate::ordinary3_combat::LootRandom,
 ) -> Result<CardActionPlan, StoreError> {
+    exit_stage(snapshot, selected, context, random, true)
+}
+fn exit_stage(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    context: &CardClaimContext<'_>,
+    random: &mut impl crate::ordinary3_combat::LootRandom,
+    with_mail: bool,
+) -> Result<CardActionPlan, StoreError> {
     let empty = unchanged(snapshot, selected, context)?;
     if !context.current_owner
         || context.cards.free_card_index >= 0
@@ -865,7 +908,7 @@ pub fn plan_exit_free(
         mail_store_ok: context.mail_store_ok,
         confirm_store_ok: context.confirm_store_ok,
     };
-    let (grant, success) = random_free(snapshot, selected, &configured, random)?;
+    let (grant, success) = random_free(snapshot, selected, &configured, random, with_mail)?;
     Ok(CardActionPlan {
         grant,
         attempted: true,
@@ -879,6 +922,16 @@ pub fn plan72(
     body: &[u8],
     context: &CardClaimContext<'_>,
     random: &mut impl crate::ordinary3_combat::LootRandom,
+) -> Result<CardActionPlan, StoreError> {
+    choice_stage(snapshot, selected, body, context, random, true)
+}
+fn choice_stage(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    body: &[u8],
+    context: &CardClaimContext<'_>,
+    random: &mut impl crate::ordinary3_combat::LootRandom,
+    with_mail: bool,
 ) -> Result<CardActionPlan, StoreError> {
     let mut out = CardActionPlan {
         grant: unchanged(snapshot, selected, context)?,
@@ -898,7 +951,7 @@ pub fn plan72(
         && context.runtime.phase == "Dungeon"
         && !context.cards.free_card_claimed
     {
-        let (grant, success) = random_free(snapshot, selected, context, random)?;
+        let (grant, success) = random_free(snapshot, selected, context, random, with_mail)?;
         out.grant = grant;
         out.attempted = true;
         out.claim_succeeded = success;
@@ -927,4 +980,127 @@ pub fn plan72(
         .push(packet(1, 72, vec![1, body[0], body[1]]));
     out.town_exit_requested = body[0] == 1;
     Ok(out.synchronized())
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CardAssetAction {
+    Claim,
+    Choice,
+    Automatic(i64),
+    Exit,
+}
+/// Original card core up to its independent delivery stage. Generated packets
+/// are held by the service until mail/confirm have completed; owner publication
+/// sets are adopted only after their actual successful ACK write.
+pub(crate) fn plan_assets(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    body: &[u8],
+    context: &CardClaimContext<'_>,
+    action: CardAssetAction,
+    random: &mut impl crate::ordinary3_combat::LootRandom,
+) -> Result<CardActionPlan, StoreError> {
+    match action {
+        CardAssetAction::Claim => {
+            let grant = plan71_stage(snapshot, selected, body, context, false)?;
+            let claim_succeeded = grant.cards.free_card_claimed;
+            Ok(CardActionPlan {
+                grant,
+                attempted: false,
+                claim_succeeded,
+                town_exit_requested: false,
+            })
+        }
+        CardAssetAction::Choice => choice_stage(snapshot, selected, body, context, random, false),
+        CardAssetAction::Automatic(poll) => {
+            automatic_stage(snapshot, selected, context, poll, random, false)
+        }
+        CardAssetAction::Exit => exit_stage(snapshot, selected, context, random, false),
+    }
+}
+
+pub(crate) struct CardMailEntry {
+    pub marker: String,
+    pub document: Option<Value>,
+    pub failed_cache: Value,
+}
+pub(crate) fn mail_entry(
+    row: &CharacterRecord,
+    key: &str,
+    item: &Value,
+    document: &Value,
+    now: i64,
+) -> Result<Option<CardMailEntry>, StoreError> {
+    let state = row.state()?;
+    if !key.starts_with("card:")
+        || state
+            .get("dungeon_reward_receipts")
+            .and_then(|v| v.get(key))
+            .and_then(Value::as_bool)
+            != Some(true)
+    {
+        return Ok(None);
+    }
+    let item = item
+        .as_u64()
+        .and_then(|v| u32::try_from(v).ok())
+        .ok_or_else(invalid)?;
+    if !catalog()?.items.iter().any(|r| r.item == i64::from(item)) {
+        return Err(invalid());
+    }
+    let marker = format!("{}/{}/{key}", row.account_id, row.id);
+    let mut next = document.clone();
+    let markers = next
+        .get_mut("StoryCardDeliveries")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(invalid)?;
+    if markers.iter().any(|v| v.as_str() == Some(&marker)) {
+        return Ok(Some(CardMailEntry {
+            marker,
+            document: None,
+            failed_cache: next,
+        }));
+    }
+    markers.push(json!(marker));
+    new_mail(&mut next, row, item, now)?;
+    let mut failed_cache = next.clone();
+    failed_cache
+        .get_mut("Mails")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(invalid)?
+        .pop();
+    failed_cache
+        .get_mut("StoryCardDeliveries")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(invalid)?
+        .retain(|v| v.as_str() != Some(&marker));
+    Ok(Some(CardMailEntry {
+        marker,
+        document: Some(next),
+        failed_cache,
+    }))
+}
+pub(crate) fn unread_mail(
+    document: &Value,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<EntryPacket, StoreError> {
+    let unread = document
+        .get("Mails")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?
+        .iter()
+        .filter(|m| {
+            m.get("Read").and_then(Value::as_bool) != Some(true)
+                && m.get("ToCharId").and_then(Value::as_u64) == Some(u64::from(row.id))
+                && m.get("ToAccount")
+                    .and_then(Value::as_str)
+                    .is_none_or(|v| v.is_empty() || v == row.account_id)
+                && m.get("ExpiresAt")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|end| end > now)
+        })
+        .count()
+        .min(usize::from(u16::MAX));
+    Ok(packet(0, 99, (unread as u16).to_le_bytes().to_vec()))
 }

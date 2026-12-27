@@ -1,0 +1,504 @@
+//! Independent source card boundaries. The caller owns the shared command/
+//! world gate and auction cache gate; each publication adopts surviving state
+//! before touching transport. This core never combines assets, mail and confirm.
+use crate::{
+    ordinary3_cards::{self, CardAssetAction, CardClaimContext},
+    ordinary3_combat::{DrawKind, LootRandom, TrustedLootRandom},
+    ordinary3_session::{OrdinarySessionState, initialize_auction_cache},
+    store::{JourneyDocument, NativeMysqlStore, StoreError},
+    town_entry::EntryPacket,
+};
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug)]
+pub struct CardClock {
+    pub unix_seconds: i64,
+    pub ticks: i64,
+}
+impl CardClock {
+    pub fn from_unix_millis(millis: u64) -> Result<Self, StoreError> {
+        Ok(Self {
+            unix_seconds: i64::try_from(millis / 1000).map_err(|_| StoreError::InvalidRecord)?,
+            ticks: crate::room_session::entered_at_ticks(millis)?,
+        })
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub enum CardCommandAction {
+    Claim,
+    Choice,
+    Automatic { poll_ticks: i64 },
+    ExitFree,
+    ResumeMail,
+}
+pub struct CardCommandContext<'a> {
+    pub action: CardCommandAction,
+    pub body: &'a [u8],
+    pub current_owner: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardStage {
+    Guard,
+    AssetSave,
+    ReserveSave,
+    FlagsAdopted,
+    MailLoad,
+    MailDocument,
+    MailConfirm,
+    MailAlarm,
+    CorePacket,
+    OwnersPublished,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct CardServiceFault {
+    pub stage: CardStage,
+    pub error: StoreError,
+}
+pub struct CardPublication {
+    pub stage: CardStage,
+    pub state: OrdinarySessionState,
+    pub packets: Vec<EntryPacket>,
+}
+pub struct CardSessionResult {
+    pub state: OrdinarySessionState,
+    pub town_exit_requested: bool,
+    pub close_transport: bool,
+    pub failure: Option<CardServiceFault>,
+    pub caught: Vec<CardServiceFault>,
+}
+fn fault(stage: CardStage, error: StoreError) -> CardServiceFault {
+    CardServiceFault { stage, error }
+}
+fn publish<P>(
+    result: &mut CardSessionResult,
+    stage: CardStage,
+    packets: Vec<EntryPacket>,
+    publisher: &mut P,
+) -> Result<(), CardServiceFault>
+where
+    P: FnMut(CardPublication) -> Result<(), StoreError>,
+{
+    publisher(CardPublication {
+        stage,
+        state: result.state.clone(),
+        packets,
+    })
+    .map_err(|error| fault(stage, error))
+}
+fn caught(
+    result: &mut CardSessionResult,
+    stage: CardStage,
+    error: StoreError,
+) -> Result<(), CardServiceFault> {
+    match error {
+        StoreError::Unavailable | StoreError::RevisionConflict => {
+            result.caught.push(fault(stage, error));
+            Ok(())
+        }
+        error => Err(fault(stage, error)),
+    }
+}
+struct ReplayRandom<'a, R> {
+    source: &'a mut R,
+    draws: Vec<(DrawKind, i64, i64, i64)>,
+    at: usize,
+}
+impl<R: LootRandom> LootRandom for ReplayRandom<'_, R> {
+    fn draw(&mut self, kind: DrawKind, min: i64, max: i64) -> Result<i64, StoreError> {
+        let value = if let Some(&(old_kind, old_min, old_max, value)) = self.draws.get(self.at) {
+            if (old_kind, old_min, old_max) != (kind, min, max) {
+                return Err(StoreError::InvalidRecord);
+            }
+            value
+        } else {
+            let value = self.source.draw(kind, min, max)?;
+            if value < min || value >= max {
+                return Err(StoreError::InvalidRecord);
+            }
+            self.draws.push((kind, min, max, value));
+            value
+        };
+        self.at += 1;
+        Ok(value)
+    }
+}
+pub fn execute<P, C>(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &CardCommandContext<'_>,
+    clock: C,
+    publisher: P,
+) -> CardSessionResult
+where
+    P: FnMut(CardPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardClock,
+{
+    execute_observed(
+        store,
+        state,
+        context,
+        &mut TrustedLootRandom,
+        clock,
+        publisher,
+    )
+}
+/// Captured source choices enter only through this explicit test/catalog edge.
+pub fn execute_observed<P, C, R>(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &CardCommandContext<'_>,
+    random: &mut R,
+    mut clock: C,
+    mut publisher: P,
+) -> CardSessionResult
+where
+    P: FnMut(CardPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardClock,
+    R: LootRandom,
+{
+    let mut result = CardSessionResult {
+        state,
+        town_exit_requested: false,
+        close_transport: false,
+        failure: None,
+        caught: Vec::new(),
+    };
+    let mut random = ReplayRandom {
+        source: random,
+        draws: Vec::new(),
+        at: 0,
+    };
+    let completed = if matches!(context.action, CardCommandAction::ResumeMail) {
+        deliver(store, &mut result, &mut clock, &mut publisher)
+    } else {
+        core(
+            store,
+            &mut result,
+            context,
+            &mut random,
+            &mut clock,
+            &mut publisher,
+        )
+    };
+    if let Err(error) = completed {
+        result.close_transport = true;
+        result.failure = Some(error);
+    }
+    result
+}
+fn core<P, C, R>(
+    store: &NativeMysqlStore,
+    result: &mut CardSessionResult,
+    context: &CardCommandContext<'_>,
+    random: &mut ReplayRandom<'_, R>,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), CardServiceFault>
+where
+    P: FnMut(CardPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardClock,
+    R: LootRandom,
+{
+    let original = result.state.clone();
+    let action = match context.action {
+        CardCommandAction::Claim => CardAssetAction::Claim,
+        CardCommandAction::Choice => CardAssetAction::Choice,
+        CardCommandAction::Automatic { poll_ticks } => CardAssetAction::Automatic(poll_ticks),
+        CardCommandAction::ExitFree => CardAssetAction::Exit,
+        CardCommandAction::ResumeMail => unreachable!(),
+    };
+    let current = original
+        .snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == original.character.id && r.account_id == original.character.account_id)
+        .ok_or_else(|| fault(CardStage::Guard, StoreError::InvalidRecord))?;
+    if original.snapshot.account.id != original.character.account_id {
+        return Err(fault(CardStage::Guard, StoreError::InvalidRecord));
+    }
+    let plan = |asset, reserve, at: CardClock, random: &mut ReplayRandom<'_, R>| {
+        random.at = 0;
+        ordinary3_cards::plan_assets(
+            &original.snapshot,
+            &original.character,
+            context.body,
+            &CardClaimContext {
+                runtime: &original.runtime,
+                cards: &original.runtime.cards,
+                current_owner: context.current_owner,
+                now: at.unix_seconds,
+                now_ticks: at.ticks,
+                mailbox: None,
+                persisted_mailbox: None,
+                asset_store_ok: asset,
+                reserve_store_ok: reserve,
+                mail_store_ok: false,
+                confirm_store_ok: false,
+            },
+            action,
+            random,
+        )
+        .map_err(|e| fault(CardStage::Guard, e))
+    };
+    let first = plan(false, false, clock(), random)?;
+    let matches =
+        if first.grant.asset_candidate.is_some() || first.grant.reserve_candidate.is_some() {
+            let projected =
+                crate::selection_switch::source_selected_runtime(&original.snapshot, current)
+                    .map_err(|e| fault(CardStage::Guard, e))?;
+            let selected = original
+                .character
+                .state()
+                .map_err(|e| fault(CardStage::Guard, e))?;
+            selected == current.state().map_err(|e| fault(CardStage::Guard, e))?
+                || selected == projected.state().map_err(|e| fault(CardStage::Guard, e))?
+        } else {
+            true
+        };
+    let mut asset_ok = false;
+    let mut reserve_ok = false;
+    if let Some(candidate) = first.grant.asset_candidate.as_ref() {
+        if matches {
+            match store.save_native_world_stage(
+                &result.state.snapshot,
+                &candidate.character,
+                &candidate.globals,
+                true,
+            ) {
+                Ok(saved) => {
+                    result.state.snapshot = saved.snapshot;
+                    asset_ok = true;
+                }
+                Err(error) => caught(result, CardStage::AssetSave, error)?,
+            }
+        } else {
+            result
+                .caught
+                .push(fault(CardStage::AssetSave, StoreError::RevisionConflict));
+        }
+    }
+    if !asset_ok && let Some(candidate) = first.grant.reserve_candidate.as_ref() {
+        if matches {
+            match store.save_native_world_stage(
+                &result.state.snapshot,
+                &candidate.character,
+                &candidate.globals,
+                true,
+            ) {
+                Ok(saved) => {
+                    result.state.snapshot = saved.snapshot;
+                    reserve_ok = true;
+                }
+                Err(error) => caught(result, CardStage::ReserveSave, error)?,
+            }
+        } else {
+            result
+                .caught
+                .push(fault(CardStage::ReserveSave, StoreError::RevisionConflict));
+        }
+    }
+    let plan = plan(asset_ok, reserve_ok, clock(), random)?;
+    let published = plan
+        .grant
+        .cards
+        .round
+        .as_ref()
+        .map(|r| (r.published_free.clone(), r.published_paid.clone()));
+    let mut runtime = plan.grant.runtime;
+    if let Some(round) = runtime.cards.round.as_mut()
+        && let Some(before) = original.runtime.cards.round.as_ref()
+    {
+        round.published_free = before.published_free.clone();
+        round.published_paid = before.published_paid.clone();
+    }
+    result.state.character = plan.grant.character;
+    result.state.runtime = runtime;
+    publish(result, CardStage::FlagsAdopted, Vec::new(), publisher)?;
+    // ClaimFreeCard delivers only when it actually reaches the successful
+    // grant/replay branch, not on a repeated already chosen tile.
+    let newly_free =
+        !original.runtime.cards.free_card_claimed && result.state.runtime.cards.free_card_claimed;
+    if newly_free {
+        deliver(store, result, clock, publisher)?;
+    }
+    for packet in plan.grant.packets {
+        let owners = packet.class == 1 && packet.opcode == 71 && packet.body.first() == Some(&1);
+        let exit = packet.class == 1
+            && packet.opcode == 72
+            && packet.body.get(..2) == Some([1, 1].as_slice());
+        publish(result, CardStage::CorePacket, vec![packet], publisher)?;
+        if owners {
+            if let (Some(round), Some((free, paid))) = (
+                result.state.runtime.cards.round.as_mut(),
+                published.as_ref(),
+            ) {
+                round.published_free = free.clone();
+                round.published_paid = paid.clone();
+            }
+            publish(result, CardStage::OwnersPublished, Vec::new(), publisher)?;
+        }
+        if exit {
+            result.town_exit_requested = plan.town_exit_requested;
+        }
+    }
+    Ok(())
+}
+fn deliver<P, C>(
+    store: &NativeMysqlStore,
+    result: &mut CardSessionResult,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), CardServiceFault>
+where
+    P: FnMut(CardPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardClock,
+{
+    let row = result.state.character.clone();
+    if row.account_id != result.state.snapshot.account.id
+        || !row.state_json.contains("pending_story_card_mail")
+    {
+        return Ok(());
+    }
+    initialize_auction_cache(store, &mut result.state)
+        .map_err(|e| fault(CardStage::MailLoad, e))?;
+    publish(result, CardStage::MailLoad, Vec::new(), publisher)?;
+    let current = result
+        .state
+        .snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == row.id)
+        .ok_or_else(|| fault(CardStage::MailConfirm, StoreError::InvalidRecord))?;
+    let current_view =
+        crate::selection_switch::source_selected_runtime(&result.state.snapshot, current)
+            .map_err(|e| fault(CardStage::MailConfirm, e))?;
+    let state = row.state().map_err(|e| fault(CardStage::MailConfirm, e))?;
+    if state
+        != current
+            .state()
+            .map_err(|e| fault(CardStage::MailConfirm, e))?
+        && state
+            != current_view
+                .state()
+                .map_err(|e| fault(CardStage::MailConfirm, e))?
+    {
+        return Ok(());
+    }
+    let Some(queue) = state
+        .get("pending_story_card_mail")
+        .and_then(Value::as_object)
+    else {
+        return Ok(());
+    };
+    let mut confirmed = Vec::new();
+    let mut sent = false;
+    for (key, item) in queue {
+        let cached = result
+            .state
+            .auction
+            .as_ref()
+            .ok_or_else(|| fault(CardStage::MailLoad, StoreError::InvalidRecord))?;
+        let document = cached
+            .document
+            .as_ref()
+            .ok_or_else(|| fault(CardStage::MailLoad, StoreError::InvalidRecord))?;
+        let Some(attempt) =
+            ordinary3_cards::mail_entry(&row, key, item, document, clock().unix_seconds)
+                .map_err(|e| fault(CardStage::MailDocument, e))?
+        else {
+            continue;
+        };
+        if let Some(candidate) = attempt.document {
+            match store.commit_auction_document(cached, candidate) {
+                Ok(saved) => {
+                    result.state.auction = Some(saved);
+                    sent = true;
+                }
+                Err(error) => {
+                    let revision = cached.revision;
+                    result.state.auction = Some(JourneyDocument {
+                        revision,
+                        document: Some(attempt.failed_cache),
+                    });
+                    caught(result, CardStage::MailDocument, error)?;
+                    publish(result, CardStage::MailDocument, Vec::new(), publisher)?;
+                    break;
+                }
+            }
+            publish(result, CardStage::MailDocument, Vec::new(), publisher)?;
+        }
+        confirmed.push((key.clone(), attempt.marker));
+    }
+    if !confirmed.is_empty() {
+        let mut next = state;
+        let pending = next
+            .get_mut("pending_story_card_mail")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| fault(CardStage::MailConfirm, StoreError::InvalidRecord))?;
+        for (key, _) in &confirmed {
+            pending.remove(key);
+        }
+        if pending.is_empty() {
+            next.as_object_mut()
+                .ok_or_else(|| fault(CardStage::MailConfirm, StoreError::InvalidRecord))?
+                .remove("pending_story_card_mail");
+        }
+        let candidate = crate::ordinary3_pickup::commit_candidate(
+            &result.state.snapshot,
+            &row,
+            next,
+            clock().unix_seconds,
+        )
+        .map_err(|e| fault(CardStage::MailConfirm, e))?;
+        match store.save_native_world_stage(
+            &result.state.snapshot,
+            &candidate,
+            &result.state.snapshot.globals,
+            true,
+        ) {
+            Ok(saved) => {
+                result.state.snapshot = saved.snapshot;
+                result.state.character = crate::selection_switch::source_selected_runtime(
+                    &result.state.snapshot,
+                    &saved.character,
+                )
+                .map_err(|e| fault(CardStage::MailConfirm, e))?;
+                result.state.runtime.accepted_quests = crate::quests::accepted_ids(
+                    &result
+                        .state
+                        .character
+                        .state()
+                        .map_err(|e| fault(CardStage::MailConfirm, e))?,
+                )
+                .map_err(|e| fault(CardStage::MailConfirm, e))?;
+                let markers = result
+                    .state
+                    .auction
+                    .as_mut()
+                    .and_then(|a| a.document.as_mut())
+                    .and_then(|v| v.get_mut("StoryCardDeliveries"))
+                    .and_then(Value::as_array_mut)
+                    .ok_or_else(|| fault(CardStage::MailConfirm, StoreError::InvalidRecord))?;
+                markers.retain(|v| {
+                    !confirmed
+                        .iter()
+                        .any(|(_, marker)| v.as_str() == Some(marker))
+                });
+            }
+            Err(error) => caught(result, CardStage::MailConfirm, error)?,
+        }
+        publish(result, CardStage::MailConfirm, Vec::new(), publisher)?;
+    }
+    if sent {
+        let document = result
+            .state
+            .auction
+            .as_ref()
+            .and_then(|a| a.document.as_ref())
+            .ok_or_else(|| fault(CardStage::MailAlarm, StoreError::InvalidRecord))?;
+        let packet = ordinary3_cards::unread_mail(document, &row, clock().unix_seconds)
+            .map_err(|e| fault(CardStage::MailAlarm, e))?;
+        publish(result, CardStage::MailAlarm, vec![packet], publisher)?;
+    }
+    Ok(())
+}
