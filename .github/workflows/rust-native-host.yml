@@ -187,6 +187,7 @@ jobs:
           parity ordinary3_guards actual_csharp_ordinary_three_non_dungeon_guards_key_order_and_no_mutation ordinary3-network-guards NATIVE_ORDINARY3_NETWORK_GUARD_CSHARP_PASS
           parity ordinary3_session_transaction actual_csharp_ordinary_three_session_publish_save_mail_adventure_source_order ordinary3-session-transaction NATIVE_ORDINARY3_SESSION_TRANSACTION_PASS
           parity ordinary3_session_transaction actual_csharp_ordinary_three_session_sql_failures_partial_commits_and_disconnects ordinary3-session-failure-transaction NATIVE_ORDINARY3_SESSION_FAILURE_TRANSACTION_PASS
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_combat_independent_stages_host_tcp ordinary3-combat-stage-host-tcp NATIVE_ORDINARY_COMBAT_STAGE_HOST_TCP_PASS
           parity ordinary3_session_transaction actual_csharp_ordinary_three_session_selected_wallet_and_fixed_pool_authorities ordinary3-selected-authority-transaction NATIVE_ORDINARY3_SELECTED_AUTHORITY_TRANSACTION_PASS
           parity ordinary3_session_transaction actual_csharp_ordinary_three_pickup_stale_selected_rejection_keeps_socket_and_assets ordinary3-pickup-selected-transaction NATIVE_ORDINARY3_PICKUP_SELECTED_TRANSACTION_PASS
           parity ordinary3_auction_restore actual_csharp_ordinary_shared_auction_restores_journey_sidecars_without_sql_write ordinary3-auction-restore NATIVE_ORDINARY3_AUCTION_RESTORE_TRANSACTION_PASS

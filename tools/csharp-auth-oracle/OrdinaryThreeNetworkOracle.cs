@@ -130,6 +130,9 @@ internal static class NativeOrdinaryThreeNetworkOracle
             bool found=false;int searched=0;
             for(int attempt=0;attempt<(field=="exp"?1:64)&&!found;attempt++){
                 searched++;var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"ordinary-three-network-failure-preview"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;ClearFault(sql);Sql(sql,$"DROP TABLE IF EXISTS {Audit}");var seed=NativeOrdinaryThreeCombatOracle.Seed(fixture.Store,prototype,6);
+                long documentRevision;using(var db=new MySqlConnection(sql)){db.Open();using var cmd=new MySqlCommand("SELECT COALESCE((SELECT revision FROM cn100_documents WHERE document_key='auction-mailbox'),0)",db);documentRevision=Convert.ToInt64(cmd.ExecuteScalar());}
+                var ownerRoster=Roster(sql,seed.AccountId);var entrySeed=new{SelectedId=seed.Id,Rows=ownerRoster,World=World(sql),Revision=Revision(sql),Mailbox=Mailbox(fixture.Store),DocumentRevision=documentRevision};
+                var route=new[]{0,1,3,4,2,4,5}.Select(index=>{uint map=Packets.DungeonRooms(3)[index];Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);return new{Index=index,Map=map,X=x,Y=y,Actors=Packets.BaseRoomMonsters(map).Select(actor=>actor.Item1).ToArray()};}).ToArray();
                 var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new ObservedStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
                 async Task Call(ushort op,byte[] body){stream.Clear();await(Task)dispatch.Invoke(game,[stream,s,"ordinary-three-network-failure-setup",op,body])!;}
                 async Task<JsonElement> Hit(string name,uint actor){stream.Clear();var row=Physical(sql,seed.Id);var selected=s.Selected;var world=World(sql);var runtime=NativeRoomLoadingOracle.View(s);var adventure=Adventure(s);var roster=Roster(sql,seed.AccountId);long revision=Revision(sql),faults=FaultCount(sql),now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var keys=s.GroundDrops.Keys.ToHashSet();string? failure=null;
@@ -147,7 +150,7 @@ internal static class NativeOrdinaryThreeNetworkOracle
                             if(s.KilledByMap.TryGetValue(map,out var killed)&&killed.Contains(actor.Item1))continue;
                             var command=await Hit($"ordinary3-{field}-{target}-attempt-{attempt}-map-{map}-actor-{actor.Item1}",actor.Item1);
                             if(command.GetProperty("FaultAfter").GetInt64()>command.GetProperty("FaultBefore").GetInt64()){
-                                ClearFault(sql);var repeat=await Hit($"ordinary3-{field}-{target}-repeat-after-fault",actor.Item1);families.Add(new{Name=$"ordinary3-{field}-{target}-boundary",Field=field,Target=target,SearchSessions=searched,Commands=new[]{command,repeat}});found=true;break;
+                                ClearFault(sql);var repeat=await Hit($"ordinary3-{field}-{target}-repeat-after-fault",actor.Item1);families.Add(new{Name=$"ordinary3-{field}-{target}-boundary",Field=field,Target=target,SearchSessions=searched,EntrySeed=entrySeed,Route=route,SelectBody=BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(row=>row.Id==seed.Id))),Commands=new[]{command,repeat}});found=true;break;
                             }
                             if(command.GetProperty("Failure").ValueKind!=JsonValueKind.Null)throw new InvalidDataException($"Unrelated original boundary failure: {command}");
                             if(field=="exp")throw new InvalidDataException("Original AddExp did not hit selective SQL trigger");

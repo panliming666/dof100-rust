@@ -279,11 +279,12 @@ jobs:
               parity ordinary3_network actual_csharp_ordinary_three_full_pickup_asset_and_journey_save_failures ordinary3-pickup-network-failures NATIVE_ORDINARY3_PICKUP_NETWORK_FAILURE_CSHARP_PASS CSHARP_ORDINARY3_PICKUP_NETWORK_FAILURE_SOURCE_PASS
               parity ordinary3_session_transaction actual_csharp_ordinary_three_session_publish_save_mail_adventure_source_order ordinary3-session-transaction NATIVE_ORDINARY3_SESSION_TRANSACTION_PASS CSHARP_ORDINARY3_NETWORK_SOURCE_PASS
               parity ordinary3_session_transaction actual_csharp_ordinary_three_session_sql_failures_partial_commits_and_disconnects ordinary3-session-failure-transaction NATIVE_ORDINARY3_SESSION_FAILURE_TRANSACTION_PASS CSHARP_ORDINARY3_NETWORK_FAILURE_SOURCE_PASS
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_combat_independent_stages_host_tcp ordinary3-combat-stage-host-tcp NATIVE_ORDINARY_COMBAT_STAGE_HOST_TCP_PASS CSHARP_ORDINARY3_NETWORK_FAILURE_SOURCE_PASS
               parity ordinary3_session_transaction actual_csharp_ordinary_three_session_selected_wallet_and_fixed_pool_authorities ordinary3-selected-authority-transaction NATIVE_ORDINARY3_SELECTED_AUTHORITY_TRANSACTION_PASS CSHARP_ORDINARY3_SELECTED_BOUNDARY_SOURCE_PASS
               parity ordinary3_session_transaction actual_csharp_ordinary_three_pickup_stale_selected_rejection_keeps_socket_and_assets ordinary3-pickup-selected-transaction NATIVE_ORDINARY3_PICKUP_SELECTED_TRANSACTION_PASS CSHARP_ORDINARY3_PICKUP_SELECTED_BOUNDARY_SOURCE_PASS
               parity ordinary3_session_transaction actual_csharp_ordinary_three_original_transport_failures_keep_each_prior_save ordinary3-publish-transaction NATIVE_ORDINARY3_PUBLISH_TRANSACTION_PASS CSHARP_ORDINARY3_PUBLISH_SOURCE_PASS
               parity ordinary3_session_transaction actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_new_grant ordinary3-receipt-transaction NATIVE_ORDINARY3_RECEIPT_TRANSACTION_PASS CSHARP_ORDINARY3_RECEIPT_SOURCE_PASS
-              test "$parity_count" = 14
+              test "$parity_count" = 15
               ;;
             cards)
               parity ordinary3_settlement actual_csharp_ordinary_three_settlement_card_pools_and_packet_components ordinary3-settlement-components RUST_ORDINARY3_SETTLEMENT_COMPONENT_SOURCE_PASS CSHARP_ORDINARY3_CARD_UI_SOURCE_PASS
