@@ -169,6 +169,7 @@ jobs:
           require_marker CSHARP_JOURNEY_RESTORE_SOURCE_PASS artifacts/auth/source.log
           parity selection_fragments actual_csharp_selection_legacy_fragment_collection_and_atomic_wallet selection-fragments NATIVE_SELECTION_FRAGMENTS_CSHARP_PASS
           parity selection_packets actual_csharp_selection_packets_all_frames_from_original_stage_rows selection-packets NATIVE_SELECTION_PACKETS_CSHARP_PASS
+          parity selection_packets actual_csharp_selection_packets_fixed_pool_runtime_and_foreign_serialization selection-fixed-packets NATIVE_SELECTION_FIXED_PACKETS_CSHARP_PASS
           parity selection_packets actual_csharp_selection_failed_saves_preserve_source_ack_and_continue_boundaries selection-failures NATIVE_SELECTION_FAILURES_CSHARP_PASS
           require_marker CSHARP_SELECTION_FAILURES_SOURCE_PASS artifacts/auth/source.log
           for marker in ORDINARY3_CARD_FLOW ORDINARY3_CARD_CYCLE ORDINARY3_CARD_SELECTION JOURNEY_CARD_HANDOFF ORDINARY3_PICKUP_LOAD_FAILURE ORDINARY3_NETWORK_GUARD SELECTION_FRAGMENTS SELECTION_PACKETS; do
