@@ -4033,9 +4033,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         crate::purify::visible_purify_events(services.activity_file.as_deref())
                             .map_err(db)?;
                     let portable_ready_at = session.purify_ready_at.clone();
+                    let phase = session.room_runtime.phase.clone();
                     let context = crate::purify::Context {
                         current_owner: owner,
-                        phase: &session.room_runtime.phase,
+                        phase: &phase,
                         now: (now / 1000) as i64,
                         tick: services.clock.monotonic_millis()?,
                         ordinary_channel: true,
