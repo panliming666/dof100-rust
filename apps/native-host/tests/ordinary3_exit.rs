@@ -63,7 +63,7 @@ fn actual_csharp_ordinary_three_exit_rest_titles_and_store_rejection() {
     let cases = source["Game"]["OrdinaryThreeExit"]["Cases"]
         .as_array()
         .unwrap();
-    assert_eq!(cases.len(), 20);
+    assert_eq!(cases.len(), 22);
     let mut rests = 0;
     let mut titles = 0;
     let mut failures = 0;
@@ -133,7 +133,7 @@ fn actual_csharp_ordinary_three_exit_rest_titles_and_store_rejection() {
         if actual.title_candidate.is_some() {
             titles += 1;
         }
-        if !context.rest_store_ok {
+        if !context.rest_store_ok && !context.title_store_ok {
             failures += 1;
             assert_eq!(
                 case["PhysicalBeforeRow"], case["PhysicalAfterRow"],
@@ -147,6 +147,35 @@ fn actual_csharp_ordinary_three_exit_rest_titles_and_store_rejection() {
                     .iter()
                     .any(|p| p.class == 1 && p.opcode == 42 && p.body == [1])
             );
+        }
+        if case["Variant"] == 20 {
+            assert!(actual.rest_candidate.is_some() && actual.title_candidate.is_some());
+            assert_eq!(actual.character.state().unwrap()["town_rest_seconds"], 600);
+            assert!(
+                actual
+                    .character
+                    .state()
+                    .unwrap()
+                    .get("title_actions")
+                    .is_none()
+            );
+            assert_eq!(actual.town_rest_reset, Some(600));
+        }
+        if case["Variant"] == 21 {
+            assert!(actual.rest_candidate.is_some() && actual.title_candidate.is_some());
+            assert!(
+                actual
+                    .character
+                    .state()
+                    .unwrap()
+                    .get("town_rest_seconds")
+                    .is_none()
+            );
+            assert_eq!(
+                actual.character.state().unwrap()["title_actions"]["6539"],
+                1
+            );
+            assert_eq!(actual.town_rest_reset, None);
         }
     }
     assert!(rests >= 8);
