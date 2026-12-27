@@ -552,25 +552,29 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
             "native-record" => {
                 if operation["ResetAuctionCache"].as_bool().unwrap_or(false) {
                     // Source explicitly clears its runtime auction cache when
-                    // importing this fixture. A fresh host mirrors that reset
-                    // without giving the production cache a SQL-reload path.
+                    // importing this fixture, without resetting its peer count.
+                    // Replace the disconnected listener with a fresh cache,
+                    // carrying the same logical instance's peer cursor so the
+                    // native login handshake remains byte-for-byte comparable.
+                    // The production cache has no SQL-reload control path.
                     drop(connection.take());
-                    town_game.take().unwrap().stop();
+                    let previous = town_game.take().unwrap();
                     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
                     town_address = listener.local_addr().unwrap();
                     town_game = Some(
-                        NativeGameServer::start_with_clock(
-                            listener,
-                            Arc::clone(&store),
-                            town_pending.clone(),
-                            NativeGameConfig {
-                                public_address: std::net::Ipv4Addr::LOCALHOST,
-                                relay_port: 20181,
-                                roster_slots: 50,
-                            },
-                            clock.clone(),
-                        )
-                        .unwrap(),
+                        previous
+                            .restart_with_clock(
+                                listener,
+                                Arc::clone(&store),
+                                town_pending.clone(),
+                                NativeGameConfig {
+                                    public_address: std::net::Ipv4Addr::LOCALHOST,
+                                    relay_port: 20181,
+                                    roster_slots: 50,
+                                },
+                                clock.clone(),
+                            )
+                            .unwrap(),
                     );
                 }
                 let row: CharacterRecord =

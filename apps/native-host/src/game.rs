@@ -37,6 +37,7 @@ pub struct NativeGameConfig {
 pub struct NativeGameServer {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    peer_counter: Arc<AtomicU32>,
 }
 struct Services {
     store: Arc<NativeMysqlStore>,
@@ -79,6 +80,48 @@ impl NativeGameServer {
         config: NativeGameConfig,
         clock: Arc<dyn HostClock>,
     ) -> io::Result<Self> {
+        Self::start_with_counter(
+            listener,
+            store,
+            pending,
+            config,
+            clock,
+            Arc::new(AtomicU32::new(0)),
+        )
+    }
+
+    /// Restart the closed listener for the same logical game instance, while
+    /// preserving its native connection cursor. The TCP parity harness uses
+    /// this only between disconnected sessions when importing an offline SQL
+    /// fixture and clearing the auction cache, just as the Source fixture does.
+    /// A normal independent start still begins with a fresh peer counter.
+    pub fn restart_with_clock(
+        mut self,
+        listener: TcpListener,
+        store: Arc<NativeMysqlStore>,
+        pending: Arc<PendingLogins>,
+        config: NativeGameConfig,
+        clock: Arc<dyn HostClock>,
+    ) -> io::Result<Self> {
+        self.shutdown();
+        Self::start_with_counter(
+            listener,
+            store,
+            pending,
+            config,
+            clock,
+            Arc::clone(&self.peer_counter),
+        )
+    }
+
+    fn start_with_counter(
+        listener: TcpListener,
+        store: Arc<NativeMysqlStore>,
+        pending: Arc<PendingLogins>,
+        config: NativeGameConfig,
+        clock: Arc<dyn HostClock>,
+        peer_counter: Arc<AtomicU32>,
+    ) -> io::Result<Self> {
         if !listener.local_addr()?.ip().is_loopback()
             || config.relay_port == 0
             || config.roster_slots > 50
@@ -110,8 +153,8 @@ impl NativeGameServer {
             auction: Mutex::new(None),
             pickup_rules,
         });
+        let peers = Arc::clone(&peer_counter);
         let handle = thread::spawn(move || {
-            let peers = AtomicU32::new(0);
             let mut clients = Vec::new();
             while !services.stop.load(Ordering::Acquire) {
                 match listener.accept() {
@@ -140,6 +183,7 @@ impl NativeGameServer {
         Ok(Self {
             stop,
             thread: Some(handle),
+            peer_counter,
         })
     }
     pub fn stop(mut self) {
