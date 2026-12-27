@@ -5,6 +5,11 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
+if(args.Length==2&&args[0]=="--skill-training"){
+    await NativeSkillTrainingOracle.Run(args[1]);
+    return;
+}
+
 if(args.Length==2&&args[0]=="--skill-edit"){
     await NativeSkillEditOracle.Run(args[1]);
     return;

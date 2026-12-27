@@ -1153,6 +1153,45 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                29 => {
+                    let result = crate::skill_training::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        session.account.as_deref(),
+                        &session.room_runtime.phase,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result.saved {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.roster = saved.snapshot.characters;
+                    }
+                    send(&mut writer, 1, 29, &result.ack)?;
+                    if let Some(row) = session
+                        .selected
+                        .as_ref()
+                        .filter(|r| session.account.as_deref() == Some(r.account_id.as_str()))
+                    {
+                        let snapshot = services
+                            .store
+                            .account_snapshot(&row.account_id)
+                            .map_err(db)?;
+                        let premium = crate::premium_state::PremiumView::read(
+                            &snapshot.globals,
+                            &row.account_id,
+                        )
+                        .map_err(db)?;
+                        let panel = crate::skills::skill19_body(
+                            row,
+                            crate::skills::NativeTpCatalog::pinned().map_err(db)?,
+                            premium.skill_contract((now / 1000) as i64),
+                        )
+                        .map_err(db)?;
+                        send(&mut writer, 0, 19, &panel)?;
+                    }
+                }
                 28 | 331 => {
                     let result = crate::skill_edit::execute(
                         &services.store,

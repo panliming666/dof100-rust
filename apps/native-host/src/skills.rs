@@ -31,6 +31,10 @@ impl NativeTpCatalog {
             .is_some_and(|skills| skills.contains_key(&id))
     }
 
+    pub(crate) fn costs(&self, job: u8, id: u32) -> Option<&[i32]> {
+        self.rows.get(&job)?.get(&id).map(Vec::as_slice)
+    }
+
     pub fn pinned() -> Result<&'static Self, StoreError> {
         PINNED
             .get_or_init(|| {
@@ -97,7 +101,7 @@ pub(crate) fn normalized_grow(row: &CharacterRecord) -> Result<u8, StoreError> {
 /// Original SkillBranches.Initial fallback from the same source grants,
 /// including branch cancellation and level/awakening floors. Retain original
 /// insertion order so duplicate-slot display and shortcut moves match source.
-fn starting_skills(row: &CharacterRecord) -> Result<Vec<(u32, u32, u32)>, StoreError> {
+pub(crate) fn starting_skills(row: &CharacterRecord) -> Result<Vec<(u32, u32, u32)>, StoreError> {
     let grow = normalized_grow(row)?;
     let branch = grow & 15;
     let stage = grow >> 4;
