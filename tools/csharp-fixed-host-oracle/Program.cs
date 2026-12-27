@@ -198,15 +198,21 @@ try{
         var beforeRoles=prior.Characters.ToDictionary(x=>JsonNode.Parse(x)!["Id"]!.GetValue<int>(),x=>x);
         var afterRoles=after.Characters.ToDictionary(x=>JsonNode.Parse(x)!["Id"]!.GetValue<int>(),x=>x);
         bool counts=Counts(prior,"full").SequenceEqual(Counts(after,"full")),token=Revision(after,"full")==Revision(prior,"full")+2&&fresh.FixedMaterialRevision!=oldSelected.FixedMaterialRevision,logical=fresh.StateJson==oldSelected.StateJson;
-        bool otherRaw=beforeRoles.Where(p=>p.Key!=external).All(p=>afterRoles[p.Key]==p.Value);
-        var a=JsonNode.Parse(beforeRoles[external])!.AsObject();var b=JsonNode.Parse(afterRoles[external])!.AsObject();
-        var aState=JsonNode.Parse(a["StateJson"]!.GetValue<string>())!;var bState=JsonNode.Parse(b["StateJson"]!.GetValue<string>())!;
-        a.Remove("StateJson");b.Remove("StateJson");bool externalSemantics=JsonNode.DeepEquals(a,b)&&JsonNode.DeepEquals(aState,bState);
-        File.WriteAllBytes(Path.Combine(dir,"source-aba-observed.json"),JsonSerializer.SerializeToUtf8Bytes(new{Before=prior,After=after,Selected=id,External=external,CountsEqual=counts,TokenChanged=token,SelectedLogicalEqual=logical,OtherRawEqual=otherRaw,ExternalSemantics=externalSemantics}));
-        Console.WriteLine($"SOURCE_FIXED_ABA counts={counts} token={token} selectedLogical={logical} otherRaw={otherRaw} externalSemantics={externalSemantics}");
-        if(!counts||!token||!logical||!otherRaw||!externalSemantics||!prior.Accounts.SequenceEqual(after.Accounts)||!prior.Documents.SequenceEqual(after.Documents))
-            throw new InvalidDataException("Original physical same-value fixed ABA must preserve selected raw/logical and other roles, external source semantic state unchanged");
-        operations.Add(new{Kind="external-aba",Peer="full-aba",Selected=id,External=external,Owner="full",Now=Now(),Before=prior,After=after});
+        int lexical=roles["full"][1].Id;
+        bool otherRaw=beforeRoles.Where(p=>p.Key!=lexical).All(p=>afterRoles[p.Key]==p.Value);
+        var a=JsonNode.Parse(beforeRoles[lexical])!.AsObject();var b=JsonNode.Parse(afterRoles[lexical])!.AsObject();
+        var aRaw=a["StateJson"]!.GetValue<string>();var bRaw=b["StateJson"]!.GetValue<string>();
+        var aState=JsonNode.Parse(aRaw)!;var bState=JsonNode.Parse(bRaw)!;
+        a.Remove("StateJson");b.Remove("StateJson");
+        // Source actual shared fixed projection SaveFile serializes the old
+        // same-account lexical key once. The source artifact proved this is
+        // the only changed physical role, not the selected or external payer.
+        bool lexicalOnly=aRaw.Contains("\\u0069nventory")&&aRaw.Replace("\"\\u0069nventory\"","\"inventory\"")==bRaw&&JsonNode.DeepEquals(a,b)&&JsonNode.DeepEquals(aState,bState);
+        File.WriteAllBytes(Path.Combine(dir,"source-aba-observed.json"),JsonSerializer.SerializeToUtf8Bytes(new{Before=prior,After=after,Selected=id,External=external,Lexical=lexical,CountsEqual=counts,TokenChanged=token,SelectedLogicalEqual=logical,OtherRawEqual=otherRaw,LexicalOnly=lexicalOnly}));
+        Console.WriteLine($"SOURCE_FIXED_ABA counts={counts} token={token} selectedLogical={logical} otherRaw={otherRaw} lexicalOnly={lexicalOnly}");
+        if(!counts||!token||!logical||!otherRaw||!lexicalOnly||!prior.Accounts.SequenceEqual(after.Accounts)||!prior.Documents.SequenceEqual(after.Documents))
+            throw new InvalidDataException("Original same-value ABA exact selected raw/logical preserved, only actual old lexical role key canonicalizes at the source write");
+        operations.Add(new{Kind="external-aba",Peer="full-aba",Selected=id,External=external,Lexical=lexical,Owner="full",Now=Now(),Before=prior,After=after});
         await CheckMove(c,"full-aba",id,"same-value-stale-fixed-token-refuses-ordinary-move",false);
         await Release(c,"full-aba");await Select(c,2,"full-aba","full");
         await CheckMove(c,"full-aba",id,"source-fresh-hidden-token-allows-ordinary-move",true);

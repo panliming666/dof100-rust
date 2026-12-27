@@ -317,13 +317,17 @@ fn replay_aba(sql: &mut Conn, op: &Value) {
         wanted, source_new,
         "actual source changed only owner fixed token"
     );
-    // A separate real source grant/consume may reserialize the role on which
-    // it ran. The selected stale role and every other physical row stay exact.
-    // Replay only the actual external raw change, CAS-checked against the
-    // identical source prior, and never change other original asset state.
+    // Source's actual shared material writer canonicalized a single old
+    // inventory property spelling in an uninvolved same-owner archived role.
+    // The selected and actual external payer both remain byte-identical.
+    // Import exactly this observed source raw delta in the isolated fixture,
+    // CAS checking the same original row. No asset/semantic change is allowed.
     let external = op["External"].as_u64().unwrap() as u16;
     let selected = op["Selected"].as_u64().unwrap() as u16;
+    let lexical = op["Lexical"].as_u64().unwrap() as u16;
     assert_ne!(external, selected);
+    assert_ne!(external, lexical);
+    assert_ne!(selected, lexical);
     let records = |snapshot: &Value| {
         snapshot["Characters"]
             .as_array()
@@ -344,7 +348,7 @@ fn replay_aba(sql: &mut Conn, op: &Value) {
     let native_records = records(&before);
     assert_eq!(old_records.len(), new_records.len());
     for (id, raw) in &old_records {
-        if *id != external {
+        if *id != lexical {
             assert_eq!(
                 new_records.get(id),
                 Some(raw),
@@ -352,15 +356,20 @@ fn replay_aba(sql: &mut Conn, op: &Value) {
             );
         }
     }
-    let old_external: CharacterRecord = serde_json::from_str(&old_records[&external]).unwrap();
-    let new_external: CharacterRecord = serde_json::from_str(&new_records[&external]).unwrap();
-    assert_eq!(old_external.state().unwrap(), new_external.state().unwrap());
-    let mut expected_external = old_external.clone();
-    expected_external.state_json = new_external.state_json.clone();
-    assert_eq!(expected_external, new_external);
+    let old_lexical: CharacterRecord = serde_json::from_str(&old_records[&lexical]).unwrap();
+    let new_lexical: CharacterRecord = serde_json::from_str(&new_records[&lexical]).unwrap();
+    assert_eq!(old_lexical.account_id, owner);
+    assert_eq!(new_lexical.account_id, owner);
+    assert_eq!(old_lexical.state().unwrap(), new_lexical.state().unwrap());
+    let mut expected_lexical = old_lexical.clone();
+    assert!(expected_lexical.state_json.contains(r#""\u0069nventory""#));
+    expected_lexical.state_json = expected_lexical
+        .state_json
+        .replace(r#""\u0069nventory""#, "\"inventory\"");
+    assert_eq!(expected_lexical, new_lexical);
     assert_eq!(
-        native_records[&external], old_records[&external],
-        "exact physical external source row CAS prior"
+        native_records[&lexical], old_records[&lexical],
+        "exact physical old lexical source row CAS prior"
     );
     assert_eq!(op["Before"]["Accounts"], op["After"]["Accounts"]);
     assert_eq!(op["Before"]["Documents"], op["After"]["Documents"]);
@@ -371,8 +380,8 @@ fn replay_aba(sql: &mut Conn, op: &Value) {
     let mut updated = g;
     updated["AccountFixedMaterials"][owner]["Revision"] = json!(revision + 2);
     sql.query_drop("START TRANSACTION").unwrap();
-    if old_records[&external] != new_records[&external] {
-        sql.exec_drop("UPDATE cn100_characters SET snapshot_json=:next WHERE character_id=:id AND account_id=:owner AND snapshot_json=:old",params!{"next"=>&new_records[&external],"id"=>external,"owner"=>owner,"old"=>&old_records[&external]}).unwrap();
+    if old_records[&lexical] != new_records[&lexical] {
+        sql.exec_drop("UPDATE cn100_characters SET snapshot_json=:next WHERE character_id=:id AND account_id=:owner AND snapshot_json=:old",params!{"next"=>&new_records[&lexical],"id"=>lexical,"owner"=>owner,"old"=>&old_records[&lexical]}).unwrap();
         assert_eq!(
             sql.affected_rows(),
             1,
@@ -387,7 +396,7 @@ fn replay_aba(sql: &mut Conn, op: &Value) {
     sql.query_drop("COMMIT").unwrap();
     let after = snapshot(sql);
     let mut expected_records = native_records;
-    expected_records.insert(external, new_records[&external].clone());
+    expected_records.insert(lexical, new_records[&lexical].clone());
     assert_eq!(records(&after), expected_records);
     assert_eq!(after["Accounts"], before["Accounts"]);
     assert_eq!(after["Documents"], before["Documents"]);
