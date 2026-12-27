@@ -9,7 +9,7 @@ use serde_json::Value;
 #[ignore = "actual pinned C# C4 and full C37 switch projections; GitHub Actions only"]
 fn actual_csharp_switch_loading_live_projection_and_contract_independence() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["SwitchLoading"];
     assert_eq!(

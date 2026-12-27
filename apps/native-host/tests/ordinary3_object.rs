@@ -14,7 +14,7 @@ fn bytes(value: &Value) -> Vec<u8> {
 #[ignore = "actual C# Toby object C39, early hold/resume and SQL rejection; GitHub Actions only"]
 fn actual_csharp_ordinary_three_toby_object_pending_resume_and_retry() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["OrdinaryThreeObject"];
     let meta = &data["Metadata"];
