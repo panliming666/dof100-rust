@@ -127,6 +127,11 @@ pub struct TutorialBootstrapContext<'a> {
 #[serde(rename_all = "PascalCase")]
 pub struct TutorialRuntime {
     pub phase: &'static str,
+    pub town: u32,
+    pub area: u32,
+    pub x: i32,
+    pub y: i32,
+    pub dir: u8,
     pub dungeon_id: u32,
     pub dungeon_difficulty: u8,
     pub map_id: u32,
@@ -193,7 +198,10 @@ pub fn plan_bootstrap(
     // auto-mission definitions. PrepareQuestDungeon therefore only reconciles
     // the source daily/fatigue state; tutorial entry never debits fatigue.
     let mut character = row.clone();
-    character.state_json = normalize_fatigue(&state, context.now)?.to_string();
+    let normalized = normalize_fatigue(&state, context.now)?;
+    if normalized != state {
+        character.state_json = normalized.to_string();
+    }
     let fatigue = ordinary_selection_bodies(&character, context.now, context.legacy_room)?
         .fatigue36
         .to_vec();
@@ -220,6 +228,11 @@ pub fn plan_bootstrap(
     let location = context.location;
     let runtime = TutorialRuntime {
         phase: "DungeonSelect",
+        town: location.town,
+        area: location.area,
+        x: location.x,
+        y: location.y,
+        dir: location.direction,
         dungeon_id: route.dungeon,
         dungeon_difficulty: 0,
         map_id: dungeon.first_map,
