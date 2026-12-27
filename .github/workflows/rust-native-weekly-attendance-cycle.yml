@@ -2,7 +2,7 @@ name: Native weekly attendance cycle supported routes source parity
 
 on:
   push:
-    branches: ['ci/weekly-attendance-cycle-*', 'integration/prd-*-candidate-*']
+    branches: ['ci/weekly-attendance-cycle-*', 'ci/adventure-day-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-weekly-attendance-cycle-oracle/**'

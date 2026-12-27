@@ -1646,48 +1646,9 @@ where
 {
     let row = cached(result)?.clone();
     let snapshot = &result.state.snapshot;
-    let previous = snapshot
-        .globals
-        .get("AdventureAccounts")
-        .and_then(|v| v.get(&row.account_id));
-    let mut account = crate::adventure_account::normalized_account(previous, now)
+    let globals = crate::adventure_day::arad_globals(snapshot, now, entropy)
         .map_err(|e| fault(SelectionServiceStage::AradSave, e))?;
-    let state = crate::arad_state::AradAccountState::read_native(account["AradState"].as_str())
-        .map_err(|e| fault(SelectionServiceStage::AradSave, e))?;
-    let catalog = crate::arad_catalog::AradCatalog::pinned()
-        .map_err(|e| fault(SelectionServiceStage::AradSave, e))?;
-    let mut state =
-        crate::arad_roster::synchronize_owned(&state, &snapshot.characters, catalog, now)
-            .map_err(|e| fault(SelectionServiceStage::AradSave, e))?;
-    let today =
-        i32::try_from(dof100_domain::FatigueDay::from_unix_seconds(now).ordinal() + 719_162)
-            .map_err(|_| fault(SelectionServiceStage::AradSave, StoreError::InvalidRecord))?;
-    crate::arad_progress::rollover_gabriel(&mut state, today);
-    state.campaign = match entropy {
-        Some(entropy) => crate::arad_progress::advance_campaign_observed(
-            &state.campaign,
-            catalog,
-            now,
-            true,
-            entropy,
-        ),
-        None => crate::arad_progress::advance_campaign(&state.campaign, catalog, now, true),
-    }
-    .map_err(|e| fault(SelectionServiceStage::AradSave, e))?;
-    account["AradState"] = json!(
-        serde_json::to_string(&state)
-            .map_err(|_| fault(SelectionServiceStage::AradSave, StoreError::InvalidRecord))?
-    );
-    account = crate::adventure_account::account_challenges(previous, &account, now)
-        .map_err(|e| fault(SelectionServiceStage::AradSave, e))?;
-    let attempted = previous != Some(&account);
-    let mut globals = snapshot.globals.clone();
-    if attempted {
-        if globals.get("AdventureAccounts").is_none() {
-            globals["AdventureAccounts"] = json!({});
-        }
-        globals["AdventureAccounts"][&row.account_id] = account;
-    }
+    let attempted = globals != snapshot.globals;
     world_save(
         store,
         result,

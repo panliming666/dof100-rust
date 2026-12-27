@@ -3,6 +3,7 @@ pub mod account_cargo;
 pub mod activity_routes;
 pub mod adventure;
 pub mod adventure_account;
+pub mod adventure_day;
 pub mod adventure_session;
 pub mod arad_catalog;
 pub mod arad_packets;

@@ -157,6 +157,7 @@ pub enum OrdinaryStage {
     Mail99,
     Expert205,
     AdventureSave,
+    AdventureDay(crate::adventure_day::Stage),
     AdventurePublish,
     SettlementRevive32,
     SettlementAdopted,
@@ -1144,6 +1145,31 @@ where
             OrdinaryStage::AdventureSave,
             StoreError::InvalidRecord,
         ));
+    }
+    if result.state.adventure.day
+        < crate::journey::service_day(now).map_err(|e| failure(OrdinaryStage::AdventureSave, e))?
+        && result.state.adventure.owner == result.state.character.id
+        && before.id == result.state.character.id
+    {
+        let row = result.state.character.clone();
+        let mut day = crate::adventure_day::DayState {
+            snapshot: result.state.snapshot.clone(),
+            cache: result.state.adventure.clone(),
+        };
+        let outcome =
+            crate::adventure_day::refresh(store, &mut day, &row, now, |stage, state, packets| {
+                result.state.snapshot = state.snapshot.clone();
+                result.state.adventure = state.cache.clone();
+                publisher(OrdinaryPublication {
+                    stage: OrdinaryStage::AdventureDay(stage),
+                    state: result.state.clone(),
+                    packets: packets.to_vec(),
+                })
+            });
+        result.state.snapshot = day.snapshot;
+        result.state.adventure = day.cache;
+        outcome.map_err(|e| failure(OrdinaryStage::AdventureDay(e.stage), e.error))?;
+        return Ok(());
     }
     if !crate::ordinary3_network::adventure_sync_needed(
         before,

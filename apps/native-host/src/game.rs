@@ -365,6 +365,7 @@ struct DispatchPost {
     body: Vec<u8>,
     now: u64,
     fatigue_before: Option<CharacterRecord>,
+    adventure_before: Option<u16>,
 }
 
 fn registered_rest_ids(session: &Session, services: &Services) -> io::Result<Vec<u16>> {
@@ -1358,6 +1359,18 @@ fn run_ordinary_three(
         || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
         |publication| {
             adopt_ordinary(session, &publication.state)?;
+            if let crate::ordinary3_session::OrdinaryStage::AdventureDay(stage) = publication.stage
+            {
+                share_adventure_day_stage(
+                    session,
+                    services,
+                    stage,
+                    &publication.state.snapshot,
+                    &publication.state.adventure,
+                    (now / 1000) as i64,
+                )
+                .map_err(|_| StoreError::Unavailable)?;
+            }
             *auction = publication.state.auction;
             for packet in publication.packets {
                 observe_full_rest_profile(session, services, &packet)
@@ -1540,6 +1553,20 @@ fn run_ordinary_card_dispatch(
         |publication| {
             adopt_ordinary(session, &publication.state.ordinary)?;
             session.rest_cache = publication.state.rest;
+            if let crate::ordinary3_card_dispatch::CardDispatchStage::Common(
+                crate::ordinary3_session::OrdinaryStage::AdventureDay(stage),
+            ) = publication.stage
+            {
+                share_adventure_day_stage(
+                    session,
+                    services,
+                    stage,
+                    &publication.state.ordinary.snapshot,
+                    &publication.state.ordinary.adventure,
+                    (now / 1000) as i64,
+                )
+                .map_err(|_| StoreError::Unavailable)?;
+            }
             *auction = publication.state.ordinary.auction;
             for packet in publication.packets {
                 writer
@@ -2529,6 +2556,136 @@ fn share_account_profile(
     Ok(())
 }
 
+fn share_adventure_day_stage(
+    session: &Session,
+    services: &Services,
+    stage: crate::adventure_day::Stage,
+    snapshot: &crate::store::NativeAccountSnapshot,
+    cache: &crate::adventure_session::AdventureSession,
+    now: i64,
+) -> io::Result<()> {
+    use crate::adventure_day::Stage;
+    if stage == Stage::ShareProfile {
+        return share_account_profile(session, services, snapshot, now);
+    }
+    if stage != Stage::ShareChallenges {
+        return Ok(());
+    }
+    let peers = {
+        let online = services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?;
+        let endpoints = services
+            .peer_endpoints
+            .lock()
+            .map_err(|_| io::Error::other("peer registry lock"))?;
+        snapshot
+            .characters
+            .iter()
+            .filter_map(|r| {
+                if r.account_id != snapshot.account.id {
+                    return None;
+                }
+                let peer = *online.get(&r.id)?;
+                if peer == session.peer {
+                    return None;
+                }
+                Some((r.id, Arc::clone(endpoints.get(&peer)?)))
+            })
+            .collect::<Vec<_>>()
+    };
+    for (id, endpoint) in peers {
+        let Some(binding) = endpoint.binding().map_err(db)? else {
+            continue;
+        };
+        if binding.account != snapshot.account.id || binding.character != id {
+            continue;
+        }
+        if let Err(error) = endpoint.share_day_challenges(&binding, &cache.challenges) {
+            if endpoint.writer.retired() {
+                services
+                    .peer_delivery_failures
+                    .fetch_add(1, Ordering::AcqRel);
+                endpoint.retire();
+            } else {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+fn refresh_adventure_day(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    before: Option<u16>,
+    now: u64,
+) -> io::Result<()> {
+    if !current_town_owner(session, services)? {
+        return Ok(());
+    }
+    let Some(row) = session.selected.clone().filter(|r| Some(r.id) == before) else {
+        return Ok(());
+    };
+    let Some(cache) = session
+        .endpoint
+        .adventure()
+        .map_err(db)?
+        .filter(|a| a.owner == row.id)
+    else {
+        return Ok(());
+    };
+    let now = (now / 1000) as i64;
+    if cache.day >= crate::journey::service_day(now).map_err(db)? {
+        return Ok(());
+    }
+    // Original time/expedition refresh has a separate active-run domain.
+    // Keep it fail-closed rather than processing a partial day refresh.
+    if session.arad_refresh_at > 0 && now >= session.arad_refresh_at {
+        return Err(db(StoreError::InvalidRecord));
+    }
+    let mut state = crate::adventure_day::DayState {
+        snapshot: services
+            .store
+            .account_snapshot(&row.account_id)
+            .map_err(db)?,
+        cache,
+    };
+    let outcome = crate::adventure_day::refresh(
+        &services.store,
+        &mut state,
+        &row,
+        now,
+        |stage, view, packets| {
+            session.owner_snapshot = Some(view.snapshot.clone());
+            session.endpoint.set_adventure(Some(view.cache.clone()))?;
+            share_adventure_day_stage(session, services, stage, &view.snapshot, &view.cache, now)
+                .map_err(|_| StoreError::Unavailable)?;
+            for p in packets {
+                writer
+                    .write_packet(
+                        MessageKey {
+                            class: p.class,
+                            opcode: p.opcode,
+                        },
+                        &p.body,
+                        p.compressed,
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
+            }
+            Ok(())
+        },
+    );
+    session.owner_snapshot = Some(state.snapshot);
+    session
+        .endpoint
+        .set_adventure(Some(state.cache))
+        .map_err(db)?;
+    outcome.map_err(|e| db(e.error))?;
+    Ok(())
+}
+
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
     let remote_ip = stream.peer_addr()?.ip();
     stream.set_nodelay(true)?;
@@ -2612,6 +2769,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                     journey_time(&mut session, services, post.now, false, false)?;
                 }
+                refresh_adventure_day(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    post.adventure_before,
+                    post.now,
+                )?;
                 finish_town_appearance(
                     &mut writer,
                     &mut session,
@@ -2697,6 +2861,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 body: packet.body.clone(),
                 now,
                 fatigue_before: None,
+                adventure_before: session.selected.as_ref().map(|r| r.id),
             });
             refresh_daily_before_command(&mut writer, &mut session, services, (now / 1000) as i64)?;
             refresh_completion_projection(

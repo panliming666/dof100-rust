@@ -187,6 +187,41 @@ impl PeerEndpoint {
             state.rest_profile_tick = None;
         }
     }
+    /// Source ShareChallenges sends the complete changed account list to
+    /// each currently bound sibling, not a per-role receipt or foreign peer.
+    pub(crate) fn share_day_challenges(
+        &self,
+        binding: &OwnerBinding,
+        body: &[u8],
+    ) -> io::Result<bool> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("online publication state"))?;
+        if state.binding.as_ref() != Some(binding) || self.writer.retired() {
+            return Ok(false);
+        }
+        let Some(cache) = state
+            .adventure
+            .as_mut()
+            .filter(|c| c.owner == binding.character)
+        else {
+            return Ok(false);
+        };
+        if cache.challenges == body {
+            return Ok(false);
+        }
+        self.writer.write_packet(
+            MessageKey {
+                class: 0,
+                opcode: 1763,
+            },
+            body,
+            false,
+        )?;
+        cache.challenges = body.to_vec();
+        Ok(true)
+    }
     /// Only an unchanged-level account profile (including C4 and Journey coin
     /// materials) is admitted here. A changed adventure level needs the separate actor/
     /// skill publication and must not be misrepresented as this narrow flow.
