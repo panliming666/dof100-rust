@@ -317,7 +317,51 @@ fn replay_aba(sql: &mut Conn, op: &Value) {
         wanted, source_new,
         "actual source changed only owner fixed token"
     );
-    assert_eq!(op["Before"]["Characters"], op["After"]["Characters"]);
+    // A separate real source grant/consume may reserialize the role on which
+    // it ran. The selected stale role and every other physical row stay exact.
+    // Replay only the actual external raw change, CAS-checked against the
+    // identical source prior, and never change other original asset state.
+    let external = op["External"].as_u64().unwrap() as u16;
+    let selected = op["Selected"].as_u64().unwrap() as u16;
+    assert_ne!(external, selected);
+    let records = |snapshot: &Value| {
+        snapshot["Characters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                (
+                    serde_json::from_str::<CharacterRecord>(v.as_str().unwrap())
+                        .unwrap()
+                        .id,
+                    v.as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let old_records = records(&op["Before"]);
+    let new_records = records(&op["After"]);
+    let native_records = records(&before);
+    assert_eq!(old_records.len(), new_records.len());
+    for (id, raw) in &old_records {
+        if *id != external {
+            assert_eq!(
+                new_records.get(id),
+                Some(raw),
+                "source other role raw unchanged"
+            );
+        }
+    }
+    let old_external: CharacterRecord = serde_json::from_str(&old_records[&external]).unwrap();
+    let new_external: CharacterRecord = serde_json::from_str(&new_records[&external]).unwrap();
+    assert_eq!(old_external.state().unwrap(), new_external.state().unwrap());
+    let mut expected_external = old_external.clone();
+    expected_external.state_json = new_external.state_json.clone();
+    assert_eq!(expected_external, new_external);
+    assert_eq!(
+        native_records[&external], old_records[&external],
+        "exact physical external source row CAS prior"
+    );
     assert_eq!(op["Before"]["Accounts"], op["After"]["Accounts"]);
     assert_eq!(op["Before"]["Documents"], op["After"]["Documents"]);
     assert_eq!(
@@ -327,6 +371,14 @@ fn replay_aba(sql: &mut Conn, op: &Value) {
     let mut updated = g;
     updated["AccountFixedMaterials"][owner]["Revision"] = json!(revision + 2);
     sql.query_drop("START TRANSACTION").unwrap();
+    if old_records[&external] != new_records[&external] {
+        sql.exec_drop("UPDATE cn100_characters SET snapshot_json=:next WHERE character_id=:id AND account_id=:owner AND snapshot_json=:old",params!{"next"=>&new_records[&external],"id"=>external,"owner"=>owner,"old"=>&old_records[&external]}).unwrap();
+        assert_eq!(
+            sql.affected_rows(),
+            1,
+            "apply only source observed external raw reserialization"
+        );
+    }
     sql.exec_drop(
         "UPDATE cn100_world SET revision=:rev,globals_json=:globals WHERE singleton=1",
         params! {"rev"=>before["Revision"].as_i64().unwrap()+2,"globals"=>updated.to_string()},
@@ -334,7 +386,9 @@ fn replay_aba(sql: &mut Conn, op: &Value) {
     .unwrap();
     sql.query_drop("COMMIT").unwrap();
     let after = snapshot(sql);
-    assert_eq!(after["Characters"], before["Characters"]);
+    let mut expected_records = native_records;
+    expected_records.insert(external, new_records[&external].clone());
+    assert_eq!(records(&after), expected_records);
     assert_eq!(after["Accounts"], before["Accounts"]);
     assert_eq!(after["Documents"], before["Documents"]);
     assert_source_assets(&after, &op["After"]);
@@ -590,7 +644,7 @@ fn actual_csharp_fixed_host_through_native_tcp() {
     assert_eq!(cases, source["Cases"].as_u64().unwrap() as usize);
     assert_eq!(cases, 2);
     assert_eq!(selects, source["Selects"].as_u64().unwrap() as usize);
-    assert_eq!(selects, 9);
+    assert_eq!(selects, 10);
     drop(peers);
     game.stop();
     auth.stop();

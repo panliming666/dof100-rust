@@ -73,9 +73,9 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_FIXED_HOST_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/fixed-host/source.json"
           dotnet run --project tools/csharp-fixed-host-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_FIXED_HOST_SOURCE_JSON" 2>&1 | tee artifacts/fixed-host/source.log
-          grep -q 'CSHARP_FIXED_HOST_SOURCE_PASS cases=2 selects=9 producers=50 slots=12 TCP=actual SQL=actual' artifacts/fixed-host/source.log
+          grep -q 'CSHARP_FIXED_HOST_SOURCE_PASS cases=2 selects=10 producers=50 slots=12 TCP=actual SQL=actual' artifacts/fixed-host/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib game::game_skill_owner_proof::fixed_host_proof::actual_csharp_fixed_host_through_native_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/fixed-host/rust.log
-          grep -Eq 'NATIVE_FIXED_HOST_CSHARP_PASS cases=2 selects=9 frames=[0-9]+ producers=50 slots=12 actual_http_tcp=true' artifacts/fixed-host/rust.log
+          grep -Eq 'NATIVE_FIXED_HOST_CSHARP_PASS cases=2 selects=10 frames=[0-9]+ producers=50 slots=12 actual_http_tcp=true' artifacts/fixed-host/rust.log
           grep -q 'test result: ok. 1 passed' artifacts/fixed-host/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

@@ -32,7 +32,7 @@ long[] fixedIds=[3033,3034,3035,3036,3037,3262,10100115,10100116,10099773,100997
 foreach(string owner in modes){
     if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("Fresh fixed pool account");
     var rows=roles[owner]=[];
-    for(int slot=0;slot<(owner=="full"?3:1);slot++){
+    for(int slot=0;slot<(owner=="full"?4:1);slot++){
         var row=store.CreateCharacter(owner,$"固定材料{roles.Count:D2}{slot:D2}",0,slot,0)!;
         var state=JsonNode.Parse(row.StateJson)!.AsObject();state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();state["gold"]=123456;state["level"]=60;state["exp"]=CharStore.TotalExpForLevel(60);
         state["inventory"]=new JsonArray(new JsonArray(65,6002,6),new JsonArray(121,3027,3));
@@ -159,7 +159,7 @@ try{
 using(var sql=new MySqlConnection(connection)){
     sql.Open();
     foreach(var owner in modes)foreach(var r in roles[owner]){
-        if(owner=="full"&&r.Id==roles[owner][2].Id)continue;
+        if(owner=="full"&&(r.Id==roles[owner][2].Id||r.Id==roles[owner][3].Id))continue;
         using var read=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=@id",sql);read.Parameters.AddWithValue("id",r.Id);
         var physical=JsonNode.Parse((string)read.ExecuteScalar()!)!.AsObject();var state=JsonNode.Parse(physical["StateJson"]!.GetValue<string>())!.AsObject();
         state["inventory"]!.AsArray().Add(new JsonArray(67,10302653,1));state["adventure_item_expiry"]=new JsonObject{["67"]=new JsonArray(10302653,DateTimeOffset.UtcNow.ToUnixTimeSeconds()-86400)};
@@ -190,22 +190,30 @@ async Task CheckMove(NativeClient c,string label,int id,string name,bool allowed
 try{
     foreach(string owner in modes){using var c=await Open(owner,owner);for(int slot=0;slot<roles[owner].Count;slot++){await Select(c,slot,owner,owner);await Release(c,owner);}}
     using(var c=await Open("full","full-aba")){
-        int id=roles["full"][0].Id;await Select(c,0,"full-aba","full");
+        int id=roles["full"][2].Id,external=roles["full"][3].Id;await Select(c,2,"full-aba","full");
         var prior=Capture();var current=store.FindCharacter(id)!;var live=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",Hidden)!.GetValue(game)!;var oldSelected=live[id].Selected!;
         if(oldSelected.FixedMaterialRevision!=current.FixedMaterialRevision)throw new InvalidDataException("Source selected initial token");
-        Grant("full",4,2,1);Grant("full",4,2,1,true);
+        Grant("full",4,3,1);Grant("full",4,3,1,true);
         var after=Capture();var fresh=store.FindCharacter(id)!;
-        if(!Counts(prior,"full").SequenceEqual(Counts(after,"full"))||Revision(after,"full")!=Revision(prior,"full")+2||fresh.FixedMaterialRevision==oldSelected.FixedMaterialRevision||fresh.StateJson!=oldSelected.StateJson||
-            !prior.Characters.SequenceEqual(after.Characters)||!prior.Accounts.SequenceEqual(after.Accounts)||!prior.Documents.SequenceEqual(after.Documents))
-            throw new InvalidDataException("Original physical same-value fixed ABA must preserve raw roles and change hidden token");
-        operations.Add(new{Kind="external-aba",Peer="full-aba",Selected=id,Owner="full",Now=Now(),Before=prior,After=after});
+        var beforeRoles=prior.Characters.ToDictionary(x=>JsonNode.Parse(x)!["Id"]!.GetValue<int>(),x=>x);
+        var afterRoles=after.Characters.ToDictionary(x=>JsonNode.Parse(x)!["Id"]!.GetValue<int>(),x=>x);
+        bool counts=Counts(prior,"full").SequenceEqual(Counts(after,"full")),token=Revision(after,"full")==Revision(prior,"full")+2&&fresh.FixedMaterialRevision!=oldSelected.FixedMaterialRevision,logical=fresh.StateJson==oldSelected.StateJson;
+        bool otherRaw=beforeRoles.Where(p=>p.Key!=external).All(p=>afterRoles[p.Key]==p.Value);
+        var a=JsonNode.Parse(beforeRoles[external])!.AsObject();var b=JsonNode.Parse(afterRoles[external])!.AsObject();
+        var aState=JsonNode.Parse(a["StateJson"]!.GetValue<string>())!;var bState=JsonNode.Parse(b["StateJson"]!.GetValue<string>())!;
+        a.Remove("StateJson");b.Remove("StateJson");bool externalSemantics=JsonNode.DeepEquals(a,b)&&JsonNode.DeepEquals(aState,bState);
+        File.WriteAllBytes(Path.Combine(dir,"source-aba-observed.json"),JsonSerializer.SerializeToUtf8Bytes(new{Before=prior,After=after,Selected=id,External=external,CountsEqual=counts,TokenChanged=token,SelectedLogicalEqual=logical,OtherRawEqual=otherRaw,ExternalSemantics=externalSemantics}));
+        Console.WriteLine($"SOURCE_FIXED_ABA counts={counts} token={token} selectedLogical={logical} otherRaw={otherRaw} externalSemantics={externalSemantics}");
+        if(!counts||!token||!logical||!otherRaw||!externalSemantics||!prior.Accounts.SequenceEqual(after.Accounts)||!prior.Documents.SequenceEqual(after.Documents))
+            throw new InvalidDataException("Original physical same-value fixed ABA must preserve selected raw/logical and other roles, external source semantic state unchanged");
+        operations.Add(new{Kind="external-aba",Peer="full-aba",Selected=id,External=external,Owner="full",Now=Now(),Before=prior,After=after});
         await CheckMove(c,"full-aba",id,"same-value-stale-fixed-token-refuses-ordinary-move",false);
-        await Release(c,"full-aba");await Select(c,0,"full-aba","full");
+        await Release(c,"full-aba");await Select(c,2,"full-aba","full");
         await CheckMove(c,"full-aba",id,"source-fresh-hidden-token-allows-ordinary-move",true);
         await Release(c,"full-aba");await Select(c,1,"full-aba","full");await Release(c,"full-aba");
     }
 }finally{await StopGame();}
-if(cases!=2||selects!=9||producers.Count!=50)throw new InvalidDataException("Source incomplete full fixed host cases="+cases+" selects="+selects+" producers="+producers.Count);
+if(cases!=2||selects!=10||producers.Count!=50)throw new InvalidDataException("Source incomplete full fixed host cases="+cases+" selects="+selects+" producers="+producers.Count);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Initial=initial,Producers=producers,Operations=operations,FixedIds=fixedIds,Cases=cases,Selects=selects,SourceCommit=Pin,RustCommit=rust,Complete=true}));
 Console.WriteLine($"CSHARP_FIXED_HOST_SOURCE_PASS cases={cases} selects={selects} producers={producers.Count} slots={fixedIds.Length} TCP=actual SQL=actual");
 record PhysicalDocument(string Key,long Revision,string Raw);
