@@ -114,8 +114,12 @@ fn seed(sql: &mut Conn, account: &AccountRecord, case: &Value) {
     .unwrap();
 }
 fn state(store: &NativeMysqlStore, account: &AccountRecord, case: &Value) -> OrdinarySessionState {
-    let character: CharacterRecord =
-        serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+    let character: CharacterRecord = serde_json::from_value(
+        case.get("SelectedBefore")
+            .unwrap_or(&case["PhysicalBeforeRow"])
+            .clone(),
+    )
+    .unwrap();
     let snapshot = store.account_snapshot(&account.id).unwrap();
     let now = case["Now"].as_i64().unwrap();
     let old = &case["AdventureBefore"];
@@ -575,5 +579,175 @@ fn actual_csharp_ordinary_three_session_sql_failures_partial_commits_and_disconn
     assert_eq!((count, closed, caught, disconnected), (26, 8, 8, 2));
     println!(
         "NATIVE_ORDINARY3_SESSION_FAILURE_TRANSACTION_PASS cases={count} close-after-prefix={closed} source-caught-saves={caught} publisher-disconnects={disconnected} no-atomic-XP-wear=true"
+    );
+}
+#[test]
+#[ignore = "actual original stale Selected wallet and positive fixed-material views at original Find/Commit return points; Actions only"]
+fn actual_csharp_ordinary_three_session_selected_wallet_and_fixed_pool_authorities() {
+    let source = source();
+    let cases = source["Game"]["OrdinaryThreeSelectedBoundaries"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 6);
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let metadata = &source["Game"]["OrdinaryThreeCombat"];
+    let store = store();
+    let mut db = sql();
+    let mut count = 0;
+    let mut early = 0;
+    let mut wear_commits = 0;
+    let (mut stale, mut positive) = (0, 0);
+    for family in cases {
+        for case in family["Commands"].as_array().unwrap() {
+            let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+            let ctx = context(case, metadata, &body);
+            let loot: Vec<LootItem> = serde_json::from_value(case["ObservedLoot"].clone()).unwrap();
+            let expected_selected: CharacterRecord =
+                serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
+            let expected: CharacterRecord =
+                serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+            let selected_before: CharacterRecord =
+                serde_json::from_value(case["SelectedBefore"].clone()).unwrap();
+            let physical_before: CharacterRecord =
+                serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+            if case["Kind"] == "first" && case["StaleSelectedSetup"] == true {
+                assert_ne!(
+                    selected_before.state().unwrap()["gold"],
+                    physical_before.state().unwrap()["gold"]
+                );
+                stale += 1;
+            }
+            if case["PositiveFixedPoolSetup"] == true {
+                let held = |row: &CharacterRecord| -> i64 {
+                    row.state().unwrap()["inventory"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|r| r[1] == 3033)
+                        .map(|r| r[2].as_i64().unwrap())
+                        .sum()
+                };
+                assert_eq!(held(&selected_before), 23);
+                assert_eq!(held(&expected_selected), 23);
+                assert_eq!(held(&physical_before), 0);
+                assert_eq!(held(&expected), 0);
+                positive += 1;
+            }
+            let mut example = None;
+            let mut matched = false;
+            'clock: for now in case["Now"].as_i64().unwrap()..=case["ClockAfter"].as_i64().unwrap()
+            {
+                for wear in CombatEntropy::legal_outcomes() {
+                    seed(&mut db, &account, case);
+                    let initial = state(&store, &account, case);
+                    let old = initial.character.clone();
+                    let old_revision = initial.snapshot.revision;
+                    let mut events = Vec::new();
+                    let result = execute_observed(
+                        &store,
+                        initial,
+                        &ctx,
+                        &OrdinaryObservedCombat { loot: &loot, wear },
+                        || now,
+                        |batch| {
+                            events.push(observe(batch));
+                            Ok(())
+                        },
+                    );
+
+                    for event in &events {
+                        if event.stage == OrdinaryStage::Ground38
+                            && event.packets.iter().any(|p| p.class == 0 && p.opcode == 38)
+                            && event.state.runtime.kills
+                                != serde_json::from_value::<
+                                    dof100_native_host::room_loading::RoomRuntime,
+                                >(case["RuntimeBefore"].clone())
+                                .unwrap()
+                                .kills
+                        {
+                            assert_eq!(
+                                event.physical.effective_experience().unwrap(),
+                                old.effective_experience().unwrap()
+                            );
+                            assert_eq!(event.revision, old_revision);
+                            assert_eq!(
+                                event.state.runtime.room_kills,
+                                serde_json::from_value::<
+                                    dof100_native_host::room_loading::RoomRuntime,
+                                >(case["RuntimeBefore"].clone())
+                                .unwrap()
+                                .room_kills
+                            );
+                        }
+                    }
+                    let packets = flatten(events);
+                    let progress: AdventureProgress =
+                        serde_json::from_value(case["AdventureAfter"]["Adventure"].clone())
+                            .unwrap();
+                    let same = !result.close_transport
+                        && result.failure.is_none()
+                        && result.caught.is_empty()
+                        && result.state.character.state().unwrap()
+                            == expected_selected.state().unwrap()
+                        && row(&mut db, expected.id).state().unwrap() == expected.state().unwrap()
+                        && result.state.runtime
+                            == serde_json::from_value(case["RuntimeAfter"].clone()).unwrap()
+                        && native_world::normalized(result.state.snapshot.globals.clone())
+                            == native_world::normalized(case["AfterWorld"].clone())
+                        && native_world::normalized(store.world_globals().unwrap())
+                            == native_world::normalized(case["AfterWorld"].clone())
+                        && result.state.adventure.progress == progress
+                        && result.state.adventure.last_mastery_experience
+                            == case["AdventureAfter"]["LastMasteryExperience"]
+                                .as_u64()
+                                .unwrap()
+                        && u64::from(result.state.adventure.mastery_level)
+                            == case["AdventureAfter"]["ChallengeMasteryLevel"]
+                                .as_u64()
+                                .unwrap()
+                        && same_packets(&packets, &case["Frames"])
+                        && mailbox(&mut db).unwrap_or(Value::Null) == case["MailboxAfter"]
+                        && revision(&mut db) == case["AfterRevision"].as_i64().unwrap();
+                    if example.is_none() {
+                        example = Some(
+                            json!({"role":result.state.character,"runtime":result.state.runtime,"world":result.state.snapshot.globals,"revision":result.state.snapshot.revision,"failure":result.failure.map(|e|format!("{:?}/{:?}",e.stage,e.error)),"caught":result.caught.iter().map(|e|format!("{:?}/{:?}",e.stage,e.error)).collect::<Vec<_>>(),"packets":packets.iter().map(|p|json!([p.class,p.opcode,p.body])).collect::<Vec<_>>()}),
+                        );
+                    }
+                    if same {
+                        if packets.iter().any(|p| p.class == 0 && p.opcode == 38)
+                            && old.effective_experience().unwrap()
+                                != expected.effective_experience().unwrap()
+                        {
+                            early += 1;
+                        }
+                        if packets
+                            .iter()
+                            .any(|p| p.class == 0 && p.opcode == 14 && p.body.first() == Some(&1))
+                        {
+                            wear_commits += 1;
+                        }
+                        matched = true;
+                        break 'clock;
+                    }
+                }
+            }
+            assert!(
+                matched,
+                "ordinary service real SQL Source {} expected-role={} world={} revision={} frames={} candidate={example:?}",
+                case["Name"],
+                case["PhysicalAfterRow"],
+                case["AfterWorld"],
+                case["AfterRevision"],
+                case["Frames"]
+            );
+            count += 1;
+        }
+    }
+    assert_eq!(count, 24);
+    assert_eq!((stale, positive), (4, 16));
+    assert!(early >= 3);
+    println!(
+        "NATIVE_ORDINARY3_SELECTED_AUTHORITY_TRANSACTION_PASS cases={count} stale-wallet={stale} positive3033={positive} N38-before-XP={early} wear-commits={wear_commits} source-revisions=exact full-wire=true logical-selected-physical-SQL=separate"
     );
 }
