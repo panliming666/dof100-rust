@@ -944,8 +944,8 @@ mod host_tcp {
         let store = Arc::new(store());
         let mut db = sql();
         let (mut kills, mut manual, mut idle) = (0, 0, 0);
-        for variant in 0..=1 {
-            let family = &families[variant];
+        assert!(families.len() >= 2);
+        for (variant, family) in families.iter().take(2).enumerate() {
             let origin = &family["EntrySeed"];
             let id = origin["SelectedId"].as_u64().unwrap() as u16;
             let row = origin["Rows"]
