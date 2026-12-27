@@ -54,6 +54,7 @@ pub enum SelectionServiceStage {
     TownAdopt,
     Ozma,
     Fragments,
+    StoryCardMail(crate::ordinary3_card_session::CardStage),
     Area,
     AdventureLogin,
     AdventurePublish,
@@ -641,6 +642,7 @@ where
         false,
         publisher,
     )?;
+    resume_story_card_mail(store, result, clock(), publisher)?;
     fragments(store, result, clock(), publisher)?;
     for stage in [
         SelectionStage::DenseOre,
@@ -709,6 +711,80 @@ where
         false,
         publisher,
     )
+}
+/// TownBurstAsync delivers reserved story card mail after Ozma and before
+/// fragment recovery and town-area publication. Reuse the independent SQL
+/// document/confirmation stages; never grant the original reward a second time.
+fn resume_story_card_mail<P, C>(
+    store: &NativeMysqlStore,
+    result: &mut SelectionSessionResult,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), SelectionFault>
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    use crate::ordinary3_card_session::{self, CardCommandAction, CardCommandContext, CardStage};
+    let row = selected(result)?.clone();
+    if !row.state_json.contains("pending_story_card_mail") {
+        return Ok(());
+    }
+    let stage = SelectionServiceStage::StoryCardMail(CardStage::Guard);
+    let adventure = AdventureSession::from_snapshot(&result.state.snapshot, row.id, clock())
+        .map_err(|e| fault(stage, e))?;
+    let state = crate::ordinary3_session::OrdinarySessionState {
+        snapshot: result.state.snapshot.clone(),
+        character: row,
+        runtime: result.state.runtime.clone(),
+        adventure,
+        auction: result.state.auction.clone(),
+        journey_shown: None,
+    };
+    let completed = ordinary3_card_session::execute(
+        store,
+        state,
+        &CardCommandContext {
+            action: CardCommandAction::ResumeMail,
+            body: &[],
+            current_owner: true,
+        },
+        || ordinary3_card_session::CardClock {
+            unix_seconds: clock(),
+            ticks: 0,
+        },
+        |event| {
+            result.state.snapshot = event.state.snapshot;
+            result.state.selected = Some(event.state.character);
+            result.state.runtime = event.state.runtime;
+            result.state.auction = event.state.auction;
+            publish(
+                result,
+                SelectionServiceStage::StoryCardMail(event.stage),
+                event.packets,
+                false,
+                publisher,
+            )
+            .map_err(|failure| failure.error)
+        },
+    );
+    result.state.snapshot = completed.state.snapshot;
+    result.state.selected = Some(completed.state.character);
+    result.state.runtime = completed.state.runtime;
+    result.state.auction = completed.state.auction;
+    for caught in completed.caught {
+        result.caught.push(fault(
+            SelectionServiceStage::StoryCardMail(caught.stage),
+            caught.error,
+        ));
+    }
+    if let Some(failure) = completed.failure {
+        return Err(fault(
+            SelectionServiceStage::StoryCardMail(failure.stage),
+            failure.error,
+        ));
+    }
+    Ok(())
 }
 fn mailbox_snapshot(
     result: &SelectionSessionResult,

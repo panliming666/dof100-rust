@@ -96,7 +96,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 cases.Add(new{Name=$"ordinary3-card-network-{variant}",Variant=variant,FixtureKind="actual-six-room-clear-46-69-70",KillerCommands=killed,JourneyVisible=variant==3,PickupRules=fixture.Store.OperatingRules().Pickup,EntrySeed=entrySeed,Setup=setup,Initial=initial,Commands=commands,Final=View(),TrustedDeadlineAdvance=variant==1,InjectedGroundAuthority=variant==3?new{Key=60000,Scene=60000,Item=0,Count=1}:null});
             }finally{TitleFault(sql,seed.Id,false);s.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype)};
+        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype),MailCases=await ReadMail(connection,log,output,prototype)};
     }
 
     // Test-only observation: a nontransactional counter retains proof that the
@@ -144,5 +144,50 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
             }finally{BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);}
         }
         Console.WriteLine($"CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS families={cases.Count} actual-kills=64 direct-C16-silent=true direct-C42-unopened-card=true idle-world-trigger-attempt=1 retry-exact-five-seconds=true");return cases;
+    }
+
+    private static async Task<object> ReadMail(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();
+        for(int variant=0;variant<2;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-three-card-mail-{variant}"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeCardClaimOracle.Seed(fixture.Store,prototype,1);
+            var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
+            var state=JsonNode.Parse(seed.StateJson)!.AsObject();state["inventory"]=new JsonArray(Enumerable.Range(9,32).Select(slot=>(JsonNode)new JsonArray(slot,400290164,1)).ToArray());
+            seed=(CharRow?)commit.Invoke(fixture.Store,[seed,state.ToJsonString()])??throw new InvalidDataException("Original full-bag entry rejected");
+            var entrySeed=new{SelectedId=seed.Id,Rows=Roster(sql,seed.AccountId),World=World(sql),Revision=Revision(sql),Mailbox=Document(fixture.Store),DocumentRevision=Revision(sql,true)};
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new NativeOrdinaryThreeCardFlowOracle.CheckpointStream();
+            GameSession NewSession()=>new(){Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            var session=NewSession();
+            byte[] Select()=>BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==seed.Id)));
+            void Disconnect(){session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);}
+            async Task Invoke(string method,params object?[] args)=>await(Task)typeof(GameServer).GetMethod(method,Private)!.Invoke(game,args)!;
+            JsonElement View()=>JsonSerializer.SerializeToElement(new{Row=session.Selected,Physical=fixture.Store.FindCharacter(seed.Id),World=World(sql),Revision=Revision(sql),DocumentRevision=Revision(sql,true),Mailbox=Document(fixture.Store),Cache=Cache(game),Cards=NativeOrdinaryThreeSettlementOracle.Cards(session)});
+            async Task<JsonElement> Step(ushort op,byte[] body){var before=View();stream.Reset();var publications=new List<object>();stream.Frame=frame=>{if(BitConverter.ToUInt16(frame,1) is 4 or 14 or 23 or 71 or 99)publications.Add(new{Frame=frame,State=View()});};var now=DateTimeOffset.UtcNow;await Invoke("DispatchAsync",stream,session,"ordinary3-card-mail",op,body);stream.Frame=null;return JsonSerializer.SerializeToElement(new{Opcode=op,Body=body,Before=before,After=View(),Frames=stream.Seen.Select(f=>f.ToArray()).ToArray(),Published=publications,NowTicks=now.UtcTicks});}
+            var setup=new List<object>();async Task Setup(ushort op,byte[] body){stream.Reset();await Invoke("DispatchAsync",stream,session,"ordinary3-card-mail-setup",op,body);setup.Add(new{Opcode=op,Body=body});}
+            void Fault(bool enabled){
+                BoundarySql(sql,"DROP TRIGGER IF EXISTS card_mail_relog_doc");BoundarySql(sql,"DROP TRIGGER IF EXISTS card_mail_relog_insert");BoundarySql(sql,"DROP TRIGGER IF EXISTS card_mail_relog_confirm");
+                if(!enabled)return;
+                if(variant==0){BoundarySql(sql,"CREATE TRIGGER card_mail_relog_insert BEFORE INSERT ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='original card document fault'; END IF; END");BoundarySql(sql,"CREATE TRIGGER card_mail_relog_doc BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='original card document fault'; END IF; END");}
+                else BoundarySql(sql,$"CREATE TRIGGER card_mail_relog_confirm BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={seed.Id} AND JSON_CONTAINS_PATH(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'one','$.pending_story_card_mail')=1 AND JSON_CONTAINS_PATH(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'one','$.pending_story_card_mail')=0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='original card confirm fault'; END IF; END");
+            }
+            try{
+                await Setup(4,Select());await Setup(1715,[]);session.Phase="Town";session.Town=38;session.Area=2;session.X=300;session.Y=250;session.Dir=5;await Setup(16,[3,0,0,0,0]);await Setup(37,[]);int killed=0;
+                foreach(int index in new[]{0,1,3,4,2,4,5}){uint map=Packets.DungeonRooms(3)[index];if(session.MapId!=map){Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);await Setup(45,[x,y]);await Setup(37,[]);if(session.MapId!=map||session.Phase!="Dungeon")throw new InvalidDataException("Original mail relog route rejected");}foreach(var actor in Packets.BaseRoomMonsters(map)){if(session.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor.Item1))continue;await Setup(39,BitConverter.GetBytes((uint)actor.Item1));killed++;}}
+                if(killed!=32||!session.SettlementStarted||session.SettlementPublished)throw new InvalidDataException("Original mail fixture requires actual boss clear");await Setup(46,[]);await Setup(69,[]);await Setup(70,[]);
+                var free=session.CardEquipment;var amount=session.CardRound!.Gold[0];var steps=new List<JsonElement>();Fault(true);steps.Add(await Step(71,[0]));steps.Add(await Step(71,[0]));
+                var pending=JsonNode.Parse(fixture.Store.FindCharacter(seed.Id)!.StateJson)!;var queue=pending["pending_story_card_mail"]!.AsObject();string key=queue.Single().Key;
+                if(queue[key]!.GetValue<uint>()!=free||pending["dungeon_reward_receipts"]?[key]?.GetValue<bool>()!=true||!session.FreeCardClaimed)throw new InvalidDataException("Original pending mail did not preserve reward receipt");
+                if(steps[0].GetProperty("After").GetProperty("DocumentRevision").GetInt64()-steps[0].GetProperty("Before").GetProperty("DocumentRevision").GetInt64()!=variant)throw new InvalidDataException("Original mail document partial boundary incorrect");
+                if(steps[1].GetProperty("After").GetProperty("Revision").GetInt64()!=steps[1].GetProperty("Before").GetProperty("Revision").GetInt64())throw new InvalidDataException("Original card replay unexpectedly wrote");
+                Disconnect();Fault(false);
+                // New source server instance reloads the physical document,
+                // not the previous server's in-memory delivery markers.
+                game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());session=NewSession();steps.Add(await Step(4,Select()));
+                var resumed=JsonNode.Parse(fixture.Store.FindCharacter(seed.Id)!.StateJson)!;if(resumed["pending_story_card_mail"]!=null||resumed["dungeon_reward_receipts"]?[key]?.GetValue<bool>()!=true||CharStore.GetGold(fixture.Store.FindCharacter(seed.Id)!)!=pending["gold"]!.GetValue<int>())throw new InvalidDataException("Original relog must confirm, not regrant");
+                Disconnect();game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());session=NewSession();steps.Add(await Step(4,Select()));
+                if(steps[3].GetProperty("After").GetProperty("DocumentRevision").GetInt64()!=steps[2].GetProperty("After").GetProperty("DocumentRevision").GetInt64())throw new InvalidDataException("Original second relog unexpectedly saved mailbox");
+                cases.Add(new{Variant=variant,EntrySeed=entrySeed,Setup=setup,KillerCommands=killed,FreeItem=free,FreeGold=amount,Receipt=key,Commands=steps});
+            }finally{Fault(false);Disconnect();}
+        }
+        Console.WriteLine("CSHARP_ORDINARY3_CARD_MAIL_RELOG_SOURCE_PASS families=2 actual-kills=64 document-failure=true confirm-failure=true repeated-card=true fresh-server-relog=true");return cases;
     }
 }

@@ -150,6 +150,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "monday_shop_inventory_week",
         "cash_item_inventory_month",
         "town_rest_seconds",
+        "pending_story_card_mail",
     ];
     if !(1..=100).contains(&row.level)
         || row.job > 15

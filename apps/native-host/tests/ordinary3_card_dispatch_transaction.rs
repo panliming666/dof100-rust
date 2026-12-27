@@ -1384,4 +1384,320 @@ mod host_tcp {
             "NATIVE_ORDINARY3_CARD_BOUNDARY_TCP_PASS kills={kills} C16-in-dungeon-silent=true C42-before-layout-grants=true actual-idle-SQL-attempt=1 failed-idle-silent=true retry-at-5s=true no-double-grant=true"
         );
     }
+
+    fn connect_mail_peer(
+        address: std::net::SocketAddr,
+        auth: &AuthService<NativeMysqlStore>,
+        account: &AccountRecord,
+        now: u64,
+        select: &[u8],
+    ) -> (Peer, Vec<Vec<u8>>) {
+        assert_eq!(
+            auth.login(
+                &serde_json::to_vec(
+                    &json!({"account":account.id,"password":"tcp-test-only","mac":"aabbccddee77"})
+                )
+                .unwrap(),
+                now
+            )
+            .unwrap()
+            .status,
+            200
+        );
+        let stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        stream.set_nodelay(true).unwrap();
+        let mut peer = Peer {
+            stream,
+            incoming: 0,
+            outgoing: 0,
+        };
+        assert_eq!(packet_key(&peer.read()), (1, 1));
+        let mut login = vec![0; 8];
+        login.extend(b"aabbccddee77");
+        peer.command(585, &login);
+        peer.command(8, &[]);
+        let frames = peer.command(4, select);
+        assert_eq!(require(&frames, 1, 4)[0], 1);
+        (peer, frames)
+    }
+    fn matching_card_mails(doc: &Value, id: u16) -> Vec<Value> {
+        doc["Mails"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["ToCharId"] == id && m["Title"] == "地下城通关奖励")
+            .cloned()
+            .collect()
+    }
+    struct MailProbe(Conn);
+    impl MailProbe {
+        fn new(id: u16, variant: u64) -> Self {
+            let mut conn = sql();
+            for name in [
+                "card_mail_relog_doc",
+                "card_mail_relog_insert",
+                "card_mail_relog_confirm",
+            ] {
+                conn.query_drop(format!("DROP TRIGGER IF EXISTS {name}"))
+                    .unwrap();
+            }
+            conn.query_drop("DROP TABLE IF EXISTS card_mail_attempts")
+                .unwrap();
+            conn.query_drop("CREATE TABLE card_mail_attempts(marker INT NOT NULL) ENGINE=MyISAM")
+                .unwrap();
+            if variant == 0 {
+                for (name, action) in [
+                    ("card_mail_relog_doc", "UPDATE"),
+                    ("card_mail_relog_insert", "INSERT"),
+                ] {
+                    conn.query_drop(format!("CREATE TRIGGER {name} BEFORE {action} ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN INSERT INTO card_mail_attempts VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='card document failure'; END IF; END")).unwrap();
+                }
+            } else {
+                conn.query_drop(format!("CREATE TRIGGER card_mail_relog_confirm BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={id} AND JSON_CONTAINS_PATH(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'one','$.pending_story_card_mail')=1 AND JSON_CONTAINS_PATH(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'one','$.pending_story_card_mail')=0 THEN INSERT INTO card_mail_attempts VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='card confirmation failure'; END IF; END")).unwrap();
+            }
+            Self(conn)
+        }
+        fn attempts(&mut self) -> u64 {
+            self.0
+                .query_first("SELECT COUNT(*) FROM card_mail_attempts")
+                .unwrap()
+                .unwrap()
+        }
+    }
+    impl Drop for MailProbe {
+        fn drop(&mut self) {
+            for name in [
+                "card_mail_relog_doc",
+                "card_mail_relog_insert",
+                "card_mail_relog_confirm",
+            ] {
+                let _ = self.0.query_drop(format!("DROP TRIGGER IF EXISTS {name}"));
+            }
+            let _ = self.0.query_drop("DROP TABLE IF EXISTS card_mail_attempts");
+        }
+    }
+
+    #[test]
+    #[ignore = "actual full bag card reservation, SQL doc/confirm rejection and restart/relog; Actions only"]
+    fn actual_source_ordinary_three_card_mail_relog_real_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let families = game["OrdinaryThreeCardNetwork"]["MailCases"]
+            .as_array()
+            .unwrap();
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let mut db = sql();
+        let store = Arc::new(store());
+        let mut kills = 0;
+        for family in families {
+            let variant = family["Variant"].as_u64().unwrap();
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["Id"] == id)
+                .unwrap();
+            seed(
+                &mut db,
+                &account,
+                &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+            );
+            let steps = family["Commands"].as_array().unwrap();
+            let now = ((steps[0]["NowTicks"].as_i64().unwrap() - 621_355_968_000_000_000) / 10_000)
+                as u64;
+            let clock = Arc::new(Clock(AtomicU64::new(now)));
+            let pending = Arc::new(PendingLogins::default());
+            let auth = AuthService::new(store.clone(), pending.clone());
+            let start = || {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let host = NativeGameServer::start_with_clock(
+                    listener,
+                    store.clone(),
+                    pending.clone(),
+                    NativeGameConfig {
+                        public_address: Ipv4Addr::LOCALHOST,
+                        relay_port: 20181,
+                        roster_slots: 50,
+                    },
+                    clock.clone(),
+                )
+                .unwrap();
+                (address, host)
+            };
+            let setup = family["Setup"].as_array().unwrap();
+            let select = STANDARD.decode(setup[0]["Body"].as_str().unwrap()).unwrap();
+            let (address, host) = start();
+            let (mut peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+            peer.command(1715, &[]);
+            peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
+            peer.command(35, &[194, 1, 74, 1, 2, 0, 0]);
+            peer.command(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
+            let mut frozen = None;
+            for step in setup.iter().skip(2) {
+                let op = step["Opcode"].as_u64().unwrap() as u16;
+                let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+                let frames = peer.command(op, &body);
+                match op {
+                    16 => assert_eq!(require(&frames, 1, 16)[0], 1),
+                    39 => {
+                        require(&frames, 0, 38);
+                        require(&frames, 0, 37);
+                        kills += 1;
+                    }
+                    46 => {
+                        let reward = require(&frames, 0, 35);
+                        let num = |offset: usize| {
+                            u32::from_le_bytes(reward[offset..offset + 4].try_into().unwrap())
+                        };
+                        frozen = Some((num(168), num(164)));
+                    }
+                    69 | 70 => assert_eq!(require(&frames, 1, op)[0], 1),
+                    45 | 37 => {}
+                    _ => panic!("unexpected source mail setup C{op}"),
+                }
+            }
+            let (free, amount) = frozen.unwrap();
+            let before = read_row(&mut db, id);
+            let inventory = before.state().unwrap()["inventory"].clone();
+            for slot in 9..=40 {
+                assert!(
+                    inventory
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|entry| entry[0] == slot)
+                );
+            }
+            let doc_before = document(&mut db);
+            let mut probe = MailProbe::new(id, variant);
+            let paid = peer.command(71, &[0]);
+            assert_eq!(require(&paid, 1, 71)[0], 1);
+            assert_eq!(probe.attempts(), 1);
+            let reserved = read_row(&mut db, id);
+            let state = reserved.state().unwrap();
+            assert_eq!(state["inventory"], inventory);
+            assert_eq!(gold(&reserved), gold(&before) + i64::from(amount));
+            let queue = state["pending_story_card_mail"].as_object().unwrap();
+            assert_eq!(queue.len(), 1);
+            let (receipt, value) = queue.iter().next().unwrap();
+            assert_eq!(*value, json!(free));
+            assert_eq!(state["dungeon_reward_receipts"][receipt.as_str()], true);
+            let marker = format!("{}/{}/{}", account.id, id, receipt);
+            let doc_partial = document(&mut db);
+            let source_delta = steps[0]["After"]["DocumentRevision"].as_i64().unwrap()
+                - steps[0]["Before"]["DocumentRevision"].as_i64().unwrap();
+            assert_eq!(source_delta, variant as i64);
+            assert_eq!(doc_partial.revision - doc_before.revision, source_delta);
+            let partial = doc_partial.document.as_ref().unwrap_or(&Value::Null);
+            assert_eq!(matching_card_mails(partial, id).len(), variant as usize);
+            if variant == 1 {
+                assert!(
+                    partial["StoryCardDeliveries"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(marker))
+                );
+            }
+            let replay = peer.command(71, &[0]);
+            assert_eq!(require(&replay, 1, 71)[0], 1);
+            assert_eq!(probe.attempts(), 1);
+            assert_eq!(read_row(&mut db, id), reserved);
+            assert_eq!(document(&mut db), doc_partial);
+            drop(peer);
+            host.stop();
+            drop(probe);
+            // True process cache boundary: new NativeGameServer instance.
+            let (address, host) = start();
+            let (peer, frames) = connect_mail_peer(address, &auth, &account, now, &select);
+            let after = read_row(&mut db, id);
+            let after_state = after.state().unwrap();
+            assert!(after_state.get("pending_story_card_mail").is_none());
+            assert_eq!(
+                after_state["dungeon_reward_receipts"][receipt.as_str()],
+                true
+            );
+            assert_eq!(gold(&after), gold(&reserved));
+            assert_eq!(after_state["inventory"], inventory);
+            let recovered = document(&mut db);
+            let source_recovery_delta = steps[2]["After"]["DocumentRevision"].as_i64().unwrap()
+                - steps[2]["Before"]["DocumentRevision"].as_i64().unwrap();
+            assert_eq!(source_recovery_delta, 1 - variant as i64);
+            assert_eq!(
+                recovered.revision - doc_partial.revision,
+                source_recovery_delta
+            );
+            let recovered_doc = recovered.document.as_ref().unwrap();
+            let mails = matching_card_mails(recovered_doc, id);
+            assert_eq!(mails.len(), 1);
+            let mail = &mails[0];
+            let source_mail = matching_card_mails(&steps[2]["After"]["Mailbox"], id);
+            assert_eq!(source_mail.len(), 1);
+            for key in [
+                "ToCharId",
+                "ToAccount",
+                "Sender",
+                "Title",
+                "Body",
+                "Gold",
+                "Cera",
+            ] {
+                assert_eq!(mail[key], source_mail[0][key], "{key}");
+            }
+            assert_eq!(mail["Items"].as_array().unwrap().len(), 1);
+            assert_eq!(mail["Items"][0]["ItemId"], free);
+            assert_eq!(mail["Items"][0]["Count"], 1);
+            assert!(
+                recovered_doc["StoryCardDeliveries"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(marker))
+            );
+            // Source sends the new-mail alarm before the TownBurst area frame
+            // only when the delivery itself actually writes the document.
+            let alarm_before_area = |keys: &[(u8, u16)]| {
+                let area = keys.iter().position(|key| *key == (0, 23)).unwrap();
+                keys[..area].iter().filter(|key| **key == (0, 99)).count()
+            };
+            let source_keys = steps[2]["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|frame| packet_key(&STANDARD.decode(frame.as_str().unwrap()).unwrap()))
+                .collect::<Vec<_>>();
+            let native_keys = frames
+                .iter()
+                .map(|frame| packet_key(frame))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                alarm_before_area(&native_keys),
+                alarm_before_area(&source_keys)
+            );
+            drop(peer);
+            host.stop();
+            let (address, host) = start();
+            let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+            assert_eq!(document(&mut db), recovered);
+            assert_eq!(gold(&read_row(&mut db, id)), gold(&reserved));
+            assert!(
+                read_row(&mut db, id)
+                    .state()
+                    .unwrap()
+                    .get("pending_story_card_mail")
+                    .is_none()
+            );
+            drop(peer);
+            host.stop();
+        }
+        assert_eq!(kills, 64);
+        println!(
+            "NATIVE_ORDINARY3_CARD_MAIL_RELOG_TCP_PASS kills={kills} document-fault=1 confirm-fault=1 fresh-host-relog=true no-double-reward=true stored-mail-attachment=true"
+        );
+    }
 }
