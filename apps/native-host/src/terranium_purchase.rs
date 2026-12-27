@@ -1,5 +1,5 @@
-//! Original C21 gold purchase and ore exchange of raw Terranium (F236/F237).
-//! Refined and unrelated goods remain explicitly deferred at the source boundary.
+//! Original C21 raw Terranium purchase and refined exchange (F236/F237/F238).
+//! Unrelated goods remain explicitly deferred at the source boundary.
 use crate::{
     craft::NativeCraftView,
     store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
@@ -10,6 +10,7 @@ use dof100_wire::InventoryRow153;
 use serde_json::json;
 use std::collections::BTreeSet;
 const ORE: i64 = 10312876;
+const REFINED: i64 = 10158964;
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
@@ -24,7 +25,7 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
 pub(crate) struct Outcome {
     pub saved: Option<PreparedSessionCommand>,
     before: Option<CharacterRecord>,
-    receipt: Option<(i32, i64)>,
+    receipt: Option<(i32, i64, i64)>,
     denial: Vec<EntryPacket>,
 }
 fn denied(owner: bool) -> Result<Outcome, StoreError> {
@@ -45,16 +46,18 @@ pub(crate) fn execute(
     let Some(selected) = context.selected.filter(|_| context.owner) else {
         return reject();
     };
-    if body.len() != 17 || u32::from_le_bytes(body[..4].try_into().unwrap()) != STONE as u32 {
+    if body.len() != 17 {
         return reject();
     }
-    let input = match body[16] {
-        1 => 0,
-        2 => ORE,
+    let output = i64::from(u32::from_le_bytes(body[..4].try_into().unwrap()));
+    let (input, units, limit) = match (output, body[16]) {
+        (STONE, 1) => (0, i64::from(BUY), DAILY_BUY as u32),
+        (STONE, 2) => (ORE, 1, DAILY_BUY as u32),
+        (REFINED, 0) => (STONE, 10, (i32::MAX / 10) as u32),
         _ => return reject(),
     };
     let qty = u32::from_le_bytes(body[4..8].try_into().unwrap());
-    if qty == 0 || qty > DAILY_BUY as u32 {
+    if qty == 0 || qty > limit {
         return reject();
     }
     let npc = u32::from_le_bytes(body[12..16].try_into().unwrap());
@@ -98,14 +101,18 @@ pub(crate) fn execute(
     let mut bag = crate::period_inventory::effective_inventory(&state, context.now);
     if bag.iter().any(|i| {
         i.2 <= 0
-            || (i.1 == STONE || i.1 == input)
+            || (i.1 == output || i.1 == input)
                 && (!terranium_sale::material_slot(&state, i.0)
                     || terranium_sale::locked_for_craft(&state, i.0))
     }) || bag.iter().map(|i| i.0).collect::<BTreeSet<_>>().len() != bag.len()
     {
         return reject();
     }
-    if !terranium_sale::reserve_buy(&snapshot, &mut state, qty as i32, context.now).unwrap_or(false)
+    // Only raw buying consumes the account's daily quota. Original mode 0
+    // neither reserves nor resets these counters, even if the raw quota is full.
+    if output == STONE
+        && !terranium_sale::reserve_buy(&snapshot, &mut state, qty as i32, context.now)
+            .unwrap_or(false)
     {
         return reject();
     }
@@ -116,7 +123,7 @@ pub(crate) fn execute(
         .max(0) as i64;
     let amount = i64::from(qty);
     if input == 0 {
-        let cost = i64::from(BUY) * amount;
+        let cost = units * amount;
         if gold < cost {
             return reject();
         }
@@ -125,7 +132,7 @@ pub(crate) fn execute(
         // Original ConsumeQuestItems consumes the last matching stack first.
         // Clear each fully consumed slot before PlaceInBag can reuse it.
         let original = bag.clone();
-        let mut remaining = amount;
+        let mut remaining = units * amount;
         for index in (0..bag.len()).rev() {
             if remaining == 0 {
                 break;
@@ -170,7 +177,7 @@ pub(crate) fn execute(
     // an overflowed stack, before searching the unlocked material positions.
     let (slot, total) = if let Some(index) = bag
         .iter()
-        .position(|i| i.1 == STONE && i.2 <= i64::from(i32::MAX) - amount)
+        .position(|i| i.1 == output && i.2 <= i64::from(i32::MAX) - amount)
     {
         bag[index].2 += amount;
         (bag[index].0, bag[index].2)
@@ -182,14 +189,14 @@ pub(crate) fn execute(
         }) else {
             return reject();
         };
-        bag.push((slot, STONE, amount));
+        bag.push((slot, output, amount));
         (slot, amount)
     };
     state["gold"] = json!(gold);
     let order = state.clone();
     let Some(next) =
         crate::tutorial_flags::write_received_items(&runtime, state, &bag, context.now, |item| {
-            (item == STONE).then_some(0)
+            (item == output).then_some(0)
         })?
     else {
         return reject();
@@ -216,7 +223,7 @@ pub(crate) fn execute(
         Ok(saved) => Ok(Outcome {
             saved: Some(saved),
             before: Some(before),
-            receipt: Some((slot, total)),
+            receipt: Some((slot, output, total)),
             denial: vec![],
         }),
         Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
@@ -227,7 +234,7 @@ pub(crate) fn execute(
 }
 /// C21 embeds the original bare item core: the outer class1 ACK does not run
 /// the common N14 crafting projection. The later notification does.
-fn ack(row: &CharacterRecord, slot: i32, total: i64) -> Result<EntryPacket, StoreError> {
+fn ack(row: &CharacterRecord, slot: i32, item: i64, total: i64) -> Result<EntryPacket, StoreError> {
     let state = row.state()?;
     let gold = state["gold"]
         .as_i64()
@@ -247,7 +254,7 @@ fn ack(row: &CharacterRecord, slot: i32, total: i64) -> Result<EntryPacket, Stor
     body.extend(
         InventoryRow153 {
             slot: slot as u16,
-            template: STONE as u32,
+            template: u32::try_from(item).map_err(|_| invalid())?,
             quantity: u32::try_from(total).map_err(|_| invalid())?,
             attributes: attrs,
         }
@@ -267,8 +274,8 @@ pub(crate) fn publish(
         }
         return Ok(());
     };
-    let (slot, total) = outcome.receipt.ok_or_else(invalid)?;
-    send(ack(&saved.character, slot, total)?)?;
+    let (slot, item, total) = outcome.receipt.ok_or_else(invalid)?;
+    send(ack(&saved.character, slot, item, total)?)?;
     let before = outcome.before.as_ref().ok_or_else(invalid)?;
     let old = crate::inventory::runtime_row(&saved.snapshot, before, now)?.state()?;
     let next = crate::inventory::runtime_row(&saved.snapshot, &saved.character, now)?.state()?;

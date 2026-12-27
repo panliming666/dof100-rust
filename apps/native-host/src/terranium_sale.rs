@@ -1,6 +1,6 @@
 //! Original source Terranium sale window and account/day authority (F239).
-//! C21 purchases/exchange remain deferred; the ordinary sale never applies
-//! its generic price to a real Terranium stone.
+//! C21 purchases/exchange share this original authority; the ordinary sale
+//! never applies its generic price to a real Terranium stone.
 use crate::{
     room_loading::RoomRuntime,
     store::{

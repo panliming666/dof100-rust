@@ -75,6 +75,8 @@ var cap=(long)typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|Bi
 if(cap!=int.MaxValue||CharStore.CategoryRange(10158700).Start!=121||CharStore.SeparateCopies(10158700)||RepairCatalog.MaxDurability(10158700)!=0)throw new InvalidOperationException("Original Stone container and capacity");
 var oreCap=(long)typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[10312876L])!;
 if(oreCap!=int.MaxValue||CharStore.CategoryRange(10312876).Start!=121||CharStore.SeparateCopies(10312876)||RepairCatalog.MaxDurability(10312876)!=0)throw new InvalidOperationException("Original ore container and capacity");
+var refinedCap=(long)typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[10158964L])!;
+if(refinedCap!=int.MaxValue||CharStore.CategoryRange(10158964).Start!=121||CharStore.SeparateCopies(10158964)||RepairCatalog.MaxDurability(10158964)!=0)throw new InvalidOperationException("Original refined stone container and capacity");
 var cases=new List<object>();int commits=0,sendFaults=0;
 async Task Case(string name,byte[] buy,bool ok,int ownerBought=0,int siblingBought=0,int ownerSold=0,int siblingSold=0,string? date=null,bool open=true,ushort queryOp=707,uint queryNpc=609,bool authed=true,bool stale=false,bool staleFixed=false,bool staleWindow=false,bool fault=false,int failAfter=-1,Action<JsonObject>? edit=null,int denyFrames=3,int successFrames=2){
     Seed(sibling,90,5936,siblingSold,siblingBought,date);
@@ -201,6 +203,44 @@ await Case("ore-consumed-slot-clears-metadata",Exchange(2),true,edit:s=>{
     s["change_ability"]=new JsonObject{["123"]=new JsonArray(10312876,5)};
 },successFrames:3);
 
+// F238 source mode0 consumes ten raw stones per output; it never reserves,
+// resets, or increments the raw buy counters, even with exhausted old quotas.
+byte[] Refine(uint qty)=>Purchase(qty,mode:0,item:10158964);
+void Refined(JsonObject s,int qty=7,int slot=123){
+    var inv=(JsonArray)s["inventory"]!;int at=0;
+    while(at<inv.Count&&inv[at]![0]!.GetValue<int>()<slot)at++;
+    inv.Insert(at,new JsonArray(slot,10158964,qty));
+}
+await Case("refine-one",Refine(1),true,successFrames:3);
+await Case("refine-existing-stack",Refine(2),true,edit:s=>Refined(s),successFrames:4);
+await Case("refine-single-full",Refine(1),true,edit:s=>s["inventory"]=new JsonArray(new JsonArray(121,10158700,10),new JsonArray(363,3033,20),new JsonArray(367,3037,30)));
+await Case("refine-insufficient",Refine(9),false);
+await Case("refine-zero",Refine(0),false);
+await Case("refine-multiplication-overflow",Refine((uint)(int.MaxValue/10)+1),false);
+await Case("refine-max-valid",Refine((uint)(int.MaxValue/10)),true,edit:s=>s["inventory"]=new JsonArray(new JsonArray(121,10158700,int.MaxValue),new JsonArray(363,3033,20),new JsonArray(367,3037,30)),successFrames:3);
+await Case("refine-unsigned-max",Refine(uint.MaxValue),false);
+await Case("refine-wrong-mode2",Purchase(1,mode:2,item:10158964),false);
+await Case("refine-locked-input",Refine(1),false,edit:s=>s["sort_lock"]=new JsonObject{["122"]=false});
+await Case("refine-locked-output",Refine(1),false,edit:s=>{Refined(s);s["equipment_lock"]=new JsonObject{["123"]=null};});
+await Case("refine-wrong-input-position",Refine(1),false,edit:s=>((JsonArray)s["inventory"]!).Insert(1,new JsonArray(66,10158700,10)));
+await Case("refine-wrong-output-position",Refine(1),false,edit:s=>Refined(s,5,66));
+await Case("refine-full-reuses-consumed-slot",Refine(1),true,edit:s=>{Full(s);((JsonArray)s["inventory"]!)[0]=new JsonArray(121,10158700,10);});
+await Case("refine-full-partial-no-space",Refine(1),false,edit:s=>{Full(s);((JsonArray)s["inventory"]!)[0]=new JsonArray(121,10158700,11);});
+await Case("refine-exhausted-raw-quota",Refine(1),true,ownerBought:2000,siblingBought:800,ownerSold:40,siblingSold:40,date:today,successFrames:3);
+await Case("refine-legacy-overquota",Refine(1),true,ownerBought:2800,siblingBought:2800,ownerSold:80,siblingSold:80,date:today,successFrames:3);
+await Case("refine-prior-day-unchanged",Refine(1),true,ownerBought:2800,siblingBought:2800,ownerSold:80,siblingSold:80,date:yesterday,successFrames:3);
+await Case("refine-stale-raw",Refine(1),false,stale:true);
+await Case("refine-stale-fixed-token",Refine(1),false,staleFixed:true);
+await Case("refine-world-save-fault",Refine(1),false,fault:true);
+await Case("refine-ack-send-fault",Refine(1),true,failAfter:0,successFrames:3);
+await Case("refine-second-delta-fault",Refine(1),true,failAfter:2,successFrames:3);
+await Case("refine-consumed-metadata-cleanup",Refine(1),true,edit:s=>{
+    s["durability"]=new JsonObject{["121"]=11,["122"]=5,["124"]=7,["125"]=8};
+    s["equipment_craft"]=new JsonObject{["122"]=JsonSerializer.SerializeToNode(new CharStore.CraftState(10158700))};
+    s["change_ability"]=new JsonObject{["122"]=new JsonArray(10158700,5)};
+},successFrames:3);
+await Case("refine-overflow-existing-stack",Refine(1),true,edit:s=>Refined(s,int.MaxValue),successFrames:3);
+
 // Real C4/C36/C707/C885 + two same-account roles. Source network scene
 // synchronization is a separate receipt, exactly as verified for F239.
 Seed(sibling,90,5936,0,0,today,s=>Ore(s,1000));Seed(role,90,5936,0,0,today,s=>Ore(s,1000));
@@ -240,6 +280,12 @@ await Step("RelogSecond",second,wire2,21,Exchange(1));
 await Step("Second",second,wire2,36,Area(54,1,863,82),false);
 await Step("Second",second,wire2,885,Npc(609));
 await Step("First",first,wire1,707,Npc(609));
+await Step("First",first,wire1,21,Refine(2));
+if(store.TerraniumUsage(store.FindCharacter(role.Id)!).Bought!=2600)throw new InvalidOperationException("Actual mode0 does not count towards raw purchase quota");
+await Dispatch(server,first,wire1,7,[]);await Sync(first,7,[]);await Select(first,wire1,0);await Sync(first,4,[0,0]);Clear(wire1);
+await Step("Relog",first,wire1,21,Refine(1));
+await Step("First",first,wire1,36,Area(54,0,863,82),false);
+await Step("First",first,wire1,707,Npc(609));
 var beforeConcurrent=Snapshot();
 var race=await Task.WhenAll(Task.Run(()=>Dispatch(server,first,wire1,21,Purchase(200))),Task.Run(()=>Dispatch(server,second,wire2,21,Purchase(200))));
 int wins=race.Count(f=>f.Length==2&&f[0][16]==1);
@@ -252,8 +298,8 @@ await Step("Relog",first,wire1,21,Purchase(1),false);
 await Step("First",first,wire1,36,Area(54,0,863,82),false);
 await Step("First",first,wire1,707,Npc(609),false);
 await Step("First",first,wire1,21,Exchange(1),false);
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,BeforeConcurrent=beforeConcurrent,AfterConcurrent=afterConcurrent,Race=race,Today=today,Capacity=cap,OreCapacity=oreCap}));
-Console.WriteLine($"CSHARP_TERRANIUM_GOLD_BUY_PASS cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} raceWins={wins} ore=22 mixed=1");
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,BeforeConcurrent=beforeConcurrent,AfterConcurrent=afterConcurrent,Race=race,Today=today,Capacity=cap,OreCapacity=oreCap,RefinedCapacity=refinedCap}));
+Console.WriteLine($"CSHARP_TERRANIUM_GOLD_BUY_PASS cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} raceWins={wins} ore=22 mixed=1 refined=25");
 sealed class FaultStream(int failAfter):MemoryStream{
     public int Attempts;public int FailAfter=failAfter;
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){if(Attempts++==FailAfter)throw new IOException("Terranium purchase source send fault");return base.WriteAsync(buffer,token);}
