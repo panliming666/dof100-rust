@@ -150,8 +150,17 @@ fn connect(
     (stream, roster)
 }
 fn compare_frame(mut got: Vec<u8>, expected: &[u8], label: &str) {
-    // Compare the entire C4 body and compression while allowing only the
-    // connection-dependent sequence difference from the source MemoryStream.
+    // The source compressed wire uses its own header sentinel rather than
+    // the ordinary uncompressed CRC. Compare that full header and the full
+    // decompressed body through the established C4 source comparator.
+    if got[15] == 1 {
+        assert_eq!(expected[15], 1);
+        assert_eq!(&got[7..11], &[1, 0, 0, 0]);
+        packet_support::compare(got, expected, label);
+        return;
+    }
+    // Only the sequence cursor differs because the source MemoryStream
+    // starts after the authenticated handshake; retain both ordinary CRCs.
     assert_eq!(dof100_wire::checksum(&got[11..]).to_le_bytes(), got[7..11]);
     if got[15] == 0 {
         got[11..13].copy_from_slice(&expected[11..13]);
