@@ -115,7 +115,7 @@ fn seal_at(state: &Value, key: i32) -> Option<Seal> {
     }
     found
 }
-fn durability_at(state: &Value, key: i32) -> Option<i32> {
+pub(crate) fn durability_at(state: &Value, key: i32) -> Option<i32> {
     let map = state.get("durability")?.as_object()?;
     let mut found = None;
     for (raw, value) in map {
@@ -130,19 +130,24 @@ fn durability_at(state: &Value, key: i32) -> Option<i32> {
     }
     found
 }
+pub(crate) fn apply_slot_seal(attributes: &mut [u8; 143], state: &Value, key: i32) -> bool {
+    let Some(seal) = seal_at(state, key) else {
+        return false;
+    };
+    attributes[61] = seal.count;
+    attributes[72] = 255;
+    for (field, values) in seal.fields.iter().enumerate() {
+        attributes[62 + field * 3..62 + field * 3 + values.len()].copy_from_slice(values);
+    }
+    true
+}
 
 /// One UpdateItem14 core with the original cargo attribute remapping and craft.
 pub fn core_row(state: &Value, slot: i32, item: i64, count: i64) -> Result<[u8; 153], StoreError> {
     let canonical = 131072i32.wrapping_add(slot);
     let mut attributes = [0; 143];
     if (0..=65535).contains(&slot) {
-        if let Some(seal) = seal_at(state, canonical) {
-            attributes[61] = seal.count;
-            attributes[72] = 255;
-            for (field, values) in seal.fields.iter().enumerate() {
-                attributes[62 + field * 3..62 + field * 3 + values.len()].copy_from_slice(values);
-            }
-        }
+        apply_slot_seal(&mut attributes, state, canonical);
     }
     if item > 0 {
         let maximum = max_durability(item as u32)?;

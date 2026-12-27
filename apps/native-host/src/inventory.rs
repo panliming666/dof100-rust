@@ -207,45 +207,7 @@ fn projected_inventory(
 }
 
 pub(crate) fn apply_seal(attributes: &mut [u8; 143], state: &Value, slot: i32) -> bool {
-    let Some(seal) = state.get("unsealed").and_then(|v| v.get(slot.to_string())) else {
-        return false;
-    };
-    let Some(count) = seal
-        .get("count")
-        .and_then(Value::as_i64)
-        .filter(|&n| (1..=3).contains(&n))
-    else {
-        return false;
-    };
-    let fields = ["ids", "w1", "w2"];
-    let mut values = Vec::new();
-    for field in fields {
-        let Some(array) = seal
-            .get(field)
-            .and_then(Value::as_array)
-            .filter(|a| a.len() == count as usize)
-        else {
-            return false;
-        };
-        let Some(array) = array
-            .iter()
-            .map(|v| {
-                v.as_i64()
-                    .and_then(|v| i32::try_from(v).ok())
-                    .map(|n| n as u8)
-            })
-            .collect::<Option<Vec<_>>>()
-        else {
-            return false;
-        };
-        values.push(array);
-    }
-    attributes[61] = count as u8;
-    attributes[72] = 255;
-    for (field, values) in values.iter().enumerate() {
-        attributes[62 + field * 3..62 + field * 3 + values.len()].copy_from_slice(values);
-    }
-    true
+    crate::personal_cargo::apply_slot_seal(attributes, state, slot)
 }
 
 /// Main N13 from the actual account pool and stored role, preserving the two
@@ -286,6 +248,9 @@ pub fn main_bag_body(
             attributes: [0; 143],
         },
     ];
+    for wallet in &mut result {
+        apply_seal(&mut wallet.attributes, &state, i32::from(wallet.slot));
+    }
     for (slot, item, count) in inventory {
         let template = item.clamp(0, i64::from(u32::MAX)) as u32;
         let mut attributes = [0; 143];
