@@ -28,6 +28,9 @@ internal static class NativeCareerPreviewOracle
         while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
         stream.SetLength(0);stream.Position=0;return frames.ToArray();
     }
+    private static byte[] MarketListing(){byte[] body=new byte[40];BitConverter.GetBytes((ushort)9).CopyTo(body,2);BitConverter.GetBytes(20195).CopyTo(body,4);BitConverter.GetBytes(1).CopyTo(body,8);BitConverter.GetBytes(1000).CopyTo(body,12);BitConverter.GetBytes(1234).CopyTo(body,16);BitConverter.GetBytes(1234).CopyTo(body,20);BitConverter.GetBytes(24).CopyTo(body,24);return body;}
+    private static byte[] MarketSearch(){byte[] body=new byte[191];body[7]=1;BitConverter.GetBytes(20195).CopyTo(body,10);return body;}
+    private static byte[] MarketBrowse(){byte[] body=new byte[185];BitConverter.GetBytes((ushort)50031).CopyTo(body,5);body[7]=8;body[9]=31;body[11]=100;return body;}
     private static object Runtime(GameSession s)=>new{s.Phase,s.Town,s.Area,s.X,s.Y,s.Dir,s.PreDungeonTown,s.PreDungeonArea,s.PreDungeonX,s.PreDungeonY,s.PreDungeonDir,s.DungeonId,s.DungeonDifficulty,s.MapId,s.Room,s.BackpackInitSent,s.PlayerDead,s.NeedTownAvatarResend,s.TownAvatarRefreshPending,s.MaterialRunPaid,s.PetFatiguePaid,s.SettlementStarted,s.SettlementPublished,s.Op31Sent,s.CardScrollReady,s.CardLayoutReady};
     internal static async Task Run(string outputFile)
     {
@@ -41,7 +44,6 @@ internal static class NativeCareerPreviewOracle
         var store=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"career-preview-source"));
         if(store.Counts()!=(0,0)||!store.CreateAccount("preview_account","preview-test-only"))throw new InvalidOperationException("Source seed");
         var prototype=store.CreateCharacter("preview_account","PreviewTest",0,0,0)!;
-        var sibling=store.CreateCharacter("preview_account","PreviewSibling",1,1,0)!;
         var account=SqlJson(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='preview_account'");
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
         var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
@@ -52,6 +54,15 @@ internal static class NativeCareerPreviewOracle
             var fixture=NativeGameOracle.PreviewStore(options.ConnectionString,log,Path.Combine(Path.GetDirectoryName(output)!,"career-preview"));
             var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
             var row=NativeSwitchLoadingOracle.Seed(fixture.Store,prototype,variant);
+            if(variant==1)
+            {
+                var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
+                var root=System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)!.AsObject();
+                var bag=CharStore.GetInventory(row).Where(x=>x.ItemId!=3037).Select(x=>new long[]{x.Slot,x.ItemId,x.Count}).ToList();
+                bag.Add([367,3037,60]);root["inventory"]=JsonSerializer.SerializeToNode(bag.OrderBy(x=>x[0]));
+                row=(CharRow)(commit.Invoke(fixture.Store,[row,root.ToJsonString(),row.Level])??throw new InvalidDataException("Shared cube seed"));
+            }
+            var sibling=fixture.Store.CreateCharacter(row.AccountId,"PreviewSibling",1,1,0)??throw new InvalidDataException("Sibling fixture");
             var seed=Physical(preview,row.Id);var siblingSeed=Physical(preview,sibling.Id);var beforeWorld=World(preview);var beforeRevision=Revision(preview);
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
             using var stream=new MemoryStream();
@@ -97,8 +108,25 @@ internal static class NativeCareerPreviewOracle
                         483=>[0,0],
                         31=>[31,0,73,12],
                         32=>[32,0,73,12],
+                        205=>[0,..BitConverter.GetBytes((ushort)9),..BitConverter.GetBytes(10135u),..BitConverter.GetBytes((ushort)65),..BitConverter.GetBytes(1286u),2],
+                        204=>[..BitConverter.GetBytes((ushort)9),..BitConverter.GetBytes(10135u),..BitConverter.GetBytes((ushort)65),..BitConverter.GetBytes(1286u)],
+                        100=>[..BitConverter.GetBytes((ushort)9),7,..BitConverter.GetBytes(4),65,66,67,68],
+                        857=>[121,0,11,0],393=>[9,0,255,255],
+                        182=>[0,..BitConverter.GetBytes(20195u)],
+                        183=>MarketListing(),
+                        184=>[0,..BitConverter.GetBytes(1234u)],
+                        185=>[0,..BitConverter.GetBytes(1000u),..BitConverter.GetBytes(1234u),..BitConverter.GetBytes(20195u)],
+                        186=>MarketSearch(),187=>MarketBrowse(),188 or 189=>[0],190=>[],
+                        334=>[..BitConverter.GetBytes(1234u),..BitConverter.GetBytes(1u),..BitConverter.GetBytes(1234u),..BitConverter.GetBytes(20195u)],
+                        1498=>BitConverter.GetBytes(1u),1499=>[0,0,1,0],
+                        680=>[..BitConverter.GetBytes(312u),..BitConverter.GetBytes(0u)],
+                        681=>BitConverter.GetBytes(389u),613=>[1],614=>[1],
                         _=>[1,2,3,4,5,6,7,8]
                     });
+                await Step(680,[..BitConverter.GetBytes(389u),..BitConverter.GetBytes(0u)]);
+                await Step(680,BitConverter.GetBytes(uint.MaxValue));
+                await Step(681,BitConverter.GetBytes(312u));
+                await Step(681,BitConverter.GetBytes(uint.MaxValue));
                 foreach(ushort opcode in new ushort[]{3,7,1715,1270,469,585,433,1959})
                     if(await (Task<bool>)predispatch.Invoke(game,[stream,session,opcode,Array.Empty<byte>()])!)throw new InvalidDataException("Source whitelist mismatch");
                 await Step(42,[0xff,0,1]);
