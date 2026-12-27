@@ -112,6 +112,18 @@ fn actual_csharp_selection_additional_faults_native_tcp() {
         run(case);
     }
 }
+#[test]
+#[ignore = "remaining actual C4 perk, fragment and grave document independent failures; GitHub Actions only"]
+fn actual_csharp_selection_remaining_faults_native_tcp() {
+    let source = source();
+    let cases = source["Game"]["SelectionFailures"]["RemainingTcpCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 3);
+    for case in cases {
+        run(case);
+    }
+}
 fn run(case: &Value) {
     let stage = case["Stage"].as_str().unwrap();
     let id = case["TargetId"].as_u64().unwrap() as u16;
@@ -206,7 +218,13 @@ fn run(case: &Value) {
                 let (table, condition) = if case["RejectDocument"] == true {
                     (
                         "cn100_documents",
-                        "OLD.document_key='auction-mailbox'".to_owned(),
+                        if stage == "GraveDocument" {
+                            format!(
+                                "OLD.document_key='auction-mailbox' AND JSON_EXTRACT(OLD.payload,'$.Festivals.{owner}.Grave.Due.\"{id}\"') IS NOT NULL AND JSON_EXTRACT(NEW.payload,'$.Festivals.{owner}.Grave.Due.\"{id}\"') IS NULL"
+                            )
+                        } else {
+                            "OLD.document_key='auction-mailbox'".to_owned()
+                        },
                     )
                 } else if case["WorldFault"] == true {
                     (

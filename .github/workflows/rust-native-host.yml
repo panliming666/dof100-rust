@@ -324,6 +324,10 @@ jobs:
           require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=ChallengeRoster attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
           require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=ChallengeRoster variant=' artifacts/auth/source.log
           require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=GuildSave attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          parity selection_session_transaction selection_fault_tcp::actual_csharp_selection_remaining_faults_native_tcp selection-native-fault-remaining-tcp NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Perks attempts=' artifacts/auth/selection-native-fault-remaining-tcp.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=LegacyFragments attempts=' artifacts/auth/selection-native-fault-remaining-tcp.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=GraveDocument attempts=' artifacts/auth/selection-native-fault-remaining-tcp.log
           require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=GuildSave variant=' artifacts/auth/source.log
           require_marker CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_STALE_TCP_SOURCE_PASS artifacts/auth/source.log

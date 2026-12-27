@@ -39,7 +39,11 @@ internal static class NativeSelectionFailuresOracle
         };
         var extraTcpCases=new List<object>();
         foreach(var target in extraTargets)extraTcpCases.Add(await NativeSelectionFaultTcpOracle.Read(connection,log,output,prototype,target.Stage,target.Variant,target.Predicate,worldFault:target.WorldFault));
+        var remainingTcpCases=new List<object>();
+        remainingTcpCases.Add(await NativeSelectionFaultTcpOracle.Read(connection,log,output,prototype,"Perks",0,$"{State("OLD","gm_room_fatigue")} IS NULL AND {State("NEW","gm_room_fatigue")} IS NOT NULL"));
+        remainingTcpCases.Add(await NativeSelectionFaultTcpOracle.Read(connection,log,output,prototype,"LegacyFragments",0,$"JSON_CONTAINS({State("OLD","inventory")},'[[121,490017334,2]]')=1 AND COALESCE(JSON_CONTAINS({State("NEW","inventory")},'[[121,490017334,2]]'),0)=0"));
+        remainingTcpCases.Add(await NativeSelectionFaultTcpOracle.Read(connection,log,output,prototype,"GraveDocument",0,"grave account due removed from auction-mailbox",rejectDocument:true));
         Console.WriteLine($"CSHARP_SELECTION_FAILURES_SOURCE_PASS cases={cases.Count} failure=SQL-trigger path=actual-full-C4 attempts=field-specific");
-        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,TcpCases=tcpCases,ExtraTcpCases=extraTcpCases};
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,TcpCases=tcpCases,ExtraTcpCases=extraTcpCases,RemainingTcpCases=remainingTcpCases};
     }
 }
