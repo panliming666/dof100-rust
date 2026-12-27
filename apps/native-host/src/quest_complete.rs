@@ -429,7 +429,9 @@ fn plan(
             }
         }
     }
-    if candidate.level >= 100 {
+    if candidate.level >= 100
+        && (id != 6595 || row.level != 100 || award.exp != 0 || award.gold != 0)
+    {
         return Ok(None);
     }
     candidate = crate::selection_switch::commit_projection(snapshot, row, &candidate, now)?;
