@@ -2431,6 +2431,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             match packet.key.opcode {
+                433 => {
+                    // Native host's authenticated Connected/Roster marker
+                    // represents source's default CharacterList phase.
+                    let character_list = session.selected.is_none()
+                        && matches!(
+                            session.room_runtime.phase.as_str(),
+                            "Connected" | "Roster" | "CharacterList"
+                        );
+                    let admitted = session.account.as_ref().is_some_and(|a| !a.is_empty())
+                        && (character_list
+                            || session.room_runtime.phase == "Town"
+                                && current_town_owner(&session, services)?);
+                    crate::legacy_expedition::publish(admitted, &packet.body, |body| {
+                        send(&mut writer, 1, packet.key.opcode, body)
+                    })?;
+                }
                 680 if packet.body.get(..4).is_some_and(|v| {
                     matches!(
                         u32::from_le_bytes(v.try_into().expect("four bytes")),
@@ -4614,3 +4630,7 @@ pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 #[path = "game_skill_owner_proof.rs"]
 mod game_skill_owner_proof;
+
+#[cfg(test)]
+#[path = "game_legacy_expedition_proof.rs"]
+mod game_legacy_expedition_proof;
