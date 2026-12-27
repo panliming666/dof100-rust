@@ -70,3 +70,11 @@
 
 两项真库专项串行使用隔离 `RUST_REST_TEST_DATABASE`（前缀 `dnf100_rest_rust_`）。第二项仅在 AlreadyInitialized 时打开已建 schema，每条 case 显式重置物理 owner、角色、world 和 document；其它初始化错误继续失败。
 本块仅做源码读写、格式化与静态核查，编译、运行和数据库验证由主代理统一在 GitHub Actions 执行。
+
+## 宿主接线候选（等待 Actions）
+
+`dee0ce7` 在真实宿主接入 C9 core、唯一命令后置 Update、C4 与进城外观 profile 钩子，以及按本会话 online IDs 进行的 C4/C7/连接关闭 LeaveRest。C4 先赋新 Selected，再注销旧 ID；C7 先清 Selected；直接换角使用旧 ID 的最新物理行。缓存 Update 快速路径继续只使用当前 owner snapshot。新增真实 TCP C9 的空包、两种恢复请求、非法枚举、长包与未选角请求，继续由原 C# TCP 生成完整应答。
+
+`5c192b3` 将普通3 C42 的撤退保存、称号保存分成两次独立事务。第一次成功后立即记录单调 tick，再执行第二次保存；任一确定性保存失败均保留另一笔已成功的结果。C42 只发布 core 包，随后由统一 Update 按实际 elapsed 发布 N4。22 个实际源输入增加 Rust 真库门禁，包括陈旧角色、world trigger、两种只拒绝一笔保存的 role trigger、完整 runtime/角色/世界/包及外部 owner 和文档保持。
+
+以上接线与事务候选尚未计入 dev 的已验证范围；正休息字段的广泛 C4 准入仍受原入口守卫约束。
