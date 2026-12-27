@@ -97,9 +97,9 @@ jobs:
           export CSHARP_ONLINE_WRITER_JSON="$evidence/source.json"
           export RUST_ONLINE_WRITER_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-online-writer-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ONLINE_WRITER_JSON" 2>&1 | tee "$evidence/source.log"
-          grep -F 'CSHARP_ONLINE_WRITER_SOURCE_PASS cases=20 SQL=actual TCP=actual' "$evidence/source.log"
+          grep -F 'CSHARP_ONLINE_WRITER_SOURCE_PASS cases=29 SQL=actual TCP=actual' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test online_writer --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F 'NATIVE_ONLINE_WRITER_PASS cases=20' "$evidence/rust.log"
+          grep -F 'NATIVE_ONLINE_WRITER_PASS cases=29' "$evidence/rust.log"
           python3 - <<'PY'
           import base64,hashlib,json,os,zlib
           from pathlib import Path

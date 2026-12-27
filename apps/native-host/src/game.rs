@@ -1035,6 +1035,18 @@ fn try_staged_selection(
                         packet.compressed,
                     )
                     .map_err(|_| StoreError::Unavailable)?;
+                if publication.stage == SelectionServiceStage::AdventurePublish
+                    && packet.class == 0
+                    && packet.opcode == 1331
+                {
+                    share_account_profile(
+                        session,
+                        services,
+                        &publication.state.snapshot,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
+                }
             }
             Ok(())
         },
@@ -2004,10 +2016,10 @@ fn sync_peer_binding(session: &Session, services: &Services) -> io::Result<()> {
     session.endpoint.bind(binding).map_err(db)
 }
 
-/// Source OtherAdventureMembers and ShareAdventureProfile for the coin
-/// material publication only. Command serialization makes validation and
+/// Source OtherAdventureMembers and ShareAdventureProfile for unchanged-level
+/// entry and coin material publication only. Command serialization makes validation and
 /// delivery atomic with respect to online selection/retirement.
-fn share_coin_profile(
+fn share_account_profile(
     session: &Session,
     services: &Services,
     snapshot: &crate::store::NativeAccountSnapshot,
@@ -2429,7 +2441,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 && response.opcode == 1331
                                 && let Some(snapshot) = coin_snapshot.as_ref()
                             {
-                                share_coin_profile(
+                                share_account_profile(
                                     &session,
                                     services,
                                     snapshot,
@@ -2909,6 +2921,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &packet.body,
                             packet.compressed,
                         )?;
+                        if packet.class == 0 && packet.opcode == 1331 {
+                            share_account_profile(
+                                &session,
+                                services,
+                                &prepared.snapshot,
+                                (now / 1000) as i64,
+                            )?;
+                        }
                     }
                     if services.journey_schedule.enabled {
                         journey_login(&mut session, services, now)?;

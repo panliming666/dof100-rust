@@ -154,8 +154,8 @@ impl PeerEndpoint {
             state.adventure = None;
         }
     }
-    /// Only the material/profile delta proven by the Journey coin source is
-    /// admitted here. A changed adventure level needs the separate actor/
+    /// Only an unchanged-level account profile (including C4 and Journey coin
+    /// materials) is admitted here. A changed adventure level needs the separate actor/
     /// skill publication and must not be misrepresented as this narrow flow.
     pub(crate) fn share_materials(
         &self,

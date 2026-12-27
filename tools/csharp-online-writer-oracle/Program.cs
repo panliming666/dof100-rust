@@ -158,9 +158,11 @@ try
     await Case(peer,"tcp_account","sibling","sibling-entry",4,[1,0]);
     using var alien=await Open("foreign_account","alien");
     await Case(alien,"foreign_account","alien","alien-entry",4,[0,0]);
-    // Source publishes unrelated initial town/account profiles during selection.
-    // Drain those initial bursts before the specific coin publication gate.
-    await c.Probe();await peer.Probe();await alien.Probe();
+    // The original TownBurst publishes the recipient's own account profile
+    // after the sibling enters. Capture it before the coin operation.
+    await Case(c,"tcp_account","owner","entry-owner-received",637,[]);
+    await Case(peer,"tcp_account","sibling","entry-sibling-no-self-echo",637,[]);
+    await Case(alien,"foreign_account","alien","entry-alien-none",637,[]);
     await Case(c,"tcp_account","owner","actual-mail-1-and-10",680,Claim(312,0));
     await Case(c,"tcp_account","owner","actual-mail-3",680,Claim(312,1));
     await Case(c,"tcp_account","owner","actual-mail-4",680,Claim(312,2));
@@ -175,7 +177,9 @@ try
     await Case(peer,"tcp_account","sibling","roster-no-delivery",637,[]);
     await Case(alien,"foreign_account","alien","alien-still-none",637,[]);
     await Case(peer,"tcp_account","sibling","sibling-reselect",4,[1,0]);
-    await c.Probe();await peer.Probe();await alien.Probe();
+    await Case(c,"tcp_account","owner","reselect-owner-received",637,[]);
+    await Case(peer,"tcp_account","sibling","reselect-sibling-no-self-echo",637,[]);
+    await Case(alien,"foreign_account","alien","reselect-alien-none",637,[]);
     await Case(c,"tcp_account","owner","coin-target-rst",95,Extract(coins[2]),peer);
     for(int i=0;i<100&&game.IsOnline(sibling.Id);i++)await Task.Delay(20);
     if(game.IsOnline(sibling.Id))throw new InvalidDataException("Original failed target not retired");
@@ -185,13 +189,15 @@ try
     await Case(alien,"foreign_account","alien","alien-after-rst",637,[]);
     using var reconnect=await Open("tcp_account","reconnect");
     await Case(reconnect,"tcp_account","reconnect","new-connection-entry",4,[1,0]);
-    await c.Probe();await reconnect.Probe();await alien.Probe();
+    await Case(c,"tcp_account","owner","reconnect-owner-received",637,[]);
+    await Case(reconnect,"tcp_account","reconnect","reconnect-no-self-echo",637,[]);
+    await Case(alien,"foreign_account","alien","reconnect-alien-none",637,[]);
     await Case(c,"tcp_account","owner","coin-new-connection",95,Extract(coins[3]));
     await Case(reconnect,"tcp_account","reconnect","new-connection-received",637,[]);
     await Case(alien,"foreign_account","alien","alien-final-none",637,[]);
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=20||sessions.Count!=4||!resetObserved)throw new InvalidDataException("Source coin fixture incomplete");
+if(cases.Count!=29||sessions.Count!=4||!resetObserved)throw new InvalidDataException("Source coin fixture incomplete");
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Sessions=sessions,Cases=cases,Owner=row.Id,Sibling=sibling.Id,Foreign=foreign.Id,Complete=true,ResetObserved=resetObserved}));
 Console.WriteLine($"CSHARP_ONLINE_WRITER_SOURCE_PASS cases={cases.Count} SQL=actual TCP=actual source={Pin} rust={rust}");
 record PhysicalDocument(string Key,long Revision,string Raw);

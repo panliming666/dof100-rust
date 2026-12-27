@@ -288,7 +288,7 @@ fn source_online_writer_coin_profile() {
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     assert_eq!(source["Complete"], true);
     assert_eq!(source["ResetObserved"], true);
-    assert_eq!(source["Cases"].as_array().unwrap().len(), 20);
+    assert_eq!(source["Cases"].as_array().unwrap().len(), 29);
     let database = std::env::var("RUST_ONLINE_WRITER_DATABASE").unwrap();
     assert!(
         database
@@ -457,6 +457,13 @@ fn source_online_writer_coin_profile() {
                 assert_eq!(actual.iter().map(|f| op(f)).collect::<Vec<_>>(), [13, 1331]);
                 let actor = u16::from_le_bytes(actual[1][16..18].try_into().unwrap());
                 assert_eq!(actor, source["Sibling"].as_u64().unwrap() as u16);
+            } else if matches!(
+                name,
+                "entry-owner-received" | "reselect-owner-received" | "reconnect-owner-received"
+            ) {
+                assert_eq!(actual.iter().map(|f| op(f)).collect::<Vec<_>>(), [1331]);
+                let actor = u16::from_le_bytes(actual[0][16..18].try_into().unwrap());
+                assert_eq!(actor, source["Owner"].as_u64().unwrap() as u16);
             } else {
                 assert!(actual.is_empty());
             }
@@ -474,7 +481,7 @@ fn source_online_writer_coin_profile() {
         evidence.push(json!({"Name":name,"Label":label,"Frames":actual.iter().map(|f|STANDARD.encode(f)).collect::<Vec<_>>(),"Before":before,"After":after}));
     }
     assert_eq!(game.peer_delivery_failures(), 1);
-    assert_eq!(evidence.len(), 20);
+    assert_eq!(evidence.len(), 29);
     drop(clients);
     drop(game);
     drop(auth);
@@ -484,6 +491,6 @@ fn source_online_writer_coin_profile() {
     )
     .unwrap();
     println!(
-        "NATIVE_ONLINE_WRITER_PASS cases=20 real-peer-send-failure=1 account-profile=actual TCP=actual SQL=actual"
+        "NATIVE_ONLINE_WRITER_PASS cases=29 real-peer-send-failure=1 account-profile=actual TCP=actual SQL=actual"
     );
 }
