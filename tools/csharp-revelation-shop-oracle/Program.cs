@@ -97,6 +97,12 @@ async Task Case(string name,byte[] body,bool ok,int level=100,uint questId=12353
     try{try{frames=await Dispatch(game,actor,wire,21,body);}catch(IOException)when(failAfter>=0){failed=true;frames=await Prefix(wire);}}finally{if(fault)Sql("DROP TRIGGER mia_shop_fault");}
     if(failed!=(failAfter>=0)||failed&&(frames.Length!=failAfter||!actor.TransportFailed))throw new InvalidOperationException("Original send prefix "+name);
     if(ok){
+        if(name=="jar-expired-original-stock"){
+            var old=JsonNode.Parse(seed.StateJson)!;
+            var savedRaw=JsonNode.Parse(store.FindCharacter(role.Id)!.StateJson)!;
+            long JarRaw(JsonNode s)=>s["inventory"]!.AsArray().Where(v=>v![1]!.GetValue<long>()==jar).Sum(v=>v![2]!.GetValue<long>());
+            if(JarRaw(old)!=1||Held(seed,jar)!=0||JarRaw(savedRaw)!=1||Held(store.FindCharacter(role.Id)!,jar)!=1||old["special_item_inventory_week"]!.GetValue<string>()!=CharStore.DungeonCountsWeek(DateTimeOffset.UtcNow.AddDays(-7))||savedRaw["special_item_inventory_week"]!.GetValue<string>()!=CharStore.DungeonCountsWeek(DateTimeOffset.UtcNow))throw new InvalidOperationException("Original expired jar raw/effective replacement");
+        }
         uint item=BitConverter.ToUInt32(body),qty=BitConverter.ToUInt32(body,4);var sku=RevelationShop.Offers[item];var saved=store.FindCharacter(role.Id)!;
         if(Revision()!=rev+1||Held(seed,sku.Currency)-Held(saved,sku.Currency)!=(long)qty*sku.Count||Held(seed,ore)-Held(saved,ore)!=(long)qty*sku.Stones||Held(saved,item)-Held(seed,item)!=qty||CharStore.GetGold(saved)!=CharStore.GetGold(seed)||CharStore.GetCera(saved)!=CharStore.GetCera(seed)||failAfter<0&&(!IsAck(frames[0],1)||frames.Length<3||Op(frames[frames.Length-(quest?2:1)])!=14||quest&&Op(frames[^1])!=561))throw new InvalidOperationException("Original Mia purchase "+name);
         commits++;
@@ -112,6 +118,10 @@ void Mark(JsonObject s,uint item,int value)=>s[ledger]=new JsonObject{[item.ToSt
 void Full(JsonObject s,bool quick=true){foreach(int slot in Enumerable.Range(65,4))Remove(s,slot);foreach(int slot in Enumerable.Range(65,32))Add(s,slot,3038,1);if(quick)foreach(int slot in Enumerable.Range(3,6))Add(s,slot,3038,1);}
 foreach(var sku in expected)await Case("sku-"+sku.Item,Buy(sku.Item),true);
 await Case("jar-prior-week",Buy(jar),true,edit:s=>Mark(s,jar,week-1));
+await Case("jar-expired-original-stock",Buy(jar),true,questId:12363,edit:s=>{
+    Mark(s,jar,week-1);Add(s,69,jar,1);Amount(s,121,4385);Amount(s,123,400);
+    s["special_item_inventory_week"]=CharStore.DungeonCountsWeek(DateTimeOffset.UtcNow.AddDays(-7));
+});
 await Case("jar-current-week",Buy(jar),false,edit:s=>Mark(s,jar,week));
 await Case("jar-future-week",Buy(jar),false,edit:s=>Mark(s,jar,week+1));
 await Case("jar-over-one",Buy(jar,2),false);
@@ -177,13 +187,13 @@ await Case("duplicate-unrelated",Buy(10318092),false,edit:s=>Add(s,66,10318090,1
 // Original store entry accepts a controlled DateTimeOffset. Verify next-week
 // purchase from the actual source method with current-week persisted ledger.
 Seed(sibling);var futureSeed=Seed(role,edit:s=>Mark(s,jar,week));
-var futureBefore=Snapshot();var futureTime=DateTimeOffset.UtcNow.AddDays(7);
+var futureBefore=Snapshot();var wallBefore=DateTimeOffset.UtcNow;var futureTime=wallBefore.AddDays(7);
 if(store.BuyRevelationItem(futureSeed,jar,1,futureTime) is not {} futureResult||JsonNode.Parse(futureResult.Row.StateJson)![ledger]![jar.ToString()]!.GetValue<int>()!=week+1||Held(futureSeed,shard)-Held(futureResult.Row,shard)!=615||Held(futureSeed,ore)-Held(futureResult.Row,ore)!=100)throw new InvalidOperationException("Original next-week jar transaction");
 // The original store parameter controls the Mia ledger only; WithInventory
 // uses the actual UTC clock via SetSpiritWeek. Record both exact source weeks.
 var sourceInventoryWeek=CharStore.DungeonCountsWeek(DateTimeOffset.UtcNow);
 var futureInventoryWeek=CharStore.DungeonCountsWeek(futureTime);
-if(JsonNode.Parse(futureResult.Row.StateJson)!["special_item_inventory_week"]!.GetValue<string>()!=sourceInventoryWeek||futureInventoryWeek==sourceInventoryWeek)throw new InvalidOperationException("Original current and controlled-future weekly inventory stamps");
+if(sourceInventoryWeek!=CharStore.DungeonCountsWeek(wallBefore)||JsonNode.Parse(futureResult.Row.StateJson)!["special_item_inventory_week"]!.GetValue<string>()!=sourceInventoryWeek||futureInventoryWeek==sourceInventoryWeek)throw new InvalidOperationException("Original current and controlled-future weekly inventory stamps");
 var futureAfter=Snapshot();
 
 // Real permanent vendor, role-local limits and weekly jar re-login.

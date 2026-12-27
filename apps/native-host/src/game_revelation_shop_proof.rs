@@ -334,7 +334,7 @@ fn actual_csharp_mia_shop_tcp() {
         source["AfterWeek"].as_i64().unwrap(),
         source["BeforeWeek"].as_i64().unwrap() + 1
     );
-    assert_eq!(source["Commits"], 42);
+    assert_eq!(source["Commits"], 43);
     assert_eq!(source["SendFaults"], 4);
     assert_eq!(source["TcpCommits"], 8);
     let db = std::env::var("RUST_MIA_SHOP_DATABASE").unwrap();
@@ -366,12 +366,16 @@ fn actual_csharp_mia_shop_tcp() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 75);
+    assert_eq!(cases.len(), 76);
     let mut commits = 0;
     let mut send_faults = 0;
     let mut earlier_jar_frames = None;
+    let mut expired_jar_frames = None;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
+        if name == "jar-expired-original-stock" {
+            expired_jar_frames = Some(case["Frames"].clone());
+        }
         seed(&mut sql, &case["Before"]);
         let before = physical(&mut sql);
         let docs = documents(&mut sql);
@@ -437,7 +441,7 @@ fn actual_csharp_mia_shop_tcp() {
             earlier_jar_frames = Some(case["Frames"].clone());
         }
     }
-    assert_eq!((commits, send_faults), (42, 4));
+    assert_eq!((commits, send_faults), (43, 4));
     // Source's actual BuyRevelationItem accepts controlled time; source direct
     // the Mia ledger follows that time. The source's internal WithInventory
     // is tied to actual wall time, not its controlled argument, while native
@@ -598,27 +602,76 @@ fn actual_csharp_mia_shop_tcp() {
     clock.0.store(now + 7 * 86_400_000, Ordering::SeqCst);
     let _daily_refresh = barrier(&mut wire, &mut seq);
     let prior = rows(&mut sql)[1].clone();
+    let future_now = (now / 1000 + 7 * 86_400) as i64;
+    let before_state = prior.state().unwrap();
+    assert_eq!(
+        held(&prior, 10318088),
+        1,
+        "old weekly jar still physically present"
+    );
+    assert_eq!(
+        before_state["special_item_inventory_week"],
+        source["SourceInventoryWeek"]
+    );
+    let effective_count = |s: &Value| {
+        crate::period_inventory::effective_inventory(s, future_now)
+            .iter()
+            .filter(|i| i.1 == 10318088)
+            .map(|i| i.2)
+            .sum::<i64>()
+    };
+    assert_eq!(
+        effective_count(&before_state),
+        0,
+        "old-week jar no longer effective"
+    );
     let raw = physical(&mut sql);
     let docs = documents(&mut sql);
     request(&mut wire, &mut seq, 21, &jar_body());
     let frames = barrier(&mut wire, &mut seq);
     assert_eq!(frames.first().unwrap()[..3], [1, 21, 0]);
     assert_eq!(frames[0][16], 1);
+    actual_packets(
+        &frames,
+        &expired_jar_frames.expect("actual original expired jar source receipt"),
+        "future TCP source expired jar receipt",
+    );
     let after = rows(&mut sql)[1].clone();
     assert_eq!(
         (
             bought(&after, 10318088),
             held(&prior, 10318087) - held(&after, 10318087),
             held(&prior, 10312876) - held(&after, 10312876),
-            held(&after, 10318088) - held(&prior, 10318088)
+            held(&after, 10318088),
+            effective_count(&after.state().unwrap())
         ),
-        (week + 1, 615, 100, 1)
+        (week + 1, 615, 100, 1, 1)
     );
-    assert_eq!(physical(&mut sql).2.0, raw.2.0 + 1);
+    let mut expected_state = before_state;
+    for item in expected_state["inventory"].as_array_mut().unwrap() {
+        if item[0] == 121 {
+            item[2] = json!(item[2].as_i64().unwrap() - 615);
+        } else if item[0] == 123 {
+            item[2] = json!(item[2].as_i64().unwrap() - 100);
+        }
+    }
+    expected_state["chantri_mia_purchases"]["10318088"] = json!(week + 1);
+    expected_state["special_item_inventory_week"] = source["FutureInventoryWeek"].clone();
+    let mut expected_row = prior;
+    expected_row.state_json = expected_state.to_string();
+    assert_eq!(
+        after, expected_row,
+        "future TCP exact physical role and untouched fields"
+    );
+    let physical_after = physical(&mut sql);
+    assert_eq!(physical_after.0[0], raw.0[0], "other role untouched");
+    assert_eq!(physical_after.1, raw.1, "account untouched");
+    assert_eq!(physical_after.2.1, raw.2.1, "global fixed pool untouched");
+    assert_eq!(physical_after.2.0, raw.2.0 + 1);
     assert_eq!(documents(&mut sql), docs);
     drop(wire);
     game.stop();
     println!(
-        "NATIVE_MIA_SHOP_PASS catalog=13 cases=75 commits=42 sendFaults=4 tcp=21 tcpCommits=8 sourceFuture=1 weekBoundary=1 nativeFuture=1"
+        "NATIVE_MIA_SHOP_PASS catalog=13 cases=76 commits=43 sendFaults=4 tcp=21 tcpCommits=8 sourceFuture=1 weekBoundary=1 nativeFuture=1"
     );
 }
