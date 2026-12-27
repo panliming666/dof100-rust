@@ -24,7 +24,10 @@ internal static class NativeSelectionFailuresOracle
         var cases=new List<object>();
         foreach(var target in targets)cases.Add(new{target.Stage,target.Variant,SqlTriggerPredicate=target.Predicate,Case=await NativeSelectionPacketsOracle.ReadCase(connection,log,output,prototype,target.Variant,target.Predicate,freshHighest:target.Stage=="Mail")});
         cases.Add(new{Stage="MailDocument",Variant=0,SqlTriggerPredicate="auction-mailbox document UPDATE rejected",Case=await NativeSelectionPacketsOracle.ReadCase(connection,log,output,prototype,0,freshHighest:true,rejectHighestDocument:true)});
+        var tcpCases=new List<object>();
+        foreach(var target in targets)tcpCases.Add(await NativeSelectionFaultTcpOracle.Read(connection,log,output,prototype,target.Stage,target.Variant,target.Predicate,freshHighest:target.Stage=="Mail"));
+        tcpCases.Add(await NativeSelectionFaultTcpOracle.Read(connection,log,output,prototype,"MailDocument",0,"auction-mailbox document UPDATE rejected",freshHighest:true,rejectDocument:true));
         Console.WriteLine($"CSHARP_SELECTION_FAILURES_SOURCE_PASS cases={cases.Count} failure=SQL-trigger path=actual-full-C4 attempts=field-specific");
-        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases};
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,TcpCases=tcpCases};
     }
 }

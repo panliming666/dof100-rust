@@ -287,6 +287,29 @@ jobs:
           require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=5' artifacts/auth/source.log
           require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=6 selections=' artifacts/auth/selection-stale-family-tcp.log
           require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=6' artifacts/auth/source.log
+          parity selection_session_transaction selection_fault_tcp::actual_csharp_selection_independent_faults_native_tcp selection-native-fault-tcp NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Starter attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Starter variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Level attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Level variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Growth attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Growth variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Guide attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Guide variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=AcceptedAppend attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=AcceptedAppend variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=AcceptedRetain attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=AcceptedRetain variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Hunt:3458 attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Hunt:3458 variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Avatar attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Avatar variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=DailyFatigue attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=DailyFatigue variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Mail attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Mail variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=MailDocument attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=MailDocument variant=' artifacts/auth/source.log
           require_marker CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_STALE_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS
