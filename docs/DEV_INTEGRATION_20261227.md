@@ -310,3 +310,13 @@ artifact `17962991268`，ZIP SHA256 `f7642bf02c599ce5b0872c1db5549c82dbd91ebf430
 后续主机候选已将普通3 C39/C43接入分段存储服务，共享命令锁和GameServer级auction缓存；阶段回调先采用存活状态再写包，失败保留较早提交。该独立host目前明确使用Source factory profile（date master关闭、GM百分比100、启动时核对空运营拾取规则），不声称支持活动/运营配置热更新；Arad刷新计划从真实共享campaign计算，到期刷新接线仍待验证/实现。C4/C7采用保留运行态helper；未选角的C71原35字节拒绝与C72静默已加入真实TCP fixture，等待下一批Actions。候选主机接线不计为已验证业务。
 
 真实Source进一步确认的待接边界：C4的SharedState文档加载早于采用新Selected；UnregisterOnline中的LeaveTownRest会独立推进world revision，完整选角服务需在回调返回实际保存后的snapshot再继续CAS。C7需清JourneyShown与AradRefreshAt（主候选已补）；公共区域的RememberPublicTown/last_public_town持久化与恢复仍待接，现有默认登录房间TCP通过不计为该范围完成。普通C39宿主目前要求Selected与fresh physical行相同；源AddExp在原位置读取最新physical行、随后刷新Selected，旧Selected混合态将用必要Source证据单独补齐。
+
+## 并行验收与选角宿主接线
+
+106项 `861f364` 的 [Actions 52080261945](https://github.com/panliming666/dof100-rust/actions/runs/52080261945) 实际103项通过、3项失败；107项 `99bb820` 的 [Actions 52080254027](https://github.com/panliming666/dof100-rust/actions/runs/52080254027) 实际104项通过、同3项失败，均未合入dev。附件17965489206/17965940763的ZIP SHA256分别为 `a1e7fa332675e289b2e9858f7da27be09e09764f31007bc008b7ab7c06354898` / `c215a97ade5b8abb2e51d15b86880fff4aa37776638f5d5f786b4c2017702f22`，Source为287510652 / 289247565字节。原84项dev仍是已验证基线。
+
+按用户要求，另开开发调度与验收调度会话；原3开发agent加公共城镇恢复1个，另2个负责快线、3个并行验收。三项失败已分别定位：C4完整流已比对通过，覆盖计数漏了Source同步的story_books；C7 SendRoster会清PrivilegeBuffEntry而原helper漏清；独立SQL故障夹具比较受到连接排序规则影响。修复保留全部帧、状态和26故障结果，新增命中审计。固定106项批次 `8b1fd53184feca002dfa28be22a372fc1ad9311f` 已重送Actions，候选不计为通过。
+
+已新增完全独立的 `rust-native-focus.yml`，selection/combat/cards三个runner各自生成同提交的真实C#参考，再执行各自完整专项。首轮 [Actions 52086165232](https://github.com/panliming666/dof100-rust/actions/runs/52086165232) 的selection 23项全绿，约4分钟，combat/cards仍有实际失败交验收组处理；原全量门禁仍是合入条件。selection artifact17966836493，ZIP SHA256 `3d8701278fdf9b862563db3f0fef6f4df88b94c7c5aeb64dffa13768e17ac7a0`。快线避免每项重复解析约288MB全Source，没有用旧附件冒充新Source。
+
+主候选 `51ba7c44e1578e7bc09dbc9ba1fd9b4de66afcbf` 为121项，已将分段C4服务接入实际game入口，包含SharedState→Selected→Unregister/实际LeaveRest回传snapshot→各次保存与发包。全角色与owner snapshot在同一事务读取，Scene、公会圈、HUD和共享auction缓存随实际publication采用。尚未覆盖的旧档案继续使用原已验证入口，未宣称所有C4范围完成。TCP档案导入显式记录原Source的auction cache reset，并在对应Rust fixture重启host，保留全部协议/持久化核对而不给生产缓存新增SQL重载入口。真实C4→C4的HUD/休息保存SQL和包边界已加入候选，等待Actions；公共城镇恢复和更多跨角色边界仍在独立开发。
