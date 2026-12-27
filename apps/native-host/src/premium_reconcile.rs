@@ -329,7 +329,7 @@ fn stored(state: &Value) -> Vec<LearnedSkill> {
             .iter()
             .map(|v| v.as_i64().and_then(|v| i32::try_from(v).ok()))
             .collect::<Option<Vec<_>>>()
-            .and_then(|v| v.try_into().ok())
+            .and_then(|v| <[i32; 3]>::try_from(v).ok())
         else {
             continue;
         };
