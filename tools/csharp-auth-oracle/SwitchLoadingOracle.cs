@@ -21,7 +21,7 @@ internal static class NativeSwitchLoadingOracle
         var cleared=NativeGuildOracle.Seed(store,prototype,0);var row=NativeSkillSwitchOracle.Seed(store,cleared,variant);Contracts(store,row.AccountId,variant);return row;
     }
     internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype){
-        var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
+        var cases=new List<object>();var replayCases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
         var refresh=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",Private)!;var projection=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",Private)!;var privilege=typeof(GameServer).GetMethod("FestivalDiscount",Private)!;
         for(int variant=0;variant<24;variant++){
             var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"switch-loading-preview"));var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
@@ -36,9 +36,16 @@ internal static class NativeSwitchLoadingOracle
                 var deadlines=fixture.Store.PremiumExpirations(row.AccountId);bool contract22=deadlines.GetValueOrDefault((byte)22)>now,contract27=deadlines.GetValueOrDefault((byte)27)>now;var loadout=session.Selected==null?new SkillSwitchCN.Loadout(0,[]):fixture.Store.ActiveSwitch(session.Selected);
                 await (Task)dispatch.Invoke(game,[stream,session,"switch-loading-c37",(ushort)37,Array.Empty<byte>()])!;
                 cases.Add(new{Name=$"switch-loading-{variant}",Variant=variant,Now=now,Seeded=seeded,BeforeSelectionWorld=selectionWorld,Input=input,Final=Physical(preview,row.Id),InputWorld=world,AfterWorld=World(preview),BeforeRuntime=before,Runtime=NativeRoomLoadingOracle.View(session),Selected=session.Selected!=null,CurrentOwner=owns,HasRoom=session.Perks.HasRoom,RoomType=session.Perks.RoomType,SkillContract=contract27,GrowthContract=contract22,PrivilegeEnabled=(bool)privilege.Invoke(game,[session])!,PrivilegeUntil=session.PrivilegeTo.ToUnixTimeSeconds(),Loadout=loadout,SelectionFrames=selection,Frames=await Frames(stream)});
+                if(variant<Count){
+                    stream.SetLength(0);stream.Position=0;await (Task)refresh.Invoke(game,[stream,session])!;await (Task)projection.Invoke(game,[stream,session,(ushort)37])!;stream.SetLength(0);stream.Position=0;
+                    var replayInput=Physical(preview,row.Id);var replayBefore=NativeRoomLoadingOracle.View(session);var replayWorld=World(preview);long replayNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    var replayLoadout=fixture.Store.ActiveSwitch(session.Selected);byte[] replayBody=[255,1,2,3,0,255];
+                    await (Task)dispatch.Invoke(game,[stream,session,"switch-loading-replay-c37",(ushort)37,replayBody])!;
+                    replayCases.Add(new{Name=$"switch-loading-replay-{variant}",Variant=variant,Now=replayNow,Input=replayInput,Final=Physical(preview,row.Id),InputWorld=replayWorld,AfterWorld=World(preview),BeforeRuntime=replayBefore,Runtime=NativeRoomLoadingOracle.View(session),Selected=session.Selected!=null,CurrentOwner=(bool)current.Invoke(game,[session])!,HasRoom=session.Perks.HasRoom,RoomType=session.Perks.RoomType,SkillContract=fixture.Store.PremiumExpirations(row.AccountId).GetValueOrDefault((byte)27)>replayNow,GrowthContract=fixture.Store.PremiumExpirations(row.AccountId).GetValueOrDefault((byte)22)>replayNow,PrivilegeEnabled=(bool)privilege.Invoke(game,[session])!,PrivilegeUntil=session.PrivilegeTo.ToUnixTimeSeconds(),Loadout=replayLoadout,RequestBody=replayBody,Frames=await Frames(stream)});
+                }
             }finally{session.Stream=null;unregister.Invoke(game,[session]);}
         }
         Console.WriteLine($"CSHARP_SWITCH_LOADING_SOURCE_PASS cases={cases.Count} C4=actual C37=actual nonempty=source contracts22+27=independent");
-        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases};
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,ReplayCases=replayCases};
     }
 }

@@ -18,11 +18,13 @@ fn actual_csharp_switch_loading_live_projection_and_contract_independence() {
     );
     let cases = data["Cases"].as_array().unwrap();
     assert_eq!(cases.len(), 24);
+    let replays = data["ReplayCases"].as_array().unwrap();
+    assert_eq!(replays.len(), 16);
     let mut accepted = 0;
     let mut refused = 0;
     let mut nonempty = 0;
     let mut contracts = [0; 4];
-    for case in cases {
+    for case in cases.iter().chain(replays) {
         let row: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
         let final_row: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
         let runtime: RoomRuntime = serde_json::from_value(case["BeforeRuntime"].clone()).unwrap();
@@ -100,13 +102,13 @@ fn actual_csharp_switch_loading_live_projection_and_contract_independence() {
             );
         }
     }
-    assert_eq!(accepted, 16);
+    assert_eq!(accepted, 32);
     assert_eq!(refused, 8);
-    assert!(nonempty >= 6);
-    assert_eq!(contracts, [6; 4]);
+    assert!(nonempty >= 12);
+    assert_eq!(contracts, [10; 4]);
     println!(
         "NATIVE_SWITCH_LOADING_CSHARP_PASS cases={} accepted={} refused={} nonempty={} contracts22+27=independent C4=actual C37=full",
-        cases.len(),
+        cases.len() + replays.len(),
         accepted,
         refused,
         nonempty
