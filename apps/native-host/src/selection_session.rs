@@ -373,6 +373,36 @@ pub fn execute<P, C>(
     store: &NativeMysqlStore,
     state: SelectionSessionState,
     context: &SelectionContext<'_>,
+    clock: C,
+    publisher: P,
+) -> SelectionSessionResult
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    execute_inner(store, state, context, None, clock, publisher)
+}
+/// Trusted original campaign random observations; ordinary host execution
+/// retains system entropy. No persisted or derived output is supplied here.
+pub fn execute_observed<P, C>(
+    store: &NativeMysqlStore,
+    state: SelectionSessionState,
+    context: &SelectionContext<'_>,
+    entropy: &crate::arad_progress::ObservedAradCampaignEntropy,
+    clock: C,
+    publisher: P,
+) -> SelectionSessionResult
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    execute_inner(store, state, context, Some(entropy), clock, publisher)
+}
+fn execute_inner<P, C>(
+    store: &NativeMysqlStore,
+    state: SelectionSessionState,
+    context: &SelectionContext<'_>,
+    entropy: Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
     mut clock: C,
     mut publisher: P,
 ) -> SelectionSessionResult
@@ -387,7 +417,14 @@ where
         failure: None,
         caught: Vec::new(),
     };
-    if let Err(error) = run(store, &mut result, context, &mut clock, &mut publisher) {
+    if let Err(error) = run(
+        store,
+        &mut result,
+        context,
+        entropy,
+        &mut clock,
+        &mut publisher,
+    ) {
         result.close_transport = true;
         result.failure = Some(error);
     }
@@ -397,6 +434,7 @@ fn run<P, C>(
     store: &NativeMysqlStore,
     result: &mut SelectionSessionResult,
     context: &SelectionContext<'_>,
+    entropy: Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
     clock: &mut C,
     publisher: &mut P,
 ) -> Result<(), SelectionFault>
@@ -650,7 +688,7 @@ where
         publisher,
     )?;
     mail(store, result, context, clock, publisher)?;
-    tail(store, result, context, clock, publisher)?;
+    tail(store, result, context, entropy, clock, publisher)?;
     let completed = selected(result)?.clone();
     result
         .state
@@ -1164,6 +1202,7 @@ fn tail<P, C>(
     store: &NativeMysqlStore,
     result: &mut SelectionSessionResult,
     context: &SelectionContext<'_>,
+    entropy: Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
     clock: &mut C,
     publisher: &mut P,
 ) -> Result<(), SelectionFault>
@@ -1211,7 +1250,7 @@ where
         false,
         publisher,
     )?;
-    initialize_arad(store, result, clock(), publisher)?;
+    initialize_arad(store, result, entropy, clock(), publisher)?;
     result.state.arad_refresh_at =
         crate::ordinary3_session::plan_arad_refresh(&result.state.snapshot, clock())
             .map_err(|e| fault(SelectionServiceStage::AradSave, e))?;
@@ -1344,6 +1383,7 @@ where
 fn initialize_arad<P>(
     store: &NativeMysqlStore,
     result: &mut SelectionSessionResult,
+    entropy: Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
     now: i64,
     publisher: &mut P,
 ) -> Result<(), SelectionFault>
@@ -1369,8 +1409,17 @@ where
         i32::try_from(dof100_domain::FatigueDay::from_unix_seconds(now).ordinal() + 719_162)
             .map_err(|_| fault(SelectionServiceStage::AradSave, StoreError::InvalidRecord))?;
     crate::arad_progress::rollover_gabriel(&mut state, today);
-    state.campaign = crate::arad_progress::advance_campaign(&state.campaign, catalog, now, true)
-        .map_err(|e| fault(SelectionServiceStage::AradSave, e))?;
+    state.campaign = match entropy {
+        Some(entropy) => crate::arad_progress::advance_campaign_observed(
+            &state.campaign,
+            catalog,
+            now,
+            true,
+            entropy,
+        ),
+        None => crate::arad_progress::advance_campaign(&state.campaign, catalog, now, true),
+    }
+    .map_err(|e| fault(SelectionServiceStage::AradSave, e))?;
     account["AradState"] = json!(
         serde_json::to_string(&state)
             .map_err(|_| fault(SelectionServiceStage::AradSave, StoreError::InvalidRecord))?

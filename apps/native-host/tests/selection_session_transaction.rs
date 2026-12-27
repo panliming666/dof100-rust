@@ -1,8 +1,12 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
+    arad_progress::ObservedAradCampaignEntropy,
+    arad_state::AradAccountState,
     guild::GuildRuntime,
     room_loading::RoomRuntime,
-    selection_session::{SelectionContext, SelectionServiceStage, SelectionSessionState, execute},
+    selection_session::{
+        SelectionContext, SelectionServiceStage, SelectionSessionState, execute, execute_observed,
+    },
     store::{
         AccountRecord, CharacterRecord, JourneyDocument, NativeAccountSnapshot, NativeMysqlConfig,
         NativeMysqlStore, StoreError, TownRestOperation,
@@ -25,6 +29,34 @@ fn source() -> Value {
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
     value
+}
+
+fn source_entropy(case: &Value) -> ObservedAradCampaignEntropy {
+    let owner = case["Account"]["Id"].as_str().unwrap();
+    let campaign = |globals: &Value| {
+        AradAccountState::read_native(globals["AdventureAccounts"][owner]["AradState"].as_str())
+            .unwrap()
+            .campaign
+    };
+    let before = campaign(&case["InputGlobals"]);
+    let after = campaign(&case["AfterGlobals"]);
+    // Only original random outcomes cross the replay boundary. World saves,
+    // roster, clocks, receipts and every deterministic campaign field do not.
+    let daily = after.day > before.day;
+    let weekly = after.week > before.week;
+    ObservedAradCampaignEntropy {
+        limit_region: daily.then_some(after.limit_region),
+        daily_attributes: if daily {
+            after.daily_attributes
+        } else {
+            Default::default()
+        },
+        formation: if weekly {
+            after.formation
+        } else {
+            Default::default()
+        },
+    }
 }
 
 // The original runtime clock is monotonic. SQL records constrain its current
@@ -123,10 +155,12 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
         if case["FaultInjected"] == true {
             sql.query_drop(format!("CREATE TRIGGER selection_warm_leave_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF OLD.character_id={old} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual warm unregister rest save rejected'; END IF; END")).unwrap();
         }
-        let result = execute(
+        let entropy = source_entropy(case);
+        let result = execute_observed(
             &store,
             initial,
             &context,
+            &entropy,
             || clock.get(),
             |publication, working| {
                 if publication.stage == SelectionServiceStage::Unregister {
@@ -646,10 +680,12 @@ fn actual_csharp_selection_session_sql_transport_prefix_and_durable_cache() {
         let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
         let mut rejected = false;
         let mut successful = 0;
-        let result = execute(
+        let entropy = source_entropy(case);
+        let result = execute_observed(
             &store,
             initial,
             &context,
+            &entropy,
             || clock.get(),
             |publication, _| {
                 for packet in &publication.packets {
@@ -791,10 +827,12 @@ fn actual_csharp_selection_session_sql_all_stages_packets_runtime_and_cached_doc
         };
         let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
         let mut seen = 0;
-        let result = execute(
+        let entropy = source_entropy(case);
+        let result = execute_observed(
             &store,
             current,
             &context,
+            &entropy,
             || clock.get(),
             |publication, _working| {
                 saved += usize::from(publication.wrote);
@@ -902,10 +940,12 @@ fn actual_csharp_selection_session_sql_rejected_saves_and_transport_survivors() 
             sql.query_drop(format!("CREATE TRIGGER selection_service_failure BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF OLD.character_id={} AND ({}) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual selection stage save rejected'; END IF; END",id.id,target["SqlTriggerPredicate"].as_str().unwrap())).unwrap();
         }
         let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
-        let result = execute(
+        let entropy = source_entropy(case);
+        let result = execute_observed(
             &store,
             current,
             &context,
+            &entropy,
             || clock.get(),
             |publication, _working| {
                 for packet in publication.packets {
