@@ -39,9 +39,9 @@
 | XP/wear 公共底层 | 复用已验证教程计算，但保留 `AddExp` 与实际 `CombatWear` 的独立保存点 | 已仅公开原 helper；新纯计划给宿主返回角色/世界/响应，独立原 C# core 命令验证 |
 | 基础六房击杀 | 原 actor/重复/好友/passive 过滤、真实 KilledByMap 与 RoomKills、掉落登记、N38、N31 | 已实现当前 owner、无 active route/无 accepted objectives 的默认六房；其他任务回调仍须独立计划 |
 | 随机组件 | 原概率、权重、附加卡片和书籍、每次随机抽取边界 | 已用 Actions 原始资源实现；172 个原随机调用 trace 逐接口/上下界/物品对照 |
-| C43 物品写入 | 原 `GrantDungeonLoot → PlaceInBag → WriteReceivedItems`，保留槽锁/满包/分栈/期限/属性/切装清理及 receipt | 待实现 |
+| C43 物品写入 | 原 `GrantDungeonLoot → PlaceInBag → WriteReceivedItems`，保留槽锁/满包/分栈/期限/属性/切装清理及 receipt | 已实现原六房未计时掉落池；完整原物品规则逐种入包/重复对照待 Actions |
 | C43 文档依赖 | `OperatingRules().Pickup` 来自原 `operating-settings-v1` native document；可能生成 Cera、物品、收尾邮件与播报 | 接线必须读取并核对文档；空配置范围需要明确，不能静默忽略启用规则 |
-| 标题与挑战 | 金币7/77/777/1777可能推进6541；白装可能推进6542；金币收入挑战和 Journey 有独立副作用 | 待规划与原组件对照 |
+| 标题与挑战 | 金币7/77/777/1777可能推进6541；白装可能推进6542；金币收入挑战和 Journey 有独立副作用 | C43包含两类标题与账号收入挑战；Journey389由独立模块继续恢复，当前须显式 inactive |
 | boss后 | N31后并不等于结果已发布，普通C46/卡片/继续/免费牌/回城另有业务 | 仍属后续块，不把入口/C45/未结算退场通过作为完整战斗通过 |
 
 本次可审计的最小交付是 Source 输入出口及本清单。不得在已选择普通3但尚未恢复真实掉落、回执与后置条件时把空 N38/空 C43 当作原版成功响应。
@@ -53,3 +53,13 @@
 `NativeOrdinaryThreeCombatOracle.Read(...)` 导出 `Game.OrdinaryThreeCombatFlow`，与 `Game.OrdinaryThreeCombat` 原始掉落元数据分开。16 个持久夹具实际经过 C4/C16/C37，再调用原 `DispatchCoreAsync`：65 条 C39 覆盖六房全 32 怪、重复/无效 actor、失去 owner、等级提升、满级冒险经验、70/100 边界、玩家死亡/已开始结算仍可报告、首领清场及免费复活 N32→N31。逐命令保存完整物理角色、world、owner roster、runtime、全部原帧及真实新增地面记录。
 
 默认六房对等级 1..100 的原 `ActivityRecommended` 为 false；本范围没有普通任务收集/狩猎及宠物任务 2112，也没有推荐活动的破罐/粉尘/宝石追加条件。启用任务、活动或其他副本类型需要对应源逻辑后再扩大准入。C43 及结算尚在下一块实现，未由 C39 响应替代。
+
+## C43 原地面回执与仓位
+
+`ordinary3_pickup::plan43` 接受可信宿主地面记录；客户端只提供 key，不提供物品/数量。新物品使用原 CategoryRange/StackCapacity/SeparateCopies、仓扩、锁与 first-fit 顺序，复用独立的未计时 received-item writer；不借移除 API 写入新增物品。新耐久采用原 MaxDurability，清理旧裸槽属性时仅空位重定位原穿戴 seal/durability，保留其他槽和角色字段。固定材料只作暂态视图，物理角色不写入共享槽。
+
+receipt 按 key 存在判断，值为 false 也已记账。已记账而未标 picked 的物品没有新库存增量时按原 Fail22；金币 replay 仍发 ACK43/N39/N14 且不重复加币/挑战。普通物品首次成功按 ACK43→N39→实际增量 N14→N53 排序，picked 重复省去 N14。原金币分支不写 `PickedDrops`/`Op43Count`，与 7115 固定金币分支分别处理。
+
+`NativeOrdinaryThreePickupOracle.Read(...)` 提供 28 个原真实持久 family，并逐种测试原元数据全部物品的首次与重复拾取。涵盖满堆/满包/锁/扩容、空槽旧字段、特殊库存保留与序列化、receipt true/false、重复槽、标题完成与上限、钱包溢出、短体/未知 key/错误阶段/旧地图、真实 world trigger 与 stale 保存拒绝。每命令输出选中角色和物理 SQL 前后、全部 globals/runtime/帧，以及实际 Journey389、运营规则和完整 auction-mailbox 前后。7金币仅是标题原分支的独立边界夹具，不声称 Lv5 普通随机表会抽到7。
+
+本块显式要求原 `VisibleTogether(389)==false`、原 `OperatingRules().Pickup` 空且无既有运营发件队列/播报。Journey 的金币/装备拾取不要求 recommended，不能由普通3非推荐地图推断其不存在。其原文档计划与持久事务由独立后续块接入；本子集不作为默认活动全链已贯通的结论。

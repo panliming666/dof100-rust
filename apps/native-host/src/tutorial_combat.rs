@@ -321,7 +321,7 @@ fn gold(state: &Value) -> i32 {
         .unwrap_or(0)
         .max(0)
 }
-fn pickup_gold_body(key: u32, actor: u16, amount: u32) -> Vec<u8> {
+pub(crate) fn pickup_gold_body(key: u32, actor: u16, amount: u32) -> Vec<u8> {
     let mut body = key.to_le_bytes().to_vec();
     body.extend(actor.to_le_bytes());
     body.push(1);

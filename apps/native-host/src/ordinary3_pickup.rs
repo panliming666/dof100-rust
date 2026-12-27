@@ -1,0 +1,480 @@
+//! Ordinary six-room ground receipts with original untimed bag placement.
+use crate::{
+    craft::NativeCraftView,
+    room_loading::RoomRuntime,
+    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+    town_entry::EntryPacket,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, sync::OnceLock};
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ItemRule {
+    item: i64,
+    equipment: bool,
+    start: i32,
+    end: i32,
+    rarity: i32,
+    worn_slot: i32,
+    durability: u16,
+    stack_capacity: i64,
+    separate_copies: bool,
+    voucher_days: i32,
+    shared_stone: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Catalog {
+    items: Vec<ItemRule>,
+}
+fn catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/ordinary3-combat-catalog.json"
+        ))
+        .map_err(|_| invalid())
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+pub struct OrdinaryPickupContext<'a> {
+    pub runtime: &'a RoomRuntime,
+    pub current_owner: bool,
+    pub now: i64,
+    /// Actual VisibleTogether(389), not the recommended-map predicate.
+    pub journey_visible: bool,
+    /// Original OperatingRules().Pickup, retaining disabled rows as well.
+    pub pickup_rules: &'a Value,
+    pub store_ok: bool,
+}
+pub struct OrdinaryPickupPlan {
+    pub globals: Value,
+    pub character: CharacterRecord,
+    pub runtime: RoomRuntime,
+    pub packets: Vec<EntryPacket>,
+    pub candidate: Option<CharacterRecord>,
+    pub candidate_globals: Option<Value>,
+}
+fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+fn wallet(state: &Value, name: &str) -> i32 {
+    state
+        .get(name)
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .unwrap_or(0)
+        .max(0)
+}
+pub fn pickup_supported(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    context: &OrdinaryPickupContext<'_>,
+) -> Result<bool, StoreError> {
+    let state = row.state()?;
+    Ok(
+        crate::ordinary3_combat::combat_supported(snapshot, row, context.runtime)?
+            && !context.journey_visible
+            && context
+                .pickup_rules
+                .as_array()
+                .is_some_and(|rules| rules.is_empty())
+            && ["pending_operating_mail", "pending_pickup_announcements"]
+                .iter()
+                .all(|key| state.get(*key).is_none_or(Value::is_null)),
+    )
+}
+fn place(state: &Value, items: &mut Vec<(i32, i64, i64)>, rule: &ItemRule, count: i64) -> bool {
+    if rule.item <= 0 || rule.item >= i64::from(u32::MAX) || count <= 0 {
+        return false;
+    }
+    let mut start = rule.start;
+    let mut end = rule.end;
+    if matches!(start, 9 | 65 | 121 | 177 | 233) {
+        end = end.min(start + 31 + crate::tutorial_flags::expansion(state));
+    }
+    if rule.equipment {
+        start = 9;
+        end = 40 + crate::tutorial_flags::expansion(state);
+    }
+    let single = rule.equipment || rule.separate_copies || rule.stack_capacity == 1;
+    if !single && count > rule.stack_capacity {
+        return false;
+    }
+    if !single
+        && let Some(old) = items.iter_mut().find(|old| {
+            old.1 == rule.item
+                && old.2 <= rule.stack_capacity - count
+                && !crate::tutorial_flags::locked(state, old.0)
+                && ((start..=end).contains(&old.0) || start == 65 && (3..=8).contains(&old.0))
+        })
+    {
+        old.2 += count;
+        return true;
+    }
+    let mut used = items.iter().map(|i| i.0).collect::<BTreeSet<_>>();
+    if used.len() != items.len() {
+        return false;
+    }
+    for slot in (start..=end).chain((3..=8).filter(|_| start == 65)) {
+        if crate::tutorial_flags::locked(state, slot) {
+            used.insert(slot);
+        }
+    }
+    // No legal drop in this family needs more copies than available cells.
+    let copies = if single { count } else { 1 };
+    if copies > i64::from(end.saturating_sub(start) + 1 + if start == 65 { 6 } else { 0 }) {
+        return false;
+    }
+    for _ in 0..copies {
+        let Some(slot) = (start..=end)
+            .chain((3..=8).filter(|_| start == 65))
+            .find(|s| !used.contains(s))
+        else {
+            return false;
+        };
+        used.insert(slot);
+        items.push((slot, rule.item, if single { 1 } else { count }));
+    }
+    true
+}
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "PascalCase")]
+struct Talisman {
+    slot: i32,
+    item: u32,
+    sockets: Option<String>,
+}
+fn talismans(state: &Value) -> Result<Value, StoreError> {
+    let Some(value) = state.get("talisman_inventory").filter(|v| !v.is_null()) else {
+        return Ok(json!([]));
+    };
+    let mut rows: Vec<Option<Talisman>> =
+        serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+    for row in rows.iter_mut().flatten() {
+        if let Some(raw) = &row.sockets {
+            let compact = raw
+                .chars()
+                .filter(|c| !c.is_ascii_whitespace())
+                .collect::<String>();
+            row.sockets = Some(STANDARD.encode(STANDARD.decode(compact).map_err(|_| invalid())?));
+        }
+    }
+    serde_json::to_value(rows).map_err(|_| invalid())
+}
+fn advance_title(
+    row: &CharacterRecord,
+    state: &mut Value,
+    id: u32,
+    goal: i32,
+) -> Result<(), StoreError> {
+    if row.level < 10 || crate::quests::ids(&row.state()?, "completed_quests")?.contains(&id) {
+        return Ok(());
+    }
+    let old = state
+        .get("title_actions")
+        .and_then(|v| v.get(id.to_string()))
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .unwrap_or(0)
+        .max(0);
+    if old >= goal {
+        return Ok(());
+    }
+    if state.get("title_actions").is_none_or(Value::is_null) {
+        state["title_actions"] = json!({});
+    }
+    if let Some(actions) = state
+        .get_mut("title_actions")
+        .and_then(Value::as_object_mut)
+    {
+        actions.insert(id.to_string(), json!(old + 1));
+    }
+    Ok(())
+}
+fn commit_candidate(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    mut next: Value,
+    now: i64,
+) -> Result<CharacterRecord, StoreError> {
+    // The new drop pool never includes an account-fixed material. Source strips
+    // only its transient fixed-cell projection before persisting the character.
+    if let Some(items) = next.get_mut("inventory").and_then(Value::as_array_mut) {
+        items.retain(|item| {
+            !item
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(Value::as_i64)
+                .is_some_and(|slot| (363..=374).contains(&slot))
+        });
+    }
+    let mut candidate = row.clone();
+    candidate.state_json = next.to_string();
+    let counts = &snapshot.globals["AccountFixedMaterials"][row.account_id.as_str()]["Counts"];
+    let source = if counts
+        .as_array()
+        .is_some_and(|counts| counts.iter().any(|n| n.as_i64().is_some_and(|n| n > 0)))
+    {
+        crate::inventory::runtime_row(snapshot, row, now)?
+    } else {
+        row.clone()
+    };
+    let projected = crate::inventory::runtime_row(snapshot, &candidate, now)?;
+    let pruned =
+        crate::skill_switch_projection::prune_missing_on_commit(&source, &projected.state()?, now)?;
+    if let Some(switch) = pruned.get("skill_switch_cn") {
+        next["skill_switch_cn"] = switch.clone();
+    } else {
+        next.as_object_mut()
+            .ok_or_else(invalid)?
+            .remove("skill_switch_cn");
+    }
+    candidate.state_json = next.to_string();
+    Ok(candidate)
+}
+fn credit_gold(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    amount: i32,
+    now: i64,
+) -> Result<Value, StoreError> {
+    let mut globals = snapshot.globals.clone();
+    if amount <= 0 {
+        return Ok(globals);
+    }
+    let previous = globals
+        .get("AdventureAccounts")
+        .and_then(|a| a.get(&row.account_id));
+    let account = crate::adventure_account::normalized_account(previous, now)?;
+    let credited =
+        crate::challenges::ChallengeCatalog::pinned()?.gain_gold(&account, amount, now)?;
+    let credited = crate::adventure_account::account_challenges(previous, &credited, now)?;
+    if !globals
+        .get("AdventureAccounts")
+        .is_some_and(Value::is_object)
+    {
+        globals["AdventureAccounts"] = json!({});
+    }
+    globals["AdventureAccounts"][&row.account_id] = credited;
+    Ok(globals)
+}
+fn item_update(
+    state: &Value,
+    slot: i32,
+    item: i64,
+    count: i64,
+    maximum: u16,
+) -> Result<Vec<u8>, StoreError> {
+    let mut attributes = [0; 143];
+    crate::personal_cargo::apply_slot_seal(&mut attributes, state, slot);
+    if maximum > 0 {
+        let current = crate::personal_cargo::durability_at(state, slot)
+            .unwrap_or(i32::from(maximum))
+            .min(i32::from(maximum)) as u16;
+        attributes[1..3].copy_from_slice(&current.to_le_bytes());
+    }
+    let mut body = vec![0, 1, 0];
+    body.extend(
+        dof100_wire::InventoryRow153 {
+            slot: slot.clamp(0, 65535) as u16,
+            template: item.clamp(0, i64::from(u32::MAX)) as u32,
+            quantity: count.clamp(0, i64::from(u32::MAX)) as u32,
+            attributes,
+        }
+        .encode(),
+    );
+    NativeCraftView::read(state)?.project_packet(0, 14, &mut body)?;
+    Ok(body)
+}
+pub fn plan43(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryPickupContext<'_>,
+) -> Result<OrdinaryPickupPlan, StoreError> {
+    let mut out = OrdinaryPickupPlan {
+        globals: snapshot.globals.clone(),
+        character: row.clone(),
+        runtime: context.runtime.clone(),
+        packets: vec![],
+        candidate: None,
+        candidate_globals: None,
+    };
+    if !context.current_owner {
+        out.packets.push(packet(1, 43, vec![0, 20, 0]));
+        return Ok(out);
+    }
+    if snapshot.account.id != row.account_id {
+        return Err(invalid());
+    }
+    if body.len() < 4 {
+        return Ok(out);
+    }
+    let key = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
+    let Some(drop) = context.runtime.ground_drops.get(&key) else {
+        out.packets.push(packet(1, 43, vec![0, 22, 0]));
+        return Ok(out);
+    };
+    if context.runtime.phase != "Dungeon" || drop.map != context.runtime.map_id {
+        return Ok(out);
+    }
+    if !pickup_supported(snapshot, row, context)? {
+        return Err(invalid());
+    }
+    let state = row.state()?;
+    let receipt = format!("pickup:{}:{key}", context.runtime.dungeon_entered_at_ticks);
+    let replay = state
+        .get("dungeon_reward_receipts")
+        .and_then(Value::as_object)
+        .is_some_and(|r| r.contains_key(&receipt));
+    let mut granted = vec![];
+    if !drop.picked && !replay {
+        let mut next = state.clone();
+        let gold = if drop.item == 0 {
+            i32::try_from(drop.count).map_err(|_| invalid())?
+        } else {
+            0
+        };
+        if gold < 0 || wallet(&state, "gold").checked_add(gold).is_none() {
+            out.packets.push(packet(1, 43, vec![0, 22, 0]));
+            return Ok(out);
+        }
+        if drop.item != 0 {
+            let rules = &catalog()?.items;
+            let rule = rules
+                .iter()
+                .find(|r| r.item == drop.item)
+                .ok_or_else(invalid)?;
+            if rule.voucher_days != 0 || rule.shared_stone || rule.rarity == 7 {
+                return Err(invalid());
+            }
+            let original = crate::inventory::runtime_row(snapshot, row, context.now)?;
+            let before = crate::tutorial_flags::inventory(&original.state()?, context.now);
+            let mut items = before.clone();
+            if !place(&state, &mut items, rule, drop.count) {
+                out.packets.push(packet(1, 43, vec![0, 22, 0]));
+                return Ok(out);
+            }
+            let Some(written) = crate::tutorial_flags::write_received_untimed(
+                &original,
+                next,
+                &items,
+                context.now,
+                |id| {
+                    rules
+                        .iter()
+                        .find(|r| {
+                            r.item == id && r.voucher_days == 0 && !r.shared_stone && r.rarity != 7
+                        })
+                        .map(|r| r.durability)
+                },
+            )?
+            else {
+                out.packets.push(packet(1, 43, vec![0, 22, 0]));
+                return Ok(out);
+            };
+            next = written.state()?;
+            next["talisman_inventory"] = talismans(&state)?;
+            if drop.count == 1
+                && rule.rarity == 0
+                && (11..=23).contains(&rule.worn_slot)
+                && rule.worn_slot != 17
+            {
+                advance_title(row, &mut next, 6542, 100)?;
+            }
+            granted = crate::tutorial_flags::inventory(&next, context.now)
+                .into_iter()
+                .filter(|i| i.1 == drop.item && !before.contains(i))
+                .collect();
+        } else if gold > 0 {
+            next["gold"] = json!(wallet(&state, "gold") + gold);
+        }
+        if matches!(gold, 7 | 77 | 777 | 1777) {
+            advance_title(row, &mut next, 6541, 10)?;
+        }
+        if !next
+            .get("dungeon_reward_receipts")
+            .is_some_and(Value::is_object)
+        {
+            next["dungeon_reward_receipts"] = json!({});
+        }
+        next["dungeon_reward_receipts"][&receipt] = json!(true);
+        let candidate = commit_candidate(snapshot, row, next, context.now)?;
+        let globals = credit_gold(snapshot, row, gold, context.now)?;
+        out.candidate = Some(candidate.clone());
+        out.candidate_globals = Some(globals.clone());
+        if !context.store_ok {
+            out.packets.push(packet(1, 43, vec![0, 22, 0]));
+            return Ok(out);
+        }
+        out.character = candidate;
+        out.globals = globals;
+        out.runtime.accepted_quests = crate::quests::accepted_ids(&out.character.state()?)?;
+    }
+    if drop.item == 0 {
+        out.runtime
+            .ground_drops
+            .get_mut(&key)
+            .ok_or_else(invalid)?
+            .picked = true;
+        out.packets.push(packet(1, 43, vec![1]));
+        out.packets.push(packet(
+            0,
+            39,
+            crate::tutorial_combat::pickup_gold_body(key, row.id, drop.count as u32),
+        ));
+        let mut wallet_body = vec![0; 156];
+        wallet_body[1] = 1;
+        wallet_body[9..13]
+            .copy_from_slice(&(wallet(&out.character.state()?, "gold") as u32).to_le_bytes());
+        out.packets.push(packet(0, 14, wallet_body));
+        return Ok(out);
+    }
+    if !drop.picked {
+        if granted.is_empty() {
+            out.packets.push(packet(1, 43, vec![0, 22, 0]));
+            return Ok(out);
+        }
+        let saved = out.runtime.ground_drops.get_mut(&key).ok_or_else(invalid)?;
+        saved.picked = true;
+        saved.slot = granted[0].0;
+    }
+    let drop = out.runtime.ground_drops.get(&key).ok_or_else(invalid)?;
+    out.packets.push(packet(1, 43, vec![1]));
+    let mut removed = key.to_le_bytes().to_vec();
+    removed.extend(row.id.to_le_bytes());
+    removed.extend([0; 8]);
+    removed.extend(row.id.to_le_bytes());
+    removed.extend((drop.slot as u16).to_le_bytes());
+    removed.push(0);
+    out.packets.push(packet(0, 39, removed));
+    for (slot, item, count) in granted {
+        let rule = catalog()?
+            .items
+            .iter()
+            .find(|r| r.item == item)
+            .ok_or_else(invalid)?;
+        out.packets.push(packet(
+            0,
+            14,
+            item_update(&out.character.state()?, slot, item, count, rule.durability)?,
+        ));
+    }
+    let mut cera = vec![1];
+    cera.extend((wallet(&out.character.state()?, "cera") as u32).to_le_bytes());
+    cera.extend([0; 8]);
+    out.packets.push(packet(0, 53, cera));
+    Ok(out)
+}
