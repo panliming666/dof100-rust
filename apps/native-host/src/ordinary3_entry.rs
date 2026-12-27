@@ -400,6 +400,7 @@ pub fn plan(
     runtime.picked_drops.clear();
     runtime.room_kills.clear();
     runtime.killed_by_map.clear();
+    runtime.destroyed_quest_objects.clear();
     runtime.loaded_rooms.clear();
     runtime.pending_room = None;
     runtime.pending_story_object = None;
