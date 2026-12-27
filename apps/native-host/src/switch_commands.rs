@@ -144,7 +144,7 @@ pub fn execute(
     }
 }
 
-/// The real source dispatcher sends this after the entire C29/C483 core
+/// The real source dispatcher sends this after the entire C29/C483/C18 core
 /// succeeds, not inside its transaction or before the original ACK/N19.
 /// Other asset commands must use their own proved source publication point.
 pub fn publish_skill_change(

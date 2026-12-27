@@ -2,7 +2,7 @@ name: Native skill switch C29 C483 suffix source parity
 
 on:
   push:
-    branches: ['feat/prd-switch-skill-sync-*', 'integration/prd-wave2-candidate-*', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-switch-delete-*', 'feat/prd-switch-skill-sync-*', 'integration/prd-wave2-candidate-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
