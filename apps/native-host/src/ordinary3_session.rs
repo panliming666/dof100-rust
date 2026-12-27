@@ -3,7 +3,7 @@
 //! surviving state, including empty adoption events before an ancillary save.
 use crate::{
     adventure_session::{AdventureCommandContext, AdventureSession, after_tutorial_command},
-    journey::{JourneyContext, JourneyFact, JourneyView, NativeJourneyCatalog},
+    journey::{JourneyBook, JourneyContext, JourneyFact, JourneyView, NativeJourneyCatalog},
     mailbox::prepare_level100_mail,
     ordinary3_combat::{
         LootItem, OrdinaryCombatContext, TrustedLootRandom, plan39, plan39_with_outcome,
@@ -17,6 +17,7 @@ use crate::{
     town_entry::EntryPacket,
     tutorial_combat::{CombatEntropy, character_mastery, expert_level_packet},
 };
+use serde::Deserialize;
 use serde_json::Value;
 
 #[derive(Clone)]
@@ -41,6 +42,99 @@ pub struct OrdinaryCommandContext<'a> {
     pub equipment_percent: i32,
     pub world_percent: i32,
     pub arad_refresh_at: i64,
+}
+impl<'a> OrdinaryCommandContext<'a> {
+    /// The independently hosted source factory profile: no activities.json
+    /// override (MasterEnabled=false) and GmPanelRates baseline percentages.
+    /// This constructor does not pretend to parse an external activity file.
+    pub fn source_factory_default(
+        opcode: u16,
+        body: &'a [u8],
+        current_owner: bool,
+        pickup_rules: &'a Value,
+        guild: (u32, u32),
+        arad_refresh_at: i64,
+    ) -> Self {
+        Self {
+            opcode,
+            body,
+            current_owner,
+            battle_pass_open: false,
+            journey_visible: false,
+            pickup_rules,
+            guild,
+            equipment_percent: 100,
+            world_percent: 100,
+            arad_refresh_at,
+        }
+    }
+}
+/// Original missing operating-settings-v1 is Empty. This profile admits only
+/// that empty pickup/offer configuration; a configured document is preserved
+/// and declined instead of silently replacing it with an empty array.
+pub fn factory_pickup_rules(document: Option<&Value>) -> Result<Value, StoreError> {
+    let Some(document) = document else {
+        return Ok(serde_json::json!([]));
+    };
+    let object = document.as_object().ok_or(StoreError::InvalidRecord)?;
+    let field = |name: &str| {
+        object
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+            .last()
+            .map(|(_, value)| value)
+    };
+    if field("revision")
+        .map_or(Some(0), Value::as_i64)
+        .is_none_or(|n| n < 0)
+        || !field("pickup")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| rows.len() <= 100)
+        || !field("offers")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+    {
+        return Err(StoreError::InvalidRecord);
+    }
+    Ok(field("pickup").ok_or(StoreError::InvalidRecord)?.clone())
+}
+/// PlanAradRefresh's source clock is independent of AdventureSession HUD
+/// state. Compute it from the actual prepared account view at C4/Arad publish.
+pub fn plan_arad_refresh(snapshot: &NativeAccountSnapshot, now: i64) -> Result<i64, StoreError> {
+    let account = snapshot
+        .globals
+        .get("AdventureAccounts")
+        .and_then(|v| v.get(&snapshot.account.id));
+    let stored = account
+        .and_then(|v| v.get("AradState"))
+        .filter(|v| !v.is_null())
+        .map(|v| v.as_str().ok_or(StoreError::InvalidRecord))
+        .transpose()?;
+    let state = crate::arad_state::AradAccountState::read_native(stored)?;
+    let catalog = crate::arad_catalog::AradCatalog::pinned()?;
+    Ok(state
+        .campaign
+        .runs
+        .iter()
+        .filter(|run| {
+            !run.ready
+                && catalog
+                    .campaign
+                    .raids
+                    .iter()
+                    .any(|raid| raid.id == run.dungeon)
+        })
+        .map(|run| now.wrapping_add((run.ends_at.wrapping_sub(now).wrapping_add(1) / 2).max(1)))
+        .chain(
+            state
+                .campaign
+                .rest_until
+                .values()
+                .copied()
+                .filter(|&end| end > now),
+        )
+        .min()
+        .unwrap_or(0))
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrdinaryStage {
@@ -177,7 +271,10 @@ where
     })
     .map_err(|error| failure(stage, error))
 }
-fn load_auction(
+/// Load a previously uninitialized shared auction cache under the same command
+/// gate used by cards and Journey. Reapply durable sidecar kill ranges only in
+/// memory, exactly as original EnsureAuctionStateAsync; never save on a read.
+pub fn initialize_auction_cache(
     store: &NativeMysqlStore,
     state: &mut OrdinarySessionState,
 ) -> Result<(), StoreError> {
@@ -199,23 +296,100 @@ fn load_auction(
         }
         // The original typed JSON reader also visits foreign owners' books.
         // Wrong Journey types must not hide behind current-owner isolation.
-        for owner in document["Festivals"]
-            .as_object()
+        for festival in document["Festivals"]
+            .as_object_mut()
             .ok_or(StoreError::InvalidRecord)?
-            .keys()
+            .values_mut()
         {
-            if !document["Festivals"][owner]
-                .get("Journey")
-                .is_some_and(Value::is_null)
-            {
-                NativeJourneyCatalog::pinned()?.book(Some(&document), owner)?;
+            if festival.is_null() {
+                continue;
             }
+            let festival = festival.as_object_mut().ok_or(StoreError::InvalidRecord)?;
+            if festival.get("Journey").is_some_and(Value::is_null) {
+                continue;
+            }
+            let book: JourneyBook = match festival.get("Journey") {
+                Some(value) => {
+                    serde_json::from_value(value.clone()).map_err(|_| StoreError::InvalidRecord)?
+                }
+                None => JourneyBook::default(),
+            };
+            festival.insert(
+                "Journey".to_owned(),
+                serde_json::to_value(book).map_err(|_| StoreError::InvalidRecord)?,
+            );
         }
         if null_festivals {
             document["Festivals"] = Value::Null;
         }
+        restore_journey_kills(&state.snapshot.globals, &mut document)?;
         loaded.document = Some(document);
         state.auction = Some(loaded);
+    }
+    Ok(())
+}
+fn restore_journey_kills(globals: &Value, document: &mut Value) -> Result<(), StoreError> {
+    let Some(festivals) = document
+        .get_mut("Festivals")
+        .and_then(Value::as_object_mut)
+        .filter(|v| !v.is_empty())
+    else {
+        return Ok(());
+    };
+    let Some(runs) = globals.get("JourneyKills").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let runs = runs.as_object().ok_or(StoreError::InvalidRecord)?;
+    #[derive(Default, Deserialize)]
+    #[serde(default, rename_all = "PascalCase")]
+    struct SavedRun {
+        day: i32,
+        week: i32,
+        from_version: i64,
+        version: i64,
+        today: i32,
+        total: i64,
+    }
+    for (owner, run) in runs {
+        if run.is_null() {
+            continue;
+        }
+        let Some(festival) = festivals.get_mut(owner).filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let Some(book) = festival.get_mut("Journey").filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let mut decoded: JourneyBook =
+            serde_json::from_value(book.clone()).map_err(|_| StoreError::InvalidRecord)?;
+        let run: SavedRun =
+            serde_json::from_value(run.clone()).map_err(|_| StoreError::InvalidRecord)?;
+        if decoded.version >= run.version {
+            continue;
+        }
+        let progress = decoded.progress.as_ref().filter(|v| v.len() == 12);
+        let Some(progress) = progress else {
+            continue;
+        };
+        let previous = progress[1];
+        let previous_today = decoded.today_monsters;
+        if decoded.day != run.day
+            || decoded.week != run.week
+            || run.from_version < 0
+            || decoded.version < run.from_version
+            || previous < 0
+            || previous_today < 0
+            || run.total < 0
+            || run.today < 0
+            || run.total - previous != run.version - decoded.version
+            || i64::from(run.today) - i64::from(previous_today) != run.version - decoded.version
+        {
+            continue;
+        }
+        decoded.progress.as_mut().ok_or(StoreError::InvalidRecord)?[1] = run.total;
+        decoded.today_monsters = run.today;
+        decoded.version = run.version;
+        *book = serde_json::to_value(decoded).map_err(|_| StoreError::InvalidRecord)?;
     }
     Ok(())
 }
@@ -520,7 +694,7 @@ where
                 .0
                 >= 0)
     {
-        load_auction(store, &mut result.state)
+        initialize_auction_cache(store, &mut result.state)
             .map_err(|error| failure(OrdinaryStage::JourneyLoad, error))?;
         let cached = result
             .state
@@ -673,7 +847,7 @@ where
     {
         return Ok(());
     }
-    match load_auction(store, &mut result.state) {
+    match initialize_auction_cache(store, &mut result.state) {
         Ok(()) => {}
         Err(StoreError::InvalidRecord) => {
             result
