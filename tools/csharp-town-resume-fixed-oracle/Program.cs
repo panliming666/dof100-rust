@@ -50,7 +50,7 @@ foreach(string owner in new[]{"current","changed","aba","fault","reset","own","o
 foreach(string owner in new[]{"entry","entryfault"}){
     if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("Source entry account");
     var row=store.CreateCharacter(owner,$"入场{roles.Count:D2}",0,0,0)??throw new InvalidDataException("Source entry role");
-    var state=JsonNode.Parse(row.StateJson)!.AsObject();state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();state["inventory"]=new JsonArray();state["gold"]=100000;state["level"]=20;state["exp"]=CharStore.TotalExpForLevel(20);
+    var state=JsonNode.Parse(row.StateJson)!.AsObject();state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray(3156);state["inventory"]=new JsonArray();state["gold"]=100000;state["level"]=20;state["exp"]=CharStore.TotalExpForLevel(20);
     state["last_public_town"]=JsonSerializer.SerializeToNode(new TownResume(39,0,600,220,5));
     roles[owner]=new(){(CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),20])??throw new InvalidDataException("Entry role seed")};
 }
