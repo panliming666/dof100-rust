@@ -332,5 +332,29 @@
     "workflow_run": 52063901752,
     "artifact_id": 17957384001,
     "file": "ordinary3-combat-catalog.json"
+  },
+  "journey_catalog": {
+    "artifact_sha256": "e932eac0431337a671a468d017af35feed7d93efff91ac141e36d7a81eb9ab5d",
+    "sha256": "4c9e12f6a16b229194c72711ef6ce8db74a8dca0822e615d3f036157abdde201",
+    "file": "journey-catalog.json",
+    "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "workflow_run": 52067444077,
+    "artifact_id": 17958682758
+  },
+  "selection_sync_catalog": {
+    "artifact_sha256": "e932eac0431337a671a468d017af35feed7d93efff91ac141e36d7a81eb9ab5d",
+    "sha256": "bd7603577e6b0e6650ac2d11c367c0dce7b15e9fdf7e059d7375c5b4f5bf6f56",
+    "file": "selection-sync-catalog.json",
+    "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "workflow_run": 52067444077,
+    "artifact_id": 17958682758
+  },
+  "ordinary3_settlement_catalog": {
+    "artifact_sha256": "e932eac0431337a671a468d017af35feed7d93efff91ac141e36d7a81eb9ab5d",
+    "sha256": "bfc6b5938760553c27efd4cb6cfd3063d65e39b47a45a6eeb9e229221bcc57bd",
+    "file": "ordinary3-settlement-catalog.json",
+    "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "workflow_run": 52067444077,
+    "artifact_id": 17958682758
   }
 }
