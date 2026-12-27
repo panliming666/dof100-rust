@@ -153,8 +153,8 @@ internal static class NativeGameOracle
         catch(IOException error) when(error.Message=="client exit (op3)"){}
         operations=new List<object>();
         var townBefore=World();
-        const int personalStart=98;int accountStart=personalStart+NativePersonalCargoOracle.Count;int bagPeriodStart=accountStart+NativeAccountCargoOracle.Count;int historyCount=bagPeriodStart+NativeCargoIntegrationOracle.BagCount;int entries=2;
-        bool Reentry(int history)=>history is 26 or 35 or 48 or 61 or 71 or 81 or 89 or 91||history==accountStart-1||history==bagPeriodStart-1||history==bagPeriodStart+1||history==historyCount-1;
+        const int personalStart=98;int accountStart=personalStart+NativePersonalCargoOracle.Count;int bagPeriodStart=accountStart+NativeAccountCargoOracle.Count;int premiumStart=bagPeriodStart+NativeCargoIntegrationOracle.BagCount;int socialStart=premiumStart+NativePremiumStateOracle.Count;int tutorialStart=socialStart+NativeSocialStateOracle.Count;int historyCount=tutorialStart+NativeTutorialFlagsOracle.Count;int entries=2;
+        bool Reentry(int history)=>history is 26 or 35 or 48 or 61 or 71 or 81 or 89 or 91||history==accountStart-1||history==bagPeriodStart-1||history==bagPeriodStart+1||history==premiumStart-1||history==socialStart-1||history==tutorialStart-1||history==historyCount-1;
         using(var townStop=new CancellationTokenSource()){
             var townPending=new AuthPending();var townAuth=new AuthHttpHost(store,log,townPending);
             var townAuthLoop=townAuth.RunAsync(townStop.Token);
@@ -248,8 +248,13 @@ internal static class NativeGameOracle
                     if(history>=82&&history<98)current=CommitFixture(current,NativeMedalRuneOracle.Row(current,history-82).StateJson,history,"medal-rune");
                     if(history>=personalStart&&history<accountStart)current=CommitFixture(current,NativePersonalCargoOracle.Row(current,history-personalStart).StateJson,history,"personal-cargo");
                     if(history>=accountStart&&history<bagPeriodStart)current=NativeAccountCargoOracle.Seed(store,current,history-accountStart);
-                    if(history>=bagPeriodStart)current=CommitFixture(current,NativeCargoIntegrationOracle.BagRow(current,history-bagPeriodStart).StateJson,history,"bag-period");
+                    if(history>=bagPeriodStart&&history<premiumStart)current=CommitFixture(current,NativeCargoIntegrationOracle.BagRow(current,history-bagPeriodStart).StateJson,history,"bag-period");
                     if(history==accountStart-1||history==bagPeriodStart-1)current=CommitFixture(current,NativeCargoIntegrationOracle.WithRepair(current).StateJson,history,"cargo-repair");
+                    if(history>=premiumStart&&history<socialStart)current=NativePremiumStateOracle.Seed(store,current,history-premiumStart);
+                    if(history>=socialStart&&history<tutorialStart)current=NativeSocialStateOracle.Seed(store,current,history-socialStart);
+                    if(history>=tutorialStart)current=NativeTutorialFlagsOracle.Seed(store,current,history-tutorialStart);
+                    byte[][] tutorialCommands=history>=tutorialStart?NativeTutorialFlagsOracle.Commands(history-tutorialStart):[];
+                    bool socialCommand=history>=socialStart&&history<tutorialStart;
                     // Count on a complete clone. The actual original store,
                     // world, character and mailbox remain cold for real TCP.
                     var probe=PreviewStore(options.ConnectionString,log,Path.Combine(output,"game-preview"));
@@ -258,6 +263,19 @@ internal static class NativeGameOracle
                     var previewSession=new GameSession{Authed=true,Account=current.AccountId,Roster=probe.Store.ListCharacters(current.AccountId),Stream=preview,GamePort=10019};
                     await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"history-count",(ushort)4,new byte[]{0,0}])!;
                     preview.Position=0;var previewFrames=new List<byte[]>();while(preview.Position<preview.Length)previewFrames.Add(await Wire.ReadServerFrameAsync(preview,CancellationToken.None));
+                    var commandCounts=new List<int>();
+                    foreach(var command in tutorialCommands){
+                        preview.SetLength(0);preview.Position=0;
+                        await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"history-tutorial-count",(ushort)143,command])!;
+                        preview.Position=0;int commands=0;while(preview.Position<preview.Length){await Wire.ReadServerFrameAsync(preview,CancellationToken.None);commands++;}
+                        commandCounts.Add(commands);
+                    }
+                    int socialCount=0;
+                    if(socialCommand){
+                        preview.SetLength(0);preview.Position=0;
+                        await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"history-social-count",(ushort)120,Array.Empty<byte>()])!;
+                        preview.Position=0;while(preview.Position<preview.Length){await Wire.ReadServerFrameAsync(preview,CancellationToken.None);socialCount++;}
+                    }
                     int reentryCount=0;
                     if(Reentry(history)){
                         await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"roster-return-count",(ushort)7,Array.Empty<byte>()])!;
@@ -272,7 +290,7 @@ internal static class NativeGameOracle
                     typeof(GameServer).GetMethod("UnregisterOnline",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(probeGame,[previewSession]);
                     JsonElement nativeRow;
                     using(var sql=new MySqlConnection(options.ConnectionString)){sql.Open();using var command=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=1",sql);nativeRow=JsonSerializer.Deserialize<JsonElement>((string)command.ExecuteScalar()!);}
-                    operations.Add(new{Kind="native-record",PersonalCargoVariant=history>=personalStart&&history<accountStart?history-personalStart:-1,AccountCargoVariant=history>=accountStart&&history<bagPeriodStart?history-accountStart:-1,BagPeriodVariant=history>=bagPeriodStart?history-bagPeriodStart:-1,AppearanceVariant=history>=29&&history<49?history-29:-1,MedalRuneVariant=history>=82&&history<98?history-82:-1,CraftVariant=history>=49&&history<82?history-49:-1,Row=nativeRow,OtherRows=NativeGuildOracle.OtherRows(store,current.AccountId),OtherAccounts=NativeGuildOracle.OtherAccounts(store,current.AccountId),World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
+                    operations.Add(new{Kind="native-record",PersonalCargoVariant=history>=personalStart&&history<accountStart?history-personalStart:-1,AccountCargoVariant=history>=accountStart&&history<bagPeriodStart?history-accountStart:-1,BagPeriodVariant=history>=bagPeriodStart&&history<premiumStart?history-bagPeriodStart:-1,AppearanceVariant=history>=29&&history<49?history-29:-1,MedalRuneVariant=history>=82&&history<98?history-82:-1,CraftVariant=history>=49&&history<82?history-49:-1,PremiumVariant=history>=premiumStart&&history<socialStart?history-premiumStart:-1,SocialVariant=socialCommand?history-socialStart:-1,TutorialVariant=history>=tutorialStart?history-tutorialStart:-1,Row=nativeRow,OtherRows=NativeGuildOracle.OtherRows(store,current.AccountId),OtherAccounts=NativeGuildOracle.OtherAccounts(store,current.AccountId),World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
                     var historyLogin=await Login();operations.Add(new{Kind="http",historyLogin.Body,historyLogin.Response,Now=Now()});
                     using var historyClient=new TcpClient();await historyClient.ConnectAsync((IPEndPoint)townListener.LocalEndpoint);using var historyStream=historyClient.GetStream();
                     operations.Add(new{Kind="connect",Responses=await Read(historyStream,1),Now=Now()});
@@ -280,25 +298,32 @@ internal static class NativeGameOracle
                     await Exchange(historyStream,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),7);
                     await Exchange(historyStream,1,mid.ToArray(),1);
                     int count=previewFrames.Count-1; // C8 already sent N173.
-                    if(count<117||count>250)throw new InvalidOperationException("Original history entry frame count");
-                    await Exchange(historyStream,4,[0,0],count);entries++;await Exchange(historyStream,1715,heartbeat,17);
+                    if(count<117||count>600)throw new InvalidOperationException("Original history entry frame count");
+                    await Exchange(historyStream,4,[0,0],count);entries++;
+                    for(int ci=0;ci<tutorialCommands.Length;ci++)await Exchange(historyStream,143,tutorialCommands[ci],commandCounts[ci]);
+                    await Exchange(historyStream,1715,heartbeat,17);
+                    if(socialCommand)await Exchange(historyStream,120,[],socialCount);
                     if(Reentry(history)){await Exchange(historyStream,7,[],7);await Exchange(historyStream,4,[0,0],reentryCount);entries++;await Exchange(historyStream,1715,heartbeat,17);}
-                    operations.Add(new{Kind="native-check",PersonalCargoVariant=history>=personalStart&&history<accountStart?history-personalStart:-1,AccountCargoVariant=history>=accountStart&&history<bagPeriodStart?history-accountStart:-1,BagPeriodVariant=history>=bagPeriodStart?history-bagPeriodStart:-1,AppearanceVariant=history>=29&&history<49?history-29:-1,MedalRuneVariant=history>=82&&history<98?history-82:-1,CraftVariant=history>=49&&history<82?history-49:-1,Row=store.ListCharacters("tcp_account").Single(),World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
+                    operations.Add(new{Kind="native-check",PersonalCargoVariant=history>=personalStart&&history<accountStart?history-personalStart:-1,AccountCargoVariant=history>=accountStart&&history<bagPeriodStart?history-accountStart:-1,BagPeriodVariant=history>=bagPeriodStart&&history<premiumStart?history-bagPeriodStart:-1,AppearanceVariant=history>=29&&history<49?history-29:-1,MedalRuneVariant=history>=82&&history<98?history-82:-1,CraftVariant=history>=49&&history<82?history-49:-1,PremiumVariant=history>=premiumStart&&history<socialStart?history-premiumStart:-1,SocialVariant=socialCommand?history-socialStart:-1,TutorialVariant=history>=tutorialStart?history-tutorialStart:-1,Row=store.ListCharacters("tcp_account").Single(),World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
                     await Exchange(historyStream,3,[0],1);await Task.Delay(50);
                 }
             }finally{townAuth.Stop();townStop.Cancel();townListener.Stop();await townAuthLoop;await townGameLoop;}
         }
-        var townTrace=new{HistoryCount=historyCount,EntryCount=entries,PersonalCargoCount=NativePersonalCargoOracle.Count,AccountCargoCount=NativeAccountCargoOracle.Count,BagPeriodCount=NativeCargoIntegrationOracle.BagCount,Before=townBefore,After=World(),Operations=operations,FinalRole=store.ListCharacters("tcp_account").Single()};
+        var townTrace=new{HistoryCount=historyCount,EntryCount=entries,PersonalCargoCount=NativePersonalCargoOracle.Count,AccountCargoCount=NativeAccountCargoOracle.Count,BagPeriodCount=NativeCargoIntegrationOracle.BagCount,PremiumCount=NativePremiumStateOracle.Count,SocialCount=NativeSocialStateOracle.Count,TutorialCount=NativeTutorialFlagsOracle.Count,Before=townBefore,After=World(),Operations=operations,FinalRole=store.ListCharacters("tcp_account").Single()};
         Console.WriteLine($"CSHARP_TCP_TOWN_SOURCE_PASS operations={operations.Count} entries={entries} personal-cargo={NativePersonalCargoOracle.Count} account-cargo={NativeAccountCargoOracle.Count} bag-period={NativeCargoIntegrationOracle.BagCount} history=2,50,99,100 guild=14 appearance=20 craft=33 medal-rune=16 upgrade,amplify,enchant,emblem,fusion,growth,legacy ready=valid,empty,repeated roster-return=true competing=reject");
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={loginOperations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
+        var tutorialBootstrap=await NativeTutorialBootstrapOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
+        var premiumState=await NativePremiumStateOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
+        var socialState=await NativeSocialStateOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
+        var tutorialFlags=await NativeTutorialFlagsOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
         var festivals=await NativeFestivalOracle.Read(store,cfg,log,role);
         var guilds=await NativeGuildOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
         var appearanceViews=await NativeAppearanceOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
         var craftViews=await NativeCraftOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
         var medalRune=await NativeMedalRuneOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
         var cargoPeriods=NativeCargoPeriodOracle.Read();var personalCargo=NativePersonalCargoOracle.Read(store.ListCharacters("tcp_account").Single());var accountCargo=await NativeAccountCargoOracle.Read(options.ConnectionString,log,output,store.ListCharacters("tcp_account").Single());
-        return new{CargoPeriods=cargoPeriods,PersonalCargo=personalCargo,AccountCargo=accountCargo,MedalRune=medalRune,InitialAccount=initial,Operations=loginOperations,Role=role,MailItems=NativeMailOracle.Items(role),OzmaCases=NativeMailOracle.OzmaCases(role),Festivals=festivals,Guilds=guilds,Appearance=appearanceViews,Craft=craftViews,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
+        return new{TutorialBootstrap=tutorialBootstrap,PremiumState=premiumState,SocialState=socialState,TutorialFlags=tutorialFlags,CargoPeriods=cargoPeriods,PersonalCargo=personalCargo,AccountCargo=accountCargo,MedalRune=medalRune,InitialAccount=initial,Operations=loginOperations,Role=role,MailItems=NativeMailOracle.Items(role),OzmaCases=NativeMailOracle.OzmaCases(role),Festivals=festivals,Guilds=guilds,Appearance=appearanceViews,Craft=craftViews,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
     }
     private sealed record HttpResult(byte[] Body,byte[] Response);
 }

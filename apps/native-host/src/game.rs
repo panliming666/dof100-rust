@@ -150,6 +150,10 @@ struct Session {
     selected: Option<CharacterRecord>,
     entry_quest_pending: bool,
     guild_circles: Value,
+    phase: &'static str,
+    tutorial_runtime: Option<crate::tutorial_bootstrap::TutorialRuntime>,
+    scene_guild: u32,
+    scene_circle: u32,
 }
 fn db(error: StoreError) -> io::Error {
     io::Error::other(error)
@@ -212,6 +216,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         selected: None,
         entry_quest_pending: false,
         guild_circles: Value::Null,
+        phase: "Connected",
+        tutorial_runtime: None,
+        scene_guild: 0,
+        scene_circle: 0,
     };
     while !services.stop.load(Ordering::Acquire) {
         let now = services.clock.unix_millis()?;
@@ -240,6 +248,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         };
         stream.set_read_timeout(Some(Duration::from_millis(500)))?;
         let now = services.clock.unix_millis()?;
+        if let Some(row) = session.selected.as_ref()
+            && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1715)
+            && services
+                .online
+                .lock()
+                .map_err(|_| io::Error::other("online session lock"))?
+                .get(&row.id)
+                != Some(&peer)
+        {
+            send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+            continue;
+        }
         match packet.key.opcode {
             585 => {
                 if session.account.is_some() || session.rejected {
@@ -388,6 +408,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.options_sent = true;
                 session.entry_quest_pending = true;
                 session.guild_circles = prepared.guild_circles;
+                session.phase = "Town";
+                session.tutorial_runtime = None;
+                session.scene_guild = prepared.scene_guild;
+                session.scene_circle = prepared.scene_circle;
                 for packet in prepared.packets {
                     writer.write_packet(
                         MessageKey {
@@ -399,8 +423,183 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
             }
-            143 if packet.body.is_empty() => {
-                send(&mut writer, 1, 143, &[1, 0])?;
+            143 => {
+                let valid_flag = packet.body.len() == 6 && packet.body[5] == 1 && {
+                    let flag =
+                        u32::from_le_bytes(packet.body[1..5].try_into().expect("four flag bytes"));
+                    (packet.body[0] == 0 && flag <= 102) || (packet.body[0] == 1 && flag < 16)
+                };
+                if !valid_flag {
+                    send(&mut writer, 1, 143, &[1, 0])?;
+                    continue;
+                }
+                if let Some(row) = session.selected.as_ref() {
+                    let context = crate::tutorial_flags::TutorialContext {
+                        phase: session.phase,
+                        current_player: true,
+                        dungeon: session
+                            .tutorial_runtime
+                            .as_ref()
+                            .map_or(0, |r| r.dungeon_id),
+                        room: session.tutorial_runtime.as_ref().map_or(0, |r| r.room),
+                    };
+                    if packet.body[0] == 0 {
+                        let flag = packet.body[1];
+                        let potion = context.phase == "Dungeon"
+                            && flag == 38
+                            && crate::tutorial_flags::TUTORIAL_DUNGEONS.contains(&context.dungeon)
+                            && (context.dungeon != 7115 || context.room == 2);
+                        if crate::tutorial_flags::watched_cutscenes(row)
+                            .map_err(db)?
+                            .contains(&flag)
+                            || (potion && row.state().map_err(db)?["tutorial_finished"] == true)
+                        {
+                            send(&mut writer, 1, 143, &[1, 0])?;
+                            continue;
+                        }
+                    }
+                    let prepared = match services.store.prepare_tutorial_flags(
+                        row,
+                        &packet.body,
+                        (now / 1000) as i64,
+                        &context,
+                    ) {
+                        Ok(prepared) => prepared,
+                        Err(StoreError::RevisionConflict) => {
+                            // Account flags do not depend on a character-state
+                            // compare-and-swap. Retry against the current owner
+                            // row without replacing this session's selected row.
+                            if packet.body.len() == 6
+                                && packet.body[0] == 1
+                                && packet.body[5] == 1
+                                && u32::from_le_bytes(
+                                    packet.body[1..5].try_into().expect("four flag bytes"),
+                                ) < 16
+                            {
+                                let fresh = services
+                                    .store
+                                    .characters(&row.account_id)
+                                    .map_err(db)?
+                                    .into_iter()
+                                    .find(|r| r.id == row.id)
+                                    .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                                let retry = services
+                                    .store
+                                    .prepare_tutorial_flags(
+                                        &fresh,
+                                        &packet.body,
+                                        (now / 1000) as i64,
+                                        &context,
+                                    )
+                                    .map_err(db)?;
+                                for packet in retry.packets {
+                                    writer.write_packet(
+                                        MessageKey {
+                                            class: packet.class,
+                                            opcode: packet.opcode,
+                                        },
+                                        &packet.body,
+                                        packet.compressed,
+                                    )?;
+                                }
+                            } else {
+                                let potion = context.phase == "Dungeon"
+                                    && packet.body.as_slice() == [0, 38, 0, 0, 0, 1]
+                                    && crate::tutorial_flags::TUTORIAL_DUNGEONS
+                                        .contains(&context.dungeon)
+                                    && (context.dungeon != 7115 || context.room == 2);
+                                send(
+                                    &mut writer,
+                                    1,
+                                    143,
+                                    if potion { &[0, 20, 0] } else { &[1, 0] },
+                                )?;
+                            }
+                            continue;
+                        }
+                        Err(StoreError::Unavailable) if packet.body[0] == 0 => {
+                            let potion = context.phase == "Dungeon"
+                                && packet.body.as_slice() == [0, 38, 0, 0, 0, 1]
+                                && crate::tutorial_flags::TUTORIAL_DUNGEONS
+                                    .contains(&context.dungeon)
+                                && (context.dungeon != 7115 || context.room == 2);
+                            send(
+                                &mut writer,
+                                1,
+                                143,
+                                if potion { &[0, 20, 0] } else { &[1, 0] },
+                            )?;
+                            continue;
+                        }
+                        Err(error) => return Err(db(error)),
+                    };
+                    session.selected = Some(prepared.character);
+                    session.roster = prepared.snapshot.characters;
+                    for packet in prepared.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                } else {
+                    send(&mut writer, 1, 143, &[1, 0])?;
+                }
+            }
+            120 if session.account.is_some() => {
+                if let Some(row) = session.selected.as_ref() {
+                    let context = crate::tutorial_bootstrap::TutorialBootstrapContext {
+                        phase: session.phase,
+                        current_owner: true,
+                        now: (now / 1000) as i64,
+                        location: crate::tutorial_bootstrap::TutorialLocation {
+                            town: 38,
+                            area: 1,
+                            x: 450,
+                            y: 234,
+                            direction: 5,
+                        },
+                        region: 99,
+                        channel: 14,
+                        legacy_room: true,
+                    };
+                    let (prepared, runtime) = services
+                        .store
+                        .prepare_social_blocks(
+                            row,
+                            &context,
+                            (session.scene_guild, session.scene_circle),
+                        )
+                        .map_err(db)?;
+                    session.selected = Some(prepared.character);
+                    session.roster = prepared.snapshot.characters;
+                    if let Some(runtime) = runtime {
+                        session.phase = runtime.phase;
+                        session.tutorial_runtime = Some(runtime);
+                    }
+                    for packet in prepared.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                } else if let Some(owner) = session.account.as_deref().filter(|v| !v.is_empty()) {
+                    let snapshot = services.store.account_snapshot(owner).map_err(db)?;
+                    send(
+                        &mut writer,
+                        1,
+                        120,
+                        &crate::social_state::block_list_body(&snapshot.globals, owner)
+                            .map_err(db)?,
+                    )?;
+                }
             }
             1715 if packet.body.len() >= 16 => {
                 send(
@@ -410,6 +609,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     &[1, packet.body[13], packet.body[14], packet.body[15], 0],
                 )?;
                 if session.entry_quest_pending
+                    && session.phase == "Town"
                     && let Some(row) = session.selected.as_ref()
                 {
                     let catalog = crate::quests::NativeQuestCatalog::pinned().map_err(db)?;
@@ -458,6 +658,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(|_| io::Error::other("online session lock"))?
                     .retain(|_, owner| *owner != peer);
                 session.selected = None;
+                session.phase = "Roster";
+                session.tutorial_runtime = None;
                 session.entry_quest_pending = false;
                 send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
                 publish_roster(&mut writer, &mut session, services, now)?;

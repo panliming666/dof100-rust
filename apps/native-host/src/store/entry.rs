@@ -24,6 +24,8 @@ pub struct PreparedTownEntry {
     pub character: CharacterRecord,
     pub packets: Vec<EntryPacket>,
     pub guild_circles: Value,
+    pub scene_guild: u32,
+    pub scene_circle: u32,
 }
 impl NativeMysqlStore {
     /// Every admission body is validated before the single durable commit.
@@ -107,8 +109,11 @@ impl NativeMysqlStore {
             return Err(StoreError::RevisionConflict);
         }
         let raw_character:String=tx.exec_first("SELECT snapshot_json FROM cn100_characters WHERE character_id=:id AND account_id=:account",params!{"id"=>expected.id,"account"=>&expected.account_id}).map_err(|_|StoreError::Unavailable)?.ok_or_else(invalid)?;
+        let globals: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        let premium = crate::premium_state::PremiumView::read(&globals, &expected.account_id)?;
         let normalized =
             crate::avatar_inventory::AvatarOptionCatalog::pinned()?.normalize(expected)?;
+        let normalized = crate::premium_reconcile::reconcile_growth(&normalized, &premium, now)?;
         let reconciled =
             crate::quests::NativeQuestCatalog::pinned()?.reconcile_accepted(&normalized)?;
         let before_reset = reconciled.state()?;
@@ -122,7 +127,6 @@ impl NativeMysqlStore {
         let mail = prepare_mail(prior_mailbox.as_ref(), &character, now)?;
         character = mail.character;
         characters[index] = character.clone();
-        let globals: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
         let original_globals = globals.clone();
         let mut snapshot = NativeAccountSnapshot {
             revision,
@@ -193,6 +197,8 @@ impl NativeMysqlStore {
         let final_character = guild.row.clone();
         let guild_book = guild.book.clone();
         let guild_circles = guild.circles.clone();
+        let scene_guild = guild.scene_guild;
+        let scene_circle = guild.scene_circle;
         let mut packets = ordinary_entry_packets_with_guild(
             &snapshot,
             &character,
@@ -254,6 +260,8 @@ impl NativeMysqlStore {
             character,
             packets,
             guild_circles,
+            scene_guild,
+            scene_circle,
         })
     }
 }

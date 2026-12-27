@@ -141,6 +141,42 @@ fn compare_entry_frame(mut actual: Vec<u8>, expected: Vec<u8>, label: &str) {
             actual[7..11].copy_from_slice(&expected[7..11]);
         }
     }
+    if actual[0] == 0 && matches!(opcode, 1755 | 66) {
+        assert_eq!(
+            dof100_wire::checksum(&actual[11..]),
+            u32::from_le_bytes(actual[7..11].try_into().unwrap()),
+            "native premium frame checksum {label}"
+        );
+        let offsets = if opcode == 1755 {
+            assert_eq!(actual[16], expected[16], "active contract count {label}");
+            assert_eq!(actual.len(), 17 + usize::from(actual[16]) * 9);
+            (0..usize::from(actual[16]))
+                .map(|index| 18 + index * 9)
+                .collect::<Vec<_>>()
+        } else {
+            assert_eq!(actual.len(), 27);
+            assert_eq!(
+                &actual[16..19],
+                &expected[16..19],
+                "contract update selector {label}"
+            );
+            vec![19]
+        };
+        for at in offsets {
+            let seconds = u64::from_le_bytes(actual[at..at + 8].try_into().unwrap());
+            let original = u64::from_le_bytes(expected[at..at + 8].try_into().unwrap());
+            if original == u64::from(u32::MAX) {
+                assert_eq!(seconds, original, "solo perk sentinel {label}");
+            } else {
+                assert!(
+                    seconds.abs_diff(original) <= 3,
+                    "contract countdown {label}"
+                );
+            }
+            actual[at..at + 8].copy_from_slice(&expected[at..at + 8]);
+        }
+        actual[7..11].copy_from_slice(&expected[7..11]);
+    }
     for (at, (&a, &e)) in actual.iter().zip(&expected).enumerate().skip(16) {
         assert_eq!(a, e, "entry byte {at} {label} opcode {opcode}");
     }
@@ -516,10 +552,13 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let town = &source["TownTrace"];
     let expected_histories = town["HistoryCount"].as_u64().unwrap() as usize;
     let entry_count = town["EntryCount"].as_u64().unwrap();
-    assert_eq!((expected_histories, entry_count), (138, 152));
+    assert_eq!((expected_histories, entry_count), (186, 203));
     assert_eq!(town["PersonalCargoCount"], 16);
     assert_eq!(town["AccountCargoCount"], 16);
     assert_eq!(town["BagPeriodCount"], 8);
+    assert_eq!(town["PremiumCount"], 16);
+    assert_eq!(town["SocialCount"], 16);
+    assert_eq!(town["TutorialCount"], 16);
     let mut rollback_globals = town["Before"]["Globals"].clone();
     rollback_globals["AdventureAccounts"]["tcp_account"]["LoginDay"] = serde_json::json!(0);
     sql.exec_drop(
@@ -600,6 +639,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let mut medal_rollback_checked = false;
     let mut cargo_checks = [0usize; 3];
     let mut cargo_rollback_checks = 0usize;
+    let mut account_entry_checks = [0usize; 3];
     for (step, operation) in town["Operations"].as_array().unwrap().iter().enumerate() {
         clock
             .0
@@ -857,7 +897,22 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                         cargo_checks[index] += 1;
                     }
                 }
-                for key in ["AccountCargoItems", "AccountCargoCapacity"] {
+                for (index, key) in ["PremiumVariant", "SocialVariant", "TutorialVariant"]
+                    .iter()
+                    .enumerate()
+                {
+                    if operation[*key].as_i64().is_some_and(|v| v >= 0) {
+                        account_entry_checks[index] += 1;
+                    }
+                }
+                for key in [
+                    "AccountCargoItems",
+                    "AccountCargoCapacity",
+                    "PremiumExpirations",
+                    "PcRoomClaims",
+                    "SocialAccounts",
+                    "AccountTutorialFlags",
+                ] {
                     assert_eq!(
                         store.world_globals().unwrap().get(key),
                         operation["World"]["Globals"].get(key),
@@ -1038,6 +1093,10 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     assert_eq!(craft_checks, 33);
     assert_eq!(medal_rune_checks, 16);
     assert_eq!(cargo_checks, [16, 16, 8]);
+    assert_eq!(account_entry_checks, [16, 16, 16]);
+    println!(
+        "NATIVE_ACCOUNT_ENTRY_TRANSACTION_PASS premium=16 social=16 tutorial=16 flags=durable readiness=preserved owner=isolated"
+    );
     assert_eq!(cargo_rollback_checks, 2);
     println!(
         "NATIVE_CARGO_ENTRY_TRANSACTION_PASS personal=16 account=16 bag-period=8 rollback=actual,actual shared-owner=isolated attributes=preserved reentry=durable"

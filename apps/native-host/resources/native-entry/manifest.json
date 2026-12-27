@@ -241,5 +241,28 @@
     "source": "CharStore.MedalDaphne.cs / ModCatalog.HiddenFlag / CharStore.IsTalisman",
     "sha256": "8583ae06ac5aab8593e02cf122bb6f9bc6a47051eb74acd6d58bf168f5e3e1de",
     "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+  },
+  "entry_account_catalogs": {
+    "artifact_id": 17947317331,
+    "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "files": [
+      {
+        "size": 24258,
+        "sha256": "4843b3d07709f6b4213869093587c290ee53c67e37276f5e4cb53e8e088fe9a5",
+        "file": "premium-reconcile-catalog.json"
+      },
+      {
+        "size": 60405,
+        "sha256": "9151356884e72e729adb6c7c3bec38ea0d9c37eeeec2775890c9d8b098ca3545",
+        "file": "tutorial-entry-catalog.json"
+      },
+      {
+        "size": 637,
+        "sha256": "e188fb128c2b2ffa148e2a583782b242cd2c4b6340f3fbd0c90819d56ca53fcd",
+        "file": "DungeonOp2_637.bin"
+      }
+    ],
+    "artifact_sha256": "4310dede8d765d5bdca9a9259e9c67d854307296802ea001165d77442883f4ab",
+    "workflow_run": 52038553230
   }
 }

@@ -80,6 +80,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "fatigue_limit",
         "fatigue_day",
         "tutorial_finished",
+        "watched_cutscenes",
         "accepted_quests",
         "completed_quests",
         "skills",
@@ -163,9 +164,6 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
 fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> {
     for key in [
         "DevilServices",
-        "PcRoomClaims",
-        "AccountTutorialFlags",
-        "PremiumExpirations",
         "BattlePass",
         "BladeSong",
         "RubyChests",
@@ -283,6 +281,7 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     }
     .initial_notifications(catalog)?;
     let location = ordinary_selection_bodies(row, now, legacy_room)?;
+    let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &snapshot.account.id)?;
     let context = ActorContext {
         region: 99,
         channel: 14,
@@ -290,7 +289,7 @@ pub(crate) fn ordinary_entry_packets_with_guild(
         adventure_level: profile.level,
         has_room: legacy_room,
         black_diamond: false,
-        skill_contract: false,
+        skill_contract: premium.skill_contract(now),
         speech_standing: crate::social_state::standing(
             &snapshot.globals,
             &snapshot.account.id,
@@ -351,7 +350,10 @@ pub(crate) fn ordinary_entry_packets_with_guild(
         1372,
         include_bytes!("../resources/native-entry/Select1372.bin").to_vec(),
     ));
-    out.push(packet(715, vec![0]));
+    out.push(packet(
+        715,
+        crate::tutorial_flags::initial_flags715(&snapshot.globals, &snapshot.account.id)?,
+    ));
     out.push(packet(2086, vec![0; 4]));
     let mut service = vec![0; 77];
     service[0] = 1;
@@ -491,16 +493,14 @@ pub(crate) fn ordinary_entry_packets_with_guild(
         14,
         include_bytes!("../resources/native-entry/ItemUpdate14B.bin").to_vec(),
     ));
-    out.push(packet(
-        1755,
-        if legacy_room {
-            vec![1, 128, 255, 255, 255, 255, 0, 0, 0, 0]
-        } else {
-            vec![0]
-        },
-    ));
-    out.push(packet(1505, vec![0, 0, 0, 0, u8::from(!legacy_room)]));
-    out.push(packet(1627, vec![u8::from(!legacy_room)]));
+    for notification in premium.packets(now, legacy_room.then_some(128), false)? {
+        out.push(packet(notification.opcode, notification.body));
+    }
+    let claims =
+        crate::premium_state::PcClaimView::read(&snapshot.globals, &snapshot.account.id, now)?;
+    let (login, rental) = claims.flags(Some(row.id), legacy_room, legacy_room);
+    out.push(packet(1505, login.to_vec()));
+    out.push(packet(1627, rental.to_vec()));
     out.push(packet(1740, vec![u8::from(legacy_room)]));
     out.push(packet(1617, TownLiteral::N1617.body()));
     out.push(packet(86, town86_body(row.id)));
@@ -510,7 +510,7 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     }
     out.push(packet(
         19,
-        skill19_body(row, NativeTpCatalog::pinned()?, false)?,
+        skill19_body(row, NativeTpCatalog::pinned()?, premium.skill_contract(now))?,
     ));
     out.push(packet(120, TownLiteral::N120.body()));
     out.push(packet(1140, vec![0; 5]));

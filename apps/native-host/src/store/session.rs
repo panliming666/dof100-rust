@@ -1,0 +1,195 @@
+use super::{
+    AccountRecord, CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, StoreError, roles,
+};
+use crate::town_entry::EntryPacket;
+use mysql::{TxOpts, params, prelude::Queryable};
+use serde_json::Value;
+
+pub struct PreparedSessionCommand {
+    pub snapshot: NativeAccountSnapshot,
+    pub character: CharacterRecord,
+    pub packets: Vec<EntryPacket>,
+}
+
+impl NativeMysqlStore {
+    pub fn prepare_social_blocks(
+        &self,
+        expected: &CharacterRecord,
+        context: &crate::tutorial_bootstrap::TutorialBootstrapContext<'_>,
+        guild: (u32, u32),
+    ) -> Result<
+        (
+            PreparedSessionCommand,
+            Option<crate::tutorial_bootstrap::TutorialRuntime>,
+        ),
+        StoreError,
+    > {
+        let mut runtime = None;
+        let prepared = self.prepare_session_command(expected, |snapshot, row| {
+            let mut packets = vec![EntryPacket {
+                class: 1,
+                opcode: 120,
+                body: crate::social_state::block_list_body(
+                    &snapshot.globals,
+                    &snapshot.account.id,
+                )?,
+                compressed: false,
+            }];
+            let Some(plan) = crate::tutorial_bootstrap::plan_bootstrap(row, context)? else {
+                return Ok((snapshot.globals.clone(), row.clone(), packets));
+            };
+            let profile =
+                crate::adventure::NativeAdventureProfile::from_snapshot(snapshot, context.now)?;
+            let premium =
+                crate::premium_state::PremiumView::read(&snapshot.globals, &snapshot.account.id)?;
+            let actor = crate::entry_actor::ActorContext {
+                region: context.region,
+                channel: context.channel,
+                adventure_name: &profile.name,
+                adventure_level: profile.level,
+                has_room: context.legacy_room,
+                black_diamond: false,
+                skill_contract: premium.skill_contract(context.now),
+                speech_standing: crate::social_state::standing(
+                    &snapshot.globals,
+                    &snapshot.account.id,
+                    i32::from(row.id),
+                )?,
+                guild_id: guild.0,
+                guild_group: guild.1,
+            };
+            packets.extend(plan.before_profile);
+            packets.extend(crate::dungeon_entry::profile(
+                snapshot,
+                &plan.character,
+                &actor,
+                context.now,
+                plan.route.dungeon,
+                plan.permission5,
+            )?);
+            packets.extend(plan.after_profile);
+            runtime = Some(plan.runtime);
+            Ok((snapshot.globals.clone(), plan.character, packets))
+        })?;
+        Ok((prepared, runtime))
+    }
+
+    pub fn prepare_tutorial_flags(
+        &self,
+        expected: &CharacterRecord,
+        body: &[u8],
+        now: i64,
+        context: &crate::tutorial_flags::TutorialContext<'_>,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        self.prepare_session_command(expected, |snapshot, row| {
+            let mut plan =
+                crate::tutorial_flags::plan143(snapshot, Some(row), body, now, *context)?;
+            let character = plan.character.ok_or(StoreError::InvalidRecord)?;
+            // The source keeps shared fixed materials in its transient role
+            // view. SQL stores only their account pool. Rebuild the full bag
+            // from that same owner snapshot when the 7115 receipt publishes it.
+            for packet in &mut plan.packets {
+                if packet.class == 0 && packet.opcode == 13 && packet.body.first() == Some(&0) {
+                    packet.body = crate::inventory::main_bag_body(snapshot, &character, now)?;
+                }
+            }
+            Ok((plan.globals, character, plan.packets))
+        })
+    }
+
+    /// Lock the owner ledger before planning a session write. No response may
+    /// leave the caller until the character and world commit has succeeded.
+    pub(crate) fn prepare_session_command<F>(
+        &self,
+        expected: &CharacterRecord,
+        plan: F,
+    ) -> Result<PreparedSessionCommand, StoreError>
+    where
+        F: FnOnce(
+            &NativeAccountSnapshot,
+            &CharacterRecord,
+        ) -> Result<(Value, CharacterRecord, Vec<EntryPacket>), StoreError>,
+    {
+        let invalid = || StoreError::InvalidRecord;
+        let mut sql = Self::connection(&self.config)?;
+        Self::require_schema(&mut sql)?;
+        let mut tx = sql
+            .start_transaction(TxOpts::default())
+            .map_err(|_| StoreError::Unavailable)?;
+        let (revision, raw): (i64, String) = tx
+            .query_first(
+                "SELECT revision,globals_json FROM cn100_world WHERE singleton=1 FOR UPDATE",
+            )
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or_else(invalid)?;
+        let raw_account: String = tx
+            .exec_first(
+                "SELECT snapshot_json FROM cn100_accounts WHERE account_id=:id",
+                params! {"id"=>&expected.account_id},
+            )
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or_else(invalid)?;
+        let account: AccountRecord = serde_json::from_str(&raw_account).map_err(|_| invalid())?;
+        if revision < 0 || account.id != expected.account_id {
+            return Err(invalid());
+        }
+        let globals: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        let mut characters = roles::read_roles(&mut tx)?;
+        characters.retain(|row| row.account_id == account.id);
+        characters.sort_by_key(|row| (row.slot, row.id));
+        let index = characters
+            .iter()
+            .position(|row| row.id == expected.id)
+            .ok_or_else(invalid)?;
+        if characters[index] != *expected {
+            return Err(StoreError::RevisionConflict);
+        }
+        let raw_character: String = tx.exec_first(
+            "SELECT snapshot_json FROM cn100_characters WHERE character_id=:id AND account_id=:account",
+            params!{"id"=>expected.id,"account"=>&expected.account_id},
+        ).map_err(|_| StoreError::Unavailable)?.ok_or_else(invalid)?;
+        let mut snapshot = NativeAccountSnapshot {
+            revision,
+            globals,
+            account,
+            characters,
+        };
+        let (globals, character, packets) = plan(&snapshot, expected)?;
+        if !globals.is_object()
+            || character.id != expected.id
+            || character.account_id != expected.account_id
+            || character.slot != expected.slot
+        {
+            return Err(invalid());
+        }
+        let changed = globals != snapshot.globals || character != *expected;
+        if changed {
+            if character != *expected {
+                tx.exec_drop(
+                    "UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=:id AND account_id=:account AND snapshot_json=:old",
+                    params!{"row"=>serde_json::to_string(&character).map_err(|_|invalid())?,"id"=>character.id,"account"=>&character.account_id,"old"=>raw_character},
+                ).map_err(|_|StoreError::Unavailable)?;
+                if tx.affected_rows() != 1 {
+                    return Err(StoreError::RevisionConflict);
+                }
+            }
+            let next = revision.checked_add(1).ok_or_else(invalid)?;
+            tx.exec_drop(
+                "UPDATE cn100_world SET revision=:next,globals_json=:globals WHERE singleton=1 AND revision=:old",
+                params!{"next"=>next,"globals"=>globals.to_string(),"old"=>revision},
+            ).map_err(|_|StoreError::Unavailable)?;
+            if tx.affected_rows() != 1 {
+                return Err(StoreError::RevisionConflict);
+            }
+            snapshot.revision = next;
+        }
+        snapshot.globals = globals;
+        snapshot.characters[index] = character.clone();
+        tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
+        Ok(PreparedSessionCommand {
+            snapshot,
+            character,
+            packets,
+        })
+    }
+}

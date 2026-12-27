@@ -76,12 +76,14 @@ jobs:
           source_db="dnf100_auth_source_$GITHUB_RUN_ID"
           rust_db="dnf100_auth_rust_$GITHUB_RUN_ID"
           roles_db="dnf100_roles_rust_$GITHUB_RUN_ID"
+          tutorial_db="dnf100_tutorial_rust_$GITHUB_RUN_ID"
+          bootstrap_db="dnf100_bootstrap_rust_$GITHUB_RUN_ID"
           game_source_db="dnf100_game_source_$GITHUB_RUN_ID"
           game_rust_db="dnf100_game_rust_$GITHUB_RUN_ID"
           game_preview_db="dnf100_game_preview_$GITHUB_RUN_ID"
           {
             printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
-            for database in "$source_db" "$rust_db" "$roles_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
+            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
             done
           } | sql
@@ -98,9 +100,12 @@ jobs:
             -- "$GITHUB_WORKSPACE/artifacts/auth/source.json" | tee artifacts/auth/source.log
           grep -F 'CSHARP_AUTH_SOURCE_PASS' artifacts/auth/source.log
           export CSHARP_AUTH_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/auth/source.json"
+          export CSHARP_ENTRY_METADATA_JSON="$GITHUB_WORKSPACE/artifacts/auth/entry-metadata.json"
           export RUST_AUTH_TEST_DATABASE="$rust_db"
           export RUST_AUTH_TEST_PASSWORD="$password"
           export RUST_ROLES_TEST_DATABASE="$roles_db"
+          export RUST_TUTORIAL_TEST_DATABASE="$tutorial_db"
+          export RUST_BOOTSTRAP_TEST_DATABASE="$bootstrap_db"
           export RUST_GAME_TEST_DATABASE="$game_rust_db"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test auth \
             actual_csharp_http_mysql_and_one_use_login_contract -- --ignored --exact --nocapture --test-threads=1 \
@@ -136,6 +141,34 @@ jobs:
             | tee artifacts/auth/account-cargo.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/account-cargo.log
           grep -F 'NATIVE_ACCOUNT_CARGO_CSHARP_PASS' artifacts/auth/account-cargo.log
+          grep -F 'CSHARP_SOCIAL_STATE_SOURCE_PASS' artifacts/auth/source.log
+          grep -F 'CSHARP_TUTORIAL_FLAGS_SOURCE_PASS' artifacts/auth/source.log
+          grep -F 'CSHARP_TUTORIAL_BOOTSTRAP_SOURCE_PASS' artifacts/auth/source.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test social_state \
+            actual_csharp_social_state_standing_block_list_and_limits -- --ignored --exact --nocapture --test-threads=1 \
+            | tee artifacts/auth/social-state.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/social-state.log
+          grep -F 'NATIVE_SOCIAL_STATE_CSHARP_PASS' artifacts/auth/social-state.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test tutorial_flags \
+            actual_csharp_tutorial_flags_cutscenes_and_c143_plans -- --ignored --exact --nocapture --test-threads=1 \
+            | tee artifacts/auth/tutorial-flags.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/tutorial-flags.log
+          grep -F 'NATIVE_TUTORIAL_FLAGS_CSHARP_PASS' artifacts/auth/tutorial-flags.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test tutorial_bootstrap \
+            actual_csharp_tutorial_bootstrap_routes_guards_and_full_profile -- --ignored --exact --nocapture --test-threads=1 \
+            | tee artifacts/auth/tutorial-bootstrap.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/tutorial-bootstrap.log
+          grep -F 'NATIVE_TUTORIAL_BOOTSTRAP_CSHARP_PASS' artifacts/auth/tutorial-bootstrap.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test tutorial_transaction \
+            actual_csharp_tutorial_commands_commit_noop_and_rollback -- --ignored --exact --nocapture --test-threads=1 \
+            | tee artifacts/auth/tutorial-transaction.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/tutorial-transaction.log
+          grep -F 'NATIVE_TUTORIAL_FLAGS_TRANSACTION_PASS' artifacts/auth/tutorial-transaction.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test tutorial_bootstrap_transaction \
+            actual_csharp_tutorial_bootstrap_commit_and_rollback -- --ignored --exact --nocapture --test-threads=1 \
+            | tee artifacts/auth/tutorial-bootstrap-transaction.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/tutorial-bootstrap-transaction.log
+          grep -F 'NATIVE_TUTORIAL_BOOTSTRAP_TRANSACTION_PASS' artifacts/auth/tutorial-bootstrap-transaction.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test roles \
             actual_csharp_creation_roster_and_atomic_native_records -- --ignored --exact --nocapture --test-threads=1 \
             | tee artifacts/auth/roles.log
@@ -184,6 +217,7 @@ jobs:
           grep -F 'NATIVE_CRAFT_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_MEDAL_RUNE_TRANSACTION_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_CARGO_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
+          grep -F 'NATIVE_ACCOUNT_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
           grep -F 'NATIVE_FRESH_ENTRY_PASS' artifacts/auth/game.log
           git -C .csharp-reference rev-parse HEAD > artifacts/auth/source-dev-commit.txt
