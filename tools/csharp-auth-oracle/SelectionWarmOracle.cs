@@ -1,4 +1,8 @@
 using System.Reflection;
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FreshRoot;
@@ -25,19 +29,143 @@ internal static class NativeSelectionWarmOracle
     private sealed class ObservedStream:MemoryStream {internal Action<byte[]>? Observe;public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){token.ThrowIfCancellationRequested();Observe?.Invoke(buffer.ToArray());return base.WriteAsync(buffer,token);}}
     private static void Audit(string connection,int id,bool create){using var db=new MySqlConnection(connection);db.Open();foreach(string sql in create?new[]{"CREATE TABLE selection_warm_audit (ordinal_value BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,revision BIGINT NOT NULL,globals_json LONGTEXT NOT NULL,role_json LONGTEXT NOT NULL) ENGINE=InnoDB",$"CREATE TRIGGER selection_warm_world AFTER UPDATE ON cn100_world FOR EACH ROW INSERT INTO selection_warm_audit(revision,globals_json,role_json) SELECT NEW.revision,NEW.globals_json,snapshot_json FROM cn100_characters WHERE character_id={id}"}:new[]{"DROP TRIGGER IF EXISTS selection_warm_world","DROP TABLE IF EXISTS selection_warm_audit"}){using var command=new MySqlCommand(sql,db);command.ExecuteNonQuery();}}
     private static object[] Saves(string connection){using var db=new MySqlConnection(connection);db.Open();using var command=new MySqlCommand("SELECT revision,globals_json,role_json FROM selection_warm_audit ORDER BY ordinal_value",db);using var r=command.ExecuteReader();var saves=new List<object>();while(r.Read())saves.Add(new{Revision=r.GetInt64(0),Globals=JsonSerializer.Deserialize<JsonElement>(r.GetString(1)),Row=JsonSerializer.Deserialize<CharRow>(r.GetString(2))});return saves.ToArray();}
+    // Use the original inventory commit to create an actual account-wide
+    // fixed-material revision, not a fabricated hidden token.
+    private static void ChangeFixed(CharStore store,CharRow row,bool credit)
+    {
+        var current=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);
+        var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
+        var write=typeof(CharStore).GetMethod("WithInventory",BindingFlags.Static|BindingFlags.NonPublic,null,[typeof(string),typeof(List<(int,long,long)>)],null)!;
+        var bag=CharStore.GetInventory(current);bag.RemoveAll(item=>item.ItemId==3033);
+        if(credit)bag.Add((363,3033,1));
+        if(commit.Invoke(store,[current,(string)write.Invoke(null,[current.StateJson,bag])!])==null)throw new InvalidOperationException("Actual fixed-material credit/debit rejected");
+    }
+    // Separate live fixture: the full source and focused runners both use
+    // the same isolated preview schema, leaving their original seed untouched.
+    // C469/N402 is a real serialized dispatcher barrier, so no guessed C4
+    // frame count or timeout-as-success is required.
+    private static async Task<object> ReadTcp(string connection,FileLog log,string output,CharRow prototype)
+    {
+        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-warm-tcp-preview"));
+        var store=fixture.Store;string preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+        var row=NativeSelectionMutationsOracle.Seed(store,prototype,0);
+        var clean=JsonNode.Parse(CharStore.NewState(0,20,1))!.AsObject();
+        clean["tutorial_finished"]=true;clean["town_rest_seconds"]=600;clean["gold"]=100000;
+        clean["inventory"]=new JsonArray(new JsonArray(65,8474,1));
+        clean[SkillSwitchCN.Key]=JsonSerializer.SerializeToNode(new SkillSwitchCN.Loadout(38,[new SkillSwitchCN.Part(12,0,65,8474,0,0,0)]));
+        row=row with{Job=0,Level=20,StateJson=clean.ToJsonString()};Replace(store,row);
+        ChangeFixed(store,row,true);
+        // Prime the real Arad/day/account data before the network fixture.
+        // All random output is already durably owned by its original Source.
+        var prime=new GameServer(fixture.Config,store,log,new AuthPending());
+        using(var stream=new MemoryStream()){
+            var session=new GameSession{Authed=true,Account=row.AccountId,Roster=store.ListCharacters(row.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            var index=checked((ushort)session.Roster.FindIndex(role=>role.Id==row.Id));
+            await(Task)typeof(GameServer).GetMethod("DispatchAsync",Private)!.Invoke(prime,[stream,session,"selection-tcp-prime",(ushort)4,BitConverter.GetBytes(index)])!;
+            await(Task)typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",Private)!.Invoke(prime,[stream,session,(ushort)4,BitConverter.GetBytes(index)])!;
+            session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(prime,[session]);
+        }
+        row=store.ListCharacters(row.AccountId).Single(r=>r.Id==row.Id);
+        var reset=JsonNode.Parse(row.StateJson)!.AsObject();reset["town_rest_seconds"]=600;
+        var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
+        row=(CharRow?)commit.Invoke(store,[row,reset.ToJsonString()])??throw new InvalidOperationException("TCP rest fixture rejected");
+        var before=World(preview);var all=Rows(preview,store);var accounts=JsonSerializer.SerializeToElement(Property(store,"Accounts"));
+        var account=accounts.EnumerateArray().Single(a=>a.GetProperty("Id").GetString()==row.AccountId);
+        var docs=Documents(preview);var operations=new List<object>();
+        var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
+        using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
+        var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+        var game=new GameServer(fixture.Config,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
+        long Now()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        ushort sequence=0;
+        byte[] Packet(ushort op,byte[] body){
+            var frame=new byte[13+body.Length];frame[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(1),op);
+            BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(3),frame.Length);
+            BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(11),sequence++);body.CopyTo(frame,13);
+            BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(7),Wire.Checksum(frame.AsSpan(11)));return frame;
+        }
+        async Task<byte[][]> Read(NetworkStream stream,int count){
+            var frames=new List<byte[]>();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            for(int i=0;i<count;i++)frames.Add(await Wire.ReadServerFrameAsync(stream,timeout.Token));
+            return frames.ToArray();
+        }
+        async Task Exchange(NetworkStream stream,ushort op,byte[] body,int count){
+            byte[] request=Packet(op,body);long now=Now(),tick=Environment.TickCount64;await stream.WriteAsync(request);
+            operations.Add(new{Kind="exchange",Request=request,Responses=await Read(stream,count),Now=now,Tick=tick});
+        }
+        async Task Select(NetworkStream stream,ushort index){
+            byte[] request=Packet(4,BitConverter.GetBytes(index)).Concat(Packet(469,[])).ToArray();
+            long now=Now(),tick=Environment.TickCount64;await stream.WriteAsync(request);
+            var frames=new List<byte[]>();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            for(int i=0;i<600;i++){
+                var frame=await Wire.ReadServerFrameAsync(stream,timeout.Token);frames.Add(frame);
+                if(frame[0]==0&&BitConverter.ToUInt16(frame,1)==402)break;
+            }
+            if(frames.Count<100||frames[^1][0]!=0||BitConverter.ToUInt16(frames[^1],1)!=402||
+                !frames.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==4&&p[16]==1))
+                throw new InvalidOperationException("Actual C4 TCP barrier did not complete");
+            operations.Add(new{Kind="exchange",Request=request,Responses=frames,Now=now,Tick=tick});
+        }
+        CharRow final; (long Revision,JsonElement Globals) after; long? requestedFixed,currentFixed;
+        try {
+            byte[] body=JsonSerializer.SerializeToUtf8Bytes(new{account=row.AccountId,password="tcp-test-only",mac="aabbccddee10"});
+            using(var client=new TcpClient()){
+                await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);
+                using var stream=client.GetStream();byte[] header=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+                long now=Now(),tick=Environment.TickCount64;await stream.WriteAsync(header);await stream.WriteAsync(body);using var response=new MemoryStream();await stream.CopyToAsync(response);
+                operations.Add(new{Kind="http",Body=body,Response=response.ToArray(),Now=now,Tick=tick});
+            }
+            using var clientTcp=new TcpClient();await clientTcp.ConnectAsync((IPEndPoint)listener.LocalEndpoint);using var tcp=clientTcp.GetStream();
+            operations.Add(new{Kind="connect",Responses=await Read(tcp,1),Now=Now(),Tick=Environment.TickCount64});
+            byte[] early=Packet(8,[]);await tcp.WriteAsync(early);operations.Add(new{Kind="send",Request=early,Now=Now(),Tick=Environment.TickCount64});await Task.Delay(100);
+            await Exchange(tcp,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),7);
+            var mid=new List<byte>();byte[] ownerBytes=Encoding.ASCII.GetBytes(row.AccountId);Wire.PutU32(mid,(uint)ownerBytes.Length);mid.AddRange(ownerBytes);mid.Add(0);Wire.PutU32(mid,0);mid.Add(0);Wire.PutU32(mid,0);Wire.PutU32(mid,512);mid.AddRange(new byte[512+12+2]);
+            await Exchange(tcp,1,mid.ToArray(),1);
+            ushort index=checked((ushort)store.ListCharacters(row.AccountId).FindIndex(r=>r.Id==row.Id));
+            await Select(tcp,index);
+            var selected=store.ListCharacters(row.AccountId).Single(r=>r.Id==row.Id);
+            requestedFixed=FixedVersion(selected);if(requestedFixed==null)throw new InvalidOperationException("No actual positive fixed view");
+            // External credit/debit returns the same positive raw view with a
+            // different hidden revision while the real TCP Roster is stale.
+            ChangeFixed(store,row,false);ChangeFixed(store,row,true);
+            var current=store.ListCharacters(row.AccountId).Single(r=>r.Id==row.Id);
+            currentFixed=FixedVersion(current);
+            if(requestedFixed==currentFixed||selected.StateJson!=current.StateJson)throw new InvalidOperationException("Expected real raw-equal stale positive roster");
+            var mutation=World(preview);operations.Add(new{Kind="mutation",Row=Physical(preview,row.Id),mutation.Revision,mutation.Globals,Now=Now(),Tick=Environment.TickCount64});
+            await Task.Delay(2200); // old rest save would attempt a changed value
+            await Select(tcp,index);
+            final=Physical(preview,row.Id);after=World(preview);
+            if(JsonNode.Parse(final.StateJson)!["town_rest_seconds"]!.GetValue<int>()!=600)
+                throw new InvalidOperationException("Stale original C4 improperly saved old elapsed rest");
+        } finally {auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
+        Console.WriteLine("CSHARP_SELECTION_STALE_TCP_SOURCE_PASS positive-pool=true raw-equal-stale=true original-network=true");
+        return new{Account=account,AllAccounts=accounts,AllCharacters=all,InputRoster=all.Where(r=>r.AccountId==row.AccountId).OrderBy(r=>r.Slot).ToArray(),InputRevision=before.Revision,InputGlobals=before.Globals,DocumentsBefore=docs,Operations=operations,RequestedFixedRevision=requestedFixed,CurrentFixedRevision=currentFixed,Final=final,AfterRevision=after.Revision,AfterGlobals=after.Globals};
+    }
     internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype)
     {
         var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var appearance=typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",Private)!;var refresh=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",Private)!;var projection=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",Private)!;
-        for(int variant=0;variant<7;variant++){
+        for(int variant=0;variant<13;variant++){
             var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-warm-preview"));var store=fixture.Store;string preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var row=NativeSelectionMutationsOracle.Seed(store,prototype,0);
             {var clean=JsonNode.Parse(row.StateJson)!.AsObject();clean.Remove("town_rest_seconds");row=row with{StateJson=clean.ToJsonString()};Replace(store,row);}
             int oldId=row.Id;CharRow? nextRole=null;if(variant is 3 or 4){int slot=Enumerable.Range(0,16).First(value=>!store.ListCharacters(row.AccountId).Any(role=>role.Slot==value));var peer=store.CreateCharacter(row.AccountId,"重选新角色",0,slot,1)??throw new InvalidOperationException("Actual warm peer creation rejected");nextRole=row with{Id=peer.Id,Slot=peer.Slot,Name=peer.Name};Replace(store,nextRole);}
             if(variant==1||variant>=3){var state=JsonNode.Parse(CharStore.NewState(0,20,1))!.AsObject();state["tutorial_finished"]=true;state["town_rest_seconds"]=600;state["gold"]=100000;state["inventory"]=new JsonArray(new JsonArray(65,8474,1));state[SkillSwitchCN.Key]=JsonSerializer.SerializeToNode(new SkillSwitchCN.Loadout(38,[new SkillSwitchCN.Part(12,0,65,8474,0,0,0)]));row=row with{Job=0,Level=20,StateJson=state.ToJsonString()};Replace(store,row);}
+            if(variant==7)ChangeFixed(store,row,true);
             var game=new GameServer(fixture.Config,store,log,new AuthPending());using var stream=new ObservedStream();var s=new GameSession{Authed=true,Account=row.AccountId,Roster=store.ListCharacters(row.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};byte[] body=BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(role=>role.Id==row.Id)));
             try {
                 await (Task)dispatch.Invoke(game,[stream,s,"selection-warm-first-c4",(ushort)4,body])!;await (Task)appearance.Invoke(game,[stream,s,(ushort)4,body])!;
                 if(variant==5){var current=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);var changed=JsonNode.Parse(current.StateJson)!.AsObject();changed["gold"]=CharStore.GetGold(current)+1;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;if(commit.Invoke(store,[current,changed.ToJsonString()])==null)throw new InvalidOperationException("Actual second writer failed before stale roster C4");}
-                if(variant==6){var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;var write=typeof(CharStore).GetMethod("WithInventory",BindingFlags.Static|BindingFlags.NonPublic,null,[typeof(string),typeof(List<(int,long,long)>)],null)!;foreach(bool credit in new[]{true,false}){var current=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);var bag=CharStore.GetInventory(current);bag.RemoveAll(item=>item.ItemId==3033);if(credit)bag.Add((363,3033,1));if(commit.Invoke(store,[current,(string)write.Invoke(null,[current.StateJson,bag])!])==null)throw new InvalidOperationException("Actual fixed-material credit/debit rejected before stale roster C4");}}
+                if(variant==6){ChangeFixed(store,row,true);ChangeFixed(store,row,false);}
+                if(variant==8)ChangeFixed(store,row,true);
+                if(variant is >=9 and <=12){
+                    var current=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);
+                    Replace(store,variant switch{
+                        9=>current with{Name="选角改名"},
+                        10=>current with{Level=99},
+                        11=>current with{Job=1},
+                        12=>current with{StateJson=JsonNode.Parse(current.StateJson)!.ToJsonString(new JsonSerializerOptions{WriteIndented=true})},
+                        _=>throw new InvalidDataException()
+                    });
+                }
                 if(nextRole!=null){row=nextRole;body=BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(role=>role.Id==row.Id)));}
                 if(variant==2)s.Adventure=s.Adventure with{Level=Math.Max(0,s.Adventure.Level-1)};
                 stream.SetLength(0);stream.Position=0;var captures=new Dictionary<string,object>();var frames=new List<byte[]>();var core=new List<byte[]>();var post=new List<byte[]>();bool detail=false,profile=false;long? postTick=null;
@@ -49,6 +177,6 @@ internal static class NativeSelectionWarmOracle
                 stream.Observe=null;var after=World(preview);var saves=Saves(preview);var item=new{Name=$"selection-warm-{variant}",Variant=variant,FaultInjected=variant==4,BeforeMillis=started,AfterMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),TickBefore=tick,TickAfter=Environment.TickCount64,PostTick=postTick,Account=owner,AllAccounts=accounts,AllCharacters=all,InputSequence=inputSequence,Input=input,InputRevision=world.Revision,InputGlobals=world.Globals,InputRoster=all.Where(role=>role.AccountId==row.AccountId).OrderBy(role=>role.Slot).ToArray(),InputRequestedFixedRevision=requestedFixed,InputCurrentFixedRevision=currentFixed,InputSelected=inputSelected,InputSessionRoster=inputSessionRoster,InputRuntime=inputRuntime,InputAdventure=inputAdventure,InputAuctionCache=inputAuction,InputOptionsDue=options,InputQuestPending=pending,InputRestCache=rest,DocumentsBefore=documents,DocumentsAfter=Documents(preview),Captures=captures,Frames=frames.ToArray(),CoreFrames=core.ToArray(),PostFrames=post.ToArray(),WorldSaves=saves,Final=Physical(preview,row.Id),AfterCharacters=Rows(preview,store),AfterRevision=after.Revision,AfterGlobals=after.Globals,Runtime=NativeRoomLoadingOracle.View(s),AdventureAfter=Adventure(s),RestAfter=Rest(game,s),EntryQuestSyncPending=s.EntryQuestSyncPending,Scene=Scene(store,s),Error=error};cases.Add(item);Audit(preview,row.Id,false);
             } finally {stream.Observe=null;LeaveFault(preview,oldId,false);Audit(preview,row.Id,false);s.Stream=null;unregister.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).ToArray()};
+        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).Take(2).ToArray(),HeaderCases=cases.Skip(9).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype)};
     }
 }

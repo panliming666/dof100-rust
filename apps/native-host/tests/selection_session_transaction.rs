@@ -5,7 +5,8 @@ use dof100_native_host::{
     guild::GuildRuntime,
     room_loading::RoomRuntime,
     selection_session::{
-        SelectionContext, SelectionServiceStage, SelectionSessionState, execute, execute_observed,
+        RequestedRoster, SelectionContext, SelectionServiceStage, SelectionSessionState, execute,
+        execute_observed, execute_observed_requested, fixed_view_revision,
     },
     store::{
         AccountRecord, CharacterRecord, JourneyDocument, NativeAccountSnapshot, NativeMysqlConfig,
@@ -63,7 +64,7 @@ fn source_entropy(case: &Value) -> ObservedAradCampaignEntropy {
 // value to the actual observed dispatch window; UTC is never substituted.
 fn unregister_tick(case: &Value, cache: Option<&TownRestCache>) -> i64 {
     let before = case["TickBefore"].as_i64().unwrap();
-    if case["FaultInjected"] == true {
+    if case["FaultInjected"] == true || matches!(case["Variant"].as_u64(), Some(5 | 6 | 8 | 12)) {
         return before;
     }
     let Some(cache) = cache.filter(|c| c.left_ms > 0) else {
@@ -117,8 +118,11 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
         .unwrap()
         .iter()
         .chain(family["OtherCases"].as_array().unwrap())
+        .chain(family["StaleCases"].as_array().unwrap())
+        .chain(family["PositiveCases"].as_array().unwrap())
+        .chain(family["HeaderCases"].as_array().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(cases.len(), 5);
+    assert_eq!(cases.len(), 13);
     let (store, mut sql) = database();
     let mut rest_saves = 0;
     let mut rejected_rest = 0;
@@ -156,24 +160,74 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
             sql.query_drop(format!("CREATE TRIGGER selection_warm_leave_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF OLD.character_id={old} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual warm unregister rest save rejected'; END IF; END")).unwrap();
         }
         let entropy = source_entropy(case);
-        let result = execute_observed(
+        let requested = RequestedRoster {
+            row: serde_json::from_value(
+                case["InputSessionRoster"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["Id"].as_u64() == Some(u64::from(context.target)))
+                    .unwrap()
+                    .clone(),
+            )
+            .unwrap(),
+            fixed_revision: case["InputRequestedFixedRevision"].as_i64(),
+        };
+        let source_current_revision = case["InputCurrentFixedRevision"].as_i64();
+        assert_eq!(
+            fixed_view_revision(&initial.snapshot, &owner).unwrap(),
+            source_current_revision
+        );
+        let revision_matches = requested.fixed_revision == source_current_revision;
+        let stale = matches!(case["Variant"].as_u64(), Some(5 | 6 | 8 | 12));
+        if matches!(case["Variant"].as_u64(), Some(7 | 8)) {
+            let pool = &initial.snapshot.globals["AccountFixedMaterials"][owner.as_str()];
+            assert_eq!(pool["Counts"][0].as_i64(), Some(1));
+            assert!(source_current_revision.is_some());
+            assert_eq!(revision_matches, case["Variant"] == 7);
+        }
+        if matches!(case["Variant"].as_u64(), Some(9..=12)) {
+            let physical: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+            if stale {
+                assert_ne!(requested.row.state_json, physical.state_json);
+                assert_eq!(
+                    requested.row.state().unwrap(),
+                    physical.state().unwrap(),
+                    "equal JSON values are not equal raw CAS"
+                );
+            } else {
+                assert_eq!(requested.row.state_json, physical.state_json);
+                assert_ne!(requested.row, physical, "actual newer role header only");
+            }
+        }
+        let result = execute_observed_requested(
             &store,
             initial,
             &context,
+            &requested,
             &entropy,
             || clock.get(),
             |publication, working| {
                 if publication.stage == SelectionServiceStage::Unregister {
                     assert!(!unregistered);
                     unregistered = true;
-                    let mut physical = working.selected.as_ref().map(|row| {
-                        dof100_native_host::selection_switch::source_selected_physical(
-                            &working.snapshot,
-                            row,
-                        )
-                        .unwrap()
-                    });
-                    let step = town_rest_session::leave_registered(
+                    let mut physical = if stale {
+                        working.selected.clone()
+                    } else {
+                        working.selected.as_ref().map(|row| {
+                            dof100_native_host::selection_switch::source_selected_physical(
+                                &working.snapshot,
+                                row,
+                            )
+                            .unwrap()
+                        })
+                    };
+                    assert_eq!(
+                        working.selected.as_ref(),
+                        Some(&requested.row),
+                        "actual requested roster row is installed before Unregister"
+                    );
+                    let step = town_rest_session::leave_registered_with_revision(
                         &store,
                         &owner,
                         old,
@@ -189,11 +243,12 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
                             now: clock.get(),
                             store_ok: true,
                         },
+                        revision_matches && !stale,
                     )?;
                     if let Some(step) = step {
                         assert_eq!(
                             step.failed_save.is_some(),
-                            case["FaultInjected"] == true,
+                            case["FaultInjected"] == true || stale,
                             "old-role failed rest save is caught while the new Selected survives"
                         );
                         if step.failed_save.is_some() {
@@ -363,10 +418,10 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
             expected["LastExperience"].as_u64().unwrap()
         );
     }
-    assert_eq!(rest_saves, 2);
-    assert_eq!(rejected_rest, 1);
+    assert_eq!(rest_saves, 6);
+    assert_eq!(rejected_rest, 5);
     println!(
-        "NATIVE_SELECTION_WARM_SQL_CSHARP_PASS cases={} frames={total_frames} Unregister-saves={rest_saves} rejected-rest={rejected_rest} updated-world=callback-adopted HUD=identity-aware post=independent",
+        "NATIVE_SELECTION_WARM_SQL_CSHARP_PASS cases={} frames={total_frames} Unregister-saves={rest_saves} rejected-rest={rejected_rest} updated-world=callback-adopted HUD=identity-aware post=independent stale=raw+hidden-fixed",
         cases.len()
     );
 }
@@ -1071,5 +1126,207 @@ fn actual_csharp_selection_session_sql_rejected_saves_and_transport_survivors() 
     }
     println!(
         "NATIVE_SELECTION_SESSION_FAILURE_SQL_CSHARP_PASS cases={count} continued={continued} aborted={aborted} role+doc=actual-SQL-rejected transport=ack earlier-commits=durable later-saves=none"
+    );
+}
+
+#[test]
+#[ignore = "real C# and Rust HTTP/TCP stale positive-material roster C4; isolated MySQL; GitHub Actions only"]
+fn actual_csharp_selection_stale_positive_roster_native_tcp() {
+    use dof100_native_host::{
+        auth::{AuthService, PendingLogins},
+        auth_http::{AuthHttpServer, HostClock},
+        game::{NativeGameConfig, NativeGameServer},
+    };
+    use std::{
+        io::{self, Write},
+        net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+        sync::{
+            Arc,
+            atomic::{AtomicI64, AtomicU64, Ordering},
+        },
+        time::Duration,
+    };
+
+    struct Clock {
+        now: AtomicU64,
+        tick: AtomicI64,
+    }
+    impl HostClock for Clock {
+        fn unix_millis(&self) -> io::Result<u64> {
+            Ok(self.now.load(Ordering::SeqCst))
+        }
+        fn monotonic_millis(&self) -> io::Result<i64> {
+            Ok(self.tick.load(Ordering::SeqCst))
+        }
+    }
+    fn http(address: SocketAddr, body: &[u8]) -> Vec<u8> {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        write!(
+            stream,
+            "POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .unwrap();
+        stream.write_all(body).unwrap();
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).unwrap();
+        reply
+    }
+    fn frame(stream: &mut TcpStream) -> Vec<u8> {
+        let mut header = [0u8; 16];
+        stream.read_exact(&mut header).unwrap();
+        let size = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
+        assert!((16..=1_048_576).contains(&size));
+        let mut bytes = vec![0; size];
+        bytes[..16].copy_from_slice(&header);
+        stream.read_exact(&mut bytes[16..]).unwrap();
+        bytes
+    }
+
+    let source = source();
+    let case = &source["Game"]["SelectionWarm"]["TcpCase"];
+    assert!(case["RequestedFixedRevision"].as_i64().is_some());
+    assert_ne!(case["RequestedFixedRevision"], case["CurrentFixedRevision"]);
+    let (store, mut sql) = database();
+    let (initial, _) = seed(&mut sql, case);
+    let owner = initial.account.id;
+    let store = Arc::new(store);
+    let clock = Arc::new(Clock {
+        now: AtomicU64::new(0),
+        tick: AtomicI64::new(0),
+    });
+    let pending = Arc::new(PendingLogins::default());
+    let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let auth_address = auth_listener.local_addr().unwrap();
+    let auth = AuthHttpServer::start_with_clock(
+        auth_listener,
+        Arc::new(AuthService::new(Arc::clone(&store), Arc::clone(&pending))),
+        clock.clone(),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let game = NativeGameServer::start_with_clock(
+        listener,
+        Arc::clone(&store),
+        pending,
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        clock.clone(),
+    )
+    .unwrap();
+    let mut connection = None;
+    let mut compared = 0;
+    let mut selections = 0;
+    let mut mutations = 0;
+    for (index, operation) in case["Operations"].as_array().unwrap().iter().enumerate() {
+        clock
+            .now
+            .store(operation["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        clock
+            .tick
+            .store(operation["Tick"].as_i64().unwrap(), Ordering::SeqCst);
+        match operation["Kind"].as_str().unwrap() {
+            "http" => {
+                let body = STANDARD
+                    .decode(operation["Body"].as_str().unwrap())
+                    .unwrap();
+                let response = STANDARD
+                    .decode(operation["Response"].as_str().unwrap())
+                    .unwrap();
+                assert_eq!(http(auth_address, &body), response);
+            }
+            "connect" => {
+                let connected = TcpStream::connect(address).unwrap();
+                connected
+                    .set_read_timeout(Some(Duration::from_secs(30)))
+                    .unwrap();
+                connected.set_nodelay(true).unwrap();
+                connection = Some(connected);
+                for expected in operation["Responses"].as_array().unwrap() {
+                    assert_eq!(
+                        frame(connection.as_mut().unwrap()),
+                        STANDARD.decode(expected.as_str().unwrap()).unwrap()
+                    );
+                    compared += 1;
+                }
+            }
+            "send" | "exchange" => {
+                let request = STANDARD
+                    .decode(operation["Request"].as_str().unwrap())
+                    .unwrap();
+                let stream = connection.as_mut().unwrap();
+                for chunk in request.chunks(3) {
+                    stream.write_all(chunk).unwrap();
+                }
+                if request[..3] == [1, 4, 0] {
+                    selections += 1;
+                }
+                if let Some(expected) = operation["Responses"].as_array() {
+                    for (n, expected) in expected.iter().enumerate() {
+                        packet_support::compare(
+                            frame(stream),
+                            &STANDARD.decode(expected.as_str().unwrap()).unwrap(),
+                            &format!("stale-positive native step{index} frame{n}"),
+                        );
+                        compared += 1;
+                    }
+                }
+            }
+            "mutation" => {
+                let expected: CharacterRecord =
+                    serde_json::from_value(operation["Row"].clone()).unwrap();
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                let physical = snapshot
+                    .characters
+                    .iter()
+                    .find(|row| row.id == expected.id)
+                    .unwrap();
+                equal(physical, &expected, "old raw-equal fixture physical role");
+                let mut globals = snapshot.globals;
+                let revision = operation["Revision"].as_i64().unwrap();
+                assert_eq!(
+                    snapshot.revision + 2,
+                    revision,
+                    "actual external debit and credit"
+                );
+                // Replay only the original external account pool transition.
+                // The selected physical row is intentionally left byte-for-byte
+                // untouched, so only the hidden fixed-material revision is stale.
+                globals["AccountFixedMaterials"] =
+                    operation["Globals"]["AccountFixedMaterials"].clone();
+                assert_eq!(globals, operation["Globals"]);
+                sql.exec_drop(
+                    "UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",
+                    params! {"revision"=>revision,"globals"=>globals.to_string()},
+                ).unwrap();
+                mutations += 1;
+            }
+            kind => panic!("unknown stale-positive native operation {kind}"),
+        }
+    }
+    assert_eq!((selections, mutations), (2, 1));
+    let final_row: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
+    let snapshot = store.account_snapshot(&owner).unwrap();
+    let physical = snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == final_row.id)
+        .unwrap();
+    equal(physical, &final_row, "stale-positive native final role");
+    assert_eq!(physical.state().unwrap()["town_rest_seconds"], 600);
+    assert_eq!(snapshot.globals, case["AfterGlobals"]);
+    assert_eq!(snapshot.revision, case["AfterRevision"].as_i64().unwrap());
+    drop(connection);
+    game.stop();
+    auth.stop();
+    println!(
+        "NATIVE_SELECTION_STALE_TCP_CSHARP_PASS selections={selections} mutations={mutations} frames={compared} raw-equal-hidden-stale=no-rest-save actual-http-tcp=true"
     );
 }

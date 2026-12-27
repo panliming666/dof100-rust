@@ -214,6 +214,7 @@ struct Session {
     options_sent: bool,
     adventure_sent: bool,
     roster: Vec<CharacterRecord>,
+    roster_authority: BTreeMap<u16, crate::selection_session::RequestedRoster>,
     selected: Option<CharacterRecord>,
     journey_shown: Option<crate::journey::JourneyView>,
     arad_refresh_at: i64,
@@ -226,6 +227,23 @@ struct Session {
     adventure_cache: Option<crate::adventure_session::AdventureSession>,
     owner_snapshot: Option<crate::store::NativeAccountSnapshot>,
     rest_cache: Option<crate::town_rest::TownRestCache>,
+}
+impl Session {
+    /// Retain the source's logical fixed-material view alongside the physical
+    /// rows used by existing native storage entry points. Invalid/unverified
+    /// views retain the legacy admission guard instead of inventing a token.
+    fn adopt_roster_snapshot(&mut self, snapshot: &crate::store::NativeAccountSnapshot) {
+        self.roster = snapshot.characters.clone();
+        self.roster_authority = self
+            .roster
+            .iter()
+            .filter_map(|row| {
+                crate::selection_session::RequestedRoster::from_physical(snapshot, row)
+                    .ok()
+                    .map(|view| (row.id, view))
+            })
+            .collect();
+    }
 }
 struct DispatchPost {
     opcode: u16,
@@ -244,6 +262,15 @@ fn registered_rest_ids(session: &Session, services: &Services) -> io::Result<Vec
 }
 
 fn leave_rest_ids(session: &mut Session, services: &Services, ids: &[u16]) -> io::Result<()> {
+    leave_rest_ids_with_revision(session, services, ids, true)
+}
+
+fn leave_rest_ids_with_revision(
+    session: &mut Session,
+    services: &Services,
+    ids: &[u16],
+    selected_revision_current: bool,
+) -> io::Result<()> {
     let Some(owner) = session.account.clone() else {
         return Ok(());
     };
@@ -259,18 +286,19 @@ fn leave_rest_ids(session: &mut Session, services: &Services, ids: &[u16]) -> io
             now: (services.clock.unix_millis()? / 1000) as i64,
             store_ok: true,
         };
-        if let Some(step) = crate::town_rest_session::leave_registered(
+        if let Some(step) = crate::town_rest_session::leave_registered_with_revision(
             &services.store,
             &owner,
             id,
             &mut session.selected,
             &mut session.rest_cache,
             &context,
+            selected_revision_current,
         )
         .map_err(db)?
             && let Some(snapshot) = step.snapshot
         {
-            session.roster = snapshot.characters.clone();
+            session.adopt_roster_snapshot(&snapshot);
             session.owner_snapshot = Some(snapshot);
         }
     }
@@ -323,7 +351,7 @@ fn run_town_rest(
     step.before_publish(services.clock.monotonic_millis()?);
     session.selected = Some(step.character.clone());
     if let Some(snapshot) = step.snapshot.take() {
-        session.roster = snapshot.characters.clone();
+        session.adopt_roster_snapshot(&snapshot);
         session.owner_snapshot = Some(snapshot);
     }
     session.rest_cache = step.cache.clone();
@@ -387,7 +415,7 @@ fn refresh_completion_projection(
                     .map_err(db)?;
             session.selected = Some(prepared.character);
             session.owner_snapshot = Some(prepared.snapshot.clone());
-            session.roster = prepared.snapshot.characters;
+            session.adopt_roster_snapshot(&prepared.snapshot);
             for packet in prepared.packets {
                 writer.write_packet(
                     MessageKey {
@@ -535,9 +563,28 @@ fn adopt_town_resume(session: &mut Session, state: &crate::town_movement::resume
     if session.selected != state.selected {
         session.selected = state.selected.clone();
         if let Some(row) = state.selected.as_ref()
-            && let Some(roster) = session.roster.iter_mut().find(|r| r.id == row.id)
+            && let Some(roster) = session
+                .roster
+                .iter_mut()
+                .find(|r| r.id == row.id && r.account_id == row.account_id)
         {
-            *roster = row.clone();
+            if let Some(physical) = state
+                .snapshot
+                .characters
+                .iter()
+                .find(|current| current.id == row.id && current.account_id == row.account_id)
+                && let Ok(view) = crate::selection_session::RequestedRoster::from_physical(
+                    &state.snapshot,
+                    physical,
+                )
+                && view.row == *row
+            {
+                session.selected = Some(physical.clone());
+                *roster = physical.clone();
+                session.roster_authority.insert(row.id, view);
+            } else {
+                *roster = row.clone();
+            }
         }
         session.owner_snapshot = Some(state.snapshot.clone());
     }
@@ -693,7 +740,7 @@ fn poll_town_door(
 
 fn adopt_selection(session: &mut Session, state: &crate::selection_session::SelectionSessionState) {
     session.selected = state.selected.clone();
-    session.roster = state.snapshot.characters.clone();
+    session.adopt_roster_snapshot(&state.snapshot);
     session.owner_snapshot = Some(state.snapshot.clone());
     session.room_runtime = state.runtime.clone();
     session.adventure_cache = state.adventure.clone();
@@ -724,10 +771,10 @@ fn try_staged_selection(
         .store
         .account_snapshot_with_all_characters(account)
         .map_err(db)?;
-    let Some(requested) = session.roster.iter().find(|row| row.id == target) else {
+    let Some(requested) = session.roster_authority.get(&target).cloned() else {
         return Ok(false);
     };
-    if crate::selection_session::validate_requested_roster(&snapshot, requested).is_err() {
+    if requested.row.account_id != account {
         return Ok(false);
     }
     let Some(row) = snapshot
@@ -738,6 +785,10 @@ fn try_staged_selection(
     else {
         return Ok(false);
     };
+    let current_requested =
+        crate::selection_session::RequestedRoster::from_physical(&snapshot, &row).map_err(db)?;
+    let authority_current = requested.fixed_revision == current_requested.fixed_revision
+        && requested.row.state_json == current_requested.row.state_json;
     let (old_ids, guild_runtime) = {
         let online = services
             .online
@@ -799,29 +850,39 @@ fn try_staged_selection(
     {
         return Ok(false);
     }
-    let result = crate::selection_session::execute(
+    let result = crate::selection_session::execute_requested(
         &services.store,
         state,
         &context,
+        &requested,
         || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
         |publication, current| {
             adopt_selection(session, &publication.state);
             *auction = publication.state.auction;
             if publication.stage == SelectionServiceStage::Unregister {
                 let logical = session.selected.clone();
-                let physical = logical
-                    .as_ref()
-                    .map(|row| {
-                        crate::selection_switch::source_selected_physical(&current.snapshot, row)
+                let physical = if authority_current {
+                    // The raw logical view and transient revision matched.
+                    // Reuse the actual physical bytes while preserving the
+                    // old requested Name/Level/Job used by source CAS.
+                    logical.as_ref().map(|cached| {
+                        let mut physical = cached.clone();
+                        physical.state_json = row.state_json.clone();
+                        physical
                     })
-                    .transpose()?;
+                } else {
+                    // Stale logical rows only reach the null-save CAS path.
+                    // Do not inverse-project them through the current pool.
+                    logical.clone()
+                };
                 session.selected = physical.clone();
                 services
                     .online
                     .lock()
                     .map_err(|_| StoreError::Unavailable)?
                     .retain(|_, owner| *owner != session.peer);
-                leave_rest_ids(session, services, &old_ids).map_err(|_| StoreError::Unavailable)?;
+                leave_rest_ids_with_revision(session, services, &old_ids, authority_current)
+                    .map_err(|_| StoreError::Unavailable)?;
                 let snapshot = session
                     .owner_snapshot
                     .as_ref()
@@ -878,6 +939,15 @@ fn try_staged_selection(
             .map_or(StoreError::Unavailable, |failure| failure.error)));
     }
     if result.completed {
+        session.selected = result
+            .state
+            .selected
+            .as_ref()
+            .map(|row| {
+                crate::selection_switch::source_selected_physical(&result.state.snapshot, row)
+            })
+            .transpose()
+            .map_err(db)?;
         session.options_sent = true;
         session.completion_projection_character = None;
     }
@@ -886,7 +956,7 @@ fn try_staged_selection(
 
 fn adopt_ordinary(session: &mut Session, state: &crate::ordinary3_session::OrdinarySessionState) {
     session.selected = Some(state.character.clone());
-    session.roster = state.snapshot.characters.clone();
+    session.adopt_roster_snapshot(&state.snapshot);
     session.owner_snapshot = Some(state.snapshot.clone());
     session.room_runtime = state.runtime.clone();
     session.adventure_cache = Some(state.adventure.clone());
@@ -897,19 +967,32 @@ fn adopt_daily(
     session: &mut Session,
     state: &crate::daily_session::DailySessionState,
     saved: bool,
-) {
-    session.selected = state.selected.clone();
+) -> Result<(), StoreError> {
     session.owner_snapshot = Some(state.snapshot.clone());
     session.room_runtime = state.runtime.clone();
-    if saved
-        && let Some(selected) = state.selected.as_ref()
-        && let Some(rostered) = session
+    if saved && let Some(selected) = state.selected.as_ref() {
+        let physical =
+            crate::selection_switch::source_selected_physical(&state.snapshot, selected)?;
+        session.selected = Some(physical.clone());
+        if let Some(rostered) = session
             .roster
             .iter_mut()
             .find(|row| row.id == selected.id && row.account_id == selected.account_id)
-    {
-        *rostered = selected.clone();
+        {
+            *rostered = physical;
+            session.roster_authority.insert(
+                selected.id,
+                crate::selection_session::RequestedRoster {
+                    row: selected.clone(),
+                    fixed_revision: crate::selection_session::fixed_view_revision(
+                        &state.snapshot,
+                        &selected.account_id,
+                    )?,
+                },
+            );
+        }
     }
+    Ok(())
 }
 
 /// Source refreshes the old Selected before resolving any command, including
@@ -937,9 +1020,26 @@ fn refresh_daily_before_command(
         Err(StoreError::Unavailable | StoreError::RevisionConflict) => return Ok(()),
         Err(error) => return Err(db(error)),
     };
+    // RefreshDailyFatigue commits the old Selected's native raw view. An
+    // unchanged public role can have a stale hidden token after account
+    // credit/debit; reject that attempted CAS without mutating either row.
+    let fixed_revision =
+        crate::selection_session::fixed_view_revision(&snapshot, &account).map_err(db)?;
+    let requested_revision = session
+        .roster_authority
+        .get(&selected.id)
+        .and_then(|view| view.fixed_revision);
+    if requested_revision != fixed_revision {
+        return Ok(());
+    }
+    let selected = if let Some(previous) = session.owner_snapshot.as_ref() {
+        crate::selection_switch::source_selected_runtime(previous, selected).map_err(db)?
+    } else {
+        selected.clone()
+    };
     let initial = crate::daily_session::DailySessionState {
         snapshot,
-        selected: session.selected.clone(),
+        selected: Some(selected),
         runtime: session.room_runtime.clone(),
     };
     let result = crate::daily_session::execute(
@@ -953,7 +1053,7 @@ fn refresh_daily_before_command(
             epic: true,
         },
         |publication| {
-            adopt_daily(session, &publication.state, publication.wrote);
+            adopt_daily(session, &publication.state, publication.wrote)?;
             for packet in publication.packets {
                 writer
                     .write_packet(
@@ -969,7 +1069,7 @@ fn refresh_daily_before_command(
             Ok(())
         },
     );
-    adopt_daily(session, &result.state, result.wrote);
+    adopt_daily(session, &result.state, result.wrote).map_err(db)?;
     if let Some((_, error)) = result.failure {
         return Err(db(error));
     }
@@ -1104,6 +1204,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         options_sent: false,
         adventure_sent: false,
         roster: Vec::new(),
+        roster_authority: BTreeMap::new(),
         selected: None,
         journey_shown: None,
         arad_refresh_at: 0,
@@ -1308,7 +1409,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             session.room_runtime = runtime;
                             session.selected = Some(prepared.character);
                             session.owner_snapshot = Some(prepared.snapshot.clone());
-                            session.roster = prepared.snapshot.characters;
+                            session.adopt_roster_snapshot(&prepared.snapshot);
                             prepared.packets
                         }
                         Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
@@ -1554,7 +1655,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                     session.selected = Some(prepared.character);
                     session.owner_snapshot = Some(prepared.snapshot.clone());
-                    session.roster = prepared.snapshot.characters;
+                    session.adopt_roster_snapshot(&prepared.snapshot);
                     session.options_sent = true;
                     session.entry_quest_pending = true;
                     session.guild_circles = prepared.guild_circles;
@@ -1623,7 +1724,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let prepared = result.prepared;
                     session.selected = Some(prepared.character);
                     session.owner_snapshot = Some(prepared.snapshot.clone());
-                    session.roster = prepared.snapshot.characters;
+                    session.adopt_roster_snapshot(&prepared.snapshot);
                     session.room_runtime = result.runtime;
                     session.adventure_cache = Some(result.adventure);
                     for packet in prepared.packets {
@@ -1666,7 +1767,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     };
                     session.selected = Some(prepared.character);
                     session.owner_snapshot = Some(prepared.snapshot.clone());
-                    session.roster = prepared.snapshot.characters;
+                    session.adopt_roster_snapshot(&prepared.snapshot);
                     session.room_runtime = runtime;
                     for packet in prepared.packets {
                         writer.write_packet(
@@ -1701,7 +1802,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .map_err(db)?;
                     session.selected = Some(prepared.character);
                     session.owner_snapshot = Some(prepared.snapshot.clone());
-                    session.roster = prepared.snapshot.characters;
+                    session.adopt_roster_snapshot(&prepared.snapshot);
                     session.room_runtime = runtime;
                     for packet in prepared.packets {
                         writer.write_packet(
@@ -1767,7 +1868,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .map_err(db)?;
                         session.room_runtime = step.runtime;
                         session.selected = Some(step.character);
-                        session.roster = step.snapshot.characters.clone();
+                        session.adopt_roster_snapshot(&step.snapshot);
                         session.owner_snapshot = Some(step.snapshot);
                         session.rest_cache = step.rest_cache;
                         for packet in step.packets {
@@ -1816,7 +1917,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.room_runtime = runtime;
                     session.selected = Some(prepared.character);
                     session.owner_snapshot = Some(prepared.snapshot.clone());
-                    session.roster = prepared.snapshot.characters;
+                    session.adopt_roster_snapshot(&prepared.snapshot);
                     for packet in prepared.packets {
                         writer.write_packet(
                             MessageKey {
@@ -1842,7 +1943,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     if let Some(saved) = result.saved {
                         session.selected = Some(saved.character);
                         session.owner_snapshot = Some(saved.snapshot.clone());
-                        session.roster = saved.snapshot.characters;
+                        session.adopt_roster_snapshot(&saved.snapshot);
                     }
                     send(&mut writer, 1, packet.key.opcode, &result.ack)?;
                 }
@@ -1974,7 +2075,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         };
                         session.selected = Some(prepared.character);
                         session.owner_snapshot = Some(prepared.snapshot.clone());
-                        session.roster = prepared.snapshot.characters;
+                        session.adopt_roster_snapshot(&prepared.snapshot);
                         for packet in prepared.packets {
                             writer.write_packet(
                                 MessageKey {
@@ -2016,7 +2117,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .map_err(db)?;
                         session.selected = Some(prepared.character);
                         session.owner_snapshot = Some(prepared.snapshot.clone());
-                        session.roster = prepared.snapshot.characters;
+                        session.adopt_roster_snapshot(&prepared.snapshot);
                         if let Some(runtime) = runtime {
                             session
                                 .room_runtime
@@ -2225,11 +2326,15 @@ fn publish_roster(
     {
         session.owner_snapshot = Some(snapshot.clone());
     }
-    let rows = snapshot.characters;
-    let globals = snapshot.globals;
-    let body = roster_body(&rows, services.config.roster_slots, (now / 1000) as i64).map_err(db)?;
+    let body = roster_body(
+        &snapshot.characters,
+        services.config.roster_slots,
+        (now / 1000) as i64,
+    )
+    .map_err(db)?;
     send(writer, 0, 2, &body)?;
-    session.roster = rows;
+    session.adopt_roster_snapshot(&snapshot);
+    let globals = snapshot.globals;
     if !session.options_sent {
         send(
             writer,

@@ -162,23 +162,25 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
     assert_eq!(guards.len(), 4);
     for (index, guard) in guards.iter().enumerate() {
         let row: CharacterRecord = serde_json::from_value(guard["Row"].clone()).unwrap();
-        let runtime = RoomRuntime {
-            phase: "Town".to_owned(),
-            ..RoomRuntime::default()
-        };
-        assert_eq!(guard["Changed"], index < 3);
+        let now = guard["Now"].as_i64().unwrap();
+        let old_state = row.state().unwrap();
+        let normalized =
+            dof100_native_host::daily_fatigue::normalize_fatigue(&old_state, now).unwrap();
+        let changed = normalized != old_state;
+        let mut updated = row.clone();
+        if changed {
+            updated.state_json = normalized.to_string();
+        }
+        assert_eq!(guard["Changed"], changed);
         assert_eq!(guard["RefreshRentals"], index < 3);
         if index > 0 {
             assert_eq!(guard["LiteralBefore"], false);
         }
         assert_eq!(
-            dof100_native_host::daily_session::validate(
-                &row,
-                &runtime,
-                guard["Now"].as_i64().unwrap()
-            )
-            .is_err(),
-            index < 3,
+            changed
+                && dof100_native_host::daily_session::rental_refresh_required(&updated, now)
+                    .unwrap(),
+            guard["RefreshRentals"].as_bool().unwrap(),
             "normalization canonicalizes escaped GrowthUntil before original rental suffix"
         );
     }
@@ -187,8 +189,9 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
         .unwrap()
         .iter()
         .chain(family["HeaderCases"].as_array().unwrap())
+        .chain(family["RentalCases"].as_array().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(cases.len(), 20);
+    assert_eq!(cases.len(), 27);
     let (store, mut sql) = database();
     let mut writes = 0;
     let mut skipped = 0;
@@ -282,7 +285,7 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
         assert_eq!(result.wrote, !matches!(variant, 0..=2 | 6 | 7 | 19));
         assert_eq!(result.caught.is_some(), matches!(variant, 6 | 7));
         final_state(&store, &mut sql, case, &result.state);
-        if variant >= 16 {
+        if (16..=19).contains(&variant) {
             let physical: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
             let old: CharacterRecord =
                 serde_json::from_value(case["InputSelected"].clone()).unwrap();
@@ -308,6 +311,28 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
                 assert_eq!(final_row.level, old.level);
                 assert_eq!(final_row.job, old.job);
             }
+        }
+        if variant >= 23 {
+            let physical: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+            let final_row: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
+            let before = physical.state().unwrap();
+            let after = final_row.state().unwrap();
+            for field in ["equipment", "inventory", "equipment_craft"] {
+                assert_eq!(
+                    before[field], after[field],
+                    "rental refresh only publishes display: {field}"
+                );
+            }
+            let equipment_frames = case["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| {
+                    let bytes = STANDARD.decode(v.as_str().unwrap()).unwrap();
+                    bytes[..3] == [0, 13, 0]
+                })
+                .count();
+            assert_eq!(equipment_frames, if variant <= 26 { 2 } else { 0 });
         }
         writes += usize::from(result.wrote);
         skipped += usize::from(!result.attempted);
@@ -336,7 +361,7 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
             );
         }
     }
-    assert_eq!((writes, skipped, caught), (14, 4, 2));
+    assert_eq!((writes, skipped, caught), (21, 4, 2));
     println!(
         "NATIVE_DAILY_SESSION_SQL_CSHARP_PASS cases={} frames={frames} writes={writes} same-day+no-selected+wrong-owner={skipped} stale+SQL-null={caught} PC=send-before-assignment C4=after-old-selected-refresh",
         cases.len()
