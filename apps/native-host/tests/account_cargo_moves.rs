@@ -107,7 +107,7 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_ACCOUNT_MOVE_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 36);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 42);
     let name = std::env::var("RUST_ACCOUNT_MOVE_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_acmove_rust_")
@@ -334,7 +334,7 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
     }
     drop(stream);
     server.stop();
-    assert_eq!(compared, 69);
+    assert_eq!(compared, 75);
     assert_eq!(selected_frames, 4);
     println!(
         "NATIVE_ACCOUNT_CARGO_MOVE_TCP_CSHARP_PASS frames={compared} reselect={selected_frames}"

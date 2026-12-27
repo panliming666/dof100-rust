@@ -548,6 +548,12 @@ pub fn execute(
         return Ok(Some(reject()));
     }
     let item = i64::from(request.item);
+    // Gold belongs to the separate GM wallet panel in this source revision.
+    // A gameplay C19 list12 request for template 0 is an item-move failure,
+    // not an invented gold transfer operation.
+    if item == 0 {
+        return Ok(Some(reject()));
+    }
     if plain_range(item).is_none() {
         return Ok(None);
     }

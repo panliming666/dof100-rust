@@ -31,7 +31,7 @@ foreach(long item in new long[]{1065,6002,6004,3027,3028,3030,3142,3151,3156,361
         AccountCargoPolicy.Allows(item,false)!=(item is not (3610 or 3619)))
         throw new InvalidOperationException("Source ordinary binding/capacity changed "+item);
 }
-if(AccountCargoPolicy.Allows(prototype,false)||(long)capacity.Invoke(null,[(long)prototype])! !=1)
+if(AccountCargoPolicy.Allows(0,false)||AccountCargoPolicy.Allows(prototype,false)||(long)capacity.Invoke(null,[(long)prototype])! !=1)
     throw new InvalidOperationException("Source prototype boundary changed");
 using var sql=new MySqlConnection(connection);sql.Open();
 JsonNode Read(string command){using var q=new MySqlCommand(command,sql);return JsonNode.Parse((string)q.ExecuteScalar()!)!;}
@@ -43,7 +43,7 @@ void WriteRole(int id,JsonNode data){using var q=new MySqlCommand("UPDATE cn100_
 JsonObject State(JsonNode row)=>JsonNode.Parse(row["StateJson"]!.GetValue<string>())!.AsObject();
 JsonObject Seal(int id)=>new(){["count"]=1,["ids"]=new JsonArray(id),["w1"]=new JsonArray(2),["w2"]=new JsonArray(3)};
 long deadline=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000,old=deadline-72000,personalDeadline=deadline+3600;
-var r=Physical(role.Id);var state=State(r);
+var r=Physical(role.Id);var state=State(r);state["gold"]=123456;
 var bag=state["inventory"]!.AsArray();
 for(int i=bag.Count-1;i>=0;i--)if(bag[i]![0]!.GetValue<int>() is 65 or 67 or >=121 and <=128 or 233)bag.RemoveAt(i);
 bag.Add(new JsonArray(65,6002,6));bag.Add(new JsonArray(67,prototype,1));
@@ -159,6 +159,14 @@ async Task Check(string name,byte[] body,ushort? target=null,int select=-1,bool 
 }
 await Check("unselected",Move(0,121,3027,1,12,0));
 await Check("expired-account-withdraw",Move(12,7,prototype,1,0,67),select:0);
+await Check("gold-no-gameplay-deposit",Move(0,0,0,1,12,0));
+await Check("gold-no-gameplay-withdraw",Move(12,0,0,1,0,0));
+await Check("gold-zero-rejected",Move(0,0,0,0,12,0));
+await Check("gold-overflow-deposit-rejected",Move(0,0,0,uint.MaxValue,12,0));
+await Check("gold-overflow-withdraw-rejected",Move(12,0,0,uint.MaxValue,0,0));
+await Check("gold-repeat-rejected",Move(0,0,0,1,12,0));
+if(State(Physical(role.Id))["gold"]!.GetValue<int>()!=123456||Cargo(World(),owner)["Gold"]!.GetValue<long>()!=12345)
+    throw new InvalidOperationException("Native C19 changed source gold wallets");
 await Check("bound-deposit",Move(0,124,3610,1,12,1));
 await Check("prototype-binding",Move(0,67,prototype,1,12,1));
 await Check("locked-bag-source",Move(0,125,3027,1,12,0));
