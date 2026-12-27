@@ -10,6 +10,159 @@ use serde_json::Value;
 fn document(value: &Value) -> Option<&Value> {
     (!value.is_null()).then_some(value)
 }
+
+struct FreeChoice {
+    card: i32,
+    available: Vec<i32>,
+    calls: usize,
+}
+impl dof100_native_host::ordinary3_combat::LootRandom for FreeChoice {
+    fn draw(
+        &mut self,
+        kind: dof100_native_host::ordinary3_combat::DrawKind,
+        min: i64,
+        max: i64,
+    ) -> Result<i64, dof100_native_host::store::StoreError> {
+        assert_eq!(
+            kind,
+            dof100_native_host::ordinary3_combat::DrawKind::NextMax
+        );
+        assert_eq!((min, max), (0, self.available.len() as i64));
+        self.calls += 1;
+        assert_eq!(self.calls, 1, "one original free-card random choice");
+        Ok(self.available.iter().position(|&c| c == self.card).unwrap() as i64)
+    }
+}
+
+#[test]
+#[ignore = "actual C72/automatic idle/exit free card helpers and retained complete C42 tail; GitHub Actions only"]
+fn actual_csharp_ordinary_three_card_choice_timeout_and_exit_free() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = source["Game"]["OrdinaryThreeCardFlow"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 24);
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let mut exits = 0;
+    let mut automatic = 0;
+    let mut forced_layout = 0;
+    let mut shape_after_claim = 0;
+    for case in cases {
+        assert!(
+            case["Exception"].is_null(),
+            "original flow {} {}",
+            case["Name"],
+            case["Exception"]
+        );
+        let before = &case["Before"];
+        let after = &case["After"];
+        let row: CharacterRecord = serde_json::from_value(before["Row"].clone()).unwrap();
+        let physical: CharacterRecord =
+            serde_json::from_value(before["PhysicalRow"].clone()).unwrap();
+        let expected: CharacterRecord = serde_json::from_value(after["Row"].clone()).unwrap();
+        let expected_physical: CharacterRecord =
+            serde_json::from_value(after["PhysicalRow"].clone()).unwrap();
+        let runtime: RoomRuntime = serde_json::from_value(before["Runtime"].clone()).unwrap();
+        let expected_runtime: RoomRuntime =
+            serde_json::from_value(after["Runtime"].clone()).unwrap();
+        let cards: OrdinaryCardState = serde_json::from_value(before["Cards"].clone()).unwrap();
+        let expected_cards: OrdinaryCardState =
+            serde_json::from_value(after["Cards"].clone()).unwrap();
+        let snapshot = NativeAccountSnapshot {
+            revision: 0,
+            account: account.clone(),
+            characters: vec![physical],
+            globals: before["World"].clone(),
+        };
+        let frames = case["Frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+            .collect::<Vec<_>>();
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let available = (0..4)
+            .filter(|c| !cards.round.as_ref().unwrap().free_owners.contains_key(c))
+            .collect::<Vec<_>>();
+        let chosen = if expected_cards.free_card_index >= 0 {
+            expected_cards.free_card_index
+        } else {
+            available[0]
+        };
+        let mut ticks = case["NowTicks"].as_i64().unwrap();
+        if expected_cards.auto_card_due_ticks != cards.auto_card_due_ticks
+            && expected_cards.auto_card_due_ticks != 0
+        {
+            ticks = expected_cards.auto_card_due_ticks - 50_000_000;
+            assert!(
+                (case["NowTicks"].as_i64().unwrap()..=case["ClockAfterTicks"].as_i64().unwrap())
+                    .contains(&ticks)
+            );
+        }
+        let mut example = None;
+        let matched=(case["Now"].as_i64().unwrap()..=case["ClockAfter"].as_i64().unwrap()).any(|now|{
+            let context=CardClaimContext{runtime:&runtime,cards:&cards,current_owner:case["CurrentOwner"].as_bool().unwrap(),now,now_ticks:ticks,mailbox:document(&before["Cache"]),persisted_mailbox:document(&before["Mailbox"]),asset_store_ok:true,reserve_store_ok:true,mail_store_ok:true,confirm_store_ok:true};
+            let mut random=FreeChoice{card:chosen,available:available.clone(),calls:0};
+            let plan=match case["Kind"].as_str().unwrap(){"Choice"=>ordinary3_cards::plan72(&snapshot,&row,&body,&context,&mut random),"Automatic"=>ordinary3_cards::plan_automatic(&snapshot,&row,&context,case["PollTicks"].as_i64().unwrap(),&mut random),"Exit"=>ordinary3_cards::plan_exit_free(&snapshot,&row,&context,&mut random),_=>unreachable!()}.unwrap_or_else(|e|panic!("original card flow {} {e:?}",case["Name"]));
+            let grant=&plan.grant;
+            let packets=grant.packets.iter().zip(&frames).map(|(p,f)|encode_native_server_packet(MessageKey{class:p.class,opcode:p.opcode},u16::from_le_bytes(f[11..13].try_into().unwrap()),&p.body,p.compressed).unwrap()).collect::<Vec<_>>();
+            let same=grant.character.state().unwrap()==expected.state().unwrap()&&grant.stored_character.state().unwrap()==expected_physical.state().unwrap()&&grant.globals==after["World"]&&grant.runtime==expected_runtime&&grant.cards==expected_cards&&grant.persisted_document.clone().unwrap_or(Value::Null)==after["Mailbox"]&&grant.runtime_document.clone().unwrap_or(Value::Null)==after["Cache"]&&grant.packets.len()==frames.len()&&packets==frames&&plan.town_exit_requested==case["TownExitRequested"].as_bool().unwrap();
+            assert_eq!(random.calls,usize::from(plan.attempted&&!available.is_empty()));
+            if example.is_none(){example=Some(serde_json::json!({"selected":grant.character,"physical":grant.stored_character,"world":grant.globals,"runtime":grant.runtime,"cards":grant.cards,"physical-doc":grant.persisted_document,"cache":grant.runtime_document,"packets":packets,"attempted":plan.attempted,"exit":plan.town_exit_requested}));}same
+        });
+        assert!(
+            matched,
+            "original flow {} expected={} frames={frames:?} sample={example:?}",
+            case["Name"], after
+        );
+        if case["TownExitRequested"] == true {
+            exits += 1;
+            assert!(
+                !case["TailFrames"].as_array().unwrap().is_empty(),
+                "real C42 continuation is retained"
+            );
+            assert_eq!(case["Final"]["Runtime"]["Phase"], "Town");
+            assert_eq!(
+                case["Final"]["PhysicalRow"], after["PhysicalRow"],
+                "ordinary cleared exit does not grant assets twice"
+            );
+        } else {
+            assert_eq!(
+                case["Final"], *after,
+                "non-return helper has no hidden tail"
+            );
+            assert!(case["TailFrames"].as_array().unwrap().is_empty());
+        }
+        if case["Kind"] == "Automatic" {
+            automatic += 1;
+        }
+        if case["Kind"] == "Exit" && !cards.card_layout_ready && expected_cards.card_layout_ready {
+            forced_layout += 1;
+        }
+        if matches!(case["Variant"].as_i64(), Some(1 | 2 | 5)) {
+            shape_after_claim += 1;
+            assert!(
+                expected_cards.free_card_claimed,
+                "source grants free card before validating C72 shape"
+            );
+            assert!(
+                !frames
+                    .iter()
+                    .any(|f| f[0] == 1 && u16::from_le_bytes([f[1], f[2]]) == 72)
+            );
+        }
+    }
+    assert_eq!(
+        (exits, automatic, forced_layout, shape_after_claim),
+        (3, 8, 1, 3)
+    );
+    println!(
+        "RUST_ORDINARY3_CARD_FLOW_SOURCE_PASS cases=24 choice=12 automatic=8 exit-free=4 complete-town-tail=retained"
+    );
+}
 #[test]
 #[ignore = "original C71 scalar gear/bag fallback/mail confirm stages and cache versus physical documents; GitHub Actions only"]
 fn actual_csharp_ordinary_three_free_paid_cards_and_mail_partial_saves() {

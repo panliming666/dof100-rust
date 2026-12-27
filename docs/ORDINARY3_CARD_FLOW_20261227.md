@@ -1,0 +1,17 @@
+# 普通 3 翻牌后续与退出边界
+
+来源固定 C# dev `68d38fbd5e2a26e6cbef6a500325a27299ddac1f`，普通 3、无活动任务路线、单人冻结轮次。
+
+`ordinary3_cards::plan72` 返回 `CardActionPlan`，其中 `grant` 保留 C71 的资产、邮件文档、确认角色三个独立候选与缓存/持久文档视图。`town_exit_requested` 只在原成功 `[1,1,choice]` 回执之后为真；宿主随后继续既有 C42，保留之前已经提交的奖励与已发包。该函数不会把 C42 本身折叠成一个资产事务。
+
+原 C72 先在已发布、已布局的 Dungeon 内尝试免费牌，再验证请求体。因此空体、错误 kind、choice 4 等也可能先成功奖励并发送 N14/C71，随后保持副本，完全没有 C72 回执。补领失败发送 `[0,22,0,choice-or-0]`，设置真实当前时间后 5 秒重试。
+
+`plan_automatic` 的 `poll_ticks` 对应原 idle 方法输入时间，context 的 `now_ticks` 对应真正执行时间。轮次 Deadline 与个人 AutoCardDue 均需满足；轮次存在且 Deadline 为零时自动逻辑直接停止，个人非零日期不会覆盖它。`next_automatic_wait_millis` 给出两个门槛的最大值，避免个人失败重试造成忙轮询。
+
+`plan_exit_free` 对应原私有退出补领：只要需要补领，先将 CardLayoutReady 设真，再尝试奖励。失败并不发送 C71 错误，也不阻止原 C42 后续执行。宿主仍需使用统一的 RoomRuntime 和独立卡牌状态，C4/C7 不应默认为卡牌重置点。
+
+`NativeOrdinaryThreeCardFlowOracle.Read` 导出 `Game.OrdinaryThreeCardFlow`，24 个真实 Core72/AutomaticCardsCoreAsync/ClaimFreeCardOnExitAsync 调用：12 个选择、8 个自动、4 个退出补领。输入轮次由原 SettlementCardRound 构造，明确标记为冻结输入；完整六房战斗至结算由既有 SettlementOracle 单独覆盖。
+
+成功 C72 返回通过观察原输出流在 `[1,1,...]` 回执实际写出时捕获检查点，原 dispatcher 继续执行 C42。Frames 是该检查点的完整前缀，TailFrames 与 Final 保留后续全部回城输出和最终角色、世界、会话、卡牌及双文档视图。Source 行为未截断、未替换。
+
+独立 Actions 专项：`ordinary3_cards::actual_csharp_ordinary_three_card_choice_timeout_and_exit_free`，输出 `RUST_ORDINARY3_CARD_FLOW_SOURCE_PASS`；源标记 `CSHARP_ORDINARY3_CARD_FLOW_SOURCE_PASS`。禁止本地测试。

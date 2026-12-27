@@ -113,6 +113,31 @@ pub struct CardClaimPlan {
     pub persisted_document: Option<Value>,
     pub runtime_document: Option<Value>,
 }
+fn unchanged(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    context: &CardClaimContext<'_>,
+) -> Result<CardClaimPlan, StoreError> {
+    let current = snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == selected.id && r.account_id == selected.account_id)
+        .ok_or_else(invalid)?;
+    Ok(CardClaimPlan {
+        globals: snapshot.globals.clone(),
+        character: selected.clone(),
+        stored_character: current.clone(),
+        runtime: context.runtime.clone(),
+        cards: context.cards.clone(),
+        packets: vec![],
+        asset_candidate: None,
+        reserve_candidate: None,
+        mail_candidate: None,
+        confirm_candidate: None,
+        persisted_document: context.persisted_mailbox.cloned(),
+        runtime_document: context.mailbox.cloned(),
+    })
+}
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     EntryPacket {
         class,
@@ -442,20 +467,7 @@ pub fn resume_mail(
         .iter()
         .find(|r| r.id == selected.id && r.account_id == selected.account_id)
         .ok_or_else(invalid)?;
-    let mut out = CardClaimPlan {
-        globals: snapshot.globals.clone(),
-        character: selected.clone(),
-        stored_character: current.clone(),
-        runtime: context.runtime.clone(),
-        cards: context.cards.clone(),
-        packets: vec![],
-        asset_candidate: None,
-        reserve_candidate: None,
-        mail_candidate: None,
-        confirm_candidate: None,
-        persisted_document: context.persisted_mailbox.cloned(),
-        runtime_document: context.mailbox.cloned(),
-    };
+    let mut out = unchanged(snapshot, selected, context)?;
     if snapshot.account.id != selected.account_id {
         return Err(invalid());
     }
@@ -477,20 +489,7 @@ pub fn plan71(
         .iter()
         .find(|r| r.id == selected.id && r.account_id == selected.account_id)
         .ok_or_else(invalid)?;
-    let mut out = CardClaimPlan {
-        globals: snapshot.globals.clone(),
-        character: selected.clone(),
-        stored_character: current.clone(),
-        runtime: context.runtime.clone(),
-        cards: context.cards.clone(),
-        packets: vec![],
-        asset_candidate: None,
-        reserve_candidate: None,
-        mail_candidate: None,
-        confirm_candidate: None,
-        persisted_document: context.persisted_mailbox.cloned(),
-        runtime_document: context.mailbox.cloned(),
-    };
+    let mut out = unchanged(snapshot, selected, context)?;
     if !context.current_owner {
         out.packets.push(packet(1, 71, vec![0, 20, 0]));
         return Ok(out);
@@ -559,11 +558,9 @@ pub fn plan71(
             out.packets.push(packet(1, 71, card_rejection(22)));
             return Ok(out);
         }
-        let _rule = catalog()?
-            .items
-            .iter()
-            .find(|i| i.item == i64::from(item))
-            .ok_or_else(invalid)?;
+        if !catalog()?.items.iter().any(|i| i.item == i64::from(item)) {
+            return Err(invalid());
+        }
         let gold = if paid {
             0
         } else {
@@ -699,5 +696,213 @@ pub fn plan71(
         .entry(selected.id)
         .or_default()
         .extend(round.paid_owners.keys());
+    Ok(out)
+}
+
+pub struct CardActionPlan {
+    pub grant: CardClaimPlan,
+    pub attempted: bool,
+    pub claim_succeeded: bool,
+    /// Generic ordinary C72 ACK is followed by the original C42 teardown.
+    pub town_exit_requested: bool,
+}
+fn random_free(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    context: &CardClaimContext<'_>,
+    random: &mut impl crate::ordinary3_combat::LootRandom,
+) -> Result<(CardClaimPlan, bool), StoreError> {
+    let round = context.cards.round.as_ref().ok_or_else(invalid)?;
+    let available = (0..4)
+        .filter(|card| !round.free_owners.contains_key(card))
+        .collect::<Vec<_>>();
+    if available.is_empty() {
+        return Ok((unchanged(snapshot, selected, context)?, false));
+    }
+    let draw = random.draw(
+        crate::ordinary3_combat::DrawKind::NextMax,
+        0,
+        available.len() as i64,
+    )?;
+    let card = *available
+        .get(usize::try_from(draw).map_err(|_| invalid())?)
+        .ok_or_else(invalid)?;
+    let mut plan = plan71(snapshot, selected, &[card as u8], context)?;
+    let success = plan.cards.free_card_claimed && plan.cards.free_card_index == card;
+    if !success {
+        // Private ClaimFreeCard returns false; only its caller owns a failure
+        // ACK. Automatic and exit helpers emit none, C72 emits its own format.
+        plan.packets.retain(|p| !(p.class == 1 && p.opcode == 71));
+    }
+    Ok((plan, success))
+}
+/// Original automatic idle edge. The poll timestamp controls readiness; the
+/// real command clock in context controls failed-save retry dates and mail.
+pub fn plan_automatic(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    context: &CardClaimContext<'_>,
+    poll_ticks: i64,
+    random: &mut impl crate::ordinary3_combat::LootRandom,
+) -> Result<CardActionPlan, StoreError> {
+    let empty = unchanged(snapshot, selected, context)?;
+    let due = context
+        .cards
+        .round
+        .as_ref()
+        .map_or(context.cards.auto_card_due_ticks, |r| r.deadline_ticks);
+    if !context.current_owner
+        || due == 0
+        || poll_ticks < due
+        || context.runtime.phase != "Dungeon"
+        || !context.runtime.settlement_published
+        || !context.cards.card_layout_ready
+        || context.cards.free_card_index >= 0
+        || context.cards.auto_card_due_ticks == 0
+        || poll_ticks < context.cards.auto_card_due_ticks
+    {
+        return Ok(CardActionPlan {
+            grant: empty,
+            attempted: false,
+            claim_succeeded: false,
+            town_exit_requested: false,
+        });
+    }
+    if context.runtime.dungeon_id != 3 || context.runtime.active_dungeon_route.is_some() {
+        return Err(invalid());
+    }
+    let (grant, success) = random_free(snapshot, selected, context, random)?;
+    Ok(CardActionPlan {
+        grant,
+        attempted: true,
+        claim_succeeded: success,
+        town_exit_requested: false,
+    })
+}
+pub fn next_automatic_wait_millis(
+    runtime: &RoomRuntime,
+    cards: &OrdinaryCardState,
+    now_ticks: i64,
+) -> Option<u64> {
+    let due = cards
+        .round
+        .as_ref()
+        .map_or(cards.auto_card_due_ticks, |r| r.deadline_ticks);
+    if due == 0
+        || runtime.phase != "Dungeon"
+        || !runtime.settlement_published
+        || !cards.card_layout_ready
+        || cards.free_card_index >= 0
+        || cards.auto_card_due_ticks == 0
+    {
+        return None;
+    }
+    let remaining = due
+        .max(cards.auto_card_due_ticks)
+        .saturating_sub(now_ticks)
+        .max(0);
+    Some((remaining as u64).saturating_add(9999) / 10000)
+}
+/// Original ClaimFreeCardOnExitAsync: failed free assets do not manufacture a
+/// C42 failure. The caller continues the original town transition afterwards.
+pub fn plan_exit_free(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    context: &CardClaimContext<'_>,
+    random: &mut impl crate::ordinary3_combat::LootRandom,
+) -> Result<CardActionPlan, StoreError> {
+    let empty = unchanged(snapshot, selected, context)?;
+    if !context.current_owner
+        || context.cards.free_card_index >= 0
+        || !context.runtime.settlement_published
+        || context.runtime.phase != "Dungeon"
+        || context.cards.card_equipment == 0
+    {
+        return Ok(CardActionPlan {
+            grant: empty,
+            attempted: false,
+            claim_succeeded: false,
+            town_exit_requested: false,
+        });
+    }
+    if context.runtime.dungeon_id != 3 || context.runtime.active_dungeon_route.is_some() {
+        return Err(invalid());
+    }
+    let mut cards = context.cards.clone();
+    cards.card_layout_ready = true;
+    let configured = CardClaimContext {
+        runtime: context.runtime,
+        cards: &cards,
+        current_owner: context.current_owner,
+        now: context.now,
+        now_ticks: context.now_ticks,
+        mailbox: context.mailbox,
+        persisted_mailbox: context.persisted_mailbox,
+        asset_store_ok: context.asset_store_ok,
+        reserve_store_ok: context.reserve_store_ok,
+        mail_store_ok: context.mail_store_ok,
+        confirm_store_ok: context.confirm_store_ok,
+    };
+    let (grant, success) = random_free(snapshot, selected, &configured, random)?;
+    Ok(CardActionPlan {
+        grant,
+        attempted: true,
+        claim_succeeded: success,
+        town_exit_requested: false,
+    })
+}
+pub fn plan72(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    body: &[u8],
+    context: &CardClaimContext<'_>,
+    random: &mut impl crate::ordinary3_combat::LootRandom,
+) -> Result<CardActionPlan, StoreError> {
+    let mut out = CardActionPlan {
+        grant: unchanged(snapshot, selected, context)?,
+        attempted: false,
+        claim_succeeded: false,
+        town_exit_requested: false,
+    };
+    if !context.current_owner {
+        out.grant.packets.push(packet(1, 72, vec![0, 20, 0]));
+        return Ok(out);
+    }
+    if context.runtime.dungeon_id != 3 || context.runtime.active_dungeon_route.is_some() {
+        return Err(invalid());
+    }
+    if context.runtime.settlement_published
+        && context.cards.card_layout_ready
+        && context.runtime.phase == "Dungeon"
+        && !context.cards.free_card_claimed
+    {
+        let (grant, success) = random_free(snapshot, selected, context, random)?;
+        out.grant = grant;
+        out.attempted = true;
+        out.claim_succeeded = success;
+        if !success {
+            out.grant.packets.push(packet(
+                1,
+                72,
+                vec![0, 22, 0, body.get(1).copied().unwrap_or(0)],
+            ));
+            return Ok(out);
+        }
+    }
+    let valid = matches!(body.len(), 2 | 3)
+        && matches!(body[0], 1 | 2)
+        && body[1] <= 3
+        && (body[0] != 2 || body.len() == 3 && body[2] == 1);
+    if !out.grant.runtime.settlement_published
+        || !out.grant.cards.free_card_claimed
+        || out.grant.runtime.phase != "Dungeon"
+        || !valid
+    {
+        return Ok(out);
+    }
+    out.grant
+        .packets
+        .push(packet(1, 72, vec![1, body[0], body[1]]));
+    out.town_exit_requested = body[0] == 1;
     Ok(out)
 }
