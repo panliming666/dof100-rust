@@ -2,7 +2,9 @@
 //! document. Header edits never grant assets or change a character's inventory.
 use crate::{
     mailbox::default_document,
-    store::{CharacterRecord, JourneyDocument, NativeMysqlStore, StoreError},
+    store::{
+        CharacterRecord, JourneyDocument, NativeAccountSnapshot, NativeMysqlStore, StoreError,
+    },
     town_entry::EntryPacket,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -168,7 +170,12 @@ fn online_prize(m: &Value, event: i64, item: i64, count: i64) -> bool {
         _ => false,
     }
 }
-fn align(mails: &mut [Value], row: &CharacterRecord, now: i64) -> Result<usize, StoreError> {
+fn align(
+    mails: &mut [Value],
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<usize, StoreError> {
     let mut repaired = 0;
     // C# AlignOnlineLetters first restores only provable timer letters.
     for m in mails.iter_mut() {
@@ -229,6 +236,17 @@ fn align(mails: &mut [Value], row: &CharacterRecord, now: i64) -> Result<usize, 
     }
     let state = row.state()?;
     if let Some(receipts) = state["mail_receipts"].as_object() {
+        // Source AlignInbox first repairs provable online mail, then checks
+        // the literal key in the actual role returned by FindCharacter. A
+        // zero/blocked shared pool keeps historical physical bytes; a positive
+        // pool exposes the source's reserialized logical inventory view.
+        if !row.state_json.contains("\"mail_receipts\"")
+            && !crate::selection_switch::source_selected_runtime(snapshot, row)?
+                .state_json
+                .contains("\"mail_receipts\"")
+        {
+            return Ok(repaired);
+        }
         for m in mails {
             if !recipient(m, row, now) || flag(m, "Claimed") {
                 continue;
@@ -528,7 +546,7 @@ fn execute_inner(
     let previous = shared.as_ref().ok_or_else(invalid)?.clone();
     let mut doc = previous.document.clone().unwrap_or_else(default_document);
     let mail = doc["Mails"].as_array_mut().ok_or_else(invalid)?;
-    let repaired = align(mail, row, now)?;
+    let repaired = align(mail, &snapshot, row, now)?;
     let mut changed = repaired > 0;
     if opcode == 96 {
         let before = mail.len();
@@ -1069,7 +1087,7 @@ fn claim_mail_inner(
     let previous = shared.as_ref().ok_or_else(invalid)?.clone();
     let mut doc = previous.document.clone().unwrap_or_else(default_document);
     let mails = doc["Mails"].as_array_mut().ok_or_else(invalid)?;
-    let repaired = align(mails, &row, now)?;
+    let repaired = align(mails, &snapshot, &row, now)?;
     // Establish the whole batch's support before the first independent grant;
     // unknown IDs are normal stale entries, but unsupported live claims are not
     // represented by a misleading success/partial result.
