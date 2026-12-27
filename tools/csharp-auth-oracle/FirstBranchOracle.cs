@@ -88,7 +88,7 @@ internal static class NativeFirstBranchOracle
 
 
         byte[] SelectBranch(byte branch)=>[..Enumerable.Range(1,13).Select(x=>(byte)(x*7)),branch];
-        byte[] LearnBase()=>[0,1,12,0,0,1,0];
+        byte[] LearnBase()=>[0,1,12,0,0,2,0];
         var matrix=new List<object>();
         // All positive source branches: use the real persisted CharStore
         // first-branch operation on actual job fixtures. This tests the
