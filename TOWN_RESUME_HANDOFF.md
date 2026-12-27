@@ -96,3 +96,20 @@ capture or complete special-channel/presence behavior. The prior two Source
 targets remain unchanged. The new exact commit must pass all three focused
 targets in Actions before integration; the integrated full host gate remains
 required and this work has not merged into dev.
+
+The production host candidate was independently rechecked against its downloaded
+Actions evidence, [run 52103730247](https://github.com/panliming666/dof100-rust/actions/runs/52103730247),
+Rust `149747e6ac711202eb276d0a82876f05056a5417`. All three exact targets
+completed, and artifact `17973288469` ZIP SHA-256 was
+`b1dc3e2a4dc87020087b60e42be2250f1cb4f5255fca2476cba382ab82f9574e`.
+The native test saw `http=2 select=3 scene-frames=6 roster-save=1 disconnect-save=1`.
+The regenerated Source catalog matches the shipped bytes.
+
+A follow-up expands that native test with deterministic C623 held-door motion
+and idle-loop publication after a true fresh host reconnect, and verifies all
+seven actual Source malformed-value C4 admissions plus missing and out-of-range
+Dir from original ReadCases. Each of nine fixtures must receive complete native
+C4 and default-door Source frames and retain the exact saved-field value.
+C623 publication is explicitly synchronized with the native C637 dispatcher
+after the actual delayed frames; Source's save-before/after gates remain
+unchanged. This follow-up is a candidate requiring its own exact Actions result.

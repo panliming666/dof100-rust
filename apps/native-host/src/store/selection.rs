@@ -60,6 +60,16 @@ fn physical_fixed_row(
     Ok(physical)
 }
 
+fn source_cera(row: &CharacterRecord) -> Result<i32, StoreError> {
+    Ok(row
+        .state()?
+        .get("cera")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .unwrap_or(0)
+        .max(0))
+}
+
 impl NativeMysqlStore {
     /// A declined/non-attempted source mutator does not even open SQL. Every
     /// actual SaveFile advances world revision, even when its value is equal.
@@ -74,6 +84,7 @@ impl NativeMysqlStore {
             &plan.next,
             &expected.globals,
             plan.attempted,
+            false,
         )
     }
 
@@ -92,7 +103,37 @@ impl NativeMysqlStore {
             .find(|row| row.id == next.id)
             .ok_or(StoreError::InvalidRecord)?;
         let result =
-            self.save_native_world_stage_inner(expected, before, next, globals, attempted)?;
+            self.save_native_world_stage_inner(expected, before, next, globals, attempted, false)?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
+    /// CommitCharacterState paths that do not change Cera still run the
+    /// source's PrepareMissingAccountCera over every durable baseline owner.
+    pub fn save_native_character_no_cera_delta_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|r| r.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if source_cera(before)? != source_cera(next)? {
+            return Err(StoreError::InvalidRecord);
+        }
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &expected.globals,
+            true,
+            true,
+        )?;
         Ok(PreparedSessionCommand {
             snapshot: result.snapshot,
             character: result.character,
@@ -107,6 +148,7 @@ impl NativeMysqlStore {
         next_row: &CharacterRecord,
         next_globals: &Value,
         attempted: bool,
+        reconcile_missing_wallets: bool,
     ) -> Result<PreparedSelectionStage, StoreError> {
         if expected.account.id != before_row.account_id
             || next_row.id != before_row.id
@@ -161,6 +203,25 @@ impl NativeMysqlStore {
         if !before.iter().any(|row| row == before_row) {
             return Err(StoreError::RevisionConflict);
         }
+        let mut staged_globals = next_globals.clone();
+        if reconcile_missing_wallets {
+            let wallets = staged_globals
+                .as_object_mut()
+                .ok_or(StoreError::InvalidRecord)?
+                .entry("AccountCera")
+                .or_insert_with(|| serde_json::json!({}))
+                .as_object_mut()
+                .ok_or(StoreError::InvalidRecord)?;
+            let mut sums = std::collections::BTreeMap::<&str, i64>::new();
+            for row in &before {
+                let total = sums.entry(&row.account_id).or_default();
+                *total = (*total + i64::from(source_cera(row)?)).min(i64::from(i32::MAX));
+            }
+            for (owner, total) in sums {
+                wallets.entry(owner).or_insert(serde_json::json!(total));
+            }
+        }
+        let next_globals = &staged_globals;
         let mut after = before.clone();
         let mut serialization = expected.clone();
         serialization.globals = next_globals.clone();
@@ -169,6 +230,18 @@ impl NativeMysqlStore {
             let previous = row.clone();
             if row.id == before_row.id {
                 *row = next_row.clone();
+            }
+            if reconcile_missing_wallets {
+                let amount = next_globals["AccountCera"][&row.account_id]
+                    .as_i64()
+                    .and_then(|v| i32::try_from(v).ok())
+                    .filter(|v| *v >= 0)
+                    .ok_or(StoreError::InvalidRecord)?;
+                if source_cera(row)? != amount {
+                    let mut state = row.state()?;
+                    state["cera"] = serde_json::json!(amount);
+                    row.state_json = state.to_string();
+                }
             }
             *row = physical_fixed_row(&serialization, row)?;
             if *row != previous {

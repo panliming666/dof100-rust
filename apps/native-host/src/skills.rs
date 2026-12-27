@@ -1,9 +1,11 @@
 //! Native N19 with stored skill order, fixed ranks, actual SP/TP and commands.
 use crate::store::{CharacterRecord, StoreError};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_domain::{
+    native_awakening_source_metadata::raw_awakening_profile,
     native_fixed_skill_display::first_awakening_skill,
+    native_initial_skill_source_metadata::raw_initial_skill_source_group,
     native_level_progression::natural_points_for_level,
+    native_skill_source_metadata::original_skill_source_metadata,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -23,6 +25,12 @@ fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
 impl NativeTpCatalog {
+    pub(crate) fn knows(&self, job: u8, id: u32) -> bool {
+        self.rows
+            .get(&job)
+            .is_some_and(|skills| skills.contains_key(&id))
+    }
+
     pub fn pinned() -> Result<&'static Self, StoreError> {
         PINNED
             .get_or_init(|| {
@@ -73,22 +81,86 @@ fn bonus(state: &Value, name: &str) -> i32 {
         .and_then(|n| i32::try_from(n).ok())
         .unwrap_or(0)
 }
-pub fn skill19_body(
-    row: &CharacterRecord,
-    catalog: &NativeTpCatalog,
-    contract_active: bool,
-) -> Result<Vec<u8>, StoreError> {
+pub(crate) fn normalized_grow(row: &CharacterRecord) -> Result<u8, StoreError> {
     let state = row.state()?;
-    let raw = state
-        .get("skills")
-        .and_then(Value::as_array)
+    let mut grow = state
+        .get("grow_type")
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|n| u8::try_from(n).ok())
         .ok_or_else(invalid)?;
-    if raw.len() > 65535 {
-        return Err(invalid());
+    if matches!(row.job, 9 | 10) && grow & 15 == 1 {
+        grow &= 0xf0;
     }
+    Ok(grow)
+}
+
+/// Original SkillBranches.Initial fallback from the same source grants,
+/// including branch cancellation and level/awakening floors. Retain original
+/// insertion order so duplicate-slot display and shortcut moves match source.
+fn starting_skills(row: &CharacterRecord) -> Result<Vec<(u32, u32, u32)>, StoreError> {
+    let grow = normalized_grow(row)?;
+    let branch = grow & 15;
+    let stage = grow >> 4;
+    let mut learned = if row.job == 0 {
+        vec![
+            (5, 1, 0),
+            (46, 1, 1),
+            (169, 1, 2),
+            (190, 1, 6),
+            (174, 1, 102),
+            (179, 7, 103),
+            (511, 1, 104),
+        ]
+    } else {
+        Vec::new()
+    };
+    let extra = if branch != 0 {
+        raw_initial_skill_source_group(row.job, branch).map_or(&[][..], |g| g.triples)
+    } else {
+        &[]
+    };
+    let common = raw_initial_skill_source_group(row.job, 0).map_or(&[][..], |g| g.triples);
+    let basic = common
+        .iter()
+        .filter(|r| {
+            r[1] != 0
+                && !extra
+                    .iter()
+                    .any(|e| e[0] == r[0] && e[1] == 0 && e[2] <= u16::from(row.level))
+        })
+        .chain(extra.iter().filter(|r| r[1] > 0));
+    let awakening = (1..=stage.min(3))
+        .filter_map(|stage| raw_awakening_profile(row.job, branch, stage).ok())
+        .flat_map(|p| p.skills.iter());
+    for &[id, rank, required] in basic.chain(awakening) {
+        let rank = u32::from(rank);
+        if required > u16::from(row.level) || branch > 5 {
+            continue;
+        }
+        let Ok(def) = original_skill_source_metadata(row.job, id) else {
+            continue;
+        };
+        let id = u32::from(id);
+        if let Some(old) = learned.iter_mut().find(|r| r.0 == id) {
+            old.1 = old.1.max(rank);
+            continue;
+        }
+        let used = |slot| learned.iter().any(|r| r.2 == slot);
+        let slot = (0..14)
+            .find(|&slot| def.active && !used(slot))
+            .or_else(|| (102..=254).find(|&slot| !used(slot)))
+            .ok_or_else(invalid)?;
+        learned.push((id, rank, slot));
+    }
+    Ok(learned)
+}
+
+pub(crate) fn learned_skills(row: &CharacterRecord) -> Result<Vec<(u32, u32, u32)>, StoreError> {
+    let state = row.state()?;
+    let raw = state.get("skills").and_then(Value::as_array);
     let mut learned: Vec<(u32, u32, u32)> = Vec::new(); // ID, rank, slot; original insertion order.
     let mut positions = BTreeMap::new();
-    for raw in raw {
+    for raw in raw.into_iter().flatten() {
         let Some(cells) = raw.as_array().filter(|v| v.len() == 3) else {
             continue;
         };
@@ -107,11 +179,18 @@ pub fn skill19_body(
             learned.push((id, rank, slot));
         }
     }
-    // Original StartingSkills fallback needs its complete level-dependent grant
-    // producer. Never substitute an empty panel for an old missing skill list.
     if learned.is_empty() {
-        return Err(invalid());
+        return starting_skills(row);
     }
+    Ok(learned)
+}
+pub fn skill19_body(
+    row: &CharacterRecord,
+    catalog: &NativeTpCatalog,
+    contract_active: bool,
+) -> Result<Vec<u8>, StoreError> {
+    let state = row.state()?;
+    let mut learned = learned_skills(row)?;
     let level = row.level.clamp(1, 100);
     let natural = natural_points_for_level(level).map_err(|_| invalid())?;
     let panel = (i64::from(natural.sp) + i64::from(bonus(&state, "gm_sp"))).clamp(0, 65535);
@@ -137,14 +216,7 @@ pub fn skill19_body(
     {
         tp = tp.checked_add(2).ok_or_else(invalid)?;
     }
-    let mut grow = state
-        .get("grow_type")
-        .map_or(Some(0), Value::as_u64)
-        .and_then(|n| u8::try_from(n).ok())
-        .ok_or_else(invalid)?;
-    if matches!(row.job, 9 | 10) && grow & 15 == 1 {
-        grow &= 0xf0;
-    }
+    let grow = normalized_grow(row)?;
     let costs = catalog.rows.get(&row.job).ok_or_else(invalid)?;
     if row.level >= 50 && grow & 15 <= 5 {
         for &(id, rank, _) in &learned {
@@ -176,12 +248,7 @@ pub fn skill19_body(
         }
     }
     learned.sort_by_key(|&(_, _, slot)| slot);
-    let commands = state
-        .get("skill_commands")
-        .filter(|v| !v.is_null())
-        .map(|v| serde_json::from_value::<BTreeMap<u32, String>>(v.clone()).map_err(|_| invalid()))
-        .transpose()?
-        .unwrap_or_default();
+    let commands = crate::skill_edit::saved_commands(row)?;
     let mut style = vec![8];
     varint(&mut style, sp);
     style.push(16);
@@ -194,7 +261,7 @@ pub fn skill19_body(
         skill.push(24);
         varint(&mut skill, rank);
         if let Some(sequence) = commands.get(&id) {
-            for key in STANDARD.decode(sequence).map_err(|_| invalid())? {
+            for &key in sequence {
                 skill.push(32);
                 varint(&mut skill, u32::from(key));
             }

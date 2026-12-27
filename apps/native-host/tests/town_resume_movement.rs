@@ -334,14 +334,40 @@ fn actual_native_host_town_resume_roster_and_reconnect() {
     use std::{
         io::{self, Read, Write},
         net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
-        sync::Arc,
-        time::Duration,
+        sync::{
+            Arc,
+            atomic::{AtomicI64, AtomicU64, Ordering},
+        },
+        time::{Duration, Instant},
     };
 
-    struct Clock(u64);
+    struct Clock {
+        unix: u64,
+        tick: AtomicI64,
+        wall_reads: AtomicU64,
+    }
     impl HostClock for Clock {
         fn unix_millis(&self) -> io::Result<u64> {
-            Ok(self.0)
+            self.wall_reads.fetch_add(1, Ordering::SeqCst);
+            Ok(self.unix)
+        }
+        fn monotonic_millis(&self) -> io::Result<i64> {
+            Ok(self.tick.load(Ordering::SeqCst))
+        }
+    }
+
+    impl Clock {
+        fn await_idle(&self) {
+            // The C637 reply is emitted before common post-dispatch. At least
+            // one further wall-clock read with no client packet guarantees the
+            // host has reached its idle-loop boundary. Even if that first read
+            // races our observation, another bounded idle peek follows.
+            let before = self.wall_reads.load(Ordering::SeqCst);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while self.wall_reads.load(Ordering::SeqCst) == before {
+                assert!(Instant::now() < deadline, "idle boundary not reached");
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
     }
 
@@ -499,6 +525,9 @@ fn actual_native_host_town_resume_roster_and_reconnect() {
     let cases = source["Cases"].as_array().unwrap();
     let direct = &cases[0];
     let c36 = &cases[1];
+    let fallback = &cases[5];
+    let held = &cases[6];
+    assert_eq!(held["Held"], true);
     let public_source = town_resume_source::component("TownResume");
     let c7 = &public_source["PublicCases"][0];
     let close = &public_source["PublicCases"][1];
@@ -515,7 +544,11 @@ fn actual_native_host_town_resume_roster_and_reconnect() {
     seed(&mut db, direct);
     let id = row(&direct["PhysicalBeforeRow"]).id;
     let pending = Arc::new(PendingLogins::default());
-    let clock = Arc::new(Clock(direct["Now"].as_u64().unwrap() * 1000));
+    let clock = Arc::new(Clock {
+        unix: direct["Now"].as_u64().unwrap() * 1000,
+        tick: AtomicI64::new(1_000),
+        wall_reads: AtomicU64::new(0),
+    });
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let auth_address = listener.local_addr().unwrap();
     let auth = AuthHttpServer::start_with_clock(
@@ -589,18 +622,105 @@ fn actual_native_host_town_resume_roster_and_reconnect() {
     let (address, game) = start_game();
     let mut client = connect(auth_address, address);
     client.select();
-    compare_scene(
-        client.exchange(
-            35,
-            &STANDARD.decode(direct["Body"].as_str().unwrap()).unwrap(),
-        ),
-        direct,
+    // The client starts walking towards the mat and sends no final C35.
+    // Reproduce the original C623 motion setup and advance the deterministic
+    // tick past the Source due time; the native idle loop must publish itself.
+    let motion = &held["BeforeRuntime"]["SeriaMotion"];
+    let mut body = vec![0; 13];
+    body[..2].copy_from_slice(&(motion["X"].as_u64().unwrap() as u16).to_le_bytes());
+    body[2..4].copy_from_slice(&(motion["Y"].as_u64().unwrap() as u16).to_le_bytes());
+    body[4] = 2;
+    body[5..7].copy_from_slice(&(motion["Speed"].as_u64().unwrap() as u16).to_le_bytes());
+    body[7] = 3;
+    assert!(
+        client
+            .exchange(623, &body)
+            .iter()
+            .all(|f| f[0] != 0
+                || !matches!(u16::from_le_bytes(f[1..3].try_into().unwrap()), 23 | 24))
     );
+    assert_eq!(resume::read(&physical(&mut db, id)), Some(close_saved));
+    clock.await_idle();
+    clock.tick.store(1_600, Ordering::SeqCst);
+    compare_scene(vec![client.frame(), client.frame()], held);
+    // The AfterScene save can occur just after the second frame. Synchronize
+    // with the common dispatcher rather than racing that actual write.
+    client.send(637, &[]);
+    assert_eq!(client.frame()[..3], [1, 125, 2]);
     assert_eq!(resume::read(&physical(&mut db, id)), Some(direct_saved));
+
+    // Original C4 malformed-value admissions and read-default shapes, not
+    // invented examples. Keep all unrelated physical data intact. Every case
+    // must reach native C4 and then the exact Source default-door scene, with
+    // the malformed/missing saved value unchanged in SQL.
+    let mut shapes: Vec<Option<Value>> = source["AdmissionCases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| {
+            row(&case["RowBefore"])
+                .state()
+                .unwrap()
+                .get("last_public_town")
+                .cloned()
+        })
+        .collect();
+    for name in ["read-3", "read-8"] {
+        let case = public_source["ReadCases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["Name"] == name)
+            .unwrap();
+        shapes.push(
+            row(&case["Row"])
+                .state()
+                .unwrap()
+                .get("last_public_town")
+                .cloned(),
+        );
+    }
+    assert_eq!(shapes.len(), 9);
+    for shape in shapes {
+        let roster_return = client.exchange(7, &[]);
+        assert!(roster_return.iter().any(|f| f[0] == 1
+            && u16::from_le_bytes(f[1..3].try_into().unwrap()) == 7
+            && f[16] == 1));
+        let mut physical_row = physical(&mut db, id);
+        let mut state = physical_row.state().unwrap();
+        if let Some(value) = shape.as_ref() {
+            state["last_public_town"] = value.clone();
+        } else {
+            state.as_object_mut().unwrap().remove("last_public_town");
+        }
+        physical_row.state_json = state.to_string();
+        db.exec_drop(
+            "UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=:id",
+            params! {"row"=>serde_json::to_string(&physical_row).unwrap(),"id"=>id},
+        )
+        .unwrap();
+        assert_eq!(db.affected_rows(), 1);
+        client.exchange(8, &[]);
+        client.select();
+        compare_scene(
+            client.exchange(
+                35,
+                &STANDARD.decode(fallback["Body"].as_str().unwrap()).unwrap(),
+            ),
+            fallback,
+        );
+        assert_eq!(
+            physical(&mut db, id)
+                .state()
+                .unwrap()
+                .get("last_public_town"),
+            shape.as_ref()
+        );
+    }
     drop(client);
     game.stop();
     auth.stop();
     println!(
-        "RUST_TOWN_RESUME_NATIVE_TCP_PASS http=2 select=3 scene-frames=6 roster-save=1 disconnect-save=1"
+        "RUST_TOWN_RESUME_NATIVE_TCP_PASS http=2 select=12 scene-frames=24 held=actual-idle malformed=9 roster-save=1 disconnect-save=1"
     );
 }
