@@ -323,3 +323,70 @@ fn actual_csharp_elite_refresh_reset_and_selection_guards() {
         offline_sent
     );
 }
+
+#[test]
+#[ignore = "actual pinned C# nullable craft references and dictionary converter; GitHub Actions only"]
+fn actual_csharp_elite_craft_nulls_aliases_and_unused_records() {
+    use dof100_native_host::elite_loading::{EliteActorView, elite_characters_body};
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
+    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = source["Game"]["EliteLoading"]["ReferenceCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 24);
+    let mut errors = 0;
+    let mut encoded = 0;
+    for case in cases {
+        let raw = &case["Actor"];
+        let skills = raw["Skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|cells| {
+                (
+                    cells[0].as_i64().unwrap() as i32,
+                    (
+                        cells[1].as_i64().unwrap() as i32,
+                        cells[2].as_i64().unwrap() as i32,
+                    ),
+                )
+            })
+            .collect();
+        let actor = EliteActorView {
+            slot: raw["Slot"].as_u64().unwrap() as usize,
+            role: serde_json::from_value(raw["Role"].clone()).unwrap(),
+            skills,
+        };
+        let actual = elite_characters_body(
+            case["Owner"].as_u64().unwrap() as u16,
+            &[actor],
+            case["Now"].as_i64().unwrap(),
+        );
+        assert_eq!(
+            actual.is_err(),
+            case["Rejected"].as_bool().unwrap(),
+            "actual nullable references/dictionary conversion {}",
+            case["Name"]
+        );
+        match actual {
+            Ok(body) => {
+                encoded += 1;
+                assert_eq!(
+                    serde_json::to_value(body.map(|body| STANDARD.encode(body))).unwrap(),
+                    case["Details"],
+                    "actual N1382 reference output {}",
+                    case["Name"]
+                );
+            }
+            Err(_) => errors += 1,
+        }
+    }
+    assert!(errors >= 8 && encoded >= 8);
+    println!(
+        "NATIVE_ELITE_CRAFT_REFERENCE_CSHARP_PASS cases={} encoded={} errors={} nullable=actual aliases=actual unused=preserved",
+        cases.len(),
+        encoded,
+        errors
+    );
+}

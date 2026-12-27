@@ -2,7 +2,7 @@
 //! subset of Mode1 equipment. Runtime publication follows complete encoding.
 use crate::{
     avatar_inventory,
-    craft::{NativeCraftView, growth_expired},
+    craft::{CraftState, NativeCraftView, growth_expired},
     elite_deployment::{EliteParty, career_key, eligible_key, visible_parties},
     inventory::apply_seal,
     premium_reconcile::ReconcileCatalog,
@@ -200,15 +200,87 @@ fn durability(state: &Value) -> BTreeMap<i32, i32> {
     }
     result
 }
+// C# permits null reference-valued craft fields during deserialization. Only
+// a matched gear Myth dereference fails; unused records and fusion source
+// Myth/Gems do not contribute to this packet. Normalize those reference nulls
+// in a temporary encoder view while preserving all typed-field validation.
+fn nullable_craft(record: &mut Value) {
+    let Some(record) = record.as_object_mut() else {
+        return;
+    };
+    if record.get("Myth").is_some_and(Value::is_null) {
+        record.insert("Myth".to_owned(), Value::String(String::new()));
+    }
+    if record.get("Gems").is_some_and(Value::is_null) {
+        record.insert("Gems".to_owned(), Value::String(String::new()));
+    }
+    if let Some(fusion) = record.get_mut("Fusion").and_then(Value::as_object_mut) {
+        if fusion.get("Options").is_some_and(Value::is_null) {
+            fusion.insert("Options".to_owned(), Value::String(String::new()));
+        }
+        if let Some(source) = fusion.get_mut("Source") {
+            nullable_craft(source);
+        }
+    }
+}
+fn craft_encoder_state(state: &Value, rows: &[(i32, u32)]) -> Result<Value, StoreError> {
+    let mut view = state.clone();
+    let Some(object) = view.as_object_mut() else {
+        return Ok(view);
+    };
+    object.remove("medal_inventory");
+    if let Some(records) = object
+        .get_mut("equipment_craft")
+        .and_then(Value::as_object_mut)
+    {
+        let mut canonical = BTreeMap::<i32, (Option<Value>, bool)>::new();
+        for (key, record) in records.iter() {
+            let digits = key.strip_prefix('-').unwrap_or(key);
+            if digits.is_empty() || !digits.bytes().all(|v| v.is_ascii_digit()) {
+                return Err(invalid());
+            }
+            let key = key.parse::<i32>().map_err(|_| invalid())?;
+            if record.is_null() {
+                canonical.insert(key, (None, false));
+                continue;
+            }
+            let myth_null = record.get("Myth").is_some_and(Value::is_null);
+            let mut encoded = record.clone();
+            nullable_craft(&mut encoded);
+            // C# deserializes every occurrence before a later alias overwrites
+            // it. Preserve type failures even for an ultimately unused record.
+            let _: CraftState = serde_json::from_value(encoded.clone()).map_err(|_| invalid())?;
+            canonical.insert(key, (Some(encoded), myth_null));
+        }
+        records.clear();
+        for (key, (record, myth_null)) in canonical {
+            let gears = rows
+                .iter()
+                .filter(|&&(slot, _)| {
+                    !(0..=10).contains(&slot) && slot != 24 && 65536 + slot == key
+                })
+                .collect::<Vec<_>>();
+            let Some(record) = record else {
+                if !gears.is_empty() {
+                    return Err(invalid());
+                }
+                continue;
+            };
+            if myth_null
+                && gears.iter().any(|&&(_, item)| {
+                    record.get("Item").map_or(Some(0), Value::as_i64) == Some(i64::from(item))
+                })
+            {
+                return Err(invalid());
+            }
+            records.insert(key.to_string(), record);
+        }
+    }
+    Ok(view)
+}
 fn equipment_rows(state: &Value, rows: &[(i32, u32)], now: i64) -> Result<Vec<u8>, StoreError> {
     let avatars = avatar_inventory::read_worn(state);
-    // This source encoder never reads MedalInventory; keep unrelated legacy
-    // inventory data outside the shared craft helper's eager inventory parse.
-    let mut craft_state = state.clone();
-    if let Some(object) = craft_state.as_object_mut() {
-        object.remove("medal_inventory");
-    }
-    let craft = NativeCraftView::read(&craft_state)?;
+    let craft = NativeCraftView::read(&craft_encoder_state(state, rows)?)?;
     let durability = durability(state);
     let mut body = vec![rows.len() as u8];
     for &(slot, item) in rows {
