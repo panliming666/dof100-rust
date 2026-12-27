@@ -1,0 +1,201 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using FreshRoot;
+using MySqlConnector;
+
+internal static class NativeFactionQuestionOracle
+{
+    private sealed class FaultStream(int failure):MemoryStream
+    {
+        internal Action<byte[]>? BeforeWrite;
+        internal int Attempts;
+        private void Record(ReadOnlySpan<byte> bytes){
+            Attempts++;BeforeWrite!(bytes.ToArray());
+            if(Attempts==failure)throw new IOException("fixture switch send failure");
+            base.Write(bytes);
+        }
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){
+            try{Record(buffer.Span);return ValueTask.CompletedTask;}catch(IOException ex){return ValueTask.FromException(ex);}
+        }
+        public override Task WriteAsync(byte[] buffer,int offset,int count,CancellationToken token){
+            try{Record(buffer.AsSpan(offset,count));return Task.CompletedTask;}catch(IOException ex){return Task.FromException(ex);}
+        }
+    }
+    private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+    private const string SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+    private static JsonElement Json(string connection,string query)
+    {
+        using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand(query,db);
+        return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);
+    }
+    private static long Revision(string connection)
+    {
+        using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT revision FROM cn100_world WHERE singleton=1",db);
+        return Convert.ToInt64(cmd.ExecuteScalar());
+    }
+    private static void Sql(string connection,string query)
+    {
+        using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand(query,db);cmd.ExecuteNonQuery();
+    }
+    private static object[] Docs(string connection)
+    {
+        using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key",db);
+        using var rd=cmd.ExecuteReader();var docs=new List<object>();
+        while(rd.Read()){var raw=rd.GetString(2);docs.Add(new{Key=rd.GetString(0),Revision=rd.GetInt64(1),Raw=raw,Payload=JsonSerializer.Deserialize<JsonElement>(raw)});}
+        return docs.ToArray();
+    }
+    private static JsonElement Physical(string conn,int id)=>Json(conn,$"SELECT snapshot_json FROM cn100_characters WHERE character_id={id}");
+    private static JsonElement World(string conn)=>Json(conn,"SELECT globals_json FROM cn100_world WHERE singleton=1");
+    private static async Task<byte[][]> Frames(MemoryStream wire)
+    {
+        wire.Position=0;var frames=new List<byte[]>();
+        while(wire.Position<wire.Length)frames.Add(await Wire.ReadServerFrameAsync(wire,CancellationToken.None));
+        wire.SetLength(0);wire.Position=0;return frames.ToArray();
+    }
+    private static byte[] Body(ushort skill,byte target,byte list,ushort slot)=>[..BitConverter.GetBytes(skill),target,list,..BitConverter.GetBytes(slot)];
+    private static ushort Op(byte[] f)=>BitConverter.ToUInt16(f,1);
+    internal static async Task Run(string outputFile)
+    {
+        var options=new MySqlConnectionStringBuilder(Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION"));
+        if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||!Regex.IsMatch(options.Database,"^dnf100_game_source_[0-9]+$")||string.IsNullOrEmpty(options.Password))throw new InvalidOperationException("Dedicated source fixture required");
+        if(Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=SourceCommit)throw new InvalidOperationException("Wrong CSharp revision");
+        var rustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";if(!Regex.IsMatch(rustCommit,"^[0-9a-f]{40}$"))throw new InvalidOperationException("Wrong Rust revision");
+        var output=Path.GetFullPath(outputFile);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        var directory=Path.Combine(Path.GetDirectoryName(output)!,"faction-question");
+        var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"faction-question-source-log"));
+        var config=new AppConfig();CharStore.InitializeMySql(config);
+        var initial=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"faction-question-source"));
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("faction_account","faction-test-only"))throw new InvalidOperationException("Source account fixture");
+        var prototype=initial.CreateCharacter("faction_account","FactionRole",0,0,0)!;
+        var account=Json(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='faction_account'");
+        var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
+        var daily=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",Private)!;
+        var reconcile=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",Private)!;
+        var appearance=typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",Private)!;
+        var presence=typeof(GameServer).GetMethod("SyncTownPresenceAsync",Private)!;
+        var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
+        var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
+        async Task Call(GameServer game,GameSession session,MemoryStream wire,ushort op,byte[] body)
+        {
+            await (Task)daily.Invoke(game,[wire,session])!;
+            await (Task)reconcile.Invoke(game,[wire,session,op])!;
+            await (Task)dispatch.Invoke(game,[wire,session,"faction-question",op,body])!;
+            await (Task)presence.Invoke(game,[session,op,body,false])!;
+            await (Task)appearance.Invoke(game,[wire,session,op,body])!;
+        }
+        GameSession Session(CharStore store,CharRow row,MemoryStream wire)=>new(){Authed=true,Account=row.AccountId,Roster=store.ListCharacters(row.AccountId),Phase="Roster",Stream=wire,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+        byte[] SelectBody(GameSession session,int id)=>BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==id)));
+
+
+
+
+
+        byte[] Question(uint id,byte answer)=>[33,0,..BitConverter.GetBytes((ushort)id),0,answer];
+        byte[] Accept(uint id)=>[31,0,..BitConverter.GetBytes((ushort)id)];
+        byte[] Finish(uint id)=>[34,0,..BitConverter.GetBytes((ushort)id)];
+        byte[] Move(uint town,byte area,ushort x,ushort y)=>[..BitConverter.GetBytes(town),area,..BitConverter.GetBytes(x),..BitConverter.GetBytes(y),5];
+        var cases=new List<object>();
+        var completedCases=new List<object>();
+        foreach(var spec in new[]{(Job:0,Question:3868u,Answer:(byte)0,Positive:false),(Job:0,Question:3868u,Answer:(byte)1,Positive:true),(Job:0,Question:3868u,Answer:(byte)2,Positive:false),(Job:11,Question:3869u,Answer:(byte)0,Positive:true),(Job:11,Question:3869u,Answer:(byte)1,Positive:false)}){
+            var f=NativeGameOracle.PreviewStore(options.ConnectionString,log,directory);string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var role=spec.Job==0?f.Store.FindCharacter(prototype.Id)!:f.Store.CreateCharacter(prototype.AccountId,"SwordFaction",11,1,0)!;
+            var sibling=spec.Job==0?f.Store.CreateCharacter(role.AccountId,"OtherFaction",1,1,0)!:f.Store.FindCharacter(prototype.Id)!;
+            const int level=85;byte grow=0x11;
+            var state=JsonNode.Parse(role.StateJson)!.AsObject();state["job"]=spec.Job;state["level"]=level;state["exp"]=CharStore.TotalExpForLevel(level);state["grow_type"]=grow;state["tutorial_finished"]=true;state["sp_spent"]=0;
+            state["skills"]=JsonSerializer.SerializeToNode(SkillBranches.Initial(grow,level,spec.Job));
+            // Real original prerequisites from a historical eligible character.
+            // The questionnaire itself is not accepted or answered in seed.
+            state["completed_quests"]=new JsonArray(3779,3867);state["accepted_quests"]=new JsonArray();
+            state["last_public_town"]=JsonSerializer.SerializeToNode(new TownResume(22,3,600,300,5));state["equipment"]=new JsonArray();
+            state["inventory"]=spec.Positive?new JsonArray(new JsonArray(367,3037,60)):new JsonArray();
+            role=(CharRow)(commit.Invoke(f.Store,[role,state.ToJsonString(),level])??throw new InvalidDataException("Source faction historical prerequisites"));
+            if(!TownResume.RegionAccessAllowed(role,22,3)||TownResume.Read(role)?.Allowed(role)!=true||!QuestCatalog.CharacterEligible(role,spec.Question)||!QuestCatalog.RequirementsMet(role,spec.Question)||CharStore.GetAcceptedQuests(role).Contains(spec.Question))throw new InvalidDataException("Original eligible town/question prerequisites");
+            var warmGame=new GameServer(f.Config,f.Store,log,new AuthPending());
+            using(var warmWire=new MemoryStream()){
+                var warm=Session(f.Store,role,warmWire);try{await Call(warmGame,warm,warmWire,4,SelectBody(warm,role.Id));_=await Frames(warmWire);}
+                finally{warm.Stream=null;unregister.Invoke(warmGame,[warm]);}
+            }
+            role=f.Store.FindCharacter(role.Id)!;sibling=f.Store.FindCharacter(sibling.Id)!;
+            var seed=Physical(sql,role.Id);var sib=Physical(sql,sibling.Id);var seedWorld=World(sql);long seedRev=Revision(sql);var seedDocs=Docs(sql);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var game=new GameServer(f.Config,f.Store,log,new AuthPending());using var wire=new MemoryStream();using var rewire=new MemoryStream();using var doneWire=new MemoryStream();
+            var session=Session(f.Store,role,wire);
+            var steps=new List<object>();
+            async Task Step(List<object> target,GameSession actor,MemoryStream w,string name,ushort op,byte[] body,bool sqlFault=false){
+                var before=Physical(sql,role.Id);var beforeSibling=Physical(sql,sibling.Id);var rev=Revision(sql);var globals=World(sql);var docs=Docs(sql);
+                if(sqlFault)Sql(sql,"CREATE TRIGGER faction_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='original faction SQL failure'");
+                try{await Call(game,actor,w,op,body);}finally{if(sqlFault)Sql(sql,"DROP TRIGGER faction_fault");}
+                var frames=await Frames(w);
+                if(op==33){
+                    if(name.Contains("silent")&&frames.Length!=0)throw new InvalidDataException("Original malformed prefix is silent");
+                    if(!name.Contains("silent")){
+                        var ack=frames.Single(p=>p[0]==1&&Op(p)==33);
+                        bool expected=name is "choose" or "same" or "rejoin-same" or "completed-same";
+                        if((ack[16]==1)!=expected || !expected&&!ack.AsSpan(16).SequenceEqual(new byte[]{0,(byte)(name=="retired"?20:7),0}))throw new InvalidDataException("Original faction question "+name);
+                        if(expected&&(!ack.AsSpan(16).SequenceEqual(new byte[]{1,..BitConverter.GetBytes((ushort)spec.Question),0,0,0,0})||!frames.Any(p=>p[0]==0&&Op(p)==561)))throw new InvalidDataException("Original faction ACK+active list");
+                    }
+                }
+                target.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,SqlFault=sqlFault,Town=actor.Town,Area=actor.Area,Phase=actor.Phase,BeforeRole=before,AfterRole=Physical(sql,role.Id),BeforeSibling=beforeSibling,AfterSibling=Physical(sql,sibling.Id),BeforeRevision=rev,AfterRevision=Revision(sql),BeforeGlobals=globals,AfterGlobals=World(sql),BeforeDocuments=docs,AfterDocuments=Docs(sql)});
+            }
+            async Task Reach(List<object> target,GameSession actor,MemoryStream w){
+                // Actual login-room exit resolves the saved legal Zelva
+                // town to its original area1 entrance, then the real C36
+                // area transition reaches NPC331 at 22/3.
+                await Step(target,actor,w,"heartbeat",1715,new byte[16]);
+                await Step(target,actor,w,"exit-room",36,Move(38,0,622,196));
+                if(actor.Town!=22||actor.Area!=1)throw new InvalidDataException("Actual original legal Jelva return "+actor.Town+"/"+actor.Area);
+                await Step(target,actor,w,"npc331-area",36,Move(22,3,600,300));
+                if(actor.Town!=22||actor.Area!=3||actor.Phase!="Town"||!TownResume.RegionAccessAllowed(actor.Selected,22,3))throw new InvalidDataException("Actual original NPC331 town");
+            }
+            try{
+                var selectionBody=SelectBody(session,role.Id);await Call(game,session,wire,4,selectionBody);var selection=await Frames(wire);
+                await Step(steps,session,wire,"wrong-town",33,Question(spec.Question,spec.Answer));
+                await Reach(steps,session,wire);
+                await Step(steps,session,wire,"not-accepted",33,Question(spec.Question,spec.Answer));
+                uint wrongQuestion=spec.Question==3868?3869u:3868u;
+                await Step(steps,session,wire,"wrong-job-accept",31,Accept(wrongQuestion));
+                await Step(steps,session,wire,"accept",31,Accept(spec.Question));
+                if(!session.AcceptedQuests.Contains(spec.Question)||!FactionQuests.CanAnswer(session.Selected,spec.Question))throw new InvalidDataException("Actual original C31 qualification");
+                var q=Question(spec.Question,spec.Answer);
+                await Step(steps,session,wire,"silent-short",33,q[..5]);
+                await Step(steps,session,wire,"silent-prefix",33,[0,..q[1..]]);
+                await Step(steps,session,wire,"length-seven",33,[..q,0]);
+                await Step(steps,session,wire,"reserved",33,[..q[..4],1,q[5]]);
+                await Step(steps,session,wire,"invalid-answer",33,Question(spec.Question,255));
+                await Step(steps,session,wire,"wrong-question",33,Question(wrongQuestion,0));
+                await Step(steps,session,wire,"sql-failure",33,q,true);
+                await Step(steps,session,wire,"choose",33,q);
+                if(!FactionQuests.QuestionReady(session.Selected,spec.Question)||!FactionQuests.TryAnswer(session.Selected,spec.Question,out byte? actual)||actual!=spec.Answer||CharStore.GetCompletedQuests(session.Selected).Contains(spec.Question))throw new InvalidDataException("Original answer does not complete or reward");
+                await Step(steps,session,wire,"same",33,q);
+                byte different=(byte)(spec.Answer==0?1:0);
+                await Step(steps,session,wire,"different",33,Question(spec.Question,different));
+                var final=Physical(sql,role.Id);var finalWorld=World(sql);var finalRev=Revision(sql);var finalDocs=Docs(sql);
+                unregister.Invoke(game,[session]);
+                var live=Session(f.Store,f.Store.FindCharacter(role.Id)!,rewire);await Call(game,live,rewire,4,SelectBody(live,role.Id));var reselected=await Frames(rewire);
+                var reSteps=new List<object>();
+                await Reach(reSteps,live,rewire);
+                await Step(reSteps,session,wire,"retired",33,q);
+                await Step(reSteps,live,rewire,"rejoin-same",33,q);
+                await Step(reSteps,live,rewire,"rejoin-different",33,Question(spec.Question,different));
+                cases.Add(new{spec.Job,spec.Question,spec.Answer,spec.Positive,Now=now,PhysicalBefore=seed,Sibling=sib,BeforeGlobals=seedWorld,BeforeRevision=seedRev,BeforeDocuments=seedDocs,SelectionBody=selectionBody,SelectionFrames=selection,Steps=steps,Final=final,FinalWorld=finalWorld,FinalRevision=finalRev,FinalDocuments=finalDocs,RejoinFrames=reselected,RejoinSteps=reSteps});
+                // Source only: normal C34 owns completion and any reward.
+                // Seed the resulting *actual* source history for the separate
+                // completed-answer read-only C33 replay; no Native C34 claim.
+                await Call(game,live,rewire,34,Finish(spec.Question));var finish=await Frames(rewire);
+                if(!finish.Any(p=>p[0]==1&&Op(p)==34&&p[16]==1)||!CharStore.GetCompletedQuests(live.Selected).Contains(spec.Question))throw new InvalidDataException("Actual source C34 history receipt");
+                uint chosen=FactionQuests.Branch(spec.Question,spec.Answer);
+                foreach(uint id in Enumerable.Range(3870,5).Select(x=>(uint)x))if(FactionQuests.Visible(live.Selected,id)!=(id==chosen))throw new InvalidDataException("Original completed answer branch");
+                var completedSeed=Physical(sql,role.Id);var completedWorld=World(sql);long completedRev=Revision(sql);var completedDocs=Docs(sql);var completedSibling=Physical(sql,sibling.Id);
+                live.Stream=null;unregister.Invoke(game,[live]);
+                var done=Session(f.Store,f.Store.FindCharacter(role.Id)!,doneWire);await Call(game,done,doneWire,4,SelectBody(done,role.Id));var doneSelection=await Frames(doneWire);
+                var doneSteps=new List<object>();await Reach(doneSteps,done,doneWire);
+                await Step(doneSteps,done,doneWire,"completed-same",33,q);await Step(doneSteps,done,doneWire,"completed-different",33,Question(spec.Question,different));
+                completedCases.Add(new{spec.Job,spec.Question,spec.Answer,Chosen=chosen,Now=now,PhysicalBefore=completedSeed,Sibling=completedSibling,BeforeGlobals=completedWorld,BeforeRevision=completedRev,BeforeDocuments=completedDocs,SelectionBody=selectionBody,SelectionFrames=doneSelection,SourceC34Frames=finish,Steps=doneSteps});
+                done.Stream=null;unregister.Invoke(game,[done]);
+            }finally{session.Stream=null;unregister.Invoke(game,[session]);}
+        }
+        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit,RustCommit=rustCommit,Account=account,Cases=cases,CompletedCases=completedCases}));
+        Console.WriteLine($"CSHARP_FACTION_QUESTION_PASS cases={cases.Count} completed-source-C34={completedCases.Count} real-NPC331=true");
+    }
+}

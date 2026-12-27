@@ -33,6 +33,7 @@ pub mod entry_dungeons;
 pub mod entry_selection;
 pub mod entry_static;
 pub mod event_skill;
+pub mod faction_question;
 pub mod festival;
 pub mod game;
 pub mod guild;

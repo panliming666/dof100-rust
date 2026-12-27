@@ -4538,6 +4538,45 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
+                33 if crate::faction_question::question(&packet.body).is_some() => {
+                    let result = crate::faction_question::execute(
+                        &services.store,
+                        crate::faction_question::Scope {
+                            selected: session.selected.as_ref(),
+                            authority: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id)),
+                            account: session.account.as_deref(),
+                            current: current_town_owner(&session, services)?,
+                            phase: &session.room_runtime.phase,
+                            town: session.room_runtime.town,
+                            area: session.room_runtime.area,
+                            now: (now / 1000) as i64,
+                            body: &packet.body,
+                        },
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result.saved {
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                .map_err(db)?;
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                        session.selected = Some(saved.character);
+                        session.roster = saved.snapshot.characters.clone();
+                        session.owner_snapshot = Some(saved.snapshot);
+                    }
+                    for response in result.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: response.class,
+                                opcode: response.opcode,
+                            },
+                            &response.body,
+                            response.compressed,
+                        )?;
+                    }
+                }
                 31 => {
                     let current = if let Some(row) = session.selected.as_ref() {
                         services
@@ -5908,3 +5947,7 @@ mod game_instant_emotes_proof;
 #[cfg(test)]
 #[path = "game_native_sale_proof.rs"]
 mod game_native_sale_proof;
+
+#[cfg(test)]
+#[path = "game_faction_question_proof.rs"]
+mod game_faction_question_proof;
