@@ -157,7 +157,10 @@ fn publications(case: &Value) -> (Vec<EntryPacket>, bool, usize) {
         .iter()
         .find(|d| d["Key"] == "auction-mailbox")
         .map(|d| &d["Payload"]);
-    let mail = prepare_mail(document, &details, details_context.now).unwrap();
+    let mut mail = prepare_mail(document, &details, details_context.now).unwrap();
+    if case["RejectHighestDocument"] == true {
+        mail.notifications.created = false;
+    }
     let mut packets = selection_packets::select_ack(&ack, ack_context).unwrap();
     let state = ack.state().unwrap();
     if normalize_fatigue(&state, select_context.now).unwrap() != state
@@ -292,7 +295,7 @@ fn actual_csharp_selection_failed_saves_preserve_source_ack_and_continue_boundar
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
     let cases = family["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 10);
+    assert_eq!(cases.len(), 11);
     let baseline = source["Game"]["SelectionMutations"]["Stages"]
         .as_array()
         .unwrap();
@@ -311,12 +314,37 @@ fn actual_csharp_selection_failed_saves_preserve_source_ack_and_continue_boundar
             .as_array()
             .unwrap()
             .iter()
-            .find(|p| p["Name"] == name)
+            .find(|p| p["Name"] == if name == "MailDocument" { "Mail" } else { name })
             .unwrap();
         assert_eq!(
             phase["SqlCommits"], 1,
             "baseline must prove attempted original save {name}"
         );
+        if name == "MailDocument" {
+            assert_eq!(case["RejectHighestDocument"], true);
+            assert_eq!(case["FreshHighest"], true);
+            assert!(case["Error"].is_null());
+            let input: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+            let after: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
+            assert_ne!(
+                after.state().unwrap()["level100_highest_mail_sent"],
+                true,
+                "document rejection must stop the independent marker"
+            );
+            assert_eq!(
+                case["DocumentsBefore"], case["DocumentsAfter"],
+                "rejected document preserves all payloads"
+            );
+            assert_eq!(
+                input.state().unwrap()["skill_switch_cn"],
+                after.state().unwrap()["skill_switch_cn"],
+                "no marker prune after a rejected document"
+            );
+            let (packets, _, _) = publications(case);
+            frames += compare_stream(case, &packets);
+            continued += 1;
+            continue;
+        }
         let before: CharacterRecord = serde_json::from_value(phase["Before"].clone()).unwrap();
         let snapshot = NativeAccountSnapshot {
             revision: phase["RevisionBefore"].as_i64().unwrap(),
@@ -432,6 +460,11 @@ fn actual_csharp_selection_failed_saves_preserve_source_ack_and_continue_boundar
             SelectionStage::DailyFatigue => assert_eq!(next["fatigue_day"], "20000101"),
             SelectionStage::MailMarker => {
                 assert_ne!(next["level100_highest_mail_sent"], true);
+                assert_eq!(case["FreshHighest"], true);
+                assert_ne!(
+                    case["DocumentsBefore"], case["DocumentsAfter"],
+                    "this must create a real letter before rejecting its separate marker"
+                );
                 assert!(case["DocumentsAfter"].as_array().unwrap().iter().any(|d| {
                     d["Key"] == "auction-mailbox"
                         && d["Payload"]["Level100Deliveries"]
@@ -449,7 +482,7 @@ fn actual_csharp_selection_failed_saves_preserve_source_ack_and_continue_boundar
         continued += 1;
     }
     assert_eq!(aborted, 2);
-    assert_eq!(continued, 8);
+    assert_eq!(continued, 9);
     println!(
         "NATIVE_SELECTION_FAILURES_CSHARP_PASS cases={} aborted-before-ack={} continued={} full-frames={} SQL=rejected policies=actual daily-lazy-getter=preserved mail=document-before-marker",
         cases.len(),

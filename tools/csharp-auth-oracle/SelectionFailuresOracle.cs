@@ -22,7 +22,8 @@ internal static class NativeSelectionFailuresOracle
             ("Mail",0,$"JSON_UNQUOTE({State("NEW","level100_highest_mail_sent")})='true' AND COALESCE(JSON_UNQUOTE({State("OLD","level100_highest_mail_sent")})='true',false)=false"),
         };
         var cases=new List<object>();
-        foreach(var target in targets)cases.Add(new{target.Stage,target.Variant,SqlTriggerPredicate=target.Predicate,Case=await NativeSelectionPacketsOracle.ReadCase(connection,log,output,prototype,target.Variant,target.Predicate)});
+        foreach(var target in targets)cases.Add(new{target.Stage,target.Variant,SqlTriggerPredicate=target.Predicate,Case=await NativeSelectionPacketsOracle.ReadCase(connection,log,output,prototype,target.Variant,target.Predicate,freshHighest:target.Stage=="Mail")});
+        cases.Add(new{Stage="MailDocument",Variant=0,SqlTriggerPredicate="auction-mailbox document UPDATE rejected",Case=await NativeSelectionPacketsOracle.ReadCase(connection,log,output,prototype,0,freshHighest:true,rejectHighestDocument:true)});
         Console.WriteLine($"CSHARP_SELECTION_FAILURES_SOURCE_PASS cases={cases.Count} failure=SQL-trigger path=actual-full-C4 attempts=field-specific");
         return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases};
     }
