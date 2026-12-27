@@ -91,7 +91,10 @@ pub fn eligible_key(row: &CharacterRecord) -> Result<Option<i32>, StoreError> {
         .then_some(i32::from(row.job) * 16 + i32::from(branch)))
 }
 fn decimal_key(key: &str) -> Result<i32, StoreError> {
-    let digits = key.strip_prefix('-').unwrap_or(key);
+    let digits = key
+        .strip_prefix('-')
+        .or_else(|| key.strip_prefix('+'))
+        .unwrap_or(key);
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return Err(invalid());
     }

@@ -34,7 +34,7 @@ internal static class NativeEliteDeploymentOracle
             if(variant==18)groups["99"]=null;
             var state=new JsonObject{["Groups"]=groups,["Day"]=variant is 1 or 24?today-1:variant is 2 or 25?today+7:today,["Deployed"]=JsonSerializer.SerializeToNode(deployed)};
             if(variant==24)state["Groups"]=new JsonObject();if(variant==27)state["Groups"]!["1"]!["Members"]=null;if(variant==28)state["Groups"]=null;if(variant==29)state["Deployed"]=null;
-            if(variant==36){state["Groups"]!.AsObject().Remove("1");state["Groups"]!["01"]=JsonSerializer.SerializeToNode(saved);}
+            if(variant==36){state["Groups"]!.AsObject().Remove("1");state["Groups"]!["+01"]=JsonSerializer.SerializeToNode(saved);}
             if(variant==37)state["Groups"]!["01"]=JsonSerializer.SerializeToNode(saved with{Members=[members[0],null,members[2]]});
             if(variant==38)state["Deployed"]=new JsonObject{["000"+friends[0].Id]=2,[friends[0].Id.ToString()]=1};
             string text=variant==22?"":variant==23?"null":state.ToJsonString();
