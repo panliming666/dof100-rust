@@ -603,6 +603,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                 continue;
             }
+            if let Some(reply) = crate::activity_routes::unhandled_activity(
+                packet.key.opcode,
+                &packet.body,
+                session.selected.is_some(),
+            ) {
+                send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                continue;
+            }
             match packet.key.opcode {
                 9 => {
                     if session.selected.is_none() {
