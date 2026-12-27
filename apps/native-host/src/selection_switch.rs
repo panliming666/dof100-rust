@@ -7,7 +7,6 @@ use crate::{
     medal_rune::migrate_medals,
     premium_reconcile::{grant_growth_experience, reconcile_growth},
     premium_state::PremiumView,
-    quests::NativeQuestCatalog,
     skill_switch_projection::{commit_has_parts, prune_missing_on_commit},
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
 };
@@ -267,8 +266,15 @@ pub fn prepare_character(
         row = after;
         commits.push("Guide");
     }
-    let after = NativeQuestCatalog::pinned()?.reconcile_accepted(&row)?;
-    commit_step(snapshot, &mut row, after, now, &mut commits, "Accepted")?;
+    let accepted = crate::selection_accepted::reconcile_accepted(snapshot, &row, now)?;
+    row = accepted.character;
+    commits.extend(
+        accepted
+            .committed
+            .into_iter()
+            .filter(|v| *v)
+            .map(|_| "Accepted"),
+    );
     let hunts = crate::selection_story_hunt::resume_story_hunts(snapshot, &row, now)?;
     row = hunts.character;
     commits.extend(hunts.completed.iter().map(|_| "Hunt"));

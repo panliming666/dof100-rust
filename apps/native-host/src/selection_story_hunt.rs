@@ -2,6 +2,7 @@
 use crate::{
     period_inventory::effective_inventory,
     quests::{NativeQuestCatalog, accepted_ids, ids},
+    selection_accepted::{append_steps, required_subs},
     selection_switch::{commit_projection, commit_view},
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
     tutorial_flags::{expansion, locked, write_received_untimed},
@@ -72,18 +73,6 @@ struct Item {
     rarity: i32,
     period_mask: u16,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct Clear {
-    quest: u32,
-    sub_type: i32,
-    required: Vec<u32>,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct Chains {
-    clears: Vec<Clear>,
-}
 fn catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -127,15 +116,6 @@ pub fn metadata() -> Result<Value, StoreError> {
         "../resources/native-entry/story-hunt-catalog.json"
     ))
     .map_err(|_| invalid())
-}
-fn chains() -> Result<&'static Chains, StoreError> {
-    static DATA: OnceLock<Result<Chains, StoreError>> = OnceLock::new();
-    DATA.get_or_init(|| {
-        serde_json::from_str(include_str!("../resources/native-entry/quest-catalog.json"))
-            .map_err(|_| invalid())
-    })
-    .as_ref()
-    .map_err(|e| *e)
 }
 pub fn reward(row: &CharacterRecord, step: u32) -> Result<(u32, Vec<(i64, i64)>), StoreError> {
     let data = catalog()?;
@@ -232,34 +212,6 @@ pub fn pending_hunt(row: &CharacterRecord, parent: u32) -> Result<u32, StoreErro
             0
         },
     )
-}
-fn add_next(accepted: &mut Vec<u32>, completed: &[u32]) -> Result<(), StoreError> {
-    let definitions = &chains()?.clears;
-    if accepted.contains(&8736)
-        && !completed.contains(&8736)
-        && let Some(rule) = definitions.iter().find(|r| r.quest == 8736)
-    {
-        for id in &rule.required {
-            if !accepted.contains(id) && !completed.contains(id) {
-                accepted.push(*id)
-            }
-        }
-    }
-    for parent in accepted.clone() {
-        if completed.contains(&parent) {
-            continue;
-        }
-        if let Some(rule) = definitions
-            .iter()
-            .find(|r| r.quest == parent && r.sub_type == 2)
-            && let Some(next) = rule.required.iter().find(|q| !completed.contains(q))
-            && *next != 0
-            && !accepted.contains(next)
-        {
-            accepted.push(*next)
-        }
-    }
-    Ok(())
 }
 fn place(state: &Value, bag: &mut Vec<(i32, i64, i64)>, item: &Item, amount: i64) -> bool {
     if amount <= 0 || (!item.separate && item.capacity != 1 && amount > item.capacity) {
@@ -416,14 +368,9 @@ fn finish(
     let mut completed = ids(&next, "completed_quests")?;
     let mut accepted = accepted_ids(&next)?;
     completed.push(step);
-    let required = chains()?
-        .clears
-        .iter()
-        .find(|r| r.quest == step)
-        .map(|r| r.required.as_slice())
-        .unwrap_or(&[]);
+    let required = required_subs(step)?;
     accepted.retain(|q| *q != step && *q != 0 && !required.contains(q));
-    add_next(&mut accepted, &completed)?;
+    append_steps(&mut accepted, &completed)?;
     next["accepted_quests"] = json!(accepted);
     next["completed_quests"] = json!(completed);
     for key in [
