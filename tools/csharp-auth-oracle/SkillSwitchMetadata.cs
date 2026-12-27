@@ -11,7 +11,7 @@ internal static class NativeSkillSwitchMetadata
     private static T LazyField<T>(Type type,string name){var field=type.GetField(name,Static)!.GetValue(null)!;return (T)field.GetType().GetProperty("Value")!.GetValue(field)!;}
     internal static object Read()
     {
-        var supports=Enumerable.Range(0,16).ToDictionary(job=>job,job=>Enumerable.Range(0,16).ToDictionary(branch=>branch,branch=>NativePremiumMetadata.SkillIds(job).Where(id=>id<=ushort.MaxValue&&SkillSwitchCN.Supports(job,branch,(ushort)id)).ToArray()));
+        var supports=Enumerable.Range(0,16).ToDictionary(job=>job,job=>Enumerable.Range(0,16).ToDictionary(branch=>branch,branch=>Enumerable.Range(0,ushort.MaxValue+1).Where(id=>SkillSwitchCN.Supports(job,branch,(ushort)id)).ToArray()));
         var kinds=LazyField<Dictionary<long,string>>(typeof(GiftCatalog),"Kinds");
         var nativeModels=LazyField<Dictionary<long,int>>(typeof(AvatarOptionRules),"NativeModels");
         var rules=LazyField<Dictionary<long,AvatarOptionRules.Rule>>(typeof(AvatarOptionRules),"Rules");
