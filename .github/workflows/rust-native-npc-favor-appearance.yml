@@ -1,0 +1,170 @@
+name: Native NPC favor appearance source parity
+
+on:
+  push:
+    branches: ['ci/npc-favor-appearance-*', 'ci/npc-favor-gift-*', 'integration/prd-*-candidate-*']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-npc-favor-appearance-oracle/**'
+      - 'crates/domain/**'
+      - 'crates/wire/**'
+      - '.github/workflows/rust-native-npc-favor-appearance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-npc-favor-appearance-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+
+jobs:
+  actual-fallback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify pinned revisions and format and lint the actual Rust target
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/npc-favor-appearance
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git rev-parse HEAD > artifacts/npc-favor-appearance/rust-commit.txt
+          git -C .csharp-reference rev-parse HEAD > artifacts/npc-favor-appearance/source-commit.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test npc_favor_appearance --locked --offline -- -D warnings
+      - name: Execute original CSharp TCP and isolated MySQL, then Rust native TCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/artifacts/npc-favor-appearance"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-npc-favor-appearance-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_npc_favor_appearance_source_$suffix"
+          rust_db="dnf100_npc_favor_appearance_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_AUTH_TEST_PASSWORD="$password" RUST_NPC_FAVOR_APPEARANCE_DATABASE="$rust_db"
+          export CSHARP_NPC_FAVOR_APPEARANCE_JSON="$evidence/source.json"
+          export RUST_NPC_FAVOR_APPEARANCE_EVIDENCE="$evidence/rust-evidence.json"
+          dotnet run --project tools/csharp-npc-favor-appearance-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_NPC_FAVOR_APPEARANCE_JSON" 2>&1 | tee "$evidence/source.log"
+          grep -F 'CSHARP_NPC_FAVOR_APPEARANCE_PASS cases=19 reset=1' "$evidence/source.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test npc_favor_appearance --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
+          grep -F 'NATIVE_NPC_FAVOR_APPEARANCE_PASS cases=19 reset=1' "$evidence/rust.log"
+
+          python3 - <<'PY'
+          import base64,hashlib,json,os,zlib
+          from pathlib import Path
+          paths=[Path(os.environ[x]) for x in ('CSHARP_NPC_FAVOR_APPEARANCE_JSON','RUST_NPC_FAVOR_APPEARANCE_EVIDENCE')]
+          src,rust=[json.loads(p.read_bytes()) for p in paths]
+          def checksum(data):
+              crc=0xffffffff
+              for b in data:
+                  crc^=b
+                  for _ in range(8):crc=(crc>>1)^(0x4db89129 if crc&1 else 0)
+              return (~crc)&0xffffffff
+          def wire(raw):
+              f=base64.b64decode(raw);assert len(f)==int.from_bytes(f[3:7],'little')
+              if f[15]==1:
+                  assert f[7:16]==bytes([1,0,0,0,0,0,0,0,1]);return f[:3],zlib.decompress(f[16:])
+              assert checksum(f[11:])==int.from_bytes(f[7:11],'little')
+              return f[:3],f[16:]
+          def code(w):return int.from_bytes(w[0][1:],'little')
+          def rows(p):return {r['Id']:r for r in map(json.loads,p['Characters'])}
+          def state(p,id):return json.loads(rows(p)[id]['StateJson'])
+          def check(e,reset=False):
+              before,after=e['Before'],e['After'];id=e['Role']
+              if not reset and not e['Success']:
+                  assert before==after,e['Name']
+                  w=[wire(f) for f in e['Frames']]
+                  assert w[0]==(bytes([1,38,3]),bytes([0,1,0]))
+                  assert [code(x) for x in w]==([806,488,488] if e['Name'] in ('unselected','dungeon-select') else [806,488,488,733]),e['Name']
+                  return
+              request=base64.b64decode(e['Body']);npc=str(int.from_bytes(request[1:5],'little'))
+              a,b=state(before,id),state(after,id)
+              colors=a['npc_favor_cn'][npc].get('colors') or [0]*4
+              for i,c in zip(request[6::2],request[7::2]):colors[i]=c
+              if any(colors):a['npc_favor_cn'][npc]['colors']=colors
+              else:a['npc_favor_cn'][npc].pop('colors',None)
+              if reset:
+                  # Original disconnect may independently persist public Town resume.
+                  a.pop('last_public_town',None);b.pop('last_public_town',None)
+              assert a==b,(e.get('Name','reset'),a,b)
+              assert before['Accounts']==after['Accounts'] and before['Documents']==after['Documents']
+              assert before['Globals']==after['Globals']
+              assert {i:r for i,r in rows(before).items() if i!=id}=={i:r for i,r in rows(after).items() if i!=id}
+              if not reset:
+                  assert [wire(f) for f in e['Frames']]==[(bytes([1,38,3]),bytes([1])+request)]
+              else:
+                  assert e['Blocked'] and state(e['Reconnect'],id)['npc_favor_cn']==state(after,id)['npc_favor_cn']
+                  assert not any(code(wire(f)) in (806,733,488) for f in e['Peer'])
+          for d in (src,rust):
+              assert d['Complete'] and d['SourceCommit']==os.environ['SOURCE_COMMIT'] and d['RustCommit']==os.environ['RUST_COMMIT'] and len(d['Cases'])==19
+              for e in d['Cases']:check(e)
+              check(d['Reset'],True)
+          for a,b in zip(src['Cases'],rust['Cases']):
+              assert (a['Name'],a['Role'],a['Body'],a['Success'],a['Fault'])==(b['Name'],b['Role'],b['Body'],b['Success'],b['Fault'])
+              assert [wire(f) for f in a['Frames']]==[wire(f) for f in b['Frames']]
+              assert a['After']['Revision']-a['Before']['Revision']==b['After']['Revision']-b['Before']['Revision']
+              if a['Role']:assert state(a['After'],a['Role'])['npc_favor_cn']==state(b['After'],b['Role'])['npc_favor_cn']
+          assert wire(src['Reset']['Reselect'])==wire(rust['Reset']['Reselect'])
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':19,'reset':1,'scope':'C806 operation 1 only: source palette and exact denial; no gifts or challenge credit','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
+          print('NATIVE_NPC_FAVOR_APPEARANCE_INDEPENDENT_PASS',proof)
+          PY
+          printf '%s\n' "NATIVE_NPC_FAVOR_APPEARANCE_FOCUSED_PASS source=$SOURCE_COMMIT rust=$RUST_COMMIT" > "$evidence/result.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-npc-favor-appearance-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/npc-favor-appearance
+          if-no-files-found: error

@@ -76,9 +76,9 @@ fn rule(item: i64) -> Result<Option<Rule>, StoreError> {
         .map(|i| rows[i]))
 }
 #[derive(Clone, Copy)]
-struct Line {
-    slot: u16,
-    count: u32,
+pub(crate) struct Line {
+    pub(crate) slot: u16,
+    pub(crate) count: u32,
 }
 fn parse(body: &[u8]) -> Option<Vec<Line>> {
     let count = usize::from(*body.get(8)?);
@@ -118,10 +118,12 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
 pub(crate) struct Outcome {
     pub saved: Option<PreparedSessionCommand>,
     pub packets: Vec<EntryPacket>,
+    pub update_roster: bool,
 }
 fn reject() -> Outcome {
     Outcome {
         saved: None,
+        update_roster: false,
         packets: vec![packet(1, 22, vec![0, 20, 0])],
     }
 }
@@ -159,7 +161,7 @@ fn crafting(state: &Value) -> Result<Vec<(i32, CraftState)>, StoreError> {
         .collect()
 }
 /// The source JSON object removes an entry without swapping a survivor.
-fn preserve_order(before: &Value, after: &mut Value) {
+pub(crate) fn preserve_order(before: &Value, after: &mut Value) {
     if let (Some(old), Some(new)) = (before.as_object(), after.as_object_mut()) {
         let mut ordered = serde_json::Map::new();
         for (key, previous) in old {
@@ -172,12 +174,23 @@ fn preserve_order(before: &Value, after: &mut Value) {
         *new = ordered;
     }
 }
+#[cfg(test)]
 pub(crate) fn execute(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
     current_owner: bool,
     body: &[u8],
     now: i64,
+) -> Result<Outcome, StoreError> {
+    execute_with_terranium(store, selected, current_owner, body, now, None)
+}
+pub(crate) fn execute_with_terranium(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    current_owner: bool,
+    body: &[u8],
+    now: i64,
+    terranium: Option<&crate::terranium_sale::Context<'_>>,
 ) -> Result<Outcome, StoreError> {
     let Some(selected) = selected.filter(|_| current_owner) else {
         return Ok(reject());
@@ -206,12 +219,23 @@ pub(crate) fn execute(
     };
     let mut state = fresh.state()?;
     let mut bag = crate::period_inventory::effective_inventory(&state, now);
-    // Until the actual trading window authority is implemented, the special
-    // stone must never be eligible for ordinary fallback pricing.
+    // The real trading window is a separate source branch. Never substitute
+    // the ordinary generic price for the stone.
     if bag
         .iter()
         .any(|i| i.1 == 10158700 && lines.iter().any(|l| i.0 == i32::from(l.slot)))
     {
+        if let Some(context) = terranium
+            && let Some(saved) = crate::terranium_sale::execute(
+                store, &snapshot, physical, &fresh, context, body, &lines,
+            )?
+        {
+            let gold = saved.character.state()?["gold"]
+                .as_i64()
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or_else(invalid)?;
+            return Ok(sold(saved, &lines, gold, true));
+        }
         return terranium_denied();
     }
     let crafts = match crafting(&state) {
@@ -317,18 +341,22 @@ pub(crate) fn execute(
         }
         Err(e) => return Err(e),
     };
+    Ok(sold(saved, &lines, (gold + total) as u32, false))
+}
+fn sold(saved: PreparedSessionCommand, lines: &[Line], gold: u32, update_roster: bool) -> Outcome {
     let mut ack = vec![1];
-    ack.extend(((gold + total) as u32).to_le_bytes());
+    ack.extend(gold.to_le_bytes());
     ack.extend((lines.len() as u32).to_le_bytes());
     for line in lines {
         ack.push(0);
         ack.extend(line.slot.to_le_bytes());
         ack.extend(line.count.to_le_bytes());
     }
-    Ok(Outcome {
+    Outcome {
         saved: Some(saved),
         packets: vec![packet(1, 22, ack)],
-    })
+        update_roster,
+    }
 }
 /// Source sends ACK first. A later N13 generation/send failure cannot undo the
 /// already adopted durable row or Gold credit.

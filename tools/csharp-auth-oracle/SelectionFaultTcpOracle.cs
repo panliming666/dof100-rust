@@ -47,6 +47,40 @@ internal static class NativeSelectionFaultTcpOracle
             var updated=JsonSerializer.Deserialize(accountState.ToJsonString(),original.GetType())!;
             typeof(CharStore).GetMethod("SaveAdventureData",Private)!.Invoke(store,[owner,updated]);
         }
+        if(stage is "Perks" or "LegacyFragments" or "GraveDocument"){
+            var current=Rows(db).Single(r=>r.Id==id);
+            var targetState=JsonNode.Parse(current.StateJson)!.AsObject();
+            // Keep the highest-level delivery unrelated to these three failures.
+            targetState["level100_highest_mail_sent"]=true;
+            if(stage=="Perks"){
+                targetState["fatigue_day"]=CharStore.FatigueDay(DateTimeOffset.UtcNow);
+                targetState["fatigue_limit"]=156;targetState["fatigue"]=156;
+                targetState.Remove("gm_room_fatigue");targetState.Remove("solo_black_diamond");
+            }
+            if(stage=="LegacyFragments"){
+                var bag=targetState["inventory"]!.AsArray();
+                if(bag.Any(e=>e![0]!.GetValue<int>()==121))throw new InvalidDataException("legacy fragment spare slot unavailable");
+                bag.Add(new JsonArray(121,490017334,2));
+            }
+            Replace(store,current with{StateJson=targetState.ToJsonString()});
+            if(stage=="Perks"){
+                var next=File(store).GetType().GetMethod("StageRoster")!.Invoke(File(store),null)!;
+                var settings=JsonSerializer.SerializeToNode(Property(store,"RoomControl")) as JsonObject??new JsonObject();
+                settings[owner]=new JsonObject{["Amount"]=32,["Revision"]=Guid.Parse("d378ab59-60d6-4480-8b99-c84910668f60")};
+                var property=next.GetType().GetProperty("RoomControl")!;
+                property.SetValue(next,JsonSerializer.Deserialize(settings.ToJsonString(),property.PropertyType));
+                typeof(CharStore).GetMethod("SaveFile",Private)!.Invoke(store,[next]);
+            }
+            if(stage=="GraveDocument"){
+                var bytes=store.ReadNativeDocument("auction-mailbox");
+                var document=bytes==null?new JsonObject{["Mails"]=new JsonArray()}:JsonNode.Parse(bytes)!.AsObject();
+                var day=DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber;
+                var festivalAccount=NativeFestivalOracle.FullAccount(new JsonObject{["Grave"]=new JsonObject{["Week"]=(day-3)/7,["Due"]=new JsonObject{[id.ToString()]=new JsonObject{["Amount"]=25,["Jar"]=490020889}}}});
+                document["Festivals"]??=new JsonObject();
+                document["Festivals"]![owner]=festivalAccount;
+                store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(document));
+            }
+        }
         if(stage=="GuildSave"){
             var period=GuildCN.Period(DateTimeOffset.UtcNow);
             var member=new GuildMember(Guild:71,Login:-1,Week:period.Week,Month:period.Month,Points:17,Monthly:23,ScrollDay:period.Day);
@@ -75,7 +109,7 @@ internal static class NativeSelectionFaultTcpOracle
             operations.Add(new{Kind=closed?"close-exchange":"exchange",Request=request,Responses=frames,Now=now,Tick=tick});return closed;}
         async Task Exit(NetworkStream wire){await Exchange(wire,3,[0],1);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));if(await wire.ReadAsync(new byte[1],timeout.Token)!=0)throw new InvalidDataException("original fault C3 did not retire");}
         void Checkpoint(string label){var w=World(db);operations.Add(new{Kind="checkpoint",Label=label,w.Revision,w.Globals,Rows=Rows(db),Documents=Documents(db),Attempts=Attempts(db),WorldSaves=Saves(db),Now=Now(),Tick=Environment.TickCount64});}
-        void Fault(bool enabled){if(enabled){string table=rejectDocument?"cn100_documents":worldFault?"cn100_world":"cn100_characters";string where=rejectDocument?"OLD.document_key='auction-mailbox'":worldFault?predicate:$"OLD.character_id={id} AND ({predicate})";Sql(db,$"CREATE TRIGGER selection_native_fault BEFORE UPDATE ON {table} FOR EACH ROW BEGIN IF {where} THEN INSERT INTO selection_native_fault_attempts VALUES('attempt'); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual native C4 independent save rejected'; END IF; END");}else Sql(db,"DROP TRIGGER IF EXISTS selection_native_fault");operations.Add(new{Kind=enabled?"fault-on":"fault-off",Now=Now(),Tick=Environment.TickCount64});}
+        void Fault(bool enabled){if(enabled){string table=rejectDocument?"cn100_documents":worldFault?"cn100_world":"cn100_characters";string where=rejectDocument?(stage=="GraveDocument"?$"OLD.document_key='auction-mailbox' AND JSON_EXTRACT(OLD.payload,'$.Festivals.{owner}.Grave.Due.\"{id}\"') IS NOT NULL AND JSON_EXTRACT(NEW.payload,'$.Festivals.{owner}.Grave.Due.\"{id}\"') IS NULL":"OLD.document_key='auction-mailbox'"):worldFault?predicate:$"OLD.character_id={id} AND ({predicate})";Sql(db,$"CREATE TRIGGER selection_native_fault BEFORE UPDATE ON {table} FOR EACH ROW BEGIN IF {where} THEN INSERT INTO selection_native_fault_attempts VALUES('attempt'); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual native C4 independent save rejected'; END IF; END");}else Sql(db,"DROP TRIGGER IF EXISTS selection_native_fault");operations.Add(new{Kind=enabled?"fault-on":"fault-off",Now=Now(),Tick=Environment.TickCount64});}
         async Task Restart(){auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();store=new CharStore(fixture.Config,log,dir);pending=new AuthPending();auth=new AuthHttpHost(store,log,pending);stop=new CancellationTokenSource();authLoop=auth.RunAsync(stop.Token);listener=new TcpListener(IPAddress.Loopback,0);listener.Start();game=new GameServer(fixture.Config,store,log,pending);gameLoop=game.RunAsync(listener,stop.Token);operations.Add(new{Kind="restart-host",Now=Now(),Tick=Environment.TickCount64});}
         bool firstClosed=false;
         try{

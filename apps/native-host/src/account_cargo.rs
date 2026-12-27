@@ -204,13 +204,39 @@ pub fn plan_capacity(
     if gold < gold_cost {
         return Ok(None);
     }
-    if snapshot
-        .globals
-        .get("AccountFixedMaterialBlocks")
-        .and_then(|v| v.get(&row.account_id))
-        .is_some()
-    {
-        return Ok(None);
+    let legacy_fixed = crate::legacy_fixed::blocked(&snapshot.globals, &row.account_id);
+    if legacy_fixed {
+        // Never consume a blocked archive's original fixed material or
+        // manufacture a shared pool. This narrow source gold-only admission
+        // also requires an established account Cera wallet and matching
+        // physical role mirrors; other legacy wallets still need source audit.
+        if material != 0 || !crate::legacy_fixed::eligible_row(snapshot, row)? {
+            return Ok(None);
+        }
+        let Some(cera) = snapshot.globals["AccountCera"][&row.account_id]
+            .as_i64()
+            .filter(|value| (0..=i64::from(i32::MAX)).contains(value))
+        else {
+            return Ok(None);
+        };
+        for member in &snapshot.characters {
+            let state = member.state()?;
+            let actual = match state.get("cera") {
+                None | Some(Value::Null) => 0,
+                Some(value) => {
+                    let Some(value) = value
+                        .as_i64()
+                        .filter(|value| (0..=i64::from(i32::MAX)).contains(value))
+                    else {
+                        return Ok(None);
+                    };
+                    value
+                }
+            };
+            if actual != cera {
+                return Ok(None);
+            }
+        }
     }
     let projected = crate::selection_switch::commit_view(snapshot, row)?;
     let mut bag = crate::tutorial_flags::inventory(&projected, now);
@@ -253,17 +279,21 @@ pub fn plan_capacity(
     let mut before_view = row.clone();
     // With a positive shared pool the Source logical row already contains
     // its transient fixed cells; otherwise preserve the literal-key gate.
-    let has_pool = snapshot.globals["AccountFixedMaterials"][&row.account_id]["Counts"]
-        .as_array()
-        .ok_or_else(invalid)?
-        .iter()
-        .any(|n| n.as_i64().is_some_and(|v| v > 0));
+    let has_pool = if legacy_fixed {
+        false
+    } else {
+        snapshot.globals["AccountFixedMaterials"][&row.account_id]["Counts"]
+            .as_array()
+            .ok_or_else(invalid)?
+            .iter()
+            .any(|n| n.as_i64().is_some_and(|v| v > 0))
+    };
     if has_pool {
         before_view.state_json = projected.to_string();
     }
     let mut next =
         crate::skill_switch_projection::prune_missing_on_commit(&before_view, &next, now)?;
-    if let Some(rows) = next["inventory"].as_array_mut() {
+    if !legacy_fixed && let Some(rows) = next["inventory"].as_array_mut() {
         rows.retain(|r| {
             !r.get(0)
                 .and_then(Value::as_i64)
@@ -280,6 +310,8 @@ pub fn plan_capacity(
     capacities.insert(row.account_id.clone(), json!(after));
     let mut character = row.clone();
     character.state_json = next.to_string();
+    crate::legacy_fixed::preserve_globals(&snapshot.globals, &globals)?;
+    crate::legacy_fixed::preserve_row(&snapshot.globals, row, &character)?;
     Ok(Some(CapacityPlan { character, globals }))
 }
 
@@ -333,11 +365,18 @@ pub fn execute_capacity(
         Ok(None) | Err(StoreError::InvalidRecord) => return Ok(reject()),
         Err(error) => return Err(error),
     };
-    let prepared =
-        match store.save_native_world_stage(&snapshot, &plan.character, &plan.globals, true) {
-            Ok(saved) => saved,
-            Err(_) => return Ok(reject()),
-        };
+    // The original no-Cera-delta capacity commit still reconciles historical
+    // wallets in the same durable world transaction. A separately admitted
+    // isolated legacy gold-only plan must retain its existing guard and mode.
+    let saved = if crate::legacy_fixed::blocked(&snapshot.globals, &row.account_id) {
+        store.save_native_world_stage(&snapshot, &plan.character, &plan.globals, true)
+    } else {
+        store.save_native_account_capacity_stage(&snapshot, &plan.character, &plan.globals)
+    };
+    let prepared = match saved {
+        Ok(saved) => saved,
+        Err(_) => return Ok(reject()),
+    };
     let bag = crate::inventory::main_bag_body(&prepared.snapshot, &prepared.character, now)?;
     let cargo = account_cargo_body(&prepared.snapshot, &prepared.character, now)?;
     Ok(CapacityResult {

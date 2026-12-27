@@ -373,3 +373,18 @@ mod notice_prefetch_proof;
 
 #[path = "receipt_lexical_proof.rs"]
 mod receipt_lexical_proof;
+
+#[path = "weekly_mail_proof.rs"]
+mod weekly_mail_proof;
+
+#[path = "capacity_wallet_cas_proof.rs"]
+mod capacity_wallet_cas_proof;
+
+#[path = "mail_state_proof.rs"]
+mod mail_state_proof;
+
+#[path = "mail_null_proof.rs"]
+mod mail_null_proof;
+
+#[path = "mail_silent_proof.rs"]
+mod mail_silent_proof;

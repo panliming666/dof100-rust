@@ -44,7 +44,7 @@ var game=new GameServer(cfg,store,log,pending);
 var defaults=game.Activities.Read();
 var settings=game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
 var gameLoop=game.RunAsync(listener,stop.Token);
-var sessions=new List<object>();var cases=new List<object>();
+var sessions=new List<object>();var cases=new List<object>();var partyCases=new List<object>();
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 async Task<NativeClient> Open(string account,string label)
 {
@@ -82,6 +82,18 @@ async Task Case(NativeClient c,string label,string title,ushort op,byte[] body)
     byte[][] scoped=op is 4 or 7 ? [] : frames.Where(f=>f[0]==0&&(Opcode(f) is 2 or 6 or 22 or 23 or 24)).ToArray();
     cases.Add(new{Name=title,Label=label,Opcode=op,Body=body,Now=now,Frames=scoped,Before=before,After=after});
 }
+byte[] PartyRequest(int target,byte kind=0,uint context=12){var b=new byte[13];BitConverter.GetBytes((ushort)target).CopyTo(b,0);b[2]=kind;BitConverter.GetBytes(kind==15?0u:context).CopyTo(b,3);return b;}
+byte[] PartyRefuse(int owner,uint choice=1,ushort? longReason=null){var b=new byte[longReason.HasValue?9:7];BitConverter.GetBytes((ushort)owner).CopyTo(b,0);BitConverter.GetBytes(longReason.HasValue?0u:choice).CopyTo(b,3);if(longReason.HasValue)BitConverter.GetBytes(longReason.Value).CopyTo(b,7);return b;}
+async Task PartyCase(NativeClient client,string label,string name,ushort opcode,byte[] body,params (byte Class,ushort Op)[] expected)
+{
+    var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
+    var frames=opcode==637?await client.Probe():await client.Exchange(opcode,body);
+    var after=Capture();
+    var scoped=frames.Where(f=>f[0]==0&&Opcode(f) is 7 or 8 or 9 || f[0]==1&&Opcode(f) is 10 or 11).ToArray();
+    if(!scoped.Select(f=>(f[0],Opcode(f))).SequenceEqual(expected))throw new InvalidDataException($"Party source {name}: {string.Join(",",scoped.Select(f=>$"{f[0]}:{Opcode(f)}:{Convert.ToHexString(f.AsSpan(16))}"))}");
+    if(opcode is 10 or 11 or 637 && JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidDataException($"Party source {name}: unexpected SQL commit");
+    partyCases.Add(new{Name=name,Label=label,Opcode=opcode,Body=body,Now=now,Frames=scoped,Before=before,After=after});
+}
 try
 {
     using var owner=await Open("tcp_account","owner");
@@ -118,10 +130,57 @@ try
     await Case(reconnect,"reconnect","owner-reconnect-public",36,Area(38,0,622,196));
     await Case(alien,"alien","alien-receives-reconnect",637,[]);
     await Case(privatePeer,"private","private-final-none",637,[]);
+
+    await PartyCase(reconnect,"reconnect","menu-existing-public-peer",10,PartyRequest(foreign.Id,15),(0,7),(1,10));
+    await PartyCase(alien,"alien","menu-does-not-invite",637,[]);
+    await PartyCase(privatePeer,"private","private-origin-denied",10,PartyRequest(foreign.Id),(1,10));
+    await PartyCase(reconnect,"reconnect","self-denied",10,PartyRequest(row.Id),(1,10));
+    var malformed=PartyRequest(foreign.Id);malformed[9]=1;
+    await PartyCase(reconnect,"reconnect","malformed-denied",10,malformed,(1,10));
+    await PartyCase(reconnect,"reconnect","unknown-target-denied",10,PartyRequest(ushort.MaxValue),(1,10));
+    await PartyCase(reconnect,"reconnect","public-invite",10,PartyRequest(foreign.Id),(1,10));
+    await PartyCase(alien,"alien","public-invite-delivery",637,[],(0,7));
+    await PartyCase(reconnect,"reconnect","same-origin-renews",10,PartyRequest(foreign.Id,0,18),(1,10));
+    await PartyCase(alien,"alien","renewal-delivery",637,[],(0,7));
+    await PartyCase(privatePeer,"private","sibling-public",36,Area(38,0,631,202));
+    await PartyCase(privatePeer,"private","same-account-denied",10,PartyRequest(row.Id),(1,10));
+    await PartyCase(privatePeer,"private","competing-inviter-denied",10,PartyRequest(foreign.Id),(1,10));
+    await PartyCase(alien,"alien","wrong-inviter-does-not-consume",11,PartyRefuse(sibling.Id),(1,11));
+    await PartyCase(alien,"alien","long-refusal133",11,PartyRefuse(row.Id,longReason:133),(1,11));
+    await PartyCase(reconnect,"reconnect","long-refusal-delivery",637,[],(0,8));
+    await PartyCase(privatePeer,"private","no-competing-invite-or-refusal",637,[]);
+    await PartyCase(alien,"alien","duplicate-refusal-expired",11,PartyRefuse(row.Id),(1,11));
+    await PartyCase(reconnect,"reconnect","new-invite",10,PartyRequest(foreign.Id),(1,10));
+    await PartyCase(alien,"alien","new-invite-delivery",637,[],(0,7));
+    await PartyCase(alien,"alien","compact-refusal1",11,PartyRefuse(row.Id),(1,11));
+    await PartyCase(reconnect,"reconnect","compact-refusal-delivery",637,[],(0,8));
+    await PartyCase(reconnect,"reconnect","invite-before-private",10,PartyRequest(foreign.Id),(1,10));
+    await PartyCase(alien,"alien","invite-before-private-delivery",637,[],(0,7));
+    await PartyCase(alien,"alien","target-moves-private",36,Area(38,1,450,234));
+    await PartyCase(alien,"alien","different-area-refusal-consumes",11,PartyRefuse(row.Id),(1,11));
+    await PartyCase(alien,"alien","target-moves-back",36,Area(38,0,630,200));
+    await PartyCase(alien,"alien","late-refusal-no-pending",11,PartyRefuse(row.Id),(1,11));
+    await PartyCase(reconnect,"reconnect","invite-before-timeout",10,PartyRequest(foreign.Id),(1,10));
+    await PartyCase(alien,"alien","invite-before-timeout-delivery",637,[],(0,7));
+    await Task.Delay(TimeSpan.FromSeconds(61));
+    await PartyCase(alien,"alien","actual-60s-timeout",11,PartyRefuse(row.Id),(1,11));
+    await PartyCase(reconnect,"reconnect","expired-no-refusal-delivery",637,[]);
+    await PartyCase(privatePeer,"private","independent-invite-before-disconnect",10,PartyRequest(foreign.Id),(1,10));
+    await PartyCase(alien,"alien","disconnect-invite-delivery",637,[],(0,7));
+    privatePeer.Dispose();
+    for(int i=0;i<100&&game.IsOnline(sibling.Id);i++)await Task.Delay(20);
+    if(game.IsOnline(sibling.Id))throw new InvalidDataException("Source disconnected inviter still online");
+    await PartyCase(alien,"alien","disconnected-inviter-expired",11,PartyRefuse(sibling.Id),(1,11));
+    await PartyCase(reconnect,"reconnect","new-invite-after-disconnect",10,PartyRequest(foreign.Id),(1,10));
+    await PartyCase(alien,"alien","new-invite-after-disconnect-delivery",637,[],(0,7));
+    await PartyCase(alien,"alien","new-invite-refusal",11,PartyRefuse(row.Id),(1,11));
+    await PartyCase(reconnect,"reconnect","new-invite-refusal-delivery",637,[],(0,8));
+
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=27||sessions.Count!=4)throw new InvalidDataException("Source town fixture incomplete");
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Sessions=sessions,Cases=cases,Owner=row.Id,Sibling=sibling.Id,Foreign=foreign.Id,Complete=true}));
+if(cases.Count!=27||partyCases.Count!=39||sessions.Count!=4)throw new InvalidDataException("Source town fixture incomplete");
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Sessions=sessions,Cases=cases,PartyCases=partyCases,Owner=row.Id,Sibling=sibling.Id,Foreign=foreign.Id,Complete=true}));
+Console.WriteLine($"CSHARP_PARTY_INVITATION_SOURCE_PASS cases={partyCases.Count} actual-expiry=true SQL=actual TCP=actual");
 Console.WriteLine($"CSHARP_TOWN_PRESENCE_SOURCE_PASS cases={cases.Count} SQL=actual TCP=actual source={Pin} rust={rust}");
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);

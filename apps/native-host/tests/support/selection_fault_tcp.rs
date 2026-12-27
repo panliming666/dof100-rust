@@ -54,15 +54,15 @@ fn http(address: SocketAddr, body: &[u8]) -> Vec<u8> {
     stream.read_to_end(&mut response).unwrap();
     response
 }
-fn frame(stream: &mut TcpStream) -> Vec<u8> {
+fn frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     let mut header = [0u8; 16];
-    stream.read_exact(&mut header).unwrap();
+    stream.read_exact(&mut header)?;
     let size = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
     assert!((16..=1_048_576).contains(&size));
     let mut frame = vec![0u8; size];
     frame[..16].copy_from_slice(&header);
-    stream.read_exact(&mut frame[16..]).unwrap();
-    frame
+    stream.read_exact(&mut frame[16..])?;
+    Ok(frame)
 }
 fn closed(stream: &mut TcpStream, stage: &str) {
     let mut byte = [0];
@@ -76,12 +76,31 @@ fn closed(stream: &mut TcpStream, stage: &str) {
         other => panic!("original C4 close boundary {stage}: {other:?}"),
     }
 }
-fn compare(stream: &mut TcpStream, source: &Value, stage: &str, index: usize) -> usize {
+fn compare(
+    stream: &mut TcpStream,
+    source: &Value,
+    stage: &str,
+    index: usize,
+    store: &NativeMysqlStore,
+    owner: &str,
+) -> usize {
     let frames = source.as_array().unwrap();
     for (n, expected) in frames.iter().enumerate() {
+        let expected = bytes(expected);
+        let actual=frame(stream).unwrap_or_else(|error| {
+            let snapshot=store.account_snapshot(owner).unwrap();
+            let rows=snapshot.characters.iter().map(|row| {
+                let state=row.state().unwrap();
+                let guard=dof100_native_host::town_entry::validate_ordinary_entry_character_with_switch(row);
+                serde_json::json!({"id":row.id,"fatigue":state["fatigue"],"limit":state["fatigue_limit"],
+                    "gm_room_fatigue":state["gm_room_fatigue"],"solo_black_diamond":state["solo_black_diamond"],
+                    "ordinary_entry_guard":format!("{guard:?}")})
+            }).collect::<Vec<_>>();
+            panic!("native C4 fault {stage} step{index} frame{n} expected=({},{}) read={error:?} revision={} actual_rows={rows:?}",expected[0],u16::from_le_bytes(expected[1..3].try_into().unwrap()),snapshot.revision)
+        });
         packet_support::compare(
-            frame(stream),
-            &bytes(expected),
+            actual,
+            &expected,
             &format!("native C4 fault {stage} step{index} frame{n}"),
         );
     }
@@ -97,7 +116,7 @@ fn actual_csharp_selection_independent_faults_native_tcp() {
         .unwrap();
     assert_eq!(cases.len(), 11);
     for case in cases {
-        run(case);
+        run(case, true);
     }
 }
 #[test]
@@ -109,9 +128,52 @@ fn actual_csharp_selection_additional_faults_native_tcp() {
         .unwrap();
     assert_eq!(cases.len(), 7);
     for case in cases {
-        run(case);
+        run(case, true);
     }
 }
+#[test]
+#[ignore = "remaining actual C4 perk, fragment and grave document independent failures; GitHub Actions only"]
+fn actual_csharp_selection_remaining_faults_native_tcp() {
+    let source = source();
+    let cases = source["Game"]["SelectionFailures"]["RemainingTcpCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 3);
+    for case in cases {
+        if case["Stage"] == "Perks" {
+            let row: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
+            assert_eq!(
+                row.state().unwrap()["gm_room_fatigue"],
+                serde_json::json!({"extra":32,"baseLeft":156})
+            );
+            let guard =
+                dof100_native_host::town_entry::validate_ordinary_entry_character_with_switch;
+            assert!(
+                guard(&row).is_ok(),
+                "original successful native Perks ledger admitted"
+            );
+            for invalid in [
+                serde_json::json!("bad"),
+                serde_json::json!({"extra":"32","baseLeft":156}),
+                serde_json::json!({"extra":157,"baseLeft":156}),
+                serde_json::json!({"extra":32,"baseLeft":-1}),
+                serde_json::json!({"extra":32,"baseLeft":156,"spentAboveLimit":-1}),
+                serde_json::json!({"extra":32,"baseLeft":156,"unimplemented":true}),
+            ] {
+                let mut malformed = row.clone();
+                let mut state = malformed.state().unwrap();
+                state["gm_room_fatigue"] = invalid;
+                malformed.state_json = state.to_string();
+                assert!(
+                    guard(&malformed).is_err(),
+                    "unsupported fatigue ledger remains refused"
+                );
+            }
+        }
+        run(case, false);
+    }
+}
+
 // These four names belong only to this fixture's isolated test schema.
 // Clean them on unwind as well as success so one genuine assertion failure
 // cannot poison later independent source gates.
@@ -330,9 +392,16 @@ fn compare_document_clocks(
     }
     expected
 }
-
-fn run(case: &Value) {
+fn run(case: &Value, original_fault_set: bool) {
     let stage = case["Stage"].as_str().unwrap();
+    if !original_fault_set {
+        assert!(matches!(
+            stage,
+            "Perks" | "LegacyFragments" | "GraveDocument"
+        ));
+        let input: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+        assert_eq!(input.state().unwrap()["level100_highest_mail_sent"], true);
+    }
     let id = case["TargetId"].as_u64().unwrap() as u16;
     let (store, mut sql) = database();
     // Declared before the live hosts: they stop on unwind before cleanup.
@@ -403,7 +472,7 @@ fn run(case: &Value) {
             ),
             "connect" => {
                 let mut stream = connect(address);
-                compared += compare(&mut stream, &op["Responses"], stage, index);
+                compared += compare(&mut stream, &op["Responses"], stage, index, &store, &owner);
                 connection = Some(stream);
             }
             "send" | "exchange" | "close-exchange" => {
@@ -416,7 +485,7 @@ fn run(case: &Value) {
                     selections += 1;
                 }
                 if op["Responses"].is_array() {
-                    compared += compare(stream, &op["Responses"], stage, index);
+                    compared += compare(stream, &op["Responses"], stage, index, &store, &owner);
                 }
                 if op["Kind"] == "close-exchange" {
                     closed(stream, stage);
@@ -437,7 +506,13 @@ fn run(case: &Value) {
                 let (table, condition) = if case["RejectDocument"] == true {
                     (
                         "cn100_documents",
-                        "OLD.document_key='auction-mailbox'".to_owned(),
+                        if stage == "GraveDocument" {
+                            format!(
+                                "OLD.document_key='auction-mailbox' AND JSON_EXTRACT(OLD.payload,'$.Festivals.{owner}.Grave.Due.\"{id}\"') IS NOT NULL AND JSON_EXTRACT(NEW.payload,'$.Festivals.{owner}.Grave.Due.\"{id}\"') IS NULL"
+                            )
+                        } else {
+                            "OLD.document_key='auction-mailbox'".to_owned()
+                        },
                     )
                 } else if case["WorldFault"] == true {
                     (

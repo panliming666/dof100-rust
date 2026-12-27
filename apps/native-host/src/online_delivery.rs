@@ -65,7 +65,25 @@ impl SharedWriter {
                     "native output is closed",
                 ));
             }
-            writer.write_packet(key, body, compressed)
+            #[cfg(not(test))]
+            {
+                writer.write_packet(key, body, compressed)
+            }
+            #[cfg(test)]
+            {
+                let induced = source_transport_fixture::before_write(
+                    &self.socket,
+                    key,
+                    body,
+                    compressed,
+                    writer.next_sequence(),
+                );
+                let result = writer.write_packet(key, body, compressed);
+                if induced {
+                    source_transport_fixture::record_write(&result);
+                }
+                result
+            }
         };
         if result.is_err() {
             self.retire();
@@ -186,6 +204,41 @@ impl PeerEndpoint {
             state.adventure = None;
             state.rest_profile_tick = None;
         }
+    }
+    /// Source ShareChallenges sends the complete changed account list to
+    /// each currently bound sibling, not a per-role receipt or foreign peer.
+    pub(crate) fn share_day_challenges(
+        &self,
+        binding: &OwnerBinding,
+        body: &[u8],
+    ) -> io::Result<bool> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("online publication state"))?;
+        if state.binding.as_ref() != Some(binding) || self.writer.retired() {
+            return Ok(false);
+        }
+        let Some(cache) = state
+            .adventure
+            .as_mut()
+            .filter(|c| c.owner == binding.character)
+        else {
+            return Ok(false);
+        };
+        if cache.challenges == body {
+            return Ok(false);
+        }
+        self.writer.write_packet(
+            MessageKey {
+                class: 0,
+                opcode: 1763,
+            },
+            body,
+            false,
+        )?;
+        cache.challenges = body.to_vec();
+        Ok(true)
     }
     /// Only an unchanged-level account profile (including C4 and Journey coin
     /// materials) is admitted here. A changed adventure level needs the separate actor/
@@ -318,5 +371,112 @@ mod tests {
         a.join().unwrap();
         b.join().unwrap();
         assert_eq!(payloads.len(), 200);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod source_transport_fixture {
+    use super::*;
+    use std::net::SocketAddr;
+
+    struct WriteCut {
+        peer: SocketAddr,
+        remaining: usize,
+        key: MessageKey,
+        compressed: bool,
+        fired: bool,
+        actual_error: Option<io::ErrorKind>,
+        attempted_frame: Option<Vec<u8>>,
+    }
+
+    static CUT: Mutex<Option<WriteCut>> = Mutex::new(None);
+
+    pub(crate) fn arm(peer: SocketAddr, prefix_frames: usize, key: MessageKey, compressed: bool) {
+        assert!(peer.ip().is_loopback());
+        let mut slot = CUT.lock().unwrap();
+        assert!(slot.is_none());
+        *slot = Some(WriteCut {
+            peer,
+            remaining: prefix_frames,
+            key,
+            compressed,
+            fired: false,
+            actual_error: None,
+            attempted_frame: None,
+        });
+    }
+
+    pub(super) fn before_write(
+        socket: &TcpStream,
+        key: MessageKey,
+        body: &[u8],
+        compressed: bool,
+        sequence: u16,
+    ) -> bool {
+        let mut slot = CUT.lock().unwrap();
+        let Some(cut) = slot.as_mut() else {
+            return false;
+        };
+        if socket.peer_addr().ok() != Some(cut.peer) || cut.fired {
+            return false;
+        }
+        if cut.remaining > 0 {
+            cut.remaining -= 1;
+            return false;
+        }
+        assert_eq!(
+            key, cut.key,
+            "actual source C4 failed packet key and ordinal"
+        );
+        assert_eq!(
+            compressed, cut.compressed,
+            "actual source C4 transport type"
+        );
+        // Break the real accepted socket's write side; the original
+        // NativeServerWriter still attempts the OS write. Production builds
+        // do not contain this state or any control entry point.
+        cut.attempted_frame = Some(
+            dof100_wire::encode_native_server_packet(
+                key,
+                if compressed { 0 } else { sequence },
+                body,
+                compressed,
+            )
+            .unwrap(),
+        );
+        socket.shutdown(Shutdown::Write).unwrap();
+        cut.fired = true;
+        true
+    }
+
+    pub(super) fn record_write(result: &io::Result<()>) {
+        let mut slot = CUT.lock().unwrap();
+        let cut = slot.as_mut().unwrap();
+        assert!(cut.fired);
+        cut.actual_error = Some(
+            result
+                .as_ref()
+                .expect_err("OS write must actually fail")
+                .kind(),
+        );
+    }
+
+    pub(crate) fn reset() {
+        if let Ok(mut slot) = CUT.lock() {
+            *slot = None;
+        }
+    }
+
+    pub(crate) fn finish() -> (io::ErrorKind, Vec<u8>) {
+        let cut = CUT
+            .lock()
+            .unwrap()
+            .take()
+            .expect("test transport cut armed");
+        assert!(cut.fired && cut.remaining == 0);
+        (
+            cut.actual_error.expect("actual socket write result"),
+            cut.attempted_frame.expect("actual encoded attempted frame"),
+        )
     }
 }

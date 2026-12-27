@@ -2,7 +2,7 @@ name: Native public town presence source parity
 
 on:
   push:
-    branches: ['ci/online-writer-town-presence-*', 'integration/prd-*-candidate-*']
+    branches: ['ci/online-writer-town-presence-*', 'ci/party-invitation-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-town-presence-oracle/**'
@@ -96,8 +96,10 @@ jobs:
           export CSHARP_TOWN_PRESENCE_JSON="$evidence/source.json"
           export RUST_TOWN_PRESENCE_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-town-presence-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_TOWN_PRESENCE_JSON" 2>&1 | tee "$evidence/source.log"
+          grep -F 'CSHARP_PARTY_INVITATION_SOURCE_PASS cases=39 actual-expiry=true SQL=actual TCP=actual' "$evidence/source.log"
           grep -F 'CSHARP_TOWN_PRESENCE_SOURCE_PASS cases=27 SQL=actual TCP=actual' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test town_presence --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
+          grep -F 'NATIVE_PARTY_INVITATION_PASS cases=39 actual-source-expiry=true SQL=actual TCP=actual no-membership=true' "$evidence/rust.log"
           grep -F 'NATIVE_TOWN_PRESENCE_PASS cases=27' "$evidence/rust.log"
           python3 - <<'PY'
           import base64,hashlib,json,os,zlib
@@ -136,7 +138,33 @@ jobs:
                       assert keys==[22] and int.from_bytes(body(b['Frames'][0])[1][:2],'little')==src['Owner']
                   else:
                       assert keys==[]
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':27,'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
+          assert len(src['PartyCases'])==len(rust['PartyCases'])==39
+          checks={}
+          for a,b in zip(src['PartyCases'],rust['PartyCases']):
+              assert a['Name']==b['Name'] and a['Label']==b['Label']
+              assert [body(f) for f in a['Frames']]==[body(f) for f in b['Frames']]
+              frames=[body(f) for f in b['Frames']]
+              assert all(key!=b'\x00\x09\x00' for key,_ in frames)
+              if a['Opcode'] in (10,11,637):
+                  assert a['Before']==a['After'] and b['Before']==b['After']
+              checks[a['Name']]=(a,frames)
+          def check(name, expected):
+              assert checks[name][1]==expected,(name,checks[name][1])
+          owner=src['Owner'].to_bytes(2,'little'); foreign=src['Foreign'].to_bytes(2,'little')
+          check('menu-existing-public-peer',[(b'\x00\x07\x00',foreign+b'\x0f'+bytes(4)+b'\xff\xff'),(b'\x01\x0a\x00',b'\x01')])
+          for name in ('private-origin-denied','self-denied','malformed-denied','unknown-target-denied','same-account-denied','competing-inviter-denied'):
+              check(name,[(b'\x01\x0a\x00',b'\x00\x12\x00\x00')])
+          for name in ('wrong-inviter-does-not-consume','duplicate-refusal-expired','different-area-refusal-consumes','late-refusal-no-pending','actual-60s-timeout','disconnected-inviter-expired'):
+              check(name,[(b'\x01\x0b\x00',b'\x00\x15\x00\x00')])
+          for name in ('long-refusal133','compact-refusal1','new-invite-refusal'):
+              check(name,[(b'\x01\x0b\x00',b'\x01'+owner+b'\x00')])
+          check('long-refusal-delivery',[(b'\x00\x08\x00',foreign+b'\x00'+(133).to_bytes(4,'little'))])
+          check('compact-refusal-delivery',[(b'\x00\x08\x00',foreign+b'\x00'+(1).to_bytes(4,'little'))])
+          assert checks['actual-60s-timeout'][0]['Now']-checks['invite-before-timeout'][0]['Now']>=60000
+          for name in ('public-invite-delivery','renewal-delivery','new-invite-delivery','new-invite-after-disconnect-delivery'):
+              key,payload=checks[name][1][0]
+              assert key==b'\x00\x07\x00' and len(payload)==17 and payload[:7]==owner+bytes(5) and payload[9:11]==(100).to_bytes(2,'little')
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':27,'party_cases':39,'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
           rust_path.with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_TOWN_PRESENCE_INDEPENDENT_PASS',proof)
           PY

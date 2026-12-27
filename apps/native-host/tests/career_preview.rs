@@ -3,6 +3,7 @@ use dof100_native_host::{
     auth::{AuthService, PendingLogins},
     auth_http::HostClock,
     game::{NativeGameConfig, NativeGameServer},
+    journey_schedule::JourneySchedule,
     store::{AccountRecord, CharacterRecord, NativeMysqlConfig, NativeMysqlStore},
 };
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
@@ -34,9 +35,23 @@ fn connect(database: &str, password: &str) -> Conn {
     )
     .unwrap()
 }
+fn terranium_physical(sql: &mut Conn) -> Vec<Vec<String>> {
+    [
+        "SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value",
+        "SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value",
+        "SELECT CONCAT(revision,':',globals_json) FROM cn100_world ORDER BY singleton",
+        "SELECT CONCAT(document_key,':',revision,':',payload) FROM cn100_documents ORDER BY document_key",
+    ]
+    .into_iter()
+    .map(|query| sql.query(query).unwrap())
+    .collect()
+}
 fn seed(sql: &mut Conn, account: &AccountRecord, case: &Value) -> CharacterRecord {
     for table in ["cn100_documents", "cn100_characters", "cn100_accounts"] {
         sql.query_drop(format!("DELETE FROM {table}")).unwrap();
+    }
+    for doc in case["BeforeDocuments"].as_array().unwrap() {
+        sql.exec_drop("INSERT INTO cn100_documents(document_key,revision,payload) VALUES(:key,:revision,:payload)",params!{"key"=>doc["Key"].as_str().unwrap(),"revision"=>doc["Revision"].as_i64().unwrap(),"payload"=>doc["Raw"].as_str().unwrap()}).unwrap();
     }
     let character = row(&case["PhysicalBefore"]);
     sql.exec_drop(
@@ -49,6 +64,77 @@ fn seed(sql: &mut Conn, account: &AccountRecord, case: &Value) -> CharacterRecor
     sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,1,:row)",params!{"id"=>sibling.id,"owner"=>&sibling.account_id,"slot"=>sibling.slot,"name"=>&sibling.name,"row"=>serde_json::to_string(&sibling).unwrap()}).unwrap();
     sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>case["BeforeRevision"].as_i64().unwrap(),"globals"=>case["BeforeGlobals"].to_string()}).unwrap();
     character
+}
+fn documents(sql: &mut Conn) -> Value {
+    let docs: Vec<(String, i64, String)> = sql
+        .query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key")
+        .unwrap();
+    Value::Array(docs.into_iter().map(|(key,revision,payload)|json!({"Key":key,"Revision":revision,"Payload":serde_json::from_str::<Value>(&payload).unwrap(),"Raw":payload})).collect())
+}
+fn start_game(
+    listener: TcpListener,
+    store: Arc<NativeMysqlStore>,
+    pending: Arc<PendingLogins>,
+    now: u64,
+    schedule: Option<&JourneySchedule>,
+) -> NativeGameServer {
+    let config = NativeGameConfig {
+        public_address: Ipv4Addr::LOCALHOST,
+        relay_port: 20181,
+        roster_slots: 50,
+    };
+    if let Some(schedule) = schedule {
+        NativeGameServer::start_with_journey_schedule(
+            listener,
+            store,
+            pending,
+            config,
+            Arc::new(Clock(now)),
+            schedule.clone(),
+        )
+        .unwrap()
+    } else {
+        NativeGameServer::start_with_clock(listener, store, pending, config, Arc::new(Clock(now)))
+            .unwrap()
+    }
+}
+fn check_active_visibility(roster: &[Vec<u8>], source_selection: &Value) {
+    let native = roster
+        .iter()
+        .find(|f| f[0] == 0 && opcode(f) == 108)
+        .unwrap();
+    let source = source_selection
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(decode)
+        .find(|f| f[0] == 0 && opcode(f) == 108)
+        .unwrap();
+    let raw = |f: &[u8]| {
+        assert_eq!(f[15], 1);
+        let mut body = Vec::new();
+        flate2::read::ZlibDecoder::new(&f[16..])
+            .read_to_end(&mut body)
+            .unwrap();
+        body
+    };
+    let source_raw = raw(&source);
+    assert_eq!(
+        raw(native),
+        source_raw,
+        "real master-open source visibility"
+    );
+    let count = u16::from_le_bytes(source_raw[..2].try_into().unwrap()) as usize;
+    let ids = (0..count)
+        .map(|idx| {
+            let at = 2 + 15 * idx;
+            u16::from_le_bytes(source_raw[at..at + 2].try_into().unwrap())
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        ids.contains(&312) && ids.contains(&389),
+        "real visible Journey keys"
+    );
 }
 fn compare(packets: &[Vec<u8>], expected: &Value, label: &str) {
     let expected = expected.as_array().unwrap();
@@ -108,6 +194,11 @@ impl HostClock for Clock {
     fn unix_millis(&self) -> io::Result<u64> {
         Ok(self.0)
     }
+    // All source operations in the fixture share one civil-clock sample.
+    // Socket silence probes must not create artificial activity duration.
+    fn monotonic_millis(&self) -> io::Result<i64> {
+        Ok(1000)
+    }
 }
 fn frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     let mut header = [0; 16];
@@ -147,7 +238,13 @@ fn drain_to_idle(stream: &mut TcpStream) -> Vec<Vec<u8>> {
             {
                 break;
             }
-            Err(err) => panic!("unexpected TCP closure: {err}"),
+            Err(err) => panic!(
+                "unexpected TCP closure: {err}; exact emitted class/opcode prefix {:?}",
+                frames
+                    .iter()
+                    .map(|frame| (frame[0], opcode(frame)))
+                    .collect::<Vec<_>>()
+            ),
         }
         assert!(frames.len() < 1000);
     }
@@ -167,7 +264,7 @@ fn join(
     account: &AccountRecord,
     mac: &str,
     now: u64,
-) -> (TcpStream, u16) {
+) -> (TcpStream, u16, Vec<Vec<u8>>) {
     let auth = AuthService::new(store, pending);
     assert_eq!(
         auth.login(
@@ -195,11 +292,8 @@ fn join(
         &[&[0u8; 8][..], mac.as_bytes()].concat(),
     );
     request(&mut stream, &mut seq, 8, &[]);
-    assert!(
-        drain_to_idle(&mut stream)
-            .iter()
-            .any(|f| f[0] == 0 && opcode(f) == 2)
-    );
+    let roster = drain_to_idle(&mut stream);
+    assert!(roster.iter().any(|f| f[0] == 0 && opcode(f) == 2));
     eprintln!("native preview fixture select {mac}");
     request(&mut stream, &mut seq, 4, &[0, 0]);
     assert!(
@@ -207,7 +301,7 @@ fn join(
             .iter()
             .any(|f| f[0] == 1 && opcode(f) == 4 && f[16] == 1)
     );
-    (stream, seq)
+    (stream, seq, roster)
 }
 
 /// Except original town-resume bookkeeping, all physical role fields are
@@ -228,6 +322,14 @@ fn invariant(before: &CharacterRecord, after: &CharacterRecord, location: bool) 
 #[test]
 #[ignore = "pinned source career preview and real native TCP/MySQL parity; Actions only"]
 fn actual_csharp_career_preview() {
+    run_preview(false);
+}
+#[test]
+#[ignore = "actual pinned source active Journey preview and fresh client session on same server; Actions only"]
+fn actual_csharp_career_preview_master_live() {
+    run_preview(true);
+}
+fn run_preview(active_live: bool) {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_CAREER_PREVIEW_JSON").unwrap()).unwrap(),
     )
@@ -293,25 +395,30 @@ fn actual_csharp_career_preview() {
     }
     assert_eq!(gates, 10);
     let mut commands = 0;
+    let mut open_commands = 0;
+    let mut terranium_checks = [0; 2];
+    assert_eq!(source["TerraniumChecks"], 36);
     for case in source["Cases"].as_array().unwrap() {
         let character = seed(&mut sql, &account, case);
         let now = case["Now"].as_u64().unwrap() * 1000;
+        let schedule = if case["Settings"].is_null() {
+            None
+        } else {
+            let schedule = JourneySchedule::from_json(&case["Settings"].to_string()).unwrap();
+            assert!(schedule.enabled, "actual source master open setting");
+            Some(schedule)
+        };
         let pending = Arc::new(PendingLogins::default());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let game = NativeGameServer::start_with_clock(
+        let game = start_game(
             listener,
             store.clone(),
             pending.clone(),
-            NativeGameConfig {
-                public_address: Ipv4Addr::LOCALHOST,
-                relay_port: 20181,
-                roster_slots: 50,
-            },
-            Arc::new(Clock(now)),
-        )
-        .unwrap();
-        let (mut stream, mut seq) = join(
+            now,
+            schedule.as_ref(),
+        );
+        let (mut stream, mut seq, roster) = join(
             addr,
             store.clone(),
             pending.clone(),
@@ -323,16 +430,55 @@ fn actual_csharp_career_preview() {
             "native preview fixture selected variant {}",
             case["Variant"]
         );
+        if schedule.is_some() {
+            check_active_visibility(&roster, &case["SelectionFrames"]);
+        }
         for step in case["Steps"].as_array().unwrap() {
             let op = step["Opcode"].as_u64().unwrap() as u16;
             let body = decode(&step["Body"]);
             let before = store.account_snapshot(&account.id).unwrap();
+            let before_docs = documents(&mut sql);
             let label = format!("variant {} command {} C{op}", case["Variant"], commands);
             eprintln!("{label}");
+            let terranium_before =
+                matches!(op, 21 | 22 | 707 | 885).then(|| terranium_physical(&mut sql));
             request(&mut stream, &mut seq, op, &body);
             let frames = drain_to_idle(&mut stream);
             compare(&frames, &step["Frames"], &label);
+            if let Some(physical) = terranium_before {
+                let phase = match step["BeforeRuntime"]["Phase"].as_str().unwrap() {
+                    "DungeonSelect" => 0,
+                    "Dungeon" => 1,
+                    other => panic!("Unexpected preview phase {other}"),
+                };
+                assert_eq!(frames.len(), 1, "{label}");
+                assert_eq!(frames[0][0], 1, "{label}");
+                assert_eq!(opcode(&frames[0]), op, "{label}");
+                assert_eq!(&frames[0][16..], &[0, 20, 0], "{label}");
+                assert_eq!(
+                    terranium_physical(&mut sql),
+                    physical,
+                    "{label}: raw account, bag, world and documents unchanged"
+                );
+                terranium_checks[phase] += 1;
+            }
             let after = store.account_snapshot(&account.id).unwrap();
+            assert_eq!(
+                before_docs,
+                documents(&mut sql),
+                "native preview did not write any SQL document {label}"
+            );
+            assert_eq!(
+                step["DocumentsBefore"], step["DocumentsAfter"],
+                "source preview did not write any SQL document {label}"
+            );
+            assert_eq!(
+                step["ShownBefore"], step["ShownAfter"],
+                "source Shown unchanged {label}"
+            );
+            if schedule.is_some() {
+                open_commands += 1;
+            }
             let location = op == 42
                 || op == 16
                     && step["Runtime"]["Phase"] == "DungeonSelect"
@@ -375,25 +521,64 @@ fn actual_csharp_career_preview() {
             commands += 1;
         }
         let saved = store.account_snapshot(&account.id).unwrap();
+        let saved_docs = documents(&mut sql);
         drop(stream);
-        game.stop();
-        let pending = Arc::new(PendingLogins::default());
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let game = NativeGameServer::start_with_clock(
-            listener,
-            store.clone(),
-            pending.clone(),
-            NativeGameConfig {
-                public_address: Ipv4Addr::LOCALHOST,
-                relay_port: 20181,
-                roster_slots: 50,
-            },
-            Arc::new(Clock(now)),
-        )
-        .unwrap();
-        let (stream, _) = join(addr, store.clone(), pending, &account, "aabbccddee78", now);
+        // Keep the original persisted-process-restart test. A distinct test
+        // path verifies the original client's normal same-live-world relogin.
+        let (stream, roster, game) = if schedule.is_some() && active_live {
+            std::thread::sleep(Duration::from_millis(600));
+            let (stream, _, roster) = join(
+                addr,
+                store.clone(),
+                pending.clone(),
+                &account,
+                "aabbccddee78",
+                now,
+            );
+            (stream, roster, game)
+        } else {
+            game.stop();
+            let pending = Arc::new(PendingLogins::default());
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let game = start_game(
+                listener,
+                store.clone(),
+                pending.clone(),
+                now,
+                schedule.as_ref(),
+            );
+            let (stream, _, roster) =
+                join(addr, store.clone(), pending, &account, "aabbccddee78", now);
+            (stream, roster, game)
+        };
         let after = store.account_snapshot(&account.id).unwrap();
+        if schedule.is_some() {
+            let (frames, physical, docs) = if active_live {
+                (
+                    &case["RejoinFrames"],
+                    &case["RejoinPhysical"],
+                    &case["RejoinDocuments"],
+                )
+            } else {
+                (
+                    &case["RestartFrames"],
+                    &case["RestartPhysical"],
+                    &case["RestartDocuments"],
+                )
+            };
+            check_active_visibility(&roster, frames);
+            invariant(&row(&case["Final"]), &row(physical), true);
+            assert_eq!(
+                case["FinalDocuments"], *docs,
+                "source actual re-login document invariance"
+            );
+            assert_eq!(
+                saved_docs,
+                documents(&mut sql),
+                "native actual re-login document invariance"
+            );
+        }
         invariant(
             saved
                 .characters
@@ -411,7 +596,12 @@ fn actual_csharp_career_preview() {
         game.stop();
     }
     assert!(commands >= 80);
+    assert!(
+        open_commands >= 40,
+        "actual source/native master-open preview route"
+    );
+    assert_eq!(terranium_checks, [18, 18]);
     println!(
-        "NATIVE_CAREER_PREVIEW_PASS commands={commands} C4/15/16/37/191/42=actual TCP SQL=actual relogin=actual"
+        "NATIVE_CAREER_PREVIEW_PASS commands={commands} master-open={open_commands} all-docs=unchanged C4/15/16/37/191/42=actual TCP SQL=actual relogin=actual active-live={active_live} terranium=36"
     );
 }

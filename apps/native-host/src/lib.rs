@@ -4,6 +4,7 @@ pub mod account_cargo_moves;
 pub mod activity_routes;
 pub mod adventure;
 pub mod adventure_account;
+pub mod adventure_day;
 pub mod adventure_session;
 pub mod amplify;
 pub mod arad_catalog;
@@ -49,6 +50,7 @@ pub mod mailbox_commands;
 pub mod main_bag_moves;
 pub mod main_bag_sort;
 pub mod medal_rune;
+pub mod npc_favor;
 mod online_delivery;
 pub mod ordinary3_card_dispatch;
 pub mod ordinary3_card_session;
@@ -83,6 +85,7 @@ pub mod quest_progress;
 mod quest_shared_cube;
 pub mod quests;
 mod repair_catalog;
+pub mod revival_refill;
 pub mod room_loading;
 pub mod room_session;
 pub mod room_transition;
@@ -103,6 +106,7 @@ pub mod skin_slot_unlock;
 pub mod skins;
 pub mod social_state;
 pub mod store;
+pub mod switch_commands;
 pub mod town_entry;
 pub mod town_exit;
 pub mod town_movement;
@@ -121,3 +125,10 @@ pub mod worn_inventory;
 
 pub(crate) mod sale;
 pub mod weekly_attendance;
+
+pub(crate) mod terranium_sale;
+
+pub(crate) mod terranium_purchase;
+
+#[cfg(test)]
+mod selection_native_transport_test;

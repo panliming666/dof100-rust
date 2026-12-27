@@ -5,6 +5,9 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
+if(args.Length==2&&args[0]=="--career-preview-fault"){await NativeCareerPreviewFaultOracle.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--journey-grave-interop"){await NativeJourneyGraveInteropOracle.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--career-preview-return"){await NativeCareerPreviewReturnOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--career-preview"){await NativeCareerPreviewOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-midline"){await NativeQuestCompleteMidlineOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-late"){await NativeQuestCompleteLateOracle.Run(args[1]);return;}
@@ -62,6 +65,7 @@ if(args.Length==2&&args[0]=="--skill-training"){
 }
 
 if(args.Length==2&&args[0]=="--skill-reset-retired"){await NativeSkillResetRetiredOracle.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--switch-commands"){await NativeSwitchCommandsOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--skill-reset-proof"){await NativeSkillResetProofOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--skill-reset"){
     await NativeSkillResetOracle.Run(args[1]);

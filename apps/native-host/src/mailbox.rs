@@ -104,6 +104,16 @@ fn flag(value: &Value, key: &str) -> Result<bool, StoreError> {
         .map_or(Some(false), Value::as_bool)
         .ok_or_else(invalid)
 }
+/// The original typed AuctionMail treats absent, explicit null and empty
+/// account strings as legacy character-id-only recipients. Other JSON
+/// types are not valid account strings and must never become wildcards.
+pub(crate) fn recipient_account(mail: &Value) -> Result<&str, StoreError> {
+    match mail.get("ToAccount") {
+        None | Some(Value::Null) => Ok(""),
+        Some(Value::String(owner)) => Ok(owner),
+        Some(_) => Err(invalid()),
+    }
+}
 pub fn unread(document: &Value, row: &CharacterRecord, now: i64) -> Result<u16, StoreError> {
     let mut count = 0usize;
     for mail in document
@@ -111,10 +121,7 @@ pub fn unread(document: &Value, row: &CharacterRecord, now: i64) -> Result<u16, 
         .and_then(Value::as_array)
         .ok_or_else(invalid)?
     {
-        let owner = mail
-            .get("ToAccount")
-            .map_or(Some(""), Value::as_str)
-            .ok_or_else(invalid)?;
+        let owner = recipient_account(mail)?;
         if mail.get("ToCharId").map_or(Some(0), Value::as_u64) == Some(u64::from(row.id))
             && (owner.is_empty() || owner == row.account_id)
             && mail
@@ -296,7 +303,28 @@ fn prepare_mail_inner(
     let has_festival = saved_festival.is_some();
     let mut festival = catalog.normalize_account(saved_festival)?;
     if recover_festival {
-        catalog.require_supported(&festival)?;
+        // The source Grave/highest-mail path is independent of an already
+        // established Journey ledger. A second C4 must not treat a valid,
+        // persisted Journey book as an unimplemented festival mutation.
+        // Only the support-check view is adjusted: the actual festival and
+        // its original Journey field remain untouched for any Grave save.
+        let mut support = festival.clone();
+        if let Some(raw) = saved_festival.and_then(|saved| saved.get("Journey")) {
+            let defaults = catalog.normalize_account(None)?;
+            if raw != &defaults["Journey"] {
+                let book: crate::journey::JourneyBook =
+                    serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+                if !book.readable(crate::journey::service_day(now)?)
+                    || serde_json::to_value(book).map_err(|_| invalid())? != *raw
+                    || festival.get("Journey") != Some(raw)
+                {
+                    return Err(invalid());
+                }
+                support["Journey"] = defaults["Journey"].clone();
+            }
+        }
+        // Retain the prior unsupported-activity gate for every other field.
+        catalog.require_supported(&support)?;
     }
     let before = unread(&doc, row, now)?;
     let mut character = row.clone();
@@ -381,4 +409,22 @@ fn prepare_mail_inner(
             grave,
         },
     })
+}
+
+#[cfg(test)]
+mod recipient_account_tests {
+    use super::*;
+    #[test]
+    fn original_legacy_null_and_empty_account_only_not_invalid_types() {
+        assert_eq!(recipient_account(&json!({})).unwrap(), "");
+        assert_eq!(recipient_account(&json!({"ToAccount":null})).unwrap(), "");
+        assert_eq!(recipient_account(&json!({"ToAccount":""})).unwrap(), "");
+        assert_eq!(
+            recipient_account(&json!({"ToAccount":"owner"})).unwrap(),
+            "owner"
+        );
+        for malformed in [json!(0), json!(false), json!([]), json!({})] {
+            assert!(recipient_account(&json!({"ToAccount":malformed})).is_err());
+        }
+    }
 }

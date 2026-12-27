@@ -153,7 +153,11 @@ jobs:
               process.stdout.write(manifest.outputs[target].output_file);
             ' "$projection_manifest" "$target")"
             test -f "$projected_source"
-            if ! CSHARP_AUTH_SOURCE_JSON="$projected_source" cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" \
+            local cargo_test_target=(--test "$target")
+            if [[ "$target" == selection_session_transaction && ( "$case_name" == selection_native_transport_test::actual_csharp_selection_transport_host_tcp || "$case_name" == selection_native_transport_test::actual_csharp_shop_close_native_tcp ) ]]; then
+              cargo_test_target=(--lib)
+            fi
+            if ! CSHARP_AUTH_SOURCE_JSON="$projected_source" cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline "${cargo_test_target[@]}" \
               "$case_name" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "artifacts/auth/$output.log"; then
               parity_failures=1
             fi
@@ -252,6 +256,10 @@ jobs:
           require_marker CSHARP_ORDINARY_PAID_PUBLICATION_SOURCE_PASS artifacts/auth/source.log
           parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_settlement_recovery_tcp ordinary-settlement-recovery-tcp NATIVE_ORDINARY_SETTLEMENT_RECOVERY_TCP_PASS
           require_marker CSHARP_ORDINARY_SETTLEMENT_RECOVERY_SOURCE_PASS artifacts/auth/source.log
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_life_revival_tcp ordinary-life-revival-tcp NATIVE_ORDINARY_LIFE_TCP_PASS
+          require_marker CSHARP_ORDINARY_LIFE_SOURCE_PASS artifacts/auth/source.log
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_revival_refill_tcp revival-refill-tcp NATIVE_REVIVAL_REFILL_TCP_PASS
+          require_marker CSHARP_REVIVAL_REFILL_SOURCE_PASS artifacts/auth/source.log
           parity ordinary3_session_transaction actual_csharp_ordinary_three_original_transport_failures_keep_each_prior_save ordinary3-publish-transaction NATIVE_ORDINARY3_PUBLISH_TRANSACTION_PASS
           parity ordinary3_session_transaction actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_new_grant ordinary3-receipt-transaction NATIVE_ORDINARY3_RECEIPT_TRANSACTION_PASS
           require_marker CSHARP_ORDINARY3_PUBLISH_SOURCE_PASS artifacts/auth/source.log
@@ -372,12 +380,38 @@ jobs:
           require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=ChallengeRoster attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
           require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=ChallengeRoster variant=' artifacts/auth/source.log
           require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=GuildSave attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          parity selection_session_transaction selection_fault_tcp::actual_csharp_selection_remaining_faults_native_tcp selection-native-fault-remaining-tcp NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Perks attempts=' artifacts/auth/selection-native-fault-remaining-tcp.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=LegacyFragments attempts=' artifacts/auth/selection-native-fault-remaining-tcp.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=GraveDocument attempts=' artifacts/auth/selection-native-fault-remaining-tcp.log
           require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=GuildSave variant=' artifacts/auth/source.log
           require_marker CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_STALE_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS
           parity selection_packets actual_csharp_selection_stale_roster_refreshes_only_after_unregistration selection-stale-roster NATIVE_SELECTION_STALE_ROSTER_CSHARP_PASS
           parity selection_session_transaction actual_csharp_selection_session_sql_transport_prefix_and_durable_cache selection-transport-transaction NATIVE_SELECTION_TRANSPORT_SQL_CSHARP_PASS
+          parity selection_session_transaction selection_native_transport_test::actual_csharp_selection_transport_host_tcp selection-transport-host-tcp NATIVE_SELECTION_TRANSPORT_HOST_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_TRANSPORT_HOST_CSHARP_PASS stage=Ack prefix=' artifacts/auth/selection-transport-host-tcp.log
+          require_marker 'CSHARP_SELECTION_TRANSPORT_HOST_SOURCE_PASS stage=Ack prefix=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_TRANSPORT_HOST_CSHARP_PASS stage=Select prefix=' artifacts/auth/selection-transport-host-tcp.log
+          require_marker 'CSHARP_SELECTION_TRANSPORT_HOST_SOURCE_PASS stage=Select prefix=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_TRANSPORT_HOST_CSHARP_PASS stage=Area prefix=' artifacts/auth/selection-transport-host-tcp.log
+          require_marker 'CSHARP_SELECTION_TRANSPORT_HOST_SOURCE_PASS stage=Area prefix=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_TRANSPORT_HOST_CSHARP_PASS stage=Adventure prefix=' artifacts/auth/selection-transport-host-tcp.log
+          require_marker 'CSHARP_SELECTION_TRANSPORT_HOST_SOURCE_PASS stage=Adventure prefix=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_TRANSPORT_HOST_CSHARP_PASS stage=Details prefix=' artifacts/auth/selection-transport-host-tcp.log
+          require_marker 'CSHARP_SELECTION_TRANSPORT_HOST_SOURCE_PASS stage=Details prefix=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_TRANSPORT_HOST_CSHARP_PASS stage=AfterMail prefix=' artifacts/auth/selection-transport-host-tcp.log
+          require_marker 'CSHARP_SELECTION_TRANSPORT_HOST_SOURCE_PASS stage=AfterMail prefix=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_TRANSPORT_HOST_CSHARP_PASS stage=Ready prefix=' artifacts/auth/selection-transport-host-tcp.log
+          require_marker 'CSHARP_SELECTION_TRANSPORT_HOST_SOURCE_PASS stage=Ready prefix=' artifacts/auth/source.log
+          parity selection_session_transaction selection_native_transport_test::actual_csharp_shop_close_native_tcp shop-close-host-tcp NATIVE_SHOP_CLOSE_CSHARP_PASS
+          require_marker 'NATIVE_SHOP_CLOSE_CSHARP_PASS mode=normal frames=' artifacts/auth/shop-close-host-tcp.log
+          require_marker 'CSHARP_SHOP_CLOSE_SOURCE_PASS mode=normal positive-wallet=' artifacts/auth/source.log
+          require_marker 'NATIVE_SHOP_CLOSE_CSHARP_PASS mode=Wallet frames=' artifacts/auth/shop-close-host-tcp.log
+          require_marker 'CSHARP_SHOP_CLOSE_SOURCE_PASS mode=Wallet positive-wallet=' artifacts/auth/source.log
+          require_marker 'NATIVE_SHOP_CLOSE_CSHARP_PASS mode=AfterQuest frames=' artifacts/auth/shop-close-host-tcp.log
+          require_marker 'CSHARP_SHOP_CLOSE_SOURCE_PASS mode=AfterQuest positive-wallet=' artifacts/auth/source.log
           require_marker CSHARP_SELECTION_TRANSPORT_SOURCE_PASS artifacts/auth/source.log
           parity daily_session actual_csharp_daily_precommand_sql_frames_and_runtime_order daily-session-transaction NATIVE_DAILY_SESSION_SQL_CSHARP_PASS
           parity daily_session actual_csharp_daily_precommand_transport_failure_retains_saved_role daily-session-transport-transaction NATIVE_DAILY_SESSION_TRANSPORT_CSHARP_PASS

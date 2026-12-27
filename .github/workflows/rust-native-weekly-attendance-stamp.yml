@@ -2,7 +2,7 @@ name: Native weekly attendance stamp source parity
 
 on:
   push:
-    branches: ['ci/weekly-attendance-stamp-*', 'ci/weekly-attendance-total-*', 'integration/prd-*-candidate-*']
+    branches: ['ci/weekly-attendance-stamp-*', 'ci/weekly-attendance-total-*', 'ci/weekly-attendance-cycle-*', 'ci/adventure-service-day-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-weekly-attendance-stamp-oracle/**'

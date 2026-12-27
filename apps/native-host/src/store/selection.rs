@@ -160,6 +160,72 @@ impl NativeMysqlStore {
         })
     }
 
+    /// C305/C306 Source ChangeAccountCargo changes only the selected
+    /// capacity and optional fixed-material cost. CommitCharacterState still
+    /// establishes historical missing Cera wallets and mirrors every role
+    /// without a Cera debit. Use the same world CAS and existing no-delta
+    /// reconciliation, never the cash purchase delta mode.
+    pub(crate) fn save_native_account_capacity_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        globals: &Value,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if crate::legacy_fixed::blocked(&expected.globals, &next.account_id)
+            || source_cera(before)? != source_cera(next)?
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+        // The capacity planner may stage no unrelated world edits, including
+        // any Cera ledger delta. Only this established source save mode may
+        // reconcile wallets from the locked durable baseline.
+        let mut old_rest = expected
+            .globals
+            .as_object()
+            .ok_or(StoreError::InvalidRecord)?
+            .clone();
+        let mut new_rest = globals
+            .as_object()
+            .ok_or(StoreError::InvalidRecord)?
+            .clone();
+        for key in ["AccountCargoCapacity", "AccountFixedMaterials"] {
+            old_rest.shift_remove(key);
+            new_rest.shift_remove(key);
+            let unrelated = |root: &Value| -> Result<serde_json::Map<String, Value>, StoreError> {
+                let mut owners = match root.get(key) {
+                    None | Some(Value::Null) => serde_json::Map::new(),
+                    Some(value) => value.as_object().ok_or(StoreError::InvalidRecord)?.clone(),
+                };
+                owners.shift_remove(&next.account_id);
+                Ok(owners)
+            };
+            if unrelated(&expected.globals)? != unrelated(globals)? {
+                return Err(StoreError::InvalidRecord);
+            }
+        }
+        if old_rest != new_rest {
+            return Err(StoreError::InvalidRecord);
+        }
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     /// Source ReceiveMail -> CommitAdventureRewards for the narrow Journey
     /// DanjinCoin letter. Role receipt and account-wide wallet share one
     /// SaveFile, while the mailbox header remains its later independent CAS.

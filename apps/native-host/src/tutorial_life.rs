@@ -1,4 +1,4 @@
-//! Native player death and self-revival in the ordinary single-player tutorial.
+//! Native player death and self-revival for source-approved single-player routes.
 use crate::{
     room_loading::RoomRuntime,
     store::{CharacterRecord, StoreError},
@@ -12,6 +12,12 @@ pub struct TutorialLifePlan {
     pub packets: Vec<EntryPacket>,
 }
 fn known(runtime: &RoomRuntime) -> Result<(), StoreError> {
+    if crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
+        && runtime.active_dungeon_route.is_none()
+        && runtime.siroco_chain_quest == 0
+    {
+        return Ok(());
+    }
     NativeTutorialCatalog::pinned()?;
     if NativeTutorialCatalog::metadata()?["Routes"]
         .as_array()
