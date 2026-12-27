@@ -4,6 +4,7 @@ pub mod activity_routes;
 pub mod adventure;
 pub mod adventure_account;
 pub mod adventure_session;
+pub mod amplify;
 pub mod arad_catalog;
 pub mod arad_packets;
 pub mod arad_progress;

@@ -3353,6 +3353,29 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             for reply in replies {
                                 send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                             }
+                        } else {
+                            let events = crate::amplify::visible_book_events(
+                                services.activity_file.as_deref(),
+                            )
+                            .map_err(db)?;
+                            let context = crate::amplify::Context {
+                                current_owner: owner,
+                                phase: &session.room_runtime.phase,
+                                now: (now / 1000) as i64,
+                                ordinary_channel: true,
+                                visible_events: &events,
+                            };
+                            if let Some(replies) = crate::amplify::open_dialog(
+                                session.selected.as_ref(),
+                                &packet.body,
+                                &context,
+                            )
+                            .map_err(db)?
+                            {
+                                for reply in replies {
+                                    send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                                }
+                            }
                         }
                     }
                 }
@@ -3471,6 +3494,47 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         );
                     }
                     crate::purify::publish(outcome, &context, |packet| {
+                        writer
+                            .write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                            .map_err(|_| StoreError::Unavailable)
+                    })
+                    .map_err(db)?;
+                }
+                205 => {
+                    let owner = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    // Retired owners already take the original generic Fail20 above.
+                    let events =
+                        crate::amplify::visible_book_events(services.activity_file.as_deref())
+                            .map_err(db)?;
+                    let context = crate::amplify::Context {
+                        current_owner: owner,
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        ordinary_channel: true,
+                        visible_events: &events,
+                    };
+                    let outcome = crate::amplify::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?;
+                    if let Some(prepared) = outcome.prepared.as_ref() {
+                        session.selected = Some(prepared.character.clone());
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.roster = prepared.snapshot.characters.clone();
+                    }
+                    crate::amplify::publish(outcome, &context, |packet| {
                         writer
                             .write_packet(
                                 MessageKey {
