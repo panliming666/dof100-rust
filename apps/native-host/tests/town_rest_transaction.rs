@@ -220,6 +220,7 @@ fn no_updates(sql: &mut Conn, enable: bool) {
 }
 #[derive(Default)]
 struct Counts {
+    service: bool,
     steps: usize,
     noops: usize,
     source_failures: usize,
@@ -352,10 +353,25 @@ fn step(
     let failed = success.candidate.is_some() && !expected.store_ok;
     if failed {
         sql.query_drop("CREATE TRIGGER rest_source_failure BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='original failed save' ").unwrap();
-        assert!(matches!(
-            store.prepare_town_rest(row, before, operation, &context),
-            Err(StoreError::Unavailable)
-        ));
+        let service_failure = counts.service.then(|| {
+            let mut step = dof100_native_host::town_rest_session::prepare_step(
+                store, &snapshot, row, before, operation, &context,
+            )
+            .unwrap();
+            assert_eq!(step.failed_save, Some(StoreError::Unavailable));
+            assert!(step.snapshot.is_none());
+            let retained = step.cache.clone();
+            step.before_publish(expected.end);
+            step.after_publish(expected.end);
+            assert_eq!(step.cache, retained);
+            step
+        });
+        if !counts.service {
+            assert!(matches!(
+                store.prepare_town_rest(row, before, operation, &context),
+                Err(StoreError::Unavailable)
+            ));
+        }
         sql.query_drop("DROP TRIGGER rest_source_failure").unwrap();
         assert_eq!(image(sql), initial);
         let failure = pure(
@@ -369,6 +385,11 @@ fn step(
             },
         );
         let after = failure.character.unwrap();
+        if let Some(service) = service_failure {
+            same_row(&service.character, &after);
+            assert_eq!(service.cache, failure.cache);
+            packets(&service.packets, expected.frames);
+        }
         same_row(&after, expected.row);
         packets(&failure.packets, expected.frames);
         assert!(same_cache(
@@ -386,9 +407,38 @@ fn step(
     if !changed {
         no_updates(sql, true);
     }
-    let (prepared, after) = store
-        .prepare_town_rest(row, before, operation, &context)
-        .unwrap();
+    let (prepared, after) = if counts.service {
+        use dof100_native_host::town_rest_session::{ResetStage, prepare_step};
+        let mut service = prepare_step(store, &snapshot, row, before, operation, &context).unwrap();
+        assert!(service.failed_save.is_none());
+        let stage = service.reset_stage;
+        let original = service.cache.clone();
+        service.before_publish(expected.end);
+        if stage == ResetStage::AfterPublish {
+            assert_eq!(service.cache, original);
+        }
+        service.after_publish(expected.end);
+        assert_eq!(service.reset_stage, ResetStage::None);
+        let finalized = service.cache.clone();
+        service.before_publish(expected.end + 17);
+        service.after_publish(expected.end + 19);
+        assert_eq!(
+            service.cache, finalized,
+            "a completed stage never resets a retained timer again"
+        );
+        (
+            dof100_native_host::store::PreparedSessionCommand {
+                snapshot: service.snapshot.unwrap(),
+                character: service.character,
+                packets: service.packets,
+            },
+            service.cache,
+        )
+    } else {
+        store
+            .prepare_town_rest(row, before, operation, &context)
+            .unwrap()
+    };
     if !changed {
         no_updates(sql, false);
         assert_eq!(image(sql), initial);
@@ -431,6 +481,14 @@ fn step(
 #[test]
 #[ignore = "actual original rest/C9 steps with isolated MySQL role/world faults; GitHub Actions only"]
 fn actual_csharp_town_rest_atomic_payment_clock_save_failure_and_replay() {
+    run(false);
+}
+#[test]
+#[ignore = "actual C# rest/C9 steps through session assembly and staged cache publication; GitHub Actions only"]
+fn actual_csharp_town_rest_session_atomic_core_post_and_reset_stages() {
+    run(true);
+}
+fn run(service: bool) {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -439,7 +497,10 @@ fn actual_csharp_town_rest_atomic_payment_clock_save_failure_and_replay() {
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
     let store = NativeMysqlStore::initialize_empty(config()).unwrap();
     let mut sql = sql();
-    let mut counts = Counts::default();
+    let mut counts = Counts {
+        service,
+        ..Counts::default()
+    };
     let mut guards = 0;
     sql.query_drop("CREATE TRIGGER rest_never_update_account BEFORE UPDATE ON cn100_accounts FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='rest must not update account'").unwrap();
     sql.query_drop("CREATE TRIGGER rest_never_update_document BEFORE UPDATE ON cn100_documents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='rest must not update documents'").unwrap();
@@ -587,6 +648,101 @@ fn actual_csharp_town_rest_atomic_payment_clock_save_failure_and_replay() {
             counts.repeat += 1;
         }
     }
+    if service {
+        let network = &source["Game"]["TownRestNetwork"];
+        let chains = network["Chains"].as_array().unwrap();
+        assert_eq!(chains.len(), 4);
+        for (index, chain) in chains.iter().enumerate() {
+            let witness = chain["Steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|step| step["Opcode"] == 7)
+                .unwrap();
+            let row: CharacterRecord = serde_json::from_value(witness["Input"].clone()).unwrap();
+            let final_row: CharacterRecord =
+                serde_json::from_value(witness["Final"].clone()).unwrap();
+            let globals =
+                &network["Worlds"][witness["BeforeWorldIndex"].as_u64().unwrap() as usize];
+            let foreign = import(&mut sql, &account, &row, globals, 4000 + index as i64);
+            let mut detached = cache(&witness["CacheBefore"]);
+            let before = detached.clone();
+            let snapshot = store.account_snapshot(&row.account_id).unwrap();
+            let store_ok = chain["LeaveStoreOk"].as_bool().unwrap();
+            let start = witness["TickBefore"].as_i64().unwrap();
+            let end = witness["TickAfter"].as_i64().unwrap();
+            let tick = (start..=end)
+                .find(|tick| {
+                    let plan = pure(
+                        &snapshot,
+                        &row,
+                        before.as_ref(),
+                        TownRestOperation::Leave,
+                        &TownRestContext {
+                            phase: "CharacterList",
+                            current_owner: false,
+                            clock: TownRestClock {
+                                current_tick: *tick,
+                                reset_tick: end,
+                            },
+                            now: witness["Now"].as_i64().unwrap(),
+                            store_ok,
+                        },
+                    );
+                    same_role(plan.character.as_ref().unwrap(), &final_row)
+                })
+                .unwrap();
+            let context = TownRestContext {
+                phase: "CharacterList",
+                current_owner: false,
+                clock: TownRestClock {
+                    current_tick: tick,
+                    reset_tick: end,
+                },
+                now: witness["Now"].as_i64().unwrap(),
+                store_ok: true,
+            };
+            if !store_ok {
+                sql.query_drop("CREATE TRIGGER rest_c7_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='source C7 failed save'").unwrap();
+            }
+            let actual = dof100_native_host::town_rest_session::leave_after_deselect(
+                &store,
+                &row.account_id,
+                row.id,
+                &mut detached,
+                &context,
+            )
+            .unwrap()
+            .unwrap();
+            if !store_ok {
+                sql.query_drop("DROP TRIGGER rest_c7_fault").unwrap();
+            }
+            assert!(detached.is_none() && actual.cache.is_none());
+            same_row(&actual.character, &final_row);
+            assert!(actual.packets.is_empty());
+            assert_eq!(actual.failed_save.is_none(), store_ok);
+            assert_eq!(store.characters(&foreign.account_id).unwrap(), [foreign]);
+            // Missing persisted old rows still remove the matching cache first.
+            sql.exec_drop(
+                "DELETE FROM cn100_characters WHERE character_id=:id",
+                params! {"id"=>row.id},
+            )
+            .unwrap();
+            let mut missing = before;
+            assert!(
+                dof100_native_host::town_rest_session::leave_after_deselect(
+                    &store,
+                    &row.account_id,
+                    row.id,
+                    &mut missing,
+                    &context
+                )
+                .unwrap()
+                .is_none()
+            );
+            assert!(missing.is_none());
+        }
+    }
     sql.query_drop("DROP TRIGGER rest_never_update_account")
         .unwrap();
     sql.query_drop("DROP TRIGGER rest_never_update_document")
@@ -608,4 +764,10 @@ fn actual_csharp_town_rest_atomic_payment_clock_save_failure_and_replay() {
         "NATIVE_TOWN_REST_TRANSACTION_PASS steps={} noops={} source-failures={} paid={} repeat={} world-role=atomic core-post=two-transactions leave-failure=cache-removed stale=guard owner=guard foreign=preserved documents=preserved",
         counts.steps, counts.noops, counts.source_failures, counts.paid, counts.repeat
     );
+    if service {
+        println!(
+            "NATIVE_TOWN_REST_SESSION_TRANSACTION_PASS steps={} source-failures={} reset=before-or-after-exact core-post=independent-tx packet-bytes=source timer-preservation=exact stage-replay=zero",
+            counts.steps, counts.source_failures
+        );
+    }
 }
