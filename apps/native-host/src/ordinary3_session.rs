@@ -1,5 +1,5 @@
-//! Sequential ordinary-three service. The caller holds the online owner gate
-//! and the shared auction-cache gate. Every publication carries its actual
+//! Sequential ordinary-three service. The caller holds the shared command/
+//! world gate and the shared auction-cache gate. Every publication carries its actual
 //! surviving state, including empty adoption events before an ancillary save.
 use crate::{
     adventure_session::{AdventureCommandContext, AdventureSession, after_tutorial_command},
@@ -88,6 +88,71 @@ pub struct OrdinarySessionResult {
 pub struct OrdinaryObservedCombat<'a> {
     pub loot: &'a [LootItem],
     pub wear: CombatEntropy,
+}
+/// Invalid-phase ordinary commands retain the core's own guard order. Publish
+/// this batch and run the host's common post hooks, including TownRest in Town.
+/// None leaves the command to a normal staged/other dispatcher path.
+pub fn guard_only(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    context: &OrdinaryCommandContext<'_>,
+    now: i64,
+) -> Result<Option<Vec<EntryPacket>>, StoreError> {
+    if runtime.dungeon_id != 3 || runtime.phase == "Dungeon" {
+        return Ok(None);
+    }
+    let (globals, character, next_runtime, packets) = match context.opcode {
+        39 => {
+            let plan = plan39_with_outcome(
+                snapshot,
+                row,
+                context.body,
+                &OrdinaryCombatContext {
+                    runtime,
+                    current_owner: context.current_owner,
+                    battle_pass_open: context.battle_pass_open,
+                    now,
+                    wear: CombatEntropy {
+                        weapon_roll: 1,
+                        armor_roll: 1,
+                        armor_part_roll: 0,
+                    },
+                    equipment_percent: context.equipment_percent,
+                    world_percent: context.world_percent,
+                },
+                &[],
+            )?;
+            (plan.globals, plan.character, plan.runtime, plan.packets)
+        }
+        43 => {
+            let plan = plan43_grant(
+                snapshot,
+                row,
+                context.body,
+                &OrdinaryPickupContext {
+                    runtime,
+                    current_owner: context.current_owner,
+                    now,
+                    journey_visible: context.journey_visible,
+                    pickup_rules: context.pickup_rules,
+                    store_ok: true,
+                },
+            )?;
+            if plan.candidate.is_some()
+                || plan.candidate_globals.is_some()
+                || plan.journey_item_trigger.is_some()
+            {
+                return Err(StoreError::InvalidRecord);
+            }
+            (plan.globals, plan.character, plan.runtime, plan.packets)
+        }
+        _ => return Ok(None),
+    };
+    if globals != snapshot.globals || character != *row || next_runtime != *runtime {
+        return Err(StoreError::InvalidRecord);
+    }
+    Ok(Some(packets))
 }
 fn failure(stage: OrdinaryStage, error: StoreError) -> OrdinaryServiceFault {
     OrdinaryServiceFault { stage, error }
