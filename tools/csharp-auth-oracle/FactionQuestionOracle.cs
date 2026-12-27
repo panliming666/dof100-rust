@@ -133,7 +133,7 @@ internal static class NativeFactionQuestionOracle
                         var ack=frames.Single(p=>p[0]==1&&Op(p)==33);
                         bool expected=name is "choose" or "same" or "rejoin-same" or "completed-same";
                         if((ack[16]==1)!=expected || !expected&&!ack.AsSpan(16).SequenceEqual(new byte[]{0,(byte)(name=="retired"?20:7),0}))throw new InvalidDataException("Original faction question "+name);
-                        if(expected&&(!ack.AsSpan(16).SequenceEqual(new byte[]{1,..BitConverter.GetBytes((ushort)spec.Question),0,0,0,0})||!frames.Any(p=>p[0]==0&&Op(p)==561)))throw new InvalidDataException("Original faction ACK+active list");
+                        if(expected&&(!ack.AsSpan(16).SequenceEqual(new byte[]{1,(byte)spec.Question,(byte)(spec.Question>>8),0,0,0,0})||!frames.Any(p=>p[0]==0&&Op(p)==561)))throw new InvalidDataException("Original faction ACK+active list");
                     }
                 }
                 target.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,SqlFault=sqlFault,Town=actor.Town,Area=actor.Area,Phase=actor.Phase,BeforeRole=before,AfterRole=Physical(sql,role.Id),BeforeSibling=beforeSibling,AfterSibling=Physical(sql,sibling.Id),BeforeRevision=rev,AfterRevision=Revision(sql),BeforeGlobals=globals,AfterGlobals=World(sql),BeforeDocuments=docs,AfterDocuments=Docs(sql)});
