@@ -29,6 +29,17 @@ pub struct InstantEmotes {
     pub account: Option<Vec<i32>>,
     pub selected: Option<BTreeMap<i32, Option<Vec<i32>>>>,
 }
+/// Native type3 choices do not project into actor equipment bytes. Other
+/// nonempty categories still require their own mutation/appearance coverage.
+pub(crate) fn emote_only_role_choices(state: &Value) -> bool {
+    state.get("skin_choices_cn").is_none_or(|value| {
+        value.is_null()
+            || value.as_array().is_some_and(|v| v.is_empty())
+            || value
+                .as_object()
+                .is_some_and(|v| v.keys().all(|k| k == "3"))
+    })
+}
 pub struct SkinPacket {
     pub opcode: u16,
     pub body: Vec<u8>,
