@@ -2307,9 +2307,9 @@ fn publish_roster(
 ) -> io::Result<()> {
     let account = session
         .account
-        .as_deref()
+        .clone()
         .ok_or_else(|| io::Error::other("unbound roster"))?;
-    let snapshot = services.store.account_snapshot(account).map_err(db)?;
+    let snapshot = services.store.account_snapshot(&account).map_err(db)?;
     let adventure =
         NativeAdventureProfile::from_snapshot(&snapshot, (now / 1000) as i64).map_err(db)?;
     let primed = !session.adventure_sent && !adventure.name.is_empty();
@@ -2340,7 +2340,7 @@ fn publish_roster(
             writer,
             0,
             173,
-            &account_options(globals.get("NativeOptions").and_then(|v| v.get(account)))?,
+            &account_options(globals.get("NativeOptions").and_then(|v| v.get(&account)))?,
         )?;
         session.options_sent = true;
     }
@@ -2376,7 +2376,7 @@ fn publish_roster(
     let festival = shared
         .as_ref()
         .and_then(|v| v.get("Festivals"))
-        .and_then(|v| v.get(account));
+        .and_then(|v| v.get(&account));
     send(
         writer,
         0,
