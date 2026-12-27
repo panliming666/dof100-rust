@@ -154,6 +154,69 @@ struct Session {
     tutorial_runtime: Option<crate::tutorial_bootstrap::TutorialRuntime>,
     scene_guild: u32,
     scene_circle: u32,
+    completion_projection_character: Option<u16>,
+}
+
+fn refresh_completion_projection(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    now: i64,
+) -> io::Result<()> {
+    if !matches!(opcode, 1715 | 485 | 29 | 31) || session.phase != "Town" {
+        return Ok(());
+    }
+    let Some(row) = session.selected.as_ref().filter(|row| {
+        session.account.as_deref() == Some(row.account_id.as_str())
+            && session.completion_projection_character != Some(row.id)
+    }) else {
+        return Ok(());
+    };
+    let id = row.id;
+    let guild = (session.scene_guild, session.scene_circle);
+    let result = services
+        .store
+        .prepare_completion_projection(row, now, guild);
+    let result = match result {
+        Err(StoreError::RevisionConflict) => {
+            let fresh = services
+                .store
+                .characters(&row.account_id)
+                .map_err(db)?
+                .into_iter()
+                .find(|current| current.id == id);
+            let Some(fresh) = fresh else {
+                return Ok(());
+            };
+            services
+                .store
+                .prepare_completion_projection(&fresh, now, guild)
+        }
+        other => other,
+    };
+    match result {
+        Ok(prepared) => {
+            session.selected = Some(prepared.character);
+            session.roster = prepared.snapshot.characters;
+            for packet in prepared.packets {
+                writer.write_packet(
+                    MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
+                )?;
+            }
+            session.completion_projection_character = Some(id);
+        }
+        // Source leaves the projection pending when its character commit
+        // fails; the incoming command still receives its ordinary response.
+        Err(StoreError::Unavailable | StoreError::RevisionConflict) => {}
+        Err(error) => return Err(db(error)),
+    }
+    Ok(())
 }
 fn db(error: StoreError) -> io::Error {
     io::Error::other(error)
@@ -220,6 +283,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         tutorial_runtime: None,
         scene_guild: 0,
         scene_circle: 0,
+        completion_projection_character: None,
     };
     while !services.stop.load(Ordering::Acquire) {
         let now = services.clock.unix_millis()?;
@@ -248,6 +312,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         };
         stream.set_read_timeout(Some(Duration::from_millis(500)))?;
         let now = services.clock.unix_millis()?;
+        refresh_completion_projection(
+            &mut writer,
+            &mut session,
+            services,
+            packet.key.opcode,
+            (now / 1000) as i64,
+        )?;
         if let Some(row) = session.selected.as_ref()
             && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1715)
             && services
@@ -412,6 +483,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.tutorial_runtime = None;
                 session.scene_guild = prepared.scene_guild;
                 session.scene_circle = prepared.scene_circle;
+                session.completion_projection_character = None;
                 for packet in prepared.packets {
                     writer.write_packet(
                         MessageKey {
@@ -618,9 +690,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         visible_events: &events,
                         sanctuary_week: -1,
                     };
-                    let view = catalog.entry_view(row, &environment).map_err(db)?;
+                    let snapshot = services
+                        .store
+                        .account_snapshot(&row.account_id)
+                        .map_err(db)?;
+                    let quest_row =
+                        crate::inventory::runtime_row(&snapshot, row, (now / 1000) as i64)
+                            .map_err(db)?;
+                    let view = catalog.entry_view(&quest_row, &environment).map_err(db)?;
                     let progress = crate::quest_progress::NativeQuestProgressView::new(
-                        row,
+                        &quest_row,
                         catalog,
                         crate::quest_progress::NativeQuestProgressCatalog::pinned().map_err(db)?,
                         (now / 1000) as i64,
@@ -660,6 +739,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.selected = None;
                 session.phase = "Roster";
                 session.tutorial_runtime = None;
+                session.completion_projection_character = None;
                 session.entry_quest_pending = false;
                 send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
                 publish_roster(&mut writer, &mut session, services, now)?;

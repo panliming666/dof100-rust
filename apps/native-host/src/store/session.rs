@@ -12,6 +12,37 @@ pub struct PreparedSessionCommand {
 }
 
 impl NativeMysqlStore {
+    pub fn prepare_completion_projection(
+        &self,
+        expected: &CharacterRecord,
+        now: i64,
+        guild: (u32, u32),
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        self.prepare_session_command(expected, |snapshot, row| {
+            let profile = crate::adventure::NativeAdventureProfile::from_snapshot(snapshot, now)?;
+            let premium =
+                crate::premium_state::PremiumView::read(&snapshot.globals, &snapshot.account.id)?;
+            let context = crate::entry_actor::ActorContext {
+                region: 99,
+                channel: 14,
+                adventure_name: &profile.name,
+                adventure_level: profile.level,
+                has_room: true,
+                black_diamond: false,
+                skill_contract: premium.skill_contract(now),
+                speech_standing: crate::social_state::standing(
+                    &snapshot.globals,
+                    &snapshot.account.id,
+                    i32::from(row.id),
+                )?,
+                guild_id: guild.0,
+                guild_group: guild.1,
+            };
+            let plan = crate::completion_projection::plan(snapshot, row, now, &context)?;
+            Ok((snapshot.globals.clone(), plan.character, plan.packets))
+        })
+    }
+
     pub fn prepare_social_blocks(
         &self,
         expected: &CharacterRecord,

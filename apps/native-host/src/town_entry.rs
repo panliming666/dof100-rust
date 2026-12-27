@@ -304,7 +304,8 @@ pub(crate) fn ordinary_entry_packets_with_guild(
         visible_events: &events,
         sanctuary_week: -1,
     };
-    let quest_view = quests.entry_view(row, &environment)?;
+    let quest_row = crate::inventory::runtime_row(snapshot, row, now)?;
+    let quest_view = quests.entry_view(&quest_row, &environment)?;
     let (options, keys) = character_options(snapshot, row)?;
     let (worn, weapon) = ordinary_worn13_and_weapon14(row, now)?;
     let pets = read_pets(row)?;
@@ -390,8 +391,13 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     out.push(packet(345, vec![0; 20]));
     out.push(packet(
         561,
-        NativeQuestProgressView::new(row, quests, NativeQuestProgressCatalog::pinned()?, now)?
-            .active561()?,
+        NativeQuestProgressView::new(
+            &quest_row,
+            quests,
+            NativeQuestProgressCatalog::pinned()?,
+            now,
+        )?
+        .active561()?,
     ));
     out.push(EntryPacket {
         class: 0,

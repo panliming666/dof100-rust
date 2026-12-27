@@ -270,18 +270,27 @@ internal static class NativeGameOracle
                         preview.Position=0;int commands=0;while(preview.Position<preview.Length){await Wire.ReadServerFrameAsync(preview,CancellationToken.None);commands++;}
                         commandCounts.Add(commands);
                     }
+                    async Task<int> CountReady(){
+                        preview.SetLength(0);preview.Position=0;
+                        await (Task)typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(probeGame,[preview,previewSession,(ushort)1715])!;
+                        await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"history-ready-count",(ushort)1715,heartbeat])!;
+                        preview.Position=0;int count=0;while(preview.Position<preview.Length){await Wire.ReadServerFrameAsync(preview,CancellationToken.None);count++;}
+                        return count;
+                    }
+                    int readyCount=await CountReady();
                     int socialCount=0;
                     if(socialCommand){
                         preview.SetLength(0);preview.Position=0;
                         await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"history-social-count",(ushort)120,Array.Empty<byte>()])!;
                         preview.Position=0;while(preview.Position<preview.Length){await Wire.ReadServerFrameAsync(preview,CancellationToken.None);socialCount++;}
                     }
-                    int reentryCount=0;
+                    int reentryCount=0;int reentryReadyCount=0;
                     if(Reentry(history)){
                         await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"roster-return-count",(ushort)7,Array.Empty<byte>()])!;
                         preview.SetLength(0);preview.Position=0;
                         await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"roster-return-count",(ushort)4,new byte[]{0,0}])!;
                         preview.Position=0;while(preview.Position<preview.Length){await Wire.ReadServerFrameAsync(preview,CancellationToken.None);reentryCount++;}
+                        reentryReadyCount=await CountReady();
                     }
                     try{await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"history-count",(ushort)3,new byte[]{0}])!;}catch(IOException error) when(error.Message=="client exit (op3)"){}
                     // Direct dispatch has no network HandleAsync finally.
@@ -301,9 +310,9 @@ internal static class NativeGameOracle
                     if(count<117||count>600)throw new InvalidOperationException("Original history entry frame count");
                     await Exchange(historyStream,4,[0,0],count);entries++;
                     for(int ci=0;ci<tutorialCommands.Length;ci++)await Exchange(historyStream,143,tutorialCommands[ci],commandCounts[ci]);
-                    await Exchange(historyStream,1715,heartbeat,17);
+                    await Exchange(historyStream,1715,heartbeat,readyCount);
                     if(socialCommand)await Exchange(historyStream,120,[],socialCount);
-                    if(Reentry(history)){await Exchange(historyStream,7,[],7);await Exchange(historyStream,4,[0,0],reentryCount);entries++;await Exchange(historyStream,1715,heartbeat,17);}
+                    if(Reentry(history)){await Exchange(historyStream,7,[],7);await Exchange(historyStream,4,[0,0],reentryCount);entries++;await Exchange(historyStream,1715,heartbeat,reentryReadyCount);}
                     operations.Add(new{Kind="native-check",PersonalCargoVariant=history>=personalStart&&history<accountStart?history-personalStart:-1,AccountCargoVariant=history>=accountStart&&history<bagPeriodStart?history-accountStart:-1,BagPeriodVariant=history>=bagPeriodStart&&history<premiumStart?history-bagPeriodStart:-1,AppearanceVariant=history>=29&&history<49?history-29:-1,MedalRuneVariant=history>=82&&history<98?history-82:-1,CraftVariant=history>=49&&history<82?history-49:-1,PremiumVariant=history>=premiumStart&&history<socialStart?history-premiumStart:-1,SocialVariant=socialCommand?history-socialStart:-1,TutorialVariant=history>=tutorialStart?history-tutorialStart:-1,Row=store.ListCharacters("tcp_account").Single(),World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
                     await Exchange(historyStream,3,[0],1);await Task.Delay(50);
                     if(history==premiumStart-1)componentPrototype=store.ListCharacters("tcp_account").Single();
@@ -315,6 +324,7 @@ internal static class NativeGameOracle
         Console.WriteLine($"CSHARP_TCP_GAME_SOURCE_PASS operations={loginOperations.Count} role={role.Id}");
         Console.WriteLine("CSHARP_ENTRY_STATE_SOURCE_PASS final-entry=actual readiness=143,1715,repeated");
         if(componentPrototype==null)throw new InvalidOperationException("Missing stable legacy component prototype");
+        var completionProjection=await NativeCompletionProjectionOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var tutorialBootstrap=await NativeTutorialBootstrapOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var premiumState=await NativePremiumStateOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var socialState=await NativeSocialStateOracle.Read(options.ConnectionString,log,output,componentPrototype!);
@@ -325,7 +335,7 @@ internal static class NativeGameOracle
         var craftViews=await NativeCraftOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var medalRune=await NativeMedalRuneOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var cargoPeriods=NativeCargoPeriodOracle.Read();var personalCargo=NativePersonalCargoOracle.Read(componentPrototype!);var accountCargo=await NativeAccountCargoOracle.Read(options.ConnectionString,log,output,componentPrototype!);
-        return new{TutorialBootstrap=tutorialBootstrap,PremiumState=premiumState,SocialState=socialState,TutorialFlags=tutorialFlags,CargoPeriods=cargoPeriods,PersonalCargo=personalCargo,AccountCargo=accountCargo,MedalRune=medalRune,InitialAccount=initial,Operations=loginOperations,Role=role,MailItems=NativeMailOracle.Items(role),OzmaCases=NativeMailOracle.OzmaCases(role),Festivals=festivals,Guilds=guilds,Appearance=appearanceViews,Craft=craftViews,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
+        return new{CompletionProjection=completionProjection,TutorialBootstrap=tutorialBootstrap,PremiumState=premiumState,SocialState=socialState,TutorialFlags=tutorialFlags,CargoPeriods=cargoPeriods,PersonalCargo=personalCargo,AccountCargo=accountCargo,MedalRune=medalRune,InitialAccount=initial,Operations=loginOperations,Role=role,MailItems=NativeMailOracle.Items(role),OzmaCases=NativeMailOracle.OzmaCases(role),Festivals=festivals,Guilds=guilds,Appearance=appearanceViews,Craft=craftViews,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
     }
     private sealed record HttpResult(byte[] Body,byte[] Response);
 }

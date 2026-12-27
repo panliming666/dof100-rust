@@ -4,7 +4,7 @@ use crate::{
 };
 use dof100_domain::native_shared_materials::SharedMaterialKind;
 use dof100_wire::{InventoryNotification, InventoryRow153, MainBag13};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
@@ -208,6 +208,24 @@ fn projected_inventory(
 
 pub(crate) fn apply_seal(attributes: &mut [u8; 143], state: &Value, slot: i32) -> bool {
     crate::personal_cargo::apply_slot_seal(attributes, state, slot)
+}
+
+/// Source CharRow holds a transient account-material view in memory. Keep
+/// physical SQL untouched while giving quest readers the same GetInventory.
+pub fn runtime_row(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<CharacterRecord, StoreError> {
+    let inventory = projected_inventory(snapshot, row, now)?;
+    let mut state = row.state()?;
+    state
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .insert("inventory".to_owned(), json!(inventory));
+    let mut view = row.clone();
+    view.state_json = state.to_string();
+    Ok(view)
 }
 
 /// Main N13 from the actual account pool and stored role, preserving the two

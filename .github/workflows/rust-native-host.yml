@@ -78,12 +78,13 @@ jobs:
           roles_db="dnf100_roles_rust_$GITHUB_RUN_ID"
           tutorial_db="dnf100_tutorial_rust_$GITHUB_RUN_ID"
           bootstrap_db="dnf100_bootstrap_rust_$GITHUB_RUN_ID"
+          completion_db="dnf100_completion_rust_$GITHUB_RUN_ID"
           game_source_db="dnf100_game_source_$GITHUB_RUN_ID"
           game_rust_db="dnf100_game_rust_$GITHUB_RUN_ID"
           game_preview_db="dnf100_game_preview_$GITHUB_RUN_ID"
           {
             printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
-            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
+            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$completion_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
             done
           } | sql
@@ -106,6 +107,7 @@ jobs:
           export RUST_ROLES_TEST_DATABASE="$roles_db"
           export RUST_TUTORIAL_TEST_DATABASE="$tutorial_db"
           export RUST_BOOTSTRAP_TEST_DATABASE="$bootstrap_db"
+          export RUST_COMPLETION_TEST_DATABASE="$completion_db"
           export RUST_GAME_TEST_DATABASE="$game_rust_db"
           parity_failures=0
           require_marker() {
@@ -125,14 +127,17 @@ jobs:
           parity personal_cargo actual_csharp_personal_cargo_capacity_rows_and_attributes personal-cargo NATIVE_PERSONAL_CARGO_CSHARP_PASS
           parity account_cargo actual_csharp_account_cargo_snapshot_virtual_and_packets account-cargo NATIVE_ACCOUNT_CARGO_CSHARP_PASS
           parity premium_state actual_csharp_premium_state_and_skill_reconcile premium-state NATIVE_PREMIUM_STATE_CSHARP_PASS
+          parity premium_state actual_csharp_premium_reconcile_metadata premium-metadata NATIVE_PREMIUM_METADATA_CSHARP_PASS
           parity social_state actual_csharp_social_state_standing_block_list_and_limits social-state NATIVE_SOCIAL_STATE_CSHARP_PASS
           parity tutorial_flags actual_csharp_tutorial_flags_cutscenes_and_c143_plans tutorial-flags NATIVE_TUTORIAL_FLAGS_CSHARP_PASS
           parity tutorial_bootstrap actual_csharp_tutorial_bootstrap_routes_guards_and_full_profile tutorial-bootstrap NATIVE_TUTORIAL_BOOTSTRAP_CSHARP_PASS
           parity tutorial_transaction actual_csharp_tutorial_commands_commit_noop_and_rollback tutorial-transaction NATIVE_TUTORIAL_FLAGS_TRANSACTION_PASS
           parity tutorial_bootstrap_transaction actual_csharp_tutorial_bootstrap_commit_and_rollback tutorial-bootstrap-transaction NATIVE_TUTORIAL_BOOTSTRAP_TRANSACTION_PASS
+          parity completion_projection actual_csharp_completion_projection_socket_hook completion-projection RUST_COMPLETION_PROJECTION_SOURCE_PASS
+          parity completion_projection_transaction actual_csharp_completion_projection_commit_rollback_and_zero_write completion-projection-transaction NATIVE_COMPLETION_PROJECTION_TRANSACTION_PASS
           parity roles actual_csharp_creation_roster_and_atomic_native_records roles NATIVE_ROLES_CSHARP_MYSQL_PASS
           parity game actual_csharp_tcp_http_pending_roster_and_creation game NATIVE_TCP_CSHARP_MYSQL_PASS
-          for marker in ROLE QUEST_PROGRESS DAILY_FATIGUE LEVEL100_MAIL_ITEMS OZMA_DRAFT FESTIVAL_VIEW PC_BUFF_CLOCK GUILD_LOGIN APPEARANCE CRAFT_DISPLAY MEDAL_RUNE CARGO_PERIOD PERSONAL_CARGO ACCOUNT_CARGO PREMIUM_STATE SOCIAL_STATE TUTORIAL_FLAGS TUTORIAL_BOOTSTRAP TCP_GAME; do
+          for marker in ROLE QUEST_PROGRESS DAILY_FATIGUE LEVEL100_MAIL_ITEMS OZMA_DRAFT FESTIVAL_VIEW PC_BUFF_CLOCK GUILD_LOGIN APPEARANCE CRAFT_DISPLAY MEDAL_RUNE CARGO_PERIOD PERSONAL_CARGO ACCOUNT_CARGO PREMIUM_STATE SOCIAL_STATE TUTORIAL_FLAGS TUTORIAL_BOOTSTRAP COMPLETION_PROJECTION TCP_GAME; do
             require_marker "CSHARP_${marker}_SOURCE_PASS" artifacts/auth/source.log
           done
           for marker in ACTOR ADVENTURE_PROFILE MAIN_BAG ARAD_RESTORE ARAD_PACKETS ARAD_PROGRESS ARAD_SYNC ARAD_MATERIALS ADVENTURE_ACCOUNT ENTRY_LITERALS QUEST_AVAILABILITY QUEST_PROGRESS DAILY_FATIGUE LEVEL100_MAIL_ITEMS OZMA_DRAFT FESTIVAL_VIEW PC_BUFF_CLOCK GUILD_LOGIN APPEARANCE CRAFT_DISPLAY MEDAL_RUNE SELECTION_COMPONENTS SKILL_PANEL SKIN ELITE_WEEKLY CHALLENGE WORN_PET; do
