@@ -15,6 +15,12 @@ pub struct PreparedTutorialCommand {
     pub runtime: crate::room_loading::RoomRuntime,
     pub adventure: crate::adventure_session::AdventureSession,
 }
+#[derive(Clone, Copy)]
+pub enum TownRestOperation<'a> {
+    Update,
+    Leave,
+    Recover(&'a [u8]),
+}
 struct SessionMutation {
     globals: Value,
     character: CharacterRecord,
@@ -23,6 +29,53 @@ struct SessionMutation {
 }
 
 impl NativeMysqlStore {
+    /// One original source store boundary. Recover's outer Update is a second
+    /// call, so its failure cannot retract the already published core reply.
+    pub fn prepare_town_rest(
+        &self,
+        expected: &CharacterRecord,
+        cache: Option<&crate::town_rest::TownRestCache>,
+        operation: TownRestOperation<'_>,
+        context: &crate::town_rest::TownRestContext<'_>,
+    ) -> Result<
+        (
+            PreparedSessionCommand,
+            Option<crate::town_rest::TownRestCache>,
+        ),
+        StoreError,
+    > {
+        let mut next_cache = cache.cloned();
+        let prepared = self.prepare_session_command(expected, |snapshot, row| {
+            let context = crate::town_rest::TownRestContext {
+                store_ok: true,
+                ..*context
+            };
+            let plan = match operation {
+                TownRestOperation::Update => {
+                    crate::town_rest::update(snapshot, Some(row), cache, &context)?
+                }
+                TownRestOperation::Leave => crate::town_rest::leave(
+                    snapshot,
+                    Some(row),
+                    &row.account_id,
+                    row.id,
+                    cache,
+                    &context,
+                )?,
+                TownRestOperation::Recover(body) => {
+                    crate::town_rest::plan9(snapshot, Some(row), cache, body, &context)?
+                }
+            };
+            next_cache = plan.cache;
+            Ok((
+                snapshot.globals.clone(),
+                plan.character.ok_or(StoreError::InvalidRecord)?,
+                plan.packets,
+            ))
+        })?;
+        Ok((prepared, next_cache))
+    }
+
     pub fn prepare_ordinary3_entry(
         &self,
         expected: &CharacterRecord,

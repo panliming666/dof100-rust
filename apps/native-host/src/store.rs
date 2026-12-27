@@ -11,7 +11,7 @@ pub use arad::PreparedAradOverview;
 pub use entry::PreparedTownEntry;
 pub use roles::CharacterRecord;
 pub(crate) use roles::fatigue_day;
-pub use session::PreparedSessionCommand;
+pub use session::{PreparedSessionCommand, TownRestOperation};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum StoreError {
