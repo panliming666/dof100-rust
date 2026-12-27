@@ -48,9 +48,11 @@ fn actual_csharp_selection_switch_mutator_order_and_physical_stages() {
         .unwrap();
     assert_eq!(cases.len(), 16);
     let mut writes = 0;
+    let mut sql_writes = 0;
     for case in cases {
         let snapshot = snapshot(case);
         let stages = &case["Stages"];
+        let revisions = &case["Revisions"];
         let initial = row(&stages["Initial"]);
         let now = case["Now"].as_i64().unwrap();
         for (before, after) in [
@@ -87,6 +89,18 @@ fn actual_csharp_selection_switch_mutator_order_and_physical_stages() {
         ] {
             if row(&stages[before]).state().unwrap() != row(&stages[after]).state().unwrap() {
                 expected.push(name);
+                assert!(
+                    revisions[after].as_i64().unwrap() > revisions[before].as_i64().unwrap(),
+                    "actual source SQL write {before}->{after} {}",
+                    case["Name"]
+                );
+                sql_writes += 1;
+            } else {
+                assert_eq!(
+                    revisions[after], revisions[before],
+                    "unchanged source phase has no hidden SQL commit {before}->{after} {}",
+                    case["Name"]
+                );
             }
         }
         assert_eq!(
@@ -117,6 +131,10 @@ fn actual_csharp_selection_switch_mutator_order_and_physical_stages() {
         );
     }
     assert!(writes > 0);
+    assert!(
+        sql_writes > 0,
+        "source fixtures must prove an actual CommitCharacterState migration"
+    );
     println!(
         "NATIVE_SELECTION_SWITCH_CSHARP_PASS cases={} real-commits={} order=growth,accepted,avatar,daily,medal mail=source fixedpool=physical",
         cases.len(),
