@@ -373,3 +373,6 @@ mod mail_state_proof;
 
 #[path = "mail_null_proof.rs"]
 mod mail_null_proof;
+
+#[path = "mail_silent_proof.rs"]
+mod mail_silent_proof;
