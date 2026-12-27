@@ -1,0 +1,134 @@
+//! Selection-time character writes with source-specific switch pruning.
+//! Fixed-material rows are predicate views and never copied into physical SQL.
+use crate::{
+    avatar_inventory::AvatarOptionCatalog,
+    daily_fatigue::normalize_fatigue,
+    inventory::runtime_row,
+    medal_rune::migrate_medals,
+    premium_reconcile::reconcile_growth,
+    premium_state::PremiumView,
+    quests::NativeQuestCatalog,
+    skill_switch_projection::{commit_has_parts, prune_missing_on_commit},
+    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+};
+use serde_json::Value;
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+
+/// Call only when the original path actually invokes CommitCharacterState.
+/// `before` and `next` are physical rows; `snapshot` supplies unchanged account
+/// fixed-material authority visible to this source operation. A caller updating
+/// that authority must provide its matching source next-view explicitly.
+pub fn commit_projection(
+    snapshot: &NativeAccountSnapshot,
+    before: &CharacterRecord,
+    next: &CharacterRecord,
+    now: i64,
+) -> Result<CharacterRecord, StoreError> {
+    if before.id != next.id
+        || before.account_id != next.account_id
+        || next.account_id != snapshot.account.id
+    {
+        return Err(invalid());
+    }
+    let state = next.state()?;
+    let mut gate = before.clone();
+    // ReplaceFixedRows serializes only when a nonzero account view is inserted;
+    // an all-zero pool retains the source's exact literal-key Has behavior.
+    if !gate.state_json.contains("\"skill_switch_cn\"")
+        && before.state()?.get("skill_switch_cn").is_some()
+    {
+        let positive = snapshot
+            .globals
+            .get("AccountFixedMaterials")
+            .and_then(|v| v.get(&before.account_id))
+            .and_then(|v| v.get("Counts"))
+            .and_then(Value::as_array)
+            .is_some_and(|values| values.iter().any(|v| v.as_i64().is_some_and(|n| n > 0)));
+        if positive {
+            gate.state_json = before.state()?.to_string();
+        }
+    }
+    if !commit_has_parts(&gate, &state) {
+        return Ok(next.clone());
+    }
+    let projected = runtime_row(snapshot, next, now)?;
+    let projected_state = projected.state()?;
+    let pruned = prune_missing_on_commit(&gate, &projected_state, now)?;
+    if pruned.get("skill_switch_cn") == state.get("skill_switch_cn") {
+        return Ok(next.clone());
+    }
+    let mut physical = state;
+    let object = physical.as_object_mut().ok_or_else(invalid)?;
+    match pruned.get("skill_switch_cn") {
+        Some(value) => {
+            object.insert("skill_switch_cn".to_owned(), value.clone());
+        }
+        None => {
+            object.remove("skill_switch_cn");
+        }
+    }
+    let mut row = next.clone();
+    row.state_json = physical.to_string();
+    Ok(row)
+}
+
+pub struct SelectionCharacterPlan {
+    pub character: CharacterRecord,
+    /// Source RefreshDailyFatigue emitted its immediate N36 before SelectBurst.
+    pub reset: bool,
+    /// Actual supported mutators that reached CommitCharacterState.
+    pub commits: Vec<&'static str>,
+}
+fn commit_step(
+    snapshot: &NativeAccountSnapshot,
+    current: &mut CharacterRecord,
+    after: CharacterRecord,
+    now: i64,
+    commits: &mut Vec<&'static str>,
+    name: &'static str,
+) -> Result<(), StoreError> {
+    if after != *current {
+        let row = commit_projection(snapshot, current, &after, now)?;
+        *current = row;
+        commits.push(name);
+    }
+    Ok(())
+}
+/// The currently implemented ordinary C4 migration chain, in original source
+/// order. Callers must separately account for source starter/level/reward/hunt/
+/// allowance/dense-ore/shared-quest paths before admitting their trigger states.
+pub fn prepare_character(
+    snapshot: &NativeAccountSnapshot,
+    expected: &CharacterRecord,
+    now: i64,
+) -> Result<SelectionCharacterPlan, StoreError> {
+    if expected.account_id != snapshot.account.id {
+        return Err(invalid());
+    }
+    let mut row = expected.clone();
+    let mut commits = Vec::new();
+    let premium = PremiumView::read(&snapshot.globals, &expected.account_id)?;
+    let after = reconcile_growth(&row, &premium, now)?;
+    commit_step(snapshot, &mut row, after, now, &mut commits, "Growth")?;
+    let after = NativeQuestCatalog::pinned()?.reconcile_accepted(&row)?;
+    commit_step(snapshot, &mut row, after, now, &mut commits, "Accepted")?;
+    let after = AvatarOptionCatalog::pinned()?.normalize(&row)?;
+    commit_step(snapshot, &mut row, after, now, &mut commits, "Avatar")?;
+    let before_reset = row.state()?;
+    let state = normalize_fatigue(&before_reset, now)?;
+    let reset = state != before_reset;
+    if reset {
+        let mut after = row.clone();
+        after.state_json = state.to_string();
+        commit_step(snapshot, &mut row, after, now, &mut commits, "DailyFatigue")?;
+    }
+    let after = migrate_medals(&row, now)?;
+    commit_step(snapshot, &mut row, after, now, &mut commits, "Medals")?;
+    Ok(SelectionCharacterPlan {
+        character: row,
+        reset,
+        commits,
+    })
+}

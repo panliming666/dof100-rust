@@ -496,6 +496,16 @@ fn internal_slot(actor: u16) -> i32 {
         _ => -1,
     }
 }
+/// Read-only short circuit used before constructing a transient fixed-material
+/// view for a real CommitCharacterState operation.
+pub(crate) fn commit_has_parts(before: &CharacterRecord, next: &Value) -> bool {
+    if !before.state_json.contains("\"skill_switch_cn\"") {
+        return false;
+    }
+    let mut row = before.clone();
+    row.state_json = next.to_string();
+    stored(&row, next).is_some_and(|data| !data.parts.is_empty())
+}
 /// CommitCharacterState's first source step. Presence is intentionally weaker
 /// than UI eligibility: never overwrite a saved register with active_switch.
 pub fn prune_missing_on_commit(
