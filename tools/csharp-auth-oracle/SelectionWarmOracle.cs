@@ -53,7 +53,7 @@ internal static class NativeSelectionWarmOracle
         else row=NativeSelectionMutationsOracle.Seed(store,prototype,0);
         var clean=JsonNode.Parse(CharStore.NewState(0,20,1))!.AsObject();
         clean["tutorial_finished"]=true;clean["town_rest_seconds"]=reconnect||onlineOwner||(opaque>=0&&opaque!=3)?0:600;clean["gold"]=100000;
-        clean["inventory"]=new JsonArray(new JsonArray(65,8474,1));
+        clean["inventory"]=onlineOwner?new JsonArray(new JsonArray(65,8474,1),new JsonArray(66,1065,1)):new JsonArray(new JsonArray(65,8474,1));
         clean[SkillSwitchCN.Key]=JsonSerializer.SerializeToNode(new SkillSwitchCN.Loadout(38,[new SkillSwitchCN.Part(12,0,65,8474,0,0,0)]));
         row=row with{Job=0,Level=20,StateJson=clean.ToJsonString()};Replace(store,row);
         if(opaque<0||opaque==3)ChangeFixed(store,row,true);
@@ -166,7 +166,7 @@ internal static class NativeSelectionWarmOracle
                 var mailbox=JsonNode.Parse(store.ReadNativeDocument("auction-mailbox")!)!.AsObject();
                 ulong claimId=mailbox["Mails"]!.AsArray().Single(m=>m!["Title"]!.GetValue<string>()=="在线唯一领取见证")!["Id"]!.GetValue<ulong>();
                 byte[] Claim(){var data=new byte[12];BitConverter.GetBytes(1u).CopyTo(data,0);BitConverter.GetBytes(claimId).CopyTo(data,4);return data;}
-                byte[] Move(bool deposit){var data=new byte[28];data[0]=deposit?(byte)0:(byte)2;BitConverter.GetBytes(deposit?(ushort)65:(ushort)0).CopyTo(data,1);BitConverter.GetBytes(8474u).CopyTo(data,3);BitConverter.GetBytes(1u).CopyTo(data,7);data[11]=deposit?(byte)2:(byte)0;BitConverter.GetBytes(deposit?(ushort)0:(ushort)65).CopyTo(data,12);return data;}
+                byte[] Move(bool deposit){var data=new byte[28];data[0]=deposit?(byte)0:(byte)2;BitConverter.GetBytes(deposit?(ushort)66:(ushort)0).CopyTo(data,1);BitConverter.GetBytes(1065u).CopyTo(data,3);BitConverter.GetBytes(1u).CopyTo(data,7);data[11]=deposit?(byte)2:(byte)0;BitConverter.GetBytes(deposit?(ushort)0:(ushort)66).CopyTo(data,12);return data;}
                 byte[] Trade(){var data=new byte[11];BitConverter.GetBytes((ushort)row.Id).CopyTo(data,0);data[2]=1;BitConverter.GetBytes(456u).CopyTo(data,3);return data;}
                 byte[] Area(){var input=new byte[10];BitConverter.GetBytes(38u).CopyTo(input,0);input[4]=2;BitConverter.GetBytes((ushort)300).CopyTo(input,5);BitConverter.GetBytes((ushort)250).CopyTo(input,7);input[9]=5;return input;}
                 async Task<TcpClient> LoginPeer(){using(var client=new TcpClient()){await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var wire=client.GetStream();byte[] header=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(header);await wire.WriteAsync(body);using var response=new MemoryStream();await wire.CopyToAsync(response);operations.Add(new{Kind="http",Body=body,Response=response.ToArray(),Now=now,Tick=tick});}
@@ -184,7 +184,7 @@ internal static class NativeSelectionWarmOracle
                 }
                 if(World(preview).Revision!=original.Revision||Physical(preview,row.Id).StateJson!=originalRow.StateJson||JsonSerializer.Serialize(Documents(preview))!=originalDocs)throw new InvalidDataException("Original competing queued traffic touched owner state");Checkpoint("competing-no-write",true);
                 operations.Add(new{Kind="resume-connection",Now=Now(),Tick=Environment.TickCount64});sequence=primarySequence;
-                var deposited=await Command(tcp,19,Move(true));if(!deposited.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==19&&p[16]==1)||CharStore.GetInventory(Physical(preview,row.Id)).Any(item=>item.Slot==65&&item.ItemId==8474))throw new InvalidDataException("Original primary lost legitimate asset move after competing failure");Checkpoint("primary-moved",true);
+                var deposited=await Command(tcp,19,Move(true));if(!deposited.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==19&&p[16]==1)||CharStore.GetInventory(Physical(preview,row.Id)).Any(item=>item.Slot==66&&item.ItemId==1065))throw new InvalidDataException("Original primary lost legitimate asset move after competing failure");Checkpoint("primary-moved",true);
                 await Exchange(tcp,7,[],7);Checkpoint("primary-returned-roster",false);
                 primarySequence=sequence;operations.Add(new{Kind="suspend-connection",Now=Now(),Tick=Environment.TickCount64});
                 using(var newPeer=await LoginPeer()){
@@ -194,7 +194,7 @@ internal static class NativeSelectionWarmOracle
                     foreach(var late in new[]{(Op:(ushort)95,Body:Claim()),(Op:(ushort)19,Body:Move(false)),(Op:(ushort)10,Body:Trade()),(Op:(ushort)36,Body:Area())}){var response=await Command(tcp,late.Op,late.Body);if(!response.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==late.Op&&p[16]==0))throw new InvalidDataException("Original old roster socket lacked required denial "+late.Op);}
                     await Exchange(tcp,7,[],7);await Exit(tcp);if(World(preview).Revision!=prior.Revision||Physical(preview,row.Id).StateJson!=priorRow.StateJson||JsonSerializer.Serialize(Documents(preview))!=priorDocs)throw new InvalidDataException("Original old socket altered the new owner");Checkpoint("old-late-and-exit-no-write",true);
                     operations.Add(new{Kind="resume-connection",Now=Now(),Tick=Environment.TickCount64});sequence=currentSequence;
-                    var moved=await Command(wire,19,Move(false));if(!moved.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==19&&p[16]==1)||!CharStore.GetInventory(Physical(preview,row.Id)).Any(item=>item.Slot==65&&item.ItemId==8474))throw new InvalidDataException("Original new owner could not move actual cargo after old exit");
+                    var moved=await Command(wire,19,Move(false));if(!moved.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==19&&p[16]==1)||!CharStore.GetInventory(Physical(preview,row.Id)).Any(item=>item.Slot==66&&item.ItemId==1065))throw new InvalidDataException("Original new owner could not move actual cargo after old exit");
                     long previousGold=CharStore.GetGold(Physical(preview,row.Id));var claimed=await Command(wire,95,Claim());if(!claimed.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==95&&p[16]==1)||CharStore.GetGold(Physical(preview,row.Id))!=previousGold+1234)throw new InvalidDataException("Original new owner could not claim actual mail after old exit");Checkpoint("new-owner-assets-claimed",true);await Exit(wire);
                 }
                 using(var fresh=await LoginPeer()){await Select(fresh.GetStream(),index);Checkpoint("durable-fresh-relogin",true);await Exit(fresh.GetStream());}
