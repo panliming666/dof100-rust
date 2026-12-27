@@ -79,6 +79,9 @@ fn mailbox(sql: &mut Conn) -> Option<Value> {
         .unwrap();
     raw.map(|raw| serde_json::from_str(&raw).unwrap())
 }
+fn document_revision(sql: &mut Conn) -> i64 {
+    sql.query_first("SELECT COALESCE((SELECT revision FROM cn100_documents WHERE document_key='auction-mailbox'),0)").unwrap().unwrap()
+}
 fn seed(sql: &mut Conn, account: &AccountRecord, case: &Value) {
     clear_faults(sql);
     for table in ["cn100_documents", "cn100_characters", "cn100_accounts"] {
@@ -119,8 +122,8 @@ fn seed(sql: &mut Conn, account: &AccountRecord, case: &Value) {
     sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:world WHERE singleton=1",params!{"revision"=>case["BeforeRevision"].as_i64().unwrap(),"world"=>case["BeforeWorld"].to_string()}).unwrap();
     if !case["MailboxBefore"].is_null() || case["DocumentPresent"] == true {
         sql.exec_drop(
-            "INSERT INTO cn100_documents VALUES('auction-mailbox',1,:payload)",
-            params! {"payload"=>case["MailboxBefore"].to_string()},
+            "INSERT INTO cn100_documents VALUES('auction-mailbox',:revision,:payload)",
+            params! {"revision"=>case["BeforeDocumentRevision"].as_i64().unwrap_or(1),"payload"=>case["MailboxBefore"].to_string()},
         )
         .unwrap();
     }
@@ -1187,7 +1190,7 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
     let cases = source["Game"]["OrdinaryThreeReceipt"]["Cases"]
         .as_array()
         .unwrap();
-    assert_eq!(cases.len(), 4);
+    assert_eq!(cases.len(), 5);
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
     let metadata = &source["Game"]["OrdinaryThreeCombat"];
@@ -1196,6 +1199,7 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
     let mut count = 0;
     let mut early = 0;
     let mut wear_commits = 0;
+    let mut journey_writes = 0;
     let (mut stale, mut positive) = (0, 0);
     for family in cases {
         for case in family["Commands"].as_array().unwrap() {
@@ -1203,6 +1207,10 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
             assert_eq!(case["RestoredUnpickedGroundInput"], true);
             assert_eq!(case["PhysicalBeforeRow"], case["PhysicalAfterRow"]);
             assert_eq!(case["BeforeRevision"], case["AfterRevision"]);
+            let document_writes = case["AfterDocumentRevision"].as_i64().unwrap()
+                - case["BeforeDocumentRevision"].as_i64().unwrap();
+            assert!(matches!(document_writes, 0 | 1));
+            journey_writes += document_writes;
             if case["CurrentReceiptPresent"] == true {
                 assert_eq!(case["SelectedAfter"], case["CurrentBeforeRow"]);
             } else {
@@ -1321,6 +1329,15 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
                                 .unwrap()
                         && same_packets(&packets, &case["Frames"])
                         && mailbox(&mut db).unwrap_or(Value::Null) == case["MailboxAfter"]
+                        && document_revision(&mut db)
+                            == case["AfterDocumentRevision"].as_i64().unwrap()
+                        && result.state.journey_shown
+                            == (!case["ShownAfter"].is_null()).then(|| {
+                                serde_json::from_value::<dof100_native_host::journey::JourneyView>(
+                                    case["ShownAfter"].clone(),
+                                )
+                                .unwrap()
+                            })
                         && revision(&mut db) == case["AfterRevision"].as_i64().unwrap();
                     if example.is_none() {
                         example = Some(
@@ -1357,7 +1374,8 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
             count += 1;
         }
     }
-    assert_eq!(count, 8);
+    assert_eq!(count, 10);
+    assert_eq!(journey_writes, 1);
     assert_eq!((stale, positive), (0, 0));
     assert_eq!(early, 0);
     println!(
