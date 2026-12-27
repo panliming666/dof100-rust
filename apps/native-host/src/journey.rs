@@ -170,11 +170,56 @@ fn merge(default: &Value, saved: &Value) -> Value {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ChallengeReward {
+    slot: usize,
+    goals: Vec<i64>,
+    power: Vec<i32>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct PeriodReward {
+    slot: usize,
+    goal: i32,
+    power: i32,
+    item: i64,
+    count: i32,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct GiftReward {
+    slot: usize,
+    power: i32,
+    item: i64,
+    quantity: i32,
+}
+pub struct JourneyClaimPlan {
+    pub document: Value,
+    pub points: i32,
+    pub total: i32,
+    pub letters: Vec<(i64, i32)>,
+}
+pub struct JourneyClaimContext<'a> {
+    pub shown: &'a JourneyView,
+    pub schedule: i64,
+    pub event: u32,
+    pub slot: i32,
+    pub now: i64,
+}
+pub enum JourneyClaim {
+    Reject(String),
+    Commit(JourneyClaimPlan),
+}
 pub struct NativeJourneyCatalog {
     equipment: BTreeMap<i64, [i32; 2]>,
     festival: Value,
     auction: Value,
     period_goals: Vec<i32>,
+    challenges: Vec<ChallengeReward>,
+    period_rewards: Vec<PeriodReward>,
+    gifts: Vec<GiftReward>,
+    time_goals: Vec<i64>,
     gift_thresholds: Vec<i32>,
     send_all: u16,
 }
@@ -227,6 +272,39 @@ impl NativeJourneyCatalog {
                     .ok_or_else(invalid)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let challenges: Vec<ChallengeReward> =
+            serde_json::from_value(value["Tables"]["Tasks"].clone()).map_err(|_| invalid())?;
+        let period_rewards: Vec<PeriodReward> =
+            serde_json::from_value(value["Tables"]["PeriodTasks"].clone())
+                .map_err(|_| invalid())?;
+        let gifts: Vec<GiftReward> =
+            serde_json::from_value(value["Tables"]["Gifts"].clone()).map_err(|_| invalid())?;
+        if challenges.len() != 12
+            || challenges.iter().enumerate().any(|(i, t)| {
+                t.slot != i
+                    || t.goals.len() != 9
+                    || t.power.len() != 9
+                    || t.goals.iter().any(|n| *n <= 0)
+                    || t.power.iter().any(|n| *n <= 0)
+            })
+            || period_rewards.len() != 9
+            || period_rewards.iter().enumerate().any(|(i, t)| {
+                t.slot != i || t.goal <= 0 || t.power <= 0 || t.item <= 0 || t.count <= 0
+            })
+            || gifts.len() != 27
+            || gifts
+                .iter()
+                .enumerate()
+                .any(|(i, g)| g.slot != i || g.power <= 0 || g.item <= 0 || g.quantity <= 0)
+        {
+            return Err(invalid());
+        }
+        let time_goals: Vec<i64> =
+            serde_json::from_value(value["Tables"]["Tasks"][6]["Goals"].clone())
+                .map_err(|_| invalid())?;
+        if time_goals.len() != 9 || time_goals.iter().any(|v| *v <= 0) {
+            return Err(invalid());
+        }
         let gift_thresholds = value["Tables"]["Gifts"]
             .as_array()
             .ok_or_else(invalid)?
@@ -251,6 +329,10 @@ impl NativeJourneyCatalog {
             festival: value["Festival"].clone(),
             auction: value["Auction"].clone(),
             period_goals,
+            challenges,
+            period_rewards,
+            gifts,
+            time_goals,
             gift_thresholds,
             send_all,
         })
@@ -329,6 +411,196 @@ impl NativeJourneyCatalog {
         }
         Ok(document)
     }
+    /// Original ClaimJourney: initially visible view, account+period+version
+    /// guard, claim state and each threshold mail in one document CAS. No
+    /// mutation or receipt escapes a failed CAS.
+    pub fn plan_claim(
+        &self,
+        saved: Option<&Value>,
+        row: &CharacterRecord,
+        context: &JourneyClaimContext<'_>,
+    ) -> Result<JourneyClaim, StoreError> {
+        let reject = |reason: &str| Ok(JourneyClaim::Reject(reason.to_owned()));
+        let stale = "进度已变化，请按刷新后的任务列表领取。";
+        let failed = "奖励未保存，请刷新后重试。";
+        let document = self.document(saved)?;
+        let festival = self.festival(&document, &row.account_id)?;
+        let book: JourneyBook =
+            serde_json::from_value(festival["Journey"].clone()).map_err(|_| invalid())?;
+        let day = service_day(context.now)?;
+        let shown = context.shown;
+        if row.id != shown.character
+            || row.level < 1
+            || day != shown.day
+            || !book.readable(day)
+            || shown.version != book.version
+            || shown.schedule != context.schedule
+        {
+            return reject(stale);
+        }
+        let mut changed = book.at(day);
+        let mut letters = Vec::new();
+        let Ok(slot) = usize::try_from(context.slot) else {
+            return reject(stale);
+        };
+        let points = match context.event {
+            389 if slot < 12 => {
+                let taken = changed.taken.as_mut().ok_or_else(invalid)?;
+                let tier = taken[slot] as usize;
+                if shown.taken.get(slot) != Some(&taken[slot]) {
+                    return reject(stale);
+                }
+                if tier >= 9 {
+                    return reject("该挑战的9档奖励已全部领取。");
+                }
+                let rule = &self.challenges[slot];
+                let value = if slot == 6 {
+                    (festival["ExploreTime"]["TotalMs"]
+                        .as_i64()
+                        .ok_or_else(invalid)?
+                        / 1000)
+                        .max(0)
+                } else {
+                    changed.progress.as_ref().ok_or_else(invalid)?[slot]
+                };
+                if value < rule.goals[tier] {
+                    return reject(&if slot == 6 {
+                        format!(
+                            "还需在线{}分钟才能领取下一档。",
+                            (rule.goals[tier] - value + 59) / 60
+                        )
+                    } else {
+                        format!(
+                            "第{}档进度为{value}/{}，尚未达标。",
+                            tier + 1,
+                            rule.goals[tier]
+                        )
+                    });
+                }
+                taken[slot] += 1;
+                rule.power[tier]
+            }
+            312 if slot < 9 => {
+                let key = if slot < 4 {
+                    format!("D{}/{slot}", changed.day)
+                } else {
+                    format!("W{}/{slot}", changed.week)
+                };
+                let mut values = [
+                    i32::from(changed.login_day == changed.day),
+                    changed.today_proper,
+                    changed.today_monsters,
+                    0,
+                    changed.week_logins,
+                    changed.week_proper,
+                    changed.week_growth,
+                    changed.week_raids,
+                    0,
+                ];
+                for i in [0, 1, 2, 4, 5, 6, 7] {
+                    if values[i] >= self.period_goals[i] {
+                        values[if i < 3 { 3 } else { 8 }] += 1;
+                    }
+                }
+                let claims = changed.period_claims.as_mut().ok_or_else(invalid)?;
+                if claims.iter().any(|c| c.as_ref() == Some(&key)) {
+                    return reject(if slot < 4 {
+                        "今天已领取该任务奖励。"
+                    } else {
+                        "本周已领取该任务奖励。"
+                    });
+                }
+                let rule = &self.period_rewards[slot];
+                if values[slot] < rule.goal {
+                    return reject(&format!(
+                        "任务进度为{}/{}，尚未达标。",
+                        values[slot], rule.goal
+                    ));
+                }
+                claims.push(Some(key));
+                letters.push((rule.item, rule.count));
+                rule.power
+            }
+            _ => return reject(stale),
+        };
+        let Some(power) = changed.power.checked_add(points) else {
+            return reject(failed);
+        };
+        for gift in &self.gifts {
+            if gift.power > changed.power
+                && gift.power <= power
+                && changed.gifts & (1 << gift.slot) == 0
+            {
+                changed.gifts |= 1 << gift.slot;
+                letters.push((gift.item, gift.quantity));
+            }
+        }
+        changed.power = power;
+        changed.version += 1;
+        if document.get("Pending").is_some_and(|v| !v.is_null()) {
+            return reject(failed);
+        }
+        let mut document = self.changed(document, festival, &row.account_id, &changed)?;
+        for &(item, count) in &letters {
+            let id = document["NextId"].as_u64().ok_or_else(invalid)?;
+            let Some(next) = id.checked_add(1) else {
+                return reject(failed);
+            };
+            document["NextId"] = json!(next);
+            let expires = context.now.checked_add(30 * 86400).ok_or_else(invalid)?;
+            document["Mails"].as_array_mut().ok_or_else(invalid)?.push(json!({"Id":id,"ToCharId":row.id,"ToAccount":row.account_id,"Sender":"土罐","Title":"阿拉德流浪之旅","Body":"[与土罐携手 阿拉德流浪之旅]活动奖励已送达， 请注意查收。","Gold":0,"Cera":0,"Items":[{"RawItem":null,"Transfer":null,"ItemId":item,"Count":count,"Claimed":false}],"CreatedAt":context.now,"ExpiresAt":expires,"Read":false,"Claimed":false,"GoldClaimed":false,"Saved":false}));
+        }
+        Ok(JourneyClaim::Commit(JourneyClaimPlan {
+            document,
+            points,
+            total: power,
+            letters,
+        }))
+    }
+
+    /// Source PlayTime.Add, with source transaction boundaries and one
+    /// Journey challenge refresh only when its next time goal is reached.
+    pub fn plan_explore_time(
+        &self,
+        saved: Option<&Value>,
+        owner: &str,
+        start: i64,
+        end: i64,
+    ) -> Result<(Value, bool), StoreError> {
+        let document = self.document(saved)?;
+        let mut festival = self.festival(&document, owner)?;
+        let book: JourneyBook =
+            serde_json::from_value(festival["Journey"].clone()).map_err(|_| invalid())?;
+        let old = &festival["ExploreTime"];
+        let through = old["Through"].as_i64().ok_or_else(invalid)?;
+        let total = old["TotalMs"].as_i64().ok_or_else(invalid)?;
+        let old_day = old["Day"].as_i64().ok_or_else(invalid)?;
+        let today = old["TodayMs"].as_i64().ok_or_else(invalid)?;
+        let day = service_day(end / 1000)?;
+        let from = start.max(through);
+        let mut due = false;
+        if end > from && i64::from(day) >= old_day {
+            let boundary =
+                (FatigueDay::from_unix_seconds(end / 1000).ordinal() * 86400 - 7200) * 1000;
+            let updated = total.checked_add(end - from).ok_or_else(invalid)?;
+            let updated_today = (if old_day == i64::from(day) { today } else { 0 })
+                .checked_add(end - from.max(boundary))
+                .ok_or_else(invalid)?;
+            festival["ExploreTime"] =
+                json!({"Through":end,"TotalMs":updated,"Day":day,"TodayMs":updated_today});
+            if let Some(tier) = book
+                .taken
+                .as_ref()
+                .filter(|v| v.len() == 12)
+                .and_then(|v| usize::try_from(v[6]).ok())
+                .and_then(|n| self.time_goals.get(n))
+            {
+                due = total / 1000 < *tier && updated / 1000 >= *tier;
+            }
+        }
+        Ok((self.changed(document, festival, owner, &book)?, due))
+    }
+
     /// Login and Fatigue are the source C4/entry dependencies of normal pickup.
     /// Kill/Clear and reward claims retain their separate admission boundaries.
     pub fn plan_fact(

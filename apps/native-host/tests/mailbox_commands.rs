@@ -157,6 +157,20 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
             )
             .unwrap();
     }
+    // Source seeds its authoritative document before constructing GameServer
+    // and selecting C4. Import before our initial cache load, never rewrite
+    // live SQL behind a running host to emulate a new authoritative cache.
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(name))
+            .user(Some("cn100_audit"))
+            .pass(Some(password)),
+    )
+    .unwrap();
+    sql.exec_drop("INSERT INTO cn100_documents(document_key, revision,payload) VALUES('auction-mailbox',:revision,:payload) ON DUPLICATE KEY UPDATE revision=VALUES(revision),payload=VALUES(payload)",params!{"revision"=>fixture["InitialRevision"].as_i64().unwrap(),"payload"=>fixture["Initial"].to_string()}).unwrap();
     let auth = AuthService::new(store.clone(), pending.clone());
     assert_eq!(
         auth.login(
@@ -195,17 +209,6 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
     drain(&mut stream);
     client(&mut stream, 4, &[0, 0]);
     drain(&mut stream);
-    let mut sql = Conn::new(
-        OptsBuilder::new()
-            .ip_or_hostname(Some("127.0.0.1"))
-            .tcp_port(33360)
-            .prefer_socket(false)
-            .db_name(Some(name))
-            .user(Some("cn100_audit"))
-            .pass(Some(password)),
-    )
-    .unwrap();
-    sql.exec_drop("INSERT INTO cn100_documents(document_key, revision,payload) VALUES('auction-mailbox',:revision,:payload) ON DUPLICATE KEY UPDATE revision=VALUES(revision),payload=VALUES(payload)",params!{"revision"=>fixture["InitialRevision"].as_i64().unwrap(),"payload"=>fixture["Initial"].to_string()}).unwrap();
     let mut compared = 0;
     for c in fixture["Cases"].as_array().unwrap() {
         clock

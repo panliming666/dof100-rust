@@ -69,6 +69,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Arc::new(SystemHostClock),
         env::var_os("DNF100_ACTIVITIES_FILE").map(std::path::PathBuf::from),
     )?;
+
     println!("native authentication and game listeners started on loopback");
     loop {
         std::thread::park();

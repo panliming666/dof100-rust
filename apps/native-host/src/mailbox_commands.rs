@@ -2,7 +2,7 @@
 //! document. Header edits never grant assets or change a character's inventory.
 use crate::{
     mailbox::default_document,
-    store::{CharacterRecord, NativeMysqlStore, StoreError},
+    store::{CharacterRecord, JourneyDocument, NativeMysqlStore, StoreError},
     town_entry::EntryPacket,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -98,7 +98,11 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
-fn activity(out: &mut Vec<EntryPacket>, msg: &str, feedback: bool) -> Result<(), StoreError> {
+pub(crate) fn activity(
+    out: &mut Vec<EntryPacket>,
+    msg: &str,
+    feedback: bool,
+) -> Result<(), StoreError> {
     let mut b = vec![2];
     dstr(&mut b, msg, 1000)?;
     if feedback {
@@ -109,6 +113,12 @@ fn activity(out: &mut Vec<EntryPacket>, msg: &str, feedback: bool) -> Result<(),
     } else {
         out.push(packet(0, 488, b));
     }
+    Ok(())
+}
+pub(crate) fn activity_short(out: &mut Vec<EntryPacket>, msg: &str) -> Result<(), StoreError> {
+    let mut body = vec![3];
+    dstr(&mut body, msg, 1000)?;
+    out.push(packet(0, 488, body));
     Ok(())
 }
 fn online_mail(v: &Value) -> bool {
@@ -430,6 +440,65 @@ pub fn execute(
     body: &[u8],
     now: i64,
 ) -> Result<Vec<EntryPacket>, StoreError> {
+    let mut shared = None;
+    let mut pending = BTreeSet::new();
+    execute_inner(
+        store,
+        selected,
+        opcode,
+        body,
+        now,
+        InboxAuthority {
+            shared: &mut shared,
+            pending: &mut pending,
+            live: false,
+        },
+    )
+}
+
+/// Live handler and entry/claim/card paths use the same process cache. Do
+/// not reload an older SQL payload at the same revision (C71 can leave the
+/// original source with an intentional runtime-only document difference).
+pub(crate) fn execute_shared(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    opcode: u16,
+    body: &[u8],
+    now: i64,
+    shared: &mut Option<JourneyDocument>,
+    pending: &mut BTreeSet<(u16, String)>,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    execute_inner(
+        store,
+        selected,
+        opcode,
+        body,
+        now,
+        InboxAuthority {
+            shared,
+            pending,
+            live: true,
+        },
+    )
+}
+struct InboxAuthority<'a> {
+    shared: &'a mut Option<JourneyDocument>,
+    pending: &'a mut BTreeSet<(u16, String)>,
+    live: bool,
+}
+fn execute_inner(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    opcode: u16,
+    body: &[u8],
+    now: i64,
+    authority: InboxAuthority<'_>,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let InboxAuthority {
+        shared,
+        pending,
+        live,
+    } = authority;
     if !matches!(opcode, 96 | 134) {
         return Err(invalid());
     }
@@ -449,7 +518,14 @@ pub fn execute(
     let Some(row) = snapshot.characters.iter().find(|x| x.id == selected.id) else {
         return Ok(Vec::new());
     };
-    let previous = store.load_journey_document()?;
+    if shared.is_none() {
+        if live {
+            crate::ordinary3_session::initialize_shared_auction_cache(store, &snapshot, shared)?;
+        } else {
+            *shared = Some(store.load_journey_document()?);
+        }
+    }
+    let previous = shared.as_ref().ok_or_else(invalid)?.clone();
     let mut doc = previous.document.clone().unwrap_or_else(default_document);
     let mail = doc["Mails"].as_array_mut().ok_or_else(invalid)?;
     let repaired = align(mail, row, now)?;
@@ -458,6 +534,10 @@ pub fn execute(
         let before = mail.len();
         mail.retain(|m| number(m, "ExpiresAt") > now);
         changed |= mail.len() != before;
+    }
+    let owner = (row.id, row.account_id.clone());
+    if changed {
+        pending.insert(owner.clone());
     }
     let mut applied = Vec::new();
     let mut state_failed = false;
@@ -489,8 +569,10 @@ pub fn execute(
         }
         if !applied.is_empty() {
             match store.commit_auction_document(&previous, staged.clone()) {
-                Ok(_) => {
+                Ok(committed) => {
                     doc = staged;
+                    *shared = Some(committed);
+                    pending.clear();
                     saved = true;
                 }
                 Err(_) => {
@@ -501,10 +583,21 @@ pub fn execute(
         }
     }
     if !saved {
-        saved = !changed
-            || store
-                .commit_auction_document(&previous, doc.clone())
-                .is_ok();
+        // Source AlignInbox/expiry changes already happened in the runtime
+        // cache even if their header save failed; keep the original revision.
+        if changed && live {
+            *shared = Some(JourneyDocument {
+                revision: previous.revision,
+                document: Some(doc.clone()),
+            });
+        }
+        if !pending.contains(&owner) {
+            saved = true;
+        } else if let Ok(committed) = store.commit_auction_document(&previous, doc.clone()) {
+            *shared = Some(committed);
+            pending.clear();
+            saved = true;
+        }
     }
     let page = inbox_page(&doc, row, now)?;
     let mut ack = vec![1];
@@ -892,6 +985,29 @@ pub fn claim_mail_supported(
     body: &[u8],
     now: i64,
 ) -> Result<Option<MailClaim>, StoreError> {
+    let mut shared = None;
+    let mut pending = BTreeSet::new();
+    claim_mail_inner(store, selected, body, now, &mut shared, &mut pending, false)
+}
+pub(crate) fn claim_mail_shared(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    now: i64,
+    shared: &mut Option<JourneyDocument>,
+    pending: &mut BTreeSet<(u16, String)>,
+) -> Result<Option<MailClaim>, StoreError> {
+    claim_mail_inner(store, selected, body, now, shared, pending, true)
+}
+fn claim_mail_inner(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    now: i64,
+    shared: &mut Option<JourneyDocument>,
+    pending: &mut BTreeSet<(u16, String)>,
+    live: bool,
+) -> Result<Option<MailClaim>, StoreError> {
     let fail = || {
         Some(MailClaim {
             prepared: None,
@@ -925,7 +1041,14 @@ pub fn claim_mail_supported(
     {
         return Ok(None);
     }
-    let previous = store.load_journey_document()?;
+    if shared.is_none() {
+        if live {
+            crate::ordinary3_session::initialize_shared_auction_cache(store, &snapshot, shared)?;
+        } else {
+            *shared = Some(store.load_journey_document()?);
+        }
+    }
+    let previous = shared.as_ref().ok_or_else(invalid)?.clone();
     let mut doc = previous.document.clone().unwrap_or_else(default_document);
     let mails = doc["Mails"].as_array_mut().ok_or_else(invalid)?;
     let repaired = align(mails, &row, now)?;
@@ -943,12 +1066,23 @@ pub fn claim_mail_supported(
             }
         }
     }
+    let owner = (row.id, row.account_id.clone());
+    if repaired > 0 {
+        pending.insert(owner.clone());
+        if live {
+            *shared = Some(JourneyDocument {
+                revision: previous.revision,
+                document: Some(doc.clone()),
+            });
+        }
+    }
     let mut prepared = None;
     let mut row = row;
     let mut claimed = Vec::new();
     let mut deferred = Vec::new();
     let mut stale = 0;
     for claim in claims {
+        let mails = doc["Mails"].as_array_mut().ok_or_else(invalid)?;
         let Some((at, index)) = find_claim(mails, claim, &row, now) else {
             stale += 1;
             continue;
@@ -990,11 +1124,25 @@ pub fn claim_mail_supported(
         m["Claimed"] = json!(!has_value(m));
         m["Read"] = json!(true);
         claimed.push((id(m), claim));
+        pending.insert(owner.clone());
+        // Original ReceiveMail is already durable. The source mutates the
+        // header in its live auction state before the independent header save.
+        if live {
+            *shared = Some(JourneyDocument {
+                revision: previous.revision,
+                document: Some(doc.clone()),
+            });
+        }
     }
-    let saved = (repaired == 0 && claimed.is_empty())
-        || store
-            .commit_auction_document(&previous, doc.clone())
-            .is_ok();
+    let saved = if !pending.contains(&owner) {
+        true
+    } else if let Ok(committed) = store.commit_auction_document(&previous, doc.clone()) {
+        *shared = Some(committed);
+        pending.clear();
+        true
+    } else {
+        false
+    };
     let page = inbox_page(&doc, &row, now)?;
     let mut ack = vec![1];
     ack.extend((claimed.len() as u32).to_le_bytes());

@@ -40,6 +40,7 @@ pub struct NativeGameServer {
     thread: Option<JoinHandle<()>>,
     peer_counter: Arc<AtomicU32>,
     activity_file: Option<PathBuf>,
+    journey_schedule_override: Option<crate::journey_schedule::JourneySchedule>,
 }
 struct Services {
     store: Arc<NativeMysqlStore>,
@@ -53,8 +54,10 @@ struct Services {
     command_gate: Mutex<()>,
     /// One source GameServer owns one auction cache across every connection.
     auction: Mutex<Option<crate::store::JourneyDocument>>,
+    pending_mail_headers: Mutex<BTreeSet<(u16, String)>>,
     /// Fixed factory profile, validated before the listener accepts clients.
     pickup_rules: Value,
+    journey_schedule: crate::journey_schedule::JourneySchedule,
     /// The native listener currently admits only the ordinary channel.
     town_resume: &'static crate::town_movement::resume::TownResumeCatalog,
 }
@@ -105,6 +108,27 @@ impl NativeGameServer {
             clock,
             Arc::new(AtomicU32::new(0)),
             activity_file,
+            None,
+        )
+    }
+
+    pub fn start_with_journey_schedule(
+        listener: TcpListener,
+        store: Arc<NativeMysqlStore>,
+        pending: Arc<PendingLogins>,
+        config: NativeGameConfig,
+        clock: Arc<dyn HostClock>,
+        schedule: crate::journey_schedule::JourneySchedule,
+    ) -> io::Result<Self> {
+        Self::start_with_counter(
+            listener,
+            store,
+            pending,
+            config,
+            clock,
+            Arc::new(AtomicU32::new(0)),
+            None,
+            Some(schedule),
         )
     }
 
@@ -126,6 +150,7 @@ impl NativeGameServer {
             clock,
             Arc::clone(&self.peer_counter),
             self.activity_file.clone(),
+            self.journey_schedule_override.clone(),
         )
     }
 
@@ -137,8 +162,20 @@ impl NativeGameServer {
         clock: Arc<dyn HostClock>,
         peer_counter: Arc<AtomicU32>,
         activity_file: Option<PathBuf>,
+        journey_schedule_override: Option<crate::journey_schedule::JourneySchedule>,
     ) -> io::Result<Self> {
         crate::skin_slot_unlock::visible_coupon_events(activity_file.as_deref()).map_err(db)?;
+        let journey_schedule = if let Some(schedule) = &journey_schedule_override {
+            schedule.clone()
+        } else if let Some(path) = activity_file.as_deref() {
+            match std::fs::read_to_string(path) {
+                Ok(raw) => crate::journey_schedule::JourneySchedule::from_shared_json(&raw)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Default::default(),
+                Err(error) => return Err(error),
+            }
+        } else {
+            Default::default()
+        };
         if !listener.local_addr()?.ip().is_loopback()
             || config.relay_port == 0
             || config.roster_slots > 50
@@ -170,7 +207,9 @@ impl NativeGameServer {
             online: Mutex::new(BTreeMap::new()),
             command_gate: Mutex::new(()),
             auction: Mutex::new(None),
+            pending_mail_headers: Mutex::new(BTreeSet::new()),
             pickup_rules,
+            journey_schedule,
             town_resume,
         });
         let peers = Arc::clone(&peer_counter);
@@ -205,6 +244,7 @@ impl NativeGameServer {
             thread: Some(handle),
             peer_counter,
             activity_file,
+            journey_schedule_override,
         })
     }
     pub fn stop(mut self) {
@@ -233,6 +273,7 @@ struct Session {
     roster: Vec<CharacterRecord>,
     selected: Option<CharacterRecord>,
     journey_shown: Option<crate::journey::JourneyView>,
+    journey_sample: Option<(u16, i64, i64)>,
     arad_refresh_at: i64,
     entry_quest_pending: bool,
     guild_circles: Value,
@@ -860,7 +901,13 @@ fn try_staged_selection(
                     .map_err(|_| StoreError::Unavailable)?
                     .insert(target, session.peer);
             }
-            for packet in publication.packets {
+            for mut packet in publication.packets {
+                if packet.class == 0 && packet.opcode == 108 && services.journey_schedule.enabled {
+                    packet.body = services
+                        .journey_schedule
+                        .visibility()
+                        .map_err(|_| StoreError::Unavailable)?;
+                }
                 if packet.class == 0 && packet.opcode == 2 && packet.body.first() == Some(&1) {
                     session.rest_cache = crate::town_rest_session::profile(
                         session.selected.as_ref(),
@@ -897,6 +944,12 @@ fn try_staged_selection(
     if result.completed {
         session.options_sent = true;
         session.completion_projection_character = None;
+        if services.journey_schedule.enabled {
+            drop(auction);
+            journey_login(session, services, now)?;
+            journey_publish(writer, session, services, now)?;
+            journey_time(session, services, now, false, false)?;
+        }
     }
     Ok(true)
 }
@@ -1017,7 +1070,7 @@ fn run_ordinary_three(
         == Some(&session.peer);
     // This independent host currently exposes the original factory-default
     // activity/rate profile: date activity master off and GM rates at 100.
-    let context = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
+    let mut context = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
         opcode,
         body,
         current_owner,
@@ -1025,6 +1078,7 @@ fn run_ordinary_three(
         (session.scene_guild, session.scene_circle),
         session.arad_refresh_at,
     );
+    context.journey_visible = services.journey_schedule.enabled;
     if session.room_runtime.phase != "Dungeon" {
         let snapshot = session
             .owner_snapshot
@@ -1343,6 +1397,423 @@ fn poll_ordinary_card_locked(
     Ok(())
 }
 
+// Journey uses the existing process-wide auction cache, never a second
+// authoritative document. All calls run under the existing command gate.
+fn journey_time(
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+    leaving: bool,
+    flush: bool,
+) -> io::Result<()> {
+    if !services.journey_schedule.enabled
+        || !current_town_owner(session, services)?
+        || !matches!(
+            session.room_runtime.phase.as_str(),
+            "Town" | "Dungeon" | "DungeonSelect"
+        )
+    {
+        session.journey_sample = None;
+        return Ok(());
+    }
+    let row = session.selected.as_ref().expect("current owner");
+    let tick = services.clock.monotonic_millis()?;
+    let at = i64::try_from(now).map_err(io::Error::other)?;
+    let next = (row.id, tick, at);
+    let Some((id, prior_tick, prior_at)) = session.journey_sample else {
+        session.journey_sample = (!leaving).then_some(next);
+        return Ok(());
+    };
+    if id != row.id || tick < prior_tick || at < prior_at {
+        session.journey_sample = (!leaving).then_some(next);
+        return Ok(());
+    }
+    if tick == prior_tick || at == prior_at || !leaving && !flush && tick - prior_tick < 60_000 {
+        if leaving {
+            session.journey_sample = None;
+        }
+        return Ok(());
+    }
+    let snapshot = services
+        .store
+        .account_snapshot(&row.account_id)
+        .map_err(db)?;
+    let mut cache = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    crate::ordinary3_session::initialize_shared_auction_cache(
+        &services.store,
+        &snapshot,
+        &mut cache,
+    )
+    .map_err(db)?;
+    let cached = cache
+        .as_ref()
+        .ok_or_else(|| io::Error::other("missing auction cache"))?;
+    let (document, due) = crate::journey::NativeJourneyCatalog::pinned()
+        .map_err(db)?
+        .plan_explore_time(
+            cached.document.as_ref(),
+            &row.account_id,
+            prior_at.max(at - (tick - prior_tick)),
+            at,
+        )
+        .map_err(db)?;
+    if let Ok(saved) = services.store.commit_auction_document(cached, document) {
+        *cache = Some(saved);
+        session.journey_sample = (!leaving).then_some(next);
+        if due
+            && !leaving
+            && let Some(shown) = session.journey_shown.as_mut()
+            && shown.character == row.id
+        {
+            shown.refresh = true;
+        }
+    }
+    Ok(())
+}
+fn journey_login(session: &mut Session, services: &Services, now: u64) -> io::Result<()> {
+    if !services.journey_schedule.enabled || !current_town_owner(session, services)? {
+        return Ok(());
+    }
+    let row = session.selected.as_ref().expect("current owner");
+    let snapshot = services
+        .store
+        .account_snapshot(&row.account_id)
+        .map_err(db)?;
+    let mut cache = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    crate::ordinary3_session::initialize_shared_auction_cache(
+        &services.store,
+        &snapshot,
+        &mut cache,
+    )
+    .map_err(db)?;
+    let cached = cache
+        .as_ref()
+        .ok_or_else(|| io::Error::other("missing auction cache"))?;
+    let context = crate::journey::JourneyContext {
+        owner: &row.account_id,
+        selected: true,
+        current_owner: true,
+        visible389: true,
+        entered: false,
+        forest: false,
+        count: 1,
+        shown: session.journey_shown.as_ref(),
+    };
+    let catalog = crate::journey::NativeJourneyCatalog::pinned().map_err(db)?;
+    if let Some(change) = catalog
+        .plan_fact(
+            cached.document.as_ref(),
+            row,
+            &context,
+            crate::journey::JourneyFact::Login,
+            (now / 1000) as i64,
+        )
+        .map_err(db)?
+        && let Ok(saved) = services.store.commit_journey(cached, change)
+    {
+        *cache = Some(saved.document);
+        session.journey_shown = saved.shown;
+    }
+    Ok(())
+}
+fn journey_publish(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    session.journey_shown = None;
+    if !services.journey_schedule.enabled
+        || !current_town_owner(session, services)?
+        || session.room_runtime.phase != "Town"
+    {
+        return Ok(());
+    }
+    let row = session.selected.as_ref().expect("current owner");
+    if row.level < 1 {
+        return Ok(());
+    }
+    let snapshot = services
+        .store
+        .account_snapshot(&row.account_id)
+        .map_err(db)?;
+    let dismantled = snapshot.globals["AdventureAccounts"][&row.account_id]["JourneyDismantled"]
+        .as_i64()
+        .unwrap_or(0);
+    let mut cache = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    crate::ordinary3_session::initialize_shared_auction_cache(
+        &services.store,
+        &snapshot,
+        &mut cache,
+    )
+    .map_err(db)?;
+    let cached = cache
+        .as_ref()
+        .ok_or_else(|| io::Error::other("missing auction cache"))?;
+    let projection = crate::journey::NativeJourneyCatalog::pinned()
+        .map_err(db)?
+        .projection(
+            cached.document.as_ref(),
+            row,
+            (now / 1000) as i64,
+            services.journey_schedule.revision,
+            dismantled,
+        )
+        .map_err(db)?;
+    if let Ok(saved) = services.store.commit_journey_projection(cached, projection) {
+        *cache = Some(saved.document);
+        for packet in saved.packets {
+            writer.write_packet(
+                MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                &packet.body,
+                packet.compressed,
+            )?;
+        }
+        session.journey_shown = saved.shown;
+    }
+    Ok(())
+}
+fn journey_rollover(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    if !services.journey_schedule.enabled {
+        return Ok(());
+    }
+    journey_time(session, services, now, false, false)?;
+    let current = current_town_owner(session, services)?;
+    let dismantled = if let Some(row) = session
+        .selected
+        .as_ref()
+        .filter(|_| current && session.room_runtime.phase == "Town")
+    {
+        services
+            .store
+            .account_snapshot(&row.account_id)
+            .map_err(db)?
+            .globals["AdventureAccounts"][&row.account_id]["JourneyDismantled"]
+            .as_i64()
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let decision = crate::journey::publish_decision(
+        session.selected.as_ref(),
+        &crate::journey::JourneyPublishContext {
+            phase: &session.room_runtime.phase,
+            current_owner: current,
+            visible312_389: true,
+            shown: session.journey_shown.as_ref(),
+            schedule: services.journey_schedule.revision,
+            dismantled,
+            rollover: true,
+        },
+        (now / 1000) as i64,
+    )
+    .map_err(db)?;
+    match decision {
+        crate::journey::PublishDecision::Clear => session.journey_shown = None,
+        crate::journey::PublishDecision::Unchanged => {}
+        crate::journey::PublishDecision::Refresh { login } => {
+            if login {
+                journey_login(session, services, now)?;
+            }
+            journey_publish(writer, session, services, now)?;
+        }
+    }
+    Ok(())
+}
+fn journey_request(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    let current = current_town_owner(session, services)?;
+    let open = current && session.room_runtime.phase == "Town" && services.journey_schedule.enabled;
+    let valid = open && body.len() == 4;
+    if valid {
+        journey_time(session, services, now, false, true)?;
+        journey_login(session, services, now)?;
+    }
+    let mut reply = vec![0; if valid { 45 } else { 47 }];
+    if valid {
+        reply[0] = 1;
+        reply[1..5].copy_from_slice(&body[..4]);
+    } else {
+        reply[1..3].copy_from_slice(&19u16.to_le_bytes());
+        reply[3..7].copy_from_slice(&body[..4]);
+        if !current && (8..=44).contains(&body.len()) && body.len().is_multiple_of(4) {
+            reply[7..7 + body.len() - 4].copy_from_slice(&body[4..]);
+        }
+    }
+    send(writer, 1, 681, &reply)?;
+    if open {
+        journey_publish(writer, session, services, now)?;
+    }
+    Ok(())
+}
+
+fn journey_claim(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    let current = current_town_owner(session, services)?;
+    let open = current && session.room_runtime.phase == "Town" && services.journey_schedule.enabled;
+    let mut ok = false;
+    let mut notifications = Vec::new();
+    if open && body.len() == 8 {
+        journey_time(session, services, now, false, true)?;
+        journey_login(session, services, now)?;
+        if let Some(shown) = session.journey_shown.as_ref() {
+            let row = session.selected.as_ref().expect("current owner");
+            let snapshot = services
+                .store
+                .account_snapshot(&row.account_id)
+                .map_err(db)?;
+            let mut cache = services
+                .auction
+                .lock()
+                .map_err(|_| io::Error::other("shared auction cache"))?;
+            crate::ordinary3_session::initialize_shared_auction_cache(
+                &services.store,
+                &snapshot,
+                &mut cache,
+            )
+            .map_err(db)?;
+            let cached = cache
+                .as_ref()
+                .ok_or_else(|| io::Error::other("missing auction cache"))?;
+            let result = crate::journey::NativeJourneyCatalog::pinned()
+                .map_err(db)?
+                .plan_claim(
+                    cached.document.as_ref(),
+                    row,
+                    &crate::journey::JourneyClaimContext {
+                        shown,
+                        schedule: services.journey_schedule.revision,
+                        event: u32::from_le_bytes(body[..4].try_into().expect("event")),
+                        slot: i32::from_le_bytes(body[4..].try_into().expect("slot")),
+                        now: (now / 1000) as i64,
+                    },
+                )
+                .map_err(db)?;
+            let reason = match result {
+                crate::journey::JourneyClaim::Reject(reason) => Some(reason),
+                crate::journey::JourneyClaim::Commit(plan) => {
+                    match services
+                        .store
+                        .commit_auction_document(cached, plan.document)
+                    {
+                        Ok(saved) => {
+                            // Commit and adopt before any alarm, receipt or ACK.
+                            // Source leaves its previous view until the final window.
+                            *cache = Some(saved);
+                            let mailed = !plan.letters.is_empty();
+                            if mailed {
+                                notifications.push(
+                                    crate::ordinary3_cards::unread_mail(
+                                        cache
+                                            .as_ref()
+                                            .and_then(|d| d.document.as_ref())
+                                            .ok_or_else(|| {
+                                                io::Error::other("committed auction document")
+                                            })?,
+                                        row,
+                                        (now / 1000) as i64,
+                                    )
+                                    .map_err(db)?,
+                                );
+                                crate::journey_rewards::receipt(
+                                    &mut notifications,
+                                    row,
+                                    &plan.letters,
+                                )
+                                .map_err(db)?;
+                            }
+                            crate::mailbox_commands::activity(
+                                &mut notifications,
+                                &format!(
+                                    "阿拉德流浪之旅 · 探索度 +{}，累计{}。",
+                                    plan.points, plan.total
+                                ),
+                                !mailed,
+                            )
+                            .map_err(db)?;
+                            ok = true;
+                            None
+                        }
+                        Err(_) => Some("奖励未保存，请刷新后重试。".into()),
+                    }
+                }
+            };
+            if let Some(reason) = reason {
+                crate::mailbox_commands::activity(
+                    &mut notifications,
+                    &format!("阿拉德流浪之旅 · {reason}"),
+                    true,
+                )
+                .map_err(db)?;
+            }
+        } else {
+            crate::mailbox_commands::activity(
+                &mut notifications,
+                "阿拉德流浪之旅 · 请按刷新后的任务列表领取。",
+                true,
+            )
+            .map_err(db)?;
+        }
+    } else if current {
+        let reason = if services.journey_schedule.enabled {
+            "请在城镇重新打开流浪之旅，选择已完成的任务。"
+        } else {
+            "阿拉德流浪之旅当前未开启。"
+        };
+        crate::mailbox_commands::activity(&mut notifications, reason, true).map_err(db)?;
+    }
+    for packet in notifications {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    let mut reply = vec![0; if ok { 45 } else { 7 }];
+    if ok {
+        reply[0] = 1;
+        reply[1..5].copy_from_slice(&body[..4]);
+    } else {
+        reply[1..3].copy_from_slice(&19u16.to_le_bytes());
+        reply[3..7].copy_from_slice(&body[..4]);
+    }
+    send(writer, 1, 680, &reply)?;
+    if open {
+        journey_publish(writer, session, services, now)?;
+    }
+    Ok(())
+}
+
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
     let _ownership = PeerOwnership {
         online: &services.online,
@@ -1363,6 +1834,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         roster: Vec::new(),
         selected: None,
         journey_shown: None,
+        journey_sample: None,
         arad_refresh_at: 0,
         entry_quest_pending: false,
         guild_circles: Value::Null,
@@ -1382,6 +1854,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         let mut post_dispatch: Option<DispatchPost> = None;
         loop {
             if let Some(post) = post_dispatch.take() {
+                journey_time(&mut session, services, post.now, false, false)?;
                 run_town_rest(
                     &mut writer,
                     &mut session,
@@ -1510,6 +1983,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             match packet.key.opcode {
+                680 if packet.body.get(..4).is_some_and(|v| {
+                    matches!(
+                        u32::from_le_bytes(v.try_into().expect("four bytes")),
+                        312 | 389
+                    )
+                }) =>
+                {
+                    journey_claim(&mut writer, &mut session, services, &packet.body, now)?;
+                }
+                681 if packet.body.get(..4).is_some_and(|v| {
+                    matches!(
+                        u32::from_le_bytes(v.try_into().expect("four bytes")),
+                        312 | 389
+                    )
+                }) =>
+                {
+                    journey_request(&mut writer, &mut session, services, &packet.body, now)?;
+                }
                 71 | 72 if session.selected.is_none() => {
                     for packet in
                         crate::ordinary3_cards::unselected_packets(packet.key.opcode).map_err(db)?
@@ -1525,11 +2016,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 95 => {
-                    if let Some(result) = crate::mailbox_commands::claim_mail_supported(
+                    let mut auction = services
+                        .auction
+                        .lock()
+                        .map_err(|_| io::Error::other("shared auction cache"))?;
+                    let mut headers = services
+                        .pending_mail_headers
+                        .lock()
+                        .map_err(|_| io::Error::other("mail header cache"))?;
+                    if let Some(result) = crate::mailbox_commands::claim_mail_shared(
                         &services.store,
                         session.selected.as_ref(),
                         &packet.body,
                         (now / 1000) as i64,
+                        &mut auction,
+                        &mut headers,
                     )
                     .map_err(db)?
                     {
@@ -1551,12 +2052,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 96 | 134 => {
-                    for response in crate::mailbox_commands::execute(
+                    let mut auction = services
+                        .auction
+                        .lock()
+                        .map_err(|_| io::Error::other("shared auction cache"))?;
+                    let mut headers = services
+                        .pending_mail_headers
+                        .lock()
+                        .map_err(|_| io::Error::other("mail header cache"))?;
+                    for response in crate::mailbox_commands::execute_shared(
                         &services.store,
                         session.selected.as_ref(),
                         packet.key.opcode,
                         &packet.body,
                         (now / 1000) as i64,
+                        &mut auction,
+                        &mut headers,
                     )
                     .map_err(db)?
                     {
@@ -1902,6 +2413,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     };
                     online.retain(|_, owner| *owner != peer);
                     online.insert(selected.id, peer);
+                    drop(online);
                     session.adventure_cache = Some(
                         crate::adventure_session::AdventureSession::from_snapshot(
                             &prepared.snapshot,
@@ -1945,7 +2457,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }),
                     )
                     .map_err(db)?;
-                    for packet in prepared.packets {
+                    for mut packet in prepared.packets {
+                        if packet.class == 0
+                            && packet.opcode == 108
+                            && services.journey_schedule.enabled
+                        {
+                            packet.body = services.journey_schedule.visibility()?;
+                        }
                         writer.write_packet(
                             MessageKey {
                                 class: packet.class,
@@ -1954,6 +2472,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &packet.body,
                             packet.compressed,
                         )?;
+                    }
+                    if services.journey_schedule.enabled {
+                        journey_login(&mut session, services, now)?;
+                        journey_publish(&mut writer, &mut session, services, now)?;
+                        journey_time(&mut session, services, now, false, false)?;
                     }
                 }
                 39 | 43 => {
@@ -2697,9 +3220,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         session.entry_quest_pending = false;
                     }
+                    journey_rollover(&mut writer, &mut session, services, now)?;
                 }
                 7 if session.account.is_some() => {
                     remember_public_town(&mut session, services, now)?;
+                    journey_time(&mut session, services, now, true, true)?;
                     let old_ids = registered_rest_ids(&session, services)?;
                     let previous_selected = session.selected.as_ref().map(|row| row.id);
                     session.selected = None;
@@ -2780,6 +3305,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .command_gate
         .lock()
         .map_err(|_| io::Error::other("native command cleanup gate"))?;
+    let _ = services
+        .clock
+        .unix_millis()
+        .and_then(|now| journey_time(&mut session, services, now, true, true));
     let remembered = services
         .clock
         .unix_millis()
@@ -2834,9 +3363,13 @@ fn publish_roster(
     // permanent raid IDs 414,462,482,2449, enabled=1, three zero U32s each,
     // followed by zero U8 activity extras. This is one static protocol datum,
     // never a replay of an observed account response sequence.
-    let display = STANDARD
-        .decode("eJxjYZjHyMiABM6hch+hcidyonAZAHHzAvQ=")
-        .map_err(io::Error::other)?;
+    let display = if services.journey_schedule.enabled {
+        services.journey_schedule.visibility()?
+    } else {
+        STANDARD
+            .decode("eJxjYZjHyMiABM6hch+hcidyonAZAHHzAvQ=")
+            .map_err(io::Error::other)?
+    };
     writer.write_packet(
         MessageKey {
             class: 0,
