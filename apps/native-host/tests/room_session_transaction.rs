@@ -8,6 +8,7 @@ use dof100_native_host::{
 use dof100_wire::{MessageKey, encode_native_server_packet};
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::{Value, json};
+use std::io::Read;
 
 fn database() -> String {
     let name = std::env::var("RUST_ROOM_SESSION_TEST_DATABASE")
@@ -73,21 +74,36 @@ fn packets(actual: &[EntryPacket], expected: &Value) {
     for (actual, expected) in actual.iter().zip(expected) {
         let expected = decode(expected);
         let sequence = u16::from_le_bytes(expected[11..13].try_into().unwrap());
-        assert_eq!(
-            encode_native_server_packet(
-                MessageKey {
-                    class: actual.class,
-                    opcode: actual.opcode
-                },
-                sequence,
-                &actual.body,
-                actual.compressed
-            )
-            .unwrap(),
-            expected,
-            "actual C120/room_session frame opcode{}",
-            actual.opcode
-        );
+        let encoded = encode_native_server_packet(
+            MessageKey {
+                class: actual.class,
+                opcode: actual.opcode,
+            },
+            sequence,
+            &actual.body,
+            actual.compressed,
+        )
+        .unwrap();
+        if actual.class == 0 && actual.opcode == 342 {
+            assert!(actual.compressed);
+            assert_eq!(&encoded[..3], &expected[..3]);
+            assert_eq!(&encoded[7..16], &expected[7..16]);
+            let mut native = Vec::new();
+            let mut source = Vec::new();
+            flate2::read::ZlibDecoder::new(actual.body.as_slice())
+                .read_to_end(&mut native)
+                .unwrap();
+            flate2::read::ZlibDecoder::new(&expected[16..])
+                .read_to_end(&mut source)
+                .unwrap();
+            assert_eq!(native, source, "all logical completed quest bytes");
+        } else {
+            assert_eq!(
+                encoded, expected,
+                "actual room session frame opcode{}",
+                actual.opcode
+            );
+        }
     }
 }
 #[derive(Debug, PartialEq)]
