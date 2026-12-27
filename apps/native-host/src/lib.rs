@@ -124,3 +124,5 @@ pub(crate) mod seria_gold_shop;
 pub(crate) mod wedding_priest_shop;
 
 pub(crate) mod revelation_shop;
+
+pub(crate) mod level_gold_shop;
