@@ -1,0 +1,689 @@
+//! Sequential ordinary-three service. The caller holds the online owner gate
+//! and the shared auction-cache gate. Every publication carries its actual
+//! surviving state, including empty adoption events before an ancillary save.
+use crate::{
+    adventure_session::{AdventureCommandContext, AdventureSession, after_tutorial_command},
+    journey::{JourneyContext, JourneyFact, JourneyView, NativeJourneyCatalog},
+    mailbox::prepare_level100_mail,
+    ordinary3_combat::{
+        LootItem, OrdinaryCombatContext, TrustedLootRandom, plan39, plan39_with_outcome,
+    },
+    ordinary3_pickup::{OrdinaryPickupContext, plan43_grant},
+    room_loading::RoomRuntime,
+    store::{
+        CharacterRecord, JourneyDocument, NativeAccountSnapshot, NativeMysqlStore,
+        PreparedSessionCommand, StoreError,
+    },
+    town_entry::EntryPacket,
+    tutorial_combat::{CombatEntropy, character_mastery, expert_level_packet},
+};
+use serde_json::Value;
+use std::future::Future;
+
+#[derive(Clone)]
+pub struct OrdinarySessionState {
+    pub snapshot: NativeAccountSnapshot,
+    pub character: CharacterRecord,
+    pub runtime: RoomRuntime,
+    pub adventure: AdventureSession,
+    /// None means not loaded. Some(revision=0, document=Some(default)) means
+    /// the cache was loaded from an absent SQL row. JSON null stays invalid.
+    pub auction: Option<JourneyDocument>,
+    pub journey_shown: Option<JourneyView>,
+}
+pub struct OrdinaryCommandContext<'a> {
+    pub opcode: u16,
+    pub body: &'a [u8],
+    pub current_owner: bool,
+    pub battle_pass_open: bool,
+    pub journey_visible: bool,
+    pub pickup_rules: &'a Value,
+    pub guild: (u32, u32),
+    pub equipment_percent: i32,
+    pub world_percent: i32,
+    pub arad_refresh_at: i64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrdinaryStage {
+    Guard,
+    Ground38,
+    ExperienceSave,
+    Experience37,
+    KilledAdopted,
+    WearSave,
+    Wear14,
+    RoomClear,
+    PickupSave,
+    PickedAdopted,
+    JourneyLoad,
+    JourneySave,
+    Core43,
+    MailLoad,
+    MailDocument,
+    MailMarker,
+    Mail99,
+    Expert205,
+    AdventureSave,
+    AdventurePublish,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct OrdinaryServiceFault {
+    pub stage: OrdinaryStage,
+    pub error: StoreError,
+}
+pub struct OrdinaryPublication {
+    pub stage: OrdinaryStage,
+    pub state: OrdinarySessionState,
+    pub packets: Vec<EntryPacket>,
+}
+pub struct OrdinarySessionResult {
+    pub state: OrdinarySessionState,
+    pub close_transport: bool,
+    pub failure: Option<OrdinaryServiceFault>,
+    /// Source-caught null/false saves. These do not retract an earlier packet,
+    /// role commit, or document commit and do not become a synthetic Fail39.
+    pub caught: Vec<OrdinaryServiceFault>,
+}
+/// Only trusted test/catalog callers use captured structured loot and legal
+/// entropy. The game route calls execute(), which always owns system draws.
+pub struct OrdinaryObservedCombat<'a> {
+    pub loot: &'a [LootItem],
+    pub wear: CombatEntropy,
+}
+fn failure(stage: OrdinaryStage, error: StoreError) -> OrdinaryServiceFault {
+    OrdinaryServiceFault { stage, error }
+}
+fn adopt(state: &mut OrdinarySessionState, saved: PreparedSessionCommand) {
+    state.snapshot = saved.snapshot;
+    state.character = saved.character;
+}
+async fn publish<P, F>(
+    result: &mut OrdinarySessionResult,
+    stage: OrdinaryStage,
+    packets: Vec<EntryPacket>,
+    publisher: &mut P,
+) -> Result<(), OrdinaryServiceFault>
+where
+    P: FnMut(OrdinaryPublication) -> F,
+    F: Future<Output = Result<(), StoreError>>,
+{
+    publisher(OrdinaryPublication {
+        stage,
+        state: result.state.clone(),
+        packets,
+    })
+    .await
+    .map_err(|error| failure(stage, error))
+}
+fn load_auction(
+    store: &NativeMysqlStore,
+    state: &mut OrdinarySessionState,
+) -> Result<(), StoreError> {
+    if state.auction.is_none() {
+        let mut loaded = store.load_journey_document()?;
+        let document = NativeJourneyCatalog::pinned()?.document(loaded.document.as_ref())?;
+        if document.get("Pending").is_some_and(|v| !v.is_null()) {
+            return Err(StoreError::InvalidRecord);
+        }
+        // The original typed JSON reader also visits foreign owners' books.
+        // Wrong Journey types must not hide behind current-owner isolation.
+        for owner in document["Festivals"]
+            .as_object()
+            .ok_or(StoreError::InvalidRecord)?
+            .keys()
+        {
+            NativeJourneyCatalog::pinned()?.book(Some(&document), owner)?;
+        }
+        loaded.document = Some(document);
+        state.auction = Some(loaded);
+    }
+    Ok(())
+}
+
+pub async fn execute<P, F, C>(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &OrdinaryCommandContext<'_>,
+    clock: C,
+    publisher: P,
+) -> OrdinarySessionResult
+where
+    P: FnMut(OrdinaryPublication) -> F,
+    F: Future<Output = Result<(), StoreError>>,
+    C: FnMut() -> i64,
+{
+    execute_inner(store, state, context, None, clock, publisher).await
+}
+pub async fn execute_observed<P, F, C>(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &OrdinaryCommandContext<'_>,
+    observed: &OrdinaryObservedCombat<'_>,
+    clock: C,
+    publisher: P,
+) -> OrdinarySessionResult
+where
+    P: FnMut(OrdinaryPublication) -> F,
+    F: Future<Output = Result<(), StoreError>>,
+    C: FnMut() -> i64,
+{
+    execute_inner(store, state, context, Some(observed), clock, publisher).await
+}
+async fn execute_inner<P, F, C>(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &OrdinaryCommandContext<'_>,
+    observed: Option<&OrdinaryObservedCombat<'_>>,
+    mut clock: C,
+    mut publisher: P,
+) -> OrdinarySessionResult
+where
+    P: FnMut(OrdinaryPublication) -> F,
+    F: Future<Output = Result<(), StoreError>>,
+    C: FnMut() -> i64,
+{
+    let before = state.character.clone();
+    let mut result = OrdinarySessionResult {
+        state,
+        close_transport: false,
+        failure: None,
+        caught: Vec::new(),
+    };
+    let valid = result.state.snapshot.account.id == before.account_id
+        && result
+            .state
+            .snapshot
+            .characters
+            .iter()
+            .any(|r| r == &before)
+        && result.state.runtime.dungeon_id == 3
+        && result.state.runtime.phase == "Dungeon";
+    let completed = if !valid {
+        Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))
+    } else if context.opcode == 39 {
+        combat(
+            store,
+            &mut result,
+            context,
+            observed,
+            &mut clock,
+            &mut publisher,
+        )
+        .await
+    } else if context.opcode == 43 {
+        pickup(store, &mut result, context, &mut clock, &mut publisher).await
+    } else {
+        Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))
+    };
+    let completed = match completed {
+        Ok(()) if context.current_owner => {
+            suffix(
+                store,
+                &mut result,
+                &before,
+                context,
+                &mut clock,
+                &mut publisher,
+            )
+            .await
+        }
+        other => other,
+    };
+    if let Err(error) = completed {
+        result.close_transport = true;
+        result.failure = Some(error);
+    }
+    result
+}
+
+async fn combat<P, F, C>(
+    store: &NativeMysqlStore,
+    result: &mut OrdinarySessionResult,
+    context: &OrdinaryCommandContext<'_>,
+    observed: Option<&OrdinaryObservedCombat<'_>>,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), OrdinaryServiceFault>
+where
+    P: FnMut(OrdinaryPublication) -> F,
+    F: Future<Output = Result<(), StoreError>>,
+    C: FnMut() -> i64,
+{
+    let before = result.state.character.clone();
+    let original_runtime = result.state.runtime.clone();
+    let no_wear = OrdinaryCombatContext {
+        runtime: &original_runtime,
+        current_owner: context.current_owner,
+        battle_pass_open: context.battle_pass_open,
+        now: clock(),
+        wear: CombatEntropy {
+            weapon_roll: 1,
+            armor_roll: 1,
+            armor_part_roll: 0,
+        },
+        equipment_percent: context.equipment_percent,
+        world_percent: context.world_percent,
+    };
+    let mut planned = match observed {
+        Some(observed) => plan39_with_outcome(
+            &result.state.snapshot,
+            &before,
+            context.body,
+            &no_wear,
+            observed.loot,
+        ),
+        None => plan39(
+            &result.state.snapshot,
+            &before,
+            context.body,
+            &no_wear,
+            &mut TrustedLootRandom,
+        ),
+    }
+    .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+    let Some(experience_at) = planned
+        .packets
+        .iter()
+        .position(|p| p.class == 0 && p.opcode == 37)
+    else {
+        result.state.runtime = planned.runtime;
+        return publish(result, OrdinaryStage::Ground38, planned.packets, publisher).await;
+    };
+    // Kills and new ground objects exist when N38 is published. Confirmed dead
+    // sets and settlement completion are still the old values at this point.
+    result.state.runtime.kills = planned.runtime.kills;
+    result.state.runtime.ground_drops = planned.runtime.ground_drops.clone();
+    let prefix = planned.packets.drain(..experience_at).collect();
+    publish(result, OrdinaryStage::Ground38, prefix, publisher).await?;
+
+    let attempted = if before.level >= 100 {
+        crate::tutorial_combat::monster_experience(
+            5,
+            before.level,
+            original_runtime.dungeon_difficulty,
+        )
+        .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?
+            > 0
+    } else {
+        planned.character != before
+    };
+    let saved = store
+        .save_ordinary3_experience(
+            &result.state.snapshot,
+            &planned.character,
+            &planned.globals,
+            attempted,
+        )
+        .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
+    adopt(&mut result.state, saved);
+    if planned.last_mastery_experience.is_some() {
+        result.state.adventure.last_mastery_experience =
+            character_mastery(&result.state.snapshot.globals, &result.state.character)
+                .map_err(|error| failure(OrdinaryStage::Experience37, error))?;
+    }
+    let experience_count = planned
+        .packets
+        .iter()
+        .take_while(|p| p.class == 0 && matches!(p.opcode, 37 | 19))
+        .count();
+    let experience_packets = planned.packets.drain(..experience_count).collect();
+    publish(
+        result,
+        OrdinaryStage::Experience37,
+        experience_packets,
+        publisher,
+    )
+    .await?;
+    result.state.runtime.room_kills = planned.runtime.room_kills.clone();
+    result.state.runtime.killed_by_map = planned.runtime.killed_by_map.clone();
+    publish(result, OrdinaryStage::KilledAdopted, Vec::new(), publisher).await?;
+
+    let first = result
+        .state
+        .runtime
+        .killed_by_map
+        .get(&original_runtime.map_id)
+        .is_some_and(|dead| dead.len() == 1);
+    if first
+        && context.current_owner
+        && !original_runtime.player_dead
+        && !original_runtime.settlement_started
+        && !original_runtime.settlement_published
+    {
+        let entropy = match observed {
+            Some(value) => value.wear,
+            None => crate::room_session::combat_entropy()
+                .map_err(|error| failure(OrdinaryStage::WearSave, error))?,
+        };
+        match store.save_ordinary3_wear(
+            &result.state.snapshot,
+            &result.state.character,
+            entropy,
+            clock(),
+        ) {
+            Ok((saved, packets)) => {
+                adopt(&mut result.state, saved);
+                if !packets.is_empty() {
+                    publish(result, OrdinaryStage::Wear14, packets, publisher).await?;
+                }
+            }
+            Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                result.caught.push(failure(OrdinaryStage::WearSave, error))
+            }
+            Err(error) => return Err(failure(OrdinaryStage::WearSave, error)),
+        }
+    }
+    result.state.runtime = planned.runtime;
+    if !planned.packets.is_empty() {
+        publish(result, OrdinaryStage::RoomClear, planned.packets, publisher).await?;
+    }
+    Ok(())
+}
+
+async fn pickup<P, F, C>(
+    store: &NativeMysqlStore,
+    result: &mut OrdinarySessionResult,
+    context: &OrdinaryCommandContext<'_>,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), OrdinaryServiceFault>
+where
+    P: FnMut(OrdinaryPublication) -> F,
+    F: Future<Output = Result<(), StoreError>>,
+    C: FnMut() -> i64,
+{
+    let now = clock();
+    let original_runtime = result.state.runtime.clone();
+    let original_row = result.state.character.clone();
+    let planning = OrdinaryPickupContext {
+        runtime: &original_runtime,
+        current_owner: context.current_owner,
+        now,
+        journey_visible: context.journey_visible,
+        pickup_rules: context.pickup_rules,
+        store_ok: true,
+    };
+    let mut plan = plan43_grant(
+        &result.state.snapshot,
+        &original_row,
+        context.body,
+        &planning,
+    )
+    .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+    if let Some(candidate) = plan.candidate.as_ref() {
+        match store.save_ordinary3_pickup(
+            &result.state.snapshot,
+            candidate,
+            plan.candidate_globals
+                .as_ref()
+                .ok_or_else(|| failure(OrdinaryStage::PickupSave, StoreError::InvalidRecord))?,
+        ) {
+            Ok(saved) => adopt(&mut result.state, saved),
+            Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                result
+                    .caught
+                    .push(failure(OrdinaryStage::PickupSave, error));
+                plan = plan43_grant(
+                    &result.state.snapshot,
+                    &original_row,
+                    context.body,
+                    &OrdinaryPickupContext {
+                        store_ok: false,
+                        ..planning
+                    },
+                )
+                .map_err(|error| failure(OrdinaryStage::PickupSave, error))?;
+            }
+            Err(error) => return Err(failure(OrdinaryStage::PickupSave, error)),
+        }
+    }
+    result.state.runtime = plan.runtime;
+    publish(result, OrdinaryStage::PickedAdopted, Vec::new(), publisher).await?;
+    if let Some(item) = plan.journey_item_trigger
+        && context.current_owner
+        && context.journey_visible
+        && result.state.runtime.dungeon_entered_at_ticks != 0
+        && (item == 0
+            || NativeJourneyCatalog::pinned()
+                .map_err(|error| failure(OrdinaryStage::JourneyLoad, error))?
+                .equipment(item)
+                .0
+                >= 0)
+    {
+        load_auction(store, &mut result.state)
+            .map_err(|error| failure(OrdinaryStage::JourneyLoad, error))?;
+        let cached = result
+            .state
+            .auction
+            .as_ref()
+            .ok_or_else(|| failure(OrdinaryStage::JourneyLoad, StoreError::InvalidRecord))?;
+        let ctx = JourneyContext {
+            owner: &result.state.character.account_id,
+            selected: true,
+            current_owner: true,
+            visible389: true,
+            entered: true,
+            forest: false,
+            count: 1,
+            shown: result.state.journey_shown.as_ref(),
+        };
+        let change = NativeJourneyCatalog::pinned()
+            .map_err(|error| failure(OrdinaryStage::JourneyLoad, error))?
+            .plan_fact(
+                cached.document.as_ref(),
+                &result.state.character,
+                &ctx,
+                JourneyFact::Pickup(item),
+                clock(),
+            )
+            .map_err(|error| failure(OrdinaryStage::JourneyLoad, error))?;
+        if let Some(change) = change {
+            match store.commit_journey(cached, change) {
+                Ok(saved) => {
+                    result.state.auction = Some(saved.document);
+                    result.state.journey_shown = saved.shown;
+                }
+                Err(error) => result
+                    .caught
+                    .push(failure(OrdinaryStage::JourneySave, error)),
+            }
+        }
+    }
+    publish(result, OrdinaryStage::Core43, plan.packets, publisher).await
+}
+
+async fn suffix<P, F, C>(
+    store: &NativeMysqlStore,
+    result: &mut OrdinarySessionResult,
+    before: &CharacterRecord,
+    context: &OrdinaryCommandContext<'_>,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), OrdinaryServiceFault>
+where
+    P: FnMut(OrdinaryPublication) -> F,
+    F: Future<Output = Result<(), StoreError>>,
+    C: FnMut() -> i64,
+{
+    if before.level < 100 && result.state.character.level >= 100 {
+        mail(store, result, clock, publisher).await?;
+    }
+    if let Some(packet) = expert_level_packet(before, &result.state.character)
+        .map_err(|error| failure(OrdinaryStage::Expert205, error))?
+    {
+        publish(result, OrdinaryStage::Expert205, vec![packet], publisher).await?;
+    }
+    let now = clock();
+    if context.arad_refresh_at > 0 && now >= context.arad_refresh_at {
+        return Err(failure(
+            OrdinaryStage::AdventureSave,
+            StoreError::InvalidRecord,
+        ));
+    }
+    let post = after_tutorial_command(
+        &result.state.snapshot,
+        &result.state.character,
+        &AdventureCommandContext {
+            before,
+            runtime: &result.state.runtime,
+            cache: &result.state.adventure,
+            now,
+            guild: context.guild,
+        },
+    )
+    .map_err(|error| failure(OrdinaryStage::AdventureSave, error))?;
+    let saved = store
+        .save_ordinary3_adventure(
+            &result.state.snapshot,
+            &result.state.character,
+            &post.globals,
+        )
+        .map_err(|error| failure(OrdinaryStage::AdventureSave, error))?;
+    adopt(&mut result.state, saved);
+    let mut packets = post.packets.into_iter().peekable();
+    result.state.adventure.mastery_level = post.cache.mastery_level;
+    let mut challenges = Vec::new();
+    while packets
+        .peek()
+        .is_some_and(|p| p.class == 0 && matches!(p.opcode, 1763 | 1765))
+    {
+        challenges.push(
+            packets.next().ok_or_else(|| {
+                failure(OrdinaryStage::AdventurePublish, StoreError::InvalidRecord)
+            })?,
+        );
+    }
+    if !challenges.is_empty() {
+        // SyncAdventureChallenges installs its new list only after sending
+        // every delta; its mastery guard is set before those notifications.
+        publish(
+            result,
+            OrdinaryStage::AdventurePublish,
+            challenges,
+            publisher,
+        )
+        .await?;
+    }
+    result.state.adventure.challenges = post.cache.challenges.clone();
+    for packet in packets {
+        let progress = packet.class == 0 && packet.opcode == 1337;
+        if packet.class == 0 && packet.opcode == 1331 {
+            // RememberAdventure precedes profile1331; a changed-material N13
+            // and a progress-only N1337 both expose the previous cached view.
+            result.state.adventure.progress = post.cache.progress.clone();
+        }
+        publish(
+            result,
+            OrdinaryStage::AdventurePublish,
+            vec![packet],
+            publisher,
+        )
+        .await?;
+        if progress {
+            result.state.adventure.progress = post.cache.progress.clone();
+        }
+    }
+    result.state.adventure = post.cache;
+    Ok(())
+}
+
+async fn mail<P, F, C>(
+    store: &NativeMysqlStore,
+    result: &mut OrdinarySessionResult,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), OrdinaryServiceFault>
+where
+    P: FnMut(OrdinaryPublication) -> F,
+    F: Future<Output = Result<(), StoreError>>,
+    C: FnMut() -> i64,
+{
+    if result
+        .state
+        .character
+        .state()
+        .map_err(|error| failure(OrdinaryStage::MailLoad, error))?["level100_highest_mail_sent"]
+        == true
+    {
+        return Ok(());
+    }
+    match load_auction(store, &mut result.state) {
+        Ok(()) => {}
+        Err(StoreError::InvalidRecord) => {
+            result
+                .caught
+                .push(failure(OrdinaryStage::MailLoad, StoreError::InvalidRecord));
+            return Ok(());
+        }
+        Err(error) => return Err(failure(OrdinaryStage::MailLoad, error)),
+    }
+    let cached = result
+        .state
+        .auction
+        .as_ref()
+        .ok_or_else(|| failure(OrdinaryStage::MailLoad, StoreError::InvalidRecord))?;
+    let plan =
+        match prepare_level100_mail(cached.document.as_ref(), &result.state.character, clock()) {
+            Ok(plan) => plan,
+            Err(StoreError::InvalidRecord) => {
+                result
+                    .caught
+                    .push(failure(OrdinaryStage::MailLoad, StoreError::InvalidRecord));
+                return Ok(());
+            }
+            Err(error) => return Err(failure(OrdinaryStage::MailLoad, error)),
+        };
+    if plan.document.as_ref() != cached.document.as_ref() {
+        let document = plan
+            .document
+            .ok_or_else(|| failure(OrdinaryStage::MailDocument, StoreError::InvalidRecord))?;
+        match store.save_ordinary3_mail_document(cached, document) {
+            Ok(saved) => result.state.auction = Some(saved),
+            Err(error) => {
+                result
+                    .caught
+                    .push(failure(OrdinaryStage::MailDocument, error));
+                return Ok(());
+            }
+        }
+    }
+    if plan.character != result.state.character {
+        match store.save_ordinary3_mail_marker(
+            &result.state.snapshot,
+            &result.state.character,
+            &plan.character,
+            clock(),
+        ) {
+            Ok(saved) => {
+                adopt(&mut result.state, saved);
+                result.state.runtime.accepted_quests = crate::quests::accepted_ids(
+                    &result
+                        .state
+                        .character
+                        .state()
+                        .map_err(|error| failure(OrdinaryStage::MailMarker, error))?,
+                )
+                .map_err(|error| failure(OrdinaryStage::MailMarker, error))?;
+            }
+            Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => result
+                .caught
+                .push(failure(OrdinaryStage::MailMarker, error)),
+            Err(error) => return Err(failure(OrdinaryStage::MailMarker, error)),
+        }
+    }
+    if plan.notifications.created {
+        publish(
+            result,
+            OrdinaryStage::Mail99,
+            vec![EntryPacket {
+                class: 0,
+                opcode: 99,
+                body: plan.notifications.after.to_le_bytes().to_vec(),
+                compressed: false,
+            }],
+            publisher,
+        )
+        .await?;
+    }
+    Ok(())
+}
