@@ -347,13 +347,18 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
 #[ignore = "daily native output failure keeps prior SQL and stops pc assignment after rejected packet; GitHub Actions only"]
 fn actual_csharp_daily_precommand_transport_failure_retains_saved_role() {
     let source = source();
-    let case = &source["Game"]["DailySession"]["Cases"][9];
+    let cases = source["Game"]["DailySession"]["TransportCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 3);
     let (store, mut sql) = database();
-    for (stage, pc) in [
+    for (case, (stage, pc)) in cases.iter().zip([
         (DailyStage::Fatigue, 1250),
         (DailyStage::RemovePcBuff, 1250),
         (DailyStage::PcBuff, 0),
-    ] {
+    ]) {
+        assert_eq!(case["Error"], "IOException");
+        assert_eq!(case["TransportFailed"], true);
         let initial = seed(&mut sql, case);
         let context = DailyContext {
             account: case["Owner"].as_str().unwrap(),
@@ -363,7 +368,47 @@ fn actual_csharp_daily_precommand_transport_failure_retains_saved_role() {
             epic: true,
         };
         let mut reached = false;
+        let mut sequence = case["InputSequence"].as_u64().unwrap() as u16;
+        let mut sent = 0;
         let result = execute(&store, initial, &context, |publication| {
+            for packet in &publication.packets {
+                assert!(!reached);
+                let seq = if packet.compressed {
+                    0
+                } else {
+                    let current = sequence;
+                    sequence = sequence.wrapping_add(1);
+                    current
+                };
+                let frame = dof100_wire::encode_native_server_packet(
+                    dof100_wire::MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    seq,
+                    &packet.body,
+                    packet.compressed,
+                )
+                .unwrap();
+                if publication.stage == stage {
+                    packets::compare(
+                        frame,
+                        &STANDARD
+                            .decode(case["AttemptedFrame"].as_str().unwrap())
+                            .unwrap(),
+                        "actual rejected daily frame",
+                    );
+                } else {
+                    packets::compare(
+                        frame,
+                        &STANDARD
+                            .decode(case["Frames"][sent].as_str().unwrap())
+                            .unwrap(),
+                        "actual successful prefix before rejected daily frame",
+                    );
+                    sent += 1;
+                }
+            }
             if publication.stage == stage {
                 reached = true;
                 Err(StoreError::Unavailable)
@@ -375,24 +420,10 @@ fn actual_csharp_daily_precommand_transport_failure_retains_saved_role() {
         assert!(reached && result.wrote && result.close_transport);
         assert_eq!(result.failure, Some((stage, StoreError::Unavailable)));
         assert_eq!(result.state.runtime.pc_room_buff, pc);
-        let opcode = match stage {
-            DailyStage::Fatigue => 36,
-            DailyStage::RemovePcBuff => 474,
-            DailyStage::PcBuff => 473,
-            _ => unreachable!(),
-        };
-        let at = case["Frames"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .position(|encoded| {
-                let frame = STANDARD.decode(encoded.as_str().unwrap()).unwrap();
-                u16::from_le_bytes(frame[1..3].try_into().unwrap()) == opcode
-            })
-            .unwrap();
+        assert_eq!(sent, case["Frames"].as_array().unwrap().len());
         assert_eq!(
             result.state.runtime,
-            serde_json::from_value::<RoomRuntime>(case["Captures"][at]["Runtime"].clone()).unwrap(),
+            serde_json::from_value::<RoomRuntime>(case["Runtime"].clone()).unwrap(),
             "a rejected send retains its exact source callback runtime before the following assignment"
         );
         assert_eq!(
@@ -405,6 +436,7 @@ fn actual_csharp_daily_precommand_transport_failure_retains_saved_role() {
             &serde_json::from_value(case["FinalSelected"].clone()).unwrap(),
             "daily SQL survives output failure",
         );
+        final_state(&store, &mut sql, case, &result.state);
     }
     println!(
         "NATIVE_DAILY_SESSION_TRANSPORT_CSHARP_PASS cases=3 writes=durable pc474+473=assignment-after-send later-publications=stopped"
