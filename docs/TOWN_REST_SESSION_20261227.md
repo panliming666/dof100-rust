@@ -36,7 +36,7 @@
 服务在确定的 `Unavailable` 或 `RevisionConflict` 后，用同一原输入纯计划、`store_ok=false` 生成源 null-save 分支，并标记 `failed_save`；未提交的新快照为 None。
 `CommitOutcomeUnknown` 等其余错误继续上抛，不发布猜测的成功/失败结果。
 
-`LeaveRest` 不用 CurrentPlayer 作为保存前提。C7 清除 Selected 后仍能通过旧 ID 查到原存档。
+`LeaveRest` 不用 CurrentPlayer 作为保存前提。C7 清除 Selected 后仍能通过旧 ID 查到原存档。调用 ID 来自在线表中仍归当前 session 的条目；只记录旧 Selected 并不足以触发保存。源 RegisterOnline 的 TryAdd 拒绝不同 session 同时选同角色，本块不扩展双登录成功业务。
 `leave_after_deselect` 移除缓存发生在角色/owner 查询之前；角色消失或保存失败也保持已移除状态。外层继续原有注销/名单业务。
 匹配失败的其它角色缓存保持原样。
 

@@ -195,6 +195,9 @@ pub fn profile(
 /// C7 clears Selected before UnregisterOnline/LeaveRest. Read the latest
 /// physical old row from the actual owner roster instead of reusing the now
 /// absent Selected value or an earlier C4/command snapshot.
+/// The caller supplies IDs from the online registry entries still owned by
+/// this session, matching UnregisterOnline; an earlier selected ID alone is
+/// not a reason to save an already unregistered session's timer.
 pub fn leave_after_deselect(
     store: &NativeMysqlStore,
     owner: &str,
