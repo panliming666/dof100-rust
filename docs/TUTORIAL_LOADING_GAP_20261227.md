@@ -1,6 +1,6 @@
 # 教程 C120 入口之后的 C37 加载缺口
 
-本轮实现范围是恢复 `C120 → BeginTutorialIfPendingAsync → C16` 的首批入场响应及 `DungeonSelect` 会话状态。本文件只记录后续开发项，没有增加 C37/C45 实现，没有执行本地编译、测试、数据库或客户端回归。当前主工作树整合提交为 `dffe51459fe72b9dda3ac795ad321a4aab273f06`，本轮 Actions 为 [52040778412](https://github.com/panliming666/dof100-rust/actions/runs/52040778412)，其运行结果应由主 agent 另行记录，不能以本文件代替验证结论。
+本批恢复 `C120 → BeginTutorialIfPendingAsync → C16` 的首批入场响应及 `DungeonSelect` 会话状态。实现提交 `e49584e6d0508621a51ec18c6bc8588097b8b25c` 已在 [Actions 52048608562](https://github.com/panliming666/dof100-rust/actions/runs/52048608562) 全部通过并合入 dev：15 项指定测试各实际执行1项，完整 TCP 为186组历史档案、203次进城、34619帧。本文件记录后续 C37/C45 及教程运行开发项；这些路由仍待实现。全部编译、测试、数据库和网络回归均在 Actions 执行，本地仅源码读改、格式化和证据读取。
 
 固定对照为 `panliming666/dof100` 的 `dev` 提交 `68d38fbd5e2a26e6cbef6a500325a27299ddac1f`。以下文件位置均相对于 `100CN/02-开发源码/精灵的诗歌/src/FreshRoot/`。
 
