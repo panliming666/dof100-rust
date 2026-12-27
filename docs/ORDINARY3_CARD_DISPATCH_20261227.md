@@ -15,3 +15,5 @@ Actions 专项 target ordinary3_card_dispatch_transaction，exact test full_disp
 现有 family0 在免费/付费领取后额外执行原 SaveRosterRow 格式更新，Selected 不刷新；C72 与下一次就绪必须保留旧 Selected 原串。External 导出保存前后全视图，SQL 连续测试按同一真实 SaveFile 边界提交该外部行，保留 Selected，再逐包/最终强比。rawfalse 的回城使用 plan_stale_selected_after_card_attempt，候选按原 CAS 拒绝，plan_source_selected 直接读旧物品视图，不把当前账号池注入旧 Selected。休息同秒 shortcut 仍按原允许，秒数变化才记录拒绝，旧 Selected 与其他持久字段保留。四组/15 命令/128 击杀数量保持。
 
 同一 family0 另用现有同账号 prototype peer 的原 GrantDungeonLoot 金币1推进持久 gain-gold ledger，保持本 session 的 Selected 和 Adventure 缓存不动。紧接 C71 重复已领取牌时必须没有 N1763/N1765，缓存完全不变；后续付费 C71 改变角色原串时才由原公共后置同步新计数。SQL 连续链重放两个实际外部提交，外部编辑仍不更新本 session Selected。此证据专门覆盖 unchanged 命令的同步门禁，测试组与命令数量不增加。
+
+现有 family1 在自动免费牌后再用原 SaveRosterRow 只更新物理 Name、保持 StateJson 原串，Selected 仍旧 Name，原 raw CAS 必须 true。C72/1715 的 actor 与 Selected 继续旧 metadata，SQL 新 Name 保留；实际角色候选存在时才按原独立提交采用 Selected metadata。新 wrapper 的 metadata_exit 从 source_selected_physical 的原 Selected 规划、用真实 snapshot 作 SQL CAS 权威；同理休息不因 metadata 不同拒绝 raw CAS 或偷换 Selected。逐帧额外核对原 RawMatchesCurrent 布尔与本机精确守卫。四组 15 命令保持，SQL 重放三个原外部提交。

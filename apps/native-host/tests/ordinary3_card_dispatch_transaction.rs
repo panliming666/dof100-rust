@@ -89,6 +89,15 @@ mod full_dispatch {
     fn same_view(actual: &CardDispatchState, expected: &Value, label: &str) {
         same_row(&actual.ordinary.character, &expected["Row"]);
         assert_eq!(
+            dof100_native_host::ordinary3_card_session::selected_matches_current(
+                &actual.ordinary.snapshot,
+                &actual.ordinary.character
+            )
+            .unwrap(),
+            expected["RawMatchesCurrent"].as_bool().unwrap(),
+            "exact current runtime CAS authority {label}"
+        );
+        assert_eq!(
             actual.ordinary.runtime,
             serde_json::from_value::<RoomRuntime>(expected["Runtime"].clone()).unwrap(),
             "runtime {label}"
@@ -229,8 +238,11 @@ mod full_dispatch {
                 if !case["External"].is_null() {
                     let external = &case["External"];
                     let format_only = external["Kind"] == "original-SaveRosterRow-format-only";
+                    let metadata_only = external["Kind"] == "original-SaveRosterRow-name-only";
                     assert!(
-                        format_only || external["Kind"] == "original-peer-GrantDungeonLoot-gold"
+                        format_only
+                            || metadata_only
+                            || external["Kind"] == "original-peer-GrantDungeonLoot-gold"
                     );
                     let edited_id = external["CharacterId"].as_u64().unwrap();
                     same_view(
@@ -238,7 +250,7 @@ mod full_dispatch {
                         &external["Before"],
                         "before explicit original external roster edit",
                     );
-                    let candidate: CharacterRecord = serde_json::from_value(
+                    let mut candidate: CharacterRecord = serde_json::from_value(
                         external["After"]["Rows"]
                             .as_array()
                             .unwrap()
@@ -255,7 +267,17 @@ mod full_dispatch {
                         .iter()
                         .find(|r| u64::from(r.id) == edited_id)
                         .unwrap();
-                    if format_only {
+                    if metadata_only {
+                        assert_eq!(
+                            external["Before"]["CurrentRow"]["StateJson"],
+                            external["After"]["CurrentRow"]["StateJson"]
+                        );
+                        assert_eq!(candidate.state().unwrap(), current.state().unwrap());
+                        assert_ne!(candidate.name, current.name);
+                        // Original external operation changes only metadata;
+                        // retain this engine's proven-current raw state bytes.
+                        candidate.state_json = current.state_json.clone();
+                    } else if format_only {
                         assert_eq!(candidate.state().unwrap(), current.state().unwrap());
                     } else {
                         assert_ne!(edited_id, u64::from(id));
@@ -268,7 +290,7 @@ mod full_dispatch {
                             "external peer changes the persisted counter without refreshing this session cache"
                         );
                     }
-                    assert_ne!(candidate.state_json, current.state_json);
+                    assert_eq!(candidate.state_json == current.state_json, metadata_only);
                     let selected_raw = live.ordinary.character.state_json.clone();
                     let saved = store
                         .save_native_world_stage(
@@ -503,10 +525,10 @@ mod full_dispatch {
                 cache_handoff,
                 external_edits
             ),
-            (15, 1, 1, 1, 2)
+            (15, 1, 1, 1, 3)
         );
         println!(
-            "RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS families=4 commands=15 frames={frames} original-kills=128 auto-before-C70=1 ACK72-title-partial=1 same-cache-Journey=1 stale-Selected-external-edit=1 peer-counter-repeat-no-refresh=1 every-published-state=true"
+            "RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS families=4 commands=15 frames={frames} original-kills=128 auto-before-C70=1 ACK72-title-partial=1 same-cache-Journey=1 stale-Selected-external-edit=1 peer-counter-repeat-no-refresh=1 metadata-only-raw-CAS-true=1 every-published-state=true"
         );
     }
 }

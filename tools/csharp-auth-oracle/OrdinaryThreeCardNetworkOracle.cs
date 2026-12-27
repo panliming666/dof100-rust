@@ -70,7 +70,11 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                     var file=typeof(CharStore).GetField("_file",Private)!.GetValue(fixture.Store)!;int index=((IEnumerable<CharRow>)file.GetType().GetProperty("Characters")!.GetValue(file)!).ToList().FindIndex(row=>row.Id==seed.Id);typeof(CharStore).GetMethod("SaveRosterRow",Private)!.Invoke(fixture.Store,[index,original with{StateJson=changed}]);
                     if(RawMatchesCurrent(fixture.Store,s.Selected))throw new InvalidDataException("Original post-card stale edit accidentally refreshed Selected");externalBeforeStep=JsonSerializer.SerializeToElement(new{Kind="original-SaveRosterRow-format-only",CharacterId=seed.Id,Before=before,After=View()});
                     commands.Add(await Step("choice-return-keeps-stale-Selected",72,[1,1]));}
-                else if(variant==1){commands.Add(await Step("past-deadline-C70-runs-auto-first",70,[]));commands.Add(await Step("choice-return",72,[1,1]));}
+                else if(variant==1){commands.Add(await Step("past-deadline-C70-runs-auto-first",70,[]));
+                    var before=View();var original=fixture.Store.FindCharacter(seed.Id)!;var renamed=original with{Name=original.Name+"M"};
+                    var file=typeof(CharStore).GetField("_file",Private)!.GetValue(fixture.Store)!;int index=((IEnumerable<CharRow>)file.GetType().GetProperty("Characters")!.GetValue(file)!).ToList().FindIndex(row=>row.Id==seed.Id);typeof(CharStore).GetMethod("SaveRosterRow",Private)!.Invoke(fixture.Store,[index,renamed]);
+                    if(!RawMatchesCurrent(fixture.Store,s.Selected)||s.Selected!.Name==fixture.Store.FindCharacter(seed.Id)!.Name)throw new InvalidDataException("Original metadata-only edit must retain raw CAS and stale Selected name");
+                    externalBeforeStep=JsonSerializer.SerializeToElement(new{Kind="original-SaveRosterRow-name-only",CharacterId=seed.Id,Before=before,After=View()});commands.Add(await Step("choice-return-keeps-old-metadata",72,[1,1]));}
                 else if(variant==2)commands.Add(await Step("ACK72-free-then-title-save-rejected",72,[1,1],true));
                 else{
                     commands.Add(await Step("free-mail-runtime-only-confirm-cleanup",71,[0]));

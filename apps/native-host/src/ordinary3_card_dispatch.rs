@@ -485,6 +485,14 @@ where
     let source_current =
         ordinary3_card_session::selected_matches_current(&state.snapshot, &state.character)
             .map_err(|e| fault(CardDispatchStage::Exit, e))?;
+    let selected_physical = if source_current {
+        Some(
+            crate::selection_switch::source_selected_physical(&state.snapshot, &state.character)
+                .map_err(|e| fault(CardDispatchStage::Exit, e))?,
+        )
+    } else {
+        None
+    };
     let context = Ordinary3ExitContext {
         selected: true,
         current_owner: context.command.current_owner,
@@ -497,7 +505,19 @@ where
         pending_clear: false,
         unclaimed_free_card: !state.runtime.cards.free_card_claimed,
     };
-    let next = if source_current {
+    let next = if let Some(selected) = selected_physical
+        .as_ref()
+        .filter(|selected| **selected != row)
+    {
+        metadata_exit(
+            store,
+            &state.snapshot,
+            selected,
+            &context,
+            result.state.rest.as_ref(),
+            clock,
+        )?
+    } else if source_current {
         ordinary3_exit_session::prepare_exit_after_card_attempt(
             store,
             &state.snapshot,
@@ -585,6 +605,85 @@ where
     }
     Ok(())
 }
+/// Source CAS never compares Name/Level metadata. When only that metadata is
+/// stale, plan from the old Selected, but use the actual physical snapshot as
+/// SQL authority for each independent save. No-save paths keep old metadata.
+fn metadata_exit<C>(
+    store: &NativeMysqlStore,
+    snapshot: &crate::store::NativeAccountSnapshot,
+    selected: &crate::store::CharacterRecord,
+    context: &Ordinary3ExitContext<'_, '_>,
+    cache: Option<&TownRestCache>,
+    clock: &mut C,
+) -> Result<ordinary3_exit_session::OrdinaryExitStep, CardDispatchFault>
+where
+    C: FnMut() -> CardDispatchClock,
+{
+    let plan = |rest_ok, title_ok| {
+        crate::ordinary3_exit::plan_after_card_attempt(
+            snapshot,
+            selected,
+            &[],
+            &Ordinary3ExitContext {
+                rest_store_ok: rest_ok,
+                title_store_ok: title_ok,
+                ..*context
+            },
+        )
+        .map_err(|e| fault(CardDispatchStage::Exit, e))
+    };
+    let mut committed = snapshot.clone();
+    let mut rest_failed = None;
+    let mut title_failed = None;
+    if let Some(candidate) = plan(true, true)?.rest_candidate {
+        match store.save_native_world_stage(&committed, &candidate, &committed.globals, true) {
+            Ok(next) => committed = next.snapshot,
+            Err(e @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                rest_failed = Some(e)
+            }
+            Err(e) => return Err(fault(CardDispatchStage::ExitRest, e)),
+        }
+    }
+    let after_rest = plan(rest_failed.is_none(), true)?;
+    let reset_tick = after_rest.town_rest_reset.map(|_| clock().monotonic);
+    if let Some(candidate) = after_rest.title_candidate {
+        match store.save_native_world_stage(&committed, &candidate, &committed.globals, true) {
+            Ok(next) => committed = next.snapshot,
+            Err(e @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                title_failed = Some(e)
+            }
+            Err(e) => return Err(fault(CardDispatchStage::ExitTitle, e)),
+        }
+    }
+    let mut final_plan = plan(rest_failed.is_none(), title_failed.is_none())?;
+    let rest_cache = if let Some(tick) = reset_tick {
+        let tail = final_plan
+            .packets
+            .pop()
+            .ok_or_else(|| fault(CardDispatchStage::Exit, StoreError::InvalidRecord))?;
+        if tail.class != 0 || tail.opcode != 4 || tail.body != [50] {
+            return Err(fault(CardDispatchStage::Exit, StoreError::InvalidRecord));
+        }
+        Some(crate::town_rest::reset(
+            &final_plan.character,
+            600,
+            true,
+            tick,
+        ))
+    } else {
+        cache.cloned()
+    };
+    Ok(ordinary3_exit_session::OrdinaryExitStep {
+        snapshot: committed,
+        character: final_plan.character,
+        runtime: final_plan.runtime,
+        packets: final_plan.packets,
+        rest_cache,
+        rest_failed,
+        title_failed,
+        reset_tick,
+    })
+}
 fn rest<P, C>(
     store: &NativeMysqlStore,
     result: &mut CardDispatchResult,
@@ -598,12 +697,17 @@ where
 {
     let at = clock();
     let state = &result.state.ordinary;
-    if !ordinary3_card_session::selected_matches_current(&state.snapshot, &state.character)
-        .map_err(|e| fault(CardDispatchStage::TownRest, e))?
-    {
-        return stale_rest(result, context, at, clock, publisher);
-    }
+    let source_current =
+        ordinary3_card_session::selected_matches_current(&state.snapshot, &state.character)
+            .map_err(|e| fault(CardDispatchStage::TownRest, e))?;
     let row = physical(state).map_err(|e| fault(CardDispatchStage::TownRest, e))?;
+    let metadata_stale = source_current
+        && crate::selection_switch::source_selected_physical(&state.snapshot, &state.character)
+            .map_err(|e| fault(CardDispatchStage::TownRest, e))?
+            != row;
+    if !source_current || metadata_stale {
+        return selected_rest(store, result, context, at, source_current, clock, publisher);
+    }
     let mut next = crate::town_rest_session::prepare_step(
         store,
         &state.snapshot,
@@ -655,10 +759,12 @@ where
 /// SaveTownRest has an original same-seconds shortcut before Commit/CAS. A
 /// stale Selected can still pause/resume that cached duration, but cannot save
 /// a different duration by borrowing the current physical row's authority.
-fn stale_rest<P, C>(
+fn selected_rest<P, C>(
+    store: &NativeMysqlStore,
     result: &mut CardDispatchResult,
     context: &CardDispatchContext<'_>,
     at: CardDispatchClock,
+    source_current: bool,
     clock: &mut C,
     publisher: &mut P,
 ) -> Result<(), CardDispatchFault>
@@ -669,7 +775,7 @@ where
     if !context.command.current_owner {
         return Ok(());
     }
-    let state = &result.state.ordinary;
+    let state = result.state.ordinary.clone();
     let mut rest = crate::town_rest::restore(
         &state.character,
         &state.runtime.phase,
@@ -694,17 +800,70 @@ where
             .map_err(|e| fault(CardDispatchStage::TownRest, e))?
             != seconds
         {
-            result.caught.push(fault(
-                CardDispatchStage::TownRest,
-                StoreError::RevisionConflict,
-            ));
-            return publish(
-                result,
-                CardDispatchStage::TownRest,
-                Vec::new(),
-                clock,
-                publisher,
-            );
+            if !source_current {
+                result.caught.push(fault(
+                    CardDispatchStage::TownRest,
+                    StoreError::RevisionConflict,
+                ));
+                return publish(
+                    result,
+                    CardDispatchStage::TownRest,
+                    Vec::new(),
+                    clock,
+                    publisher,
+                );
+            }
+            let selected = crate::selection_switch::source_selected_physical(
+                &state.snapshot,
+                &state.character,
+            )
+            .map_err(|e| fault(CardDispatchStage::TownRest, e))?;
+            let plan = crate::town_rest::update(
+                &state.snapshot,
+                Some(&selected),
+                result.state.rest.as_ref(),
+                &TownRestContext {
+                    phase: &state.runtime.phase,
+                    current_owner: true,
+                    clock: TownRestClock {
+                        current_tick: at.monotonic,
+                        reset_tick: at.monotonic,
+                    },
+                    now: at.card.unix_seconds,
+                    store_ok: true,
+                },
+            )
+            .map_err(|e| fault(CardDispatchStage::TownRest, e))?;
+            let candidate = plan
+                .candidate
+                .ok_or_else(|| fault(CardDispatchStage::TownRest, StoreError::InvalidRecord))?;
+            match store.save_native_world_stage(
+                &state.snapshot,
+                &candidate,
+                &state.snapshot.globals,
+                true,
+            ) {
+                Ok(saved) => {
+                    result.state.ordinary.snapshot = saved.snapshot;
+                    result.state.ordinary.character =
+                        crate::selection_switch::source_selected_runtime(
+                            &result.state.ordinary.snapshot,
+                            &saved.character,
+                        )
+                        .map_err(|e| fault(CardDispatchStage::TownRest, e))?;
+                }
+                Err(e @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                    result.caught.push(fault(CardDispatchStage::TownRest, e));
+                    return publish(
+                        result,
+                        CardDispatchStage::TownRest,
+                        Vec::new(),
+                        clock,
+                        publisher,
+                    );
+                }
+                Err(e) => return Err(fault(CardDispatchStage::TownRest, e)),
+            }
         }
         if seconds > 0 {
             rest.reset(seconds, town, clock().monotonic);
