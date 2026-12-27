@@ -1,0 +1,132 @@
+//! Source C1421 buff-switch binding, selection and receipt publication.
+use crate::{
+    selection_session::{RequestedRoster, fixed_view_revision},
+    selection_switch::{commit_projection, source_selected_physical},
+    skill_switch_projection::{self as projection, SwitchLoadout, SwitchSetPlan},
+    store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
+    town_entry::activity_body,
+};
+use std::io;
+
+pub struct SwitchScope<'a> {
+    pub selected: Option<&'a CharacterRecord>,
+    pub authority: Option<&'a RequestedRoster>,
+    pub account: Option<&'a str>,
+    pub current: bool,
+    pub phase: &'a str,
+    pub body: &'a [u8],
+    pub now: i64,
+}
+pub struct SwitchResult {
+    pub saved: Option<PreparedSessionCommand>,
+    packets: Vec<(u8, u16, Vec<u8>)>,
+}
+impl SwitchResult {
+    pub fn publish(self, mut send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>) -> io::Result<()> {
+        for (class, op, body) in self.packets {
+            send(class, op, &body)?;
+        }
+        Ok(())
+    }
+}
+fn denied(message: &str, restore: Option<SwitchLoadout>) -> Result<SwitchResult, StoreError> {
+    let mut packets = vec![(1, 1421, vec![0, 1, 0])];
+    if let Some(active) = restore {
+        packets.push((0, 1361, projection::inventory_body(&active)?));
+        packets.push((0, 488, activity_body(message, false)?));
+        packets.push((0, 488, activity_body(message, true)?));
+    }
+    Ok(SwitchResult {
+        saved: None,
+        packets,
+    })
+}
+fn accepted(
+    saved: Option<PreparedSessionCommand>,
+    active: SwitchLoadout,
+    body: &[u8],
+) -> Result<SwitchResult, StoreError> {
+    let text = if body[2] == 38 {
+        if active.skill == 0 {
+            "Buff 强化已取消技能选择。".to_owned()
+        } else {
+            "Buff 强化已保存技能。已登记的部位在地下城施放时生效。".to_owned()
+        }
+    } else if body[3] == 49 {
+        "该部位已取消登记，将使用当前穿戴的物品。".to_owned()
+    } else {
+        format!("Buff 强化已登记，共 {} 个部位。", active.parts.len())
+    };
+    // The separate BladeSong activity fact runs after ACK in source, only
+    // with its own open schedule and mission state. The native supported
+    // activity configuration never opens BladeSong; do not invent a fact.
+    Ok(SwitchResult {
+        saved,
+        packets: vec![(1, 1421, vec![1]), (0, 488, activity_body(&text, false)?)],
+    })
+}
+pub fn execute(
+    store: &NativeMysqlStore,
+    scope: SwitchScope<'_>,
+) -> Result<SwitchResult, StoreError> {
+    let SwitchScope {
+        selected,
+        authority,
+        account,
+        current,
+        phase,
+        body,
+        now,
+    } = scope;
+    let Some(row) =
+        selected.filter(|r| current && phase == "Town" && account == Some(r.account_id.as_str()))
+    else {
+        return denied(projection::SET_TOWN_ERROR, None);
+    };
+    let snapshot = store.account_snapshot(&row.account_id)?;
+    let logical = authority.map_or(row, |a| &a.row);
+    let growth = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?
+        .active(22, now);
+    let restore = || projection::active_switch(logical, now, growth).map(Some);
+    match projection::plan_set(logical, body, now, growth)? {
+        SwitchSetPlan::Rejected(error) => denied(error, restore()?),
+        SwitchSetPlan::Unchanged(active) => accepted(None, active, body),
+        SwitchSetPlan::Changed(next) => {
+            // Source calls CommitCharacterState only on an actual change.
+            // Validate both the raw selected projection and the hidden fixed
+            // revision here, not on no-op or lookup failures.
+            let result = (|| {
+                if fixed_view_revision(&snapshot, &row.account_id)?
+                    != authority.and_then(|a| a.fixed_revision)
+                {
+                    return Err(StoreError::RevisionConflict);
+                }
+                let before = snapshot
+                    .characters
+                    .iter()
+                    .find(|p| p.id == row.id)
+                    .ok_or(StoreError::RevisionConflict)?;
+                if source_selected_physical(&snapshot, logical)? != *before
+                    || (row != before && source_selected_physical(&snapshot, row)? != *before)
+                {
+                    return Err(StoreError::RevisionConflict);
+                }
+                let next = source_selected_physical(&snapshot, &next)?;
+                let next = commit_projection(&snapshot, before, &next, now)?;
+                store.save_native_character_no_cera_delta_stage(&snapshot, &next)
+            })();
+            match result {
+                Ok(saved) => {
+                    let active = projection::active_switch(&saved.character, now, growth)?;
+                    accepted(Some(saved), active, body)
+                }
+                Err(
+                    StoreError::Unavailable
+                    | StoreError::RevisionConflict
+                    | StoreError::InvalidRecord,
+                ) => denied(projection::SET_SAVE_ERROR, restore()?),
+                Err(error) => Err(error),
+            }
+        }
+    }
+}

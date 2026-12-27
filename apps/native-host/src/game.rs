@@ -3803,6 +3803,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                1421 => {
+                    let authority = session
+                        .selected
+                        .as_ref()
+                        .and_then(|row| session.roster_authority.get(&row.id));
+                    let current = session
+                        .selected
+                        .as_ref()
+                        .is_some_and(|row| session.account.as_deref() == Some(row.account_id.as_str()));
+                    let result = crate::switch_commands::execute(
+                        &services.store,
+                        crate::switch_commands::SwitchScope {
+                            selected: session.selected.as_ref(),
+                            authority,
+                            account: session.account.as_deref(),
+                            current,
+                            phase: &session.room_runtime.phase,
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                        },
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result.saved.as_ref() {
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                        session.selected = Some(saved.character.clone());
+                        session.roster = saved.snapshot.characters.clone();
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                    }
+                    result.publish(|class, opcode, body| send(&mut writer, class, opcode, body))?;
+                }
                 483 => {
                     let authority = session
                         .selected

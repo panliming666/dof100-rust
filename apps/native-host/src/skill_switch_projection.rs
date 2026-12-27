@@ -634,3 +634,101 @@ pub fn prune_missing_on_commit(
     }
     Ok(result)
 }
+
+/// Original C1421 uses the selected role's active instances, not item IDs
+/// supplied by the client. An equal active selection returns the original raw
+/// row without a CAS, even when inactive legacy parts exist.
+pub enum SwitchSetPlan {
+    Rejected(&'static str),
+    Unchanged(SwitchLoadout),
+    Changed(CharacterRecord),
+}
+pub const SET_TOWN_ERROR: &str = "请在城镇打开 Buff 强化窗口重新选择。";
+pub const SET_SKILL_ERROR: &str = "请选择已学习的本职业强化技能。";
+pub const SET_DATA_ERROR: &str = "强化登记数据不可用，已保留原设置。";
+pub const SET_PART_ERROR: &str = "请先选择强化技能，再登记对应部位的可用装备、装扮或宠物。";
+pub const SET_SAVE_ERROR: &str = "物品或角色状态已变化，请重新打开强化窗口。";
+pub fn plan_set(
+    row: &CharacterRecord,
+    body: &[u8],
+    now: i64,
+    growth_contract: bool,
+) -> Result<SwitchSetPlan, StoreError> {
+    if body.len() != 6 {
+        return Ok(SwitchSetPlan::Rejected(SET_TOWN_ERROR));
+    }
+    let skill = u16::from_le_bytes([body[0], body[1]]);
+    let (target, list) = (body[2], body[3]);
+    let slot = u16::from_le_bytes([body[4], body[5]]);
+    let mut state = row.state()?;
+    let catalog = SkillSwitchCatalog::pinned()?;
+    let branch = if skill == 0 {
+        0
+    } else {
+        grow(row, &state)? & 15
+    };
+    if skill != 0
+        && !(catalog
+            .supports
+            .get(&row.job)
+            .and_then(|branches| branches.get(&branch))
+            .is_some_and(|ids| ids.contains(&skill))
+            && learned(row, &state)?
+                .get(&i32::from(skill))
+                .copied()
+                .unwrap_or(0)
+                > 0)
+    {
+        return Ok(SwitchSetPlan::Rejected(SET_SKILL_ERROR));
+    }
+    let Some(raw) = stored(row, &state) else {
+        return Ok(SwitchSetPlan::Rejected(SET_DATA_ERROR));
+    };
+    let old = active_switch(row, now, growth_contract)?;
+    let remove = list == 49 && slot == u16::MAX;
+    let mut parts = old.parts.clone();
+    if target == 38 {
+        if !remove {
+            return Ok(SwitchSetPlan::Rejected(SET_DATA_ERROR));
+        }
+    } else {
+        if !matches!(target,0..=10|12..=23|25|26) {
+            return Ok(SwitchSetPlan::Rejected(SET_DATA_ERROR));
+        }
+        if remove {
+            parts.retain(|p| p.target != target);
+        } else {
+            if skill == 0 || old.skill != skill {
+                return Ok(SwitchSetPlan::Rejected(SET_PART_ERROR));
+            }
+            let requested = SwitchPart {
+                target,
+                list,
+                slot,
+                ..Default::default()
+            };
+            let Some(p) = actual_part(catalog, row, &state, &requested, now, growth_contract)?
+            else {
+                return Ok(SwitchSetPlan::Rejected(SET_PART_ERROR));
+            };
+            parts.retain(|v| v.target != target);
+            parts.push(p);
+        }
+    }
+    parts.sort_by_key(|p| p.target);
+    let next = SwitchLoadout { skill, parts };
+    if old == next && raw.skill == skill {
+        return Ok(SwitchSetPlan::Unchanged(old));
+    }
+    if next.skill == 0 && next.parts.is_empty() {
+        state
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .remove("skill_switch_cn");
+    } else {
+        state["skill_switch_cn"] = serde_json::to_value(next).map_err(|_| invalid())?;
+    }
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    Ok(SwitchSetPlan::Changed(next))
+}
