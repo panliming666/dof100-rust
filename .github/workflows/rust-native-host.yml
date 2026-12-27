@@ -92,12 +92,12 @@ jobs:
           mkdir -p artifacts/auth
           dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
-            -- --entry-metadata "$GITHUB_WORKSPACE/artifacts/auth/entry-metadata.json" | tee artifacts/auth/entry-metadata.log
+            -- --entry-metadata "$GITHUB_WORKSPACE/artifacts/auth/entry-metadata.json" 2>&1 | tee artifacts/auth/entry-metadata.log
           grep -F 'CSHARP_TUTORIAL_METADATA_SOURCE_PASS' artifacts/auth/entry-metadata.log
           grep -F 'CSHARP_PREMIUM_METADATA_SOURCE_PASS' artifacts/auth/entry-metadata.log
           dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
-            -- "$GITHUB_WORKSPACE/artifacts/auth/source.json" | tee artifacts/auth/source.log
+            -- "$GITHUB_WORKSPACE/artifacts/auth/source.json" 2>&1 | tee artifacts/auth/source.log
           grep -F 'CSHARP_AUTH_SOURCE_PASS' artifacts/auth/source.log
           export CSHARP_AUTH_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/auth/source.json"
           export CSHARP_ENTRY_METADATA_JSON="$GITHUB_WORKSPACE/artifacts/auth/entry-metadata.json"
@@ -107,126 +107,42 @@ jobs:
           export RUST_TUTORIAL_TEST_DATABASE="$tutorial_db"
           export RUST_BOOTSTRAP_TEST_DATABASE="$bootstrap_db"
           export RUST_GAME_TEST_DATABASE="$game_rust_db"
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test auth \
-            actual_csharp_http_mysql_and_one_use_login_contract -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/rust.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/rust.log
-          grep -F 'NATIVE_AUTH_CSHARP_HTTP_MYSQL_PASS' artifacts/auth/rust.log
-          grep -F 'CSHARP_ROLE_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_QUEST_PROGRESS_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_DAILY_FATIGUE_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_LEVEL100_MAIL_ITEMS_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_OZMA_DRAFT_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_FESTIVAL_VIEW_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_PC_BUFF_CLOCK_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_GUILD_LOGIN_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_APPEARANCE_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_CRAFT_DISPLAY_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_MEDAL_RUNE_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_CARGO_PERIOD_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_PERSONAL_CARGO_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_ACCOUNT_CARGO_SOURCE_PASS' artifacts/auth/source.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test cargo_period \
-            actual_csharp_inventory_period_and_expiration_readers -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/cargo-period.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/cargo-period.log
-          grep -F 'NATIVE_CARGO_PERIOD_CSHARP_PASS' artifacts/auth/cargo-period.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test personal_cargo \
-            actual_csharp_personal_cargo_capacity_rows_and_attributes -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/personal-cargo.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/personal-cargo.log
-          grep -F 'NATIVE_PERSONAL_CARGO_CSHARP_PASS' artifacts/auth/personal-cargo.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo \
-            actual_csharp_account_cargo_snapshot_virtual_and_packets -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/account-cargo.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/account-cargo.log
-          grep -F 'NATIVE_ACCOUNT_CARGO_CSHARP_PASS' artifacts/auth/account-cargo.log
-          grep -F 'CSHARP_SOCIAL_STATE_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_PREMIUM_STATE_SOURCE_PASS' artifacts/auth/source.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test premium_state \
-            actual_csharp_premium_state_and_skill_reconcile -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/premium-state.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/premium-state.log
-          grep -F 'NATIVE_PREMIUM_STATE_CSHARP_PASS' artifacts/auth/premium-state.log
-          grep -F 'CSHARP_TUTORIAL_FLAGS_SOURCE_PASS' artifacts/auth/source.log
-          grep -F 'CSHARP_TUTORIAL_BOOTSTRAP_SOURCE_PASS' artifacts/auth/source.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test social_state \
-            actual_csharp_social_state_standing_block_list_and_limits -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/social-state.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/social-state.log
-          grep -F 'NATIVE_SOCIAL_STATE_CSHARP_PASS' artifacts/auth/social-state.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test tutorial_flags \
-            actual_csharp_tutorial_flags_cutscenes_and_c143_plans -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/tutorial-flags.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/tutorial-flags.log
-          grep -F 'NATIVE_TUTORIAL_FLAGS_CSHARP_PASS' artifacts/auth/tutorial-flags.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test tutorial_bootstrap \
-            actual_csharp_tutorial_bootstrap_routes_guards_and_full_profile -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/tutorial-bootstrap.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/tutorial-bootstrap.log
-          grep -F 'NATIVE_TUTORIAL_BOOTSTRAP_CSHARP_PASS' artifacts/auth/tutorial-bootstrap.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test tutorial_transaction \
-            actual_csharp_tutorial_commands_commit_noop_and_rollback -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/tutorial-transaction.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/tutorial-transaction.log
-          grep -F 'NATIVE_TUTORIAL_FLAGS_TRANSACTION_PASS' artifacts/auth/tutorial-transaction.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test tutorial_bootstrap_transaction \
-            actual_csharp_tutorial_bootstrap_commit_and_rollback -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/tutorial-bootstrap-transaction.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/tutorial-bootstrap-transaction.log
-          grep -F 'NATIVE_TUTORIAL_BOOTSTRAP_TRANSACTION_PASS' artifacts/auth/tutorial-bootstrap-transaction.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test roles \
-            actual_csharp_creation_roster_and_atomic_native_records -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/roles.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/roles.log
-          grep -F 'NATIVE_ROLES_CSHARP_MYSQL_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_ACTOR_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_ADVENTURE_PROFILE_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_MAIN_BAG_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_ARAD_RESTORE_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_ARAD_PACKETS_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_ARAD_PROGRESS_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_ARAD_SYNC_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_ADVENTURE_ACCOUNT_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_ARAD_MATERIALS_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_ENTRY_LITERALS_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_QUEST_AVAILABILITY_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_QUEST_PROGRESS_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_DAILY_FATIGUE_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_LEVEL100_MAIL_ITEMS_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_OZMA_DRAFT_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_FESTIVAL_VIEW_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_PC_BUFF_CLOCK_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_GUILD_LOGIN_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_APPEARANCE_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_CRAFT_DISPLAY_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_MEDAL_RUNE_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_SELECTION_COMPONENTS_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_SKILL_PANEL_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_SKIN_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_ELITE_WEEKLY_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_CHALLENGE_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'NATIVE_WORN_PET_CSHARP_PASS' artifacts/auth/roles.log
-          grep -F 'CSHARP_TCP_GAME_SOURCE_PASS' artifacts/auth/source.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test game \
-            actual_csharp_tcp_http_pending_roster_and_creation -- --ignored --exact --nocapture --test-threads=1 \
-            | tee artifacts/auth/game.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/game.log
-          grep -F 'NATIVE_TCP_CSHARP_MYSQL_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_ARAD_TRANSACTION_CSHARP_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_COMPLETE_ENTRY_CSHARP_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_TCP_TOWN_CSHARP_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_LEVEL100_MAIL_TRANSACTION_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_FESTIVAL_TRANSACTION_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_GUILD_TRANSACTION_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_APPEARANCE_TRANSACTION_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_CRAFT_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_MEDAL_RUNE_TRANSACTION_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_CARGO_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_ACCOUNT_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_ENTRY_TRANSACTION_PASS' artifacts/auth/game.log
-          grep -F 'NATIVE_FRESH_ENTRY_PASS' artifacts/auth/game.log
+          parity_failures=0
+          require_marker() {
+            if ! grep -F "$1" "$2"; then parity_failures=1; fi
+          }
+          parity() {
+            local target="$1" case_name="$2" output="$3" marker="$4"
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" \
+              "$case_name" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "artifacts/auth/$output.log"; then
+              parity_failures=1
+            fi
+            require_marker 'test result: ok. 1 passed; 0 failed; 0 ignored;' "artifacts/auth/$output.log"
+            require_marker "$marker" "artifacts/auth/$output.log"
+          }
+          parity auth actual_csharp_http_mysql_and_one_use_login_contract rust NATIVE_AUTH_CSHARP_HTTP_MYSQL_PASS
+          parity cargo_period actual_csharp_inventory_period_and_expiration_readers cargo-period NATIVE_CARGO_PERIOD_CSHARP_PASS
+          parity personal_cargo actual_csharp_personal_cargo_capacity_rows_and_attributes personal-cargo NATIVE_PERSONAL_CARGO_CSHARP_PASS
+          parity account_cargo actual_csharp_account_cargo_snapshot_virtual_and_packets account-cargo NATIVE_ACCOUNT_CARGO_CSHARP_PASS
+          parity premium_state actual_csharp_premium_state_and_skill_reconcile premium-state NATIVE_PREMIUM_STATE_CSHARP_PASS
+          parity social_state actual_csharp_social_state_standing_block_list_and_limits social-state NATIVE_SOCIAL_STATE_CSHARP_PASS
+          parity tutorial_flags actual_csharp_tutorial_flags_cutscenes_and_c143_plans tutorial-flags NATIVE_TUTORIAL_FLAGS_CSHARP_PASS
+          parity tutorial_bootstrap actual_csharp_tutorial_bootstrap_routes_guards_and_full_profile tutorial-bootstrap NATIVE_TUTORIAL_BOOTSTRAP_CSHARP_PASS
+          parity tutorial_transaction actual_csharp_tutorial_commands_commit_noop_and_rollback tutorial-transaction NATIVE_TUTORIAL_FLAGS_TRANSACTION_PASS
+          parity tutorial_bootstrap_transaction actual_csharp_tutorial_bootstrap_commit_and_rollback tutorial-bootstrap-transaction NATIVE_TUTORIAL_BOOTSTRAP_TRANSACTION_PASS
+          parity roles actual_csharp_creation_roster_and_atomic_native_records roles NATIVE_ROLES_CSHARP_MYSQL_PASS
+          parity game actual_csharp_tcp_http_pending_roster_and_creation game NATIVE_TCP_CSHARP_MYSQL_PASS
+          for marker in ROLE QUEST_PROGRESS DAILY_FATIGUE LEVEL100_MAIL_ITEMS OZMA_DRAFT FESTIVAL_VIEW PC_BUFF_CLOCK GUILD_LOGIN APPEARANCE CRAFT_DISPLAY MEDAL_RUNE CARGO_PERIOD PERSONAL_CARGO ACCOUNT_CARGO PREMIUM_STATE SOCIAL_STATE TUTORIAL_FLAGS TUTORIAL_BOOTSTRAP TCP_GAME; do
+            require_marker "CSHARP_${marker}_SOURCE_PASS" artifacts/auth/source.log
+          done
+          for marker in ACTOR ADVENTURE_PROFILE MAIN_BAG ARAD_RESTORE ARAD_PACKETS ARAD_PROGRESS ARAD_SYNC ARAD_MATERIALS ADVENTURE_ACCOUNT ENTRY_LITERALS QUEST_AVAILABILITY QUEST_PROGRESS DAILY_FATIGUE LEVEL100_MAIL_ITEMS OZMA_DRAFT FESTIVAL_VIEW PC_BUFF_CLOCK GUILD_LOGIN APPEARANCE CRAFT_DISPLAY MEDAL_RUNE SELECTION_COMPONENTS SKILL_PANEL SKIN ELITE_WEEKLY CHALLENGE WORN_PET; do
+            require_marker "NATIVE_${marker}_CSHARP_PASS" artifacts/auth/roles.log
+          done
+          for marker in ARAD_TRANSACTION_CSHARP COMPLETE_ENTRY_CSHARP TCP_TOWN_CSHARP LEVEL100_MAIL_TRANSACTION FESTIVAL_TRANSACTION GUILD_TRANSACTION APPEARANCE_TRANSACTION CRAFT_ENTRY_TRANSACTION MEDAL_RUNE_TRANSACTION CARGO_ENTRY_TRANSACTION ACCOUNT_ENTRY_TRANSACTION ENTRY_TRANSACTION FRESH_ENTRY; do
+            require_marker "NATIVE_${marker}_PASS" artifacts/auth/game.log
+          done
           git -C .csharp-reference rev-parse HEAD > artifacts/auth/source-dev-commit.txt
+          test "$parity_failures" = 0
       - name: Save actual source and Rust evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
