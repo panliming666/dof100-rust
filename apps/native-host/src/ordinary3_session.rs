@@ -260,6 +260,39 @@ fn adopt(state: &mut OrdinarySessionState, saved: PreparedSessionCommand) {
     state.snapshot = saved.snapshot;
     state.character = saved.character;
 }
+/// A logical Selected may include the account fixed-material view, and a
+/// wallet-only save can leave the source session snapshot stale. Other stale
+/// combat inputs remain outside this service's admission until witnessed.
+fn selected_authority(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+) -> Result<(CharacterRecord, bool), StoreError> {
+    let physical = snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == selected.id && row.account_id == selected.account_id)
+        .ok_or(StoreError::InvalidRecord)?;
+    let view = crate::selection_switch::source_selected_runtime(snapshot, physical)?;
+    let mut identity = view.clone();
+    identity.state_json = selected.state_json.clone();
+    if identity != *selected {
+        return Err(StoreError::InvalidRecord);
+    }
+    let (mut expected, mut actual) = (view.state()?, selected.state()?);
+    let current = expected == actual;
+    expected
+        .as_object_mut()
+        .ok_or(StoreError::InvalidRecord)?
+        .remove("gold");
+    actual
+        .as_object_mut()
+        .ok_or(StoreError::InvalidRecord)?
+        .remove("gold");
+    if expected != actual {
+        return Err(StoreError::InvalidRecord);
+    }
+    Ok((physical.clone(), current))
+}
 fn publish<P>(
     result: &mut OrdinarySessionResult,
     stage: OrdinaryStage,
@@ -480,12 +513,7 @@ where
         caught: Vec::new(),
     };
     let valid = result.state.snapshot.account.id == before.account_id
-        && result
-            .state
-            .snapshot
-            .characters
-            .iter()
-            .any(|r| r == &before)
+        && selected_authority(&result.state.snapshot, &before).is_ok()
         && result.state.runtime.dungeon_id == 3
         && result.state.runtime.phase == "Dungeon";
     let completed = if !valid {
@@ -581,6 +609,43 @@ where
     let prefix = planned.packets.drain(..experience_at).collect();
     publish(result, OrdinaryStage::Ground38, prefix, publisher)?;
 
+    // Source AddExp resolves the current file row after N38. Its stale
+    // session still supplied the earlier kill formula and drop calculation.
+    // Within the admitted wallet/fixed-view delta those formula inputs agree;
+    // reusing the observed loot preserves both draw count and ground keys.
+    let (physical_before, _) = selected_authority(&result.state.snapshot, &before)
+        .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
+    if physical_before != before {
+        let loot = planned
+            .runtime
+            .ground_drops
+            .iter()
+            .filter(|(key, _)| !original_runtime.ground_drops.contains_key(key))
+            .map(|(_, drop)| crate::ordinary3_combat::LootItem {
+                item: drop.item,
+                count: drop.count,
+            })
+            .collect::<Vec<_>>();
+        let mut refreshed = plan39_with_outcome(
+            &result.state.snapshot,
+            &physical_before,
+            context.body,
+            &no_wear,
+            &loot,
+        )
+        .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
+        let at = refreshed
+            .packets
+            .iter()
+            .position(|packet| packet.class == 0 && packet.opcode == 37)
+            .ok_or_else(|| failure(OrdinaryStage::ExperienceSave, StoreError::InvalidRecord))?;
+        refreshed.packets.drain(..at);
+        planned.character = refreshed.character;
+        planned.globals = refreshed.globals;
+        planned.packets = refreshed.packets;
+        planned.last_mastery_experience = refreshed.last_mastery_experience;
+    }
+
     let attempted = if before.level >= 100 {
         crate::tutorial_combat::monster_experience(
             5,
@@ -590,7 +655,7 @@ where
         .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?
             > 0
     } else {
-        planned.character != before
+        planned.character != physical_before
     };
     let saved = store
         .save_ordinary3_experience(
@@ -601,6 +666,11 @@ where
         )
         .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
     adopt(&mut result.state, saved);
+    result.state.character = crate::selection_switch::source_selected_runtime(
+        &result.state.snapshot,
+        &result.state.character,
+    )
+    .map_err(|error| failure(OrdinaryStage::Experience37, error))?;
     if planned.last_mastery_experience.is_some() {
         result.state.adventure.last_mastery_experience =
             character_mastery(&result.state.snapshot.globals, &result.state.character)
@@ -639,15 +709,23 @@ where
             None => crate::room_session::combat_entropy()
                 .map_err(|error| failure(OrdinaryStage::WearSave, error))?,
         };
-        match store.save_ordinary3_wear(
-            &result.state.snapshot,
-            &result.state.character,
-            entropy,
-            clock(),
-        ) {
+        let physical = result
+            .state
+            .snapshot
+            .characters
+            .iter()
+            .find(|row| row.id == result.state.character.id)
+            .ok_or_else(|| failure(OrdinaryStage::WearSave, StoreError::InvalidRecord))?
+            .clone();
+        match store.save_ordinary3_wear(&result.state.snapshot, &physical, entropy, clock()) {
             Ok((saved, packets)) => {
-                adopt(&mut result.state, saved);
+                result.state.snapshot = saved.snapshot;
                 if !packets.is_empty() {
+                    result.state.character = crate::selection_switch::source_selected_runtime(
+                        &result.state.snapshot,
+                        &saved.character,
+                    )
+                    .map_err(|error| failure(OrdinaryStage::WearSave, error))?;
                     publish(result, OrdinaryStage::Wear14, packets, publisher)?;
                 }
             }
@@ -678,13 +756,15 @@ where
     let now = clock();
     let original_runtime = result.state.runtime.clone();
     let original_row = result.state.character.clone();
+    let (_, selected_current) = selected_authority(&result.state.snapshot, &original_row)
+        .map_err(|error| failure(OrdinaryStage::Guard, error))?;
     let planning = OrdinaryPickupContext {
         runtime: &original_runtime,
         current_owner: context.current_owner,
         now,
         journey_visible: context.journey_visible,
         pickup_rules: context.pickup_rules,
-        store_ok: true,
+        store_ok: selected_current,
     };
     let mut plan = plan43_grant(
         &result.state.snapshot,
@@ -693,7 +773,9 @@ where
         &planning,
     )
     .map_err(|error| failure(OrdinaryStage::Guard, error))?;
-    if let Some(candidate) = plan.candidate.as_ref() {
+    if let Some(candidate) = plan.candidate.as_ref()
+        && selected_current
+    {
         match store.save_ordinary3_pickup(
             &result.state.snapshot,
             candidate,
@@ -701,7 +783,14 @@ where
                 .as_ref()
                 .ok_or_else(|| failure(OrdinaryStage::PickupSave, StoreError::InvalidRecord))?,
         ) {
-            Ok(saved) => adopt(&mut result.state, saved),
+            Ok(saved) => {
+                adopt(&mut result.state, saved);
+                result.state.character = crate::selection_switch::source_selected_runtime(
+                    &result.state.snapshot,
+                    &result.state.character,
+                )
+                .map_err(|error| failure(OrdinaryStage::PickupSave, error))?;
+            }
             Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
                 result
                     .caught
