@@ -107,7 +107,7 @@ async Task Dungeon(GameServer game,GameSession s,MemoryStream stream){
     await Call(game,s,stream,35,[194,1,74,1,2,0,0]);
     await Call(game,s,stream,36,[38,0,0,0,2,44,1,250,0,5]);
     var enter=await Call(game,s,stream,16,[3,0,0,0,0]);
-    if(s.Phase!="DungeonSelect"||!Success(enter,16))throw new InvalidOperationException("Actual source DungeonSelect failed");
+    if(s.Phase!="DungeonSelect"||!enter.Any(p=>Packet(p,1,16)&&p[16]==1))throw new InvalidOperationException("Actual source DungeonSelect failed");
 }
 var specs=new Spec[]{
     new("create-exact-legacy",305,Expected:true,Reselect:true,RawCargo:true),
