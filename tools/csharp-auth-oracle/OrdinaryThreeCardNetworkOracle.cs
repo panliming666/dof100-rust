@@ -50,7 +50,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
             }
             try{
                 await Setup(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(r=>r.Id==seed.Id))));
-                await Invoke("ReconcileTicketProjectionAsync",stream,s,(ushort)1715);await Setup(1715,[]);await Invoke("CompleteInitialTownAppearanceAsync",stream,s,(ushort)1715,Array.Empty<byte>());
+                setup.Add(await Step("initial-readiness-original-socket-hooks",1715,[]));
                 s.Phase="Town";s.Town=38;s.Area=2;s.X=300;s.Y=250;s.Dir=5;
                 await Setup(16,[3,0,0,0,0]);await Setup(37,[]);int killed=0;
                 foreach(int index in new[]{0,1,3,4,2,4,5}){uint map=Packets.DungeonRooms(3)[index];if(s.MapId!=map){Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);await Setup(45,[x,y]);await Setup(37,[]);if(s.MapId!=map||s.Phase!="Dungeon")throw new InvalidDataException("Original card network route rejected");}foreach(var actor in Packets.BaseRoomMonsters(map)){if(s.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor.Item1))continue;await Setup(39,BitConverter.GetBytes((uint)actor.Item1));killed++;}}
