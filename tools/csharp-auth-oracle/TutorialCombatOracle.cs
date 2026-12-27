@@ -53,9 +53,9 @@ internal static class NativeTutorialCombatOracle
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var session=new GameSession{Authed=true,Account=created.AccountId,Roster=fixture.Store.ListCharacters(created.AccountId),Stream=stream,Phase="Roster",GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};var steps=new List<object>();
             object Adventure()=>new{session.AdventureOwner,session.AdventureDay,session.Adventure};
             async Task Send(ushort op,byte[] body){
-                stream.SetLength(0);stream.Position=0;var before=NativeRoomLoadingOracle.View(session);var beforeRow=Physical(sql,created.Id);var beforeWorld=World(sql);var adventure=Adventure();long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                stream.SetLength(0);stream.Position=0;var before=NativeRoomLoadingOracle.View(session);var beforeRow=Physical(sql,created.Id);var beforeWorld=World(sql);var adventure=Adventure();var ownerRoster=Roster(sql,created.AccountId);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 await (Task)dispatch.Invoke(game,[stream,session,"tutorial-full-dispatch",op,body])!;
-                steps.Add(new{Opcode=op,Body=body,Now=now,BeforeRow=beforeRow,AfterRow=Physical(sql,created.Id),BeforeWorld=beforeWorld,AfterWorld=World(sql),RuntimeBefore=before,RuntimeAfter=NativeRoomLoadingOracle.View(session),AdventureBefore=adventure,AdventureAfter=Adventure(),Frames=await Frames(stream)});
+                steps.Add(new{Opcode=op,Body=body,Now=now,BeforeRow=beforeRow,AfterRow=Physical(sql,created.Id),SourceOwnerRoster=ownerRoster,BeforeWorld=beforeWorld,AfterWorld=World(sql),RuntimeBefore=before,RuntimeAfter=NativeRoomLoadingOracle.View(session),AdventureBefore=adventure,AdventureAfter=Adventure(),Frames=await Frames(stream)});
             }
             try{
                 await Send(4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(row=>row.Id==created.Id))));await Send(120,Array.Empty<byte>());await Send(37,Array.Empty<byte>());
