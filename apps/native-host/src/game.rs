@@ -4124,6 +4124,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.selected.as_ref(),
                         &packet.body,
                         &context,
+                        session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
                     )
                     .map_err(db)?;
                     if let Some(prepared) = outcome.prepared.as_ref() {

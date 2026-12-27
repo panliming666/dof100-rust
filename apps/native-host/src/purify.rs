@@ -245,7 +245,7 @@ fn plan(
                 };
                 let key = req.material.to_string();
                 if map.get(&key).is_some_and(|v| !v.is_null()) {
-                    map.remove(&key);
+                    map.shift_remove(&key);
                 }
             }
         }
@@ -386,6 +386,7 @@ pub fn execute(
     selected: Option<&CharacterRecord>,
     body: &[u8],
     context: &Context<'_>,
+    selected_fixed_revision: Option<i64>,
 ) -> Result<Outcome, StoreError> {
     let reject = || Outcome {
         prepared: None,
@@ -399,18 +400,37 @@ pub fn execute(
     let Some(req) = request(body) else {
         return Ok(reject());
     };
-    let Some(plan) = plan(row, req, context)? else {
-        return Ok(reject());
+    let snapshot = match store.account_snapshot(&row.account_id) {
+        Ok(value) => value,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict) => return Ok(reject()),
+        Err(e) => return Err(e),
     };
-    let snapshot = store.account_snapshot(&row.account_id)?;
     let Some(physical) = snapshot.characters.iter().find(|r| r.id == row.id) else {
         return Ok(reject());
     };
-    if physical.state_json != row.state_json {
+    let runtime = if row.state_json == physical.state_json {
+        crate::selection_switch::source_selected_runtime(&snapshot, row)?
+    } else {
+        row.clone()
+    };
+    let Some(plan) = plan(&runtime, req, context)? else {
+        return Ok(reject());
+    };
+    if crate::selection_session::fixed_view_revision(&snapshot, &row.account_id)?
+        != selected_fixed_revision
+    {
         return Ok(reject());
     }
-    let next =
-        crate::selection_switch::commit_projection(&snapshot, physical, &plan.row, context.now)?;
+    let before = match crate::selection_switch::source_selected_physical(&snapshot, &runtime) {
+        Ok(value) => value,
+        Err(StoreError::InvalidRecord) => return Ok(reject()),
+        Err(e) => return Err(e),
+    };
+    if before.state_json != physical.state_json {
+        return Ok(reject());
+    }
+    let next = crate::selection_switch::source_selected_physical(&snapshot, &plan.row)?;
+    let next = crate::selection_switch::commit_projection(&snapshot, physical, &next, context.now)?;
     let prepared = match store.save_native_world_stage(&snapshot, &next, &snapshot.globals, true) {
         Ok(s) => s,
         Err(StoreError::Unavailable | StoreError::RevisionConflict) => return Ok(reject()),
@@ -425,7 +445,7 @@ pub fn execute(
     Ok(Outcome {
         prepared: Some(prepared),
         cooldown_item: portable(req.material_id).then_some(req.material_id),
-        before: Some(row.clone()),
+        before: Some(before),
         reply: packet(1, 204, ack),
     })
 }

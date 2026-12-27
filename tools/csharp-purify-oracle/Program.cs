@@ -51,7 +51,7 @@ Console.WriteLine("PURIFY_CATEGORIES "+string.Join(",",categories.Where(c=>c.Ran
 var activities=store.ActivitySwitches;
 var metadata=((Lazy<Dictionary<int,int[]>>)typeof(EquipmentMetadata).GetField("Data",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!).Value;
 var eligibleTargets=metadata.Where(entry=>entry.Value[0]>=2&&entry.Value[1]>=55).Select(entry=>(uint)entry.Key).Order().ToArray();
-async Task Case(string name,int target=9,uint item=10000,int material=65,long code=1183,int count=2,int kind=129,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false,bool expected=true,int failAfter=-1,bool eventEnabled=false,bool master=true,bool special=false,bool blocked=false,bool expired=false,byte[]? retryBody=null,bool resetRetry=false){
+async Task Case(string name,int target=9,uint item=10000,int material=65,long code=1183,int count=2,int kind=129,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false,bool expected=true,int failAfter=-1,bool eventEnabled=false,bool master=true,bool special=false,bool blocked=false,bool expired=false,byte[]? retryBody=null,bool resetRetry=false,string rawCase="",bool replaced=false,bool staleFixed=false,bool successRetry=false){
     ushort eventId=FestivalSupplies.EventOf(code);
     var enabled=eventEnabled&&eventId!=0;
     var prior=activities.Read();
@@ -67,9 +67,35 @@ async Task Case(string name,int target=9,uint item=10000,int material=65,long co
     if(!clean)state["equipment_craft"]![target.ToString()]!["UnknownField"]=123;
     edit?.Invoke(state);
     var seeded=(CharRow?)commitState.Invoke(store,[actual,state.ToJsonString()])??throw new InvalidDataException("Source seed "+name);
+    var selected=seeded;
+    if(rawCase!=""){
+        var file=typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;
+        var roles=((IEnumerable<CharRow>)file.GetType().GetProperty("Characters")!.GetValue(file)!).ToList();
+        int index=roles.FindIndex(r=>r.Id==seeded.Id);
+        string raw=rawCase.Contains("escaped")?seeded.StateJson.Replace("\"gold\"","\"\\u0067old\"",StringComparison.Ordinal):" \n"+seeded.StateJson;
+        var changed=rawCase=="header-only"?seeded with{Level=2}:seeded with{StateJson=raw};
+        typeof(CharStore).GetMethod("SaveRosterRow",Private)!.Invoke(store,[index,changed]);
+        var current=store.FindCharacter(seeded.Id)!;
+        if(current.StateJson!=changed.StateJson||current.Level!=changed.Level)throw new InvalidDataException("Source raw-only seed not retained "+rawCase);
+        if(rawCase.Contains("success"))selected=current;
+    }
+    if(staleFixed) {
+        var beforeRevision=selected.FixedMaterialRevision;
+        foreach(long fixedCount in new[]{4L,3L}) {
+            var peer=store.FindCharacter(sibling.Id)!;
+            var peerRoot=JsonNode.Parse(peer.StateJson)!.AsObject();
+            var bag=(JsonArray)peerRoot["inventory"]!;
+            var cube=bag.Select(x=>x!.AsArray()).Single(x=>x[0]!.GetValue<int>()==363);
+            cube[2]=fixedCount;
+            if(commitState.Invoke(store,[peer,peerRoot.ToJsonString()])==null)throw new InvalidDataException("Source fixed balance credit/debit rejected");
+        }
+        var current=store.FindCharacter(seeded.Id)!;
+        if(current.StateJson!=selected.StateJson||current.FixedMaterialRevision==beforeRevision)throw new InvalidDataException("Source same-count stale authority was not established");
+    }
     using var stream=new FaultStream(failAfter);
-    var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=seeded,Roster=store.ListCharacters(seeded.AccountId),Phase=phase,Town=38,Area=1,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
+    var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=selected,Roster=store.ListCharacters(seeded.AccountId),Phase=phase,Town=38,Area=1,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
     if(owner)online[seeded.Id]=s;
+    if(replaced)online[seeded.Id]=new GameSession{Authed=true,Account=seeded.AccountId,Selected=selected,Phase="Town",Stream=new MemoryStream(),Perks=SoloPerks.Legacy,GamePort=10019};
     if(special)s.SpecialRunKind=1;
     if(blocked||expired)s.PotionReadyAt[checked(-(int)code)]=Environment.TickCount64+(blocked?60000:-1);
     var request=body??Body(target,item,material,(uint)code);
@@ -88,7 +114,7 @@ async Task Case(string name,int target=9,uint item=10000,int material=65,long co
         if(failAfter>=0 && (transportError==null || !s.TransportFailed || stream.CanWrite))throw new InvalidDataException("Source purify send fault not exercised "+name);
         using var copy=new MemoryStream(stream.ToArray(),writable:false);var frames=new List<byte[]>();
         while(copy.Position<copy.Length)frames.Add(await Wire.ReadServerFrameAsync(copy,CancellationToken.None));
-        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,ExpectedCommit=expected&&!fail&&!opener&&(!retry||command=="first"||fault||command=="reset"),Request=currentRequest,Activity=activities.Read(),VisibleEvents=activities.VisibleEventIds().ToArray(),OrdinaryChannel=!special,Tick=tick,AfterTick=afterTick,ReadyBefore=readyBefore,ReadyAfter=readyAfter,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
+        return new{Name=name+"-"+command,CurrentOwner=owner&&!replaced,SelectedFixedRevision=logical!.FixedMaterialRevision,RawCase=rawCase,Replaced=replaced,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,ExpectedCommit=expected&&!fail&&!opener&&(!retry||command=="first"||fault||command=="reset"||successRetry),Request=currentRequest,Activity=activities.Read(),VisibleEvents=activities.VisibleEventIds().ToArray(),OrdinaryChannel=!special,Tick=tick,AfterTick=afterTick,ReadyBefore=readyBefore,ReadyAfter=readyAfter,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
     }
     var sink=opener?openCases:cases;
     sink.Add(await Call("first",fault));
@@ -116,7 +142,7 @@ await Case("unowned",owner:false,expected:false);
 await Case("dungeon",phase:"Dungeon",expected:false);
 await Case("save-fault",fault:true,retry:true);
 await Case("repeated",retry:true);
-await Case("tcp-clean",clean:true);
+await Case("tcp-clean",clean:true,edit:SecondTarget,retry:true,retryBody:Body(10,10136,65,1183),successRetry:true);
 await Case("open-basic",body:Open(65,1183),opener:true,retry:true);
 await Case("open-compact",body:Open(65,1183,true),opener:true);
 await Case("open-zero",body:Open(65,0),opener:true);
@@ -142,6 +168,16 @@ void SecondTarget(JsonObject s){
     s["equipment_craft"]!["10"]=new JsonObject{{"Item",10136},{"Type",130},{"Value",44},{"Upgrade",4},{"Forge",1},{"Quality",0}};
 }
 await Case("tcp-event-clean",item:10135,code:490710301,eventEnabled:true,clean:true,edit:SecondTarget,retry:true,retryBody:Body(10,10136,65,490710301),resetRetry:true);
+await Case("raw-space-stale",rawCase:"space-stale",expected:false);
+await Case("raw-escaped-stale",rawCase:"escaped-stale",expected:false);
+await Case("raw-escaped-success",rawCase:"escaped-success");
+await Case("header-only-stale",rawCase:"header-only");
+await Case("retired-peer",replaced:true,expected:false);
+await Case("ordered-last-attributes",count:1,edit:s=>s["durability"]=new JsonObject{{"65",3},{"67",7},{"66",4},{"68",8}});
+await Case("long-body",body:[..Body(9,10000,65,1183),0],expected:false);
+await Case("shared-fixed-positive-tcp",clean:true,edit:s=>{SecondTarget(s);((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3));},retry:true,retryBody:Body(10,10136,65,1183),successRetry:true);
+await Case("shared-fixed-stale-same-count",edit:s=>((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3)),staleFixed:true,expected:false);
+
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,OpenCases=openCases,Rules=rules,Categories=categories,EligibleTargets=eligibleTargets}));
 Console.WriteLine($"CSHARP_PURIFY_SOURCE_PASS cases={cases.Count} rules={rules.Count} open={openCases.Count} eligible={eligibleTargets.Length}");
 

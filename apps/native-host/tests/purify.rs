@@ -157,7 +157,7 @@ fn actual_csharp_purify_sql_materials_and_native_frames() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 132);
+    assert_eq!(cases.len(), 143);
     let mut success = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
@@ -182,10 +182,20 @@ fn actual_csharp_purify_sql_materials_and_native_frames() {
             portable_ready_at: &ready_before,
         };
         let fault = case["Fault"].as_bool().unwrap();
+        if name == "shared-fixed-stale-same-count-first" {
+            assert_ne!(case["SelectedFixedRevision"].as_i64(),case["BeforeWorld"]["Globals"]["AccountFixedMaterials"]["purify_account"]["Revision"].as_i64());
+        }
         if fault {
             sql.query_drop("CREATE TRIGGER purify_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual Rust purify failure'").unwrap();
         }
-        let outcome = purify::execute(&store, Some(&selected), &request, &context).unwrap();
+        let outcome = purify::execute(
+            &store,
+            Some(&selected),
+            &request,
+            &context,
+            case["SelectedFixedRevision"].as_i64(),
+        )
+        .unwrap();
         if fault {
             sql.query_drop("DROP TRIGGER purify_fault").unwrap();
         }
@@ -217,6 +227,28 @@ fn actual_csharp_purify_sql_materials_and_native_frames() {
         if let Some(prepared) = outcome.prepared.as_ref() {
             success += 1;
             assert_eq!(prepared.character, physical);
+            let mut source_header = expected_after.clone();
+            source_header.state_json = physical.state_json.clone();
+            assert_eq!(physical, source_header, "{name}: physical row header");
+            assert_eq!(
+                physical.state().unwrap().to_string(),
+                expected_after.state().unwrap().to_string(),
+                "{name}: source physical property order"
+            );
+            let logical = dof100_native_host::selection_switch::source_selected_runtime(
+                &prepared.snapshot,
+                &prepared.character,
+            )
+            .unwrap();
+            let original_logical = row(&case["SelectedAfter"]);
+            assert_eq!(
+                logical.state().unwrap().to_string(),
+                original_logical.state().unwrap().to_string(),
+                "{name}: original logical Selected projection and property order"
+            );
+            let mut header = original_logical;
+            header.state_json = logical.state_json.clone();
+            assert_eq!(logical, header, "{name}: original logical header");
             assert_eq!(
                 physical.state().unwrap(),
                 expected_after.state().unwrap(),
@@ -314,13 +346,24 @@ fn actual_csharp_purify_sql_materials_and_native_frames() {
             case["AfterWorld"]["Globals"],
             "{name}: source world globals"
         );
+        let account: String = sql
+            .query_first(
+                "SELECT snapshot_json FROM cn100_accounts WHERE account_id='purify_account'",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&account).unwrap(),
+            case["Account"],
+            "{name}: independent account row"
+        );
         assert_eq!(
             sql_row(&mut sql, sibling.id),
             row(&case["AfterSibling"]),
             "{name}: sibling unchanged"
         );
     }
-    assert_eq!(success, 79);
+    assert_eq!(success, 85);
     let open_cases = source["OpenCases"].as_array().unwrap();
     assert_eq!(open_cases.len(), 16);
     for case in open_cases {
@@ -391,14 +434,15 @@ fn actual_csharp_purify_sql_materials_and_native_frames() {
 #[test]
 #[ignore = "actual native-host TCP C204 ordinary with real MySQL; Actions only"]
 fn real_native_host_purify_and_relogin() {
-    real_native_host_variant(false);
+    real_native_host_variant(false, false);
+    real_native_host_variant(false, true);
 }
 #[test]
 #[ignore = "actual native-host TCP C204 enabled event and portable cooldown reset; Actions only"]
 fn real_native_host_purify_event_and_relogin() {
-    real_native_host_variant(true);
+    real_native_host_variant(true, false);
 }
-fn real_native_host_variant(event: bool) {
+fn real_native_host_variant(event: bool, positive: bool) {
     use dof100_native_host::{
         auth::{AuthService, PendingLogins},
         auth_http::HostClock,
@@ -473,6 +517,8 @@ fn real_native_host_variant(event: bool) {
             case["Name"]
                 == if event {
                     "tcp-event-clean-first"
+                } else if positive {
+                    "shared-fixed-positive-tcp-first"
                 } else {
                     "tcp-clean-first"
                 }
@@ -620,6 +666,16 @@ fn real_native_host_variant(event: bool) {
         assert_eq!(&actual[16..], &expected[16..]);
     }
     assert_eq!(sql_row(&mut sql, initial.id), before);
+    let rev_before = revision(&mut sql);
+    let long = [request.clone(), vec![0]].concat();
+    for malformed in [&request[..11], &long[..]] {
+        send(&mut stream, 204, malformed, &mut sequence);
+        let denied = through_barrier(&mut stream, &mut sequence);
+        assert_eq!(denied.len(), 1);
+        assert_eq!(denied[0][16..], [0, 20, 0]);
+        assert_eq!(sql_row(&mut sql, initial.id), before);
+        assert_eq!(revision(&mut sql), rev_before);
+    }
     send(&mut stream, 204, &request, &mut sequence);
     let frames = through_barrier(&mut stream, &mut sequence);
     let expected_frames = case["Frames"].as_array().unwrap();
@@ -644,29 +700,55 @@ fn real_native_host_variant(event: bool) {
         row(&case["After"]).state().unwrap()["inventory"]
     );
     let revision_after = revision(&mut sql);
-    let retry_case = source["Cases"]
+    let next_case = source["Cases"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c["Name"] == "tcp-event-clean-retry")
+        .find(|c| {
+            c["Name"]
+                == if event {
+                    "tcp-event-clean-reset"
+                } else if positive {
+                    "shared-fixed-positive-tcp-retry"
+                } else {
+                    "tcp-clean-retry"
+                }
+        })
         .unwrap();
-    let second_request = if event {
-        STANDARD
-            .decode(retry_case["Request"].as_str().unwrap())
-            .unwrap()
-    } else {
-        request.clone()
-    };
-    send(&mut stream, 204, &second_request, &mut sequence);
+    let valid_second = STANDARD
+        .decode(next_case["Request"].as_str().unwrap())
+        .unwrap();
+    let blocked_request = if event { &valid_second } else { &request };
+    send(&mut stream, 204, blocked_request, &mut sequence);
     let repeated = through_barrier(&mut stream, &mut sequence);
     assert_eq!(repeated.len(), 1);
     assert_eq!(repeated[0][16..], [0, 20, 0]);
     assert_eq!(sql_row(&mut sql, initial.id), after);
     assert_eq!(revision(&mut sql), revision_after);
-    send(&mut stream, 3, &[0], &mut sequence);
-    assert_eq!(frame(&mut stream)[..3], [1, 3, 0]);
-    assert_eq!(stream.read(&mut [0]).unwrap(), 0);
-    drop(stream);
+    if positive {
+        let mut world = store.world_globals().unwrap();
+        let old = world["AccountFixedMaterials"]["purify_account"]["Revision"]
+            .as_i64()
+            .unwrap();
+        world["AccountFixedMaterials"]["purify_account"]["Revision"] = serde_json::json!(old + 2);
+        sql.exec_drop(
+            "UPDATE cn100_world SET revision=revision+2,globals_json=:world WHERE singleton=1",
+            params! {"world"=>world.to_string()},
+        )
+        .unwrap();
+        let before = sql_row(&mut sql, initial.id);
+        let rev = revision(&mut sql);
+        send(&mut stream, 204, &valid_second, &mut sequence);
+        let denied = through_barrier(&mut stream, &mut sequence);
+        assert_eq!(denied.len(), 1);
+        assert_eq!(denied[0][16..], [0, 20, 0]);
+        assert_eq!(sql_row(&mut sql, initial.id), before);
+        assert_eq!(revision(&mut sql), rev);
+    }
+    let mut retired_stream = stream;
+    let mut retired_sequence = sequence;
+    send(&mut retired_stream, 7, &[], &mut retired_sequence);
+    let _ = through_barrier(&mut retired_stream, &mut retired_sequence);
     assert_eq!(
         auth.login(
             br#"{"account":"purify_account","password":"purify-test-only","mac":"aabbccddee10"}"#,
@@ -694,48 +776,74 @@ fn real_native_host_variant(event: bool) {
         entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1),
         "purify re-login C4"
     );
-    let reopened = sql_row(&mut sql, initial.id).state().unwrap();
+    let reopened = sql_row(&mut sql, initial.id);
     assert_eq!(
-        reopened["equipment_craft"]["9"]["Type"],
+        reopened.state().unwrap()["equipment_craft"]["9"]["Type"],
         if event { 0 } else { 1 }
     );
     assert_eq!(
-        reopened["inventory"],
+        reopened.state().unwrap()["inventory"],
         row(&case["After"]).state().unwrap()["inventory"]
     );
-    if event {
-        let reset_case = source["Cases"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|c| c["Name"] == "tcp-event-clean-reset")
-            .unwrap();
-        send(&mut stream, 204, &second_request, &mut sequence);
-        let frames = through_barrier(&mut stream, &mut sequence);
-        let expected_frames = reset_case["Frames"].as_array().unwrap();
-        assert_eq!(
-            frames.len(),
-            expected_frames.len(),
-            "relogin clears portable timer"
-        );
-        for (actual, expected) in frames.iter().zip(expected_frames) {
-            let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
-            assert_eq!(&actual[..3], &expected[..3]);
-            assert_eq!(&actual[16..], &expected[16..]);
-        }
-        let final_state = sql_row(&mut sql, initial.id).state().unwrap();
-        assert_eq!(final_state["equipment_craft"]["10"]["Type"], 0);
-        assert_eq!(final_state["equipment_craft"]["10"]["Value"], 0);
-        assert_eq!(
-            final_state["inventory"],
-            row(&reset_case["After"]).state().unwrap()["inventory"]
-        );
-        println!(
-            "NATIVE_PURIFY_EVENT_TCP_PASS commits=2 cooldown-rejected=true relogin-reset=true"
-        );
-    } else {
-        println!("NATIVE_PURIFY_TCP_PASS commits=1 repeated-rejected=true relogin=true");
+    let updated = frames
+        .iter()
+        .find(|f| f[..3] == [0, 14, 0] && f.get(19..21).is_some_and(|r| r == 9u16.to_le_bytes()))
+        .expect("source target N14");
+    let bag = entry
+        .iter()
+        .find(|f| {
+            f[..3] == [0, 13, 0]
+                && f.get(16) == Some(&0)
+                && f.len() >= 21
+                && (f.len() - 21) % 153 == 0
+        })
+        .expect("relogin main bag");
+    assert!(
+        bag[21..].chunks_exact(153).any(|r| r == &updated[19..]),
+        "relogin shows exact purified target"
+    );
+    let old_revision = revision(&mut sql);
+    send(
+        &mut retired_stream,
+        204,
+        &valid_second,
+        &mut retired_sequence,
+    );
+    let late = through_barrier(&mut retired_stream, &mut retired_sequence);
+    assert_eq!(late.len(), 1);
+    assert_eq!(late[0][..3], [1, 204, 0]);
+    assert_eq!(late[0][16..], [0, 20, 0]);
+    assert_eq!(sql_row(&mut sql, initial.id), reopened);
+    assert_eq!(revision(&mut sql), old_revision);
+    drop(retired_stream);
+    send(&mut stream, 204, &valid_second, &mut sequence);
+    let fresh = through_barrier(&mut stream, &mut sequence);
+    let expected = next_case["Frames"].as_array().unwrap();
+    assert_eq!(fresh.len(), expected.len());
+    for (got, exp) in fresh.iter().zip(expected) {
+        let exp = STANDARD.decode(exp.as_str().unwrap()).unwrap();
+        assert_eq!(&got[..3], &exp[..3]);
+        assert_eq!(&got[16..], &exp[16..]);
     }
+    let committed = sql_row(&mut sql, initial.id);
+    assert_eq!(
+        committed.state().unwrap(),
+        row(&next_case["After"]).state().unwrap()
+    );
+    send(&mut stream, 204, &valid_second, &mut sequence);
+    let deny = through_barrier(&mut stream, &mut sequence);
+    assert_eq!(deny.len(), 1);
+    assert_eq!(deny[0][16..], [0, 20, 0]);
+    assert_eq!(sql_row(&mut sql, initial.id), committed);
     drop(stream);
     game.stop();
+    if event {
+        println!(
+            "NATIVE_PURIFY_EVENT_TCP_PASS commits=2 cooldown-rejected=true relogin-reset=true retired-peer=true raw-bag=true"
+        );
+    } else {
+        println!(
+            "NATIVE_PURIFY_TCP_PASS positive={positive} commits=2 repeated-rejected=true relogin=true retired-peer=true raw-bag=true"
+        );
+    }
 }
