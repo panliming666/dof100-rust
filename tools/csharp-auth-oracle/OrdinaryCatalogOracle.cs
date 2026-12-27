@@ -40,8 +40,9 @@ internal static class NativeOrdinaryCatalogOracle
         Console.WriteLine($"CSHARP_ORDINARY_CATALOG_SOURCE_PASS story-ids={storyIds.Length} circulation-ids={circulationIds.Length} union={ids.Length} quest-layouts={layouts.Length} gate-locations={gates.Count}");
         return new{Schema=1,SourceCommit,StoryIds=storyIds,CirculationIds=circulationIds,Gates=gates,Entries=rows};
     }
-    internal static object MapFive(){
-        const uint dungeon=5;const int level=6;
+    internal static object MapFive()=>Map(5,6);
+    internal static object MapSix()=>Map(6,8);
+    private static object Map(uint dungeon,int level){
         var rooms=Packets.DungeonRooms(dungeon);
         var layouts=SirocoQuestChain.Layouts.Value.Where(l=>l.Dungeon==dungeon).ToArray();
         var maps=rooms.Select(map=>new{Map=map,Body29=Packets.StartMap(map,523124044),RoomMonsterCount=Packets.RoomMonsterCount(map),BossRoom=Packets.IsBossRoom(map),Actors=Packets.BaseRoomMonsters(map).Select(m=>new{Id=m.Item1,Code=m.Item2,Level=m.Item3,Kind=m.Item4,Special=m.Item5,Friend=Packets.IsExtendedFriend(map,m.Item1),Boss=Packets.RoomBossPlacement(map,m.Item1,m.Item2,m.Item4)}).ToArray()}).ToArray();
@@ -65,8 +66,8 @@ internal static class NativeOrdinaryCatalogOracle
         var items=ids.Select(item=>{var category=CharStore.CategoryRange(item);return new{Item=item,Equipment=DungeonRewards.IsEquipment(item),Start=category.Start,End=category.End,Rarity=EquipmentMetadata.Rarity(item),WornSlot=EquipmentMetadata.WornSlot(item),Durability=RepairCatalog.MaxDurability(checked((int)item)),StackCapacity=(long)capacity.Invoke(null,[item])!,SeparateCopies=CharStore.SeparateCopies(item),VoucherDays=(int)voucher.Invoke(null,[item])!,SharedStone=(bool)shared.Invoke(null,[item])!};}).ToArray();
         var clearBasis=typeof(GameServer).GetMethod("OrdinaryClearBasis",StaticPrivate)!;var clear=Enumerable.Range(0,5).Select(i=>{var basis=(uint)clearBasis.Invoke(null,[new GameSession{DungeonId=dungeon,DungeonDifficulty=(byte)i}])!;return new{Difficulty=i,Base=Packets.ClearExpFor(dungeon,1,i),Basis=basis,Adventure=Enumerable.Range(0,101).Select(l=>new{Level=l,Experience=AdventureRules.ClearReward(basis,l)}).ToArray()};}).ToArray();
         var door=StoryEntry.ForSelection(null,dungeon);var gate=StoryEntry.At(38,2);
-        if(door==null||gate==null||door.Gate!=gate.Id||rooms.Length==0||maps.Any(m=>m.Actors.Any(a=>a.Level!=level)))throw new InvalidDataException("Source dungeon5 scope changed");
-        Console.WriteLine($"CSHARP_ORDINARY_DUNGEON5_METADATA_PASS rooms={rooms.Length} actors={maps.Sum(m=>m.Actors.Length)} level={level} gear={gear.Length} stacks={stacks.Length} independent={cards.Length} books={books.Length}");
+        if(door==null||gate==null||door.Gate!=gate.Id||rooms.Length==0||maps.Any(m=>m.Actors.Any(a=>a.Level!=level)))throw new InvalidDataException($"Source dungeon{dungeon} scope changed");
+        Console.WriteLine($"CSHARP_ORDINARY_DUNGEON{dungeon}_METADATA_PASS rooms={rooms.Length} actors={maps.Sum(m=>m.Actors.Length)} level={level} gear={gear.Length} stacks={stacks.Length} independent={cards.Length} books={books.Length}");
         return new{Schema=1,SourceCommit,Dungeon=dungeon,Level=level,Door=door,Gate=gate,EntryRule=EpicQuests.DungeonEntry(dungeon),FirstMap=Packets.DungeonFirstRoom(dungeon),Body28=Packets.DungeonInfo(dungeon,0),Rooms=rooms,
             Ordinary=rooms.Select((id,index)=>{Packets.TryOrdinaryRoomCoordinates(dungeon,index,id,out var x,out var y);return new{Id=id,X=x,Y=y,Layer=false};}).ToArray(),Layouts=layouts,Maps=maps,
             StoryDropWithoutAccepted=(bool)typeof(GameServer).GetMethod("IsStoryDropRoom",StaticPrivate)!.Invoke(null,[new GameSession{DungeonId=dungeon}])!,Rules=new{Rates=rates,Rarity=data.GetProperty("Rarity").Deserialize<int[]>(),Type=data.GetProperty("Type").Deserialize<double[]>(),Difficulty=data.GetProperty("Difficulty").Deserialize<double[]>(),Party=data.GetProperty("Party").Deserialize<double[]>(),Gold=Matrix("Gold")[level-1],Range=range,Gear=gear,Stacks=stacks},StackWeights=stacks.Select(r=>new{Item=r[0],Weight=(int)weight.Invoke(null,[r[0]])!}).ToArray(),WorldMaterials=world,Independent=cards,Books=new{Sources=books,Pools=pools},AdditionalProviderChecks=extras,Items=items,Clear=clear};
@@ -75,5 +76,6 @@ internal static class NativeOrdinaryCatalogOracle
         System.IO.Directory.CreateDirectory(directory);
         File.WriteAllBytes(Path.Combine(directory,"ordinary-source-directory.json"),JsonSerializer.SerializeToUtf8Bytes(Directory()));
         File.WriteAllBytes(Path.Combine(directory,"ordinary5-source-catalog.json"),JsonSerializer.SerializeToUtf8Bytes(MapFive()));
+        File.WriteAllBytes(Path.Combine(directory,"ordinary6-source-catalog.json"),JsonSerializer.SerializeToUtf8Bytes(MapSix()));
     }
 }
