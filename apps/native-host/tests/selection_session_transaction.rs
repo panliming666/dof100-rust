@@ -1591,7 +1591,7 @@ fn run_native_selection_tcp(mode: &str) {
                                 .unwrap();
                             let now = operation["Now"].as_i64().unwrap() / 1000;
                             let mails = next["Cache"]["Mails"].as_array().unwrap();
-                            let unread_for = |role: u32| {
+                            let unread_for = |role: u16| {
                                 let count = mails
                                     .iter()
                                     .filter(|mail| {
