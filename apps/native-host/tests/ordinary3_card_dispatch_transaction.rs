@@ -1809,7 +1809,15 @@ mod host_tcp {
             };
             let mut crossed = false;
             let mut moved = false;
-            for step in steps {
+            // Source and native draw natural items independently. The short
+            // source stale-token run can stop before native observes a drop;
+            // reuse the proven full ordinary3 path (not source item outcomes).
+            let replay_steps = if variant >= 2 {
+                families[1]["Steps"].as_array().unwrap()
+            } else {
+                steps
+            };
+            for step in replay_steps {
                 let name = step["Name"].as_str().unwrap();
                 let op = step["Opcode"].as_u64().unwrap() as u16;
                 if !matches!(
