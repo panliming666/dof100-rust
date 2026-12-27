@@ -732,3 +732,34 @@ pub fn plan_set(
     next.state_json = state.to_string();
     Ok(SwitchSetPlan::Changed(next))
 }
+
+/// Original SwitchPacket delta; the full selector N1361 wins whenever the
+/// currently usable skill changes. N1360 removes absent targets first and
+/// adds changed/new references without removing a replaced target.
+pub fn change_packet(
+    previous: &SwitchLoadout,
+    current: &SwitchLoadout,
+) -> Result<Option<(u16, Vec<u8>)>, StoreError> {
+    if previous.skill != current.skill {
+        return Ok(Some((1361, inventory_body(current)?)));
+    }
+    let mut updates = vec![];
+    for old in &previous.parts {
+        if !current.parts.iter().any(|p| p.target == old.target) {
+            updates.extend([0, old.target, 49, 255, 255]);
+        }
+    }
+    for p in &current.parts {
+        if !previous.parts.contains(p) {
+            updates.extend([1, p.target, p.list]);
+            updates.extend(p.slot.to_le_bytes());
+        }
+    }
+    if updates.is_empty() {
+        return Ok(None);
+    }
+    let count = u8::try_from(updates.len() / 5).map_err(|_| invalid())?;
+    let mut body = vec![count];
+    body.extend(updates);
+    Ok(Some((1360, body)))
+}
