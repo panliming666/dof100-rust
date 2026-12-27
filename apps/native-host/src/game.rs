@@ -271,7 +271,9 @@ impl NativeGameServer {
                         let peer = peers.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
                         let shared = Arc::clone(&services);
                         clients.push(thread::spawn(move || {
-                            let _ = connection(stream, peer, &shared);
+                            if let Err(error) = connection(stream, peer, &shared) {
+                                eprintln!("F036 native connection {peer} ended: {error:?}");
+                            }
                         }));
                     }
                     Ok(_) => {}
@@ -561,7 +563,12 @@ fn refresh_completion_projection(
     }
     Ok(())
 }
+#[track_caller]
 fn db(error: StoreError) -> io::Error {
+    eprintln!(
+        "F036 DB error at {}: {error:?}",
+        std::panic::Location::caller()
+    );
     io::Error::other(error)
 }
 fn profile() -> io::Result<VerifiedNativeNameProfile> {

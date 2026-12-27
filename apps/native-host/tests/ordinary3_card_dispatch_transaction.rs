@@ -1774,7 +1774,12 @@ mod host_tcp {
                     Arc::new(Clock(AtomicU64::new(now))),
                 )
                 .unwrap();
-                let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+                eprintln!("F036 variant {variant} open roster");
+                let (mut peer, _) = connect_roster_peer(address, &auth, &account, now);
+                eprintln!("F036 variant {variant} C4");
+                let frames = peer.command(4, &select);
+                assert_eq!(require(&frames, 1, 4)[0], 1);
+                eprintln!("F036 variant {variant} C4 complete");
                 (peer, host)
             };
             let (mut peer, host) = start();
@@ -1829,6 +1834,7 @@ mod host_tcp {
                 let before = read_row(&mut db, id);
                 let revision = store.account_snapshot(&account.id).unwrap().revision;
                 let before_doc = document(&mut db);
+                eprintln!("F036 {variant} step {name} C{op}");
                 let frames = peer.command(op, &command(step));
                 if name == "unknown-key" {
                     assert_eq!(require(&frames, 1, 43), &[0, 22, 0]);
@@ -1904,6 +1910,7 @@ mod host_tcp {
                 let doc = document(&mut db);
                 let mut probe = IdleProbe::new();
                 probe.enable();
+                eprintln!("F036 {variant} SQL probe C43 item={item} key={key}");
                 let refused = peer.command(43, &key.to_le_bytes());
                 assert_eq!(require(&refused, 1, 43), &[0, 22, 0]);
                 assert_eq!(pickup_keys(&refused), [(1, 43)]);
@@ -1911,6 +1918,7 @@ mod host_tcp {
                 drop(probe);
                 check_no_write(&mut db, &before, rev, &doc);
                 sql_failures += variant;
+                eprintln!("F036 {variant} grant or full C43");
                 let granted = peer.command(43, &key.to_le_bytes());
                 let after = read_row(&mut db, id);
                 if variant == 0 {
