@@ -49,6 +49,22 @@ impl Member {
 pub(crate) struct TownPresence {
     members: BTreeMap<u32, Member>,
     views: BTreeMap<u32, View>,
+    invitations: BTreeMap<u16, Invitation>,
+}
+struct Invitation {
+    from_peer: u32,
+    to_peer: u32,
+    from: Member,
+    to: Member,
+    expires: i64,
+}
+pub(crate) struct PartyInvitationCommand<'a> {
+    pub peer: u32,
+    pub selected: Option<&'a crate::store::CharacterRecord>,
+    pub endpoint: &'a Arc<PeerEndpoint>,
+    pub opcode: u16,
+    pub body: &'a [u8],
+    pub now: i64,
 }
 #[derive(Clone)]
 struct View {
@@ -119,7 +135,212 @@ fn area_users(owner: &Member, peers: &[&Member]) -> io::Result<Vec<u8>> {
     Ok(body)
 }
 impl TownPresence {
+    /// Only ungrouped ordinary-town invitations and refusals are admitted.
+    /// The command gate surrounds all membership lookup and publication.
+    pub(crate) fn party_invitation(
+        &mut self,
+        store: &NativeMysqlStore,
+        command: PartyInvitationCommand<'_>,
+    ) -> io::Result<u32> {
+        let PartyInvitationCommand {
+            peer,
+            selected,
+            endpoint,
+            opcode,
+            body,
+            now,
+        } = command;
+        let writer = &endpoint.writer;
+        let kind = body.get(2).copied().unwrap_or(0);
+        let ack = |bytes: &[u8]| writer.write_packet(MessageKey { class: 1, opcode }, bytes, false);
+        let deny = || {
+            if opcode == 10 {
+                ack(&[0, 18, 0, kind])
+            } else {
+                ack(&[0, 21, 0, kind])
+            }
+        };
+        let Some(binding) = endpoint.binding().map_err(io::Error::other)? else {
+            deny()?;
+            return Ok(0);
+        };
+        let Some(row) =
+            selected.filter(|row| row.id == binding.character && row.account_id == binding.account)
+        else {
+            deny()?;
+            return Ok(0);
+        };
+        let from = self
+            .members
+            .get(&peer)
+            .filter(|m| m.current() && m.binding == binding && Arc::ptr_eq(&m.endpoint, endpoint))
+            .cloned();
+        if opcode == 10 {
+            let Some(from) = from else {
+                deny()?;
+                return Ok(0);
+            };
+            if body.len() != 13
+                || !matches!(kind, 0 | 15)
+                || body[9..] != [0; 4]
+                || (kind == 15 && body[3..] != [0; 10])
+            {
+                deny()?;
+                return Ok(0);
+            }
+            let target = u16::from_le_bytes([body[0], body[1]]);
+            let Some((&to_peer, to)) = self
+                .members
+                .iter()
+                .find(|(_, m)| m.binding.character == target && m.current() && from.shares(m))
+            else {
+                deny()?;
+                return Ok(0);
+            };
+            let to = to.clone();
+            if kind == 15 {
+                let mut packet = target.to_le_bytes().to_vec();
+                packet.extend([15, 0, 0, 0, 0, 255, 255]);
+                from.send(7, &packet)?;
+                ack(&[1])?;
+                return Ok(0);
+            }
+            if from.binding.account == to.binding.account {
+                deny()?;
+                return Ok(0);
+            }
+            self.invitations.retain(|_, invite| {
+                invite.expires > now && invite.from.current() && invite.to.current()
+            });
+            if self.invitations.get(&target).is_some_and(|invite| {
+                !Arc::ptr_eq(&invite.from.endpoint, &from.endpoint)
+                    || invite.from.binding != from.binding
+            }) {
+                deny()?;
+                return Ok(0);
+            }
+            self.invitations.insert(
+                target,
+                Invitation {
+                    from_peer: peer,
+                    to_peer,
+                    from: from.clone(),
+                    to: to.clone(),
+                    expires: now.saturating_add(60_000),
+                },
+            );
+            // Existing C4 admission allows ordinary characters only. Do not
+            // manufacture an invitation for a scene actor we cannot encode.
+            if !self.views.get(&to_peer).is_some_and(|view| {
+                view.owner == to.binding && view.peers.contains(&from.binding.character)
+            }) {
+                let packets = actors(store, &from, now / 1000).map_err(io::Error::other)?;
+                for packet in packets {
+                    if let Err(error) = to.send(2, &packet) {
+                        if to.endpoint.writer.retired() {
+                            ack(&[1])?;
+                            return Ok(1);
+                        }
+                        return Err(error);
+                    }
+                }
+                if let Some(view) = self.views.get_mut(&to_peer) {
+                    view.peers.insert(from.binding.character);
+                }
+            }
+            let state = row.state().map_err(io::Error::other)?;
+            let normalized = crate::daily_fatigue::normalize_fatigue(&state, now / 1000)
+                .map_err(io::Error::other)?;
+            let limit = state
+                .get("fatigue_limit")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(156)
+                .max(0);
+            let remaining = normalized
+                .get("fatigue")
+                .and_then(serde_json::Value::as_i64)
+                .map_or(156, |n| n.clamp(0, limit))
+                .clamp(0, i64::from(u16::MAX)) as u16;
+            let mut packet = row.id.to_le_bytes().to_vec();
+            packet.extend([0; 5]);
+            packet.extend(remaining.to_le_bytes());
+            packet.extend(100u16.to_le_bytes());
+            packet.extend((row.level as u16).to_le_bytes());
+            packet.extend([0; 4]);
+            let failed = if let Err(error) = to.send(7, &packet) {
+                if !to.endpoint.writer.retired() {
+                    return Err(error);
+                }
+                1
+            } else {
+                0
+            };
+            ack(&[1])?;
+            return Ok(failed);
+        }
+        if !matches!(body.len(), 7 | 9)
+            || kind != 0
+            || u32::from_le_bytes(body[3..7].try_into().unwrap()) > 255
+        {
+            deny()?;
+            return Ok(0);
+        }
+        let Some(invite) = self.invitations.get(&row.id) else {
+            deny()?;
+            return Ok(0);
+        };
+        if invite.to.binding != binding
+            || !Arc::ptr_eq(&invite.to.endpoint, endpoint)
+            || invite.from.binding.character != u16::from_le_bytes([body[0], body[1]])
+        {
+            deny()?;
+            return Ok(0);
+        }
+        let invite = self.invitations.remove(&row.id).unwrap();
+        let Some(from) = from else {
+            deny()?;
+            return Ok(0);
+        };
+        let origin = self.members.values().find(|m| {
+            m.binding == invite.from.binding
+                && Arc::ptr_eq(&m.endpoint, &invite.from.endpoint)
+                && m.current()
+        });
+        let Some(origin) = origin.filter(|m| from.shares(m) && invite.expires > now) else {
+            deny()?;
+            return Ok(0);
+        };
+        let choice = if body.len() == 7 {
+            u32::from_le_bytes(body[3..7].try_into().unwrap())
+        } else {
+            u32::from(u16::from_le_bytes([body[7], body[8]])).max(1)
+        };
+        // Acceptance is not wired until actual N9 membership and endpoint
+        // publication are implemented. Keep the unsupported branch closed.
+        if choice == 0 {
+            deny()?;
+            return Ok(0);
+        }
+        ack(&[1, body[0], body[1], 0])?;
+        let mut packet = row.id.to_le_bytes().to_vec();
+        packet.push(0);
+        packet.extend(choice.to_le_bytes());
+        if let Err(error) = origin.send(8, &packet) {
+            if origin.endpoint.writer.retired() {
+                return Ok(1);
+            }
+            return Err(error);
+        }
+        Ok(0)
+    }
+
     pub(crate) fn retain_online(&mut self, online: &BTreeMap<u16, u32>) {
+        self.invitations.retain(|_, invite| {
+            invite.from.current()
+                && invite.to.current()
+                && online.get(&invite.from.binding.character) == Some(&invite.from_peer)
+                && online.get(&invite.to.binding.character) == Some(&invite.to_peer)
+        });
         self.members
             .retain(|id, m| online.get(&m.binding.character) == Some(id));
     }

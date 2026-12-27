@@ -2720,6 +2720,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             match packet.key.opcode {
+                10 | 11
+                    if packet.body.get(2).is_none_or(|kind| matches!(kind, 0 | 15))
+                        && (packet.key.opcode == 10
+                            || packet.body.get(2).is_none_or(|kind| *kind == 0)) =>
+                {
+                    let online = services
+                        .online
+                        .lock()
+                        .map_err(|_| io::Error::other("online session lock"))?;
+                    let mut presence = services
+                        .town_presence
+                        .lock()
+                        .map_err(|_| io::Error::other("town-view lock"))?;
+                    presence.retain_online(&online);
+                    drop(online);
+                    let failed = presence.party_invitation(
+                        &services.store,
+                        crate::town_presence::PartyInvitationCommand {
+                            peer: session.peer,
+                            selected: session.selected.as_ref(),
+                            endpoint: &session.endpoint,
+                            opcode: packet.key.opcode,
+                            body: &packet.body,
+                            now: now as i64,
+                        },
+                    )?;
+                    services
+                        .peer_delivery_failures
+                        .fetch_add(failed, Ordering::AcqRel);
+                }
                 182..=190 | 334 if !crate::closed_market::MARKET_ENABLED => {
                     // The standalone host has no active auction-query session
                     // cache to invalidate. Do not load, edit or save the shared

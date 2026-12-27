@@ -379,13 +379,85 @@ fn source_town_presence() {
         }
         evidence.push(json!({"Name":name,"Label":label,"Frames":actual.iter().map(|f|STANDARD.encode(f)).collect::<Vec<_>>(),"Before":before,"After":after}));
     }
+    let party_cases = source["PartyCases"].as_array().unwrap();
+    assert_eq!(party_cases.len(), 39);
+    let mut party_evidence = Vec::new();
+    let mut invite_at = 0;
+    for case in party_cases {
+        let name = case["Name"].as_str().unwrap();
+        let label = case["Label"].as_str().unwrap();
+        let opcode = case["Opcode"].as_u64().unwrap() as u16;
+        let now = case["Now"].as_u64().unwrap();
+        clock.0.store(now, Ordering::SeqCst);
+        clock
+            .1
+            .store(1_000_000 + now - first_time, Ordering::SeqCst);
+        if name == "invite-before-timeout" {
+            invite_at = now;
+        }
+        if name == "actual-60s-timeout" {
+            assert!(now - invite_at >= 60_000);
+        }
+        if name == "disconnected-inviter-expired" {
+            drop(clients.remove("private").unwrap());
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        let before = snapshot(&mut sql);
+        let frames = if opcode == 637 {
+            clients.get_mut(label).unwrap().probe()
+        } else {
+            clients
+                .get_mut(label)
+                .unwrap()
+                .exchange(opcode, &decode(&case["Body"]))
+        };
+        let scoped = frames
+            .iter()
+            .filter(|f| {
+                (f[0] == 0 && matches!(op(f), 7..=9)) || (f[0] == 1 && matches!(op(f), 10 | 11))
+            })
+            .collect::<Vec<_>>();
+        let expected = case["Frames"].as_array().unwrap();
+        assert_eq!(
+            scoped.len(),
+            expected.len(),
+            "{name}: actual {:?}",
+            scoped
+                .iter()
+                .map(|f| (f[0], op(f), &f[16..]))
+                .collect::<Vec<_>>()
+        );
+        for (frame, want) in scoped.iter().zip(expected) {
+            compare_frame(frame, want);
+            assert_ne!(
+                (frame[0], op(frame)),
+                (0, 9),
+                "no membership before acceptance"
+            );
+        }
+        let after = snapshot(&mut sql);
+        if matches!(opcode, 10 | 11 | 637) {
+            assert_eq!(
+                case["Before"], case["After"],
+                "{name}: original durable state"
+            );
+            assert_eq!(before, after, "{name}: native durable state");
+        }
+        party_evidence.push(json!({"Name":name,"Label":label,"Frames":scoped.iter().map(|f|STANDARD.encode(f)).collect::<Vec<_>>(),"Before":before,"After":after}));
+    }
+    println!(
+        "NATIVE_PARTY_INVITATION_PASS cases=39 actual-source-expiry=true SQL=actual TCP=actual no-membership=true"
+    );
     assert_eq!(game.peer_delivery_failures(), 0);
     drop(clients);
     drop(game);
     drop(auth);
     std::fs::write(
         std::env::var("RUST_TOWN_PRESENCE_EVIDENCE").unwrap(),
-        serde_json::to_vec(&json!({"Cases":evidence,"PeerDeliveryFailures":0})).unwrap(),
+        serde_json::to_vec(
+            &json!({"Cases":evidence,"PartyCases":party_evidence,"PeerDeliveryFailures":0}),
+        )
+        .unwrap(),
     )
     .unwrap();
     println!("NATIVE_TOWN_PRESENCE_PASS cases=27 SQL=actual TCP=actual");
