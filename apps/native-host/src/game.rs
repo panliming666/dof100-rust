@@ -1254,6 +1254,35 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                19 => {
+                    if let Some(request) =
+                        crate::personal_cargo::parse_personal_request(&packet.body)
+                        && let Some(result) = crate::personal_cargo::execute_plain_move(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &session.room_runtime.phase,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                    {
+                        if let Some(saved) = result.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.roster = saved.snapshot.characters;
+                        }
+                        for response in result.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: response.class,
+                                    opcode: response.opcode,
+                                },
+                                &response.body,
+                                response.compressed,
+                            )?;
+                        }
+                    }
+                }
                 9 => {
                     if session.selected.is_none() {
                         send(&mut writer, 1, 9, &[0, 18, 0])?;

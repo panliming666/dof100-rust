@@ -1,0 +1,4 @@
+# M2 personal cargo gear scope
+
+C19 list 0 ↔ 2 now also plans source-catalog equipment IDs 10000–999999 as single instances, never merging them. It uses the original bag tab and quickbar limits, locks, automatic empty-slot selection, exact four canonical attribute maps, and legacy worn seal/durability rehoming. Known growth/dated instance records do not enter this scoped path. Higher-ID special categories, full expiry product rules, cross-session sync and account-cargo remain separate.
+The existing actual C# dispatch and Rust native TCP/MySQL test is expanded from 17 to 28 cases, adding locks, temporary gear, stale counts, failed save, duplicate equipment, wrong tabs, explicit legacy worn rehome and automatic withdrawal with reselect. This is a partial candidate, not a PRD full acceptance.
