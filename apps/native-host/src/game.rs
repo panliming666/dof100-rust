@@ -267,7 +267,9 @@ impl NativeGameServer {
                         let peer = peers.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
                         let shared = Arc::clone(&services);
                         clients.push(thread::spawn(move || {
-                            let _ = connection(stream, peer, &shared);
+                            if let Err(error) = connection(stream, peer, &shared) {
+                                eprintln!("native connection ended: {:?}: {}", error.kind(), error);
+                            }
                         }));
                     }
                     Ok(_) => {}
@@ -1560,6 +1562,10 @@ fn run_ordinary_card_dispatch(
     session.rest_cache = result.state.rest;
     *auction = result.state.ordinary.auction;
     if result.close_transport {
+        eprintln!(
+            "native ordinary card dispatch failed opcode={opcode} stage={:?}",
+            result.failure
+        );
         return Err(db(result
             .failure
             .map_or(StoreError::Unavailable, |failure| failure.error)));
