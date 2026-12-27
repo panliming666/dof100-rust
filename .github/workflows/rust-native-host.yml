@@ -157,6 +157,7 @@ jobs:
           parity elite_loading actual_csharp_elite_actor_loading_equipment_skills_and_guards elite-loading NATIVE_ELITE_LOADING_CSHARP_PASS
           parity elite_loading actual_csharp_elite_save_command_refresh_and_peer_broadcasts elite-save-command NATIVE_ELITE_SAVE_COMMAND_CSHARP_PASS
           parity elite_loading actual_csharp_elite_refresh_reset_and_selection_guards elite-refresh NATIVE_ELITE_REFRESH_CSHARP_PASS
+          parity elite_loading actual_csharp_elite_craft_nulls_aliases_and_unused_records elite-craft-reference NATIVE_ELITE_CRAFT_REFERENCE_CSHARP_PASS
           parity town_rest actual_csharp_town_rest_clock_rounding_reset_stamina_and_raw_reader town-rest-clock NATIVE_TOWN_REST_CLOCK_CSHARP_PASS
           parity elite_deployment actual_csharp_elite_preset_reader_and_store_save elite-edit NATIVE_ELITE_EDIT_CSHARP_PASS
           parity cargo_period actual_csharp_revival_coin_inventory_writer revival-inventory NATIVE_REVIVAL_INVENTORY_CSHARP_PASS
