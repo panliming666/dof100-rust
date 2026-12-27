@@ -52,7 +52,7 @@ fn frames(actual: &[EntryPacket], expected: &Value, name: &Value) {
 #[ignore = "original C42 independent retreat/title saves and actual MySQL failures; GitHub Actions only"]
 fn actual_csharp_ordinary_three_exit_independent_commits_partial_failure_and_post_update() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let cases = source["Game"]["OrdinaryThreeExit"]["Cases"]
         .as_array()

@@ -9,7 +9,7 @@ use serde_json::Value;
 #[ignore = "actual pinned C# personal cargo oracle; GitHub Actions only"]
 fn actual_csharp_personal_cargo_capacity_rows_and_attributes() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let cargo = &source["Game"]["PersonalCargo"];
     let cases = cargo["Cases"].as_array().unwrap();

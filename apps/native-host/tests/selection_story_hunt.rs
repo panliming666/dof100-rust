@@ -5,7 +5,7 @@ use dof100_native_host::{
 use serde_json::Value;
 fn load(name: &str) -> Value {
     let path = std::env::var(name).expect("actual pinned C# output");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
 #[test]

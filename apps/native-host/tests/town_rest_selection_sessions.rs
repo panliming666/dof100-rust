@@ -27,7 +27,7 @@ fn has_frame(value: &Value, class: u8, opcode: u16, body: &[u8]) -> bool {
 #[ignore = "actual two-character C4/Register/Unregister/C7/close source lifecycle; GitHub Actions only"]
 fn actual_csharp_town_rest_two_role_reselection_repeats_and_online_ids() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["TownRestSelectionSessions"];
     let account: AccountRecord =

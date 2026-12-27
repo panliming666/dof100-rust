@@ -9,7 +9,7 @@ use serde_json::Value;
 #[ignore = "actual pinned C# C1810 handler and complete nonempty N1382; GitHub Actions only"]
 fn actual_csharp_elite_actor_loading_equipment_skills_and_guards() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["EliteLoading"];
     assert_eq!(
@@ -116,7 +116,7 @@ fn actual_csharp_elite_save_command_refresh_and_peer_broadcasts() {
         elite_loading::{EliteSaveContext, plan_elite_save_command},
     };
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["EliteLoading"];
     let cases = data["CommandCases"].as_array().unwrap();
@@ -258,7 +258,7 @@ fn actual_csharp_elite_save_command_refresh_and_peer_broadcasts() {
 fn actual_csharp_elite_refresh_reset_and_selection_guards() {
     use dof100_native_host::{elite_deployment::EliteParty, elite_loading::plan_elite_refresh};
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["EliteLoading"];
     let cases = data["RefreshCases"].as_array().unwrap();
@@ -338,7 +338,7 @@ fn actual_csharp_elite_refresh_reset_and_selection_guards() {
 fn actual_csharp_elite_craft_nulls_aliases_and_unused_records() {
     use dof100_native_host::elite_loading::{EliteActorView, elite_characters_body};
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let cases = source["Game"]["EliteLoading"]["ReferenceCases"]
         .as_array()

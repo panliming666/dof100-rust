@@ -12,7 +12,7 @@ use serde_json::Value;
 #[ignore = "original private TownRest.Current/Reset, stamina and durable reader; GitHub Actions only"]
 fn actual_csharp_town_rest_clock_rounding_reset_stamina_and_raw_reader() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["TownRestClock"];
     let cases = data["Cases"].as_array().unwrap();
@@ -156,7 +156,7 @@ fn snapshot(
 #[ignore = "real original UpdateTownRest, LeaveRest and ApplyTownRest, including failed storage; GitHub Actions only"]
 fn actual_csharp_town_rest_pause_zero_leave_profile_and_failed_saves() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["TownRest"];
     let account: AccountRecord =
@@ -227,7 +227,7 @@ fn actual_csharp_town_rest_pause_zero_leave_profile_and_failed_saves() {
 #[ignore = "real original C9 followed by UpdateTownRest, paid/free inactive failures and replays; GitHub Actions only"]
 fn actual_csharp_town_stamina_paid_inactive_free_and_post_dispatch_order() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["TownRest"];
     let account: AccountRecord =
@@ -301,7 +301,7 @@ fn actual_csharp_town_stamina_paid_inactive_free_and_post_dispatch_order() {
 #[ignore = "actual C7 save, same-character C4 restore and short/long/repeated 1715 source chain; GitHub Actions only"]
 fn actual_csharp_town_rest_reselect_heartbeat_and_failed_leave_network() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["TownRestNetwork"];
     let account: AccountRecord =

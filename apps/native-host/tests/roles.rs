@@ -104,7 +104,7 @@ fn assert_row(actual: &CharacterRecord, expected: &CharacterRecord) {
 #[ignore = "real original C# creation and disposable native MySQL; GitHub Actions only"]
 fn actual_csharp_creation_roster_and_atomic_native_records() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let worn_cases = source["WornCases"].as_array().unwrap();
     assert!(worn_cases.len() >= 94);
