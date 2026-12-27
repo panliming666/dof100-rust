@@ -1,0 +1,31 @@
+{
+  "SourceCommit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+  "Counts": {
+    "WearSale": 82014,
+    "GiftDefinitions": 23559,
+    "EquipmentKinds": 167388,
+    "QuestItemCats": 2180,
+    "QuestCollectionDrops": 75,
+    "MailEquipIds": 36833,
+    "MailMaterialIds": 1760,
+    "MailExpertJobMaterialIds": 669,
+    "MailAvatarEmblemIds": 1364,
+    "AdditionalGiftEmblems": 23,
+    "DungeonGear": 4012,
+    "StoryGear": 6873,
+    "StoryStacks": 1052,
+    "IndependentMaterials": 14,
+    "StoryMaterials": 19,
+    "RegularPotions": 83,
+    "SpecialPotions": 81,
+    "CashOffers": 343,
+    "FestivalShop": 31,
+    "ExplicitSourceSupplyPredicatesAdded": 440
+  },
+  "Rows": 246409,
+  "Positive": 232245,
+  "Denied": 14164,
+  "Gears": 70144,
+  "Legacy": 1,
+  "Sha256": "4691235461b3b92ca4b5919845fc6e2f9b16da957a2e62cb250aecd4d99e93e9"
+}

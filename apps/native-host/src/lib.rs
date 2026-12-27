@@ -110,3 +110,5 @@ pub mod tutorial_level;
 pub mod tutorial_life;
 pub mod unseal;
 pub mod worn_inventory;
+
+pub(crate) mod sale;
