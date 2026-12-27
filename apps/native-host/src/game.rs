@@ -630,6 +630,76 @@ pub fn login_body(peer: u32, config: &NativeGameConfig) -> Vec<u8> {
     body.extend([0; 20]);
     body
 }
+fn complete_entry_quest_sync(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    if session.entry_quest_pending
+        && session.room_runtime.phase == "Town"
+        && let Some(row) = session.selected.as_ref()
+    {
+        let catalog = crate::quests::NativeQuestCatalog::pinned().map_err(db)?;
+        let events = BTreeSet::new();
+        let environment = crate::quests::QuestEnvironment {
+            visible_events: &events,
+            sanctuary_week: -1,
+        };
+        let snapshot = services
+            .store
+            .account_snapshot(&row.account_id)
+            .map_err(db)?;
+        let quest_row =
+            crate::inventory::runtime_row(&snapshot, row, (now / 1000) as i64).map_err(db)?;
+        let view = catalog.entry_view(&quest_row, &environment).map_err(db)?;
+        let progress = crate::quest_progress::NativeQuestProgressView::new(
+            &quest_row,
+            catalog,
+            crate::quest_progress::NativeQuestProgressCatalog::pinned().map_err(db)?,
+            (now / 1000) as i64,
+        )
+        .map_err(db)?;
+        send(writer, 0, 561, &progress.active561().map_err(db)?)?;
+        writer.write_packet(
+            MessageKey {
+                class: 0,
+                opcode: 342,
+            },
+            &catalog.completed342_body(row).map_err(db)?,
+            true,
+        )?;
+        send(writer, 0, 21, view.available_quest21())?;
+        send(writer, 0, 1370, &u32::from(row.level).to_le_bytes())?;
+        session.entry_quest_pending = false;
+        // Source RestoreCollectBoxes sends all twelve grids after
+        // task sync, with the selected default theme (12) last.
+        // Pristine admission has no personal/shared box entries.
+        for group in 1..=12 {
+            send(
+                writer,
+                0,
+                1018,
+                &[group, u8::from(group == 12), 0, 0, 0, 0, 1, 0],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn close_shop_cera(row: Option<&CharacterRecord>) -> [u8; 13] {
+    let amount = row
+        .and_then(|row| row.state().ok())
+        .and_then(|state| state.get("cera").and_then(Value::as_i64))
+        .and_then(|value| i32::try_from(value).ok())
+        .unwrap_or(0)
+        .max(0) as u32;
+    let mut body = [0u8; 13];
+    body[0] = 1;
+    body[1..5].copy_from_slice(&amount.to_le_bytes());
+    body
+}
+
 fn retry(writer: &mut SharedWriter, session: &mut Session) -> io::Result<()> {
     session.list_due = Some(0);
     send(writer, 1, 8, &[0, 1, 0])?;
@@ -5184,6 +5254,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                63 => {
+                    send(&mut writer, 1, 63, &[1])?;
+                    send(
+                        &mut writer,
+                        0,
+                        53,
+                        &close_shop_cera(session.selected.as_ref()),
+                    )?;
+                    complete_entry_quest_sync(&mut writer, &mut session, services, now)?;
+                }
                 1715 if packet.body.len() >= 16 => {
                     send(
                         &mut writer,
@@ -5191,56 +5271,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         1715,
                         &[1, packet.body[13], packet.body[14], packet.body[15], 0],
                     )?;
-                    if session.entry_quest_pending
-                        && session.room_runtime.phase == "Town"
-                        && let Some(row) = session.selected.as_ref()
-                    {
-                        let catalog = crate::quests::NativeQuestCatalog::pinned().map_err(db)?;
-                        let events = BTreeSet::new();
-                        let environment = crate::quests::QuestEnvironment {
-                            visible_events: &events,
-                            sanctuary_week: -1,
-                        };
-                        let snapshot = services
-                            .store
-                            .account_snapshot(&row.account_id)
-                            .map_err(db)?;
-                        let quest_row =
-                            crate::inventory::runtime_row(&snapshot, row, (now / 1000) as i64)
-                                .map_err(db)?;
-                        let view = catalog.entry_view(&quest_row, &environment).map_err(db)?;
-                        let progress = crate::quest_progress::NativeQuestProgressView::new(
-                            &quest_row,
-                            catalog,
-                            crate::quest_progress::NativeQuestProgressCatalog::pinned()
-                                .map_err(db)?,
-                            (now / 1000) as i64,
-                        )
-                        .map_err(db)?;
-                        send(&mut writer, 0, 561, &progress.active561().map_err(db)?)?;
-                        writer.write_packet(
-                            MessageKey {
-                                class: 0,
-                                opcode: 342,
-                            },
-                            &catalog.completed342_body(row).map_err(db)?,
-                            true,
-                        )?;
-                        send(&mut writer, 0, 21, view.available_quest21())?;
-                        send(&mut writer, 0, 1370, &u32::from(row.level).to_le_bytes())?;
-                        // Source RestoreCollectBoxes sends all twelve grids after
-                        // task sync, with the selected default theme (12) last.
-                        // Pristine admission has no personal/shared box entries.
-                        for group in 1..=12 {
-                            send(
-                                &mut writer,
-                                0,
-                                1018,
-                                &[group, u8::from(group == 12), 0, 0, 0, 0, 1, 0],
-                            )?;
-                        }
-                        session.entry_quest_pending = false;
-                    }
+                    complete_entry_quest_sync(&mut writer, &mut session, services, now)?;
                     weekly_publish(&mut writer, &mut session, services, false)?;
                     journey_rollover(&mut writer, &mut session, services, now)?;
                 }
