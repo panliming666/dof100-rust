@@ -415,9 +415,9 @@ fn actual_legacy_alias_c4_through_native_tcp() {
     assert_eq!(source["Cases"].as_array().unwrap().len(), 2);
     assert_eq!(fixed_rejects, 16);
     // Existing conflicting pool and misplaced non-alias item remain refused.
-    for conflict in [true, false] {
+    for variant in 0..3 {
         let mut initial = source["Cases"][0]["Initial"].clone();
-        if conflict {
+        if variant == 0 {
             initial["Globals"]["AccountFixedMaterials"] =
                 json!({(OWNER):{"Version":1,"Revision":1,"Counts":[0,0,0,0,12,7,0,0,0,0,0,0]}});
         } else {
@@ -429,7 +429,7 @@ fn actual_legacy_alias_c4_through_native_tcp() {
                 .iter_mut()
                 .find(|v| v[1] == 3262)
                 .unwrap();
-            alias[0] = json!(120);
+            alias[0] = json!(if variant == 1 { 120 } else { 176 });
             role.state_json = state.to_string();
             initial["Role"] = serde_json::to_value(role).unwrap();
         }
@@ -500,6 +500,6 @@ fn actual_legacy_alias_c4_through_native_tcp() {
         "no new owner row or pool from a rejected account creation"
     );
     println!(
-        "NATIVE_LEGACY_ALIAS_SELECTION_CSHARP_PASS frames={compared} selections=4 fixed_guard_rejects={fixed_rejects} nonalias_conflict_rejects=2 orphan_block_reject=1"
+        "NATIVE_LEGACY_ALIAS_SELECTION_CSHARP_PASS frames={compared} selections=4 fixed_guard_rejects={fixed_rejects} unsafe_shape_rejects=3 orphan_block_reject=1"
     );
 }

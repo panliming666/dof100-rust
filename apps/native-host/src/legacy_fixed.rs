@@ -258,7 +258,9 @@ pub(crate) fn eligible(snapshot: &NativeAccountSnapshot, owner: &str) -> Result<
                 canonical_gold = true;
             }
             if slot != 363 + index {
-                if !alias(item, slot) {
+                if !alias(item, slot)
+                    || slot > i64::from(152 + crate::tutorial_flags::expansion(&state))
+                {
                     return Ok(false);
                 }
                 aliases += 1;

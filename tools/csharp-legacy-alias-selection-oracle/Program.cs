@@ -34,6 +34,7 @@ var baseRole=Physical(role.Id);var baseSibling=Physical(sibling.Id);var baseline
 void OldRole(int id,bool isAlias,int aliasSlot){
     var row=(id==role.Id?baseRole:baseSibling).DeepClone();var state=State(row);
     row["Level"]=60;state["level"]=60;state["gold"]=100000;state["tutorial_finished"]=true;
+    if(isAlias&&aliasSlot==176)state["inventory_expansion_stage"]=3;
     var inv=state["inventory"]!.AsArray();
     for(int i=inv.Count-1;i>=0;i--)if(inv[i]![0]!.GetValue<int>()==aliasSlot||inv[i]![0]!.GetValue<int>()==367)inv.RemoveAt(i);
     inv.Add(new JsonArray(367,3037,isAlias?10:2));
