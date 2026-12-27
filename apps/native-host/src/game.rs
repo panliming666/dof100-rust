@@ -3808,10 +3808,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .selected
                         .as_ref()
                         .and_then(|row| session.roster_authority.get(&row.id));
-                    let current = session
-                        .selected
-                        .as_ref()
-                        .is_some_and(|row| session.account.as_deref() == Some(row.account_id.as_str()));
+                    let current = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
                     let result = crate::switch_commands::execute(
                         &services.store,
                         crate::switch_commands::SwitchScope {
