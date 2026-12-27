@@ -81,7 +81,7 @@ Physical Capture()
 
 var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();var game=new GameServer(cfg,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
-var deliveries=new List<object>();var operations=new List<object>();bool record=false;int peerIndex=0,claims=0;
+var deliveries=new List<object>();var operations=new List<object>();bool recording=false;int peerIndex=0,claims=0;
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 JsonNode Doc(Physical p)=>JsonNode.Parse(p.Documents.Single(d=>d.Key=="auction-mailbox").Raw)!;
 IEnumerable<JsonNode> Letters(Physical p,string owner)=>Doc(p)["Mails"]!.AsArray().Where(x=>x!["ToAccount"]!.GetValue<string>()==owner).Select(x=>x!);
@@ -102,24 +102,24 @@ async Task<NativeClient> Open(string account,string label){
     var c=new NativeClient();await c.Client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);
     using var token=new CancellationTokenSource(TimeSpan.FromSeconds(20));var welcome=await c.Read(token.Token);
     if(welcome[0]!=1||Opcode(welcome)!=1)throw new InvalidDataException("Source welcome missing");
-    if(record)operations.Add(new{Kind="connect",Peer=label,Now=Now()});
+    if(recording)operations.Add(new{Kind="connect",Peer=label,Now=Now()});
     var report=new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray();await c.Send(585,report,token.Token);
-    if(record)operations.Add(new{Kind="bind",Peer=label,Now=Now(),LoginBody=loginBody,Body=report});
+    if(recording)operations.Add(new{Kind="bind",Peer=label,Now=Now(),LoginBody=loginBody,Body=report});
     var mid=new List<byte>();Wire.PutU32(mid,(uint)account.Length);mid.AddRange(Encoding.ASCII.GetBytes(account));mid.Add(0);Wire.PutU32(mid,0);mid.Add(0);Wire.PutU32(mid,0);Wire.PutU32(mid,512);mid.AddRange(new byte[512+12+2]);
     var login=await c.Exchange(1,mid.ToArray());if(!login.Any(f=>f[0]==1&&Opcode(f)==1&&f[16]==1))throw new InvalidDataException("Source TCP login rejected");
-    if(record)operations.Add(new{Kind="prelude",Peer=label,Now=Now(),Opcode=(ushort)1,Body=mid.ToArray(),Frames=login});
+    if(recording)operations.Add(new{Kind="prelude",Peer=label,Now=Now(),Opcode=(ushort)1,Body=mid.ToArray(),Frames=login});
     var roster=await c.Exchange(8,[]);if(!roster.Any(f=>Opcode(f)==2))throw new InvalidDataException("Source roster missing");
-    if(record)operations.Add(new{Kind="prelude",Peer=label,Now=Now(),Opcode=(ushort)8,Body=Array.Empty<byte>(),Frames=roster});
+    if(recording)operations.Add(new{Kind="prelude",Peer=label,Now=Now(),Opcode=(ushort)8,Body=Array.Empty<byte>(),Frames=roster});
     return c;
 }
 async Task Select(NativeClient c,int slot,string label){
     var body=BitConverter.GetBytes((ushort)slot);var frames=await c.Exchange(4,body);
     if(!frames.Any(f=>f[0]==1&&Opcode(f)==4&&f[16]==1))throw new InvalidDataException("Source C4");
-    if(record)operations.Add(new{Kind="prelude",Peer=label,Now=Now(),Opcode=(ushort)4,Body=body,Frames=frames});
+    if(recording)operations.Add(new{Kind="prelude",Peer=label,Now=Now(),Opcode=(ushort)4,Body=body,Frames=frames});
 }
 async Task Release(NativeClient c,string label){
     var frames=await c.Exchange(7,[]);
-    if(record)operations.Add(new{Kind="prelude",Peer=label,Now=Now(),Opcode=(ushort)7,Body=Array.Empty<byte>(),Frames=frames});
+    if(recording)operations.Add(new{Kind="prelude",Peer=label,Now=Now(),Opcode=(ushort)7,Body=Array.Empty<byte>(),Frames=frames});
 }
 async Task Deliver(NativeClient c,string owner,ushort opcode,long[] expected){
     var before=Capture();byte[] body=opcode==1107?new byte[13]:BitConverter.GetBytes(2208u).Concat(new byte[12]).ToArray();
@@ -161,7 +161,7 @@ store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(J
 var initial=Capture();
 pending=new AuthPending();auth=new AuthHttpHost(store,log,pending);stop=new CancellationTokenSource();authLoop=auth.RunAsync(stop.Token);
 listener=new TcpListener(IPAddress.Loopback,0);listener.Start();game=new GameServer(cfg,store,log,pending);gameLoop=game.RunAsync(listener,stop.Token);
-record=true;peerIndex=0;
+recording=true;peerIndex=0;
 byte[] Extract(params ulong[] ids){var b=new List<byte>(BitConverter.GetBytes((uint)ids.Length));foreach(ulong id in ids)b.AddRange(BitConverter.GetBytes(id));return b.ToArray();}
 long ExactTime(Physical before,Physical after,byte[][] frames,long start,long end){
     var page=frames.FirstOrDefault(f=>f[0]==0&&Opcode(f)==97);
