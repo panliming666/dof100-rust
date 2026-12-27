@@ -12,10 +12,6 @@ use crate::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 const PROTOTYPE: i64 = 10302653;
-fn invalid() -> StoreError {
-    StoreError::InvalidRecord
-}
-
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 | PROTOTYPE => Some(65),
