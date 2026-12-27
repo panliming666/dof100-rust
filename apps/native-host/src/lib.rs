@@ -116,3 +116,5 @@ pub(crate) mod sale;
 pub(crate) mod terranium_sale;
 
 pub(crate) mod terranium_purchase;
+
+pub(crate) mod gathering_ron;
