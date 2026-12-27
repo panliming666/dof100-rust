@@ -4896,17 +4896,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                     if let Some(saved) = result.saved.as_ref() {
                         session.adopt_roster_snapshot(&saved.snapshot);
-                        session.selected = Some(saved.character.clone());
-                        session.roster = saved.snapshot.characters.clone();
-                        session.owner_snapshot = Some(saved.snapshot.clone());
                     }
-                    result.publish(|class, opcode, body| send(&mut writer, class, opcode, body))?;
+                    result.publish(
+                        &mut session.selected,
+                        &mut session.owner_snapshot,
+                        &mut session.roster,
+                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                    )?;
                 }
                 483 => {
                     let authority = session
                         .selected
                         .as_ref()
                         .and_then(|row| session.roster_authority.get(&row.id));
+                    let switch_before = authority
+                        .map(|view| &view.row)
+                        .or(session.selected.as_ref())
+                        .filter(|row| row.state_json.contains("\"skill_switch_cn\""))
+                        .cloned();
                     let result = crate::skill_training::execute_reset_scoped(
                         &services.store,
                         crate::skill_training::ResetScope {
@@ -4930,12 +4937,31 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         (now / 1000) as i64,
                         |class, opcode, body| send(&mut writer, class, opcode, body),
                     )?;
+                    let switch_after = session.selected.as_ref().map(|row| {
+                        session
+                            .roster_authority
+                            .get(&row.id)
+                            .map_or(row, |view| &view.row)
+                    });
+                    crate::switch_commands::publish_skill_change(
+                        &services.store,
+                        switch_before.as_ref(),
+                        switch_after,
+                        &session.room_runtime.phase,
+                        (now / 1000) as i64,
+                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                    )?;
                 }
                 29 => {
                     let authority = session
                         .selected
                         .as_ref()
                         .and_then(|row| session.roster_authority.get(&row.id));
+                    let switch_before = authority
+                        .map(|view| &view.row)
+                        .or(session.selected.as_ref())
+                        .filter(|row| row.state_json.contains("\"skill_switch_cn\""))
+                        .cloned();
                     let result = crate::skill_training::execute_scoped(
                         &services.store,
                         crate::skill_training::TrainingScope {
@@ -4960,6 +4986,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             account: session.account.as_deref(),
                             now: (now / 1000) as i64,
                         },
+                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                    )?;
+                    let switch_after = session.selected.as_ref().map(|row| {
+                        session
+                            .roster_authority
+                            .get(&row.id)
+                            .map_or(row, |view| &view.row)
+                    });
+                    crate::switch_commands::publish_skill_change(
+                        &services.store,
+                        switch_before.as_ref(),
+                        switch_after,
+                        &session.room_runtime.phase,
+                        (now / 1000) as i64,
                         |class, opcode, body| send(&mut writer, class, opcode, body),
                     )?;
                 }

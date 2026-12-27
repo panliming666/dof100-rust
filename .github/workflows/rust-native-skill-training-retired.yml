@@ -2,7 +2,7 @@ name: Native skill training retired owner proof
 
 on:
   push:
-    branches: ['feat/prd-skill-training-proof-*', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-switch-skill-sync-*', 'feat/prd-skill-training-proof-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
