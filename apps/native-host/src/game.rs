@@ -755,7 +755,7 @@ fn refresh_daily_before_command(
             now,
             room_type: 128,
             has_reward_grade: true,
-            epic: false,
+            epic: true,
         },
         |publication| {
             adopt_daily(session, &publication.state, publication.wrote);
