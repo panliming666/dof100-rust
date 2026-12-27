@@ -48,6 +48,7 @@ jobs:
           printf '%s\n' "$SOURCE_COMMIT" > artifacts/skills/source-commit.txt
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test skill_edit --locked --offline -- -D warnings
       - name: Actual source skill-edit and Rust SQL/TCP parity
         shell: bash

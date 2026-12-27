@@ -72,21 +72,30 @@ fn move_slot(row: &CharacterRecord, body: &[u8]) -> Result<SkillEditPlan, StoreE
     }
     skills.sort_by_key(|&(id, _, _)| id);
     let mut state = row.state()?;
-    let spent = state.get("sp_spent").and_then(Value::as_i64).unwrap_or(0).max(0);
+    let spent = state
+        .get("sp_spent")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
     state["skills"] = json!(skills);
     state["sp_spent"] = json!(spent);
     let mut next = row.clone();
     next.state_json = state.to_string();
     // Unlike C331, source CommitSkillPlan is attempted even on a same-slot
     // move with a skill. The world revision advances even if JSON is equal.
-    Ok(SkillEditPlan { next: Some(next), ack })
+    Ok(SkillEditPlan {
+        next: Some(next),
+        ack,
+    })
 }
 
 fn legal_command(keys: &[u8]) -> bool {
     (1..=5).contains(&keys.len())
         && !(keys.len() == 1 && matches!(keys[0], 5 | 6))
         && matches!(keys[keys.len() - 1], 4 | 5 | 6 | 8)
-        && keys[..keys.len() - 1].iter().all(|&key| key != 7 && key <= 12)
+        && keys[..keys.len() - 1]
+            .iter()
+            .all(|&key| key != 7 && key <= 12)
 }
 
 pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<u32, Vec<u8>>, StoreError> {
@@ -154,23 +163,38 @@ fn commands(row: &CharacterRecord, body: &[u8]) -> Result<SkillEditPlan, StoreEr
         return Ok(failure(331));
     }
     if changed == saved_commands(row)? {
-        return Ok(SkillEditPlan { next: None, ack: vec![1] });
+        return Ok(SkillEditPlan {
+            next: None,
+            ack: vec![1],
+        });
     }
     let mut state = row.state()?;
     if changed.is_empty() {
-        state.as_object_mut().ok_or(StoreError::InvalidRecord)?.shift_remove("skill_commands");
+        state
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .shift_remove("skill_commands");
     } else {
-        let encoded: BTreeMap<_, _> = changed.into_iter().map(|(id, keys)| (id, STANDARD.encode(keys))).collect();
+        let encoded: BTreeMap<_, _> = changed
+            .into_iter()
+            .map(|(id, keys)| (id, STANDARD.encode(keys)))
+            .collect();
         state["skill_commands"] = json!(encoded);
     }
     let mut next = row.clone();
     next.state_json = state.to_string();
-    Ok(SkillEditPlan { next: Some(next), ack: vec![1] })
+    Ok(SkillEditPlan {
+        next: Some(next),
+        ack: vec![1],
+    })
 }
 
 pub fn plan(
-    row: Option<&CharacterRecord>, account: Option<&str>, phase: &str,
-    opcode: u16, body: &[u8],
+    row: Option<&CharacterRecord>,
+    account: Option<&str>,
+    phase: &str,
+    opcode: u16,
+    body: &[u8],
 ) -> Result<SkillEditPlan, StoreError> {
     if !matches!(opcode, 28 | 331) {
         return Err(StoreError::InvalidRecord);
@@ -192,12 +216,20 @@ pub struct SkillEditResult {
 }
 
 pub fn execute(
-    store: &NativeMysqlStore, row: Option<&CharacterRecord>, account: Option<&str>,
-    phase: &str, opcode: u16, body: &[u8], now: i64,
+    store: &NativeMysqlStore,
+    row: Option<&CharacterRecord>,
+    account: Option<&str>,
+    phase: &str,
+    opcode: u16,
+    body: &[u8],
+    now: i64,
 ) -> Result<SkillEditResult, StoreError> {
     let plan = plan(row, account, phase, opcode, body)?;
     let Some(next) = plan.next else {
-        return Ok(SkillEditResult { ack: plan.ack, saved: None });
+        return Ok(SkillEditResult {
+            ack: plan.ack,
+            saved: None,
+        });
     };
     let row = row.ok_or(StoreError::InvalidRecord)?;
     let attempt = (|| {
@@ -206,13 +238,19 @@ pub fn execute(
             return Err(StoreError::RevisionConflict);
         }
         let next = commit_projection(&snapshot, row, &next, now)?;
-        store.save_native_world_stage(&snapshot, &next, &snapshot.globals, true)
+        store.save_native_character_no_cera_delta_stage(&snapshot, &next)
     })();
     match attempt {
-        Ok(saved) => Ok(SkillEditResult { ack: plan.ack, saved: Some(saved) }),
-        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => Ok(
-            SkillEditResult { ack: failure(opcode).ack, saved: None }
-        ),
+        Ok(saved) => Ok(SkillEditResult {
+            ack: plan.ack,
+            saved: Some(saved),
+        }),
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            Ok(SkillEditResult {
+                ack: failure(opcode).ack,
+                saved: None,
+            })
+        }
         Err(error) => Err(error),
     }
 }

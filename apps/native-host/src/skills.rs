@@ -4,8 +4,8 @@ use dof100_domain::{
     native_awakening_source_metadata::raw_awakening_profile,
     native_fixed_skill_display::first_awakening_skill,
     native_initial_skill_source_metadata::raw_initial_skill_source_group,
-    native_skill_source_metadata::original_skill_source_metadata,
     native_level_progression::natural_points_for_level,
+    native_skill_source_metadata::original_skill_source_metadata,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -26,7 +26,9 @@ fn invalid() -> StoreError {
 }
 impl NativeTpCatalog {
     pub(crate) fn knows(&self, job: u8, id: u32) -> bool {
-        self.rows.get(&job).is_some_and(|skills| skills.contains_key(&id))
+        self.rows
+            .get(&job)
+            .is_some_and(|skills| skills.contains_key(&id))
     }
 
     pub fn pinned() -> Result<&'static Self, StoreError> {
@@ -100,7 +102,15 @@ fn starting_skills(row: &CharacterRecord) -> Result<Vec<(u32, u32, u32)>, StoreE
     let branch = grow & 15;
     let stage = grow >> 4;
     let mut learned = if row.job == 0 {
-        vec![(5,1,0),(46,1,1),(169,1,2),(190,1,6),(174,1,102),(179,7,103),(511,1,104)]
+        vec![
+            (5, 1, 0),
+            (46, 1, 1),
+            (169, 1, 2),
+            (190, 1, 6),
+            (174, 1, 102),
+            (179, 7, 103),
+            (511, 1, 104),
+        ]
     } else {
         Vec::new()
     };
@@ -110,23 +120,34 @@ fn starting_skills(row: &CharacterRecord) -> Result<Vec<(u32, u32, u32)>, StoreE
         &[]
     };
     let common = raw_initial_skill_source_group(row.job, 0).map_or(&[][..], |g| g.triples);
-    let basic = common.iter().filter(|r| {
-        r[1] != 0 && !extra.iter().any(|e| e[0] == r[0] && e[1] == 0 && e[2] <= u16::from(row.level))
-    }).chain(extra.iter().filter(|r| r[1] > 0));
-    let awakening = (1..=stage.min(3)).filter_map(|stage| raw_awakening_profile(row.job, branch, stage).ok()).flat_map(|p| p.skills.iter());
+    let basic = common
+        .iter()
+        .filter(|r| {
+            r[1] != 0
+                && !extra
+                    .iter()
+                    .any(|e| e[0] == r[0] && e[1] == 0 && e[2] <= u16::from(row.level))
+        })
+        .chain(extra.iter().filter(|r| r[1] > 0));
+    let awakening = (1..=stage.min(3))
+        .filter_map(|stage| raw_awakening_profile(row.job, branch, stage).ok())
+        .flat_map(|p| p.skills.iter());
     for &[id, rank, required] in basic.chain(awakening) {
         let rank = u32::from(rank);
         if required > u16::from(row.level) || branch > 5 {
             continue;
         }
-        let Ok(def) = original_skill_source_metadata(row.job, id) else { continue };
+        let Ok(def) = original_skill_source_metadata(row.job, id) else {
+            continue;
+        };
         let id = u32::from(id);
         if let Some(old) = learned.iter_mut().find(|r| r.0 == id) {
             old.1 = old.1.max(rank);
             continue;
         }
         let used = |slot| learned.iter().any(|r| r.2 == slot);
-        let slot = (0..14).find(|&slot| def.active && !used(slot))
+        let slot = (0..14)
+            .find(|&slot| def.active && !used(slot))
             .or_else(|| (102..=254).find(|&slot| !used(slot)))
             .ok_or_else(invalid)?;
         learned.push((id, rank, slot));

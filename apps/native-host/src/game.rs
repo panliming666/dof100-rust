@@ -1155,9 +1155,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 28 | 331 => {
                     let result = crate::skill_edit::execute(
-                        &services.store, session.selected.as_ref(), session.account.as_deref(),
-                        &session.room_runtime.phase, packet.key.opcode, &packet.body, (now / 1000) as i64,
-                    ).map_err(db)?;
+                        &services.store,
+                        session.selected.as_ref(),
+                        session.account.as_deref(),
+                        &session.room_runtime.phase,
+                        packet.key.opcode,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?;
                     if let Some(saved) = result.saved {
                         session.selected = Some(saved.character);
                         session.owner_snapshot = Some(saved.snapshot.clone());
@@ -1167,12 +1173,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 485 if packet.body.first() != Some(&1) && session.selected.is_some() => {
                     let row = session.selected.as_ref().expect("selected skill panel");
-                    let snapshot = services.store.account_snapshot(&row.account_id).map_err(db)?;
-                    let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id).map_err(db)?;
+                    let snapshot = services
+                        .store
+                        .account_snapshot(&row.account_id)
+                        .map_err(db)?;
+                    let premium =
+                        crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)
+                            .map_err(db)?;
                     let body = crate::skills::skill19_body(
-                        row, crate::skills::NativeTpCatalog::pinned().map_err(db)?,
+                        row,
+                        crate::skills::NativeTpCatalog::pinned().map_err(db)?,
                         premium.skill_contract((now / 1000) as i64),
-                    ).map_err(db)?;
+                    )
+                    .map_err(db)?;
                     send(&mut writer, 0, 19, &body)?;
                 }
                 143 => {
