@@ -1111,9 +1111,34 @@ fn adopt_ordinary(
     session: &mut Session,
     state: &crate::ordinary3_session::OrdinarySessionState,
 ) -> Result<(), StoreError> {
-    session.selected = Some(state.character.clone());
-    session.adopt_roster_snapshot(&state.snapshot);
-    session.owner_snapshot = Some(state.snapshot.clone());
+    let current = state
+        .snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == state.character.id && row.account_id == state.character.account_id)
+        .ok_or(StoreError::InvalidRecord)?;
+    let logical = crate::selection_switch::source_selected_runtime(&state.snapshot, current)?;
+    let fixed_revision = crate::selection_session::fixed_view_revision(
+        &state.snapshot,
+        &state.character.account_id,
+    )?;
+    let retain_old_token = session
+        .roster_authority
+        .get(&current.id)
+        .is_some_and(|old| old.fixed_revision != fixed_revision && old.row == state.character);
+    if !retain_old_token {
+        // The ordinary core uses the original positive fixed-material view.
+        // The socket's other handlers use the physical SQL row. Convert only
+        // its exact current forward projection; a stale logical Selected must
+        // not be silently replaced with a new physical row or pool token.
+        session.selected = Some(if state.character == logical {
+            current.clone()
+        } else {
+            state.character.clone()
+        });
+        session.adopt_roster_snapshot(&state.snapshot);
+        session.owner_snapshot = Some(state.snapshot.clone());
+    }
     session.room_runtime = state.runtime.clone();
     session
         .endpoint
@@ -1565,8 +1590,11 @@ fn run_ordinary_life(
             .owner_snapshot
             .as_ref()
             .ok_or_else(|| db(StoreError::InvalidRecord))?;
-        let logical =
-            crate::selection_switch::source_selected_runtime(previous, selected).map_err(db)?;
+        let logical = if previous.characters.iter().any(|row| row == selected) {
+            crate::selection_switch::source_selected_runtime(previous, selected).map_err(db)?
+        } else {
+            selected.clone()
+        };
         let result =
             crate::tutorial_life::plan41(&logical, &session.room_runtime, current_owner, body, now)
                 .map_err(db)?;
@@ -1661,10 +1689,19 @@ fn ordinary_card_state(
     services: &Services,
     auction: Option<crate::store::JourneyDocument>,
 ) -> io::Result<crate::ordinary3_session::OrdinarySessionState> {
-    let row = session
+    let selected = session
         .selected
-        .clone()
+        .as_ref()
         .ok_or_else(|| io::Error::other("missing ordinary card selected row"))?;
+    // Recover the source logical projection using the retained authority,
+    // never a freshly fetched pool which could mask an obsolete raw Selected.
+    let row = if let Some(previous) = session.owner_snapshot.as_ref()
+        && previous.characters.iter().any(|row| row == selected)
+    {
+        crate::selection_switch::source_selected_runtime(previous, selected).map_err(db)?
+    } else {
+        selected.clone()
+    };
     Ok(crate::ordinary3_session::OrdinarySessionState {
         snapshot: services
             .store
