@@ -398,3 +398,83 @@ pub fn plan_elite_load(
     }
     Ok(plan)
 }
+
+pub struct EliteSaveContext<'a> {
+    pub load: EliteLoadContext<'a>,
+    pub phase: &'a str,
+    pub loaded: Option<&'a EliteParty>,
+}
+pub struct EliteSaveCommandPlan {
+    pub globals: Value,
+    pub changed: bool,
+    pub saved: bool,
+    pub elite_owner: i32,
+    pub loaded: Option<EliteParty>,
+    pub packets: Vec<EntryPacket>,
+    /// Publish only to other same-account CurrentPlayer sessions whose
+    /// AdventureOwner equals their selected ID and whose phase is Town.
+    pub shared_notification: Option<Vec<u8>>,
+}
+/// Complete C1718 response ordering. The store update, if any, must commit
+/// before the caller publishes either its own batch or the shared notification.
+pub fn plan_elite_save_command(
+    snapshot: &NativeAccountSnapshot,
+    owner: Option<&CharacterRecord>,
+    body: &[u8],
+    context: &EliteSaveContext<'_>,
+    now: i64,
+) -> Result<EliteSaveCommandPlan, StoreError> {
+    let mut plan = EliteSaveCommandPlan {
+        globals: snapshot.globals.clone(),
+        changed: false,
+        saved: false,
+        elite_owner: context.load.elite_owner,
+        loaded: context.loaded.cloned(),
+        packets: Vec::new(),
+        shared_notification: None,
+    };
+    let Some(owner) = owner.filter(|owner| {
+        context.load.current_player
+            && owner.account_id == context.load.account
+            && owner.account_id == snapshot.account.id
+    }) else {
+        return Ok(plan);
+    };
+    let party = crate::elite_deployment::read_elite_party(body);
+    if context.phase == "Town"
+        && let Some(party) = &party
+    {
+        let edited = crate::elite_deployment::plan_elite_edit(snapshot, owner, party, now)?;
+        plan.globals = edited.globals;
+        plan.saved = edited.saved;
+        plan.changed = edited.changed;
+        if plan.saved
+            && plan
+                .loaded
+                .as_ref()
+                .is_some_and(|loaded| loaded.group == party.group)
+        {
+            plan.loaded = None;
+        }
+    }
+    let projected = NativeAccountSnapshot {
+        revision: snapshot.revision,
+        account: snapshot.account.clone(),
+        characters: snapshot.characters.clone(),
+        globals: plan.globals.clone(),
+    };
+    let notification = crate::elite_deployment::elite1762_body(&projected, now)?;
+    plan.packets.push(packet(0, 1762, notification.clone()));
+    if !plan.saved {
+        return Ok(plan);
+    }
+    let party = party.ok_or_else(invalid)?;
+    if party.group == 2 && matches!(context.load.login_channel_type, 68 | 78) {
+        let loaded = plan_elite_load(&projected, Some(owner), &[2, 0], &context.load, now)?;
+        plan.elite_owner = loaded.elite_owner;
+        plan.loaded = loaded.loaded;
+        plan.packets.extend(loaded.packets);
+    }
+    plan.shared_notification = Some(notification);
+    Ok(plan)
+}

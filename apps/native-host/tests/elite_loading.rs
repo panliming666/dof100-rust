@@ -107,3 +107,139 @@ fn actual_csharp_elite_actor_loading_equipment_skills_and_guards() {
         nonempty
     );
 }
+
+#[test]
+#[ignore = "actual pinned C# C1718 response ordering and same-account peer broadcasts; GitHub Actions only"]
+fn actual_csharp_elite_save_command_refresh_and_peer_broadcasts() {
+    use dof100_native_host::{
+        elite_deployment::EliteParty,
+        elite_loading::{EliteSaveContext, plan_elite_save_command},
+    };
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
+    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let data = &source["Game"]["EliteLoading"];
+    let cases = data["CommandCases"].as_array().unwrap();
+    assert_eq!(cases.len(), 48);
+    let mut saved = 0;
+    let mut refused = 0;
+    let mut reloads = 0;
+    let mut ignored = 0;
+    for case in cases {
+        let snapshot = NativeAccountSnapshot {
+            revision: 0,
+            account: serde_json::from_value(case["Account"].clone()).unwrap(),
+            globals: case["Globals"].clone(),
+            characters: serde_json::from_value(case["Characters"].clone()).unwrap(),
+        };
+        let owner: Option<CharacterRecord> = serde_json::from_value(case["Owner"].clone()).unwrap();
+        let raw = &case["Context"];
+        let loaded: Option<EliteParty> = serde_json::from_value(raw["Loaded"].clone()).unwrap();
+        let context = EliteSaveContext {
+            load: EliteLoadContext {
+                account: raw["Account"].as_str().unwrap(),
+                current_player: raw["CurrentPlayer"].as_bool().unwrap(),
+                login_channel_type: raw["LoginChannelType"].as_i64().unwrap() as i32,
+                dark_ship: raw["DarkShip"].as_bool().unwrap(),
+                elite_owner: raw["EliteOwner"].as_i64().unwrap() as i32,
+            },
+            phase: raw["Phase"].as_str().unwrap(),
+            loaded: loaded.as_ref(),
+        };
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let plan = plan_elite_save_command(
+            &snapshot,
+            owner.as_ref(),
+            &body,
+            &context,
+            case["Now"].as_i64().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            plan.globals, case["AfterGlobals"],
+            "source complete account edit {}",
+            case["Name"]
+        );
+        assert_eq!(
+            plan.changed,
+            case["Changed"].as_bool().unwrap(),
+            "source storage write {}",
+            case["Name"]
+        );
+        assert_eq!(
+            plan.saved,
+            case["Saved"].as_bool().unwrap(),
+            "source successful peer publication {}",
+            case["Name"]
+        );
+        assert_eq!(
+            plan.elite_owner,
+            case["EliteOwner"].as_i64().unwrap() as i32
+        );
+        assert_eq!(
+            serde_json::to_value(&plan.loaded).unwrap(),
+            case["Loaded"],
+            "source load invalidation/reload {}",
+            case["Name"]
+        );
+        let frames = case["Frames"].as_array().unwrap();
+        assert_eq!(
+            plan.packets.len(),
+            frames.len(),
+            "source full command batch {}",
+            case["Name"]
+        );
+        for (index, (actual, expected)) in plan.packets.iter().zip(frames).enumerate() {
+            let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
+            assert!(expected.len() >= 16);
+            assert_eq!(
+                actual.class, expected[0],
+                "source class {} #{index}",
+                case["Name"]
+            );
+            assert_eq!(
+                actual.opcode,
+                u16::from_le_bytes(expected[1..3].try_into().unwrap()),
+                "source opcode {} #{index}",
+                case["Name"]
+            );
+            assert_eq!(
+                actual.body,
+                expected[16..],
+                "source N1762 and immediate squad loading {} #{index}",
+                case["Name"]
+            );
+        }
+        let shared = case["SharedFrames"].as_array().unwrap();
+        assert_eq!(
+            shared.len(),
+            usize::from(plan.shared_notification.is_some())
+        );
+        if let Some(notification) = plan.shared_notification {
+            let frame = STANDARD.decode(shared[0].as_str().unwrap()).unwrap();
+            assert_eq!(frame[0], 0);
+            assert_eq!(u16::from_le_bytes(frame[1..3].try_into().unwrap()), 1762);
+            assert_eq!(notification, frame[16..]);
+        }
+        assert!(
+            case["DungeonPeerFrames"].as_array().unwrap().is_empty(),
+            "source only shares to Town peers"
+        );
+        if plan.saved {
+            saved += 1;
+        } else {
+            refused += 1;
+        }
+        reloads += usize::from(plan.packets.len() > 1);
+        ignored += usize::from(plan.packets.is_empty());
+    }
+    assert!(saved > 15 && refused > 10 && reloads >= 2 && ignored >= 4);
+    println!(
+        "NATIVE_ELITE_SAVE_COMMAND_CSHARP_PASS cases={} saved={} refused={} squad-reloads={} ignored={} peer=actualTown siblingDungeon=excluded",
+        cases.len(),
+        saved,
+        refused,
+        reloads,
+        ignored
+    );
+}
