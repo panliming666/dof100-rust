@@ -33,9 +33,9 @@ internal static class NativeOrdinaryThreeRoomOracle
             try{
                 var selection=await Call(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(r=>r.Id==seed.Id))));s.Phase="Town";s.Town=38;s.Area=2;s.X=300;s.Y=250;s.Dir=5;var entering=await Call(16,[3,0,0,0,4]);var loading=await Call(37,[]);bool story=s.ActiveDungeonRoute!=null;var layout=s.ActiveDungeonRoute;var rooms=layout?.Rooms??Packets.DungeonRooms(3).Select((map,index)=>{Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);return new SirocoQuestChain.Room(map,x,y,false);}).ToArray();
                 if(s.DungeonId!=3||s.Phase!="Dungeon"||story!=(variant!=0))throw new InvalidDataException("Original ordinary room entry mismatch");
-                var commands=new List<object>();commands.Add(await Step("empty",45,[]));commands.Add(await Step("short",45,[255]));commands.Add(await Step("same-cell",45,Move(rooms[0].X,rooms[0].Y,story)));
-                for(int room=1;room<rooms.Length;room++){ClearCurrent();commands.Add(await Step($"forward-{room}",45,Move(rooms[room].X,rooms[room].Y,story)));commands.Add(await Step($"loaded-{room}",37,[]));}
-                for(int room=rooms.Length-2;room>=0;room--){ClearCurrent();commands.Add(await Step($"back-{room}",45,Move(rooms[room].X,rooms[room].Y,story)));commands.Add(await Step($"reloaded-{room}",37,[]));}
+                var path=story?rooms:new[]{rooms[0],rooms[1],rooms[3],rooms[4],rooms[2],rooms[4],rooms[5]};var commands=new List<object>();commands.Add(await Step("empty",45,[]));commands.Add(await Step("short",45,[255]));commands.Add(await Step("same-cell",45,Move(rooms[0].X,rooms[0].Y,story)));
+                for(int room=1;room<path.Length;room++){ClearCurrent();commands.Add(await Step($"forward-{room}",45,Move(path[room].X,path[room].Y,story)));commands.Add(await Step($"loaded-{room}",37,[]));}
+                for(int room=path.Length-2;room>=0;room--){ClearCurrent();commands.Add(await Step($"back-{room}",45,Move(path[room].X,path[room].Y,story)));commands.Add(await Step($"reloaded-{room}",37,[]));}
                 cases.Add(new{Name=$"ordinary3-room-{Quests[variant]}",Variant=variant,Quest=Quests[variant],SelectionFrames=selection,EntryFrames=entering,LoadingFrames=loading,Commands=commands});
                 var baseline=s.Selected!;
                 for(int probe=0;probe<(story?16:23);probe++){

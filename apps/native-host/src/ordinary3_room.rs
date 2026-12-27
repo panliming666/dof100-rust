@@ -1,0 +1,395 @@
+//! C45 ordinary dungeon 3: six base cells and four original story mazes.
+use crate::{
+    ordinary3_entry::{Ordinary3Cell, Ordinary3Layout},
+    room_loading::RoomRuntime,
+    store::{CharacterRecord, StoreError},
+    town_entry::EntryPacket,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{collections::BTreeSet, sync::OnceLock};
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Actor {
+    id: u32,
+    special: u8,
+    friend: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Map {
+    map: u32,
+    body29: String,
+    actors: Vec<Actor>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Route {
+    layout: Ordinary3Layout,
+    doors: Option<Vec<String>>,
+    layered_doors: Option<Vec<String>>,
+    scene: Option<Value>,
+    full_clear_required: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Catalog {
+    schema: u8,
+    source_commit: String,
+    dungeon: u32,
+    ordinary: Vec<Ordinary3Cell>,
+    layouts: Vec<Route>,
+    maps: Vec<Map>,
+}
+fn catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let data: Catalog = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/ordinary3-room-catalog.json"
+        ))
+        .map_err(|_| invalid())?;
+        if data.schema != 1
+            || data.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+            || data.dungeon != 3
+            || data.ordinary.len() != 6
+            || data.layouts.len() != 4
+            || data.maps.len() != 26
+            || data.layouts.iter().any(|r| r.full_clear_required)
+        {
+            return Err(invalid());
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+pub fn metadata() -> Result<Value, StoreError> {
+    serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/ordinary3-room-catalog.json"
+    ))
+    .map_err(|_| invalid())
+}
+pub struct Ordinary3RoomContext<'a> {
+    pub selected: bool,
+    pub current_owner: bool,
+    pub now: i64,
+    pub loopback: bool,
+    pub siroco_chain_quest: u32,
+    pub runtime: &'a RoomRuntime,
+}
+pub struct Ordinary3RoomPlan {
+    pub character: CharacterRecord,
+    pub runtime: RoomRuntime,
+    pub packets: Vec<EntryPacket>,
+}
+fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+fn current_room<'a>(
+    layout: &'a Ordinary3Layout,
+    runtime: &RoomRuntime,
+) -> Option<&'a Ordinary3Cell> {
+    if let Some(cell) = usize::try_from(runtime.room)
+        .ok()
+        .and_then(|i| layout.rooms.get(i))
+        .filter(|c| c.id == runtime.map_id)
+    {
+        return Some(cell);
+    }
+    let mut matching = layout.rooms.iter().filter(|c| c.id == runtime.map_id);
+    let one = matching.next()?;
+    if matching.next().is_none() {
+        Some(one)
+    } else {
+        None
+    }
+}
+fn doors_allow(
+    route: &Route,
+    layout: &Ordinary3Layout,
+    next: &Ordinary3Cell,
+    runtime: &RoomRuntime,
+    siroco: u32,
+) -> bool {
+    let grid = route.layered_doors.as_ref().or(route.doors.as_ref());
+    let Some(grid) = grid else {
+        return true;
+    };
+    let Some(here) = current_room(layout, runtime) else {
+        return false;
+    };
+    if siroco != layout.quest || runtime.dungeon_id != layout.dungeon {
+        return false;
+    }
+    if next.layer || here.layer {
+        return false;
+    }
+    let outgoing = match (
+        i32::from(next.x) - i32::from(here.x),
+        i32::from(next.y) - i32::from(here.y),
+    ) {
+        (1, 0) => 1,
+        (0, -1) => 2,
+        (-1, 0) => 4,
+        (0, 1) => 8,
+        _ => 0,
+    };
+    let incoming = (outgoing >> 2) | ((outgoing & 3) << 2);
+    let at = |cell: &Ordinary3Cell| {
+        grid.get(usize::from(cell.y))
+            .and_then(|line| line.as_bytes().get(usize::from(cell.x)))
+            .map_or(0, |c| i32::from(*c) - i32::from(b'A'))
+    };
+    at(here) & outgoing != 0 && at(next) & incoming != 0
+}
+fn filtered(map: u32, killed: Option<&BTreeSet<u32>>) -> Result<Vec<u8>, StoreError> {
+    let entry = catalog()?
+        .maps
+        .iter()
+        .find(|entry| entry.map == map)
+        .ok_or_else(invalid)?;
+    let bytes = STANDARD.decode(&entry.body29).map_err(|_| invalid())?;
+    if bytes.len() < 23 || bytes.len() != 23 + 22 * usize::from(bytes[18]) {
+        return Err(invalid());
+    }
+    let mut result = bytes[..19].to_vec();
+    let mut count = 0u8;
+    for actor in bytes[19..bytes.len() - 4].chunks_exact(22) {
+        let id = u32::from(u16::from_le_bytes([actor[6], actor[7]]));
+        if !killed.is_some_and(|k| k.contains(&id)) {
+            result.extend(actor);
+            count = count.checked_add(1).ok_or_else(invalid)?;
+        }
+    }
+    result[18] = count;
+    result.extend(&bytes[bytes.len() - 4..]);
+    Ok(result)
+}
+fn visit(runtime: &mut RoomRuntime, packet: Vec<u8>) -> Vec<u8> {
+    runtime.pending_room = None;
+    if packet.len() < 23
+        || packet[13] != 1
+        || u32::from_le_bytes(packet[14..18].try_into().expect("checked map bytes"))
+            != runtime.map_id
+        || packet[2] != 0
+    {
+        return packet;
+    }
+    let cell = [u32::from(packet[0]), u32::from(packet[1]), runtime.map_id];
+    if !runtime.loaded_rooms.contains(&cell) {
+        runtime.pending_room = Some(cell);
+        return packet;
+    }
+    let mut short = vec![0; 16];
+    short[..13].copy_from_slice(&packet[..13]);
+    short[15] = 255;
+    short
+}
+fn fatigue(row: &CharacterRecord, now: i64) -> Result<Vec<u8>, StoreError> {
+    let state = row.state()?;
+    let int = |value: Option<&Value>, fallback: i32| {
+        value
+            .and_then(Value::as_i64)
+            .and_then(|n| i32::try_from(n).ok())
+            .unwrap_or(fallback)
+    };
+    let limit = int(state.get("fatigue_limit"), 156);
+    let remaining = crate::daily_fatigue::normalize_fatigue(&state, now)
+        .ok()
+        .and_then(|s| {
+            s.get("fatigue")
+                .and_then(Value::as_i64)
+                .and_then(|n| i32::try_from(n).ok())
+        })
+        .map_or(156, |n| n.clamp(0, limit.max(0)));
+    let mut body = (limit.wrapping_sub(remaining) as u16)
+        .to_le_bytes()
+        .to_vec();
+    body.extend((limit as u16).to_le_bytes());
+    body.extend([0; 6]);
+    Ok(body)
+}
+fn toby_feedback() -> Result<Vec<EntryPacket>, StoreError> {
+    use dof100_domain::native_encoded_name::{
+        VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+    };
+    let text = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
+        .map_err(|_| invalid())?
+        .encode_text("请等托比的剧情结束，任务目标更新后再过门。")
+        .map_err(|_| invalid())?;
+    Ok([2, 3]
+        .into_iter()
+        .map(|kind| {
+            let mut body = vec![kind];
+            body.extend((text.len() as u32).to_le_bytes());
+            body.extend(&text);
+            packet(0, 488, body)
+        })
+        .collect())
+}
+pub fn plan(
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &Ordinary3RoomContext<'_>,
+) -> Result<Ordinary3RoomPlan, StoreError> {
+    let mut result = Ordinary3RoomPlan {
+        character: row.clone(),
+        runtime: context.runtime.clone(),
+        packets: vec![],
+    };
+    let runtime = &mut result.runtime;
+    if !context.selected
+        || !context.current_owner
+        || runtime.phase != "Dungeon"
+        || runtime.dungeon_id == 0
+        || runtime.map_id == 0
+    {
+        result.packets.push(packet(1, 45, vec![0, 20, 0]));
+        return Ok(result);
+    }
+    if runtime.dungeon_id != 3 {
+        return Err(invalid());
+    }
+    let data = catalog()?;
+    if let Some(value) = runtime.active_dungeon_route.as_ref() {
+        let layout: Ordinary3Layout =
+            serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+        let source = data
+            .layouts
+            .iter()
+            .find(|r| r.layout.quest == layout.quest && r.layout.dungeon == layout.dungeon)
+            .ok_or_else(invalid)?;
+        if layout.dungeon != 3 {
+            return Err(invalid());
+        }
+        if !matches!(body.len(), 64 | 100) || body[10] > 1 {
+            return Ok(result);
+        }
+        if source
+            .scene
+            .as_ref()
+            .is_some_and(|s| s["Terminal"].as_u64().is_some_and(|v| v > 0))
+            && (runtime.settlement_started || runtime.settlement_published || runtime.player_dead)
+        {
+            return Ok(result);
+        }
+        if body[10] == 1 {
+            return Ok(result);
+        } // All four original dungeon-3 mazes have no layer.
+        let Some(target) = layout
+            .rooms
+            .iter()
+            .find(|r| r.x == body[0] && r.y == body[1] && !r.layer)
+        else {
+            return Ok(result);
+        };
+        if target.id == runtime.map_id {
+            return Ok(result);
+        }
+        if !doors_allow(source, &layout, target, runtime, context.siroco_chain_quest) {
+            result.packets.push(packet(1, 45, vec![0, 20, 0]));
+            return Ok(result);
+        }
+        if layout.quest == 3146
+            && layout.first == 76131
+            && context.siroco_chain_quest == 3146
+            && runtime.map_id == 76131
+            && !runtime.settlement_started
+            && !runtime.settlement_published
+            && !crate::quests::ids(&row.state()?, "completed_quests")?.contains(&3157)
+        {
+            result.packets.push(packet(1, 45, vec![0, 20, 0]));
+            result.packets.extend(toby_feedback()?);
+            return Ok(result);
+        }
+        runtime.map_id = target.id;
+        runtime.room = layout
+            .rooms
+            .iter()
+            .position(|r| std::ptr::eq(r, target))
+            .ok_or_else(invalid)? as i32;
+        runtime.room_kills.clear();
+        runtime.phase = "DungeonSelect".to_owned();
+        let mut map = filtered(runtime.map_id, runtime.killed_by_map.get(&runtime.map_id))?;
+        map[0] = target.x;
+        map[1] = target.y;
+        map[2] = 0;
+        result.packets.push(packet(1, 45, vec![1]));
+        let body = visit(runtime, map);
+        result.packets.push(packet(0, 29, body));
+        return Ok(result);
+    }
+    if body.len() < 2 {
+        return Ok(result);
+    }
+    let target = data
+        .ordinary
+        .iter()
+        .enumerate()
+        .find(|(_, r)| r.x == body[0] && r.y == body[1]);
+    if target
+        .is_some_and(|(index, target)| target.id == runtime.map_id && index as i32 == runtime.room)
+    {
+        result.packets.push(packet(1, 45, vec![1]));
+        return Ok(result);
+    }
+    let actors = data
+        .maps
+        .iter()
+        .find(|m| m.map == runtime.map_id)
+        .ok_or_else(invalid)?;
+    let cleared = actors
+        .actors
+        .iter()
+        .filter(|a| a.special != 1 && !a.friend)
+        .all(|a| {
+            runtime
+                .killed_by_map
+                .get(&runtime.map_id)
+                .is_some_and(|dead| dead.contains(&a.id))
+        });
+    let adjacent = data
+        .ordinary
+        .iter()
+        .find(|r| r.id == runtime.map_id)
+        .is_some_and(|here| {
+            (i32::from(here.x) - i32::from(body[0])).abs()
+                + (i32::from(here.y) - i32::from(body[1])).abs()
+                == 1
+        });
+    if runtime.settlement_started
+        || runtime.player_dead
+        || target.is_none()
+        || !cleared
+        || !adjacent
+    {
+        result.packets.push(packet(1, 45, vec![0, 20, 0]));
+        return Ok(result);
+    }
+    let (index, target) = target.ok_or_else(invalid)?;
+    runtime.map_id = target.id;
+    runtime.room = index as i32;
+    let map = filtered(runtime.map_id, runtime.killed_by_map.get(&runtime.map_id))?;
+    runtime.room_kills.clear();
+    runtime.special_peer_ready_map = 0;
+    runtime.special_peer_published_map = 0;
+    result.packets.push(packet(1, 45, vec![1]));
+    let body = visit(runtime, map);
+    result.packets.push(packet(0, 29, body));
+    if context.loopback {
+        runtime.room_load = true;
+    }
+    result
+        .packets
+        .push(packet(0, 36, fatigue(row, context.now)?));
+    Ok(result)
+}
