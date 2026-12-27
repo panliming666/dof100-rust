@@ -155,6 +155,7 @@ fn actual_csharp_ordinary_three_selection_and_deselection_full_runtime() {
     let mut dirty_preserved = 0;
     let mut reconnect = 0;
     let mut privilege_clears = 0;
+    let mut roster_privilege_clears = 0;
     for family in cases {
         for case in family["Commands"].as_array().unwrap() {
             let opcode = case["Opcode"].as_u64().unwrap();
@@ -231,15 +232,14 @@ fn actual_csharp_ordinary_three_selection_and_deselection_full_runtime() {
                 assert!(actual.seria_motion.is_none());
             }
             if before_runtime.privilege_buff_entry != 0 {
-                if opcode == 4 {
-                    privilege_clears += 1;
-                    assert_eq!(actual.privilege_buff_entry, 0, "C4 Town privilege refresh");
-                } else {
-                    assert_eq!(
-                        actual.privilege_buff_entry, before_runtime.privilege_buff_entry,
-                        "C7 has no privilege publication"
-                    );
+                privilege_clears += 1;
+                if opcode == 7 {
+                    roster_privilege_clears += 1;
                 }
+                assert_eq!(
+                    actual.privilege_buff_entry, 0,
+                    "C4 Town refresh and C7 SendRosterAsync privilege publication clear the entry"
+                );
             }
             if !before_runtime.ground_drops.is_empty() {
                 dirty_preserved += 1;
@@ -266,12 +266,13 @@ fn actual_csharp_ordinary_three_selection_and_deselection_full_runtime() {
             dirty_clear,
             dirty_preserved,
             reconnect,
-            privilege_clears
+            privilege_clears,
+            roster_privilege_clears
         ),
-        (20, 3, 5, 1, 3)
+        (20, 3, 5, 1, 3, 2)
     );
     println!(
-        "RUST_ORDINARY3_SELECTION_RUNTIME_SOURCE_PASS commands=20 full-runtime=source retained-ground=5 potion-clears=source no-pure-town-save=true"
+        "RUST_ORDINARY3_SELECTION_RUNTIME_SOURCE_PASS commands=20 full-runtime=source retained-ground=5 potion-clears=source no-pure-town-save=true privilege-clears=3 c7-roster-privilege-clears=2"
     );
 }
 
