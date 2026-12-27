@@ -14,6 +14,7 @@ pub mod arad_state;
 pub mod auth;
 pub mod auth_http;
 pub mod avatar_inventory;
+pub mod career_preview;
 pub mod cera_package;
 pub mod challenges;
 pub mod character_options;

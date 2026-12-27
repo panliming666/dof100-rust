@@ -665,6 +665,195 @@ fn current_town_owner(session: &Session, services: &Services) -> io::Result<bool
             == Some(&session.peer))
 }
 
+/// Career preview is an original outer route, before ordinary selected-owner
+/// dispatch, quest/title observers and fatigue/reward hooks.
+fn run_career_preview(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now: u64,
+) -> io::Result<bool> {
+    use crate::career_preview::{self as preview, Action, packet};
+    // Production exposes only ordinary solo sessions; no packet-supplied party
+    // or special-run flags are accepted as admission authority.
+    if !preview::in_scope(&session.room_runtime, opcode, body) {
+        return Ok(false);
+    }
+    let current = current_town_owner(session, services)?;
+    let action = preview::route(&session.room_runtime, current, 0, false, opcode, body);
+    if action != Action::Pass && matches!(opcode, 4 | 42) {
+        session.room_runtime.room_load = false;
+    }
+    let send_packet = |writer: &mut SharedWriter, packet: crate::town_entry::EntryPacket| {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )
+    };
+    match action {
+        Action::Pass => return Ok(false),
+        Action::Silent => {}
+        Action::Reject => send_packet(writer, preview::rejection(opcode))?,
+        Action::Selector => {
+            for packet in preview::selector() {
+                send_packet(writer, packet)?;
+            }
+        }
+        Action::Load => {
+            preview::publish_load(&mut session.room_runtime, |packet| {
+                send_packet(writer, packet)
+            })?;
+        }
+        Action::State => {
+            let row = session
+                .selected
+                .as_ref()
+                .ok_or_else(|| db(StoreError::InvalidRecord))?;
+            send_packet(writer, preview::actor_state(row.id, body))?;
+        }
+        Action::Enter => {
+            remember_public_town(session, services, now)?;
+            preview::enter(&mut session.room_runtime);
+            let row = session
+                .selected
+                .as_ref()
+                .ok_or_else(|| db(StoreError::InvalidRecord))?;
+            for packet in preview::entry_head(row.id) {
+                send_packet(writer, packet)?;
+            }
+            let snapshot = services
+                .store
+                .account_snapshot(&row.account_id)
+                .map_err(db)?;
+            let seconds = (now / 1000) as i64;
+            let adventure =
+                NativeAdventureProfile::from_snapshot(&snapshot, seconds).map_err(db)?;
+            let actor = crate::ordinary3_exit_session::actor(
+                &snapshot,
+                row,
+                &adventure.name,
+                adventure.level,
+                seconds,
+                (session.scene_guild, session.scene_circle),
+            )
+            .map_err(db)?;
+            let profile = crate::dungeon_entry::profile(
+                &snapshot,
+                row,
+                &actor,
+                seconds,
+                preview::DUNGEON,
+                vec![1, 0, 0xcb, 0x1b, 0, 0, 1],
+            )
+            .map_err(db)?;
+            preview::publish_profile(&mut session.room_runtime, profile, |packet| {
+                send_packet(writer, packet)
+            })?;
+            send_packet(writer, preview::info())?;
+            send_packet(
+                writer,
+                preview::start_map(preview::random_seed().map_err(db)?),
+            )?;
+            send(
+                writer,
+                0,
+                36,
+                &crate::daily_session::fatigue_body(row, seconds),
+            )?;
+            send_packet(writer, preview::town_marker())?;
+        }
+        Action::Exit => {
+            // Source permits a local return even after its selected owner was
+            // retired. Only the authenticated cached role is readable; the
+            // remember helper independently requires live ownership.
+            if session
+                .selected
+                .as_ref()
+                .is_none_or(|row| session.account.as_deref() != Some(row.account_id.as_str()))
+            {
+                send(writer, 1, 42, &[0, 20, 0])?;
+                return Ok(true);
+            }
+            preview::exit(&mut session.room_runtime);
+            remember_public_town(session, services, now)?;
+            let row = session
+                .selected
+                .as_ref()
+                .ok_or_else(|| db(StoreError::InvalidRecord))?;
+            preview::publish_return_location(&mut session.room_runtime, row, |packet| {
+                send_packet(writer, packet)
+            })?;
+            let snapshot = services
+                .store
+                .account_snapshot(&row.account_id)
+                .map_err(db)?;
+            let seconds = (now / 1000) as i64;
+            let adventure =
+                NativeAdventureProfile::from_snapshot(&snapshot, seconds).map_err(db)?;
+            let actor = crate::ordinary3_exit_session::actor(
+                &snapshot,
+                row,
+                &adventure.name,
+                adventure.level,
+                seconds,
+                (session.scene_guild, session.scene_circle),
+            )
+            .map_err(db)?;
+            let scene = crate::entry_actor::scene_actor(row, &actor, seconds).map_err(db)?;
+            send(writer, 0, 2, &scene)?;
+            let detail =
+                crate::entry_actor::detailed_actor(row, &actor, true, seconds).map_err(db)?;
+            session.rest_cache = crate::town_rest_session::profile(
+                session.selected.as_ref(),
+                &session.room_runtime.phase,
+                session.rest_cache.as_ref(),
+                services.clock.monotonic_millis()?,
+                true,
+            )
+            .map_err(db)?;
+            send(writer, 0, 2, &detail)?;
+            for body in crate::medal_rune::worn_updates(row).map_err(db)? {
+                send(writer, 0, 14, &body)?;
+            }
+            send(
+                writer,
+                0,
+                19,
+                &crate::skills::skill19_body(
+                    row,
+                    crate::skills::NativeTpCatalog::pinned().map_err(db)?,
+                    actor.skill_contract,
+                )
+                .map_err(db)?,
+            )?;
+            let premium =
+                crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)
+                    .map_err(db)?;
+            let loadout = crate::skill_switch_projection::active_switch(
+                row,
+                seconds,
+                premium.active(22, seconds),
+            )
+            .map_err(db)?;
+            send_packet(
+                writer,
+                packet(
+                    0,
+                    1361,
+                    crate::skill_switch_projection::inventory_body(&loadout).map_err(db)?,
+                ),
+            )?;
+        }
+    }
+    Ok(true)
+}
+
 fn town_resume_authority(services: &Services) -> crate::town_movement::ResumeAuthority<'_> {
     // This native transport has the original ordinary-channel route only.
     // A future special-channel admission must provide its own policy.
@@ -2624,6 +2813,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // A peer send failure can retire this socket while its read
                 // thread is waiting for the serialized command gate.
                 break;
+            }
+            if run_career_preview(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+                now,
+            )? {
+                finish_town_appearance(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                    now,
+                )?;
+                sync_peer_binding(&session, services)?;
+                sync_town_presence(
+                    &session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                    now,
+                    false,
+                )?;
+                drop(command_guard.take());
+                continue;
             }
             observe_town_title(&mut writer, &mut session, services)?;
             post_dispatch = Some(DispatchPost {
