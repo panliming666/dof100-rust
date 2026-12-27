@@ -109,6 +109,13 @@ fn actual_csharp_town_movement_portal_and_selector() {
     let mut commands = 0;
     let mut silent = 0;
     for case in cases {
+        let selected = &case["SelectionRuntime"];
+        assert_eq!(selected["Town"], 38);
+        assert_eq!(selected["Area"], 1);
+        assert_eq!(selected["InLoginRoom"], true);
+        assert_eq!(selected["ChannelEntryAreaPending"], false);
+        assert_eq!(selected["SeriaEntryTown"], 0);
+        assert_eq!(selected["BackpackInitSent"], true);
         for step in case["Commands"].as_array().unwrap() {
             if matches!(step["Opcode"].as_u64(), Some(35 | 623 | 36 | 15)) {
                 let count = verify(step, &account);
