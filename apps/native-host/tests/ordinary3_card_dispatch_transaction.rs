@@ -1932,10 +1932,10 @@ mod host_tcp {
                         .unwrap();
                     assert_eq!(actor["Level"], metadata["Level"]);
                     kills += 1;
-                    for drop in death[4..4 + count * 161].chunks_exact(161) {
-                        let key = u32::from_le_bytes(drop[..4].try_into().unwrap());
-                        let item = u32::from_le_bytes(drop[6..10].try_into().unwrap());
-                        let amount = u32::from_le_bytes(drop[10..14].try_into().unwrap());
+                    for raw_drop in death[4..4 + count * 161].chunks_exact(161) {
+                        let key = u32::from_le_bytes(raw_drop[..4].try_into().unwrap());
+                        let item = u32::from_le_bytes(raw_drop[6..10].try_into().unwrap());
+                        let amount = u32::from_le_bytes(raw_drop[10..14].try_into().unwrap());
                         assert!(
                             amount > 0
                                 && (item == 0
