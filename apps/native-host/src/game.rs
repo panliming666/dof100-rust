@@ -1537,6 +1537,104 @@ fn run_ordinary_three(
     Ok(true)
 }
 
+/// Source C40 is runtime-only. C41 commits one canonical coin deduction,
+/// then adopts the saved role and the life flag before any publication.
+/// Admit only explicitly supported ordinary base maps; party/special routes
+/// need their own target membership and allowance authorities.
+fn run_ordinary_life(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now: i64,
+) -> io::Result<bool> {
+    if !ordinary_card_scope(session) {
+        return Ok(false);
+    }
+    let selected = session
+        .selected
+        .as_ref()
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let current_owner = ordinary_card_owner(session, services)?;
+    let result = if opcode == 40 {
+        crate::tutorial_life::plan40(selected, &session.room_runtime, current_owner, body)
+            .map_err(db)?
+    } else {
+        let previous = session
+            .owner_snapshot
+            .as_ref()
+            .ok_or_else(|| db(StoreError::InvalidRecord))?;
+        let logical =
+            crate::selection_switch::source_selected_runtime(previous, selected).map_err(db)?;
+        let result =
+            crate::tutorial_life::plan41(&logical, &session.room_runtime, current_owner, body, now)
+                .map_err(db)?;
+        if result.character.state_json != logical.state_json {
+            // The source raw C41 commit sees its retained logical row and
+            // hidden pool token; never reproject an old selection with a new pool.
+            let snapshot = services
+                .store
+                .account_snapshot(&selected.account_id)
+                .map_err(db)?;
+            let fixed_revision =
+                crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)
+                    .map_err(db)?;
+            let current = session
+                .roster_authority
+                .get(&selected.id)
+                .is_some_and(|view| view.fixed_revision == fixed_revision)
+                && crate::ordinary3_card_session::selected_matches_current(&snapshot, &logical)
+                    .map_err(db)?;
+            if !current {
+                send(writer, 1, 41, &[0, 0, 0])?;
+                return Ok(true);
+            }
+            let physical = crate::selection_switch::source_selected_physical(previous, &logical)
+                .map_err(db)?;
+            let candidate = crate::ordinary3_pickup::commit_candidate(
+                &snapshot,
+                &physical,
+                result.character.state().map_err(db)?,
+                now,
+            )
+            .map_err(db)?;
+            match services.store.save_native_world_stage(
+                &snapshot,
+                &candidate,
+                &snapshot.globals,
+                true,
+            ) {
+                Ok(saved) => {
+                    session.selected = Some(saved.character);
+                    session.adopt_roster_snapshot(&saved.snapshot);
+                    session.owner_snapshot = Some(saved.snapshot);
+                }
+                Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                    // Original CommitCharacterState catches this failure;
+                    // the dead flag and the unspent coins remain retryable.
+                    send(writer, 1, 41, &[0, 0, 0])?;
+                    return Ok(true);
+                }
+                Err(error) => return Err(db(error)),
+            }
+        }
+        result
+    };
+    session.room_runtime = result.runtime;
+    for packet in result.packets {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    Ok(true)
+}
+
 // Only independently implemented ordinary base routes enter the card planner.
 // Quest mazes and special runs keep their own dispatch paths.
 fn ordinary_card_scope(session: &Session) -> bool {
@@ -3592,6 +3690,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 40 | 41 => {
+                    if run_ordinary_life(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )? {
+                        continue;
+                    }
                     let Some(row) = session.selected.as_ref().filter(|_| {
                         crate::tutorial_flags::TUTORIAL_DUNGEONS
                             .contains(&session.room_runtime.dungeon_id)

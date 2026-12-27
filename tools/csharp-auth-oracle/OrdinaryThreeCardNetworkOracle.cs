@@ -96,7 +96,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 cases.Add(new{Name=$"ordinary3-card-network-{variant}",Variant=variant,FixtureKind="actual-six-room-clear-46-69-70",KillerCommands=killed,JourneyVisible=variant==3,PickupRules=fixture.Store.OperatingRules().Pickup,EntrySeed=entrySeed,Setup=setup,Initial=initial,Commands=commands,Final=View(),TrustedDeadlineAdvance=variant==1,InjectedGroundAuthority=variant==3?new{Key=60000,Scene=60000,Item=0,Count=1}:null});
             }finally{TitleFault(sql,seed.Id,false);s.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype),MailCases=await ReadMail(connection,log,output,prototype),MasteryHost=await ReadMasteryHost(connection,log,output,prototype),TobyHost=await ReadTobyHost(connection,log,output,prototype),LoadingLifecycle=await ReadLoadingLifecycle(connection,log,output,prototype),MultiMail=await ReadMultiMail(connection,log,output,prototype),DungeonFive=await ReadDungeonBase(connection,log,output,prototype,5,[0,1,2,3,4,1,6,5,7],50),DungeonSix=await ReadDungeonBase(connection,log,output,prototype,6,[0,1,3,4,2,4,5,6],63),DungeonSixLow=await ReadDungeonLow(connection,log,output,prototype,6),DungeonSeven=await ReadDungeonBase(connection,log,output,prototype,7,[0,1,2,1,3,4,5,6],52),DungeonSevenLow=await ReadDungeonLow(connection,log,output,prototype,7),DungeonEight=await ReadDungeonBase(connection,log,output,prototype,8,[0,1,2,1,3,4,5,6],61),DungeonEightLow=await ReadDungeonLow(connection,log,output,prototype,8),DungeonNine=await ReadDungeonBase(connection,log,output,prototype,9,[0,1,2,1,3,4,5,6],55),DungeonNineLow=await ReadDungeonLow(connection,log,output,prototype,9),DungeonNineFatigue=await ReadDungeonLow(connection,log,output,prototype,9,true)};
+        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype),MailCases=await ReadMail(connection,log,output,prototype),MasteryHost=await ReadMasteryHost(connection,log,output,prototype),TobyHost=await ReadTobyHost(connection,log,output,prototype),LoadingLifecycle=await ReadLoadingLifecycle(connection,log,output,prototype),OrdinaryLife=await ReadOrdinaryLife(connection,log,output,prototype),MultiMail=await ReadMultiMail(connection,log,output,prototype),DungeonFive=await ReadDungeonBase(connection,log,output,prototype,5,[0,1,2,3,4,1,6,5,7],50),DungeonSix=await ReadDungeonBase(connection,log,output,prototype,6,[0,1,3,4,2,4,5,6],63),DungeonSixLow=await ReadDungeonLow(connection,log,output,prototype,6),DungeonSeven=await ReadDungeonBase(connection,log,output,prototype,7,[0,1,2,1,3,4,5,6],52),DungeonSevenLow=await ReadDungeonLow(connection,log,output,prototype,7),DungeonEight=await ReadDungeonBase(connection,log,output,prototype,8,[0,1,2,1,3,4,5,6],61),DungeonEightLow=await ReadDungeonLow(connection,log,output,prototype,8),DungeonNine=await ReadDungeonBase(connection,log,output,prototype,9,[0,1,2,1,3,4,5,6],55),DungeonNineLow=await ReadDungeonLow(connection,log,output,prototype,9),DungeonNineFatigue=await ReadDungeonLow(connection,log,output,prototype,9,true)};
     }
 
     // Test-only observation: a nontransactional counter retains proof that the
@@ -189,6 +189,79 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
             }finally{Fault(false);Disconnect();}
         }
         Console.WriteLine("CSHARP_ORDINARY3_CARD_MAIL_RELOG_SOURCE_PASS families=2 actual-kills=64 document-failure=true confirm-failure=true repeated-card=true fresh-server-relog=true");return cases;
+    }
+
+    private static async Task<object> ReadOrdinaryLife(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();
+        for(int variant=0;variant<3;variant++){
+            uint dungeon=variant==1?9u:3u;
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-life-{variant}"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var seed=NativeOrdinaryThreeCardClaimOracle.Seed(fixture.Store,prototype,1);var state=JsonNode.Parse(seed.StateJson)!.AsObject();
+            if(variant==0)state["inventory"]=new JsonArray(new JsonArray(1,1,1),new JsonArray(14,1,1),new JsonArray(363,3033,23));
+            else if(variant==2)state["inventory"]=new JsonArray(new JsonArray(1,1,1));
+            seed=(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!.Invoke(fixture.Store,[seed,state.ToJsonString()])??throw new InvalidDataException("Original ordinary life seed rejected");
+            var origin=new{SelectedId=seed.Id,Rows=Roster(sql,seed.AccountId),World=World(sql),Revision=Revision(sql),Mailbox=Document(fixture.Store),DocumentRevision=Revision(sql,true)};
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());var stream=new LoadFaultStream();
+            GameSession NewSession()=>new(){Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            var session=NewSession();
+            byte[] Select()=>BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==seed.Id)));
+            void Disconnect(){session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);}
+            void Restart(){Disconnect();stream.Dispose();stream=new LoadFaultStream();game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());session=NewSession();}
+            CharRow Row()=>Roster(sql,seed.AccountId).Single(r=>r.Id==seed.Id);
+            long Coins(CharRow row)=>CharStore.GetInventory(row).Where(e=>e.ItemId==1).Sum(e=>e.Count);
+            JsonElement View()=>JsonSerializer.SerializeToElement(new{Physical=Row(),Revision=Revision(sql),World=World(sql),DocumentRevision=Revision(sql,true),Mailbox=Document(fixture.Store),Runtime=NativeRoomLoadingOracle.View(session),PaidRevivalTicks=session.PaidRevivalEntry.UtcTicks,Coins=Coins(Row())});
+            var steps=new List<JsonElement>();
+            async Task<JsonElement> Step(string name,ushort op,byte[] body,bool fault=false){
+                var before=View();stream.Reset();int attempts=0;string? error=null;
+                if(fault){BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");BoundarySql(sql,"CREATE TABLE card_boundary_attempts(marker INT NOT NULL) ENGINE=MyISAM");BoundaryFault(sql,true);}
+                try{await(Task)typeof(GameServer).GetMethod("DispatchAsync",Private)!.Invoke(game,[stream,session,"ordinary-life",op,body])!;}catch(Exception ex)when(fault){error=ex.GetBaseException().GetType().Name;}
+                finally{if(fault){attempts=Attempts(sql);BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");}}
+                var result=JsonSerializer.SerializeToElement(new{Name=name,Opcode=op,Body=body,Before=before,After=View(),Frames=stream.Frames.ToArray(),SqlAttempts=attempts,Error=error});steps.Add(result);
+                if(fault&&(attempts!=1||error!=null))throw new InvalidDataException("Original SpendRevivalCoin must catch one actual SQL rejection");
+                return result;
+            }
+            void NoWrite(JsonElement step){var before=step.GetProperty("Before");var after=step.GetProperty("After");if(before.GetProperty("Physical").GetRawText()!=after.GetProperty("Physical").GetRawText()||before.GetProperty("Revision").GetInt64()!=after.GetProperty("Revision").GetInt64()||before.GetProperty("DocumentRevision").GetInt64()!=after.GetProperty("DocumentRevision").GetInt64())throw new InvalidDataException("Original ordinary life no-write boundary changed authority");}
+            async Task Reject(string name,byte[] body,bool fault=false){var step=await Step(name,41,body,fault);NoWrite(step);if(!stream.Frames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==41&&f.AsSpan(16).SequenceEqual(new byte[3])))throw new InvalidDataException("Original invalid self-revival must reject with ACK41 zero");}
+            async Task Death(string name){NoWrite(await Step(name,40,new byte[6]));if(!session.PlayerDead||!stream.Frames.Any(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==32&&f.AsSpan(16).SequenceEqual(new byte[]{(byte)seed.Id,(byte)(seed.Id>>8),0,0})))throw new InvalidDataException("Original ordinary death did not adopt and publish life32");}
+            async Task Revive(string name){var step=await Step(name,41,BitConverter.GetBytes((ushort)seed.Id));var before=step.GetProperty("Before");var after=step.GetProperty("After");if(session.PlayerDead||session.PaidRevivalEntry!=session.DungeonEnteredAt||after.GetProperty("Coins").GetInt64()!=before.GetProperty("Coins").GetInt64()-1||after.GetProperty("Revision").GetInt64()!=before.GetProperty("Revision").GetInt64()+1||!stream.Frames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==41&&f.AsSpan(16).SequenceEqual(new byte[]{1,(byte)seed.Id,(byte)(seed.Id>>8),0})))throw new InvalidDataException("Original ordinary self-revival must consume exactly one actual coin");}
+            try{
+                await Step("select",4,Select());await Step("town",1715,[]);await Step("area",36,[38,0,0,0,1,194,1,234,0,5]);await Step("movement",35,[194,1,74,1,2,0,0]);await Step("gate",36,[38,0,0,0,2,44,1,250,0,5]);
+                await Step("entry",16,[(byte)dungeon,0,0,0,0]);NoWrite(await Step("death-before-load",40,new byte[6]));if(session.PlayerDead||stream.Frames.Count!=0)throw new InvalidDataException("Original novice loading death must remain silent");
+                await Step("load",37,[]);
+                if(variant<2){
+                    long count=Coins(Row());if(count!=(variant==0?2:0))throw new InvalidDataException("Original life fixture coin balance wrong");
+                    await Reject("alive-reject",BitConverter.GetBytes((ushort)seed.Id));NoWrite(await Step("malformed-death",40,new byte[5]));if(session.PlayerDead||stream.Frames.Count!=0)throw new InvalidDataException("Original malformed death must remain silent");
+                    await Death("death");await Death("repeat-death");
+                    NoWrite(await Step("death-reload",37,[]));if(!session.PlayerDead)throw new InvalidDataException("Original repeated loading changed dead player");
+                    foreach(var actor in Packets.BaseRoomMonsters(session.MapId)){
+                        var beforeKill=Row();await Step("dead-kill",39,BitConverter.GetBytes((uint)actor.Item1));
+                        if(!session.PlayerDead||CharStore.GetExp(Row())<=CharStore.GetExp(beforeKill)||!session.KilledByMap[session.MapId].Contains(actor.Item1)||!JsonNode.DeepEquals(JsonNode.Parse(Row().StateJson)?["durability"],JsonNode.Parse(beforeKill.StateJson)?["durability"]))throw new InvalidDataException("Original ordinary dead player can report the actual actor but may not incur first-kill wear");
+                    }
+                    var nextMap=Packets.DungeonRooms(dungeon)[1];Packets.TryOrdinaryRoomCoordinates(dungeon,1,nextMap,out var x,out var y);var beforeMap=session.MapId;
+                    NoWrite(await Step("dead-door",45,[x,y]));if(session.MapId!=beforeMap)throw new InvalidDataException("Original death guard allowed movement after clearing the room");
+                    await Reject("wrong-target",BitConverter.GetBytes((ushort)(seed.Id+1)));await Reject("bad-target-body",[0]);
+                    if(variant==0){
+                        await Reject("revive-sql-rejected",BitConverter.GetBytes((ushort)seed.Id),true);if(!session.PlayerDead||Coins(Row())!=2)throw new InvalidDataException("Original SQL rejection lost coin or dead flag");
+                        await Revive("revive-first");await Reject("repeat-alive",BitConverter.GetBytes((ushort)seed.Id));await Death("second-death");await Revive("revive-second");await Death("third-death");
+                    }
+                    await Reject("no-coin",BitConverter.GetBytes((ushort)seed.Id));if(!session.PlayerDead||Coins(Row())!=0)throw new InvalidDataException("Original no coin must preserve death");
+                }else{
+                    int killed=0;
+                    foreach(int index in new[]{0,1,3,4,2,4,5}){uint map=Packets.DungeonRooms(3)[index];if(session.MapId!=map){Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);await Step("move",45,[x,y]);await Step("load",37,[]);}
+                        foreach(var actor in Packets.BaseRoomMonsters(map)){if(session.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor.Item1))continue;
+                            if(killed==31)await Death("boss-death");await Step(killed==31?"boss-last-kill":"kill",39,BitConverter.GetBytes((uint)actor.Item1));killed++;}}
+                    if(killed!=32||!session.SettlementStarted||session.PlayerDead||Coins(Row())!=1||session.PaidRevivalEntry==session.DungeonEnteredAt||!stream.Frames.Any(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==32&&f.AsSpan(16).SequenceEqual(new byte[]{(byte)seed.Id,(byte)(seed.Id>>8),1,0}))||!stream.Frames.Any(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==31))throw new InvalidDataException("Original ordinary boss clear must revive dead player free before result");
+                    NoWrite(await Step("death-after-clear",40,new byte[6]));if(session.PlayerDead||stream.Frames.Count!=0)throw new InvalidDataException("Original C40 after clear must be silent");
+                    await Reject("revive-after-clear",BitConverter.GetBytes((ushort)seed.Id));await Step("settle",46,[]);
+                }
+                await Step("exit",42,[]);if(session.Phase!="Town")throw new InvalidDataException("Original ordinary life exit failed");
+                await Reject("town-revive",BitConverter.GetBytes((ushort)seed.Id));NoWrite(await Step("town-death",40,new byte[6]));
+                long final=Coins(Row());Restart();await Step("restart-select",4,Select());if(Coins(Row())!=final||session.PlayerDead)throw new InvalidDataException("Original fresh login lost paid balance or retained dead run");
+                await Reject("restart-revive",BitConverter.GetBytes((ushort)seed.Id));
+                cases.Add(new{Variant=variant,Dungeon=dungeon,EntrySeed=origin,Steps=steps,Now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()});
+            }finally{BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");Disconnect();stream.Dispose();}
+        }
+        Console.WriteLine("CSHARP_ORDINARY_LIFE_SOURCE_PASS maps=3,9 paid-coins=2 split-coins=true SQL-reject-retry=true dead-kill-no-wear=true no-coins=true clear-free-revive=true old-run-reject=true relog=true");return cases;
     }
 
     private sealed class LoadFaultStream:MemoryStream {
