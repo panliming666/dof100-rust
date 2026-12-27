@@ -416,11 +416,11 @@ impl ReconcileCatalog {
         row: &CharacterRecord,
         grow: u8,
         skills: &mut Vec<LearnedSkill>,
-        shared: &[LearnedSkill],
-        floors: &[LearnedSkill],
+        views: (&[LearnedSkill], &[LearnedSkill]),
         spent: i64,
         discount: bool,
     ) -> i64 {
+        let (shared, floors) = views;
         let awakening = self.awakening(row.job, grow);
         let protected = |id| id == self.basic_attack || id == awakening || expert_skill(id);
         let level = i32::from(row.level);
@@ -548,11 +548,10 @@ impl ReconcileCatalog {
         id: i32,
         def: &SkillDef,
         target: i32,
-        skills: &mut Vec<LearnedSkill>,
-        spent: &mut i64,
         discount: bool,
-        trimmed: &mut BTreeSet<i32>,
+        state: (&mut Vec<LearnedSkill>, &mut i64, &mut BTreeSet<i32>),
     ) {
+        let (skills, spent, trimmed) = state;
         let Some(skill) = skills.iter().find(|s| s.id == id).cloned() else {
             return;
         };
@@ -709,8 +708,7 @@ pub fn reconcile_growth(
             row,
             grow,
             &mut skills,
-            &data.initial(row.job, 0, level)?,
-            &floors,
+            (&data.initial(row.job, 0, level)?, &floors),
             balance,
             discount,
         );
@@ -738,10 +736,8 @@ pub fn reconcile_growth(
                 skill.id,
                 &def,
                 rank(&floors, skill.id).max(def.cap(level)),
-                &mut skills,
-                &mut balance,
                 discount,
-                &mut trimmed,
+                (&mut skills, &mut balance, &mut trimmed),
             );
         }
         loop {
@@ -770,10 +766,8 @@ pub fn reconcile_growth(
                         id,
                         &def,
                         rank(&floors, id),
-                        &mut skills,
-                        &mut balance,
                         discount,
-                        &mut trimmed,
+                        (&mut skills, &mut balance, &mut trimmed),
                     );
                     break;
                 }
