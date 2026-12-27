@@ -209,7 +209,7 @@ fn bag_full(
     row: &CharacterRecord,
     now: i64,
 ) -> Result<bool, StoreError> {
-    let source = crate::inventory::runtime_row(snapshot, row, now)?;
+    let source = inventory_view(snapshot, row, now)?;
     let rows = crate::tutorial_flags::inventory(&source.state()?, now);
     let slots = rows.iter().map(|r| r.0).collect::<BTreeSet<_>>();
     if slots.len() != rows.len() {
@@ -218,6 +218,38 @@ fn bag_full(
     let state = row.state()?;
     Ok((9..=40 + crate::tutorial_flags::expansion(&state))
         .all(|slot| slots.contains(&slot) || crate::tutorial_flags::locked(&state, slot)))
+}
+fn inventory_view(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<CharacterRecord, StoreError> {
+    let physical = physical_inventory_row(snapshot, row)?;
+    crate::inventory::runtime_row(snapshot, &physical, now)
+}
+fn physical_inventory_row(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+) -> Result<CharacterRecord, StoreError> {
+    // Selected may already contain the positive account-material view, while
+    // stored rows do not. Only undo a present view before inventory projection.
+    let projected = row
+        .state()?
+        .get("inventory")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| {
+            rows.iter().any(|raw| {
+                raw.as_array()
+                    .and_then(|cells| cells.first())
+                    .and_then(Value::as_i64)
+                    .is_some_and(|slot| (363..=374).contains(&slot))
+            })
+        });
+    if projected {
+        crate::selection_switch::source_selected_physical(snapshot, row)
+    } else {
+        Ok(row.clone())
+    }
 }
 fn receipt_state(mut state: Value, key: &str, reserve: bool) -> Result<Value, StoreError> {
     if !reserve
@@ -291,7 +323,8 @@ fn proposal(
         pending.insert(key.to_owned(), json!(item));
         state
     } else {
-        let Some(state) = receive_gear(snapshot, row, i64::from(item), now)? else {
+        let physical = physical_inventory_row(snapshot, row)?;
+        let Some(state) = receive_gear(snapshot, &physical, i64::from(item), now)? else {
             return Ok(None);
         };
         state
@@ -605,7 +638,7 @@ fn plan71_stage(
             out.runtime.dungeon_entered_at_ticks
         );
         let before = crate::tutorial_flags::inventory(
-            &crate::inventory::runtime_row(snapshot, selected, context.now)?.state()?,
+            &inventory_view(snapshot, selected, context.now)?.state()?,
             context.now,
         );
         let mut saved = false;
@@ -699,7 +732,7 @@ fn plan71_stage(
                 deliver(snapshot, &mut out, context)?;
             }
         }
-        let source = crate::inventory::runtime_row(snapshot, &out.character, context.now)?;
+        let source = inventory_view(snapshot, &out.character, context.now)?;
         let rows = crate::tutorial_flags::inventory(&source.state()?, context.now);
         let granted = rows
             .into_iter()
