@@ -18,7 +18,6 @@ use crate::{
     tutorial_combat::{CombatEntropy, character_mastery, expert_level_packet},
 };
 use serde_json::Value;
-use std::future::Future;
 
 #[derive(Clone)]
 pub struct OrdinarySessionState {
@@ -97,22 +96,20 @@ fn adopt(state: &mut OrdinarySessionState, saved: PreparedSessionCommand) {
     state.snapshot = saved.snapshot;
     state.character = saved.character;
 }
-async fn publish<P, F>(
+fn publish<P>(
     result: &mut OrdinarySessionResult,
     stage: OrdinaryStage,
     packets: Vec<EntryPacket>,
     publisher: &mut P,
 ) -> Result<(), OrdinaryServiceFault>
 where
-    P: FnMut(OrdinaryPublication) -> F,
-    F: Future<Output = Result<(), StoreError>>,
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
 {
     publisher(OrdinaryPublication {
         stage,
         state: result.state.clone(),
         packets,
     })
-    .await
     .map_err(|error| failure(stage, error))
 }
 fn load_auction(
@@ -140,7 +137,7 @@ fn load_auction(
     Ok(())
 }
 
-pub async fn execute<P, F, C>(
+pub fn execute<P, C>(
     store: &NativeMysqlStore,
     state: OrdinarySessionState,
     context: &OrdinaryCommandContext<'_>,
@@ -148,13 +145,12 @@ pub async fn execute<P, F, C>(
     publisher: P,
 ) -> OrdinarySessionResult
 where
-    P: FnMut(OrdinaryPublication) -> F,
-    F: Future<Output = Result<(), StoreError>>,
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
-    execute_inner(store, state, context, None, clock, publisher).await
+    execute_inner(store, state, context, None, clock, publisher)
 }
-pub async fn execute_observed<P, F, C>(
+pub fn execute_observed<P, C>(
     store: &NativeMysqlStore,
     state: OrdinarySessionState,
     context: &OrdinaryCommandContext<'_>,
@@ -163,13 +159,12 @@ pub async fn execute_observed<P, F, C>(
     publisher: P,
 ) -> OrdinarySessionResult
 where
-    P: FnMut(OrdinaryPublication) -> F,
-    F: Future<Output = Result<(), StoreError>>,
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
-    execute_inner(store, state, context, Some(observed), clock, publisher).await
+    execute_inner(store, state, context, Some(observed), clock, publisher)
 }
-async fn execute_inner<P, F, C>(
+fn execute_inner<P, C>(
     store: &NativeMysqlStore,
     state: OrdinarySessionState,
     context: &OrdinaryCommandContext<'_>,
@@ -178,8 +173,7 @@ async fn execute_inner<P, F, C>(
     mut publisher: P,
 ) -> OrdinarySessionResult
 where
-    P: FnMut(OrdinaryPublication) -> F,
-    F: Future<Output = Result<(), StoreError>>,
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
     let before = state.character.clone();
@@ -209,24 +203,20 @@ where
             &mut clock,
             &mut publisher,
         )
-        .await
     } else if context.opcode == 43 {
-        pickup(store, &mut result, context, &mut clock, &mut publisher).await
+        pickup(store, &mut result, context, &mut clock, &mut publisher)
     } else {
         Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))
     };
     let completed = match completed {
-        Ok(()) if context.current_owner => {
-            suffix(
-                store,
-                &mut result,
-                &before,
-                context,
-                &mut clock,
-                &mut publisher,
-            )
-            .await
-        }
+        Ok(()) if context.current_owner => suffix(
+            store,
+            &mut result,
+            &before,
+            context,
+            &mut clock,
+            &mut publisher,
+        ),
         other => other,
     };
     if let Err(error) = completed {
@@ -236,7 +226,7 @@ where
     result
 }
 
-async fn combat<P, F, C>(
+fn combat<P, C>(
     store: &NativeMysqlStore,
     result: &mut OrdinarySessionResult,
     context: &OrdinaryCommandContext<'_>,
@@ -245,8 +235,7 @@ async fn combat<P, F, C>(
     publisher: &mut P,
 ) -> Result<(), OrdinaryServiceFault>
 where
-    P: FnMut(OrdinaryPublication) -> F,
-    F: Future<Output = Result<(), StoreError>>,
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
     let before = result.state.character.clone();
@@ -287,14 +276,14 @@ where
         .position(|p| p.class == 0 && p.opcode == 37)
     else {
         result.state.runtime = planned.runtime;
-        return publish(result, OrdinaryStage::Ground38, planned.packets, publisher).await;
+        return publish(result, OrdinaryStage::Ground38, planned.packets, publisher);
     };
     // Kills and new ground objects exist when N38 is published. Confirmed dead
     // sets and settlement completion are still the old values at this point.
     result.state.runtime.kills = planned.runtime.kills;
     result.state.runtime.ground_drops = planned.runtime.ground_drops.clone();
     let prefix = planned.packets.drain(..experience_at).collect();
-    publish(result, OrdinaryStage::Ground38, prefix, publisher).await?;
+    publish(result, OrdinaryStage::Ground38, prefix, publisher)?;
 
     let attempted = if before.level >= 100 {
         crate::tutorial_combat::monster_experience(
@@ -332,11 +321,10 @@ where
         OrdinaryStage::Experience37,
         experience_packets,
         publisher,
-    )
-    .await?;
+    )?;
     result.state.runtime.room_kills = planned.runtime.room_kills.clone();
     result.state.runtime.killed_by_map = planned.runtime.killed_by_map.clone();
-    publish(result, OrdinaryStage::KilledAdopted, Vec::new(), publisher).await?;
+    publish(result, OrdinaryStage::KilledAdopted, Vec::new(), publisher)?;
 
     let first = result
         .state
@@ -364,7 +352,7 @@ where
             Ok((saved, packets)) => {
                 adopt(&mut result.state, saved);
                 if !packets.is_empty() {
-                    publish(result, OrdinaryStage::Wear14, packets, publisher).await?;
+                    publish(result, OrdinaryStage::Wear14, packets, publisher)?;
                 }
             }
             Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
@@ -375,12 +363,12 @@ where
     }
     result.state.runtime = planned.runtime;
     if !planned.packets.is_empty() {
-        publish(result, OrdinaryStage::RoomClear, planned.packets, publisher).await?;
+        publish(result, OrdinaryStage::RoomClear, planned.packets, publisher)?;
     }
     Ok(())
 }
 
-async fn pickup<P, F, C>(
+fn pickup<P, C>(
     store: &NativeMysqlStore,
     result: &mut OrdinarySessionResult,
     context: &OrdinaryCommandContext<'_>,
@@ -388,8 +376,7 @@ async fn pickup<P, F, C>(
     publisher: &mut P,
 ) -> Result<(), OrdinaryServiceFault>
 where
-    P: FnMut(OrdinaryPublication) -> F,
-    F: Future<Output = Result<(), StoreError>>,
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
     let now = clock();
@@ -438,7 +425,7 @@ where
         }
     }
     result.state.runtime = plan.runtime;
-    publish(result, OrdinaryStage::PickedAdopted, Vec::new(), publisher).await?;
+    publish(result, OrdinaryStage::PickedAdopted, Vec::new(), publisher)?;
     if let Some(item) = plan.journey_item_trigger
         && context.current_owner
         && context.journey_visible
@@ -489,10 +476,10 @@ where
             }
         }
     }
-    publish(result, OrdinaryStage::Core43, plan.packets, publisher).await
+    publish(result, OrdinaryStage::Core43, plan.packets, publisher)
 }
 
-async fn suffix<P, F, C>(
+fn suffix<P, C>(
     store: &NativeMysqlStore,
     result: &mut OrdinarySessionResult,
     before: &CharacterRecord,
@@ -501,17 +488,16 @@ async fn suffix<P, F, C>(
     publisher: &mut P,
 ) -> Result<(), OrdinaryServiceFault>
 where
-    P: FnMut(OrdinaryPublication) -> F,
-    F: Future<Output = Result<(), StoreError>>,
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
     if before.level < 100 && result.state.character.level >= 100 {
-        mail(store, result, clock, publisher).await?;
+        mail(store, result, clock, publisher)?;
     }
     if let Some(packet) = expert_level_packet(before, &result.state.character)
         .map_err(|error| failure(OrdinaryStage::Expert205, error))?
     {
-        publish(result, OrdinaryStage::Expert205, vec![packet], publisher).await?;
+        publish(result, OrdinaryStage::Expert205, vec![packet], publisher)?;
     }
     let now = clock();
     if context.arad_refresh_at > 0 && now >= context.arad_refresh_at {
@@ -561,8 +547,7 @@ where
             OrdinaryStage::AdventurePublish,
             challenges,
             publisher,
-        )
-        .await?;
+        )?;
     }
     result.state.adventure.challenges = post.cache.challenges.clone();
     for packet in packets {
@@ -577,8 +562,7 @@ where
             OrdinaryStage::AdventurePublish,
             vec![packet],
             publisher,
-        )
-        .await?;
+        )?;
         if progress {
             result.state.adventure.progress = post.cache.progress.clone();
         }
@@ -587,15 +571,14 @@ where
     Ok(())
 }
 
-async fn mail<P, F, C>(
+fn mail<P, C>(
     store: &NativeMysqlStore,
     result: &mut OrdinarySessionResult,
     clock: &mut C,
     publisher: &mut P,
 ) -> Result<(), OrdinaryServiceFault>
 where
-    P: FnMut(OrdinaryPublication) -> F,
-    F: Future<Output = Result<(), StoreError>>,
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
     if result
@@ -682,8 +665,7 @@ where
                 compressed: false,
             }],
             publisher,
-        )
-        .await?;
+        )?;
     }
     Ok(())
 }
