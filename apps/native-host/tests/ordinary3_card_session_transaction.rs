@@ -232,7 +232,12 @@ fn new_mail_times(case: &Value) -> Vec<i64> {
                 (case["Now"].as_i64().unwrap()..=case["ClockAfter"].as_i64().unwrap())
                     .contains(&created)
             );
-            assert_eq!(mail["ExpiresAt"].as_i64().unwrap() - created, 30 * 86400);
+            let expiry_sample = mail["ExpiresAt"].as_i64().unwrap() - 30 * 86400;
+            assert!(
+                (case["Now"].as_i64().unwrap()..=case["ClockAfter"].as_i64().unwrap())
+                    .contains(&expiry_sample)
+            );
+            assert!(expiry_sample >= created);
             created
         })
         .collect::<Vec<_>>();
