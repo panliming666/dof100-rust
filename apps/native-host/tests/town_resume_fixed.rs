@@ -497,28 +497,130 @@ fn source_town_resume_fixed() {
     compare(&frames, &e["Frames"], "RST reconnect");
     back.exchange(7, &[]);
     let reset = json!({"Role":id,"Body":e["Body"],"Before":before,"After":after,"Reconnect":reconnect,"Frames":enc(&frames),"Blocked":blocked});
+    let mut offline_cases = Vec::new();
+    let mut offline_mutation = None;
+    for e in source["OfflineCases"].as_array().unwrap() {
+        let owner = e["Account"].as_str().unwrap();
+        let id = e["Role"].as_u64().unwrap() as u16;
+        let mut c = connect(auth_addr, game_addr, session(&source, owner));
+        select(&mut c, 0);
+        let frames = scope(&c.exchange(36, &decode(&source["Cases"][0]["Body"])));
+        compare(&frames, &e["Scene"], owner);
+        if owner == "offaba" {
+            offline_mutation = Some(external_mutation(&mut c, &mut sql, &source, owner));
+        }
+        let before_walk = snapshot(&mut sql);
+        let motion = c.exchange(35, &decode(&e["Body"]));
+        compare(&motion, &e["MoveFrames"], owner);
+        let before = snapshot(&mut sql);
+        assert_eq!(before, before_walk, "C35 pure runtime");
+        let fault = e["Fault"] == true;
+        if fault {
+            trigger(&mut sql, id, false);
+        }
+        c.stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let err = c
+            .try_frame()
+            .expect_err("actual native server closed after disconnect cleanup");
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+        drop(c);
+        if fault {
+            sql.query_drop("DROP TRIGGER fixed_resume_fault").unwrap();
+        }
+        let after = snapshot(&mut sql);
+        assert_eq!(
+            character(&after, id).state().unwrap(),
+            character(&e["After"], id).state().unwrap()
+        );
+        let label = format!("{owner}-return");
+        let mut q = connect(auth_addr, game_addr, session(&source, &label));
+        select(&mut q, 0);
+        let restore_before = snapshot(&mut sql);
+        let restore = scope(&q.exchange(36, &decode(&source["Cases"][0]["Body"])));
+        compare(&restore, &e["RestoreFrames"], owner);
+        let restore_after = snapshot(&mut sql);
+        offline_cases.push(json!({"Account":owner,"Role":id,"Saved":e["Saved"],"Fault":fault,"Body":e["Body"],"Scene":enc(&frames),"MoveFrames":enc(&motion),"BeforeWalk":before_walk,"Before":before,"After":after,"RestoreBefore":restore_before,"RestoreAfter":restore_after,"RestoreFrames":enc(&restore)}));
+        q.exchange(7, &[]);
+    }
+    let mut entry_cases = Vec::new();
+    let mut active: Option<Client> = None;
+    let mut last_owner = "";
+    for e in source["EntryCases"].as_array().unwrap() {
+        let owner = e["Account"].as_str().unwrap();
+        let id = e["Role"].as_u64().unwrap() as u16;
+        if last_owner != owner {
+            if let Some(mut c) = active.take() {
+                c.exchange(7, &[]);
+            }
+            let mut c = connect(auth_addr, game_addr, session(&source, owner));
+            select(&mut c, 0);
+            let scene = scope(&c.exchange(36, &decode(&e["AreaBody"])));
+            compare(&scene, &e["Scene"], owner);
+            let motion = c.exchange(35, &decode(&e["WalkBody"]));
+            compare(&motion, &e["Motion"], owner);
+            active = Some(c);
+            last_owner = owner;
+        }
+        let c = active.as_mut().unwrap();
+        if e["Return"] == true {
+            c.exchange(7, &[]);
+            select(c, 0);
+            let before = snapshot(&mut sql);
+            let frames = scope(&c.exchange(36, &decode(&e["Body"])));
+            compare(&frames, &e["Frames"], "entry return");
+            let after = snapshot(&mut sql);
+            entry_cases.push(json!({"Account":owner,"Role":id,"Return":true,"Body":e["Body"],"Before":before,"After":after,"Frames":enc(&frames)}));
+            continue;
+        }
+        let before = snapshot(&mut sql);
+        let fault = e["Fault"] == true;
+        if fault {
+            sql.query_drop("CREATE TRIGGER entry_fatigue_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NOT (JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.fatigue')<=>JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.fatigue')) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual entry fatigue failure'; END IF; END").unwrap();
+        }
+        let frames = c.exchange(16, &decode(&e["Body"]));
+        if fault {
+            sql.query_drop("DROP TRIGGER entry_fatigue_fault").unwrap();
+        }
+        compare(&frames, &e["Frames"], owner);
+        let after = snapshot(&mut sql);
+        assert_eq!(
+            character(&after, id).state().unwrap(),
+            character(&e["After"], id).state().unwrap()
+        );
+        entry_cases.push(json!({"Account":owner,"Role":id,"Index":e["Index"],"Fault":fault,"Body":e["Body"],"Before":before,"After":after,"Frames":enc(&frames)}));
+    }
+    if let Some(mut c) = active.take() {
+        c.exchange(7, &[]);
+    }
+    assert_eq!(offline_cases.len(), 3);
+    assert_eq!(entry_cases.len(), 5);
     drop(back);
     drop(game);
     drop(auth);
     assert_eq!(cases.len(), 18);
     assert_eq!(mutations.len(), 13);
     assert_eq!(cargo_cases.len(), 5);
-    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Mutations":mutations,"CargoCases":cargo_cases,"Reset":reset});
+    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Mutations":mutations,"CargoCases":cargo_cases,"Reset":reset,"OfflineCases":offline_cases,"OfflineMutation":offline_mutation,"EntryCases":entry_cases});
     std::fs::write(
         std::env::var("RUST_TOWN_RESUME_FIXED_EVIDENCE").unwrap(),
         serde_json::to_vec(&evidence).unwrap(),
     )
     .unwrap();
     println!("NATIVE_TOWN_RESUME_FIXED_PASS cases=18 mutations=13 cargo=5 reset=1");
+    println!("NATIVE_TOWN_RESUME_EXIT_PASS offline=3 entry=3 return=2");
 }
 
 fn external_mutation(c: &mut Client, sql: &mut Conn, source: &Value, owner: &str) -> Value {
-    let e = source["Mutations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["Account"] == owner && e.get("Aba").is_some())
-        .unwrap();
+    let e = if owner == "offaba" {
+        &source["OfflineMutation"]
+    } else {
+        source["Mutations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["Account"] == owner && e.get("Aba").is_some())
+            .unwrap()
+    };
     let before = snapshot(sql);
     assert_eq!(pool(&before, owner), pool(&e["Before"], owner));
     external_fixed_write(sql, owner, 1);

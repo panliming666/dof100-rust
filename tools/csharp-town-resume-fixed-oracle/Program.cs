@@ -31,7 +31,7 @@ int day=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|Bind
 
 
 var roles=new Dictionary<string,List<CharRow>>();
-foreach(string owner in new[]{"current","changed","aba","fault","reset","own","ownzero","ownfault","ownstale","ownaba"})
+foreach(string owner in new[]{"current","changed","aba","fault","reset","own","ownzero","ownfault","ownstale","ownaba","offline","offfault","offaba"})
 {
     if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("Source account");
     var list=roles[owner]=new List<CharRow>();
@@ -46,6 +46,13 @@ foreach(string owner in new[]{"current","changed","aba","fault","reset","own","o
     foreach(var (item,count) in grants)
         if(store.AddInventoryItem(owner,list[1].Id,item,count).Row==null)throw new InvalidDataException("Source actual fixed-material grant");
     for(int i=0;i<2;i++){list[i]=store.FindCharacter(list[i].Id)!;if(list[i].FixedMaterialRevision!=3)throw new InvalidDataException("Source original hidden revision3");}
+}
+foreach(string owner in new[]{"entry","entryfault"}){
+    if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("Source entry account");
+    var row=store.CreateCharacter(owner,$"入场{roles.Count:D2}",0,0,0)??throw new InvalidDataException("Source entry role");
+    var state=JsonNode.Parse(row.StateJson)!.AsObject();state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();state["inventory"]=new JsonArray();state["gold"]=100000;state["level"]=20;state["exp"]=CharStore.TotalExpForLevel(20);
+    state["last_public_town"]=JsonSerializer.SerializeToNode(new TownResume(39,0,600,220,5));
+    roles[owner]=new(){(CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),20])??throw new InvalidDataException("Entry role seed")};
 }
 Physical Capture()
 {
@@ -77,7 +84,7 @@ var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
-var sessions=new List<object>();var cases=new List<object>();var mutations=new List<object>();var cargoCases=new List<object>();object? reset=null;
+var sessions=new List<object>();var cases=new List<object>();var mutations=new List<object>();var cargoCases=new List<object>();object? reset=null;var offlineCases=new List<object>();var entryCases=new List<object>();object? offlineMutation=null;
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 void Sql(string statement){using var conn=new MySqlConnection(connection);conn.Open();using var cmd=new MySqlCommand(statement,conn);cmd.ExecuteNonQuery();}
 async Task<NativeClient> Open(string account,string label)
@@ -120,7 +127,7 @@ async Task Select(NativeClient c,string owner){
     var sess=online[roles[owner][0].Id];if(sess.Selected is null||sess.Phase!="Town"||!sess.InLoginRoom)throw new InvalidDataException("Source physical selected "+owner);
     if(!frames.Any(x=>Opcode(x)==13&&x[16]==0))throw new InvalidDataException("Source no bag projection "+owner);
 }
-async Task Mutate(NativeClient c,string owner,bool aba){
+async Task Mutate(NativeClient c,string owner,bool aba,bool offline=false){
     int id=roles[owner][0].Id,sibling=roles[owner][1].Id;
     var before=Capture();var s=online[id];var cached=s.Selected!;
     await gate.WaitAsync();
@@ -133,7 +140,7 @@ async Task Mutate(NativeClient c,string owner,bool aba){
         throw new InvalidDataException("Source exact hidden revision/raw witness "+owner);
     var roster=await c.Exchange(8,[]);if(!roster.Any(f=>Opcode(f)==2)||s.Selected!.FixedMaterialRevision!=cached.FixedMaterialRevision||s.Roster.Single(r=>r.Id==id).FixedMaterialRevision!=current.FixedMaterialRevision)
         throw new InvalidDataException("Source C8 promoted Selected authority "+owner);
-    mutations.Add(new{Account=owner,Aba=aba,Before=before,After=after,SelectedRevision=cached.FixedMaterialRevision,CurrentRevision=current.FixedMaterialRevision,RawEqual=cached.StateJson==current.StateJson,RosterFrames=roster.Where(f=>Opcode(f)==2).ToArray()});
+    var witness=new{Account=owner,Aba=aba,Before=before,After=after,SelectedRevision=cached.FixedMaterialRevision,CurrentRevision=current.FixedMaterialRevision,RawEqual=cached.StateJson==current.StateJson,RosterFrames=roster.Where(f=>Opcode(f)==2).ToArray()};if(offline)offlineMutation=witness;else mutations.Add(witness);
 }
 void Trigger(int id,bool delay){
     string F(string side)=>$"JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT({side}.snapshot_json,'$.StateJson')),'$.last_public_town')";
@@ -200,11 +207,54 @@ try{
     var logs=File.ReadAllText(Path.Combine(dir,"town-resume-fixed-source-log","log","server.log"));if(!logs.Contains("native-send-disconnected opcode=23 account=reset"))throw new InvalidDataException("Source actual N23 RST missing");
     using var back=await Open("reset","reconnect");await Select(back,"reset");var reconnect=Capture();var f2=Scene(await back.Exchange(36,req));
     reset=new{Role=rid,Body=req,Before=beforeReset,After=afterReset,Reconnect=reconnect,Frames=f2,Blocked=true};await back.Exchange(7,[]);
+    byte[] Walk(ushort x,ushort y){var b=new byte[7];BitConverter.GetBytes(x).CopyTo(b,0);BitConverter.GetBytes(y).CopyTo(b,2);b[4]=5;return b;}
+    byte[] Area(uint town,byte a,ushort x,ushort y){var b=new byte[20];BitConverter.GetBytes(town).CopyTo(b,0);b[4]=a;BitConverter.GetBytes(x).CopyTo(b,5);BitConverter.GetBytes(y).CopyTo(b,7);b[9]=5;return b;}
+    foreach(string owner in new[]{"offline","offfault","offaba"}){
+        using var c=await Open(owner,owner);await Select(c,owner);int id=roles[owner][0].Id;
+        var scene=Scene(await c.Exchange(36,req));if(scene.Length!=2||online[id].Town!=54||online[id].Area!=1)throw new InvalidDataException("Source offline scene");
+        if(owner=="offaba")await Mutate(c,owner,true,true);
+        var motion=Walk(1060,494);var beforeWalk=Capture();var moveFrames=await c.Exchange(35,motion);var afterWalk=Capture();
+        var s=online[id];if(s.X!=1060||s.Y!=494||beforeWalk.Revision!=afterWalk.Revision||State(afterWalk,id)["last_public_town"]!["X"]!.GetValue<int>()!=1050)throw new InvalidDataException("Source C35 must only update runtime");
+        long selected=s.Selected!.FixedMaterialRevision;bool fault=owner=="offfault",saved=owner=="offline";
+        if(fault)Trigger(id,false);
+        try{
+            c.Client.Client.Shutdown(SocketShutdown.Send);
+            using var cancellation=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var eof=new byte[1];if(await c.Client.GetStream().ReadAsync(eof,cancellation.Token)!=0)throw new InvalidDataException("Unexpected traffic at source disconnect");
+            await WaitOffline(id);
+        }finally{if(fault)Sql("DROP TRIGGER fixed_resume_fault");}
+        var after=Capture();
+        if(after.Revision-afterWalk.Revision!=(saved?1:0)||State(after,id)["last_public_town"]!["X"]!.GetValue<int>()!=(saved?1060:1050))throw new InvalidDataException("Source disconnect save "+owner);
+        using var q=await Open(owner,owner+"-return");await Select(q,owner);var restoredBefore=Capture();var restore=Scene(await q.Exchange(36,req));var restoredAfter=Capture();
+        if(restore.Length!=2||online[id].Town!=54||online[id].Area!=1)throw new InvalidDataException("Source reselect prior saved town");
+        offlineCases.Add(new{Account=owner,Role=id,Saved=saved,Fault=fault,Body=motion,Scene=scene,MoveFrames=moveFrames,BeforeWalk=beforeWalk,Before=afterWalk,After=after,SelectedRevision=selected,RestoreBefore=restoredBefore,RestoreAfter=restoredAfter,RestoreFrames=restore,Runtime=Runtime(online[id])});await q.Exchange(7,[]);
+    }
+    foreach(string owner in new[]{"entry","entryfault"}){
+        using var c=await Open(owner,owner);int id=roles[owner][0].Id;
+        var pick=await c.Exchange(4,[0,0]);if(!pick.Any(f=>f[0]==1&&Opcode(f)==4&&f[16]==1))throw new InvalidDataException("Original entry selection");
+        byte[] areaBody=Area(38,2,300,250),walk=Walk(320,250),body=[3,0,0,0,0];
+        var scene=Scene(await c.Exchange(36,areaBody));if(scene.Length!=2||online[id].Town!=38||online[id].Area!=2)throw new InvalidDataException("Source ordinary entrance");
+        var motion=await c.Exchange(35,walk);
+        for(int index=0;index<(owner=="entryfault"?2:1);index++){
+            bool fault=owner=="entryfault"&&index==0;var prior=Capture();
+            if(fault)Sql("CREATE TRIGGER entry_fatigue_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NOT (JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.fatigue')<=>JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.fatigue')) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual entry fatigue failure'; END IF; END");
+            var frames=await c.Exchange(16,body);if(fault)Sql("DROP TRIGGER entry_fatigue_fault");var after=Capture();
+            var ack=frames.Single(f=>f[0]==1&&Opcode(f)==16);var session=online[id];
+            if((ack[16]==1)==fault||session.Phase!=(fault?"Town":"DungeonSelect")||after.Revision-prior.Revision!=(fault?0:1)||!JsonNode.DeepEquals(State(prior,id)["last_public_town"],State(after,id)["last_public_town"])||session.PreDungeonTown!=38||session.PreDungeonArea!=2||session.PreDungeonX!=320||session.PreDungeonY!=250)throw new InvalidDataException("Original entry independent fatigue and public remember boundary");
+            entryCases.Add(new{Account=owner,Role=id,Index=index,Fault=fault,AreaBody=areaBody,WalkBody=walk,Body=body,Before=prior,After=after,Scene=scene,Motion=motion,Frames=frames,Runtime=Runtime(session),Pre=new{session.PreDungeonTown,session.PreDungeonArea,session.PreDungeonX,session.PreDungeonY}});
+        }
+        await c.Exchange(7,[]);await c.Exchange(4,[0,0]);var beforeReturn=Capture();var returnFrames=Scene(await c.Exchange(36,req));var afterReturn=Capture();
+        if(returnFrames.Length!=2||online[id].Town!=39)throw new InvalidDataException("Original retained public landing after dungeon entry");
+        entryCases.Add(new{Account=owner,Role=id,Return=true,Body=req,Before=beforeReturn,After=afterReturn,Frames=returnFrames,Runtime=Runtime(online[id])});
+        await c.Exchange(7,[]);
+    }
+
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=18||mutations.Count!=13||cargoCases.Count!=5||reset==null)throw new InvalidDataException("Incomplete fixed resume fixture");
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Mutations=mutations,CargoCases=cargoCases,Reset=reset,Complete=true}));
+if(cases.Count!=18||mutations.Count!=13||cargoCases.Count!=5||reset==null||offlineCases.Count!=3||entryCases.Count!=5||offlineMutation==null)throw new InvalidDataException("Incomplete fixed resume fixture");
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Mutations=mutations,CargoCases=cargoCases,Reset=reset,OfflineCases=offlineCases,OfflineMutation=offlineMutation,EntryCases=entryCases,Complete=true}));
 Console.WriteLine("CSHARP_TOWN_RESUME_FIXED_PASS cases=18 mutations=13 cargo=5 reset=1");
+Console.WriteLine("CSHARP_TOWN_RESUME_EXIT_PASS offline=3 entry=3 return=2");
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);
 sealed class NativeClient:IDisposable
