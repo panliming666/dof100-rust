@@ -331,7 +331,8 @@ where
     result.state.character = if complete.character == before {
         before
     } else {
-        saved.character
+        crate::selection_switch::source_selected_runtime(&result.state.snapshot, &saved.character)
+            .map_err(|error| fault(OrdinaryStage::SettlementResult, error))?
     };
     result.state.runtime = complete.runtime;
     for packet in complete.packets {

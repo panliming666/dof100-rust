@@ -27,17 +27,10 @@ impl NativeMysqlStore {
         entropy: CombatEntropy,
         now: i64,
     ) -> Result<(PreparedSessionCommand, Vec<EntryPacket>), StoreError> {
-        let positive = expected.globals["AccountFixedMaterials"][&row.account_id]["Counts"]
-            .as_array()
-            .is_some_and(|counts| counts.iter().any(|v| v.as_i64().is_some_and(|n| n > 0)));
         // With a zero pool Source leaves the raw StateJson untouched. In
         // particular an escaped skill_switch key must retain its literal-key
         // Has=false gate when CommitCharacterState decides whether to prune.
-        let view = if positive {
-            crate::inventory::runtime_row(expected, row, now)?
-        } else {
-            row.clone()
-        };
+        let view = crate::selection_switch::source_selected_runtime(expected, row)?;
         let (after, packets) = crate::tutorial_combat::combat_wear(&view, entropy, now)?;
         if packets.is_empty() {
             return Ok((
