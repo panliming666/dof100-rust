@@ -325,9 +325,17 @@ fn actual_csharp_level_gold_tcp() {
         (154, 72, 6008, 570, 17, 1),
         (154, 72, 6010, 340, 17, 1),
         (154, 72, 6013, 720, 17, 1),
+        (124, 55, 10000224, 1000000, 11, 1),
+        (72, 50, 10160931, 100000, 38, 5),
+        (72, 50, 10161084, 1000000, 38, 5),
+        (610, 265, 10305900, 20000, 54, 0),
     ];
+    assert_eq!(
+        source["BoosterHash"],
+        "d35a6b3e2b09488a69c467a552dfa32853abcf5ea646044eb4b31d6e7b8ee141"
+    );
     let catalog = source["Catalog"].as_array().unwrap();
-    assert_eq!(catalog.len(), 46);
+    assert_eq!(catalog.len(), 50);
     for (r, (npc, shop, item, price, town, area)) in catalog.iter().zip(expected) {
         assert_eq!(
             (
@@ -340,12 +348,26 @@ fn actual_csharp_level_gold_tcp() {
             ),
             (npc, shop, item, price, town, area)
         );
-        assert_eq!(r["Capacity"], i32::MAX);
+        assert_eq!(
+            r["Capacity"],
+            if item == 10305900 { 1000 } else { i32::MAX }
+        );
         assert_eq!(
             r["Limit"],
             if matches!(
                 item,
-                1170 | 1182 | 1158 | 1164 | 1194 | 1179 | 1155 | 1161 | 1152 | 1167 | 1173 | 1176
+                1170 | 1182
+                    | 1158
+                    | 1164
+                    | 1194
+                    | 1179
+                    | 1155
+                    | 1161
+                    | 1152
+                    | 1167
+                    | 1173
+                    | 1176
+                    | 10305900
             ) {
                 1000
             } else {
@@ -353,12 +375,17 @@ fn actual_csharp_level_gold_tcp() {
             }
         );
         assert_eq!(r["Jobs"], 65535);
-        assert_eq!(r["Start"], 65);
-        assert_eq!(r["End"], 120);
+        let start = if matches!(item, 10000224 | 10160931) {
+            121
+        } else {
+            65
+        };
+        assert_eq!(r["Start"], start);
+        assert_eq!(r["End"], start + 55);
     }
-    assert_eq!(source["Commits"], 69);
+    assert_eq!(source["Commits"], 83);
     assert_eq!(source["SendFaults"], 4);
-    assert_eq!(source["TcpCommits"], 12);
+    assert_eq!(source["TcpCommits"], 17);
     let db = std::env::var("RUST_LEVEL_GOLD_DATABASE").unwrap();
     assert!(
         db.strip_prefix("dnf100_level_gold_rust_")
@@ -388,7 +415,7 @@ fn actual_csharp_level_gold_tcp() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 86);
+    assert_eq!(cases.len(), 103);
     let mut commits = 0;
     let mut send_faults = 0;
     for case in cases {
@@ -454,8 +481,13 @@ fn actual_csharp_level_gold_tcp() {
         }
         assert_eq!(documents(&mut sql), docs, "{name}: documents");
     }
-    assert_eq!((commits, send_faults), (69, 4));
-    for (key, town, area) in [("DeferredOriginal", 40, 3), ("DeferredApothecary", 45, 2)] {
+    assert_eq!((commits, send_faults), (83, 4));
+    for (key, town, area) in [
+        ("DeferredOriginal", 40, 3),
+        ("DeferredApothecary", 45, 2),
+        ("DeferredTowerMaterial", 44, 0),
+        ("DeferredTowerBooster", 44, 0),
+    ] {
         let deferred = &source[key];
         assert_eq!(
             deferred["Committed"], true,
@@ -516,7 +548,7 @@ fn actual_csharp_level_gold_tcp() {
     .unwrap();
     let (mut wire, mut seq) = join(addr, store.clone(), pending, "aabbccddee76", now, 0);
     let steps = source["Tcp"].as_array().unwrap();
-    assert_eq!(steps.len(), 25);
+    assert_eq!(steps.len(), 34);
     let mut tcp_commits = 0;
     for (index, step) in steps.iter().enumerate() {
         let code = step["Opcode"].as_u64().unwrap() as u16;
@@ -584,7 +616,7 @@ fn actual_csharp_level_gold_tcp() {
         }
         assert_eq!(documents(&mut sql), docs, "{label}: document");
     }
-    assert_eq!(tcp_commits, 12);
+    assert_eq!(tcp_commits, 17);
     drop(wire);
     game.stop();
     // Exercise the actual shared outer owner gate with two real TCP sessions.
@@ -681,6 +713,6 @@ fn actual_csharp_level_gold_tcp() {
     drop(fresh);
     game.stop();
     println!(
-        "NATIVE_LEVEL_GOLD_PASS catalog=46 cases=86 commits=69 sendFaults=4 tcp=25 tcpCommits=12 retiredTcp=2 deferredArea=2"
+        "NATIVE_LEVEL_GOLD_PASS catalog=50 cases=103 commits=83 sendFaults=4 tcp=34 tcpCommits=17 retiredTcp=2 deferredArea=4"
     );
 }

@@ -101,12 +101,12 @@ jobs:
           dotnet run --project tools/csharp-level-gold-shop-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- "$LEVEL_GOLD_SOURCE_JSON" 2>&1 | tee artifacts/level-gold-shop/source.log
-          grep -F 'CSHARP_LEVEL_GOLD_PASS catalog=46 cases=86 commits=69 sendFaults=4 tcp=25 tcpCommits=12 retiredTcp=2 deferredArea=2' artifacts/level-gold-shop/source.log
+          grep -F 'CSHARP_LEVEL_GOLD_PASS catalog=50 cases=103 commits=83 sendFaults=4 tcp=34 tcpCommits=17 retiredTcp=2 deferredArea=4' artifacts/level-gold-shop/source.log
           sha256sum artifacts/level-gold-shop/source.json > artifacts/level-gold-shop/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game::game_level_gold_shop_proof::actual_csharp_level_gold_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/level-gold-shop/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/level-gold-shop/rust.log
-          grep -F 'NATIVE_LEVEL_GOLD_PASS catalog=46 cases=86 commits=69 sendFaults=4 tcp=25 tcpCommits=12 retiredTcp=2 deferredArea=2' artifacts/level-gold-shop/rust.log
+          grep -F 'NATIVE_LEVEL_GOLD_PASS catalog=50 cases=103 commits=83 sendFaults=4 tcp=34 tcpCommits=17 retiredTcp=2 deferredArea=4' artifacts/level-gold-shop/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

@@ -1,4 +1,4 @@
-//! Original 46 pinned NPC/shop ordinary gold listings only (R003 subset).
+//! Original 50 pinned NPC/shop ordinary gold listings only (R003 subset).
 //! Generated gear, MOD items, Roger production and unsupported parent areas remain closed.
 use crate::{
     gathering_ron,
@@ -13,12 +13,33 @@ const DEFAULT_LIMIT: i64 = 65_535;
 fn limit(item: i64) -> i64 {
     if matches!(
         item,
-        1170 | 1182 | 1158 | 1164 | 1194 | 1179 | 1155 | 1161 | 1152 | 1167 | 1173 | 1176
+        1170 | 1182
+            | 1158
+            | 1164
+            | 1194
+            | 1179
+            | 1155
+            | 1161
+            | 1152
+            | 1167
+            | 1173
+            | 1176
+            | 10305900
     ) {
         1000
     } else {
         DEFAULT_LIMIT
     }
+}
+fn capacity(item: i64) -> i64 {
+    if item == 10305900 {
+        1000
+    } else {
+        i64::from(i32::MAX)
+    }
+}
+fn material(item: i64) -> bool {
+    matches!(item, 10000224 | 10160931)
 }
 fn price(npc: u32, shop: u32, item: i64) -> Option<i64> {
     match (npc, shop, item) {
@@ -44,6 +65,9 @@ fn price(npc: u32, shop: u32, item: i64) -> Option<i64> {
             72,
             1170 | 1182 | 1158 | 1164 | 1194 | 1179 | 1155 | 1161 | 1152 | 1167 | 1173 | 1176,
         ) => Some(3000),
+        (124, 55, 10000224) | (72, 50, 10161084) => Some(1_000_000),
+        (72, 50, 10160931) => Some(100_000),
+        (610, 265, 10305900) => Some(20_000),
         _ => None,
     }
 }
@@ -52,7 +76,15 @@ fn price(npc: u32, shop: u32, item: i64) -> Option<i64> {
 fn location(npc: u32, town: u32, area: u32) -> bool {
     matches!(
         (npc, town, area),
-        (1, 38, 0) | (4, 39, 3) | (11, 40, 1 | 4) | (29, 40, 0) | (5, 39, 4) | (154, 17 | 70, 1)
+        (1, 38, 0)
+            | (4, 39, 3)
+            | (11, 40, 1 | 4)
+            | (29, 40, 0)
+            | (5, 39, 4)
+            | (154, 17 | 70, 1)
+            | (124, 11, 1)
+            | (72, 38, 5)
+            | (610, 54, 0 | 1)
     )
 }
 fn parse(body: &[u8]) -> Option<(u32, u32, i64, i64)> {
@@ -68,7 +100,10 @@ fn parse(body: &[u8]) -> Option<(u32, u32, i64, i64)> {
 pub(crate) fn request(body: &[u8]) -> bool {
     parse(body).is_some_and(|(npc, shop, item, _)| price(npc, shop, item).is_some())
 }
-fn position(state: &Value, slot: i32) -> bool {
+fn position(state: &Value, item: i64, slot: i32) -> bool {
+    if material(item) {
+        return terranium_sale::material_slot(state, slot);
+    }
     let stage = state["inventory_expansion_stage"]
         .as_i64()
         .and_then(|n| i32::try_from(n).ok())
@@ -144,16 +179,17 @@ pub(crate) fn execute(
     // The distinct per-offer limit is checked only after choosing the slot.
     let at = bag.iter().position(|i| {
         i.1 == item
-            && i.2 <= i64::from(i32::MAX) - count
-            && position(&state, i.0)
+            && i.2 <= capacity(item) - count
+            && position(&state, item, i.0)
             && !terranium_sale::locked_for_craft(&state, i.0)
     });
     let (slot, total) = if let Some(at) = at {
         bag[at].2 += count;
         (bag[at].0, bag[at].2)
     } else {
-        let Some(slot) = (65..=120).chain(3..=8).find(|slot| {
-            position(&state, *slot)
+        let range = if material(item) { 121..=176 } else { 65..=120 };
+        let Some(slot) = range.chain(3..=8).find(|slot| {
+            position(&state, item, *slot)
                 && !terranium_sale::locked_for_craft(&state, *slot)
                 && !bag.iter().any(|i| i.0 == *slot)
         }) else {
