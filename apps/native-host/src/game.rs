@@ -532,7 +532,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     &post.body,
                     post.now,
                 )?;
-                command_guard.take();
+                drop(command_guard.take());
             }
             if services.stop.load(Ordering::Acquire) {
                 break;
