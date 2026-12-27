@@ -75,7 +75,12 @@ pub fn source_selected_physical(
     {
         let mut metadata = runtime.clone();
         metadata.state_json = cached.state_json.clone();
-        if metadata == *cached && state == cached.state()? {
+        // Positive projection replaces absent/null physical inventory as well
+        // as an empty bag. Match the complete forward view before reusing its
+        // original bytes; comparing the stripped bag would lose that shape.
+        if metadata == *cached
+            && runtime.state()? == source_selected_runtime(snapshot, cached)?.state()?
+        {
             return Ok(cached.clone());
         }
     }
