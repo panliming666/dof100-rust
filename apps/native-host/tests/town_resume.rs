@@ -106,7 +106,7 @@ fn seed(sql: &mut Conn, case: &Value) {
     .unwrap();
     for (ordinal, role) in case["Characters"].as_array().unwrap().iter().enumerate() {
         let role = row(role);
-        sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ordinal,:row)",params!{"id"=>role.id,"owner"=>role.account_id,"slot"=>role.slot,"name"=>&role.name,"ordinal"=>ordinal as i32,"row"=>serde_json::to_string(&role).unwrap()}).unwrap();
+        sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ordinal,:row)",params!{"id"=>role.id,"owner"=>&role.account_id,"slot"=>role.slot,"name"=>&role.name,"ordinal"=>ordinal as i32,"row"=>serde_json::to_string(&role).unwrap()}).unwrap();
     }
     sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>case["BeforeRevision"].as_i64().unwrap(),"globals"=>case["BeforeWorld"].to_string()}).unwrap();
 }
