@@ -194,6 +194,9 @@ jobs:
           parity selection_transaction actual_csharp_selection_stage_sql_revisions_siblings_rollback_and_zero_read selection-stage-transaction NATIVE_SELECTION_STAGE_TRANSACTION_PASS
           parity selection_session_transaction actual_csharp_selection_session_sql_all_stages_packets_runtime_and_cached_document selection-session-transaction NATIVE_SELECTION_SESSION_SQL_CSHARP_PASS
           parity selection_session_transaction actual_csharp_selection_session_sql_rejected_saves_and_transport_survivors selection-session-failure-transaction NATIVE_SELECTION_SESSION_FAILURE_SQL_CSHARP_PASS
+          parity selection_session_transaction actual_csharp_selection_session_sql_warm_unregister_and_hud_cache selection-session-warm-transaction NATIVE_SELECTION_WARM_SQL_CSHARP_PASS
+          parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS
+          require_marker CSHARP_SELECTION_WARM_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_MUTATIONS_SOURCE_PASS artifacts/auth/source.log
           for marker in ORDINARY3_CARD_CLAIM ORDINARY3_NETWORK ORDINARY3_NETWORK_FAILURE; do
             require_marker "CSHARP_${marker}_SOURCE_PASS" artifacts/auth/source.log
