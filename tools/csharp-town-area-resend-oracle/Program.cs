@@ -27,7 +27,7 @@ var roles=new List<CharRow>();
 for(int slot=0;slot<3;slot++)
 {
     string account=slot==2?"foreign_account":"tcp_account";
-    var row=store.CreateCharacter(account,$"重发{slot:D2}",slot==2?9:0,slot==2?0:slot,slot==2?CharStore.NormalizeCareer(9,1):0)??throw new InvalidDataException("Source original role creation");
+    var row=store.CreateCharacter(account,$"重发{slot:D2}",slot==2?9:0,slot==2?0:slot,(byte)(slot==2?CharStore.NormalizeCareer(9,1):0))??throw new InvalidDataException("Source original role creation");
     var state=JsonNode.Parse(row.StateJson)!.AsObject();state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();state["gold"]=0;state["inventory"]=new JsonArray();
     state["level"]=1;state["exp"]=CharStore.TotalExpForLevel(1);state["town_rest_seconds"]=0;
     roles.Add((CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),1])??throw new InvalidDataException("Source ordinary fixture save"));
