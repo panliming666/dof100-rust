@@ -81,6 +81,46 @@ internal static class NativeCargoPeriodOracle
         }
         throw new InvalidOperationException("Source remaining-inventory write repeatedly crossed the daily boundary");
     }
+    private static List<object> RevivalWrites(){
+        string[] raw=[
+            "null","[]","true","{}","{\"inventory\":null}","{\"inventory\":{}}",
+            "{\"inventory\":[[1,1,1]]}","{\"inventory\":[[1,1,5]]}","{\"inventory\":[[14,1,3],[15,1,4],[9,710,8]]}",
+            "{\"inventory\":[[14,1,3],[14,1,4],[9,710,8]]}","{\"inventory\":[[1,1,4294967297]]}","{\"inventory\":[[1,1,9223372036854775807],[14,1,1]]}",
+            "{\"inventory\":[[1,1,0],[14,1,-1]]}","{\"inventory\":[[2,1,9]]}","{\"inventory\":[[1,1,4,99],[9,710,8]]}",
+            "{\"inventory\":[[1,1,4],[9.0,710,8]]}","{\"inventory\":[[1,1,4],[2147483648,710,8]]}","{\"inventory\":[[1,1,4],[9,710,9223372036854775808]]}",
+            "{\"inventory\":[[1,1,4],[\"9\",710,8],[9,\"710\",8],[9,710,true]]}","{\"inventory\":[[1,1,4],[9,10100115,3],[10,10100115,4]]}",
+            "{\"inventory\":[[1,1,4],[9,10100115,9223372036854775807],[10,10100115,2]]}","{\"inventory\":[[1,1,4],[9,710,8],[9,710,9]]}",
+            "{\"inventory\":[[1,1,4],[14,2600482,1]],\"expert_job\":{\"id\":1,\"lesson_tool_slot\":14}}",
+            "{\"inventory\":[[1,1,4],[14,2600482,1]],\"expert_job\":{\"id\":1,\"lesson_tool_slot\":15}}"
+        ];
+        var inputs=raw.Select((value,index)=>(Name:$"coin-raw-{index}",State:JsonNode.Parse(value))).ToList();
+        var now=DateTimeOffset.UtcNow;
+        long[] families=[490020105,10316036,490706432,10318088,490710156,490710134];
+        for(int family=0;family<families.Length;family++)for(int stamp=0;stamp<4;stamp++){
+            var state=new JsonObject{["inventory"]=new JsonArray(new JsonArray(1,1,5),new JsonArray(65,families[family],3),new JsonArray(9,710,7))};
+            foreach(string key in BagFields)state[key]="unrelated";
+            if(stamp==0)state.Remove(BagFields[family]);else state[BagFields[family]]=Date(BagCalendars[family],stamp==1?now.AddMonths(-3):stamp==2?now:now.AddMonths(3));
+            inputs.Add(($"coin-family-{family}-{stamp}",state));
+        }
+        for(int mode=0;mode<4;mode++){
+            var expiry=new JsonObject{["13"]=mode==0?new JsonArray():mode==1?new JsonArray("bad",0):new JsonArray(8474,0),["14"]=new JsonArray(1,0),["131085"]=new JsonArray(8474,0)};
+            var state=new JsonObject{["inventory"]=new JsonArray(new JsonArray(14,1,5),new JsonArray(13,8474,1)),["adventure_item_expiry"]=mode==3?new JsonArray():expiry};
+            inputs.Add(($"coin-expiry-{mode}",state));
+        }
+        var cases=new List<object>();
+        foreach(var input in inputs)for(int attempt=0;attempt<3;attempt++){
+            string original=input.State?.ToJsonString()??"null";var start=DateTimeOffset.UtcNow;
+            var row=new CharRow(0,"period-source",0,"复活币",100,9,original);var inventory=CharStore.GetInventory(row);
+            long coins=0;bool overflow=false;try{coins=inventory.Where(i=>i.ItemId==1).Sum(i=>i.Count);}catch(OverflowException){overflow=true;}
+            string? result=null;
+            if(!overflow&&coins>0){inventory.RemoveAll(i=>i.ItemId==1);if(coins>1)inventory.Add((1,1,coins-1));
+                result=(string)typeof(CharStore).GetMethod("WithInventory",Static,null,[typeof(string),typeof(List<(int,long,long)>)],null)!.Invoke(null,[original,inventory])!;}
+            var end=DateTimeOffset.UtcNow;if(CharStore.FatigueDay(start)!=CharStore.FatigueDay(end))continue;
+            cases.Add(new{Name=input.Name,State=JsonSerializer.Deserialize<JsonElement>(original),Before=CharStore.GetInventory(row).Select(i=>new long[]{i.Slot,i.ItemId,i.Count}).ToArray(),Now=end.ToUnixTimeSeconds(),Coins=coins,Overflow=overflow,Allowed=!overflow&&coins>0,Output=result==null?(JsonElement?)null:JsonSerializer.Deserialize<JsonElement>(result),ReturnedOriginal=result==original});break;
+        }
+        if(cases.Count!=52)throw new InvalidOperationException("Revival writer cases incomplete");
+        return cases;
+    }
     private static List<object> RemainingWrites(){
         var cases=new List<object>();var now=DateTimeOffset.UtcNow;
         long[] families=[490020105,10316036,490706432,10318088,490710156,490710134];
@@ -198,8 +238,8 @@ internal static class NativeCargoPeriodOracle
                 bool readable=(bool)typeof(CharStore).GetMethod("ReadFixedRows",Static)!.Invoke(null,args)!;
                 authority.Add(new{State=state,Readable=readable,Reason=args[2]});
             }
-        var remainingWrites=RemainingWrites();
+        var remainingWrites=RemainingWrites();var revivalWrites=RevivalWrites();
         Console.WriteLine($"CSHARP_CARGO_PERIOD_SOURCE_PASS rules={itemRules.Length} calendars={calendarCases.Count} visibility={visibilityCases.Count} expiry={expiryCases.Count} authority={authority.Count} remaining-writes={remainingWrites.Count} families=complete json=element,node boundary=CN06");
-        return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",ItemRules=itemRules,CalendarCases=calendarCases,VisibilityCases=visibilityCases,ExpiryCases=expiryCases,AuthorityCases=authority,RemainingWrites=remainingWrites};
+        return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",ItemRules=itemRules,CalendarCases=calendarCases,VisibilityCases=visibilityCases,ExpiryCases=expiryCases,AuthorityCases=authority,RemainingWrites=remainingWrites,RevivalWrites=revivalWrites};
     }
 }

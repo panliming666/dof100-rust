@@ -284,64 +284,7 @@ fn equipment(state: &Value, now: i64) -> Vec<(i32, i64)> {
         .collect()
 }
 fn bag(state: &Value, now: i64) -> Vec<(i32, i64, i64)> {
-    fn read(state: &Value, now: i64) -> Option<Vec<(i32, i64, i64)>> {
-        let mut result: Vec<(i32, i64, i64)> = Vec::new();
-        for raw in state
-            .get("inventory")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let Some(raw) = raw.as_array().filter(|r| r.len() >= 3) else {
-                continue;
-            };
-            let slot = if raw[0].is_number() {
-                i32::try_from(raw[0].as_i64()?).ok()?
-            } else {
-                -1
-            };
-            let item = if raw[1].is_number() {
-                raw[1].as_i64()?
-            } else {
-                0
-            };
-            let count = if raw[2].is_number() {
-                raw[2].as_i64()?
-            } else {
-                0
-            };
-            if (slot < 3 && !(slot == 1 && item == 1))
-                || item <= 0
-                || count <= 0
-                || !crate::period_inventory::visible(state, slot, item, false, now)
-                || item >= 100000000 && growth_expired(state, slot, item, now)
-            {
-                continue;
-            }
-            let slot = match item {
-                10100115 => 369,
-                10100116 => 370,
-                10099773 => 371,
-                10099774 => 372,
-                10099775 => 373,
-                10158124 => 374,
-                _ => slot,
-            };
-            if slot >= 369
-                && matches!(
-                    item,
-                    10100115 | 10100116 | 10099773 | 10099774 | 10099775 | 10158124
-                )
-                && let Some(prior) = result.iter_mut().find(|r| r.0 == slot && r.1 == item)
-            {
-                prior.2 = prior.2.wrapping_add(count).min(i64::from(i32::MAX));
-                continue;
-            }
-            result.push((slot, item, count));
-        }
-        Some(result)
-    }
-    read(state, now).unwrap_or_default()
+    crate::period_inventory::effective_inventory(state, now)
 }
 fn expired_avatar(period: i32, started: i64, now: i64) -> bool {
     if period == 3 {

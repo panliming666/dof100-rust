@@ -239,6 +239,69 @@ pub fn visible(state: &Value, slot: i32, item: i64, cargo: bool, now: i64) -> bo
             ))
 }
 
+/// Tolerant original GetInventory reader, including whole-read numeric errors,
+/// effective deadlines and legacy fixed-cube normalization.
+pub fn effective_inventory(state: &Value, now: i64) -> Vec<(i32, i64, i64)> {
+    fn read(state: &Value, now: i64) -> Option<Vec<(i32, i64, i64)>> {
+        let mut result: Vec<(i32, i64, i64)> = Vec::new();
+        for raw in state
+            .get("inventory")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(raw) = raw.as_array().filter(|r| r.len() >= 3) else {
+                continue;
+            };
+            let slot = if raw[0].is_number() {
+                i32::try_from(raw[0].as_i64()?).ok()?
+            } else {
+                -1
+            };
+            let item = if raw[1].is_number() {
+                raw[1].as_i64()?
+            } else {
+                0
+            };
+            let count = if raw[2].is_number() {
+                raw[2].as_i64()?
+            } else {
+                0
+            };
+            if (slot < 3 && !(slot == 1 && item == 1))
+                || item <= 0
+                || count <= 0
+                || !crate::period_inventory::visible(state, slot, item, false, now)
+                || item >= 100000000 && crate::craft::growth_expired(state, slot, item, now)
+            {
+                continue;
+            }
+            let slot = match item {
+                10100115 => 369,
+                10100116 => 370,
+                10099773 => 371,
+                10099774 => 372,
+                10099775 => 373,
+                10158124 => 374,
+                _ => slot,
+            };
+            if slot >= 369
+                && matches!(
+                    item,
+                    10100115 | 10100116 | 10099773 | 10099774 | 10099775 | 10158124
+                )
+                && let Some(prior) = result.iter_mut().find(|r| r.0 == slot && r.1 == item)
+            {
+                prior.2 = prior.2.wrapping_add(count).min(i64::from(i32::MAX));
+                continue;
+            }
+            result.push((slot, item, count));
+        }
+        Some(result)
+    }
+    read(state, now).unwrap_or_default()
+}
+
 fn lesson_tool(state: &Value, next: &mut Value, items: &[(i32, i64, i64)]) {
     let Some(job) = state.get("expert_job").and_then(Value::as_object) else {
         return;
@@ -337,6 +400,38 @@ pub fn write_remaining_inventory(
         {
             return Err(StoreError::InvalidRecord);
         }
+    }
+    write_effective_inventory(state, items, now)
+}
+
+/// Spend exactly one revival coin using the source aggregation and canonical
+/// slot-one rewrite. Expiry-record failures preserve the entire original state.
+/// This entry point allows only this specific source transformation.
+pub fn write_revival_inventory(state: &Value, now: i64) -> Result<Value, StoreError> {
+    let mut items = effective_inventory(state, now);
+    let coins = items
+        .iter()
+        .filter(|i| i.1 == 1)
+        .try_fold(0_i64, |sum, i| {
+            sum.checked_add(i.2).ok_or(StoreError::InvalidRecord)
+        })?;
+    if coins <= 0 {
+        return Err(StoreError::InvalidRecord);
+    }
+    items.retain(|i| i.1 != 1);
+    if coins > 1 {
+        items.push((1, 1, coins - 1));
+    }
+    write_effective_inventory(state, &items, now)
+}
+
+fn write_effective_inventory(
+    state: &Value,
+    items: &[(i32, i64, i64)],
+    now: i64,
+) -> Result<Value, StoreError> {
+    if !state.is_object() && !state.is_null() {
+        return Ok(state.clone());
     }
     let mut next = if state.is_null() {
         json!({})

@@ -137,3 +137,65 @@ fn actual_csharp_inventory_period_and_expiration_readers() {
         writer_rollbacks
     );
 }
+
+#[test]
+#[ignore = "requires actual pinned C# revival aggregation and private WithInventory; GitHub Actions only"]
+fn actual_csharp_revival_coin_inventory_writer() {
+    use dof100_native_host::period_inventory::{effective_inventory, write_revival_inventory};
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual C# source result");
+    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let data = &source["Game"]["CargoPeriods"];
+    assert_eq!(
+        data["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    let cases = data["RevivalWrites"].as_array().unwrap();
+    assert_eq!(cases.len(), 52);
+    let mut overflow = 0;
+    let mut rollback = 0;
+    let mut allowed = 0;
+    for case in cases {
+        let now = case["Now"].as_i64().unwrap();
+        let before = effective_inventory(&case["State"], now);
+        let rows = before
+            .iter()
+            .map(|i| [i64::from(i.0), i.1, i.2])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            serde_json::to_value(rows).unwrap(),
+            case["Before"],
+            "source tolerant getter {}",
+            case["Name"]
+        );
+        let actual = write_revival_inventory(&case["State"], now);
+        if case["Allowed"].as_bool().unwrap() {
+            allowed += 1;
+            assert_eq!(
+                actual.unwrap(),
+                case["Output"],
+                "source coin canonicalization/WithInventory {}",
+                case["Name"]
+            );
+            rollback += usize::from(case["ReturnedOriginal"].as_bool().unwrap());
+        } else {
+            assert_eq!(
+                actual,
+                Err(dof100_native_host::store::StoreError::InvalidRecord),
+                "source absent coin/checked overflow {}",
+                case["Name"]
+            );
+        }
+        overflow += usize::from(case["Overflow"].as_bool().unwrap());
+    }
+    assert_eq!(overflow, 1);
+    assert_eq!(rollback, 2);
+    assert!(allowed > 30);
+    println!(
+        "NATIVE_REVIVAL_INVENTORY_CSHARP_PASS cases={} overflow={} rollback={} allowed={}",
+        cases.len(),
+        overflow,
+        rollback,
+        allowed
+    );
+}
