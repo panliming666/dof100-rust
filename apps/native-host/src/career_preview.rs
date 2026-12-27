@@ -116,6 +116,18 @@ pub fn packet(class: u8, opcode: u16, body: impl Into<Vec<u8>>) -> EntryPacket {
     }
 }
 
+/// Source transport expands failed C44 to its native 12-byte ACK before
+/// writing. Preview never enters HandleUseStackableAsync, so the original
+/// _itemUse request context is absent: the nine trailing bytes are zero.
+pub fn rejection(opcode: u16) -> EntryPacket {
+    let body = if opcode == 44 {
+        crate::pet_rename::item_use_rejection(&[])
+    } else {
+        vec![0, 20, 0]
+    };
+    packet(1, opcode, body)
+}
+
 pub fn selector() -> [EntryPacket; 2] {
     [packet(1, 15, vec![1, 1, 0]), packet(0, 27, vec![0; 47])]
 }

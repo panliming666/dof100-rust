@@ -122,6 +122,7 @@ internal static class NativeCareerPreviewOracle
                         205=>[0,..BitConverter.GetBytes((ushort)9),..BitConverter.GetBytes(10135u),..BitConverter.GetBytes((ushort)65),..BitConverter.GetBytes(1286u),2],
                         204=>[..BitConverter.GetBytes((ushort)9),..BitConverter.GetBytes(10135u),..BitConverter.GetBytes((ushort)65),..BitConverter.GetBytes(1286u)],
                         100=>[..BitConverter.GetBytes((ushort)9),7,..BitConverter.GetBytes(4),65,66,67,68],
+                        44=>[..BitConverter.GetBytes((ushort)65),0,..BitConverter.GetBytes(777u),..BitConverter.GetBytes(490703887u),0,0,0,0],
                         857=>[121,0,11,0],393=>[9,0,255,255],
                         182=>[0,..BitConverter.GetBytes(20195u)],
                         183=>MarketListing(),
@@ -130,10 +131,14 @@ internal static class NativeCareerPreviewOracle
                         186=>MarketSearch(),187=>MarketBrowse(),188 or 189=>[0],190=>[],
                         334=>[..BitConverter.GetBytes(1234u),..BitConverter.GetBytes(1u),..BitConverter.GetBytes(1234u),..BitConverter.GetBytes(20195u)],
                         1498=>BitConverter.GetBytes(1u),1499=>[0,0,1,0],
+                        18=>[16,0,0,0,16,0,26,10,8,2,16,239,2,24,221,23,32,1,32,0,0],
                         680=>[..BitConverter.GetBytes(312u),..BitConverter.GetBytes(0u)],
                         681=>BitConverter.GetBytes(389u),613=>[1],614=>[1],
                         _=>[1,2,3,4,5,6,7,8]
                     });
+                await Step(38,[1,2,3,4]);
+                await Step(44,[..BitConverter.GetBytes((ushort)65),..BitConverter.GetBytes(777u),..BitConverter.GetBytes(490703887u)]);
+                await Step(44,[1,2,3,4,5,6,7,8]);
                 await Step(680,[..BitConverter.GetBytes(389u),..BitConverter.GetBytes(0u)]);
                 await Step(680,BitConverter.GetBytes(uint.MaxValue));
                 await Step(681,BitConverter.GetBytes(312u));

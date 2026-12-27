@@ -683,7 +683,7 @@ fn run_career_preview(
     match action {
         Action::Pass => return Ok(false),
         Action::Silent => {}
-        Action::Reject => send(writer, 1, opcode, &[0, 20, 0])?,
+        Action::Reject => send_packet(writer, preview::rejection(opcode))?,
         Action::Selector => {
             for packet in preview::selector() {
                 send_packet(writer, packet)?;
