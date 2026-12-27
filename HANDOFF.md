@@ -1,5 +1,32 @@
 # Focused source parity delivery
 
+## Latest incremental delivery: stale roster
+
+This follow-up is in `D:/dnf/rust-parity-audit/parallel-ci-stale`, branch
+`integration/parallel-ci-stale-20261227`, based on coordinator `5a5da1b` plus
+a copy of the 59-target delivery `ad68860c616b4a5d14f5c9d508462fe57f4a2b9b`
+(`b076d19` in this worktree). Apply the 59-target delivery first if needed, then
+this follow-up. There is no duplicate registration of the warm SQL test: it was
+already part of that 59-target commit.
+
+Only the focused workflow and this handoff change. The original complete
+`NativeSelectionWarmOracle.Read` already emits `StaleCases`, so the focused
+source entry point needs no new call or payload transformation. The new exact
+target is
+`selection_packets::actual_csharp_selection_stale_roster_refreshes_only_after_unregistration`,
+requiring `NATIVE_SELECTION_STALE_ROSTER_CSHARP_PASS` together with the real
+`CSHARP_SELECTION_WARM_SOURCE_PASS`. Counts become selection 29, combat 14,
+cards 17: **60 total**.
+
+Coverage now records the actual warm source commit and all three arrays:
+main 3, OtherCases 2, StaleCases 2, total 7. The original source commit pin
+assertion remains, as do every packet/state/SQL assertion and all other 59
+exact targets. This does not change packet sequence, challenge ordering,
+BeforeArad, inventory admission, C46 or any acceptance fix. The prior 54-run
+observations below remain fixed to their original commit. This increment has
+only source inspection and Git whitespace validation; Actions execution is
+still owned by the coordinator.
+
 ## Latest delivery: pending, transport and complete dispatch
 
 The current isolated worktree is

@@ -154,10 +154,11 @@ jobs:
               assert warm['SourceCommit'] == os.environ['SOURCE_COMMIT']
               transport = game['SelectionTransport']
               assert transport['SourceCommit'] == os.environ['SOURCE_COMMIT']
-              coverage.update(warm_main_cases=len(warm['Cases']), warm_other_cases=len(warm['OtherCases']), warm_total_cases=len(warm['Cases']) + len(warm['OtherCases']), selection_transport_cases=len(transport['Cases']))
+              coverage.update(warm_source_commit=warm['SourceCommit'], warm_main_cases=len(warm['Cases']), warm_other_cases=len(warm['OtherCases']), warm_stale_cases=len(warm['StaleCases']), warm_total_cases=len(warm['Cases']) + len(warm['OtherCases']) + len(warm['StaleCases']), selection_transport_cases=len(transport['Cases']))
               assert coverage['warm_main_cases'] == 3
               assert coverage['warm_other_cases'] == 2
-              assert coverage['warm_total_cases'] == 5
+              assert coverage['warm_stale_cases'] == 2
+              assert coverage['warm_total_cases'] == 7
               assert coverage['selection_transport_cases'] == 7
           elif os.environ['PROFILE'] == 'combat':
               families = game['OrdinaryThreePickupSelectedBoundaries']['Cases']
@@ -223,6 +224,7 @@ jobs:
               parity selection_packets actual_csharp_selection_packets_fixed_pool_runtime_and_foreign_serialization selection-fixed-packets NATIVE_SELECTION_FIXED_PACKETS_CSHARP_PASS CSHARP_SELECTION_PACKETS_SOURCE_PASS
               parity selection_packets actual_csharp_selection_packets_preserve_newer_shared_auction_cache selection-cached-packets NATIVE_SELECTION_CACHED_PACKETS_CSHARP_PASS CSHARP_SELECTION_PACKETS_SOURCE_PASS
               parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS CSHARP_SELECTION_WARM_SOURCE_PASS
+              parity selection_packets actual_csharp_selection_stale_roster_refreshes_only_after_unregistration selection-stale-roster NATIVE_SELECTION_STALE_ROSTER_CSHARP_PASS CSHARP_SELECTION_WARM_SOURCE_PASS
               parity selection_packets actual_csharp_selection_failed_saves_preserve_source_ack_and_continue_boundaries selection-failures NATIVE_SELECTION_FAILURES_CSHARP_PASS CSHARP_SELECTION_FAILURES_SOURCE_PASS
               parity selection_mutations actual_csharp_selection_mutations_stage_candidates_and_ack_boundary selection-mutator-stages NATIVE_SELECTION_MUTATIONS_STAGES_CSHARP_PASS CSHARP_SELECTION_MUTATIONS_SOURCE_PASS
               parity selection_mutations actual_csharp_selection_mutations_full_c4_rows_and_switch_packets selection-mutator-c4 NATIVE_SELECTION_MUTATIONS_C4_CSHARP_PASS CSHARP_SELECTION_MUTATIONS_SOURCE_PASS
@@ -242,7 +244,7 @@ jobs:
               parity selection_allowance actual_csharp_selection_room_and_diamond_allowance_ledgers selection-allowance NATIVE_SELECTION_ALLOWANCE_CSHARP_PASS CSHARP_SELECTION_ALLOWANCE_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_complete_catalogue selection-sync-catalogue NATIVE_SELECTION_SYNC_CATALOGUE_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_physical_plan_and_commit_boundary selection-sync NATIVE_SELECTION_SYNC_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
-              test "$parity_count" = 28
+              test "$parity_count" = 29
               ;;
             combat)
               parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS
