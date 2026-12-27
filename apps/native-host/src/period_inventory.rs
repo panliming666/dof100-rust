@@ -1,8 +1,10 @@
 //! Original CN100 dated-inventory reads. Missing receipts keep legacy stock;
 //! filtering never rewrites either the item or its original container stamp.
+use crate::store::StoreError;
 use dof100_domain::FatigueDay;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const SPIRIT: u16 = 1;
 pub const RAID: u16 = 2;
@@ -235,4 +237,196 @@ pub fn visible(state: &Value, slot: i32, item: i64, cargo: bool, now: i64) -> bo
                 item,
                 now,
             ))
+}
+
+fn lesson_tool(state: &Value, next: &mut Value, items: &[(i32, i64, i64)]) {
+    let Some(job) = state.get("expert_job").and_then(Value::as_object) else {
+        return;
+    };
+    let Some(slot) = job
+        .get("lesson_tool_slot")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+    else {
+        return;
+    };
+    let tool = match job.get("id").and_then(Value::as_i64) {
+        Some(1) => 2600482,
+        Some(2) => 2600463,
+        Some(4) => 2600474,
+        _ => return,
+    };
+    if items.iter().any(|i| i.0 == slot && i.1 == tool && i.2 == 1) {
+        return;
+    }
+    let Some(before) = state.get("inventory").and_then(Value::as_array) else {
+        return;
+    };
+    let current_job = next["expert_job"].as_object_mut().expect("cloned object");
+    current_job.remove("lesson_tool_slot");
+    let old = before
+        .iter()
+        .filter_map(|line| {
+            let line = line.as_array().filter(|line| line.len() >= 3)?;
+            if line[1].as_i64() != Some(tool) || line[2].as_i64() != Some(1) {
+                return None;
+            }
+            line[0].as_i64().and_then(|v| i32::try_from(v).ok())
+        })
+        .collect::<BTreeSet<_>>();
+    if !old.contains(&slot) {
+        return;
+    }
+    let current = items
+        .iter()
+        .filter(|i| i.1 == tool && i.2 == 1)
+        .map(|i| i.0)
+        .collect::<Vec<_>>();
+    if current.len() != old.len() {
+        return;
+    }
+    let destinations = current
+        .iter()
+        .filter(|slot| !old.contains(*slot))
+        .copied()
+        .collect::<Vec<_>>();
+    if destinations.len() == 1 {
+        current_job.insert("lesson_tool_slot".to_owned(), json!(destinations[0]));
+    }
+}
+
+/// The original WithInventory write after removals from its current effective
+/// bag. Each output row must retain an existing slot/template with a positive,
+/// nonincreasing count. Additions, replacements and moves need their own writer:
+/// they can run StampNewVouchers or reset a newly received shared stone's date.
+/// Count multisets permit existing duplicate legacy rows without merging them
+/// or adding another occurrence at an already occupied slot.
+/// As in WithInventory, a malformed spent-expiry array encountered at a retained
+/// slot rolls back this entire local write, including inventory and new stamps.
+pub fn write_remaining_inventory(
+    state: &Value,
+    items: &[(i32, i64, i64)],
+    now: i64,
+) -> Result<Value, StoreError> {
+    if !state.is_object() && !state.is_null() {
+        return Ok(state.clone());
+    }
+    let before = if items.is_empty() {
+        Vec::new()
+    } else {
+        crate::inventory::rows_at(state, now)?
+    };
+    let mut original = BTreeMap::<(i32, i64), Vec<i64>>::new();
+    for &(slot, item, count) in &before {
+        original.entry((slot, item)).or_default().push(count);
+    }
+    let mut remaining = BTreeMap::<(i32, i64), Vec<i64>>::new();
+    for &(slot, item, count) in items {
+        if count <= 0 {
+            return Err(StoreError::InvalidRecord);
+        }
+        remaining.entry((slot, item)).or_default().push(count);
+    }
+    for (key, counts) in &mut remaining {
+        let Some(old) = original.get_mut(key) else {
+            return Err(StoreError::InvalidRecord);
+        };
+        counts.sort_by(|a, b| b.cmp(a));
+        old.sort_by(|a, b| b.cmp(a));
+        if counts.len() > old.len() || counts.iter().zip(old).any(|(count, prior)| *count > *prior)
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+    }
+    let mut next = if state.is_null() {
+        json!({})
+    } else {
+        state.clone()
+    };
+    // Existing effective rows contain the same raw slot/template and are not
+    // expired. Thus neither pre-write deadline creation branch is eligible.
+    lesson_tool(state, &mut next, items);
+    let mut ordered = items.to_vec();
+    ordered.sort_by_key(|i| i.0);
+    next["inventory"] = json!(
+        ordered
+            .iter()
+            .map(|i| [i64::from(i.0), i.1, i.2])
+            .collect::<Vec<_>>()
+    );
+    let calendar = calendar(now);
+    for (flag, key, stamp) in [
+        (
+            SPIRIT,
+            "spirit_stone_inventory_week",
+            calendar.thursday.as_str(),
+        ),
+        (
+            RAID,
+            "raid_ticket_inventory_week",
+            calendar.saturday.as_str(),
+        ),
+        (DAILY, "pc_room_inventory_day", calendar.day.as_str()),
+        (
+            SPECIAL,
+            "special_item_inventory_week",
+            calendar.thursday.as_str(),
+        ),
+        (
+            MONDAY,
+            "monday_shop_inventory_week",
+            calendar.monday.as_str(),
+        ),
+        (
+            MONTHLY,
+            "cash_item_inventory_month",
+            calendar.month.as_str(),
+        ),
+    ] {
+        if items.iter().any(|i| classify(i.1) & flag != 0) {
+            next[key] = json!(stamp);
+        } else {
+            next.as_object_mut().expect("object").remove(key);
+        }
+    }
+    if let Some(records) = next
+        .get_mut("adventure_item_expiry")
+        .and_then(Value::as_object_mut)
+    {
+        let mut spent = Vec::new();
+        for (key, record) in records.iter() {
+            let Ok(slot) = key.trim().parse::<i32>() else {
+                continue;
+            };
+            if slot >= 131072 {
+                continue;
+            }
+            let Some(record) = record.as_array() else {
+                continue;
+            };
+            let remaining = items.iter().filter(|i| i.0 == slot).collect::<Vec<_>>();
+            if remaining.is_empty() {
+                spent.push(key.clone());
+                continue;
+            }
+            // The source evaluates record[0].GetValue<long>() only after its
+            // slot matches. Missing/non-integer first cells throw and the outer
+            // WithInventory catch returns its original state, not a partial edit.
+            let Some(item) = record.first().and_then(Value::as_i64) else {
+                return Ok(state.clone());
+            };
+            if !remaining.iter().any(|i| i.1 == item) {
+                spent.push(key.clone());
+            }
+        }
+        for key in spent {
+            records.remove(&key);
+        }
+        if records.is_empty() {
+            next.as_object_mut()
+                .expect("object")
+                .remove("adventure_item_expiry");
+        }
+    }
+    Ok(next)
 }

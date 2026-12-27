@@ -1,4 +1,6 @@
-use dof100_native_host::period_inventory::{calendar, classify, visible, voucher_days};
+use dof100_native_host::period_inventory::{
+    calendar, classify, visible, voucher_days, write_remaining_inventory,
+};
 use serde_json::Value;
 
 #[test]
@@ -78,11 +80,60 @@ fn actual_csharp_inventory_period_and_expiration_readers() {
             case["State"]
         );
     }
+    let writes = data["RemainingWrites"].as_array().unwrap();
+    assert_eq!(writes.len(), 606);
+    let mut writer_rollbacks = 0;
+    let mut rejected = 0;
+    for case in writes {
+        let items = case["Items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let row = row.as_array().unwrap();
+                (
+                    row[0].as_i64().unwrap() as i32,
+                    row[1].as_i64().unwrap(),
+                    row[2].as_i64().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let actual =
+            write_remaining_inventory(&case["State"], &items, case["Now"].as_i64().unwrap());
+        if !case["RemovalAllowed"].as_bool().unwrap() {
+            assert_eq!(
+                actual,
+                Err(dof100_native_host::store::StoreError::InvalidRecord),
+                "new receipt/quantity is outside the removal writer {}",
+                case["Name"]
+            );
+            rejected += 1;
+            continue;
+        }
+        assert_eq!(
+            actual.unwrap(),
+            case["Output"],
+            "actual private WithInventory removal {}",
+            case["Name"]
+        );
+        if case["ReturnedOriginal"].as_bool().unwrap() {
+            writer_rollbacks += 1;
+        }
+    }
+    assert_eq!(rejected, 13);
+    assert!(
+        writer_rollbacks >= 20,
+        "actual malformed-array whole-writer rollbacks covered"
+    );
     println!(
-        "NATIVE_CARGO_PERIOD_CSHARP_PASS rules={} calendars={} visibility={} expiry={} families=complete json=element,node boundary=CN06",
+        "NATIVE_CARGO_PERIOD_CSHARP_PASS rules={} calendars={} visibility={} expiry={} authority={} remaining-writes={} removal-reject={} writer-rollback={} families=complete json=element,node boundary=CN06",
         rules.len(),
         calendars.len(),
         visibility.len(),
-        expiry.len()
+        expiry.len(),
+        authority.len(),
+        writes.len(),
+        rejected,
+        writer_rollbacks
     );
 }

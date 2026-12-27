@@ -64,6 +64,80 @@ internal static class NativeCargoPeriodOracle
         }
         throw new InvalidOperationException("Source inventory read repeatedly crossed the daily boundary");
     }
+    private static readonly string[] BagFields=["spirit_stone_inventory_week","raid_ticket_inventory_week","pc_room_inventory_day","special_item_inventory_week","monday_shop_inventory_week","cash_item_inventory_month"];
+    private static readonly string[] BagCalendars=["DungeonCountsWeek","RaidTicketWeek","FatigueDay","DungeonCountsWeek","ShopWeek","CashShopMonth"];
+    private static void RemainingCase(List<object> cases,string name,JsonNode? state,int mode,List<(int Slot,long ItemId,long Count)>? requested=null,bool allowed=true){
+        for(int attempt=0;attempt<3;attempt++){
+            string input=state?.ToJsonString()??"null";var start=DateTimeOffset.UtcNow;
+            var row=new CharRow(0,"period-source",0,"写回",100,9,input);var before=CharStore.GetInventory(row);
+            List<(int Slot,long ItemId,long Count)> remaining=requested??(mode switch{
+                1=>before.Select(i=>(i.Slot,i.ItemId,Math.Max(1L,i.Count-1))).ToList(),
+                2=>before.Where(i=>i.Slot==9).ToList(),3=>new List<(int,long,long)>(),
+                4=>before.Where(i=>i.Slot!=9).ToList(),_=>before.ToList()});
+            string result=(string)typeof(CharStore).GetMethod("WithInventory",Static,null,[typeof(string),typeof(List<(int,long,long)>)],null)!.Invoke(null,[input,remaining])!;
+            var end=DateTimeOffset.UtcNow;
+            if(CharStore.FatigueDay(start)!=CharStore.FatigueDay(end))continue;
+            cases.Add(new{Name=name,State=JsonSerializer.Deserialize<JsonElement>(input),Before=before.Select(i=>new long[]{i.Slot,i.ItemId,i.Count}).ToArray(),Items=remaining.Select(i=>new long[]{i.Slot,i.ItemId,i.Count}).ToArray(),Now=end.ToUnixTimeSeconds(),RemovalAllowed=allowed,Output=JsonSerializer.Deserialize<JsonElement>(result),ReturnedOriginal=result==input});return;
+        }
+        throw new InvalidOperationException("Source remaining-inventory write repeatedly crossed the daily boundary");
+    }
+    private static List<object> RemainingWrites(){
+        var cases=new List<object>();var now=DateTimeOffset.UtcNow;
+        long[] families=[490020105,10316036,490706432,10318088,490710156,490710134];
+        for(int family=0;family<families.Length;family++)for(int stamp=0;stamp<5;stamp++)for(int mode=0;mode<4;mode++){
+            var state=new JsonObject{["inventory"]=new JsonArray(new JsonArray(65,families[family],3),new JsonArray(9,710,7)),["personal_cargo_items"]=new JsonArray(new JsonArray(0,710,31)),["unchanged"]=new JsonObject{["nested"]=7}};
+            foreach(string key in BagFields)state[key]="unrelated";
+            if(stamp==0)state.Remove(BagFields[family]);else state[BagFields[family]]=stamp==4?(family==5?"000000":"00000000"):Date(BagCalendars[family],stamp==1?now.AddMonths(-3):stamp==3?now.AddMonths(3):now);
+            RemainingCase(cases,$"remaining-family-{family}-{stamp}-{mode}",state,mode);
+        }
+        for(int deadline=0;deadline<6;deadline++)for(int mode=0;mode<5;mode++){
+            var raw=new List<long[]>{[9,710,7]};raw.AddRange(families.Select((item,index)=>new long[]{65+index,item,3}));raw.AddRange([new long[]{71,10302653,4},new long[]{72,490024545,5},new long[]{73,10149044,1},new long[]{74,490019649,2}]);
+            var state=new JsonObject{["inventory"]=JsonSerializer.SerializeToNode(raw),["spirit_stone_cargo_week"]="unchanged",["adventure_item_expiry"]=new JsonObject{["131072"]=new JsonArray(10302653,1),["not-a-slot"]=new JsonArray(),["2147483648"]=new JsonArray()}};
+            for(int family=0;family<families.Length;family++)state[BagFields[family]]=Date(BagCalendars[family],family%3==0?now.AddMonths(-3):family%3==1?now:now.AddMonths(3));
+            foreach(var item in raw.Where(i=>i[0]>=71)){
+                long until=deadline==0?now.ToUnixTimeSeconds()-1:deadline==1?now.ToUnixTimeSeconds():deadline==2?now.ToUnixTimeSeconds()+86400:deadline==4?0:now.ToUnixTimeSeconds()-1;
+                state["adventure_item_expiry"]![item[0].ToString(CultureInfo.InvariantCulture)]=deadline==5?new JsonArray(item[1],"damaged"):new JsonArray(deadline==3?item[1]+1:item[1],until);
+            }
+            RemainingCase(cases,$"remaining-mixed-expiry-{deadline}-{mode}",state,mode);
+        }
+        string[] keys=["9"," +9 ","0009","-1","not-a-slot","131072","2147483648"];
+        string[] records=["[]","null","\"damaged\"","[null]","[\"bad\",1]","[710.0,1]","[710]","[710,0,3]","{\"Item\":710}","[710,\"damaged\"]","[711,1]"];
+        foreach(string key in keys)foreach(string record in records)for(int mode=0;mode<5;mode++){
+            var state=new JsonObject{["inventory"]=new JsonArray(new JsonArray(65,10302653,3),new JsonArray(9,710,7)),["raid_ticket_inventory_week"]="unrelated",["adventure_item_expiry"]=new JsonObject{[key]=JsonNode.Parse(record)}};
+            RemainingCase(cases,$"remaining-record-{key}-{record}-{mode}",state,mode);
+        }
+        foreach(string raw in new[]{"null","[]","\"damaged\"","true","{}","{\"inventory\":null}","{\"inventory\":\"bad\"}","{\"inventory\":[null]}","{\"inventory\":[[9,710]]}"})RemainingCase(cases,$"remaining-damaged-root-{raw}",JsonNode.Parse(raw),3);
+        foreach(string expiry in new[]{"null","[]","\"damaged\"","true","{}"})for(int mode=0;mode<5;mode++){
+            var state=new JsonObject{["inventory"]=new JsonArray(new JsonArray(65,10302653,3),new JsonArray(9,710,7)),["adventure_item_expiry"]=JsonNode.Parse(expiry)};
+            RemainingCase(cases,$"remaining-damaged-map-{expiry}-{mode}",state,mode);
+        }
+        foreach(var profession in new[]{(1,2600482L),(2,2600463L),(4,2600474L)}){
+            var state=new JsonObject{["inventory"]=new JsonArray(new JsonArray(65,profession.Item2,1),new JsonArray(66,profession.Item2,2),new JsonArray(9,710,7)),["expert_job"]=new JsonObject{["id"]=profession.Item1,["lesson_tool_slot"]=65}};
+            for(int mode=0;mode<5;mode++)RemainingCase(cases,$"remaining-lesson-{profession.Item1}-{mode}",state,mode);
+            RemainingCase(cases,$"remaining-lesson-retag-{profession.Item1}",state,0,[(66,profession.Item2,1),(9,710,7)]);
+        }
+        foreach(bool sameItem in new[]{true,false}){
+            var duplicate=new JsonObject{["inventory"]=new JsonArray(new JsonArray(9,710,3),new JsonArray(9,sameItem?710:711,7),new JsonArray(65,490016162,2)),["pc_room_inventory_day"]="unrelated"};
+            RemainingCase(cases,$"remaining-untouched-duplicate-{sameItem}",duplicate,0,[(9,710,3),(9,sameItem?710:711,7)]);
+            RemainingCase(cases,$"remaining-reduced-duplicate-{sameItem}",duplicate,0,[(9,710,2),(9,sameItem?710:711,4)]);
+            RemainingCase(cases,$"remaining-one-duplicate-{sameItem}",duplicate,0,[(9,sameItem?710:711,6)]);
+            RemainingCase(cases,$"remaining-reject-duplicate-increase-{sameItem}",duplicate,0,[(9,710,4),(9,sameItem?710:711,7)],false);
+            RemainingCase(cases,$"remaining-reject-duplicate-occurrence-{sameItem}",duplicate,0,[(9,710,3),(9,sameItem?710:711,7),(9,710,1)],false);
+        }
+        var original=new JsonObject{["inventory"]=new JsonArray(new JsonArray(9,710,7),new JsonArray(65,10302653,3)),["adventure_item_expiry"]=new JsonObject{["65"]=new JsonArray(10302653,now.ToUnixTimeSeconds()+86400)}};
+        RemainingCase(cases,"remaining-reject-addition",original,0,[(9,710,7),(65,10302653,3),(66,10302653,1)],false);
+        RemainingCase(cases,"remaining-reject-move",original,0,[(9,710,7),(66,10302653,3)],false);
+        RemainingCase(cases,"remaining-reject-replacement",original,0,[(9,710,7),(65,10302654,3)],false);
+        RemainingCase(cases,"remaining-reject-increase",original,0,[(9,710,8),(65,10302653,3)],false);
+        RemainingCase(cases,"remaining-reject-zero",original,0,[(9,710,0)],false);
+        RemainingCase(cases,"remaining-reject-negative",original,0,[(9,710,-1)],false);
+        RemainingCase(cases,"remaining-reject-duplicate",original,0,[(9,710,3),(9,710,4)],false);
+        var expired=JsonNode.Parse(original.ToJsonString())!.AsObject();expired["adventure_item_expiry"]!["65"]=new JsonArray(10302653,1);
+        RemainingCase(cases,"remaining-reject-expired-replacement",expired,0,[(65,10302653,1)],false);
+        expired["inventory"]=new JsonArray(new JsonArray(65,490024545,3));expired["adventure_item_expiry"]!["65"]=new JsonArray(490024545,1);
+        RemainingCase(cases,"remaining-reject-expired-shared-stone",expired,0,[(65,490024545,1)],false);
+        return cases;
+    }
     internal static object Read(){
         var items=Items();var itemRules=items.Select(item=>new{Item=item,Mask=Kind(item),VoucherDays=CharStore.VoucherDays(item)}).ToArray();
         var calendarCases=new List<object>();
@@ -124,7 +198,8 @@ internal static class NativeCargoPeriodOracle
                 bool readable=(bool)typeof(CharStore).GetMethod("ReadFixedRows",Static)!.Invoke(null,args)!;
                 authority.Add(new{State=state,Readable=readable,Reason=args[2]});
             }
-        Console.WriteLine($"CSHARP_CARGO_PERIOD_SOURCE_PASS rules={itemRules.Length} calendars={calendarCases.Count} visibility={visibilityCases.Count} expiry={expiryCases.Count} authority={authority.Count} families=complete json=element,node boundary=CN06");
-        return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",ItemRules=itemRules,CalendarCases=calendarCases,VisibilityCases=visibilityCases,ExpiryCases=expiryCases,AuthorityCases=authority};
+        var remainingWrites=RemainingWrites();
+        Console.WriteLine($"CSHARP_CARGO_PERIOD_SOURCE_PASS rules={itemRules.Length} calendars={calendarCases.Count} visibility={visibilityCases.Count} expiry={expiryCases.Count} authority={authority.Count} remaining-writes={remainingWrites.Count} families=complete json=element,node boundary=CN06");
+        return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",ItemRules=itemRules,CalendarCases=calendarCases,VisibilityCases=visibilityCases,ExpiryCases=expiryCases,AuthorityCases=authority,RemainingWrites=remainingWrites};
     }
 }
