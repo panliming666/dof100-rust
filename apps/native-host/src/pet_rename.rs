@@ -212,7 +212,7 @@ fn plan(
                         return Ok(None);
                     };
                     if map.get(&key).is_some_and(|v| !v.is_null()) {
-                        map.remove(&key);
+                        map.shift_remove(&key);
                     }
                 }
             }
@@ -372,6 +372,7 @@ pub fn execute(
     selected: Option<&CharacterRecord>,
     body: &[u8],
     context: &Context<'_>,
+    selected_fixed_revision: Option<i64>,
 ) -> Result<Outcome, StoreError> {
     let reject = || Outcome {
         prepared: None,
@@ -385,16 +386,39 @@ pub fn execute(
     let Some(request) = request(body)? else {
         return Ok(reject());
     };
-    let Some(next) = plan(row, &request, context.now_ms)? else {
-        return Ok(reject());
+    let snapshot = match store.account_snapshot(&row.account_id) {
+        Ok(snapshot) => snapshot,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict) => return Ok(reject()),
+        Err(e) => return Err(e),
     };
-    let snapshot = store.account_snapshot(&row.account_id)?;
     let Some(physical) = snapshot.characters.iter().find(|r| r.id == row.id) else {
         return Ok(reject());
     };
-    if physical.state_json != row.state_json {
+    // Reuse the C393-verified fixed-material authority view. Session saves
+    // retain physical rows and a separate source hidden revision, whereas
+    // C# oracle Selected may already be the projected logical row.
+    let runtime = if row.state_json == physical.state_json {
+        crate::selection_switch::source_selected_runtime(&snapshot, row)?
+    } else {
+        row.clone()
+    };
+    let Some(next) = plan(&runtime, &request, context.now_ms)? else {
+        return Ok(reject());
+    };
+    if crate::selection_session::fixed_view_revision(&snapshot, &row.account_id)?
+        != selected_fixed_revision
+    {
         return Ok(reject());
     }
+    let before = match crate::selection_switch::source_selected_physical(&snapshot, &runtime) {
+        Ok(value) => value,
+        Err(StoreError::InvalidRecord) => return Ok(reject()),
+        Err(e) => return Err(e),
+    };
+    if physical.state_json != before.state_json {
+        return Ok(reject());
+    }
+    let next = crate::selection_switch::source_selected_physical(&snapshot, &next)?;
     let next = crate::selection_switch::commit_projection(
         &snapshot,
         physical,
@@ -411,7 +435,7 @@ pub fn execute(
     Ok(Outcome {
         prepared: Some(prepared),
         reply: packet(1, 100, ack),
-        before: Some(row.clone()),
+        before: Some(before),
         request: Some(request),
     })
 }
