@@ -228,7 +228,11 @@ mod full_dispatch {
                 let opcode = case["Opcode"].as_u64().unwrap() as u16;
                 if !case["External"].is_null() {
                     let external = &case["External"];
-                    assert_eq!(external["Kind"], "original-SaveRosterRow-format-only");
+                    let format_only = external["Kind"] == "original-SaveRosterRow-format-only";
+                    assert!(
+                        format_only || external["Kind"] == "original-peer-GrantDungeonLoot-gold"
+                    );
+                    let edited_id = external["CharacterId"].as_u64().unwrap();
                     same_view(
                         &live,
                         &external["Before"],
@@ -239,7 +243,7 @@ mod full_dispatch {
                             .as_array()
                             .unwrap()
                             .iter()
-                            .find(|r| r["Id"] == id)
+                            .find(|r| r["Id"] == edited_id)
                             .unwrap()
                             .clone(),
                     )
@@ -249,9 +253,21 @@ mod full_dispatch {
                         .snapshot
                         .characters
                         .iter()
-                        .find(|r| r.id == id)
+                        .find(|r| u64::from(r.id) == edited_id)
                         .unwrap();
-                    assert_eq!(candidate.state().unwrap(), current.state().unwrap());
+                    if format_only {
+                        assert_eq!(candidate.state().unwrap(), current.state().unwrap());
+                    } else {
+                        assert_ne!(edited_id, u64::from(id));
+                        assert_eq!(
+                            candidate.state().unwrap()["gold"].as_i64().unwrap(),
+                            current.state().unwrap()["gold"].as_i64().unwrap() + 1
+                        );
+                        assert_eq!(
+                            external["Before"]["Adventure"], external["After"]["Adventure"],
+                            "external peer changes the persisted counter without refreshing this session cache"
+                        );
+                    }
                     assert_ne!(candidate.state_json, current.state_json);
                     let selected_raw = live.ordinary.character.state_json.clone();
                     let saved = store
@@ -264,13 +280,14 @@ mod full_dispatch {
                         .unwrap();
                     live.ordinary.snapshot = saved.snapshot;
                     assert_eq!(live.ordinary.character.state_json, selected_raw);
-                    assert_eq!(external["After"]["RawMatchesCurrent"], false);
-                    assert!(
-                        !dof100_native_host::ordinary3_card_session::selected_matches_current(
+                    assert_eq!(external["After"]["RawMatchesCurrent"], !format_only);
+                    assert_eq!(
+                        dof100_native_host::ordinary3_card_session::selected_matches_current(
                             &live.ordinary.snapshot,
                             &live.ordinary.character
                         )
-                        .unwrap()
+                        .unwrap(),
+                        !format_only
                     );
                     same_view(
                         &live,
@@ -419,6 +436,17 @@ mod full_dispatch {
                         case["After"]["Adventure"]["LastChallengeState"]
                     );
                 }
+                if family["Variant"] == 0
+                    && case["Name"] == "free-repeat-keeps-prior-challenge-cache"
+                {
+                    assert_eq!(case["Before"]["Adventure"], case["After"]["Adventure"]);
+                    assert!(
+                        actual
+                            .iter()
+                            .all(|(_, _, _, p)| p.class != 0 || !matches!(p.opcode, 1763 | 1765)),
+                        "unchanged C71 skips account challenge refresh after the peer's real credit"
+                    );
+                }
                 if family["Variant"] == 1 && opcode == 70 {
                     let keys = actual
                         .iter()
@@ -475,10 +503,10 @@ mod full_dispatch {
                 cache_handoff,
                 external_edits
             ),
-            (15, 1, 1, 1, 1)
+            (15, 1, 1, 1, 2)
         );
         println!(
-            "RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS families=4 commands=15 frames={frames} original-kills=128 auto-before-C70=1 ACK72-title-partial=1 same-cache-Journey=1 stale-Selected-external-edit=1 every-published-state=true"
+            "RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS families=4 commands=15 frames={frames} original-kills=128 auto-before-C70=1 ACK72-title-partial=1 same-cache-Journey=1 stale-Selected-external-edit=1 peer-counter-repeat-no-refresh=1 every-published-state=true"
         );
     }
 }
