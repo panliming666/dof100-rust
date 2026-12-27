@@ -595,6 +595,9 @@ fn plan39_core(
         out.packets.push(entry_packet(0, 38, replay));
         return Ok(out);
     }
+    if !crate::ordinary_catalog::base_map(runtime.dungeon_id, runtime.map_id)? {
+        return Err(invalid());
+    }
     let map = maps(runtime.dungeon_id)?
         .maps
         .iter()
