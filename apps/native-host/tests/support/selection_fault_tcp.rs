@@ -143,32 +143,32 @@ impl Drop for FaultFixtureCleanup {
     }
 }
 
-fn original_mail_clock(
+// The original source samples CreatedAt and ExpiresAt independently:
+// AuctionHouse.cs QueueAuctionMail calls AuctionNow() twice.  Native uses
+// the injected C4 request clock.  Compare the independently verified clocks
+// only for one newly created, owned highest-level letter.  Retain both
+// exact observed values for every later physical checkpoint.
+#[derive(Debug)]
+struct NewMailClock {
+    id: u64,
+    native_created: i64,
+    source_created: i64,
+    source_expires: i64,
+}
+
+fn compare_document_clocks(
     operations: &[Value],
     index: usize,
     stage: &str,
     owner: &str,
-    id: u16,
-) -> u64 {
+    role: u16,
+    observed: &mut Option<NewMailClock>,
+    docs: &Value,
+) -> Value {
     let op = &operations[index];
-    let now = op["Now"].as_u64().unwrap();
-    if !matches!(stage, "Mail" | "MailDocument")
-        || !matches!(op["Kind"].as_str(), Some("exchange" | "close-exchange"))
-        || !bytes(&op["Request"]).starts_with(&[1, 4, 0])
-    {
-        return now;
-    }
-    let previous = operations[..index]
-        .iter()
-        .rev()
-        .find(|v| v["Kind"] == "checkpoint")
-        .unwrap();
-    let next = operations[index + 1..]
-        .iter()
-        .find(|v| v["Kind"] == "checkpoint")
-        .unwrap();
-    fn mails(checkpoint: &Value) -> &[Value] {
-        checkpoint["Documents"]
+    let mut expected = op["Documents"].clone();
+    fn mails(documents: &Value) -> &[Value] {
+        documents
             .as_array()
             .unwrap()
             .iter()
@@ -176,37 +176,90 @@ fn original_mail_clock(
             .and_then(|d| d["Payload"]["Mails"].as_array())
             .map_or(&[][..], Vec::as_slice)
     }
-    let before = mails(previous);
-    let created: Vec<_> = mails(next)
+    let previous = operations[..index]
+        .iter()
+        .rev()
+        .find(|v| v["Kind"] == "checkpoint");
+    let before = previous.map_or(&[][..], |v| mails(&v["Documents"]));
+    let new: Vec<_> = mails(&expected)
         .iter()
         .filter(|m| {
-            m["ToCharId"].as_u64() == Some(u64::from(id))
+            m["ToCharId"].as_u64() == Some(u64::from(role))
                 && m["ToAccount"].as_str() == Some(owner)
                 && m["Sender"] == "赛丽亚"
                 && m["Title"] == "满级奖励：最高天装备"
                 && !before.iter().any(|old| old["Id"] == m["Id"])
         })
         .collect();
-    if created.is_empty() {
-        return now;
+    if previous.is_some() && !new.is_empty() {
+        assert!(observed.is_none(), "{stage} duplicate highest-level mail");
+        assert_eq!(new.len(), 1, "{stage} original highest-level mail");
+        let request = operations[..index]
+            .iter()
+            .rev()
+            .take_while(|v| v["Kind"] != "checkpoint")
+            .find(|v| {
+                matches!(v["Kind"].as_str(), Some("exchange" | "close-exchange"))
+                    && bytes(&v["Request"]).starts_with(&[1, 4, 0])
+            })
+            .expect("new highest-level mail must follow actual C4");
+        let request_seconds = i64::try_from(request["Now"].as_u64().unwrap() / 1000).unwrap();
+        let checkpoint_seconds = i64::try_from(op["Now"].as_u64().unwrap() / 1000).unwrap();
+        let mail = new[0];
+        let created = mail["CreatedAt"].as_i64().unwrap();
+        let expires = mail["ExpiresAt"].as_i64().unwrap();
+        let expiry_base = expires - 30 * 86400;
+        assert!((0..=1).contains(&(expiry_base - created)));
+        for sampled in [created, expiry_base] {
+            assert!((0..=3).contains(&(sampled - request_seconds)));
+            assert!(sampled <= checkpoint_seconds);
+            assert_eq!(
+                dof100_native_host::journey::service_day(sampled).unwrap(),
+                dof100_native_host::journey::service_day(request_seconds).unwrap()
+            );
+            assert_eq!(sampled / 3600, request_seconds / 3600);
+        }
+        let mail_id = mail["Id"].as_u64().unwrap();
+        println!(
+            "NATIVE_SELECTION_NEW_MAIL_CLOCK_PASS stage={stage} request={request_seconds} source-created={created} source-expiry-base={expiry_base} checkpoint={checkpoint_seconds} native-clock={request_seconds}"
+        );
+        *observed = Some(NewMailClock {
+            id: mail_id,
+            native_created: request_seconds,
+            source_created: created,
+            source_expires: expires,
+        });
     }
-    assert_eq!(created.len(), 1, "{stage} original highest-level mail");
-    let mail = created[0];
-    let at = mail["CreatedAt"].as_i64().unwrap();
-    let request_seconds = i64::try_from(now / 1000).unwrap();
-    // Source C4 has multiple independent saves before mail publication;
-    // its actual wall clock may have crossed a second. Replay only the
-    // observed external clock, not the document contents or business result.
-    assert!((0..=3).contains(&(at - request_seconds)));
-    assert_eq!(mail["ExpiresAt"].as_i64().unwrap() - at, 30 * 86400);
-    assert_eq!(
-        dof100_native_host::journey::service_day(at).unwrap(),
-        dof100_native_host::journey::service_day(request_seconds).unwrap()
-    );
-    assert_eq!(at / 3600, request_seconds / 3600);
-    let anchored = now.max(u64::try_from(at).unwrap() * 1000);
-    assert!(anchored <= next["Now"].as_u64().unwrap());
-    anchored
+    if let Some(clock) = observed {
+        let actual = mails(docs)
+            .iter()
+            .find(|m| m["Id"].as_u64() == Some(clock.id))
+            .expect("new highest-level mail retained on physical storage");
+        let expected_mail = expected
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|d| d["Key"] == "auction-mailbox")
+            .unwrap()["Payload"]["Mails"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|m| m["Id"].as_u64() == Some(clock.id))
+            .expect("original new highest-level mail retained");
+        for m in [&*expected_mail, actual] {
+            assert_eq!(m["ToCharId"].as_u64(), Some(u64::from(role)));
+            assert_eq!(m["ToAccount"].as_str(), Some(owner));
+            assert_eq!(m["Sender"], "赛丽亚");
+            assert_eq!(m["Title"], "满级奖励：最高天装备");
+        }
+        assert_eq!(expected_mail["CreatedAt"], clock.source_created);
+        assert_eq!(expected_mail["ExpiresAt"], clock.source_expires);
+        assert_eq!(actual["CreatedAt"], clock.native_created);
+        assert_eq!(actual["ExpiresAt"], clock.native_created + 30 * 86400);
+        expected_mail["CreatedAt"] = Value::from(clock.native_created);
+        expected_mail["ExpiresAt"] = Value::from(clock.native_created + 30 * 86400);
+    }
+    expected
 }
 
 fn run(case: &Value) {
@@ -261,11 +314,11 @@ fn run(case: &Value) {
     let mut closed_faults = 0;
     let mut actual_attempts = 0;
     let operations = case["Operations"].as_array().unwrap();
+    let mut mail_clock = None;
     for (index, op) in operations.iter().enumerate() {
-        clock.now.store(
-            original_mail_clock(operations, index, stage, &owner, id),
-            Ordering::SeqCst,
-        );
+        clock
+            .now
+            .store(op["Now"].as_u64().unwrap(), Ordering::SeqCst);
         clock
             .tick
             .store(op["Tick"].as_i64().unwrap(), Ordering::SeqCst);
@@ -373,9 +426,18 @@ fn run(case: &Value) {
                 }
                 let docs:Vec<(String,i64,String)>=sql.query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key").unwrap();
                 let docs:Vec<Value>=docs.into_iter().map(|(key, revision, raw)|serde_json::json!({"Key":key,"Revision":revision,"Payload":serde_json::from_str::<Value>(&raw).unwrap()})).collect();
+                let docs = Value::Array(docs);
+                let expected_documents = compare_document_clocks(
+                    operations,
+                    index,
+                    stage,
+                    &owner,
+                    id,
+                    &mut mail_clock,
+                    &docs,
+                );
                 assert_eq!(
-                    Value::Array(docs),
-                    op["Documents"],
+                    docs, expected_documents,
                     "{stage} {label} actual document boundary"
                 );
                 let attempts: u64 = sql
@@ -448,6 +510,10 @@ fn run(case: &Value) {
     }
     game.stop();
     auth.stop();
+    assert!(
+        mail_clock.is_some(),
+        "{stage} actual newly created highest-level mail clock"
+    );
     cleanup.clean().unwrap();
     println!(
         "NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage={stage} attempts={actual_attempts} closed={closed_faults} frames={compared} checkpoints={checkpoints} actual-sql=true fresh-host=true"
