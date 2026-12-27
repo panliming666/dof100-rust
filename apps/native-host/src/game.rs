@@ -1058,11 +1058,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.selected = Some(prepared.character);
                     session.roster = prepared.snapshot.characters;
                     if let Some(runtime) = runtime {
-                        let accepted = session.room_runtime.accepted_quests.clone();
-                        session.room_runtime = crate::room_loading::RoomRuntime::from(&runtime);
-                        session.room_runtime.accepted_quests = accepted;
-                        session.room_runtime.dungeon_entered_at_ticks =
-                            crate::room_session::entered_at_ticks(now).map_err(db)?;
+                        session
+                            .room_runtime
+                            .apply_bootstrap(
+                                &runtime,
+                                session.selected.as_ref().expect("selected tutorial row"),
+                                crate::room_session::entered_at_ticks(now).map_err(db)?,
+                            )
+                            .map_err(db)?;
                     }
                     for packet in prepared.packets {
                         writer.write_packet(

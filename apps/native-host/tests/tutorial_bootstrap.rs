@@ -123,6 +123,21 @@ fn actual_csharp_tutorial_bootstrap_routes_guards_and_full_profile() {
                 "source runtime {}",
                 case["Name"]
             );
+            let mut shared: dof100_native_host::room_loading::RoomRuntime =
+                serde_json::from_value(case["RoomBefore"].clone()).unwrap();
+            shared
+                .apply_bootstrap(
+                    &plan.runtime,
+                    &plan.character,
+                    case["RoomAfter"]["DungeonEnteredAtTicks"].as_i64().unwrap(),
+                )
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(shared).unwrap(),
+                case["RoomAfter"],
+                "source full C120 session {}",
+                case["Name"]
+            );
             let actor = ActorContext {
                 region: 99,
                 channel: 14,

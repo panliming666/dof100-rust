@@ -31,6 +31,35 @@ pub(crate) fn combat_entropy() -> Result<crate::tutorial_combat::CombatEntropy, 
 }
 
 impl RoomRuntime {
+    pub fn apply_bootstrap(
+        &mut self,
+        source: &crate::tutorial_bootstrap::TutorialRuntime,
+        character: &crate::store::CharacterRecord,
+        entered_ticks: i64,
+    ) -> Result<(), StoreError> {
+        let next = Self {
+            dungeon_entered_at_ticks: entered_ticks,
+            paid_revival_entry_ticks: self.paid_revival_entry_ticks,
+            pc_room_buff: self.pc_room_buff,
+            privilege_buff_entry: self.privilege_buff_entry,
+            room_load: true,
+            need_town_avatar_resend: self.need_town_avatar_resend,
+            town_avatar_refresh_pending: self.town_avatar_refresh_pending,
+            potion_ready_at: self.potion_ready_at.clone(),
+            accepted_quests: crate::quests::accepted_ids(&character.state()?)?,
+            channel_entry_area_pending: self.channel_entry_area_pending,
+            in_login_room: self.in_login_room,
+            seria_entry_town: self.seria_entry_town,
+            seria_door_sent_until: self.seria_door_sent_until,
+            seria_motion: self.seria_motion.clone(),
+            pending_story_walk: self.pending_story_walk.clone(),
+            entry_pet_serial: crate::ordinary3_entry::pet_serial(character)?,
+            ..Self::from(source)
+        };
+        *self = next;
+        Ok(())
+    }
+
     pub fn movement_view(&self) -> crate::town_movement::TownMovementRuntime {
         crate::town_movement::TownMovementRuntime {
             location: self.exit_view(),

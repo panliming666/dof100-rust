@@ -199,7 +199,7 @@ struct PetForm {
 struct PetForms {
     pet_forms: BTreeMap<u32, PetForm>,
 }
-fn pet_serial(row: &CharacterRecord) -> Result<u32, StoreError> {
+pub(crate) fn pet_serial(row: &CharacterRecord) -> Result<u32, StoreError> {
     let pets = crate::pet_inventory::read_pets(row)?;
     let mut equipped = pets.iter().filter(|pet| pet.slot == 1000);
     let Some(pet) = equipped.next() else {
