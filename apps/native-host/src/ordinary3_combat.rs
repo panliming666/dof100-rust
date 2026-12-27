@@ -1,5 +1,10 @@
-//! Ordinary dungeon 3 input-backed loot. C39/C43 orchestration is added separately.
-use crate::store::StoreError;
+//! Ordinary dungeon 3 input-backed loot and six-room C39 planning.
+use crate::{
+    room_loading::{RoomGroundDrop, RoomRuntime},
+    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+    town_entry::EntryPacket,
+    tutorial_combat::{CombatEntropy, TutorialCombatPlan},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -141,6 +146,12 @@ struct Books {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
+struct ItemRule {
+    item: i64,
+    durability: u16,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct Catalog {
     schema: u8,
     source_commit: String,
@@ -152,6 +163,7 @@ struct Catalog {
     world_materials: Vec<WorldMaterial>,
     independent: Vec<Independent>,
     books: Books,
+    items: Vec<ItemRule>,
 }
 fn catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
@@ -389,4 +401,310 @@ pub fn roll_loot(
         }
     }
     Ok(loot)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Monster {
+    id: u32,
+    code: u32,
+    level: u8,
+    kind: u8,
+    special: u8,
+    friend: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct CombatMap {
+    map: u32,
+    room_monster_count: i32,
+    boss_room: bool,
+    actors: Vec<Monster>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct CombatMaps {
+    maps: Vec<CombatMap>,
+}
+fn maps() -> Result<&'static CombatMaps, StoreError> {
+    static DATA: OnceLock<Result<CombatMaps, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/ordinary3-room-catalog.json"
+        ))
+        .map_err(|_| invalid())
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+pub struct OrdinaryCombatContext<'a> {
+    pub runtime: &'a RoomRuntime,
+    pub current_owner: bool,
+    pub now: i64,
+    pub wear: CombatEntropy,
+    pub equipment_percent: i32,
+    pub world_percent: i32,
+}
+pub type OrdinaryCombatPlan = TutorialCombatPlan;
+/// Initial complete scope is the ordinary six-room route with no active quest
+/// objectives. Story mazes and quest reward callbacks own separate plans.
+pub fn combat_supported(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+) -> Result<bool, StoreError> {
+    Ok(runtime.dungeon_id == 3
+        && runtime.active_dungeon_route.is_none()
+        && runtime.siroco_chain_quest == 0
+        && runtime.accepted_quests.is_empty()
+        && crate::quests::accepted_ids(&row.state()?)?.is_empty()
+        && !snapshot
+            .globals
+            .get("DevilServices")
+            .and_then(|v| v.get(&row.account_id))
+            .is_some_and(|v| !v.is_null())
+        && maps()?
+            .maps
+            .iter()
+            .any(|r| r.map == runtime.map_id && (58548..=58553).contains(&r.map)))
+}
+fn entry_packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+fn ground_death(actor: u16, drops: &[RoomGroundDrop]) -> Result<Vec<u8>, StoreError> {
+    let items = &catalog()?.items;
+    let mut body = actor.to_le_bytes().to_vec();
+    body.extend(
+        u16::try_from(drops.len())
+            .map_err(|_| invalid())?
+            .to_le_bytes(),
+    );
+    for drop in drops {
+        body.extend(drop.key.to_le_bytes());
+        let mut row = vec![0; 153];
+        row[..2].copy_from_slice(&drop.scene.to_le_bytes());
+        row[2..6].copy_from_slice(
+            &u32::try_from(drop.item)
+                .map_err(|_| invalid())?
+                .to_le_bytes(),
+        );
+        row[6..10].copy_from_slice(
+            &u32::try_from(drop.count)
+                .map_err(|_| invalid())?
+                .to_le_bytes(),
+        );
+        let maximum = if drop.item == 0 {
+            0
+        } else {
+            items
+                .iter()
+                .find(|i| i.item == drop.item)
+                .map(|i| i.durability)
+                .ok_or_else(invalid)?
+        };
+        row[11..13].copy_from_slice(&maximum.to_le_bytes());
+        body.extend(row);
+        body.extend([255, 255, 0, 0]);
+    }
+    body.extend([0, 0, 255, 0, 0]);
+    Ok(body)
+}
+fn plan39_core(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryCombatContext<'_>,
+    roll: impl FnOnce(&Monster) -> Result<Vec<LootItem>, StoreError>,
+) -> Result<OrdinaryCombatPlan, StoreError> {
+    let runtime = context.runtime;
+    let mut out = TutorialCombatPlan {
+        globals: snapshot.globals.clone(),
+        character: row.clone(),
+        runtime: runtime.clone(),
+        packets: vec![],
+        last_mastery_experience: None,
+    };
+    if !context.current_owner {
+        out.packets.push(entry_packet(1, 39, vec![0, 20, 0]));
+        return Ok(out);
+    }
+    if runtime.phase != "Dungeon" || body.len() < 4 {
+        return Ok(out);
+    }
+    let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
+    if actor > u32::from(u16::MAX) {
+        return Ok(out);
+    }
+    if runtime
+        .killed_by_map
+        .get(&runtime.map_id)
+        .is_some_and(|dead| dead.contains(&actor))
+    {
+        let mut replay = (actor as u16).to_le_bytes().to_vec();
+        replay.extend([0, 0, 0, 0, 255, 0, 0]);
+        out.packets.push(entry_packet(0, 38, replay));
+        return Ok(out);
+    }
+    let map = maps()?
+        .maps
+        .iter()
+        .find(|m| m.map == runtime.map_id && (58548..=58553).contains(&m.map))
+        .ok_or_else(invalid)?;
+    let Some(monster) = map.actors.iter().find(|m| m.id == actor) else {
+        return Ok(out);
+    };
+    if snapshot.account.id != row.account_id
+        || !combat_supported(snapshot, row, runtime)?
+        || monster.level != 5
+        || monster.special != 0
+        || monster.friend
+    {
+        return Err(invalid());
+    }
+    let loot = roll(monster)?;
+    let mut ground = Vec::new();
+    for item in loot {
+        if item.item < 0 || item.count <= 0 {
+            return Err(invalid());
+        }
+        let scene = u16::try_from(
+            2000usize
+                .checked_add(out.runtime.ground_drops.len())
+                .ok_or_else(invalid)?,
+        )
+        .map_err(|_| invalid())?;
+        let key = 200000 + u32::from(scene);
+        if out.runtime.ground_drops.contains_key(&key) {
+            return Err(invalid());
+        }
+        let drop = RoomGroundDrop {
+            key,
+            scene,
+            item: item.item,
+            count: item.count,
+            map: runtime.map_id,
+            picked: false,
+            slot: -1,
+            raw: None,
+            coin_source: None,
+        };
+        out.runtime.ground_drops.insert(key, drop.clone());
+        ground.push(drop);
+    }
+    out.runtime.kills = out.runtime.kills.wrapping_add(1);
+    out.packets
+        .push(entry_packet(0, 38, ground_death(actor as u16, &ground)?));
+    let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?;
+    let mut amount = u64::from(crate::tutorial_combat::monster_experience(
+        monster.level,
+        row.level,
+        runtime.dungeon_difficulty,
+    )?)
+    .saturating_mul(2)
+    .min(u64::from(u32::MAX));
+    if amount > 0 && row.level < 100 && premium.active(84, context.now) {
+        amount = (amount + amount * 20 / 100).min(u64::from(u32::MAX));
+    }
+    if row.level >= 100 {
+        out.globals =
+            crate::tutorial_combat::credit_capped_experience(snapshot, row, amount, context.now)?;
+    } else {
+        let total = row.effective_experience()?.saturating_add(amount);
+        let level = dof100_domain::native_level_progression::level_for_experience(total);
+        out.character = crate::premium_reconcile::grant_growth_experience(row, total, level)?;
+    }
+    out.packets.push(crate::tutorial_combat::experience_packet(
+        &out.character,
+        &out.globals,
+    )?);
+    if out.character.level >= 100 {
+        out.last_mastery_experience = Some(crate::tutorial_combat::character_mastery(
+            &out.globals,
+            &out.character,
+        )?);
+    }
+    if out.character.level > row.level {
+        out.packets.push(entry_packet(
+            0,
+            19,
+            crate::skills::skill19_body(
+                &out.character,
+                crate::skills::NativeTpCatalog::pinned()?,
+                premium.skill_contract(context.now),
+            )?,
+        ));
+    }
+    out.runtime.room_kills.insert(actor);
+    let dead = out.runtime.killed_by_map.entry(runtime.map_id).or_default();
+    dead.insert(actor);
+    if dead.len() == 1
+        && !runtime.player_dead
+        && !runtime.settlement_started
+        && !runtime.settlement_published
+    {
+        let (after, packets) =
+            crate::tutorial_combat::combat_wear(&out.character, context.wear, context.now)?;
+        out.character = after;
+        out.packets.extend(packets);
+    }
+    if !out.runtime.settlement_started
+        && map.boss_room
+        && map.room_monster_count > 0
+        && map.actors.iter().all(|m| {
+            out.runtime
+                .killed_by_map
+                .get(&runtime.map_id)
+                .is_some_and(|dead| dead.contains(&m.id))
+        })
+    {
+        out.runtime.settlement_started = true;
+        if out.runtime.player_dead {
+            out.runtime.player_dead = false;
+            let mut alive = row.id.to_le_bytes().to_vec();
+            alive.extend([1, 0]);
+            out.packets.push(entry_packet(0, 32, alive));
+        }
+        out.packets.push(entry_packet(0, 31, vec![0]));
+    }
+    Ok(out)
+}
+pub fn plan39(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryCombatContext<'_>,
+    random: &mut impl LootRandom,
+) -> Result<OrdinaryCombatPlan, StoreError> {
+    plan39_core(snapshot, row, body, context, |monster| {
+        roll_loot(
+            &LootContext {
+                level: i32::from(monster.level),
+                kind: i32::from(monster.kind),
+                difficulty: i32::from(context.runtime.dungeon_difficulty),
+                members: 1,
+                monster: monster.code,
+                allow_items: true,
+                equipment_percent: context.equipment_percent,
+                world_percent: context.world_percent,
+            },
+            random,
+        )
+    })
+}
+/// A host adapter can supply an already rolled structured outcome. This is
+/// useful for checking an unseeded original dispatcher independently of the
+/// separately verified probability/draw component; it accepts no wire bytes.
+pub fn plan39_with_outcome(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryCombatContext<'_>,
+    loot: &[LootItem],
+) -> Result<OrdinaryCombatPlan, StoreError> {
+    plan39_core(snapshot, row, body, context, |_| Ok(loot.to_vec()))
 }

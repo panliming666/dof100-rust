@@ -2,11 +2,15 @@ using System.Collections;
 using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FreshRoot;
+using MySqlConnector;
 
 internal static class NativeOrdinaryThreeCombatOracle
 {
     private const BindingFlags StaticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
+    private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+    internal const int Count=16;
     private sealed record Draw(string Method,long Min,long Max,long Value);
     private sealed class TraceRandom(int seed,int mode=0,long[]? script=null):Random
     {
@@ -41,5 +45,35 @@ internal static class NativeOrdinaryThreeCombatOracle
         bool story=(bool)typeof(GameServer).GetMethod("IsStoryDropRoom",StaticPrivate)!.Invoke(null,[new GameSession{DungeonId=3}])!;
         Console.WriteLine($"CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS maps=6 actors={extra.Count} gear={gear.Length} stacks={stacks.Length} world={world.Length} components={components.Count}");
         return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Dungeon=3,Level=5,Monsters=codes,StoryDropWithoutAccepted=story,Scales=new{GmPanelRates.World,GmPanelRates.Equipment},Rules=new{Rates=rates,Rarity=data.GetProperty("Rarity").Deserialize<int[]>(),Type=data.GetProperty("Type").Deserialize<double[]>(),Difficulty=data.GetProperty("Difficulty").Deserialize<double[]>(),Party=data.GetProperty("Party").Deserialize<double[]>(),Gold=Matrix("Gold")[4],Range=range,Gear=gear,Stacks=stacks},StackWeights=stacks.Select(r=>new{Item=r[0],Weight=(int)weight.Invoke(null,[r[0]])!}).ToArray(),WorldMaterials=world,Independent=cards,Books=new{Sources=books,Pools=pools},AdditionalProviderChecks=extra,Items=items,Components=components};
+    }
+    private static JsonElement World(string connection){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",db);return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);}
+    private static CharRow Physical(string connection,int id){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=@id",db);cmd.Parameters.AddWithValue("id",id);return JsonSerializer.Deserialize<CharRow>((string)cmd.ExecuteScalar()!)!;}
+    private static CharRow[] Roster(string connection,string account){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE account_id=@owner ORDER BY character_id",db);cmd.Parameters.AddWithValue("owner",account);using var reader=cmd.ExecuteReader();var rows=new List<CharRow>();while(reader.Read())rows.Add(JsonSerializer.Deserialize<CharRow>(reader.GetString(0))!);return rows.ToArray();}
+    private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
+    internal static CharRow Seed(CharStore store,CharRow prototype,int variant){
+        if(variant is <0 or >=Count)throw new ArgumentOutOfRangeException(nameof(variant));var row=NativeTownExitOracle.Seed(store,prototype,0);int level=variant switch{2=>69,3=>99,4 or 5 or 9=>100,6=>10,7=>17,8=>70,_=>1};
+        var state=JsonNode.Parse(row.StateJson)!.AsObject();state["level"]=level;state["exp"]=CharStore.TotalExpForLevel(level);if(variant==1)state["exp"]=CharStore.TotalExpForLevel(2)-1;if(variant is 2 or 3)state["exp"]=CharStore.TotalExpForLevel(level+1)-1;
+        state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();if(variant==5)state["grow_type"]=17;state.Remove("town_rest_seconds");
+        return(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),level])??throw new InvalidDataException("Original ordinary combat seed rejected");
+    }
+    internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var activity=typeof(GameServer).GetMethod("ActivityRecommended",Private)!;
+        for(int variant=0;variant<Count;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"ordinary-three-combat-preview"));var seed=Seed(fixture.Store,prototype,variant);string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var initial=Physical(sql,seed.Id);var initialWorld=World(sql);var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            async Task<byte[][]> Call(ushort op,byte[] body){stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,s,"ordinary-three-combat-source",op,body])!;return await Frames(stream);}
+            async Task<object> Hit(string kind,uint actor){var row=s.Selected!;var physical=Physical(sql,row.Id);var world=World(sql);var roster=Roster(sql,row.AccountId);var before=NativeRoomLoadingOracle.View(s);var keys=s.GroundDrops.Keys.ToHashSet();bool owns=(bool)current.Invoke(game,[s])!;bool recommended=(bool)activity.Invoke(game,[s,row,false])!;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();byte[] body=BitConverter.GetBytes(actor);if(variant==10){body=new byte[100];BitConverter.GetBytes(actor).CopyTo(body,0);}if(variant==12){body=new byte[70];BitConverter.GetBytes(actor).CopyTo(body,0);body[68]=7;}
+                stream.SetLength(0);stream.Position=0;var args=new object?[core.GetParameters().Length];args[0]=stream;args[1]=s;args[2]="ordinary-three-combat-core";args[3]=(ushort)39;args[4]=body;await(Task)core.Invoke(game,args)!;
+                return new{Name=$"ordinary3-combat-{variant}-{kind}",Kind=kind,Now=now,ClockAfter=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Body=body,PhysicalBeforeRow=physical,PhysicalAfterRow=Physical(sql,row.Id),BeforeWorld=world,AfterWorld=World(sql),SourceOwnerRoster=roster,RuntimeBefore=before,RuntimeAfter=NativeRoomLoadingOracle.View(s),CurrentOwner=owns,Recommended=recommended,Frames=await Frames(stream),MasteryAfter=s.LastMasteryExperience,ObservedLoot=s.GroundDrops.Values.Where(d=>!keys.Contains(d.Key)).Select(d=>new{d.Item,d.Count}).ToArray()};}
+            try{
+                var selection=await Call(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(r=>r.Id==seed.Id))));s.Phase="Town";s.Town=38;s.Area=2;s.X=300;s.Y=250;s.Dir=5;var entering=await Call(16,[3,0,0,0,0]);var loading=await Call(37,[]);
+                if(s.ActiveDungeonRoute!=null||s.SirocoChainQuest!=0||s.DungeonId!=3||s.AcceptedQuests.Count!=0)throw new InvalidDataException("Original ordinary combat scope not empty base route");
+                var commands=new List<object>();if(variant==11)s.PlayerDead=true;if(variant==12)s.SettlementStarted=true;if(variant==13)s.KilledByMap[s.MapId]=new(){9999};if(variant==14)commands.Add(await Hit("unknown",65535));if(variant==15)unregister.Invoke(game,[s]);
+                var first=Packets.BaseRoomMonsters(s.MapId).First().Item1;commands.Add(await Hit("first",first));commands.Add(await Hit("repeat",first));
+                if(variant==0){var rooms=Packets.DungeonRooms(3);foreach(int index in new[]{0,1,3,4,2,4,5}){uint map=rooms[index];if(s.MapId!=map){Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);await Call(45,[x,y]);await Call(37,[]);if(s.MapId!=map||s.Phase!="Dungeon")throw new InvalidDataException("Original six-room walk denied");}foreach(var actor in Packets.BaseRoomMonsters(map)){if(s.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor.Item1))continue;commands.Add(await Hit($"map-{map}-actor-{actor.Item1}",actor.Item1));}}}
+                if(variant==11){s.MapId=58553;s.Room=5;s.Phase="Dungeon";s.SettlementStarted=false;s.SettlementPublished=false;s.PlayerDead=true;s.KilledByMap[58553]=Packets.BaseRoomMonsters(58553).Where(m=>m.Item1!=430).Select(m=>(uint)m.Item1).ToHashSet();commands.Add(await Hit("boss-while-dead",430));}
+                cases.Add(new{Name=$"ordinary3-combat-family-{variant}",Variant=variant,PhysicalInputRow=initial,BeforeWorld=initialWorld,SelectionFrames=selection,EntryFrames=entering,LoadingFrames=loading,Commands=commands,PhysicalFinalRow=Physical(sql,seed.Id),AfterWorld=World(sql),OperatingSettings=fixture.Store.OperatingRules()});
+            }finally{s.Stream=null;unregister.Invoke(game,[s]);}
+        }
+        Console.WriteLine($"CSHARP_ORDINARY3_COMBAT_CORE_SOURCE_PASS families={cases.Count} maps=6 random=observed-structured-outcome core=actual xp=original wear=original clear=original");return new{Cases=cases};
     }
 }

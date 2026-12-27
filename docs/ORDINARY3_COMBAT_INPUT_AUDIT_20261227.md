@@ -36,12 +36,20 @@
 
 | 块 | 原源要求 | 当前状态 |
 |---|---|---|
-| XP/wear 公共底层 | 复用已验证教程计算，但保留 `AddExp` 与实际 `CombatWear` 的独立保存点 | 待读现有 helper 后提取；本提交不放开 C39 |
-| 基础六房击杀 | 原 actor/重复/好友/passive 过滤、真实 KilledByMap 与 RoomKills、掉落登记、N38、N31 | 待实现，不能套用教程无掉落 |
-| 随机组件 | 原概率、权重、附加卡片和书籍、每次随机抽取边界 | 本次已给原始输入和实际组件出口；待 Actions 导出固定资源后实现 Rust |
+| XP/wear 公共底层 | 复用已验证教程计算，但保留 `AddExp` 与实际 `CombatWear` 的独立保存点 | 已仅公开原 helper；新纯计划给宿主返回角色/世界/响应，独立原 C# core 命令验证 |
+| 基础六房击杀 | 原 actor/重复/好友/passive 过滤、真实 KilledByMap 与 RoomKills、掉落登记、N38、N31 | 已实现当前 owner、无 active route/无 accepted objectives 的默认六房；其他任务回调仍须独立计划 |
+| 随机组件 | 原概率、权重、附加卡片和书籍、每次随机抽取边界 | 已用 Actions 原始资源实现；172 个原随机调用 trace 逐接口/上下界/物品对照 |
 | C43 物品写入 | 原 `GrantDungeonLoot → PlaceInBag → WriteReceivedItems`，保留槽锁/满包/分栈/期限/属性/切装清理及 receipt | 待实现 |
 | C43 文档依赖 | `OperatingRules().Pickup` 来自原 `operating-settings-v1` native document；可能生成 Cera、物品、收尾邮件与播报 | 接线必须读取并核对文档；空配置范围需要明确，不能静默忽略启用规则 |
 | 标题与挑战 | 金币7/77/777/1777可能推进6541；白装可能推进6542；金币收入挑战和 Journey 有独立副作用 | 待规划与原组件对照 |
 | boss后 | N31后并不等于结果已发布，普通C46/卡片/继续/免费牌/回城另有业务 | 仍属后续块，不把入口/C45/未结算退场通过作为完整战斗通过 |
 
 本次可审计的最小交付是 Source 输入出口及本清单。不得在已选择普通3但尚未恢复真实掉落、回执与后置条件时把空 N38/空 C43 当作原版成功响应。
+
+## 基础六房 C39 纯计划
+
+`combat_supported` 明确限制无任务目标的基础六房，不替任务支线执行空回调。`plan39` 从宿主 `LootRandom` 获取真实随机值；`plan39_with_outcome` 仅供独立组件已验证后，把原 `Random.Shared` 的结构化物品结果交给整段 core 对照，并不接收协议字节。
+
+`NativeOrdinaryThreeCombatOracle.Read(...)` 导出 `Game.OrdinaryThreeCombatFlow`，与 `Game.OrdinaryThreeCombat` 原始掉落元数据分开。16 个持久夹具实际经过 C4/C16/C37，再调用原 `DispatchCoreAsync`：65 条 C39 覆盖六房全 32 怪、重复/无效 actor、失去 owner、等级提升、满级冒险经验、70/100 边界、玩家死亡/已开始结算仍可报告、首领清场及免费复活 N32→N31。逐命令保存完整物理角色、world、owner roster、runtime、全部原帧及真实新增地面记录。
+
+默认六房对等级 1..100 的原 `ActivityRecommended` 为 false；本范围没有普通任务收集/狩猎及宠物任务 2112，也没有推荐活动的破罐/粉尘/宝石追加条件。启用任务、活动或其他副本类型需要对应源逻辑后再扩大准入。C43 及结算尚在下一块实现，未由 C39 响应替代。

@@ -119,3 +119,124 @@ fn actual_csharp_ordinary_three_loot_draws_weights_cards_and_books() {
         components.len()
     );
 }
+
+#[test]
+#[ignore = "actual C# six-room C39 XP, wear, ground records and boss clear; GitHub Actions only"]
+fn actual_csharp_ordinary_three_combat_ground_experience_wear_and_clear() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use dof100_native_host::{
+        ordinary3_combat::{LootItem, OrdinaryCombatContext, plan39_with_outcome},
+        room_loading::RoomRuntime,
+        store::{AccountRecord, CharacterRecord, NativeAccountSnapshot},
+        tutorial_combat::CombatEntropy,
+    };
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let meta = &source["Game"]["OrdinaryThreeCombat"];
+    let cases = source["Game"]["OrdinaryThreeCombatFlow"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 16);
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let mut count = 0;
+    let mut ground = 0;
+    let mut xp = 0;
+    let mut capped = 0;
+    let mut worn = 0;
+    let mut clear = 0;
+    for family in cases {
+        for case in family["Commands"].as_array().unwrap() {
+            let row: CharacterRecord =
+                serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+            let expected: CharacterRecord =
+                serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+            let runtime: RoomRuntime =
+                serde_json::from_value(case["RuntimeBefore"].clone()).unwrap();
+            let expected_runtime: RoomRuntime =
+                serde_json::from_value(case["RuntimeAfter"].clone()).unwrap();
+            let roster: Vec<CharacterRecord> =
+                serde_json::from_value(case["SourceOwnerRoster"].clone()).unwrap();
+            let snapshot = NativeAccountSnapshot {
+                revision: 0,
+                globals: case["BeforeWorld"].clone(),
+                account: account.clone(),
+                characters: roster,
+            };
+            let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+            let loot: Vec<LootItem> = serde_json::from_value(case["ObservedLoot"].clone()).unwrap();
+            // Component tapes above verify the random algorithm. These are actual
+            // structured outcomes of unseeded Random.Shared, never response bytes.
+            for item in &loot {
+                assert!(item.count > 0);
+                if item.item == 0 {
+                    assert!((38..=49).contains(&item.count));
+                } else {
+                    assert_eq!(item.count, 1);
+                    assert!(
+                        meta["Items"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|i| i["Item"] == item.item)
+                    );
+                }
+            }
+            let frames = case["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| {
+                    let f = STANDARD.decode(f.as_str().unwrap()).unwrap();
+                    (
+                        f[0],
+                        u16::from_le_bytes(f[1..3].try_into().unwrap()),
+                        f[16..].to_vec(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let mut sample = None;
+            let matched=(case["Now"].as_i64().unwrap()..=case["ClockAfter"].as_i64().unwrap()).any(|at|CombatEntropy::legal_outcomes().any(|wear|{
+            let plan=plan39_with_outcome(&snapshot,&row,&body,&OrdinaryCombatContext{runtime:&runtime,current_owner:case["CurrentOwner"].as_bool().unwrap(),now:at,wear,equipment_percent:100,world_percent:100},&loot).unwrap();let packets=plan.packets.iter().map(|p|(p.class,p.opcode,p.body.clone())).collect::<Vec<_>>();let expected_mastery=if frames.iter().any(|p|p.0==0&&p.1==37&&p.2.len()==91&&p.2[0]==100){Some(case["MasteryAfter"].as_u64().unwrap())}else{None};let same=plan.character.state().unwrap()==expected.state().unwrap()&&plan.globals==case["AfterWorld"]&&plan.runtime==expected_runtime&&packets==frames&&plan.last_mastery_experience==expected_mastery;
+            if sample.is_none(){sample=Some(serde_json::json!({"character":plan.character,"world":plan.globals,"runtime":plan.runtime,"packets":packets}));}same
+        }));
+            assert!(
+                matched,
+                "original entire ordinary3 C39 {}/{} expected-row={} expected-world={} expected-runtime={} packets={:?} sample={:?}",
+                family["Name"],
+                case["Name"],
+                case["PhysicalAfterRow"],
+                case["AfterWorld"],
+                case["RuntimeAfter"],
+                frames,
+                sample
+            );
+            assert_eq!(
+                case["Recommended"], false,
+                "base six-room route does not acquire the recommended-event drop branches"
+            );
+            count += 1;
+            ground += loot.len();
+            if row.state().unwrap()["exp"] != expected.state().unwrap()["exp"] {
+                xp += 1;
+            }
+            if case["BeforeWorld"] != case["AfterWorld"] {
+                capped += 1;
+            }
+            if row.state().unwrap()["durability"] != expected.state().unwrap()["durability"] {
+                worn += 1;
+            }
+            if !runtime.settlement_started && expected_runtime.settlement_started {
+                clear += 1;
+            }
+        }
+    }
+    assert_eq!(count, 65);
+    assert!(ground > 0 && xp > 0 && capped > 0);
+    assert_eq!(clear, 2);
+    println!(
+        "RUST_ORDINARY3_COMBAT_CORE_SOURCE_PASS families={} commands={count} ground={ground} xp={xp} capped={capped} wear={worn} clear={clear} structured-random=source core=all-bytes",
+        cases.len()
+    );
+}
