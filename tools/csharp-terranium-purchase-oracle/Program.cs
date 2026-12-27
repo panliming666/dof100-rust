@@ -286,6 +286,7 @@ await Dispatch(server,first,wire1,7,[]);await Sync(first,7,[]);await Select(firs
 await Step("Relog",first,wire1,21,Refine(1));
 await Step("First",first,wire1,36,Area(54,0,863,82),false);
 await Step("First",first,wire1,707,Npc(609));
+var racePending=new[]{await Prefix(wire1),await Prefix(wire2)};Clear(wire1);Clear(wire2);
 var beforeConcurrent=Snapshot();
 var race=await Task.WhenAll(Task.Run(()=>Dispatch(server,first,wire1,21,Purchase(200))),Task.Run(()=>Dispatch(server,second,wire2,21,Purchase(200))));
 int wins=race.Count(f=>f.Length==2&&f[0][16]==1);
@@ -298,7 +299,7 @@ await Step("Relog",first,wire1,21,Purchase(1),false);
 await Step("First",first,wire1,36,Area(54,0,863,82),false);
 await Step("First",first,wire1,707,Npc(609),false);
 await Step("First",first,wire1,21,Exchange(1),false);
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,BeforeConcurrent=beforeConcurrent,AfterConcurrent=afterConcurrent,Race=race,Today=today,Capacity=cap,OreCapacity=oreCap,RefinedCapacity=refinedCap}));
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,BeforeConcurrent=beforeConcurrent,AfterConcurrent=afterConcurrent,RacePending=racePending,Race=race,Today=today,Capacity=cap,OreCapacity=oreCap,RefinedCapacity=refinedCap}));
 Console.WriteLine($"CSHARP_TERRANIUM_GOLD_BUY_PASS cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} raceWins={wins} ore=22 mixed=1 refined=25");
 sealed class FaultStream(int failAfter):MemoryStream{
     public int Attempts;public int FailAfter=failAfter;

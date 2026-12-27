@@ -486,6 +486,16 @@ fn actual_csharp_terranium_gold_buy_tcp() {
     assert_eq!(steps.len(), 21);
     for (index, step) in steps.iter().enumerate() {
         if index == 15 {
+            actual_packets(
+                &barrier(&mut first, &mut first_seq),
+                &source["RacePending"][0],
+                "first pre-race scene",
+            );
+            actual_packets(
+                &barrier(&mut second, &mut second_seq),
+                &source["RacePending"][1],
+                "second pre-race scene",
+            );
             compare(
                 &mut sql,
                 &source["BeforeConcurrent"],
