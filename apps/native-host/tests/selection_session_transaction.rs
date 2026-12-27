@@ -1498,7 +1498,7 @@ fn run_native_selection_tcp(mode: &str) {
                 });
                 let first_a = frame(&mut a);
                 let first_b = frame(&mut b);
-                let accepted = |frame: &[u8]| &frame[..3] == [0, 2, 0];
+                let accepted = |frame: &[u8]| frame[..3] == [0, 2, 0];
                 let accepted_a = accepted(&first_a);
                 let accepted_b = accepted(&first_b);
                 assert_ne!(
