@@ -45,3 +45,19 @@ Actions专项 `actual_csharp_ordinary_three_full_dispatch_mail_expert_adventure_
 这与 `SaveAuctionState` 捕获写异常后返回false并继续成功ACK不同。`abort_pickup_document_load(grant)` 只在已成功角色/世界Grant且确有Journey调用意图时，保留已提交资产和Picked运行态，返回空前缀与 `close_transport=true`，不退还资产、不改写坏文档、不执行后置。服务应把文档load/纯计划错误与实际CAS保存错误分开捕获。显式保存JSON null是 `Some(Value::Null)`，与缺省文档行 `None` 有不同语义，后者才可默认新建。
 
 专项 `actual_csharp_ordinary_three_pickup_document_load_failure_retains_assets_before_close`，标记 `NATIVE_ORDINARY3_PICKUP_LOAD_FAILURE_CSHARP_PASS`，强比较6条已保存角色/世界与Picked、全部空帧、未更新Adventure/Shown和原错误文档；Source组件捕获异常以留证，原HandleAsync真实处理该未捕获异常后关闭连接。
+
+## 实际宿主服务装配
+
+新增 `store/ordinary3.rs` 使用根通用 `save_native_world_stage`，分别提供经验、耐久、资产、冒险团保存；邮件文档使用独立 `commit_auction_document`，随后角色marker再单独保存。真实尝试SaveFile时worldrevision必须增加，即使满级经验已封顶而值未变化。未尝试分支不开SQL。经验直存不执行switch清理；磨损与邮件marker按原Commit路径执行runtime固定材料视图、清理后再落物理行。
+
+`ordinary3_session::execute(store,state,context,clock,publisher)` 是同步std服务接口，直接接现NativeHost同步网络；不新增运行时。生产函数自行抽可信系统掉落，只在XP/N37已成功发布之后才抽耐久。`execute_observed` 仅供实际Source结构化掉落与合法磨损结果对照，宿主网络路由使用execute，不接受客户端选择该分支或提供随机结果。
+
+调用者持有共享command/world gate、在线owner gate和共享auction cache门，输入当前共享world视图；其它owner成功写入之后不能继续拿socket长期旧globals/revision进行CAS。`OrdinarySessionState` 中RoomRuntime是唯一运行态，未另建翻牌状态；auction是共享缓存的视图，`None`是尚未载入，revision0加默认文档是已载入的缺省行，显式JSON null仍是坏文档。Root负责门和共享缓存的实际game接线。
+
+publisher接收owned `OrdinaryPublication{stage,state,packets}`，应先采用state再按序写包。空包 `PickedAdopted`/`KilledAdopted` 也是必须采用的阶段：资产与Picked先于Journey，dead集合先于磨损。返回发布错误立即结束后续SQL并close；经验SQL错误同样保留已发N38再close。明确拒绝的磨损保存继续房间/后置，Journey保存任意false继续ACK，文档load/类型错误则在已提交资产后close。Outcome包含最后存活state、close信号和源内部捕获的保存失败阶段；不把这些阶段包成一次原子事务。
+
+后缀按邮件文档→角色marker→N99→副职业205→冒险团保存/发布推进。挑战mastery guard先采用、挑战list在全部1765之后采用；1337发布时仍是旧progress缓存，随后采用，1331则在RememberAdventure之后发布。这些状态会随每个publication回调交给宿主。长期跨日、到期Arad及当前准入排除的活动/服务保持独立处理，未因此扩大准入。外部SQL已修改selected而原_file重新加载、Selected仍旧的混合态尚需额外源场景，不能把同进程gate当成跨进程证明。
+
+新真库 `tests/ordinary3_session_transaction.rs` 使用 `RUST_ORDINARY_TEST_DATABASE` / `dnf100_ordinary_rust_`，两exact串行可共享已初始化schema：`actual_csharp_ordinary_three_session_publish_save_mail_adventure_source_order`（96条完整派发，SQL回调验证N38早于XP，全部物理/世界/revision/邮箱/缓存/帧），标记 `NATIVE_ORDINARY3_SESSION_TRANSACTION_PASS`；`actual_csharp_ordinary_three_session_sql_failures_partial_commits_and_disconnects`（26条实际源SQL/load故障与N38/N37发布断开2条），标记 `NATIVE_ORDINARY3_SESSION_FAILURE_TRANSACTION_PASS`。全部候选等待Actions，未运行本地测试。
+
+非Dungeon不进入staged execute：`guard_only` 对DGN3 Town/Roster/DungeonSelect保留C39 silence、C43先查unknown-key Fail22再阶段silence的原顺序，返回core包后宿主仍执行TownRest/Adventure等共用post，不能强关或提前结束整个dispatch。`ReadGuards→Game.OrdinaryThreeNetworkGuards` 导出18条实际Core零mutation及完整Dispatch独立证据，专项 `actual_csharp_ordinary_three_non_dungeon_guards_key_order_and_no_mutation`，标记 `NATIVE_ORDINARY3_NETWORK_GUARD_CSHARP_PASS`。
