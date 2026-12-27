@@ -1274,6 +1274,31 @@ where
         )?;
     }
     guild_login(store, result, context, clock(), publisher)?;
+    // Source PublishAbaddon reads the live server-wide auction cache before
+    // PublishGrave performs any independent reward-delivery write. Do not
+    // use the select-burst mailbox view, which contains only unread counts.
+    let mut mailbox = mailbox;
+    if selected(result)?.level >= 95 {
+        let document = result
+            .state
+            .auction
+            .as_ref()
+            .and_then(|cached| cached.document.as_ref())
+            .ok_or_else(|| fault(SelectionServiceStage::TownSuffix, StoreError::InvalidRecord))?;
+        let account_id = &selected(result)?.account_id;
+        mailbox.festival = Some(
+            crate::festival::NativeFestivalCatalog::pinned()
+                .and_then(|catalog| {
+                    catalog.normalize_account(
+                        document
+                            .get("Festivals")
+                            .and_then(|entries| entries.get(account_id))
+                            .filter(|entry| !entry.is_null()),
+                    )
+                })
+                .map_err(|e| fault(SelectionServiceStage::TownSuffix, e))?,
+        );
+    }
     let suffix = selection_packets::tail_part(
         view(result)?,
         packet_context(context, clock()),
@@ -1281,7 +1306,18 @@ where
         SelectionTailPart::AfterGuild,
     )
     .map_err(|e| fault(SelectionServiceStage::TownSuffix, e))?;
-    if let Some(grave) = suffix.iter().position(|p| p.class == 0 && p.opcode == 2052) {
+    if selected(result)?.level >= 100 {
+        // A future-period Grave book can suppress N2052, but the original
+        // still attempts recovery before testing the book's period and then
+        // sends Dazzlement. Use its first packet as the fallback boundary.
+        let grave_boundary = |packets: &[EntryPacket]| {
+            packets
+                .iter()
+                .position(|p| p.class == 0 && p.opcode == 2052)
+                .or_else(|| packets.iter().position(|p| p.class == 0 && p.opcode == 1596))
+                .ok_or_else(|| fault(SelectionServiceStage::TownSuffix, StoreError::InvalidRecord))
+        };
+        let grave = grave_boundary(&suffix)?;
         publish(
             result,
             SelectionServiceStage::TownSuffix,
@@ -1297,11 +1333,7 @@ where
             SelectionTailPart::AfterGuild,
         )
         .map_err(|e| fault(SelectionServiceStage::TownSuffix, e))?;
-        let grave = suffix
-            .iter()
-            .position(|p| p.class == 0 && p.opcode == 2052)
-            .ok_or_else(|| fault(SelectionServiceStage::TownSuffix, StoreError::InvalidRecord))?;
-        let skip = grave
+        let skip = grave_boundary(&suffix)?
             .checked_sub(if mailbox.grave.is_some() { 2 } else { 0 })
             .ok_or_else(|| fault(SelectionServiceStage::TownSuffix, StoreError::InvalidRecord))?;
         publish(
