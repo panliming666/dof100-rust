@@ -14,6 +14,26 @@ use serde_json::Value;
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
+/// Reproduce the raw FileDb role returned after a save. A positive fixed pool
+/// is inserted without filtering old/expired ordinary rows. With no positive
+/// pool the exact StateJson, including literal-key presence, stays untouched.
+pub fn source_selected_runtime(
+    snapshot: &NativeAccountSnapshot,
+    physical: &CharacterRecord,
+) -> Result<CharacterRecord, StoreError> {
+    let positive = snapshot
+        .globals
+        .get("AccountFixedMaterials")
+        .and_then(|v| v.get(&physical.account_id))
+        .and_then(|v| v.get("Counts"))
+        .and_then(Value::as_array)
+        .is_some_and(|v| v.iter().any(|v| v.as_i64().is_some_and(|v| v > 0)));
+    let mut row = physical.clone();
+    if positive {
+        row.state_json = commit_view(snapshot, physical)?.to_string();
+    }
+    Ok(row)
+}
 
 pub(crate) fn commit_view(
     snapshot: &NativeAccountSnapshot,

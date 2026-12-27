@@ -455,6 +455,28 @@ fn actual_csharp_selection_fixed_pool_commit_physical_bag_shape() {
         .unwrap();
         equal(&actual, &expected, case["Name"].as_str().unwrap());
         let positive = case["FixedCount"].as_i64().unwrap() > 0;
+        for (physical, returned) in [
+            ("Before", "RuntimeBefore"),
+            ("DirectAfter", "DirectReturned"),
+            ("After", "CommittedReturned"),
+        ] {
+            let actual = dof100_native_host::selection_switch::source_selected_runtime(
+                &snapshot(case),
+                &row(&case[physical]),
+            )
+            .unwrap();
+            let expected = row(&case[returned]);
+            equal(&actual, &expected, returned);
+            let mut metadata = expected.clone();
+            metadata.state_json = actual.state_json.clone();
+            assert_eq!(actual, metadata, "exact returned role metadata {returned}");
+            if !positive {
+                assert_eq!(
+                    actual.state_json, expected.state_json,
+                    "zero pool keeps the source raw returned JSON {returned}"
+                );
+            }
+        }
         for key in ["After", "DirectAfter", "PeerAfter", "PeerDirectAfter"] {
             let state = row(&case[key]).state().unwrap();
             if positive {
