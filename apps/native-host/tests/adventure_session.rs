@@ -8,6 +8,8 @@ use dof100_native_host::{
     tutorial_combat::{CombatEntropy, plan39},
 };
 use serde_json::Value;
+#[path = "support/native_world.rs"]
+mod native_world;
 
 fn verify(step: &Value, account: &AccountRecord) {
     let before: CharacterRecord = serde_json::from_value(
@@ -87,7 +89,7 @@ fn verify(step: &Value, account: &AccountRecord) {
             }).unwrap();
             let packets = core.packets.iter().chain(&post.packets).map(|p| (p.class,p.opcode,p.body.clone())).collect::<Vec<_>>();
             let matched = core.character.state().unwrap()==expected.state().unwrap()
-                && core.runtime==expected_runtime && post.globals==*expected_world
+                && core.runtime==expected_runtime && native_world::normalized(post.globals.clone())==native_world::normalized(expected_world.clone())
                 && post.cache.progress==expected_progress && packets==expected_packets
                 && post.cache.last_mastery_experience==step["AdventureAfter"]["LastMasteryExperience"].as_u64().unwrap()
                 && u64::from(post.cache.mastery_level)==step["AdventureAfter"]["ChallengeMasteryLevel"].as_u64().unwrap();
