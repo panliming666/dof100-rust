@@ -5,8 +5,10 @@ use dof100_native_host::{
     selection_session::{SelectionContext, SelectionServiceStage, SelectionSessionState, execute},
     store::{
         AccountRecord, CharacterRecord, JourneyDocument, NativeAccountSnapshot, NativeMysqlConfig,
-        NativeMysqlStore, StoreError,
+        NativeMysqlStore, StoreError, TownRestOperation,
     },
+    town_rest::{TownRestCache, TownRestClock, TownRestContext},
+    town_rest_session,
 };
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::Value;
@@ -23,6 +25,279 @@ fn source() -> Value {
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
     value
+}
+
+// The original runtime clock is monotonic. SQL records constrain its current
+// value to the actual observed dispatch window; UTC is never substituted.
+fn unregister_tick(case: &Value, cache: Option<&TownRestCache>) -> i64 {
+    let before = case["TickBefore"].as_i64().unwrap();
+    let Some(cache) = cache.filter(|c| c.left_ms > 0) else {
+        return before;
+    };
+    let first = &case["WorldSaves"][0];
+    let row: CharacterRecord = serde_json::from_value(first["Row"].clone()).unwrap();
+    let seconds = dof100_native_host::town_rest::rest_seconds(&row).unwrap();
+    let tick = before.max(cache.tick + cache.left_ms - i64::from(seconds) * 1000);
+    assert!(
+        tick <= case["Captures"]["Ack"]["Tick"].as_i64().unwrap(),
+        "actual Unregister current is inside observed source dispatch"
+    );
+    assert_eq!(cache.current(tick), seconds);
+    tick
+}
+
+#[test]
+#[ignore = "actual repeated C4 session uses Unregister's independently saved world and preserves same-owner HUD; GitHub Actions only"]
+fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
+    let source = source();
+    let cases = source["Game"]["SelectionWarm"]["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    let (store, mut sql) = database();
+    let mut rest_saves = 0;
+    let mut total_frames = 0;
+    for case in cases {
+        assert!(case["Error"].is_null());
+        let (snapshot, all) = seed(&mut sql, case);
+        let initial = state(snapshot, case);
+        let old = initial.selected.as_ref().unwrap().id;
+        let owner = initial.snapshot.account.id.clone();
+        let initial_phase = initial.runtime.phase.clone();
+        let mut rest: Option<TownRestCache> =
+            serde_json::from_value(case["InputRestCache"].clone()).unwrap();
+        let leave_tick = unregister_tick(case, rest.as_ref());
+        let profile_tick = case["Captures"]["TownProfile"]["Rest"]["Tick"].as_i64();
+        let clock = Cell::new(case["BeforeMillis"].as_i64().unwrap() / 1000);
+        let guild = GuildRuntime::default();
+        let context = SelectionContext {
+            target: serde_json::from_value::<CharacterRecord>(case["Input"].clone())
+                .unwrap()
+                .id,
+            legacy_room: true,
+            black_diamond: false,
+            account_options_due: case["InputOptionsDue"].as_bool().unwrap(),
+            channel_reconnect: false,
+            room_type: 128,
+            all_characters: &all,
+            guild_runtime: &guild,
+        };
+        let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
+        let mut seen = 0;
+        let mut unregistered = false;
+        let result = execute(
+            &store,
+            initial,
+            &context,
+            || clock.get(),
+            |publication, working| {
+                if publication.stage == SelectionServiceStage::Unregister {
+                    assert!(!unregistered);
+                    unregistered = true;
+                    let mut physical = working.selected.as_ref().map(|row| {
+                        dof100_native_host::selection_switch::source_selected_physical(
+                            &working.snapshot,
+                            row,
+                        )
+                        .unwrap()
+                    });
+                    let step = town_rest_session::leave_registered(
+                        &store,
+                        &owner,
+                        old,
+                        &mut physical,
+                        &mut rest,
+                        &TownRestContext {
+                            phase: &initial_phase,
+                            current_owner: true,
+                            clock: TownRestClock {
+                                current_tick: leave_tick,
+                                reset_tick: leave_tick,
+                            },
+                            now: clock.get(),
+                            store_ok: true,
+                        },
+                    )?;
+                    if let Some(step) = step {
+                        assert!(step.failed_save.is_none());
+                        assert!(step.packets.is_empty());
+                        if let Some(snapshot) = step.snapshot {
+                            let first = &case["WorldSaves"][0];
+                            assert_eq!(snapshot.revision, first["Revision"].as_i64().unwrap());
+                            assert_eq!(snapshot.globals, first["Globals"]);
+                            equal(
+                                &step.character,
+                                &serde_json::from_value(first["Row"].clone()).unwrap(),
+                                "Unregister's actual physical rest save",
+                            );
+                            working.snapshot = snapshot;
+                            working.selected = Some(
+                                dof100_native_host::selection_switch::source_selected_runtime(
+                                    &working.snapshot,
+                                    &step.character,
+                                )?,
+                            );
+                            rest_saves += 1;
+                        }
+                    }
+                    assert!(
+                        rest.is_none(),
+                        "original Unregister removes the timer before its store attempt"
+                    );
+                }
+                for packet in &publication.packets {
+                    if let Some((key, capture)) = case["Captures"]
+                        .as_object()
+                        .unwrap()
+                        .iter()
+                        .find(|(_, c)| c["Index"].as_u64() == Some(seen))
+                    {
+                        assert_eq!(
+                            publication.state.snapshot.revision,
+                            capture["Revision"].as_i64().unwrap(),
+                            "warm source world at {key}"
+                        );
+                        assert_eq!(
+                            publication.state.snapshot.globals, capture["Globals"],
+                            "warm source globals at {key}"
+                        );
+                        equal(
+                            publication.state.selected.as_ref().unwrap(),
+                            &serde_json::from_value(capture["Selected"].clone()).unwrap(),
+                            key,
+                        );
+                    }
+                    if packet.class == 0 && packet.opcode == 2 && packet.body.first() == Some(&1) {
+                        // Source ApplyTownRest creates/restores the timer while
+                        // building a real full profile and resets only Display.
+                        let tick = profile_tick.unwrap_or(leave_tick);
+                        rest = town_rest_session::profile(
+                            publication.state.selected.as_ref(),
+                            &publication.state.runtime.phase,
+                            rest.as_ref(),
+                            tick,
+                            !packet.body.is_empty(),
+                        )?;
+                    }
+                    writer
+                        .write_packet(
+                            dof100_wire::MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )
+                        .unwrap();
+                    seen += 1;
+                }
+                if publication.stage == SelectionServiceStage::Area {
+                    clock.set(clock_after_area(case));
+                }
+                if publication.stage == SelectionServiceStage::Details {
+                    clock.set(case["Captures"]["AfterMail"]["Now"].as_i64().unwrap());
+                }
+                Ok(())
+            },
+        );
+        assert!(unregistered);
+        assert!(result.completed && !result.close_transport && result.failure.is_none());
+        assert!(result.caught.is_empty());
+        let mut core = case.clone();
+        core["Frames"] = case["CoreFrames"].clone();
+        compare_bytes(writer.into_inner(), &core);
+        total_frames += seen;
+        final_state(&store, &mut sql, case, &result.state);
+        assert_eq!(
+            result.state.runtime,
+            serde_json::from_value::<RoomRuntime>(case["Runtime"].clone()).unwrap(),
+            "complete same-session source runtime"
+        );
+        let selected = result.state.selected.as_ref().unwrap();
+        let physical = dof100_native_host::selection_switch::source_selected_physical(
+            &result.state.snapshot,
+            selected,
+        )
+        .unwrap();
+        let tick = case["PostTick"]
+            .as_i64()
+            .unwrap_or(case["TickAfter"].as_i64().unwrap());
+        let mut step = town_rest_session::prepare_step(
+            &store,
+            &result.state.snapshot,
+            &physical,
+            rest.as_ref(),
+            TownRestOperation::Update,
+            &TownRestContext {
+                phase: "Town",
+                current_owner: true,
+                clock: TownRestClock {
+                    current_tick: tick,
+                    reset_tick: tick,
+                },
+                now: clock.get(),
+                store_ok: true,
+            },
+        )
+        .unwrap();
+        assert!(
+            step.snapshot.is_none(),
+            "positive running rest's common update is a session publication only"
+        );
+        assert!(step.failed_save.is_none());
+        step.before_publish(tick);
+        let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
+        for packet in &step.packets {
+            writer
+                .write_packet(
+                    dof100_wire::MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
+                )
+                .unwrap();
+        }
+        step.after_publish(tick);
+        let mut post = case.clone();
+        post["Frames"] = case["PostFrames"].clone();
+        compare_bytes(writer.into_inner(), &post);
+        assert_eq!(
+            serde_json::to_value(&step.cache).unwrap(),
+            case["RestAfter"],
+            "actual post-core timer display and trusted tick"
+        );
+        equal(
+            &step.character,
+            &physical,
+            "post-core running rest preserves role",
+        );
+        let hud = result.state.adventure.as_ref().unwrap();
+        let expected = &case["AdventureAfter"];
+        assert_eq!(u64::from(hud.owner), expected["Owner"].as_u64().unwrap());
+        assert_eq!(
+            serde_json::to_value(&hud.progress).unwrap(),
+            expected["Progress"]
+        );
+        assert_eq!(
+            hud.challenges,
+            STANDARD
+                .decode(expected["Challenge1763"].as_str().unwrap())
+                .unwrap()
+        );
+        assert_eq!(
+            hud.mastery_level,
+            expected["MasteryLevel"].as_u64().unwrap() as u32
+        );
+        assert_eq!(
+            hud.last_mastery_experience,
+            expected["LastExperience"].as_u64().unwrap()
+        );
+    }
+    assert_eq!(rest_saves, 1);
+    println!(
+        "NATIVE_SELECTION_WARM_SQL_CSHARP_PASS cases={} frames={total_frames} Unregister-saves={rest_saves} updated-world=callback-adopted HUD=retained post=independent",
+        cases.len()
+    );
 }
 fn database() -> (NativeMysqlStore, Conn) {
     let name = std::env::var("RUST_REST_TEST_DATABASE").unwrap();
@@ -103,18 +378,25 @@ fn state(snapshot: NativeAccountSnapshot, case: &Value) -> SelectionSessionState
     };
     SelectionSessionState {
         snapshot,
-        selected: None,
-        runtime: RoomRuntime {
-            phase: "Roster".to_owned(),
-            ..RoomRuntime::default()
+        selected: (!case["InputSelected"].is_null())
+            .then(|| serde_json::from_value(case["InputSelected"].clone()).unwrap()),
+        runtime: if case["InputRuntime"].is_null() {
+            RoomRuntime {
+                phase: "Roster".to_owned(),
+                ..RoomRuntime::default()
+            }
+        } else {
+            serde_json::from_value(case["InputRuntime"].clone()).unwrap()
         },
-        adventure: None,
+        adventure: packet_support::old_adventure(case),
         auction,
         guild_circles: Value::Null,
         scene_guild: u32::MAX,
         scene_circle: u32::MAX,
-        arad_refresh_at: 0,
-        entry_quest_sync_pending: false,
+        arad_refresh_at: case["InputAdventure"]["AradRefreshAt"]
+            .as_i64()
+            .unwrap_or(0),
+        entry_quest_sync_pending: case["InputQuestPending"].as_bool().unwrap_or(false),
     }
 }
 fn equal(actual: &CharacterRecord, expected: &CharacterRecord, label: &str) {
