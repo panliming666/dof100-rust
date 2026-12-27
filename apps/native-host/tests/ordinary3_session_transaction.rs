@@ -878,7 +878,7 @@ fn actual_csharp_ordinary_three_pickup_stale_selected_rejection_keeps_socket_and
                     let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
                     frame[0] == 1
                         && u16::from_le_bytes([frame[1], frame[2]]) == 43
-                        && frame[13..] == [0, 22, 0]
+                        && frame[dof100_wire::SERVER_HEADER_LENGTH..] == [0, 22, 0]
                 }),
                 "source stale Selected must actually reject the asset commit"
             );
