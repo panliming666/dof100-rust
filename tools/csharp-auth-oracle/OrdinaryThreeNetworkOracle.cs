@@ -50,13 +50,15 @@ internal static class NativeOrdinaryThreeNetworkOracle
     }
     // These fixtures deliberately keep the original session Selected separate
     // from a later authoritative save. No fixture writes SQL behind CharStore.
-    internal static async Task<object> ReadSelectedBoundaries(string connection,FileLog log,string output,CharRow prototype){
+    internal static Task<object> ReadPickupSelectedBoundaries(string connection,FileLog log,string output,CharRow prototype)=>ReadSelectedBoundaries(connection,log,output,prototype,true);
+    internal static async Task<object> ReadSelectedBoundaries(string connection,FileLog log,string output,CharRow prototype,bool pickupOnly=false){
         var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
         var apply=typeof(GameServer).GetMethod("ApplyTicketRow",BindingFlags.Static|BindingFlags.NonPublic)!;
         var withInventory=typeof(CharStore).GetMethod("WithInventory",BindingFlags.Static|BindingFlags.NonPublic,null,[typeof(string),typeof(List<(int,long,long)>)],null)!;
         long RawHeld(CharRow row,long item){var state=JsonNode.Parse(row.StateJson)!.AsObject();return state["inventory"]!.AsArray().Where(r=>r![1]!.GetValue<long>()==item).Sum(r=>r![2]!.GetValue<long>());}
         for(int variant=0;variant<6;variant++){
+            if(pickupOnly&&variant is 2 or 3)continue;
             bool stale=variant<2||variant>=4,pool=variant>=2;var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"ordinary-three-selected-boundary-preview"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeCombatOracle.Seed(fixture.Store,prototype,variant%2==0?6:4);
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new ObservedStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
             async Task Call(ushort op,byte[] body){stream.Clear();await(Task)dispatch.Invoke(game,[stream,s,"ordinary-three-selected-boundary-setup",op,body])!;}
@@ -73,12 +75,12 @@ internal static class NativeOrdinaryThreeNetworkOracle
                 if(s.Phase!="Dungeon"||s.DungeonId!=3||s.AcceptedQuests.Count!=0)throw new InvalidDataException("Original selected-boundary fixture did not enter ordinary3");
                 if(pool){var row=fixture.Store.FindCharacter(seed.Id)!;var inventory=CharStore.GetInventory(row);inventory.Add((363,3033,23));string state=(string)withInventory.Invoke(null,[row.StateJson,inventory])!;var saved=(CharRow?)commit.Invoke(fixture.Store,[row,state])??throw new InvalidDataException("Original fixed material credit rejected");apply.Invoke(null,[s,saved]);if(RawHeld(s.Selected!,3033)!=23||RawHeld(Physical(sql,seed.Id),3033)!=0)throw new InvalidDataException("Original positive fixed pool fixture not established");}
                 if(stale){var fresh=fixture.Store.FindCharacter(seed.Id)!;var state=JsonNode.Parse(fresh.StateJson)!.AsObject();state["gold"]=123456;if(commit.Invoke(fixture.Store,[fresh,state.ToJsonString()])==null)throw new InvalidDataException("Original stale wallet setup rejected");if(s.Selected==fixture.Store.FindCharacter(seed.Id))throw new InvalidDataException("Original stale Selected was accidentally refreshed");}
-                uint actor=Packets.BaseRoomMonsters(s.MapId).First().Item1;var commands=new List<object>{await Step("first",39,BitConverter.GetBytes(actor)),await Step("repeat",39,BitConverter.GetBytes(actor))};
+                uint actor=Packets.BaseRoomMonsters(s.MapId).First().Item1;var commands=new List<object>();if(!pickupOnly){commands.Add(await Step("first",39,BitConverter.GetBytes(actor)));commands.Add(await Step("repeat",39,BitConverter.GetBytes(actor)));}
                 const uint key=340000;s.GroundDrops[key]=new(key,3400,0,11,s.MapId);commands.Add(await Step("gold-first",43,BitConverter.GetBytes(key),true));commands.Add(await Step("gold-repeat",43,BitConverter.GetBytes(key),true));
                 cases.Add(new{Name=$"ordinary3-selected-family-{variant}",Variant=variant,StaleSelected=stale,PositiveFixedPool=pool,Commands=commands});
             }finally{stream.Observe=null;s.Stream=null;unregister.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_ORDINARY3_SELECTED_BOUNDARY_SOURCE_PASS families={cases.Count} commands={cases.Count*4} levels=10,100 stale-wallet=actual-commit fixed3033=23 physical=no-fixed-rows");return new{Cases=cases};
+        Console.WriteLine($"CSHARP_ORDINARY3_SELECTED_BOUNDARY_SOURCE_PASS families={cases.Count} commands={cases.Count*(pickupOnly?2:4)} pickup-only={pickupOnly} levels=10,100 stale-wallet=actual-commit fixed3033=23 physical=no-fixed-rows");return new{Cases=cases};
     }
     private const string Audit="ordinary_network_fault_audit";
     private static void Sql(string connection,string statement){using var db=new MySqlConnection(connection);db.Open();using var command=new MySqlCommand(statement,db);command.ExecuteNonQuery();}
