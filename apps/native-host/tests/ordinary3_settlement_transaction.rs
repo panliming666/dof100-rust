@@ -587,3 +587,130 @@ fn actual_csharp_ordinary_three_card_ui_service_requires_no_sql_authority() {
         cases.len()
     );
 }
+
+#[test]
+#[ignore = "actual original C46 stream IOException before/after independent experience SQL save; Actions only"]
+fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prior_commits() {
+    let source = source();
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let cases = source["Game"]["OrdinaryThreeSettlementPublishFailures"]["Cases"]
+        .as_array()
+        .unwrap();
+    let meta = &source["Game"]["OrdinaryThreeCardUi"]["Metadata"];
+    assert_eq!(cases.len(), 4);
+    let store = store();
+    let mut db = sql();
+    let (mut before_save, mut after_save) = (0, 0);
+    for case in cases {
+        assert_eq!(case["TransportException"], "System.IO.IOException");
+        assert_eq!(case["FailedWriteAttempts"], 1);
+        assert_eq!(case["CoreOnly"], true);
+        let failed = case["FailedPublishOpcode"].as_u64().unwrap() as u16;
+        let writes =
+            case["RevisionAfter"].as_i64().unwrap() - case["RevisionBefore"].as_i64().unwrap();
+        assert_eq!(writes, i64::from(failed != 32));
+        let expected: CharacterRecord =
+            serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
+        let expected_physical: CharacterRecord =
+            serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let command = command(&body, case);
+        let input = &case["Inputs"];
+        let scope = SettlementServiceContext {
+            command: &command,
+            boosts: ClearBoosts {
+                reward_grade: input["HasRewardGrade"].as_bool().unwrap(),
+                black_diamond: input["BlackDiamond"].as_bool().unwrap(),
+                fruit: input["Fruit"].as_bool().unwrap(),
+                assault: input["Assault"].as_bool().unwrap(),
+                joann: input["Joann"].as_bool().unwrap(),
+            },
+            activities_master_enabled: input["ActivitiesMasterEnabled"].as_bool().unwrap(),
+            guild_present: input["GuildPresent"].as_bool().unwrap(),
+            guild_solo: input["GuildSolo"].as_bool().unwrap(),
+            opal_active: input["OpalActive"].as_bool().unwrap(),
+            remaining_fatigue: input["RemainingFatigue"].as_u64().unwrap() as u16,
+            fatigue_limit: input["FatigueLimit"].as_u64().unwrap() as u16,
+            free_fatigue: false,
+        };
+        let mut matched = false;
+        let mut sample = None;
+        for tick in ticks(case) {
+            seed(&mut db, &account, case);
+            let initial = state(&store, &account, case);
+            let mut draw = tape(meta, case);
+            let mut frames = Vec::new();
+            let mut rejected = 0;
+            let result = execute_core_with_random(
+                &store,
+                initial,
+                &scope,
+                &mut draw,
+                || SettlementClock {
+                    now: (tick - 621_355_968_000_000_000) / 10_000_000,
+                    ticks: tick,
+                },
+                |event| {
+                    if event
+                        .packets
+                        .iter()
+                        .any(|p| p.class == 0 && p.opcode == failed)
+                    {
+                        assert_eq!(event.packets.len(), 1);
+                        let mut db = sql();
+                        assert_eq!(revision(&mut db), 1000 + writes);
+                        rejected += 1;
+                        return Err(StoreError::Unavailable);
+                    }
+                    frames.extend(event.packets);
+                    Ok(())
+                },
+            );
+            let mut runtime: dof100_native_host::room_loading::RoomRuntime =
+                serde_json::from_value(case["AfterRuntime"].clone()).unwrap();
+            runtime.cards = serde_json::from_value(case["CardsAfter"].clone()).unwrap();
+            let same = result.close_transport
+                && rejected == 1
+                && result.failure.is_some()
+                && result.state.character.state().unwrap() == expected.state().unwrap()
+                && physical(&mut db, expected.id).state().unwrap()
+                    == expected_physical.state().unwrap()
+                && result.state.runtime == runtime
+                && revision(&mut db) == 1000 + writes
+                && native_world::normalized(store.world_globals().unwrap())
+                    == native_world::normalized(case["AfterWorld"].clone())
+                && result.state.adventure.last_mastery_experience
+                    == case["MasteryAfter"].as_u64().unwrap()
+                && packets(&frames, &case["Frames"]);
+            if sample.is_none() {
+                sample = Some(
+                    json!({"selected":result.state.character,"runtime":result.state.runtime,"world":result.state.snapshot.globals,"packets":frames.iter().map(|p|json!([p.class,p.opcode,p.body])).collect::<Vec<_>>(),"failure":result.failure.map(|f|format!("{:?}/{:?}",f.stage,f.error))}),
+                );
+            }
+            if same {
+                assert_eq!(draw.at, draw.calls.len());
+                if failed == 32 {
+                    assert_eq!(draw.at, 0);
+                    before_save += 1;
+                } else {
+                    assert!(result.state.runtime.settlement_published);
+                    assert!(result.state.runtime.cards.round.is_some());
+                    after_save += 1;
+                }
+                matched = true;
+                break;
+            }
+        }
+        assert!(
+            matched,
+            "original C46 stream fault {} expected={} frames={} sample={sample:?}",
+            case["Name"], case["AfterRuntime"], case["Frames"]
+        );
+    }
+    assert_eq!((before_save, after_save), (1, 3));
+    println!(
+        "NATIVE_ORDINARY3_SETTLEMENT_PUBLISH_TRANSACTION_PASS cases={} before-save={before_save} after-save={after_save} original-IOException=true no-rollback-of-prior-save=true",
+        cases.len()
+    );
+}
