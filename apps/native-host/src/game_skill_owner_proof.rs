@@ -370,3 +370,6 @@ fn actual_csharp_skill_edit_matrix_and_retired_native_tcp() {
 
 #[path = "mail_state_proof.rs"]
 mod mail_state_proof;
+
+#[path = "mail_null_proof.rs"]
+mod mail_null_proof;
