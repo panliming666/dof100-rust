@@ -156,6 +156,84 @@ struct NewMailClock {
     source_expires: i64,
 }
 
+fn mails(documents: &Value) -> &[Value] {
+    documents
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["Key"] == "auction-mailbox")
+        .and_then(|d| d["Payload"]["Mails"].as_array())
+        .map_or(&[][..], Vec::as_slice)
+}
+fn receipt(documents: &Value, owner: &str, id: u16) -> bool {
+    let key = format!("{owner}/{id}");
+    documents
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["Key"] == "auction-mailbox")
+        .and_then(|d| d["Payload"]["Level100Deliveries"].as_array())
+        .is_some_and(|receipts| receipts.iter().any(|r| r.as_str() == Some(key.as_str())))
+}
+#[derive(Debug, Eq, PartialEq)]
+struct MailExpectation {
+    marker: bool,
+    receipt: bool,
+    legacy: bool,
+    old_clocks: Vec<(u64, i64, i64)>,
+}
+impl MailExpectation {
+    fn from_physical(documents: &Value, row: &CharacterRecord) -> Self {
+        let owner = &row.account_id;
+        let id = row.id;
+        let legacy = mails(documents).iter().any(|m| {
+            m["ToCharId"].as_u64() == Some(u64::from(id))
+                && m["ToAccount"].as_str() == Some(owner.as_str())
+                && m["Sender"] == "赛丽亚"
+                && m["Title"] == "满级奖励：最高天装备"
+                && m["Items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["ItemId"] == 10313658 && item["Count"] == 1)
+        });
+        Self {
+            marker: row.state().unwrap()["level100_highest_mail_sent"] == true,
+            receipt: receipt(documents, owner, id),
+            legacy,
+            old_clocks: mails(documents)
+                .iter()
+                .map(|m| {
+                    (
+                        m["Id"].as_u64().unwrap(),
+                        m["CreatedAt"].as_i64().unwrap(),
+                        m["ExpiresAt"].as_i64().unwrap(),
+                    )
+                })
+                .collect(),
+        }
+    }
+    fn must_create(&self) -> bool {
+        !self.marker && !self.receipt && !self.legacy
+    }
+    fn assert_old_clocks(&self, documents: &Value, stage: &str, label: &str) {
+        for (id, created, expires) in &self.old_clocks {
+            let m = mails(documents)
+                .iter()
+                .find(|m| m["Id"].as_u64() == Some(*id))
+                .unwrap_or_else(|| panic!("{stage} {label} old source mail ID {id} not retained"));
+            assert_eq!(
+                m["CreatedAt"], *created,
+                "{stage} {label} old mail ID {id} CreatedAt"
+            );
+            assert_eq!(
+                m["ExpiresAt"], *expires,
+                "{stage} {label} old mail ID {id} ExpiresAt"
+            );
+        }
+    }
+}
+
 fn compare_document_clocks(
     operations: &[Value],
     index: usize,
@@ -167,15 +245,6 @@ fn compare_document_clocks(
 ) -> Value {
     let op = &operations[index];
     let mut expected = op["Documents"].clone();
-    fn mails(documents: &Value) -> &[Value] {
-        documents
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|d| d["Key"] == "auction-mailbox")
-            .and_then(|d| d["Payload"]["Mails"].as_array())
-            .map_or(&[][..], Vec::as_slice)
-    }
     let previous = operations[..index]
         .iter()
         .rev()
@@ -273,6 +342,10 @@ fn run(case: &Value) {
     };
     let (initial, initial_rows) = seed(&mut sql, case);
     let owner = initial.account.id;
+    let expected_mail = MailExpectation::from_physical(
+        &case["DocumentsBefore"],
+        initial_rows.iter().find(|row| row.id == id).unwrap(),
+    );
     let mut store = Arc::new(store);
     let clock = Arc::new(Clock {
         now: AtomicU64::new(0),
@@ -315,6 +388,7 @@ fn run(case: &Value) {
     let mut actual_attempts = 0;
     let operations = case["Operations"].as_array().unwrap();
     let mut mail_clock = None;
+    let mut final_documents = None;
     for (index, op) in operations.iter().enumerate() {
         clock
             .now
@@ -427,6 +501,18 @@ fn run(case: &Value) {
                 let docs:Vec<(String,i64,String)>=sql.query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key").unwrap();
                 let docs:Vec<Value>=docs.into_iter().map(|(key, revision, raw)|serde_json::json!({"Key":key,"Revision":revision,"Payload":serde_json::from_str::<Value>(&raw).unwrap()})).collect();
                 let docs = Value::Array(docs);
+                if label == "initial" {
+                    assert_eq!(
+                        MailExpectation::from_physical(
+                            &docs,
+                            rows.iter().find(|row| row.id == id).unwrap()
+                        ),
+                        expected_mail,
+                        "{stage} actual initial receipt/legacy/marker"
+                    );
+                }
+                expected_mail.assert_old_clocks(&docs, stage, label);
+                expected_mail.assert_old_clocks(&op["Documents"], stage, label);
                 let expected_documents = compare_document_clocks(
                     operations,
                     index,
@@ -440,6 +526,7 @@ fn run(case: &Value) {
                     docs, expected_documents,
                     "{stage} {label} actual document boundary"
                 );
+                final_documents = Some(docs.clone());
                 let attempts: u64 = sql
                     .query_first("SELECT COUNT(*) FROM selection_native_fault_attempts")
                     .unwrap()
@@ -510,9 +597,45 @@ fn run(case: &Value) {
     }
     game.stop();
     auth.stop();
+    let final_row = rows.iter().find(|row| row.id == id).unwrap();
     assert!(
+        final_row.level >= 100,
+        "{stage} must reach original highest-level eligibility"
+    );
+    assert_eq!(
+        final_row.state().unwrap()["level100_highest_mail_sent"],
+        true,
+        "{stage} final original recipient marker"
+    );
+    let actual_final_docs: Vec<(String, i64, String)> = sql
+        .query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key")
+        .unwrap();
+    let actual_final_docs=Value::Array(actual_final_docs.into_iter().map(|(key,revision,raw)|serde_json::json!({"Key":key,"Revision":revision,"Payload":serde_json::from_str::<Value>(&raw).unwrap()})).collect());
+    let expected_final_docs = final_documents.expect("physical final mailbox witness");
+    assert_eq!(
+        actual_final_docs, expected_final_docs,
+        "{stage} latest physical mailbox unchanged after final C4/exit"
+    );
+    expected_mail.assert_old_clocks(&actual_final_docs, stage, "final");
+    if !expected_mail.marker {
+        assert!(
+            receipt(&actual_final_docs, &owner, id),
+            "{stage} durable receipt survives final retry"
+        );
+    }
+    assert_eq!(
         mail_clock.is_some(),
-        "{stage} actual newly created highest-level mail clock"
+        expected_mail.must_create(),
+        "{stage} new highest-level mail depends on original initial marker/receipt/legacy"
+    );
+    println!(
+        "NATIVE_SELECTION_MAIL_RECEIPT_WITNESS_PASS stage={stage} initial-marker={} initial-receipt={} initial-legacy={} old-mails={} final-marker=true final-receipt={} new-mail={}",
+        expected_mail.marker,
+        expected_mail.receipt,
+        expected_mail.legacy,
+        expected_mail.old_clocks.len(),
+        receipt(&actual_final_docs, &owner, id),
+        usize::from(mail_clock.is_some())
     );
     cleanup.clean().unwrap();
     println!(
