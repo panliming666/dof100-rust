@@ -29,6 +29,7 @@ pub mod game;
 pub mod guild;
 pub mod guild_packets;
 pub mod inventory;
+pub mod journey;
 pub mod mailbox;
 pub mod medal_rune;
 pub mod ordinary3_combat;

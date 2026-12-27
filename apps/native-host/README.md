@@ -1,5 +1,7 @@
 # 原生 MySQL 宿主
 
+当前已验证 dev 为 `e4a9632`，经 [Actions 52065409804](https://github.com/panliming666/dof100-rust/actions/runs/52065409804) 52项指定专项全部实际执行通过；204组档案、222次进城、41294帧。城镇移动和普通3入场/切房已接入，普通战斗拾取、活动、广泛切装及休息网络路由继续在整合分支开发，独立计划通过不等于完整客户端业务已贯通。全部编译与测试只在 GitHub Actions。
+
 本宿主使用 C# dev 的 `cn100_*` 表、账号密码格式与角色 JSON。`apps/server` 中的离线战斗候选仍是另一套适配器；没有把多个测试 schema 当作此宿主的运行库。
 
 对照源码固定为 `panliming666/dof100` 的 dev 提交 `68d38fbd5e2a26e6cbef6a500325a27299ddac1f`。编译、Clippy、实际 C# HTTP/TCP、真实 MySQL 和失败回滚均由 `.github/workflows/rust-native-host.yml` 在 GitHub Actions 执行。本轮没有在本机启动或测试宿主、数据库或客户端。
