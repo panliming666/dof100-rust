@@ -65,7 +65,7 @@ internal static class NativeCareerPreviewFaultOracle
     }
     private static object Runtime(GameSession s)=>new{s.Phase,s.Town,s.Area,s.X,s.Y,s.Dir,s.PreDungeonTown,s.PreDungeonArea,s.PreDungeonX,s.PreDungeonY,s.PreDungeonDir,s.DungeonId,s.DungeonDifficulty,s.MapId,s.Room,s.BackpackInitSent,s.PlayerDead,s.NeedTownAvatarResend,s.TownAvatarRefreshPending,s.MaterialRunPaid,s.PetFatiguePaid,s.SettlementStarted,s.SettlementPublished,s.Op31Sent,s.CardScrollReady,s.CardLayoutReady,s.InLoginRoom,s.SeriaEntryTown,s.EntryPetSerial,s.SirocoChainQuest,GroundDropCount=s.GroundDrops.Count};
     private static byte[] Move(int x,int y,byte dir=5){var body=new byte[7];BitConverter.GetBytes((ushort)x).CopyTo(body,0);BitConverter.GetBytes((ushort)y).CopyTo(body,2);body[4]=dir;return body;}
-    private static byte[] Area(){var body=new byte[20];BitConverter.GetBytes(38u).CopyTo(body,0);body[4]=0;BitConverter.GetBytes((ushort)622).CopyTo(body,5);BitConverter.GetBytes((ushort)196).CopyTo(body,7);body[9]=5;return body;}
+    private static byte[] Area(uint town,int x,int y){var body=new byte[20];BitConverter.GetBytes(town).CopyTo(body,0);body[4]=0;BitConverter.GetBytes((ushort)x).CopyTo(body,5);BitConverter.GetBytes((ushort)y).CopyTo(body,7);body[9]=5;return body;}
     internal static async Task Run(string outputFile)
     {
         var options=new MySqlConnectionStringBuilder(Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION"));
@@ -97,6 +97,15 @@ internal static class NativeCareerPreviewFaultOracle
                 var fixture=NativeGameOracle.PreviewStore(options.ConnectionString,log,Path.Combine(Path.GetDirectoryName(output)!,"career-preview-fault"));
                 var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
                 var row=NativeSwitchLoadingOracle.Seed(fixture.Store,prototype,spec.Variant);
+                if(spec.PublicTown)
+                {
+                    // Town38 is explicitly PrivilegeOnly, never a saved public
+                    // resume destination. Real Town39/0 requires quest3156.
+                    var state=System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)!.AsObject();
+                    state["completed_quests"]=JsonSerializer.SerializeToNode(CharStore.GetCompletedQuests(row).Append(3156u).Distinct().ToArray());
+                    var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
+                    row=(CharRow)(commit.Invoke(fixture.Store,[row,state.ToJsonString(),row.Level])??throw new InvalidDataException("Source Town39 prerequisite seed"));
+                }
                 var sibling=fixture.Store.CreateCharacter(row.AccountId,"PvSibling",1,1,0)??throw new InvalidDataException("Sibling fixture");
                 var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
                 using var stream=new FaultStream();
@@ -111,11 +120,13 @@ internal static class NativeCareerPreviewFaultOracle
                     {
                         if(session.Town==38&&session.Area==1){
                             await Call(35,Move(session.X,session.Y));
-                            await Call(36,Area());
+                            await Call(36,Area(38,622,196));
                         }
-                        if(session.Town!=38||session.Area!=0)throw new InvalidDataException("Actual public town fixture");
-                        await Call(35,Move(650,196));
-                        if(session.X!=650||session.Y!=196)throw new InvalidDataException("Actual movement fixture");
+                        if(session.Town==38)await Call(36,Area(39,600,220));
+                        if(session.Town!=39||session.Area!=0)throw new InvalidDataException($"Actual saveable public town fixture {session.Town}/{session.Area}");
+                        await Call(35,Move(650,220));
+                        if(session.X!=650||session.Y!=220||!new TownResume(session.Town,session.Area,session.X,session.Y,session.Dir).Allowed(session.Selected))throw new InvalidDataException("Actual saveable movement fixture");
+                        if(TownResume.Read(session.Selected)==new TownResume(session.Town,session.Area,session.X,session.Y,session.Dir))throw new InvalidDataException("Movement already saved before preview remember");
                     }
                     if(spec.Opcode==16)
                     {
@@ -154,7 +165,7 @@ internal static class NativeCareerPreviewFaultOracle
                     var frames=await Frames(stream);
                     if(fail>0&&(!failed||stream.Attempts!=fail||!session.TransportFailed||frames.Length!=fail-1))throw new InvalidDataException($"Expected actual source transport failure {spec.Name}/{fail}, attempts={stream.Attempts}");
                     if(fail==0&&(session.TransportFailed||frames.Length!=stream.Attempts))throw new InvalidDataException("Actual source baseline");
-                    if(spec.PublicTown&&Revision(preview)!=revision+1)throw new InvalidDataException($"Actual source public-location save {spec.Name} expected one revision");
+                    if(spec.PublicTown&&Revision(preview)!=revision+1)throw new InvalidDataException($"Actual source public-location save {spec.Name}: {revision}->{Revision(preview)} expected one revision");
                     cases.Add(new{Name=spec.Name,Opcode=spec.Opcode,FailAt=fail,Body=body,BeforeRuntime=beforeRuntime,Runtime=Runtime(session),PhysicalBefore=physical,Sibling=siblingPhysical,PhysicalAfter=Physical(preview,row.Id),SiblingAfter=Physical(preview,sibling.Id),BeforeGlobals=globals,AfterGlobals=World(preview),BeforeDocuments=docs,AfterDocuments=Documents(preview),BeforeRevision=revision,AfterRevision=Revision(preview),TransportFailed=session.TransportFailed,Attempted=attempted,Frames=frames,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
                     return stream.Attempts;
                 }
