@@ -104,10 +104,14 @@ foreach(var (name,session) in phases){
 }
 active.Phase="Town";
 int faults=0;foreach(ushort op in opcodes){
-    using var broken=new FaultStream();active.AuctionSearchRequest=[4,5];
+    using var broken=new FaultStream();
+    var faultHost=new GameServer(config,store,log,new AuthPending());
+    var faultSession=Session(broken,"Town",true,seeded);
+    register.Invoke(faultHost,[faultSession]);faultSession.AuctionSearchRequest=[4,5];
     string before=Physical();bool failed=false;
-    try{await Dispatch(game,active,broken,op,[1]);}catch(IOException){failed=true;}
-    if(!failed||broken.Attempts!=1||broken.Length!=0||active.AuctionSearchRequest!=null||Physical()!=before)throw new InvalidDataException("Source send fault "+op);
+    try{await Dispatch(faultHost,faultSession,broken,op,[1]);}catch(IOException){failed=true;}
+    if(!failed||broken.Attempts!=1||broken.ToArray().Length!=0||!faultSession.TransportFailed||
+        faultSession.AuctionSearchRequest!=null||Physical()!=before)throw new InvalidDataException("Source send fault "+op);
     faults++;
 }
 // The source enabled pre-dispatch is genuinely separate: use the same
