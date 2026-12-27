@@ -2542,6 +2542,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         crate::account_cargo_moves::execute(
                             &services.store,
                             session.selected.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
                             &session.room_runtime.phase,
                             request,
                             (now / 1000) as i64,

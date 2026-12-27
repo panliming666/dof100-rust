@@ -66,6 +66,8 @@ foreach(var who in new[]{sibling,other}){
     row["StateJson"]=st.ToJsonString();WriteRole(who.Id,row);
 }
 var root=World().AsObject();
+root["AccountFixedMaterials"]??=new JsonObject();
+root["AccountFixedMaterials"]![owner]=new JsonObject{["Version"]=1,["Revision"]=1,["Counts"]=new JsonArray(0,0,0,0,10,0,0,0,0,0,0,0)};
 root["AccountCargoCapacity"]??=new JsonObject();root["AccountCargoCapacity"]![owner]=8;root["AccountCargoCapacity"]![otherOwner]=8;
 root["AccountCargoItems"]??=new JsonObject();
 root["AccountCargoItems"]![owner]=new JsonObject{["Capacity"]=8,["Gold"]=12345,
@@ -105,14 +107,25 @@ JsonObject Canonical(JsonObject root,string key){
         if(int.TryParse(k,out int pos)&&pos>=131072&&pos<196608)result[k]=v?.DeepClone();
     return result;
 }
-async Task Check(string name,byte[] body,ushort? target=null,int select=-1,bool fault=false,bool resync=false,bool silent=false,string account=owner){
+async Task Check(string name,byte[] body,ushort? target=null,int select=-1,bool fault=false,bool resync=false,bool silent=false,string account=owner,bool aba=false,bool reconnect=false){
     byte[][] selectedFrames=[];
-    if(session.Account!=account){session.Stream=null;unregister.Invoke(game,[session]);session=Session(account);}
+    if(session.Account!=account||reconnect){session.Stream=null;unregister.Invoke(game,[session]);session=Session(account);}
     if(select>=0){
         if(session.Selected!=null)await Call(7,[]);
         selectedFrames=(await Call(4,[(byte)select,0])).Where(f=>Frame(f,0,13)&&f.Length>16&&f[16]==12).ToArray();
         if(!(bool)current.Invoke(game,[session])!||session.Phase!="Town"||selectedFrames.Length!=1)
             throw new InvalidOperationException("Source C4 account cargo projection failed");
+    }
+    if(aba){
+        var oldSelected=session.Selected!;
+        var oldState=oldSelected.StateJson;
+        var oldToken=oldSelected.FixedMaterialRevision;
+        var oldPhysical=Physical(role.Id).ToJsonString();
+        if(source.AddInventoryItem(owner,sibling.Id,3037,1).Row==null||!source.RemoveInventoryItem(owner,sibling.Id,3037,1).Ok)
+            throw new InvalidOperationException("Actual source ABA failed");
+        var fresh=source.FindCharacter(role.Id)!;
+        if(oldSelected.Id!=role.Id||oldState!=fresh.StateJson||oldToken==fresh.FixedMaterialRevision||oldPhysical!=Physical(role.Id).ToJsonString())
+            throw new InvalidOperationException("Role bytes and fixed balance must be unchanged with distinct hidden token");
     }
     long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     var before=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id),Other=Physical(other.Id)};
@@ -155,7 +168,7 @@ async Task Check(string name,byte[] body,ushort? target=null,int select=-1,bool 
     foreach(var (id,a,b) in new[]{(role.Id,before.Role,after.Role),(sibling.Id,before.Sibling,after.Sibling),(other.Id,before.Other,after.Other)})
         if((!success||id!=activeId)&&!JsonNode.DeepEquals(a,b))throw new InvalidOperationException("Source other/failed character mutation "+name);
     if(!success&&!JsonNode.DeepEquals(before.Globals,after.Globals))throw new InvalidOperationException("Source rejected world mutation "+name);
-    cases.Add(new{Name=name,Body=body,Fault=fault,Select=select,Account=account,Now=now,Before=before,After=after,Frames=frames,SelectedFrames=selectedFrames});
+    cases.Add(new{Name=name,Body=body,Fault=fault,Select=select,Account=account,Aba=aba,Reconnect=reconnect,Now=now,Before=before,After=after,Frames=frames,SelectedFrames=selectedFrames});
 }
 await Check("unselected",Move(0,121,3027,1,12,0));
 await Check("expired-account-withdraw",Move(12,7,prototype,1,0,67),select:0);
@@ -204,6 +217,9 @@ await Check("repeat-empty-row",Move(12,0,3027,1,0,121));
 await Check("legacy-list-alias",Move(37,65,6002,1,12,1),target:1);
 await Check("short-body",[0,12],silent:true);
 await Check("foreign-owner-independent-no-redirect",Move(12,0,3027,1,0,123),target:123,select:0,account:otherOwner);
+await Check("positive-fixed-current",Move(0,65,6002,1,12,1),target:1,select:0,account:owner);
+await Check("positive-fixed-aba-old-token-reject",Move(0,121,3027,1,12,0),aba:true);
+await Check("positive-fixed-aba-current-after-reconnect",Move(0,121,3027,1,12,0),target:0,select:0,reconnect:true);
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Accounts=accounts,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_ACCOUNT_CARGO_MOVE_SOURCE_PASS cases={cases.Count}");
