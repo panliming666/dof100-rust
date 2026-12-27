@@ -199,7 +199,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "earring_trade_count",
         "terranium_sale_count",
         "gathering_ron_490012794", // Original implemented Ron character purchase/return count.
-        "chantri_mia_purchases", // Original implemented Mia character purchase/week record.
+        "chantri_mia_purchases",   // Original implemented Mia character purchase/week record.
     ];
     if !(1..=100).contains(&row.level) || row.job > 15 {
         return Err(invalid());
