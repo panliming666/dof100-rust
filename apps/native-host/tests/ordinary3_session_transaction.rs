@@ -114,13 +114,25 @@ fn seed(sql: &mut Conn, account: &AccountRecord, case: &Value) {
     .unwrap();
 }
 fn state(store: &NativeMysqlStore, account: &AccountRecord, case: &Value) -> OrdinarySessionState {
-    let character: CharacterRecord = serde_json::from_value(
+    let mut character: CharacterRecord = serde_json::from_value(
         case.get("SelectedBefore")
             .unwrap_or(&case["PhysicalBeforeRow"])
             .clone(),
     )
     .unwrap();
     let snapshot = store.account_snapshot(&account.id).unwrap();
+    if case["RawMatchesCurrent"] == true {
+        // Cross-language JSON formatting is adapted only when the original
+        // FileDb itself proved that Selected passed its byte-string CAS.
+        let physical = snapshot
+            .characters
+            .iter()
+            .find(|r| r.id == character.id)
+            .unwrap();
+        character =
+            dof100_native_host::selection_switch::source_selected_runtime(&snapshot, physical)
+                .unwrap();
+    }
     let now = case["Now"].as_i64().unwrap();
     let old = &case["AdventureBefore"];
     let mut adventure = AdventureSession::from_snapshot(&snapshot, character.id, now).unwrap();
