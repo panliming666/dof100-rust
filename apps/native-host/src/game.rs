@@ -342,6 +342,7 @@ struct Session {
     paid_skill_cubes: Option<crate::event_skill::Receipt>,
     previous_event_skill: Option<crate::event_skill::Previous>,
     recent_emotes: Vec<i32>,
+    order_replay: Option<crate::character_order::Replay>,
 }
 impl Session {
     /// Retain the source's logical fixed-material view alongside the physical
@@ -2976,6 +2977,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         paid_skill_cubes: None,
         previous_event_skill: None,
         recent_emotes: Vec::new(),
+        order_replay: None,
     };
     let mut command_guard = None;
     let result = (|| -> io::Result<()> {
@@ -3910,6 +3912,56 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         publish_roster(&mut writer, &mut session, services, now)?;
                     }
                 }
+                295 => {
+                    let mut success = false;
+                    if session.selected.is_none()
+                        && matches!(
+                            session.room_runtime.phase.as_str(),
+                            "Connected" | "CharacterList"
+                        )
+                        && let Some(owner) = session.account.clone()
+                        && let Some(request) = crate::character_order::OrderRequest::read(&packet.body)
+                    {
+                        if let Some(replay) = session.order_replay.as_ref().filter(|replay| {
+                            replay.sequence == packet.sequence
+                                && replay.owner == owner
+                                && replay.request == request
+                        }) {
+                            success = replay.success;
+                        } else {
+                            let result =
+                                services
+                                    .store
+                                    .change_character_order(&owner, &session.roster, request);
+                            let cacheable = match result {
+                                Ok(crate::store::CharacterOrderOutcome::Applied(snapshot)) => {
+                                    session.adopt_roster_snapshot(&snapshot);
+                                    session.owner_snapshot = Some(snapshot);
+                                    success = true;
+                                    true
+                                }
+                                Ok(crate::store::CharacterOrderOutcome::Rejected) => true,
+                                Err(StoreError::Unavailable | StoreError::RevisionConflict) => false,
+                                Err(error) => return Err(db(error)),
+                            };
+                            if cacheable {
+                                session.order_replay = Some(crate::character_order::Replay {
+                                    sequence: packet.sequence,
+                                    owner,
+                                    request,
+                                    success,
+                                });
+                            }
+                        }
+                    }
+                    let body = if success {
+                        [1, 0, 0, 0, 0, 0, 0, 0]
+                    } else {
+                        [0, 19, 0, 0, 0, 0, 0, 0]
+                    };
+                    send(&mut writer, 1, 295, &body)?;
+                }
+
                 1724 if packet.body.len() == 3
                     && session.selected.is_none()
                     && matches!(

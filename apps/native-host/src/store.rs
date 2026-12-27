@@ -13,6 +13,7 @@ mod session;
 pub use arad::PreparedAradOverview;
 pub use entry::PreparedTownEntry;
 pub use journey::{JourneyDocument, PreparedJourney, PreparedJourneyProjection};
+pub(crate) use roles::CharacterOrderOutcome;
 pub use roles::CharacterRecord;
 pub(crate) use roles::fatigue_day;
 pub use selection::PreparedSelectionStage;

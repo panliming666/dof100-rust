@@ -157,6 +157,9 @@ jobs:
               assert [case['Mode'] for case in images] == ['basic','entitled','expiry']
               coverage.update(roster_image_cases=len(images), roster_image_frames=sum(len(op.get('Responses', [])) for case in images for op in case['Operations']), roster_image_checkpoints=sum(op['Kind']=='checkpoint' for case in images for op in case['Operations']))
               assert coverage['roster_image_frames'] > 500 and coverage['roster_image_checkpoints'] > 20
+              order = warm['CharacterOrderTcpCase']
+              coverage.update(character_order_frames=sum(len(op.get('Responses', [])) for op in order['Operations']), character_order_checkpoints=sum(op['Kind']=='checkpoint' for op in order['Operations']), character_order_faults=sum(op['Kind']=='fault-on' for op in order['Operations']))
+              assert coverage['character_order_frames'] > 170 and coverage['character_order_checkpoints'] >= 20 and coverage['character_order_faults']==4
               transport = game['SelectionTransport']
               assert transport['SourceCommit'] == os.environ['SOURCE_COMMIT']
               coverage.update(warm_source_commit=warm['SourceCommit'], warm_main_cases=len(warm['Cases']), warm_other_cases=len(warm['OtherCases']), warm_stale_cases=len(warm['StaleCases']), warm_positive_cases=len(warm['PositiveCases']), warm_header_cases=len(warm['HeaderCases']), warm_total_cases=len(warm['Cases']) + len(warm['OtherCases']) + len(warm['StaleCases']) + len(warm['PositiveCases']) + len(warm['HeaderCases']), selection_transport_cases=len(transport['Cases']))
@@ -355,6 +358,7 @@ jobs:
               parity selection_session_transaction selection_fault_tcp::actual_csharp_selection_independent_faults_native_tcp selection-native-fault-tcp NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS
               parity selection_session_transaction selection_fault_tcp::actual_csharp_selection_additional_faults_native_tcp selection-native-fault-extra-tcp NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS
               parity selection_session_transaction roster_image_tcp::actual_csharp_roster_image_native_tcp selection-roster-image-tcp NATIVE_ROSTER_IMAGE_CSHARP_PASS CSHARP_ROSTER_IMAGE_SOURCE_PASS
+              parity selection_session_transaction character_order_tcp::actual_csharp_character_order_native_tcp selection-character-order-tcp NATIVE_CHARACTER_ORDER_CSHARP_TCP_PASS CSHARP_CHARACTER_ORDER_TCP_SOURCE_PASS
               for mode in basic entitled expiry; do
                 if ! grep -F "NATIVE_ROSTER_IMAGE_CSHARP_PASS mode=$mode " "$evidence/selection-roster-image-tcp.log"; then parity_failures=1; fi
                 if ! grep -F "CSHARP_ROSTER_IMAGE_SOURCE_PASS mode=$mode " "$evidence/source.log"; then parity_failures=1; fi

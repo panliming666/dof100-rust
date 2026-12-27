@@ -298,3 +298,136 @@ pub(crate) fn fatigue_day(day: i64) -> String {
     year += i64::from(month <= 2);
     format!("{year:04}{month:02}{date:02}")
 }
+
+/// Result of the original roster-only compare-and-swap. A valid no-op
+/// refreshes only the connection's expected roster; it writes no storage.
+pub(crate) enum CharacterOrderOutcome {
+    Applied(super::NativeAccountSnapshot),
+    Rejected,
+}
+
+impl NativeMysqlStore {
+    pub(crate) fn change_character_order(
+        &self,
+        owner: &str,
+        expected: &[CharacterRecord],
+        request: crate::character_order::OrderRequest,
+    ) -> Result<CharacterOrderOutcome, StoreError> {
+        let mut sql = Self::connection(&self.config)?;
+        Self::require_schema(&mut sql)?;
+        let mut tx = sql
+            .start_transaction(TxOpts::default())
+            .map_err(|_| StoreError::Unavailable)?;
+        let (revision, raw_globals): (i64, String) = tx
+            .query_first(
+                "SELECT revision,globals_json FROM cn100_world WHERE singleton=1 FOR UPDATE",
+            )
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or(StoreError::InvalidRecord)?;
+        let Some(raw_account): Option<String> = tx
+            .exec_first(
+                "SELECT snapshot_json FROM cn100_accounts WHERE account_id=:owner",
+                params! {"owner"=>owner},
+            )
+            .map_err(|_| StoreError::Unavailable)?
+        else {
+            return Ok(CharacterOrderOutcome::Rejected);
+        };
+        let account: super::AccountRecord =
+            serde_json::from_str(&raw_account).map_err(|_| StoreError::InvalidRecord)?;
+        if account.id != owner {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut current = read_roles(&mut tx)?;
+        current.retain(|row| row.account_id == owner);
+        current.sort_by_key(|row| row.slot);
+        if current != expected {
+            return Ok(CharacterOrderOutcome::Rejected);
+        }
+        let Some(planned) = crate::character_order::plan(&current, request) else {
+            return Ok(CharacterOrderOutcome::Rejected);
+        };
+        let globals = serde_json::from_str(&raw_globals).map_err(|_| StoreError::InvalidRecord)?;
+        let snapshot = |revision| super::NativeAccountSnapshot {
+            revision,
+            account,
+            characters: planned.clone(),
+            globals,
+        };
+        if current == planned {
+            return Ok(CharacterOrderOutcome::Applied(snapshot(revision)));
+        }
+        // Source MySqlNativeStorage first deletes only roles whose physical
+        // slot changes, then reinserts them with their exact existing ordinal.
+        // This is one transaction under the world revision guard. Preserve
+        // every unknown/raw field in snapshot_json except the explicit order fields.
+        let mut staged = Vec::new();
+        for next in &planned {
+            let old = current
+                .iter()
+                .find(|row| row.id == next.id)
+                .ok_or(StoreError::InvalidRecord)?;
+            if next == old {
+                continue;
+            }
+            let (ordinal, raw): (i64,String) = tx.exec_first(
+                "SELECT ordinal_value,snapshot_json FROM cn100_characters WHERE character_id=:id AND account_id=:owner",
+                params!{"id"=>old.id,"owner"=>owner},
+            ).map_err(|_|StoreError::Unavailable)?.ok_or(StoreError::InvalidRecord)?;
+            let mut value: Value =
+                serde_json::from_str(&raw).map_err(|_| StoreError::InvalidRecord)?;
+            let object = value.as_object_mut().ok_or(StoreError::InvalidRecord)?;
+            object.insert("Slot".to_owned(), json!(next.slot));
+            if next.favorite_slot == 0 {
+                object.remove("FavoriteSlot");
+            } else {
+                object.insert("FavoriteSlot".to_owned(), json!(next.favorite_slot));
+            }
+            let verify: CharacterRecord =
+                serde_json::from_value(value.clone()).map_err(|_| StoreError::InvalidRecord)?;
+            if verify != *next {
+                return Err(StoreError::InvalidRecord);
+            }
+            staged.push((old, next, ordinal, value.to_string()));
+        }
+        staged.sort_by_key(|(_, _, ordinal, _)| *ordinal);
+        for (old, next, _, _) in &staged {
+            if old.slot != next.slot {
+                tx.exec_drop(
+                    "DELETE FROM cn100_characters WHERE character_id=:id AND account_id=:owner AND slot_value=:slot",
+                    params!{"id"=>old.id,"owner"=>owner,"slot"=>old.slot},
+                ).map_err(|_|StoreError::Unavailable)?;
+                if tx.affected_rows() != 1 {
+                    return Err(StoreError::RevisionConflict);
+                }
+            }
+        }
+        for (old, next, ordinal, raw) in &staged {
+            if old.slot != next.slot {
+                tx.exec_drop(
+                    "INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ordinal,:raw)",
+                    params!{"id"=>next.id,"owner"=>owner,"slot"=>next.slot,"name"=>&next.name,"ordinal"=>ordinal,"raw"=>raw},
+                ).map_err(|_|StoreError::Unavailable)?;
+            } else {
+                tx.exec_drop(
+                    "UPDATE cn100_characters SET snapshot_json=:raw WHERE character_id=:id AND account_id=:owner AND slot_value=:slot",
+                    params!{"id"=>next.id,"owner"=>owner,"slot"=>next.slot,"raw"=>raw},
+                ).map_err(|_|StoreError::Unavailable)?;
+                if tx.affected_rows() != 1 {
+                    return Err(StoreError::RevisionConflict);
+                }
+            }
+        }
+        let next_revision = revision.checked_add(1).ok_or(StoreError::Unavailable)?;
+        tx.exec_drop(
+            "UPDATE cn100_world SET revision=:next WHERE singleton=1 AND revision=:old",
+            params! {"next"=>next_revision,"old"=>revision},
+        )
+        .map_err(|_| StoreError::Unavailable)?;
+        if tx.affected_rows() != 1 {
+            return Err(StoreError::RevisionConflict);
+        }
+        tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
+        Ok(CharacterOrderOutcome::Applied(snapshot(next_revision)))
+    }
+}

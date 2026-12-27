@@ -19,6 +19,7 @@ pub mod career_preview;
 pub mod cera_package;
 pub mod challenges;
 pub mod character_options;
+pub(crate) mod character_order;
 pub mod closed_market;
 pub mod completion_projection;
 pub mod craft;
