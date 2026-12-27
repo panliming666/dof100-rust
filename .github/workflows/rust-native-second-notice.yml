@@ -47,7 +47,7 @@ jobs:
           git rev-parse HEAD > artifacts/second-notice/rust-sha.txt
           git -C .csharp-reference rev-parse HEAD > artifacts/second-notice/source-sha.txt
           source_root=".csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
-          sha256sum "$source_root/GameServer.cs" "$source_root/GameServer.Transport.cs" "$source_root/GameServer.SoloLogin.cs" apps/native-host/src/game.rs "$source_root/GameServer.InformNotices.cs" "$source_root/CharStore.InformNotices.cs" "$source_root/CharStore.Gifts.cs" apps/native-host/src/online_delivery.rs apps/native-host/src/inform_notice.rs apps/native-host/src/selection_packets.rs apps/native-host/src/second_notice_proof.rs > artifacts/second-notice/resource-sha256.txt
+          sha256sum "$source_root/GameServer.cs" "$source_root/GameServer.Transport.cs" "$source_root/GameServer.SoloLogin.cs" apps/native-host/src/game.rs "$source_root/GameServer.InformNotices.cs" "$source_root/CharStore.InformNotices.cs" "$source_root/CharStore.Gifts.cs" apps/native-host/src/online_delivery.rs apps/native-host/src/inform_notice.rs apps/native-host/src/selection_packets.rs apps/native-host/src/town_entry.rs apps/native-host/src/second_notice_proof.rs > artifacts/second-notice/resource-sha256.txt
           export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$MYSQL_ROOT_PASSWORD"

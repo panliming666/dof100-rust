@@ -195,6 +195,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         // an object can restore a public location after ordinary C4 admission.
         "last_public_town",
         "pending_story_card_mail",
+        "inform_notice_2nd",
     ];
     if !(1..=100).contains(&row.level) || row.job > 15 {
         return Err(invalid());
@@ -562,7 +563,7 @@ fn guild_packets(
         402,
         include_bytes!("../resources/native-entry/Select402.bin").to_vec(),
     ));
-    out.push(packet(426, vec![0]));
+    out.push(packet(426, crate::inform_notice::second_body(row)?));
     out.push(packet(
         397,
         include_bytes!("../resources/native-entry/Select397.bin").to_vec(),
