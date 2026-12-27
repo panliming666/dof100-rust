@@ -19,6 +19,12 @@ pub enum Action {
     Silent,
 }
 
+pub fn in_scope(runtime: &RoomRuntime, opcode: u16, body: &[u8]) -> bool {
+    (matches!(opcode, 15 | 16) && body.get(..4) == Some(DUNGEON.to_le_bytes().as_slice()))
+        || (runtime.dungeon_id == DUNGEON
+            && matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon"))
+}
+
 pub fn route(
     runtime: &RoomRuntime,
     current: bool,

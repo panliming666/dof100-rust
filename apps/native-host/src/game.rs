@@ -662,8 +662,14 @@ fn run_career_preview(
     use crate::career_preview::{self as preview, Action, packet};
     // Production exposes only ordinary solo sessions; no packet-supplied party
     // or special-run flags are accepted as admission authority.
+    if !preview::in_scope(&session.room_runtime, opcode, body) {
+        return Ok(false);
+    }
     let current = current_town_owner(session, services)?;
     let action = preview::route(&session.room_runtime, current, 0, false, opcode, body);
+    if action != Action::Pass && matches!(opcode, 4 | 42) {
+        session.room_runtime.room_load = false;
+    }
     let send_packet = |writer: &mut SharedWriter, packet: crate::town_entry::EntryPacket| {
         writer.write_packet(
             MessageKey {
@@ -2544,7 +2550,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     now,
                 )?;
                 sync_peer_binding(&session, services)?;
-                sync_town_presence(&session, services, packet.key.opcode, &packet.body, now, false)?;
+                sync_town_presence(
+                    &session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                    now,
+                    false,
+                )?;
                 drop(command_guard.take());
                 continue;
             }
