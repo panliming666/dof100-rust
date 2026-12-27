@@ -179,7 +179,7 @@ fn actual_csharp_journey_windows_rollover_cache_and_two_document_boundaries() {
     let cases = source["Game"]["JourneyProjection"]["Cases"]
         .as_array()
         .unwrap();
-    assert_eq!(cases.len(), 66);
+    assert_eq!(cases.len(), 70);
     let catalog = NativeJourneyCatalog::pinned().unwrap();
     let (mut windows, mut skipped, mut writes, mut two_writes, mut saved_login_failed_sync) =
         (0, 0, 0, 0, 0);
@@ -320,6 +320,6 @@ fn actual_csharp_journey_windows_rollover_cache_and_two_document_boundaries() {
     assert!(windows > 20 && skipped > 20);
     assert_eq!((writes, two_writes, saved_login_failed_sync), (8, 1, 1));
     println!(
-        "NATIVE_JOURNEY_PROJECTION_CSHARP_PASS cases=66 windows={windows} skipped={skipped} original1292=37B original1785=78B writes=8 two-independent-writes=1 first-write-preserved-on-second-failure=1 cache-skip=source unreadable=hidden master-max-edge=source"
+        "NATIVE_JOURNEY_PROJECTION_CSHARP_PASS cases=70 windows={windows} skipped={skipped} original1292=37B original1785=78B writes=8 two-independent-writes=1 first-write-preserved-on-second-failure=1 cache-skip=source unreadable=hidden master-max-edge=source"
     );
 }
