@@ -1,0 +1,297 @@
+name: Native PC reward eligibility source parity
+
+on:
+  push:
+    branches: ['ci/prd-pc-reward-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# This fast lane never cancels or replaces Native host source parity.
+concurrency:
+  group: native-selection-next-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+
+jobs:
+  focused-source:
+    name: Focused ${{ matrix.profile }} source parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: selection
+            schema_code: '1'
+    env:
+      PROFILE: ${{ matrix.profile }}
+      SCHEMA_CODE: ${{ matrix.schema_code }}
+      RUST_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Prepare exact revisions and locked Rust dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "artifacts/focus/$PROFILE"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          python3 tools/generate-character-reserved-keys.py .csharp-reference --check
+          git rev-parse HEAD > "artifacts/focus/$PROFILE/rust-commit.txt"
+          git -C .csharp-reference rev-parse HEAD > "artifacts/focus/$PROFILE/source-commit.txt"
+          printf '%s\n' "$PROFILE" > "artifacts/focus/$PROFILE/profile.txt"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test selection_session_transaction --test daily_session --test game --locked --offline -- -D warnings
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline auth::channel_handoff_tests::ordinary_handoff_is_one_use_expiring_ip_bound_and_unambiguous -- --exact --nocapture
+      - name: Generate this profile from pinned CSharp and run exact Rust targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/artifacts/focus/$PROFILE"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-focus-$PROFILE-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          # Numeric suffixes preserve the existing source/test schema guards.
+          # Every matrix leg has its own runner, Docker container and schemas.
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT$SCHEMA_CODE"
+          source_db="dnf100_game_source_$suffix"
+          preview_db="dnf100_game_preview_$suffix"
+          rest_db="dnf100_rest_rust_$suffix"
+          ordinary_db="dnf100_ordinary_rust_$suffix"
+          card_db="dnf100_card_rust_$suffix"
+          journey_db="dnf100_journey_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$preview_db" "$rest_db" "$ordinary_db" "$card_db" "$journey_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_GAME_PREVIEW_DATABASE="$preview_db"
+          export FOCUSED_RUST_COMMIT="$RUST_COMMIT"
+          dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --focused "$PROFILE" "$evidence/source.json" 2>&1 | tee "$evidence/source.log"
+          grep -F "CSHARP_FOCUSED_${PROFILE^^}_SOURCE_PASS" "$evidence/source.log"
+          grep -F 'CSHARP_FOCUSED_SOURCE_COMPLETE' "$evidence/source.log"
+          export CSHARP_AUTH_SOURCE_JSON="$evidence/source.json"
+          export CSHARP_ENTRY_METADATA_JSON="$evidence/source-metadata.json"
+          # Validate provenance and that metadata came from the same invocation.
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          source_path = Path(os.environ['CSHARP_AUTH_SOURCE_JSON'])
+          metadata_path = Path(os.environ['CSHARP_ENTRY_METADATA_JSON'])
+          source_bytes = source_path.read_bytes()
+          metadata_bytes = metadata_path.read_bytes()
+          source = json.loads(source_bytes)
+          metadata = json.loads(metadata_bytes)
+          focused = source['Focused']
+          assert focused['Profile'] == os.environ['PROFILE']
+          assert focused['SourceCommit'] == os.environ['SOURCE_COMMIT']
+          assert focused['RustCommit'] == os.environ['RUST_COMMIT']
+          assert focused['Complete'] is True
+          assert focused['Components']
+          expected_metadata = ['StoryHunt'] if os.environ['PROFILE'] == 'selection' else []
+          assert focused['MetadataKeys'] == expected_metadata
+          assert sorted(metadata) == expected_metadata
+          assert focused['MetadataFile'] == metadata_path.name
+          assert focused['MetadataSha256'] == hashlib.sha256(metadata_bytes).hexdigest()
+          assert source['Game']['InitialAccount']
+          # Record which current source families reached this profile. The exact
+          # Rust targets below retain their full packet/state/SQL assertions.
+          game = source['Game']
+          coverage = {'profile': os.environ['PROFILE'], 'source_commit': os.environ['SOURCE_COMMIT'], 'rust_commit': os.environ['RUST_COMMIT']}
+          if os.environ['PROFILE'] == 'selection':
+              warm = game['SelectionWarm']
+              assert warm['SourceCommit'] == os.environ['SOURCE_COMMIT']
+              transport = game['SelectionTransport']
+              assert transport['SourceCommit'] == os.environ['SOURCE_COMMIT']
+              coverage.update(warm_source_commit=warm['SourceCommit'], warm_main_cases=len(warm['Cases']), warm_other_cases=len(warm['OtherCases']), warm_stale_cases=len(warm['StaleCases']), warm_positive_cases=len(warm['PositiveCases']), warm_header_cases=len(warm['HeaderCases']), warm_total_cases=len(warm['Cases']) + len(warm['OtherCases']) + len(warm['StaleCases']) + len(warm['PositiveCases']) + len(warm['HeaderCases']), selection_transport_cases=len(transport['Cases']))
+              assert coverage['warm_main_cases'] == 3
+              assert coverage['warm_other_cases'] == 2
+              assert coverage['warm_stale_cases'] == 2
+              assert coverage['warm_positive_cases'] == 2
+              assert coverage['warm_header_cases'] == 4
+              assert coverage['warm_total_cases'] == 13
+              tcp = warm['TcpCase']
+              assert tcp['RequestedFixedRevision'] != tcp['CurrentFixedRevision']
+              assert sum(op['Kind'] == 'mutation' for op in tcp['Operations']) == 1
+              assert any(op['Kind'] == 'http' for op in tcp['Operations'])
+              coverage.update(warm_tcp_operations=len(tcp['Operations']), warm_tcp_frames=sum(len(op.get('Responses', [])) for op in tcp['Operations']))
+              assert coverage['warm_tcp_frames'] > 200
+              reconnect = warm['ReconnectTcpCase']
+              coverage.update(reconnect_tcp_operations=len(reconnect['Operations']), reconnect_tcp_frames=sum(len(op.get('Responses', [])) for op in reconnect['Operations']))
+              assert coverage['reconnect_tcp_frames'] > 200
+              landing = warm['ReconnectLandingTcpCase']
+              coverage.update(reconnect_landing_tcp_operations=len(landing['Operations']), reconnect_landing_tcp_frames=sum(len(op.get('Responses', [])) for op in landing['Operations']))
+              assert coverage['reconnect_landing_tcp_frames'] > 300
+              opaque = [warm[key] for key in ['OpaqueRawTcpCase', 'OpaqueFaultTcpCase', 'OpaqueReservedTcpCase']]
+              coverage.update(opaque_tcp_cases=len(opaque), opaque_tcp_frames=sum(len(op.get('Responses', [])) for case in opaque for op in case['Operations']))
+              assert coverage['opaque_tcp_frames'] > 600
+              opaque_positive=warm['OpaquePositiveTcpCase']
+              coverage.update(opaque_positive_tcp_frames=sum(len(op.get('Responses', [])) for op in opaque_positive['Operations']))
+              assert coverage['opaque_positive_tcp_frames'] > 200
+              pc=warm['PcRewardTcpCase']
+              pc_grades=warm['PcRewardGrades']['Cases']
+              coverage.update(pc_reward_tcp_frames=sum(len(op.get('Responses', [])) for op in pc['Operations']), pc_reward_grade_cases=len(pc_grades), pc_reward_grade_steps=sum(len(case['Steps']) for case in pc_grades))
+              assert coverage['pc_reward_tcp_frames'] > 300
+              assert coverage['pc_reward_grade_cases']==9 and coverage['pc_reward_grade_steps']==27
+              assert coverage['selection_transport_cases'] == 7
+              daily = game['DailySession']
+              assert daily['SourceCommit'] == os.environ['SOURCE_COMMIT']
+              assert isinstance(daily['Cases'], list) and daily['Cases']
+              coverage.update(daily_source_commit=daily['SourceCommit'], daily_source_fields=sorted(daily), daily_collections={key: len(value) for key, value in daily.items() if isinstance(value, list)}, daily_case_fields=sorted({key for case in daily['Cases'] for key in case}))
+          elif os.environ['PROFILE'] == 'combat':
+              families = game['OrdinaryThreePickupSelectedBoundaries']['Cases']
+              commands = [command for family in families for command in family['Commands']]
+              coverage.update(pickup_selected_families=len(families), pickup_selected_commands=len(commands), raw_selected_rejections=sum(command['RawMatchesCurrent'] is False for command in commands))
+              assert coverage['pickup_selected_families'] == 7
+              assert coverage['pickup_selected_commands'] == 14
+              assert coverage['raw_selected_rejections'] == 14
+              publish = game['OrdinaryThreePublishFailures']['Cases']
+              receipt = game['OrdinaryThreeReceipt']['Cases']
+              coverage.update(combat_publish_cases=len(publish), combat_failed_publish_opcodes=sorted(case['FailedPublishOpcode'] for case in publish), receipt_families=len(receipt), receipt_commands=sum(len(family['Commands']) for family in receipt))
+              assert coverage['combat_publish_cases'] == 6
+              assert coverage['combat_failed_publish_opcodes'] == [14, 14, 37, 37, 38, 38]
+              assert coverage['receipt_families'] == 9
+              assert coverage['receipt_commands'] == 18
+          else:
+              claim = game['OrdinaryThreeCardClaim']
+              publish = game['OrdinaryThreeSettlementPublishFailures']['Cases']
+              network = game['OrdinaryThreeCardNetwork']['Cases']
+              opcodes = sorted(case['FailedPublishOpcode'] for case in publish)
+              coverage.update(card_claim_families=len(claim['Cases']), card_service_families=len(claim['ServiceCases']), card_network_families=len(network), card_network_commands=sum(len(family['Commands']) for family in network), settlement_publish_cases=len(publish), failed_publish_opcodes=opcodes, failed_publish_opcode_counts={str(opcode): opcodes.count(opcode) for opcode in sorted(set(opcodes))})
+              assert coverage['card_claim_families'] == 32
+              assert coverage['card_service_families'] == 7
+              assert coverage['card_network_families'] == 4
+              assert coverage['card_network_commands'] == 15
+              assert coverage['settlement_publish_cases'] == 10
+              assert coverage['failed_publish_opcodes'] == [32, 34, 34, 34, 35, 35, 35, 37, 37, 37]
+              mastery_boundaries = sorted((case['Seed'], case['FailedPublishOpcode'], case['MasteryEligible']) for case in publish)
+              assert mastery_boundaries == [(4, 34, False), (4, 35, False), (4, 37, False), (5, 34, True), (5, 35, True), (5, 37, True), (6, 32, False), (6, 34, False), (6, 35, False), (6, 37, False)]
+              coverage['settlement_mastery_boundaries'] = mastery_boundaries
+          source_path.with_name('source-coverage.json').write_text(json.dumps(coverage, indent=2) + '\n', encoding='utf-8')
+          print('FOCUSED_SOURCE_COVERAGE', json.dumps(coverage, separators=(',', ':')))
+          sizes = {'profile': os.environ['PROFILE'], 'source_bytes': len(source_bytes), 'metadata_bytes': len(metadata_bytes)}
+          source_path.with_name('source-sizes.json').write_text(json.dumps(sizes, indent=2) + '\n', encoding='utf-8')
+          print('FOCUSED_SOURCE_SIZE', json.dumps(sizes, separators=(',', ':')))
+          print('FOCUSED_SOURCE_PROVENANCE_PASS', os.environ['PROFILE'], os.environ['SOURCE_COMMIT'], os.environ['RUST_COMMIT'])
+          PY
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_REST_TEST_DATABASE="$rest_db"
+          export RUST_ORDINARY_TEST_DATABASE="$ordinary_db"
+          export RUST_CARD_TEST_DATABASE="$card_db"
+          export RUST_JOURNEY_TEST_DATABASE="$journey_db"
+          parity_failures=0
+          parity_count=0
+          parity() {
+            local target="$1" case_name="$2" output="$3" marker="$4" source_marker="$5"
+            local log="$evidence/$output.log"
+            parity_count=$((parity_count + 1))
+            printf '%s\t%s\t%s\t%s\n' "$target" "$case_name" "$marker" "$source_marker" >> "$evidence/targets.tsv"
+            if ! grep -F "$source_marker" "$evidence/source.log"; then parity_failures=1; fi
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" \
+              "$case_name" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$log"; then
+              parity_failures=1
+            fi
+            if ! grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"; then parity_failures=1; fi
+            if ! grep -F "$marker" "$log"; then parity_failures=1; fi
+          }
+          case "$PROFILE" in
+            selection)
+              parity selection_session_transaction actual_csharp_selection_opaque_positive_fixed_native_tcp selection-opaque-positive-tcp NATIVE_SELECTION_OPAQUE_POSITIVE_TCP_CSHARP_PASS CSHARP_SELECTION_OPAQUE_POSITIVE_TCP_SOURCE_PASS
+              parity selection_session_transaction actual_csharp_pc_reward_native_tcp pc-reward-tcp NATIVE_PC_REWARD_CSHARP_TCP_PASS CSHARP_PC_REWARD_NATIVE_TCP_SOURCE_PASS
+              parity selection_session_transaction actual_csharp_pc_reward_grades_sql pc-reward-grades-sql NATIVE_PC_REWARD_GRADES_SQL_CSHARP_PASS CSHARP_PC_REWARD_GRADES_SOURCE_PASS
+              test "$parity_count" = 3
+              ;;
+            combat)
+              parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS
+              parity ordinary3_combat actual_csharp_ordinary_three_combat_ground_experience_wear_and_clear ordinary3-combat-core RUST_ORDINARY3_COMBAT_CORE_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_CORE_SOURCE_PASS
+              parity ordinary3_pickup actual_csharp_ordinary_three_pickup_receipts_bag_title_and_rollback ordinary3-pickup RUST_ORDINARY3_PICKUP_SOURCE_PASS CSHARP_ORDINARY3_PICKUP_SOURCE_PASS
+              parity ordinary3_network actual_csharp_ordinary_three_pickup_document_load_failure_retains_assets_before_close ordinary3-pickup-load-failure NATIVE_ORDINARY3_PICKUP_LOAD_FAILURE_CSHARP_PASS CSHARP_ORDINARY3_PICKUP_LOAD_FAILURE_SOURCE_PASS
+              parity ordinary3_guards actual_csharp_ordinary_three_non_dungeon_guards_key_order_and_no_mutation ordinary3-network-guards NATIVE_ORDINARY3_NETWORK_GUARD_CSHARP_PASS CSHARP_ORDINARY3_NETWORK_GUARD_SOURCE_PASS
+              parity ordinary3_network actual_csharp_ordinary_three_full_dispatch_mail_expert_adventure_and_pickup ordinary3-network NATIVE_ORDINARY3_NETWORK_CSHARP_PASS CSHARP_ORDINARY3_NETWORK_SOURCE_PASS
+              parity ordinary3_network actual_csharp_ordinary_three_experience_wear_independent_failures_and_replays ordinary3-network-failures NATIVE_ORDINARY3_NETWORK_FAILURE_CSHARP_PASS CSHARP_ORDINARY3_NETWORK_FAILURE_SOURCE_PASS
+              parity ordinary3_network actual_csharp_ordinary_three_full_pickup_asset_and_journey_save_failures ordinary3-pickup-network-failures NATIVE_ORDINARY3_PICKUP_NETWORK_FAILURE_CSHARP_PASS CSHARP_ORDINARY3_PICKUP_NETWORK_FAILURE_SOURCE_PASS
+              parity ordinary3_session_transaction actual_csharp_ordinary_three_session_publish_save_mail_adventure_source_order ordinary3-session-transaction NATIVE_ORDINARY3_SESSION_TRANSACTION_PASS CSHARP_ORDINARY3_NETWORK_SOURCE_PASS
+              parity ordinary3_session_transaction actual_csharp_ordinary_three_session_sql_failures_partial_commits_and_disconnects ordinary3-session-failure-transaction NATIVE_ORDINARY3_SESSION_FAILURE_TRANSACTION_PASS CSHARP_ORDINARY3_NETWORK_FAILURE_SOURCE_PASS
+              parity ordinary3_session_transaction actual_csharp_ordinary_three_session_selected_wallet_and_fixed_pool_authorities ordinary3-selected-authority-transaction NATIVE_ORDINARY3_SELECTED_AUTHORITY_TRANSACTION_PASS CSHARP_ORDINARY3_SELECTED_BOUNDARY_SOURCE_PASS
+              parity ordinary3_session_transaction actual_csharp_ordinary_three_pickup_stale_selected_rejection_keeps_socket_and_assets ordinary3-pickup-selected-transaction NATIVE_ORDINARY3_PICKUP_SELECTED_TRANSACTION_PASS CSHARP_ORDINARY3_PICKUP_SELECTED_BOUNDARY_SOURCE_PASS
+              parity ordinary3_session_transaction actual_csharp_ordinary_three_original_transport_failures_keep_each_prior_save ordinary3-publish-transaction NATIVE_ORDINARY3_PUBLISH_TRANSACTION_PASS CSHARP_ORDINARY3_PUBLISH_SOURCE_PASS
+              parity ordinary3_session_transaction actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_new_grant ordinary3-receipt-transaction NATIVE_ORDINARY3_RECEIPT_TRANSACTION_PASS CSHARP_ORDINARY3_RECEIPT_SOURCE_PASS
+              test "$parity_count" = 14
+              ;;
+            cards)
+              parity ordinary3_settlement actual_csharp_ordinary_three_settlement_card_pools_and_packet_components ordinary3-settlement-components RUST_ORDINARY3_SETTLEMENT_COMPONENT_SOURCE_PASS CSHARP_ORDINARY3_CARD_UI_SOURCE_PASS
+              parity ordinary3_settlement actual_csharp_ordinary_three_settlement_experience_cards_and_partial_failure ordinary3-settlement-core RUST_ORDINARY3_SETTLEMENT_CORE_SOURCE_PASS CSHARP_ORDINARY3_SETTLEMENT_SOURCE_PASS
+              parity ordinary3_settlement actual_csharp_ordinary_three_card_scroll_layout_deadline_and_owner_replay ordinary3-card-ui RUST_ORDINARY3_CARD_UI_SOURCE_PASS CSHARP_ORDINARY3_CARD_UI_SOURCE_PASS
+              parity ordinary3_cards actual_csharp_ordinary_three_free_paid_cards_and_mail_partial_saves ordinary3-card-claim RUST_ORDINARY3_CARD_CLAIM_SOURCE_PASS CSHARP_ORDINARY3_CARD_CLAIM_SOURCE_PASS
+              parity ordinary3_cards actual_csharp_ordinary_three_card_raw_state_cas_witnesses ordinary3-card-raw-cas RUST_ORDINARY3_CARD_RAW_CAS_SOURCE_PASS CSHARP_ORDINARY3_CARD_CLAIM_SOURCE_PASS
+              parity ordinary3_cards actual_csharp_ordinary_three_card_choice_timeout_and_exit_free ordinary3-card-flow RUST_ORDINARY3_CARD_FLOW_SOURCE_PASS CSHARP_ORDINARY3_CARD_FLOW_SOURCE_PASS
+              parity ordinary3_cards actual_csharp_ordinary_three_two_entries_preserve_card_receipt_boundaries ordinary3-card-cycle RUST_ORDINARY3_CARD_CYCLE_SOURCE_PASS CSHARP_ORDINARY3_CARD_CYCLE_SOURCE_PASS
+              parity ordinary3_cards actual_csharp_ordinary_three_card_round_selection_identity ordinary3-card-selection RUST_ORDINARY3_CARD_SELECTION_SOURCE_PASS CSHARP_ORDINARY3_CARD_SELECTION_SOURCE_PASS
+              parity ordinary3_cards actual_csharp_ordinary_three_card_commands_after_deselection ordinary3-card-unselected RUST_ORDINARY3_CARD_UNSELECTED_SOURCE_PASS CSHARP_ORDINARY3_CARD_SELECTION_SOURCE_PASS
+              parity ordinary3_cards actual_csharp_ordinary_three_selection_and_deselection_full_runtime ordinary3-selection-runtime RUST_ORDINARY3_SELECTION_RUNTIME_SOURCE_PASS CSHARP_ORDINARY3_CARD_SELECTION_SOURCE_PASS
+              parity journey_transaction actual_csharp_journey_card_runtime_cache_handoff_revision_only_cas journey-card-handoff NATIVE_JOURNEY_CARD_HANDOFF_TRANSACTION_PASS CSHARP_JOURNEY_CARD_HANDOFF_SOURCE_PASS
+              parity ordinary3_settlement_transaction actual_csharp_ordinary_three_settlement_staged_sql_revive_publish_and_failure ordinary3-settlement-transaction NATIVE_ORDINARY3_SETTLEMENT_TRANSACTION_PASS CSHARP_ORDINARY3_SETTLEMENT_SOURCE_PASS
+              parity ordinary3_settlement_transaction actual_csharp_ordinary_three_card_ui_service_requires_no_sql_authority ordinary3-card-ui-service-transaction NATIVE_ORDINARY3_CARD_UI_SERVICE_TRANSACTION_PASS CSHARP_ORDINARY3_CARD_UI_SOURCE_PASS
+              parity ordinary3_settlement_transaction actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prior_commits ordinary3-settlement-publish-transaction NATIVE_ORDINARY3_SETTLEMENT_PUBLISH_TRANSACTION_PASS CSHARP_ORDINARY3_SETTLEMENT_PUBLISH_SOURCE_PASS
+              parity ordinary3_card_session_transaction actual_csharp_ordinary_three_card_service_independent_sql_stages ordinary3-card-service-transaction RUST_ORDINARY3_CARD_SERVICE_SQL_SOURCE_PASS CSHARP_ORDINARY3_CARD_CLAIM_SOURCE_PASS
+              parity ordinary3_card_session_transaction actual_csharp_ordinary_three_card_service_choice_timeout_exit_sql ordinary3-card-flow-transaction RUST_ORDINARY3_CARD_FLOW_SQL_SOURCE_PASS CSHARP_ORDINARY3_CARD_FLOW_SOURCE_PASS
+              parity ordinary3_card_dispatch_transaction full_dispatch::actual_csharp_ordinary_three_card_full_dispatch_sql_and_publications ordinary3-card-dispatch-transaction RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS
+              test "$parity_count" = 17
+              ;;
+            *) exit 2 ;;
+          esac
+          test "$parity_failures" = 0
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          printf 'NATIVE_FOCUSED_%s_PASS tests=%s rust=%s source=%s\n' "${PROFILE^^}" "$parity_count" "$RUST_COMMIT" "$SOURCE_COMMIT" | tee "$evidence/result.txt"
+      - name: Save this profile's actual source and Rust evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-focus-${{ matrix.profile }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/focus/${{ matrix.profile }}/
+          if-no-files-found: error
