@@ -96,12 +96,12 @@ jobs:
           dotnet run --project tools/csharp-seria-gold-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- "$SERIA_GOLD_SOURCE_JSON" 2>&1 | tee artifacts/seria-gold/source.log
-          grep -F 'CSHARP_SERIA_GOLD_PASS catalog=11 cases=56 commits=34 sendFaults=4 tcp=16 tcpCommits=6 tcpQuest=5' artifacts/seria-gold/source.log
+          grep -F 'CSHARP_SERIA_GOLD_PASS catalog=11 cases=56 commits=34 sendFaults=4 tcp=16 tcpCommits=6 tcpQuest=5 outer=1 retiredTcp=2' artifacts/seria-gold/source.log
           sha256sum artifacts/seria-gold/source.json > artifacts/seria-gold/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game::game_seria_gold_proof::actual_csharp_seria_gold_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/seria-gold/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/seria-gold/rust.log
-          grep -F 'NATIVE_SERIA_GOLD_PASS catalog=11 cases=56 commits=34 sendFaults=4 tcp=16 tcpCommits=6 tcpQuest=5' artifacts/seria-gold/rust.log
+          grep -F 'NATIVE_SERIA_GOLD_PASS catalog=11 cases=56 commits=34 sendFaults=4 tcp=16 tcpCommits=6 tcpQuest=5 outer=1 retiredTcp=2' artifacts/seria-gold/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

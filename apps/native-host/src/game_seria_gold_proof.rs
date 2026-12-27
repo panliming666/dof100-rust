@@ -33,6 +33,41 @@ fn frame(stream: &mut TcpStream) -> Vec<u8> {
     }
     out
 }
+fn idle_frames(stream: &mut TcpStream) -> Vec<Vec<u8>> {
+    stream
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let mut packets = Vec::new();
+    loop {
+        let mut h = [0; 16];
+        match stream.read_exact(&mut h) {
+            Ok(()) => {
+                let size = u32::from_le_bytes(h[3..7].try_into().unwrap()) as usize;
+                assert!((16..=1_048_576).contains(&size));
+                let mut row = vec![0; size];
+                row[..16].copy_from_slice(&h);
+                stream.read_exact(&mut row[16..]).unwrap();
+                if row[15] == 0 {
+                    assert_eq!(dof100_wire::checksum(&row[11..]).to_le_bytes(), row[7..11]);
+                }
+                packets.push(row);
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                break;
+            }
+            Err(e) => panic!("Retired old socket unexpectedly closed: {e}"),
+        }
+    }
+    stream
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    packets
+}
 fn request(stream: &mut TcpStream, sequence: &mut u16, op: u16, body: &[u8]) {
     let mut bytes = vec![0; 13 + body.len()];
     bytes[0] = 1;
@@ -325,11 +360,24 @@ fn actual_csharp_seria_gold_tcp() {
     assert_eq!(cases.len(), 56);
     let mut commits = 0;
     let mut send_faults = 0;
+    let mut outer_receipt = None;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
         seed(&mut sql, &case["Before"]);
         let original = physical(&mut sql);
         let docs = documents(&mut sql);
+        if case["Outer"].as_bool().unwrap() {
+            assert!(outer_receipt.is_none());
+            let frames = case["Frames"].as_array().unwrap();
+            assert_eq!(frames.len(), 1);
+            let f = decode(&frames[0]);
+            assert_eq!(&f[..3], &[1, 21, 0]);
+            assert_eq!(&f[16..], &[0, 20, 0]);
+            assert_eq!(case["Before"], case["After"]);
+            compare(&mut sql, &case["After"], name);
+            outer_receipt = Some(case["Frames"].clone());
+            continue;
+        }
         let selected = case["Selected"].as_object().map(|_| row(&case["Selected"]));
         let owner = case["Owner"].as_bool().unwrap();
         let runtime = crate::room_loading::RoomRuntime {
@@ -502,7 +550,82 @@ fn actual_csharp_seria_gold_tcp() {
     );
     drop(stream);
     game.stop();
+
+    // Exercise the actual shared outer owner gate with two real TCP sessions.
+    // Only the private test registry transition simulates the old queued socket;
+    // production has no route to retire another peer.
+    seed(&mut sql, &source["RetiredInitial"]);
+    let now = source["RetiredNow"].as_u64().unwrap() * 1000;
+    let pending = Arc::new(PendingLogins::default());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let game = NativeGameServer::start_with_clock(
+        listener,
+        store.clone(),
+        pending.clone(),
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        Arc::new(Clock(std::sync::atomic::AtomicU64::new(now))),
+    )
+    .unwrap();
+    let (mut old, mut old_seq) = join(addr, store.clone(), pending.clone(), "aabbccddee73", now, 0);
+    let id = rows(&mut sql)[0].id;
+    {
+        let _gate = game.test_services.command_gate.lock().unwrap();
+        assert_eq!(
+            game.test_services.online.lock().unwrap().remove(&id),
+            Some(1)
+        );
+    }
+    let (mut fresh, mut fresh_seq) = join(addr, store.clone(), pending, "aabbccddee74", now, 0);
+    assert_eq!(game.test_services.online.lock().unwrap().get(&id), Some(&2));
+    actual_packets(
+        &idle_frames(&mut old),
+        &source["RetiredPending"][0],
+        "old pre-command",
+    );
+    actual_packets(
+        &barrier(&mut fresh, &mut fresh_seq),
+        &source["RetiredPending"][1],
+        "new pre-command",
+    );
+    compare(&mut sql, &source["RetiredBefore"], "real old/new baseline");
+    let before = physical(&mut sql);
+    let docs = documents(&mut sql);
+    let body = decode(&source["RetiredBody"]);
+    request(&mut old, &mut old_seq, 21, &body);
+    let denied = vec![frame(&mut old)];
+    actual_packets(
+        &denied,
+        &source["RetiredFrames"],
+        "real retired source Fail20",
+    );
+    actual_packets(
+        &denied,
+        &outer_receipt.expect("exact source outer receipt"),
+        "direct original outer receipt",
+    );
+    assert!(idle_frames(&mut old).is_empty());
+    assert_eq!(physical(&mut sql), before);
+    assert_eq!(documents(&mut sql), docs);
+    request(&mut fresh, &mut fresh_seq, 21, &body);
+    let accepted = barrier(&mut fresh, &mut fresh_seq);
+    actual_packets(
+        &accepted,
+        &source["NewFrames"],
+        "real replacement owner source success",
+    );
+    compare(&mut sql, &source["RetiredAfter"], "replacement actual SQL");
+    assert_eq!(physical(&mut sql).2.0, before.2.0 + 1);
+    assert_eq!(rows(&mut sql)[0].state().unwrap()["gold"], 400);
+    assert_eq!(documents(&mut sql), docs);
+    drop(old);
+    drop(fresh);
+    game.stop();
     println!(
-        "NATIVE_SERIA_GOLD_PASS catalog=11 cases=56 commits=34 sendFaults=4 tcp=16 tcpCommits=6 tcpQuest=5"
+        "NATIVE_SERIA_GOLD_PASS catalog=11 cases=56 commits=34 sendFaults=4 tcp=16 tcpCommits=6 tcpQuest=5 outer=1 retiredTcp=2"
     );
 }

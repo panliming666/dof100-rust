@@ -24,6 +24,8 @@ var original=JsonNode.Parse(role.StateJson)!.AsObject();var peerOriginal=JsonNod
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
 var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;
 var register=typeof(GameServer).GetMethod("RegisterOnline",Private)!;
+var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
+var currentPlayer=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
 using var sql=new MySqlConnection(connection);sql.Open();
 string Scalar(string command){using var q=new MySqlCommand(command,sql);return Convert.ToString(q.ExecuteScalar())!;}
 void Sql(string command){using var q=new MySqlCommand(command,sql);q.ExecuteNonQuery();}
@@ -70,7 +72,15 @@ var cases=new List<object>();int commits=0,sendFaults=0;
 async Task Case(string name,byte[] body,bool ok,int gold=50_000_000,int level=90,uint town=38,uint area=1,string phase="Town",bool authed=true,bool current=true,bool plain=false,bool room=false,bool stale=false,bool staleFixed=false,bool fault=false,int failAfter=-1,bool quest=false,Action<JsonObject>? edit=null){
     Seed(sibling);var seed=Seed(role,level,gold,edit);
     var game=new GameServer(config,store,log,new AuthPending());using var wire=new FaultStream(-1);
-    var actor=Session(wire,authed?seed:null,authed,phase,town,area);if(authed&&current)register.Invoke(game,[actor]);
+    var actor=Session(wire,authed?seed:null,authed,phase,town,area);using var replacementWire=new MemoryStream();
+    if(authed){
+        register.Invoke(game,[actor]);
+        if(!current){
+            if(!((int[])unregister.Invoke(game,[actor])!).Contains(seed.Id)||actor.Selected?.Id!=seed.Id)throw new InvalidOperationException("Actual source retained old Selected");
+            var replacement=Session(replacementWire,seed,true,phase,town,area);register.Invoke(game,[replacement]);
+            if((bool)currentPlayer.Invoke(game,[actor])!||!(bool)currentPlayer.Invoke(game,[replacement])!)throw new InvalidOperationException("Original replacement registry");
+        }
+    }
     var before=Snapshot();var raw=Physical();var rev=Revision();var docs=Rows("SELECT CONCAT(document_key,':',revision,':',payload) FROM cn100_documents ORDER BY document_key");
     if(stale){
         var state=JsonNode.Parse(seed.StateJson)!.AsObject();state["gold"]=500001;
@@ -97,14 +107,14 @@ async Task Case(string name,byte[] body,bool ok,int gold=50_000_000,int level=90
         var item=BitConverter.ToUInt32(body);var qty=BitConverter.ToUInt32(body,4);var sku=offers.Single(s=>s.Item==item);var saved=store.FindCharacter(role.Id)!;
         if(Revision()!=rev+1||CharStore.GetGold(seed)-CharStore.GetGold(saved)!=(long)sku.Price*qty||Held(saved,item)-Held(seed,item)!=qty||CharStore.GetCera(saved)!=CharStore.GetCera(seed)||failAfter<0&&(!IsAck(frames[0],1)||frames.Length<3||Op(frames[frames.Length-(quest?2:1)])!=14||quest&&Op(frames[^1])!=561))throw new InvalidOperationException("Original gold purchase "+name);commits++;
     }else{
-        if(Physical()!=raw||frames.Length!=(plain?1:3)||!IsAck(frames[0],0)||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,4,0})||!plain&&frames.Skip(1).Any(f=>Op(f)!=488))throw new InvalidOperationException("Original denied gold mutation "+name);
+        if(Physical()!=raw||frames.Length!=(plain?1:3)||!IsAck(frames[0],0)||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,authed&&!current?(byte)20:(byte)4,0})||!plain&&frames.Skip(1).Any(f=>Op(f)!=488))throw new InvalidOperationException("Original denied gold mutation "+name);
         // Source class1 ACK is bare for no current Town session; exact source
         // feedback bytes are exported for the two legal failure categories.
         if(room&&plain)throw new InvalidOperationException("Invalid source room case");
     }
     if(!Rows("SELECT CONCAT(document_key,':',revision,':',payload) FROM cn100_documents ORDER BY document_key").SequenceEqual(docs))throw new InvalidOperationException("Unexpected source document "+name);
     if(failed)sendFaults++;
-    cases.Add(new{Name=name,Body=body,Before=before,After=Snapshot(),Selected=authed?seed:null,SelectedFixedRevision=seed.FixedMaterialRevision,Owner=authed&&current,Town=town,Area=area,Phase=phase,Committed=ok,SaveFault=fault,FailAfter=failAfter,Frames=frames,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
+    cases.Add(new{Name=name,Body=body,Before=before,After=Snapshot(),Selected=authed?seed:null,SelectedFixedRevision=seed.FixedMaterialRevision,Owner=authed&&current,Outer=authed&&!current,Town=town,Area=area,Phase=phase,Committed=ok,SaveFault=fault,FailAfter=failAfter,Frames=frames,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
 }
 void Amount(JsonObject s,int slot,long amount)=>((JsonArray)((JsonArray)s["inventory"]!).Single(v=>v![0]!.GetValue<int>()==slot)!)[2]=amount;
 void Add(JsonObject s,int slot,long item,long amount){var inv=(JsonArray)s["inventory"]!;int at=0;while(at<inv.Count&&inv[at]![0]!.GetValue<int>()<slot)at++;inv.Insert(at,new JsonArray(slot,item,amount));}
@@ -203,8 +213,32 @@ await Step(21,Buy(title),"deny");
 await Step(21,Buy(1106,npcId:0),"plain");
 await Step(21,Buy(1106,mode:1),"plain");
 await Step(21,Buy(1106)[..^1],"plain");
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Catalog=catalog,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,TcpCommits=tcpCommits,TcpQuest=tcpQuest}));
-Console.WriteLine($"CSHARP_SERIA_GOLD_PASS catalog={catalog.Count} cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} tcpCommits={tcpCommits} tcpQuest={tcpQuest}");
+// Real original outer retirement: old Selected is not set to null.
+// A fresh actual C4 owns the same role; old and new commands are distinguished.
+await Dispatch(server,actorTcp,stream,7,[]);await Sync(7,[]);
+Seed(sibling,gold:100);Seed(role,gold:500);
+var ownerWarm=new GameServer(config,store,log,new AuthPending());
+using(var w=new MemoryStream()){
+    var a=Session(w,null,true,"CharacterList");var f=await Dispatch(ownerWarm,a,w,4,[0,0]);
+    if(a.Selected?.Id!=role.Id||!f.Any(v=>v[0]==1&&Op(v)==4&&v[16]==1))throw new InvalidOperationException("Retired source warm C4");
+    await Dispatch(ownerWarm,a,w,7,[]);
+}
+var retiredInitial=Snapshot();long retiredNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+var retireHost=new GameServer(config,store,log,new AuthPending());using var oldWire=new MemoryStream();using var freshWire=new MemoryStream();
+var oldActor=Session(oldWire,null,true,"CharacterList");var freshActor=Session(freshWire,null,true,"CharacterList");
+async Task RetireSelect(GameSession a,MemoryStream w){var f=await Dispatch(retireHost,a,w,4,[0,0]);if(a.Selected?.Id!=role.Id||!f.Any(v=>v[0]==1&&Op(v)==4&&v[16]==1))throw new InvalidOperationException("Actual original replacement C4");await(Task)sync.Invoke(retireHost,[a,(ushort)4,new byte[]{0,0},false])!;w.SetLength(0);w.Position=0;}
+await RetireSelect(oldActor,oldWire);
+if(!((int[])unregister.Invoke(retireHost,[oldActor])!).Contains(role.Id)||oldActor.Selected?.Id!=role.Id)throw new InvalidOperationException("Retired original Selected remains");
+await RetireSelect(freshActor,freshWire);
+if((bool)currentPlayer.Invoke(retireHost,[oldActor])!||!(bool)currentPlayer.Invoke(retireHost,[freshActor])!)throw new InvalidOperationException("Actual outer ownership");
+var retiredPending=new[]{await Prefix(oldWire),await Prefix(freshWire)};
+var retiredBefore=Snapshot();var retiredRaw=Physical();var retiredRev=Revision();var retiredBody=Buy(1106);
+var retiredFrames=await Dispatch(retireHost,oldActor,oldWire,21,retiredBody);
+if(retiredFrames.Length!=1||!IsAck(retiredFrames[0],0)||!retiredFrames[0].AsSpan(16).SequenceEqual(new byte[]{0,20,0})||Physical()!=retiredRaw)throw new InvalidOperationException("Original retired selected C21 zero write");
+var newFrames=await Dispatch(retireHost,freshActor,freshWire,21,retiredBody);
+if(!IsAck(newFrames[0],1)||Revision()!=retiredRev+1||CharStore.GetGold(store.FindCharacter(role.Id)!)!=400)throw new InvalidOperationException("Original current selected C21 success after replacement");
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Catalog=catalog,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,TcpCommits=tcpCommits,TcpQuest=tcpQuest,RetiredInitial=retiredInitial,RetiredNow=retiredNow,RetiredBefore=retiredBefore,RetiredAfter=Snapshot(),RetiredPending=retiredPending,RetiredBody=retiredBody,RetiredFrames=retiredFrames,NewFrames=newFrames}));
+Console.WriteLine($"CSHARP_SERIA_GOLD_PASS catalog={catalog.Count} cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} tcpCommits={tcpCommits} tcpQuest={tcpQuest} outer=1 retiredTcp=2");
 sealed class FaultStream(int failAfter):MemoryStream{
     public int Attempts;public int FailAfter=failAfter;
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){if(Attempts++==FailAfter)throw new IOException("Seria source send fault");return base.WriteAsync(buffer,token);}
