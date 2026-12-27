@@ -48,9 +48,13 @@ struct Map {
 #[serde(rename_all = "PascalCase")]
 struct Entry {
     dungeon: u32,
+    #[serde(default)]
     map_seed: u32,
     entry_rule: Option<Value>,
+    #[serde(default)]
     on_entry_candidates: Vec<u32>,
+    #[serde(default)]
+    door: Option<Value>,
     first_map: u32,
     rooms: Vec<u32>,
     layouts: Vec<Ordinary3Layout>,
@@ -86,6 +90,30 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
             return Err(invalid());
         }
         Ok(data)
+    })
+    .as_ref()
+    .map_err(|error| *error)
+}
+fn entry(dungeon: u32) -> Result<&'static Entry, StoreError> {
+    if dungeon == 3 {
+        return Ok(&catalog()?.ordinary3);
+    }
+    if dungeon != 5 {
+        return Err(invalid());
+    }
+    static DATA: OnceLock<Result<Entry, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let value: Entry =
+            serde_json::from_slice(crate::ordinary_catalog::DUNGEON5).map_err(|_| invalid())?;
+        if value.dungeon != dungeon
+            || value.entry_rule.is_some()
+            || !value.on_entry_candidates.is_empty()
+            || value.rooms.is_empty()
+            || value.first_map != value.rooms[0]
+        {
+            return Err(invalid());
+        }
+        Ok(value)
     })
     .as_ref()
     .map_err(|error| *error)
@@ -245,8 +273,15 @@ pub fn save_failed(
     row: &CharacterRecord,
     before: &RoomRuntime,
 ) -> Result<Ordinary3Plan, StoreError> {
+    save_failed_for(row, before, 3)
+}
+pub fn save_failed_for(
+    row: &CharacterRecord,
+    before: &RoomRuntime,
+    dungeon: u32,
+) -> Result<Ordinary3Plan, StoreError> {
     let mut runtime = before.clone();
-    runtime.dungeon_id = 3;
+    runtime.dungeon_id = dungeon;
     runtime.dungeon_difficulty = 0;
     runtime.in_login_room = false;
     runtime.pre_dungeon_town = runtime.town;
@@ -277,7 +312,8 @@ pub fn plan(
         packets.push(packet(1, 16, vec![0, 0, 0]));
         return Ok(finish(row.clone(), runtime, packets, false));
     }
-    if u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?) != 3 {
+    let dungeon = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
+    if !crate::ordinary_catalog::native_ordinary(dungeon) {
         return Err(invalid());
     }
     if context.selected
@@ -301,10 +337,20 @@ pub fn plan(
     if row.account_id != snapshot.account.id {
         return Err(invalid());
     }
+    let entry = entry(dungeon)?;
+    let minimum = if dungeon == 3 {
+        1
+    } else {
+        entry
+            .door
+            .as_ref()
+            .and_then(|door| door["Level"].as_u64())
+            .ok_or_else(invalid)? as u8
+    };
     let reason = if runtime.town != 38 || runtime.area != 2 {
         Some("入场 · 请从任务指引所示的区域入口重新选择地下城。".to_owned())
-    } else if row.level < 1 {
-        Some(format!("入场 · 需要 1 级，当前 {} 级。", row.level))
+    } else if row.level < minimum {
+        Some(format!("入场 · 需要 {minimum} 级，当前 {} 级。", row.level))
     } else {
         None
     };
@@ -313,8 +359,15 @@ pub fn plan(
         feedback(&mut packets, &reason)?;
         return Ok(finish(row.clone(), runtime, packets, false));
     }
+    if dungeon != 3
+        && (!runtime.accepted_quests.is_empty()
+            || !crate::quests::accepted_ids(&row.state()?)?.is_empty())
+    {
+        packets.push(packet(1, 16, vec![0, 20, 0]));
+        return Ok(finish(row.clone(), runtime, packets, false));
+    }
     let data = catalog()?;
-    runtime.dungeon_id = 3;
+    runtime.dungeon_id = dungeon;
     runtime.dungeon_difficulty = 0;
     runtime.in_login_room = false;
     runtime.pre_dungeon_town = runtime.town;
@@ -375,16 +428,18 @@ pub fn plan(
     let accepted = crate::quests::accepted_ids(&state)?;
     let changed = accepted != runtime.accepted_quests;
     runtime.accepted_quests = accepted.clone();
-    let route = choose(&character, &accepted)?;
+    let route = if dungeon == 3 {
+        choose(&character, &accepted)?
+    } else {
+        None
+    };
     runtime.siroco_chain_quest = route.as_ref().map_or(0, |route| route.quest);
     runtime.active_dungeon_route = route
         .as_ref()
         .map(serde_json::to_value)
         .transpose()
         .map_err(|_| invalid())?;
-    runtime.map_id = route
-        .as_ref()
-        .map_or(data.ordinary3.first_map, |route| route.first);
+    runtime.map_id = route.as_ref().map_or(entry.first_map, |route| route.first);
     runtime.room = route
         .as_ref()
         .filter(|route| route.quest > 0)
@@ -467,12 +522,10 @@ pub fn plan(
         &character,
         context.actor,
         context.now,
-        3,
+        dungeon,
         permission,
     )?);
-    let mut info = STANDARD
-        .decode(&data.ordinary3.body28)
-        .map_err(|_| invalid())?;
+    let mut info = STANDARD.decode(&entry.body28).map_err(|_| invalid())?;
     if info.len() < 10 {
         return Err(invalid());
     }
@@ -497,8 +550,7 @@ pub fn plan(
         info[8] = boss.x;
         info[9] = boss.y;
     }
-    let map = data
-        .ordinary3
+    let map = entry
         .maps
         .iter()
         .find(|map| map.map == runtime.map_id)

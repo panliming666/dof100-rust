@@ -21,7 +21,7 @@ internal static class NativeOrdinaryCatalogOracle
         var resolved=known?Packets.RoomAt(dungeon,x,y):(0u,-1);
         return new{Id=id,Index=index,X=x,Y=y,KnownCoordinates=known,ResolvedMap=resolved.Item1,ResolvedIndex=resolved.Item2,MonsterCount=Packets.RoomMonsterCount(id),Boss=Packets.IsBossRoom(id)};
     }).ToArray();
-    private static object Directory(){
+    internal static object Directory(){
         var layouts=SirocoQuestChain.Layouts.Value;
         var circul=(IDictionary)typeof(Circulation).GetField("Entries",StaticPrivate)!.GetValue(null)!;
         var storyIds=layouts.Select(l=>l.Dungeon).Distinct().Order().ToArray();
@@ -40,7 +40,7 @@ internal static class NativeOrdinaryCatalogOracle
         Console.WriteLine($"CSHARP_ORDINARY_CATALOG_SOURCE_PASS story-ids={storyIds.Length} circulation-ids={circulationIds.Length} union={ids.Length} quest-layouts={layouts.Length} gate-locations={gates.Count}");
         return new{Schema=1,SourceCommit,StoryIds=storyIds,CirculationIds=circulationIds,Gates=gates,Entries=rows};
     }
-    private static object MapFive(){
+    internal static object MapFive(){
         const uint dungeon=5;const int level=6;
         var rooms=Packets.DungeonRooms(dungeon);
         var layouts=SirocoQuestChain.Layouts.Value.Where(l=>l.Dungeon==dungeon).ToArray();

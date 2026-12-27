@@ -198,7 +198,7 @@ pub fn guard_only(
     context: &OrdinaryCommandContext<'_>,
     now: i64,
 ) -> Result<Option<Vec<EntryPacket>>, StoreError> {
-    if runtime.dungeon_id != 3 || runtime.phase == "Dungeon" {
+    if !crate::ordinary_catalog::native_ordinary(runtime.dungeon_id) || runtime.phase == "Dungeon" {
         return Ok(None);
     }
     let (globals, character, next_runtime, packets) = match context.opcode {
@@ -617,7 +617,7 @@ where
     let valid = result.state.snapshot.account.id == before.account_id
         && (dead_replay
             || selected_authority(&result.state.snapshot, &before, receipt_reader).is_ok())
-        && result.state.runtime.dungeon_id == 3
+        && crate::ordinary_catalog::native_ordinary(result.state.runtime.dungeon_id)
         && result.state.runtime.phase == "Dungeon";
     let completed = if !valid {
         Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))

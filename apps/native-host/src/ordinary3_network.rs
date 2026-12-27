@@ -182,7 +182,7 @@ pub fn abort_pickup_document_load(
     grant: OrdinaryPickupPlan,
 ) -> Result<PickupDocumentAbort, StoreError> {
     if grant.journey_item_trigger.is_none()
-        || grant.runtime.dungeon_id != 3
+        || !crate::ordinary_catalog::native_ordinary(grant.runtime.dungeon_id)
         || grant.runtime.phase != "Dungeon"
     {
         return Err(StoreError::InvalidRecord);
@@ -204,7 +204,7 @@ pub fn after_core(
     context: &OrdinaryNetworkContext<'_>,
 ) -> Result<OrdinaryNetworkPlan, StoreError> {
     if !matches!(context.opcode, 39 | 43)
-        || context.runtime.dungeon_id != 3
+        || !crate::ordinary_catalog::native_ordinary(context.runtime.dungeon_id)
         || context.runtime.phase != "Dungeon"
         || !context.current_owner
         || row.id != context.before.id

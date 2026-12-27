@@ -791,7 +791,7 @@ fn run_ordinary_three(
     body: &[u8],
     now: u64,
 ) -> io::Result<bool> {
-    if session.room_runtime.dungeon_id != 3 {
+    if !crate::ordinary_catalog::native_ordinary(session.room_runtime.dungeon_id) {
         return Ok(false);
     }
     let Some(row) = session.selected.clone() else {
@@ -891,11 +891,11 @@ fn run_ordinary_three(
     Ok(true)
 }
 
-// Ordinary base-three is the only route with a complete ordinary card
-// planner. Quest mazes and special runs keep their existing dispatch paths.
+// Only independently implemented ordinary base routes enter the card planner.
+// Quest mazes and special runs keep their own dispatch paths.
 fn ordinary_card_scope(session: &Session) -> bool {
     session.selected.is_some()
-        && session.room_runtime.dungeon_id == 3
+        && crate::ordinary_catalog::native_ordinary(session.room_runtime.dungeon_id)
         && session.room_runtime.active_dungeon_route.is_none()
         && session.room_runtime.siroco_chain_quest == 0
 }
@@ -1317,7 +1317,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     };
-                    if packet.body[..4] != 3u32.to_le_bytes() {
+                    let dungeon =
+                        u32::from_le_bytes(packet.body[..4].try_into().expect("checked C16"));
+                    if !crate::ordinary_catalog::native_ordinary(dungeon) {
                         send(&mut writer, 1, 16, &[0, 20, 0])?;
                         continue;
                     }
@@ -1338,9 +1340,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             prepared.packets
                         }
                         Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
-                            let failed =
-                                crate::ordinary3_entry::save_failed(row, &session.room_runtime)
-                                    .map_err(db)?;
+                            let failed = crate::ordinary3_entry::save_failed_for(
+                                row,
+                                &session.room_runtime,
+                                dungeon,
+                            )
+                            .map_err(db)?;
                             session.room_runtime = failed.runtime;
                             failed.packets
                         }
@@ -1754,7 +1759,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                         continue;
                     };
-                    if packet.key.opcode == 42 && session.room_runtime.dungeon_id == 3 {
+                    if packet.key.opcode == 42
+                        && crate::ordinary_catalog::native_ordinary(session.room_runtime.dungeon_id)
+                    {
                         let snapshot = session
                             .owner_snapshot
                             .as_ref()

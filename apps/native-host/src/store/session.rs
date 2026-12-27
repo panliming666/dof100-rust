@@ -399,7 +399,7 @@ impl NativeMysqlStore {
     ) -> Result<(PreparedSessionCommand, crate::room_loading::RoomRuntime), StoreError> {
         let mut next = runtime.clone();
         let prepared = self.prepare_session_command(expected, |snapshot, row| {
-            if runtime.dungeon_id == 3 {
+            if crate::ordinary_catalog::native_ordinary(runtime.dungeon_id) {
                 let plan = crate::ordinary3_room::plan(
                     row,
                     body,

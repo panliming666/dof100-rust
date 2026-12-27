@@ -32,7 +32,19 @@ struct ItemRule {
 struct Catalog {
     items: Vec<ItemRule>,
 }
-fn catalog() -> Result<&'static Catalog, StoreError> {
+fn catalog(dungeon: u32) -> Result<&'static Catalog, StoreError> {
+    if dungeon == 5 {
+        static DATA5: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+        return DATA5
+            .get_or_init(|| {
+                serde_json::from_slice(crate::ordinary_catalog::DUNGEON5).map_err(|_| invalid())
+            })
+            .as_ref()
+            .map_err(|error| *error);
+    }
+    if dungeon != 3 {
+        return Err(invalid());
+    }
     static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
         serde_json::from_slice(include_bytes!(
@@ -441,7 +453,7 @@ fn plan43_inner(
             return Ok(out);
         }
         if drop.item != 0 {
-            let rules = &catalog()?.items;
+            let rules = &catalog(context.runtime.dungeon_id)?.items;
             let rule = rules
                 .iter()
                 .find(|r| r.item == drop.item)
@@ -558,7 +570,7 @@ fn plan43_inner(
     removed.push(0);
     out.packets.push(packet(0, 39, removed));
     for (slot, item, count) in granted {
-        let rule = catalog()?
+        let rule = catalog(context.runtime.dungeon_id)?
             .items
             .iter()
             .find(|r| r.item == item)

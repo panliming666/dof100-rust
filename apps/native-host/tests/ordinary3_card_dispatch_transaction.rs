@@ -1700,4 +1700,310 @@ mod host_tcp {
             "NATIVE_ORDINARY3_CARD_MAIL_RELOG_TCP_PASS kills={kills} document-fault=1 confirm-fault=1 fresh-host-relog=true no-double-reward=true stored-mail-attachment=true"
         );
     }
+
+    #[test]
+    #[ignore = "actual pinned source directory plus live dungeon5 full TCP path and MySQL authority; Actions only"]
+    fn actual_source_dungeon_five_complete_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let family = &game["OrdinaryThreeCardNetwork"]["DungeonFive"];
+        assert_eq!(family["OnEntryCandidates"], json!([]));
+        let metadata: Value =
+            serde_json::from_slice(dof100_native_host::ordinary_catalog::DUNGEON5).unwrap();
+        let directory = dof100_native_host::ordinary_catalog::source_directory().unwrap();
+        assert_eq!(
+            directory, &family["Directory"],
+            "complete actual Source directory"
+        );
+        assert_eq!(
+            metadata, family["Metadata"],
+            "map5 independently emitted immutable metadata"
+        );
+        let ids = directory["StoryIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(directory["CirculationIds"].as_array().unwrap())
+            .map(|id| id.as_u64().unwrap())
+            .collect::<std::collections::BTreeSet<_>>();
+        let entries = directory["Entries"].as_array().unwrap();
+        assert_eq!(
+            ids,
+            entries
+                .iter()
+                .map(|row| row["Dungeon"].as_u64().unwrap())
+                .collect::<std::collections::BTreeSet<_>>()
+        );
+        assert!(
+            entries
+                .iter()
+                .filter(|row| row["Dungeon"] != 3 && row["Dungeon"] != 5)
+                .all(
+                    |row| !dof100_native_host::ordinary_catalog::native_ordinary(
+                        row["Dungeon"].as_u64().unwrap() as u32
+                    )
+                )
+        );
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let origin = &family["EntrySeed"];
+        let id = origin["SelectedId"].as_u64().unwrap() as u16;
+        let row = origin["Rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["Id"] == id)
+            .unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        seed(
+            &mut db,
+            &account,
+            &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+        );
+        let steps = family["Commands"].as_array().unwrap();
+        let now =
+            ((steps[0]["NowTicks"].as_i64().unwrap() - 621_355_968_000_000_000) / 10_000) as u64;
+        let clock = Arc::new(Clock(AtomicU64::new(now)));
+        let pending = Arc::new(PendingLogins::default());
+        let auth = AuthService::new(store.clone(), pending.clone());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let host = NativeGameServer::start_with_clock(
+            listener,
+            store.clone(),
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock,
+        )
+        .unwrap();
+        let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+        let (mut peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+        peer.command(1715, &[]);
+        let before = read_row(&mut db, id);
+        let rejected = peer.command(16, &[5, 0, 0, 0, 0]);
+        assert_eq!(require(&rejected, 1, 16), &[0, 20, 0]);
+        assert_eq!(read_row(&mut db, id), before);
+        peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
+        peer.command(35, &[194, 1, 74, 1, 2, 0, 0]);
+        peer.command(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
+        let mut kills = 0;
+        let mut picked = false;
+        let mut visited = std::collections::BTreeSet::new();
+        let mut frozen = None;
+        let mut current_map = 0;
+        for step in steps.iter().skip(3) {
+            let op = step["Opcode"].as_u64().unwrap() as u16;
+            let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+            let name = step["Name"].as_str().unwrap();
+            let before = read_row(&mut db, id);
+            let rev_before = store.account_snapshot(&account.id).unwrap().revision;
+            let frames = peer.command(op, &body);
+            let after = read_row(&mut db, id);
+            let source_before: CharacterRecord =
+                serde_json::from_value(step["Before"]["Physical"].clone()).unwrap();
+            let source_after: CharacterRecord =
+                serde_json::from_value(step["After"]["Physical"].clone()).unwrap();
+            let source_frames = step["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|frame| STANDARD.decode(frame.as_str().unwrap()).unwrap())
+                .collect::<Vec<_>>();
+            let xp_delta = |a: &CharacterRecord, b: &CharacterRecord| {
+                b.effective_experience().unwrap() - a.effective_experience().unwrap()
+            };
+            match (op, name) {
+                (16, "entry-fixed-normal") => {
+                    assert_eq!(require(&frames, 1, 16), require(&source_frames, 1, 16));
+                    assert_eq!(require(&frames, 0, 28), require(&source_frames, 0, 28));
+                    assert_eq!(require(&frames, 0, 29), require(&source_frames, 0, 29));
+                    assert_eq!(
+                        after.state().unwrap()["fatigue"],
+                        source_after.state().unwrap()["fatigue"]
+                    );
+                    assert_eq!(
+                        before.state().unwrap()["fatigue"].as_i64().unwrap()
+                            - after.state().unwrap()["fatigue"].as_i64().unwrap(),
+                        1
+                    );
+                    current_map = metadata["FirstMap"].as_u64().unwrap() as u32;
+                    visited.insert(current_map);
+                }
+                (45, "uncleared-door-denied") => {
+                    assert_eq!(require(&frames, 1, 45), require(&source_frames, 1, 45));
+                    assert_eq!(read_row(&mut db, id), before);
+                }
+                (45, "move") => {
+                    assert_eq!(require(&frames, 1, 45), require(&source_frames, 1, 45));
+                    assert_eq!(require(&frames, 0, 29), require(&source_frames, 0, 29));
+                    let cell = metadata["Ordinary"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|c| c["X"] == body[0] && c["Y"] == body[1])
+                        .unwrap();
+                    current_map = cell["Id"].as_u64().unwrap() as u32;
+                    visited.insert(current_map);
+                    assert_eq!(
+                        after.state().unwrap()["fatigue"],
+                        before.state().unwrap()["fatigue"]
+                    );
+                }
+                (37, "load") => {
+                    require(&frames, 1, 37);
+                    assert_eq!(after, before);
+                }
+                (39, "kill") => {
+                    let death = require(&frames, 0, 38);
+                    require(&frames, 0, 37);
+                    assert_eq!(
+                        xp_delta(&before, &after),
+                        xp_delta(&source_before, &source_after),
+                        "map5 C39 XP actor {}",
+                        u32::from_le_bytes(body[..4].try_into().unwrap())
+                    );
+                    let count = u16::from_le_bytes(death[2..4].try_into().unwrap()) as usize;
+                    assert!(death.len() >= 4 + count * 161);
+                    let map = metadata["Maps"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|m| m["Map"] == current_map)
+                        .unwrap();
+                    let actor = u32::from_le_bytes(body[..4].try_into().unwrap());
+                    let actor = map["Actors"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|a| a["Id"] == actor)
+                        .unwrap();
+                    assert_eq!(actor["Level"], metadata["Level"]);
+                    kills += 1;
+                    for drop in death[4..4 + count * 161].chunks_exact(161) {
+                        let key = u32::from_le_bytes(drop[..4].try_into().unwrap());
+                        let item = u32::from_le_bytes(drop[6..10].try_into().unwrap());
+                        let amount = u32::from_le_bytes(drop[10..14].try_into().unwrap());
+                        assert!(
+                            amount > 0
+                                && (item == 0
+                                    || metadata["Items"]
+                                        .as_array()
+                                        .unwrap()
+                                        .iter()
+                                        .any(|r| r["Item"] == item))
+                        );
+                        if !picked {
+                            let pick_before = read_row(&mut db, id);
+                            let received = peer.command(43, &key.to_le_bytes());
+                            assert_eq!(require(&received, 1, 43), &[1]);
+                            let saved = read_row(&mut db, id);
+                            if item == 0 {
+                                assert_eq!(gold(&saved) - gold(&pick_before), i64::from(amount));
+                            } else {
+                                assert_eq!(
+                                    item_count(&saved, item) - item_count(&pick_before, item),
+                                    i64::from(amount)
+                                );
+                            }
+                            let receipt = saved.state().unwrap()["dungeon_reward_receipts"]
+                                .as_object()
+                                .unwrap()
+                                .iter()
+                                .find(|(k, v)| {
+                                    k.starts_with("pickup:")
+                                        && k.ends_with(&format!(":{key}"))
+                                        && **v == true
+                                })
+                                .map(|(k, _)| k.clone())
+                                .unwrap();
+                            assert!(receipt.starts_with("pickup:"));
+                            let repeated = peer.command(43, &key.to_le_bytes());
+                            assert_eq!(require(&repeated, 1, 43), &[1]);
+                            assert_eq!(read_row(&mut db, id), saved);
+                            picked = true;
+                        }
+                    }
+                }
+                (39, "repeat-kill") => {
+                    assert_eq!(require(&frames, 0, 38), require(&source_frames, 0, 38));
+                    assert_eq!(before, after);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev_before
+                    );
+                }
+                (46, "clear") => {
+                    let reward = require(&frames, 0, 35);
+                    let number = |offset: usize| {
+                        u32::from_le_bytes(reward[offset..offset + 4].try_into().unwrap())
+                    };
+                    assert_eq!(
+                        xp_delta(&before, &after),
+                        xp_delta(&source_before, &source_after)
+                    );
+                    assert_eq!(require(&frames, 0, 37), require(&source_frames, 0, 37));
+                    frozen = Some((number(168), number(164)));
+                    let order = frames.iter().map(|f| packet_key(f)).collect::<Vec<_>>();
+                    assert!(
+                        order.iter().position(|v| *v == (0, 34)).unwrap()
+                            < order.iter().position(|v| *v == (0, 35)).unwrap()
+                    );
+                }
+                (46, "repeat-clear") => {
+                    assert!(frames.is_empty());
+                    assert_eq!(before, after);
+                }
+                (69, "scroll") | (70, "card-layout") => assert_eq!(require(&frames, 1, op)[0], 1),
+                (71, "free-card") => {
+                    let (free, amount) = frozen.unwrap();
+                    assert_eq!(require(&frames, 1, 71)[0], 1);
+                    require_asset_delta(&before, &after, free, amount);
+                }
+                (71, "repeat-card") => {
+                    assert_eq!(require(&frames, 1, 71)[0], 1);
+                    assert_eq!(before, after);
+                }
+                (42, "exit") => {
+                    assert_eq!(require(&frames, 1, 42), require(&source_frames, 1, 42));
+                    assert_eq!(require(&frames, 0, 23), require(&source_frames, 0, 23));
+                    assert_eq!(gold(&after), gold(&before));
+                }
+                _ => panic!("unhandled dungeon5 Source command C{op}:{name}"),
+            }
+        }
+        let pickup = &family["Pickups"][0];
+        let src_pick_before: CharacterRecord =
+            serde_json::from_value(pickup["First"]["Before"]["Physical"].clone()).unwrap();
+        let src_pick_after: CharacterRecord =
+            serde_json::from_value(pickup["First"]["After"]["Physical"].clone()).unwrap();
+        let picked_item = pickup["Item"].as_u64().unwrap() as u32;
+        let picked_count = pickup["Count"].as_i64().unwrap();
+        if picked_item == 0 {
+            assert_eq!(gold(&src_pick_after) - gold(&src_pick_before), picked_count);
+        } else {
+            assert_eq!(
+                item_count(&src_pick_after, picked_item)
+                    - item_count(&src_pick_before, picked_item),
+                picked_count
+            );
+        }
+        assert_eq!(
+            pickup["Replay"]["Before"]["Revision"],
+            pickup["Replay"]["After"]["Revision"]
+        );
+        assert_eq!(kills, family["KillerCommands"].as_i64().unwrap());
+        assert_eq!((kills, visited.len(), picked), (50, 8, true));
+        drop(peer);
+        host.stop();
+        println!(
+            "NATIVE_ORDINARY_DUNGEON5_TCP_PASS directory={} kills={kills} rooms={} actual-pickup=true fixed-normal=true paid-fatigue=1 repeat-kill=true repeat-clear=true repeat-card=true exit-original-position=true",
+            entries.len(),
+            visited.len()
+        );
+    }
 }

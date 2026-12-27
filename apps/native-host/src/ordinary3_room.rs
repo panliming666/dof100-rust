@@ -67,6 +67,29 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct BaseCatalog {
+    ordinary: Vec<Ordinary3Cell>,
+    maps: Vec<Map>,
+}
+fn base_catalog(dungeon: u32) -> Result<(&'static [Ordinary3Cell], &'static [Map]), StoreError> {
+    if dungeon == 3 {
+        let data = catalog()?;
+        return Ok((&data.ordinary, &data.maps));
+    }
+    if dungeon != 5 {
+        return Err(invalid());
+    }
+    static DATA: OnceLock<Result<BaseCatalog, StoreError>> = OnceLock::new();
+    let data = DATA
+        .get_or_init(|| {
+            serde_json::from_slice(crate::ordinary_catalog::DUNGEON5).map_err(|_| invalid())
+        })
+        .as_ref()
+        .map_err(|error| *error)?;
+    Ok((&data.ordinary, &data.maps))
+}
 pub fn metadata() -> Result<Value, StoreError> {
     serde_json::from_slice(include_bytes!(
         "../resources/native-entry/ordinary3-room-catalog.json"
@@ -151,9 +174,9 @@ fn doors_allow(
     };
     at(here) & outgoing != 0 && at(next) & incoming != 0
 }
-fn filtered(map: u32, killed: Option<&BTreeSet<u32>>) -> Result<Vec<u8>, StoreError> {
-    let entry = catalog()?
-        .maps
+fn filtered(dungeon: u32, map: u32, killed: Option<&BTreeSet<u32>>) -> Result<Vec<u8>, StoreError> {
+    let entry = base_catalog(dungeon)?
+        .1
         .iter()
         .find(|entry| entry.map == map)
         .ok_or_else(invalid)?;
@@ -256,11 +279,14 @@ pub fn plan(
         result.packets.push(packet(1, 45, vec![0, 20, 0]));
         return Ok(result);
     }
-    if runtime.dungeon_id != 3 {
+    if !crate::ordinary_catalog::native_ordinary(runtime.dungeon_id) {
         return Err(invalid());
     }
     let data = catalog()?;
     if let Some(value) = runtime.active_dungeon_route.as_ref() {
+        if runtime.dungeon_id != 3 {
+            return Err(invalid());
+        }
         let layout: Ordinary3Layout =
             serde_json::from_value(value.clone()).map_err(|_| invalid())?;
         let source = data
@@ -319,7 +345,11 @@ pub fn plan(
             .ok_or_else(invalid)? as i32;
         runtime.room_kills.clear();
         runtime.phase = "DungeonSelect".to_owned();
-        let mut map = filtered(runtime.map_id, runtime.killed_by_map.get(&runtime.map_id))?;
+        let mut map = filtered(
+            runtime.dungeon_id,
+            runtime.map_id,
+            runtime.killed_by_map.get(&runtime.map_id),
+        )?;
         map[0] = target.x;
         map[1] = target.y;
         map[2] = 0;
@@ -331,8 +361,8 @@ pub fn plan(
     if body.len() < 2 {
         return Ok(result);
     }
-    let target = data
-        .ordinary
+    let (ordinary, maps) = base_catalog(runtime.dungeon_id)?;
+    let target = ordinary
         .iter()
         .enumerate()
         .find(|(_, r)| r.x == body[0] && r.y == body[1]);
@@ -342,8 +372,7 @@ pub fn plan(
         result.packets.push(packet(1, 45, vec![1]));
         return Ok(result);
     }
-    let actors = data
-        .maps
+    let actors = maps
         .iter()
         .find(|m| m.map == runtime.map_id)
         .ok_or_else(invalid)?;
@@ -357,8 +386,7 @@ pub fn plan(
                 .get(&runtime.map_id)
                 .is_some_and(|dead| dead.contains(&a.id))
         });
-    let adjacent = data
-        .ordinary
+    let adjacent = ordinary
         .iter()
         .find(|r| r.id == runtime.map_id)
         .is_some_and(|here| {
@@ -378,7 +406,11 @@ pub fn plan(
     let (index, target) = target.ok_or_else(invalid)?;
     runtime.map_id = target.id;
     runtime.room = index as i32;
-    let map = filtered(runtime.map_id, runtime.killed_by_map.get(&runtime.map_id))?;
+    let map = filtered(
+        runtime.dungeon_id,
+        runtime.map_id,
+        runtime.killed_by_map.get(&runtime.map_id),
+    )?;
     runtime.room_kills.clear();
     runtime.special_peer_ready_map = 0;
     runtime.special_peer_published_map = 0;
