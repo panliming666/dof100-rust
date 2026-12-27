@@ -427,6 +427,7 @@ pub struct FinishResult {
     pub quest: u32,
     pub exp: u32,
     pub missing_equipment: usize,
+    pub failure_code: u8,
 }
 pub fn execute(
     store: &NativeMysqlStore,
@@ -442,7 +443,14 @@ pub fn execute(
         quest: 0,
         exp: 0,
         missing_equipment: 0,
+        failure_code: 7,
     };
+    if row.is_some() && (!current || row.is_some_and(|r| Some(r.account_id.as_str()) != account)) {
+        return Ok(FinishResult {
+            failure_code: 20,
+            ..fail()
+        });
+    }
     let (Some(row), Some(account), Some(raw)) = (row, account, body.get(2..4)) else {
         return Ok(fail());
     };
@@ -477,6 +485,7 @@ pub fn execute(
             quest: id,
             exp: candidate.exp,
             missing_equipment: 0,
+            failure_code: 7,
         }))
     })();
     match attempt {
@@ -599,7 +608,7 @@ pub fn failure_packets(result: &FinishResult) -> Result<Vec<EntryPacket>, StoreE
     let mut packets = vec![EntryPacket {
         class: 1,
         opcode: 34,
-        body: vec![0, 7, 0],
+        body: vec![0, result.failure_code, 0],
         compressed: false,
     }];
     if result.missing_equipment > 0

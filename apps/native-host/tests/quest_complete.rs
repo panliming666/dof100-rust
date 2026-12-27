@@ -171,56 +171,64 @@ fn actual_csharp_quest_complete_sql_and_native_tcp() {
     );
     let mut sql = connect(&database, &password);
     let mut changes = 0;
+    let mut failures = Vec::new();
     for case in cases {
         let label = case["Name"].as_str().unwrap();
         eprintln!("case {label}");
-        let before = seed(&mut sql, &account, case);
-        let selected = (!case["SelectedBefore"].is_null()).then(|| row(&case["SelectedBefore"]));
-        let fault = case["Fault"].as_bool().unwrap();
-        if fault {
-            sql.query_drop("CREATE TRIGGER quest_complete_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual Rust quest complete save failed'").unwrap();
-        }
-        let now = case["Now"].as_i64().unwrap();
-        let result = quest_complete::execute(
-            &store,
-            selected.as_ref(),
-            Some(&account.id),
-            case["Current"].as_bool().unwrap(),
-            case["Phase"].as_str().unwrap(),
-            &decode(&case["Body"]),
-            now,
-        )
-        .unwrap();
-        if fault {
-            sql.query_drop("DROP TRIGGER quest_complete_fault").unwrap();
-        }
-        let snapshot = store.account_snapshot(&account.id).unwrap();
-        assert_eq!(
-            snapshot.revision,
-            case["AfterRevision"].as_i64().unwrap(),
-            "{label}"
-        );
-        assert_eq!(snapshot.globals, case["AfterGlobals"], "{label}");
-        let physical = snapshot.characters[0].clone();
-        same(physical.clone(), row(&case["PhysicalAfter"]));
-        let packets = if let Some(saved) = result.saved {
-            changes += 1;
-            same(saved.character.clone(), row(&case["SelectedAfter"]));
-            quest_complete::packets(
-                &before,
-                &saved.snapshot,
-                &saved.character,
-                result.quest,
-                result.exp,
+        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let before = seed(&mut sql, &account, case);
+            let selected =
+                (!case["SelectedBefore"].is_null()).then(|| row(&case["SelectedBefore"]));
+            let fault = case["Fault"].as_bool().unwrap();
+            if fault {
+                sql.query_drop("CREATE TRIGGER quest_complete_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual Rust quest complete save failed'").unwrap();
+            }
+            let now = case["Now"].as_i64().unwrap();
+            let result = quest_complete::execute(
+                &store,
+                selected.as_ref(),
+                Some(&account.id),
+                case["Current"].as_bool().unwrap(),
+                case["Phase"].as_str().unwrap(),
+                &decode(&case["Body"]),
                 now,
             )
-            .unwrap()
-        } else {
-            assert_eq!(physical, before, "raw no-op/rejected state {label}");
-            quest_complete::failure_packets(&result).unwrap()
-        };
-        compare(&packets, &case["Frames"], label);
+            .unwrap();
+            if fault {
+                sql.query_drop("DROP TRIGGER quest_complete_fault").unwrap();
+            }
+            let snapshot = store.account_snapshot(&account.id).unwrap();
+            assert_eq!(
+                snapshot.revision,
+                case["AfterRevision"].as_i64().unwrap(),
+                "{label}"
+            );
+            assert_eq!(snapshot.globals, case["AfterGlobals"], "{label}");
+            let physical = snapshot.characters[0].clone();
+            same(physical.clone(), row(&case["PhysicalAfter"]));
+            let packets = if let Some(saved) = result.saved {
+                changes += 1;
+                same(saved.character.clone(), row(&case["SelectedAfter"]));
+                quest_complete::packets(
+                    &before,
+                    &saved.snapshot,
+                    &saved.character,
+                    result.quest,
+                    result.exp,
+                    now,
+                )
+                .unwrap()
+            } else {
+                assert_eq!(physical, before, "raw no-op/rejected state {label}");
+                quest_complete::failure_packets(&result).unwrap()
+            };
+            compare(&packets, &case["Frames"], label);
+        }));
+        if checked.is_err() {
+            failures.push(label);
+        }
     }
+    assert!(failures.is_empty(), "parity mismatches: {failures:?}");
     assert!(changes >= 12);
     // A real C34 packet must reach the same transaction from the production
     // session, and retry must observe the task already completed.
