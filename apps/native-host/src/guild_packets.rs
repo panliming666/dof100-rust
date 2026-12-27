@@ -75,7 +75,12 @@ fn text(out: &mut Vec<u8>, value: &str, max: usize) -> Result<(), StoreError> {
     out.extend(raw);
     Ok(())
 }
-fn fixed(out: &mut Vec<u8>, value: &str, size: usize, truncate: bool) -> Result<(), StoreError> {
+pub(crate) fn fixed(
+    out: &mut Vec<u8>,
+    value: &str,
+    size: usize,
+    truncate: bool,
+) -> Result<(), StoreError> {
     let raw = encode(value)?;
     if !truncate && raw.len() > size {
         return Err(invalid());
