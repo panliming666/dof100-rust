@@ -464,7 +464,20 @@ fn plan43_inner(
             {
                 return Err(invalid());
             }
-            let original = crate::inventory::runtime_row(snapshot, row, context.now)?;
+            // Ordinary dispatch retains Source's logical Selected, including
+            // its positive fixed-pool view. The inventory resolver accepts
+            // physical SQL only. Validate and undo that exact projection
+            // before reading the effective bag, without rebinding stale
+            // Selected to a new fixed revision or altering the grant CAS.
+            let physical = if crate::inventory::rows(&state)?
+                .iter()
+                .any(|(slot, _, _)| (363..=374).contains(slot))
+            {
+                crate::selection_switch::source_selected_physical(snapshot, row)?
+            } else {
+                row.clone()
+            };
+            let original = crate::inventory::runtime_row(snapshot, &physical, context.now)?;
             let before = crate::tutorial_flags::inventory(&original.state()?, context.now);
             let mut items = before.clone();
             if !place(&state, &mut items, rule, drop.count) {
