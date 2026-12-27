@@ -177,9 +177,33 @@ fn equipment(state: &Value, now: i64) -> Result<Vec<(i32, u32)>, StoreError> {
     rows.sort_by_key(|i| i.0);
     Ok(rows)
 }
+fn durability(state: &Value) -> BTreeMap<i32, i32> {
+    let mut result = BTreeMap::new();
+    for (key, value) in state
+        .get("durability")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let Ok(slot) = key.trim().parse::<i32>() else {
+            continue;
+        };
+        if !value.is_number() {
+            continue;
+        }
+        let Some(value) = value.as_i64().and_then(|v| i32::try_from(v).ok()) else {
+            break;
+        };
+        if value >= 0 {
+            result.insert(slot, value);
+        }
+    }
+    result
+}
 fn equipment_rows(state: &Value, rows: &[(i32, u32)], now: i64) -> Result<Vec<u8>, StoreError> {
     let avatars = avatar_inventory::read_worn(state);
     let craft = NativeCraftView::read(state)?;
+    let durability = durability(state);
     let mut body = vec![rows.len() as u8];
     for &(slot, item) in rows {
         if slot <= 10 || slot == 24 {
@@ -214,12 +238,12 @@ fn equipment_rows(state: &Value, rows: &[(i32, u32)], now: i64) -> Result<Vec<u8
         record[0] = actor_slot(slot);
         record[1..5].copy_from_slice(&item.to_le_bytes());
         let maximum = max_durability(item)?;
-        let current = state
-            .get("durability")
-            .and_then(|v| v.get((65536 + slot).to_string()))
-            .and_then(Value::as_i64)
-            .filter(|&v| (0..=i64::from(i32::MAX)).contains(&v))
-            .unwrap_or(i64::from(maximum));
+        let current = i64::from(
+            durability
+                .get(&(65536 + slot))
+                .copied()
+                .unwrap_or(i32::from(maximum)),
+        );
         record[10..12]
             .copy_from_slice(&(current.clamp(0, i64::from(maximum)) as u16).to_le_bytes());
         if slot == 32 {
