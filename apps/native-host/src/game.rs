@@ -319,6 +319,7 @@ struct Session {
     roster_authority: BTreeMap<u16, crate::selection_session::RequestedRoster>,
     selected: Option<CharacterRecord>,
     journey_shown: Option<crate::journey::JourneyView>,
+    weekly_clock: Option<crate::weekly_attendance::WeekClock>,
     journey_sample: Option<(u16, i64, i64)>,
     title_stay: Option<TownTitleStay>,
     arad_refresh_at: i64,
@@ -1055,7 +1056,21 @@ fn try_staged_selection(
                     .insert(target, session.peer);
             }
             for mut packet in publication.packets {
-                if packet.class == 0 && packet.opcode == 108 && services.journey_schedule.enabled {
+                if packet.class == 0
+                    && packet.opcode == 1605
+                    && services.journey_schedule.weekly_enabled
+                {
+                    let outcome =
+                        weekly_publish_locked(writer, session, services, &mut auction, true)
+                            .map_err(|_| StoreError::Unavailable);
+                    current.auction = auction.clone();
+                    outcome?;
+                }
+                if packet.class == 0
+                    && packet.opcode == 108
+                    && (services.journey_schedule.enabled
+                        || services.journey_schedule.weekly_enabled)
+                {
                     packet.body = services
                         .journey_schedule
                         .visibility()
@@ -1889,6 +1904,101 @@ fn journey_fatigue(
     Ok(())
 }
 
+/// Shared account book, source TownBurst and 1715 week-rollover only.
+fn weekly_publish(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    entering: bool,
+) -> io::Result<()> {
+    if !services.journey_schedule.weekly_enabled {
+        return Ok(());
+    }
+    let mut cache = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    weekly_publish_locked(writer, session, services, &mut cache, entering)
+}
+fn weekly_publish_locked(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    cache: &mut Option<crate::store::JourneyDocument>,
+    entering: bool,
+) -> io::Result<()> {
+    if !services.journey_schedule.weekly_enabled
+        || !current_town_owner(session, services)?
+        || session.room_runtime.phase != "Town"
+    {
+        return Ok(());
+    }
+    let row = session.selected.as_ref().expect("current selected owner");
+    if row.level < 1 {
+        return Ok(());
+    }
+    let now = (services.clock.unix_millis()? / 1000) as i64;
+    let day = crate::journey::service_day(now).map_err(db)?;
+    if session
+        .weekly_clock
+        .as_ref()
+        .is_none_or(|c| c.character != row.id)
+    {
+        if !entering {
+            return Ok(());
+        }
+        session.weekly_clock = Some(crate::weekly_attendance::WeekClock::new(row.id));
+    }
+    let clock = session.weekly_clock.as_mut().expect("weekly clock");
+    if !entering
+        && (clock.town_day < 0
+            || day <= clock.town_day
+            || ((day - 3) / 7) <= ((clock.town_day - 3) / 7))
+    {
+        if day > clock.town_day {
+            clock.town_day = day;
+        }
+        return Ok(());
+    }
+    clock.town_day = day;
+    let snapshot = services
+        .store
+        .account_snapshot(&row.account_id)
+        .map_err(db)?;
+    crate::ordinary3_session::initialize_shared_auction_cache(&services.store, &snapshot, cache)
+        .map_err(db)?;
+    let saved = cache
+        .as_ref()
+        .ok_or_else(|| io::Error::other("missing shared auction cache"))?;
+    let Some(mut projection) = crate::weekly_attendance::plan(
+        saved.document.as_ref(),
+        row,
+        &snapshot.characters,
+        day,
+        services.journey_schedule.weekly_start_day,
+        clock.stamp_week,
+    )
+    .map_err(db)?
+    else {
+        return Ok(());
+    };
+    if let Some(document) = projection.document.take() {
+        let Ok(updated) = services.store.commit_auction_document(saved, document) else {
+            return Ok(());
+        };
+        *cache = Some(updated);
+    }
+    crate::weekly_attendance::publish(projection, clock, |packet| {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )
+    })
+}
 fn journey_publish(
     writer: &mut SharedWriter,
     session: &mut Session,
@@ -2338,6 +2448,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         roster_authority: BTreeMap::new(),
         selected: None,
         journey_shown: None,
+        weekly_clock: None,
         journey_sample: None,
         title_stay: None,
         arad_refresh_at: 0,
@@ -2528,6 +2639,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             match packet.key.opcode {
+                1107 if services.journey_schedule.weekly_enabled => {
+                    send(&mut writer, 1, 1107, &[0, 1, 0])?;
+                }
+                681 if services.journey_schedule.weekly_enabled
+                    && packet
+                        .body
+                        .get(..4)
+                        .is_some_and(|v| v == 2208u32.to_le_bytes()) =>
+                {
+                    let mut reply = vec![0; 47];
+                    reply[1..3].copy_from_slice(&19u16.to_le_bytes());
+                    reply[3..7].copy_from_slice(&2208u32.to_le_bytes());
+                    if (8..=44).contains(&packet.body.len()) && packet.body.len().is_multiple_of(4)
+                    {
+                        reply[7..7 + packet.body.len() - 4].copy_from_slice(&packet.body[4..]);
+                    }
+                    send(&mut writer, 1, 681, &reply)?;
+                }
                 680 if packet.body.get(..4).is_some_and(|v| {
                     matches!(
                         u32::from_le_bytes(v.try_into().expect("four bytes")),
@@ -3167,6 +3296,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.completion_projection_character = None;
                     let mut town_burst = false;
                     for mut packet in prepared.packets {
+                        if packet.class == 0
+                            && packet.opcode == 1605
+                            && services.journey_schedule.weekly_enabled
+                        {
+                            weekly_publish(&mut writer, &mut session, services, true)?;
+                        }
                         if packet.class == 0 && packet.opcode == 23 {
                             town_burst = true;
                         }
@@ -3175,7 +3310,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         if packet.class == 0
                             && packet.opcode == 108
-                            && services.journey_schedule.enabled
+                            && (services.journey_schedule.enabled
+                                || services.journey_schedule.weekly_enabled)
                         {
                             packet.body = services.journey_schedule.visibility()?;
                         }
@@ -4126,6 +4262,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         session.entry_quest_pending = false;
                     }
+                    weekly_publish(&mut writer, &mut session, services, false)?;
                     journey_rollover(&mut writer, &mut session, services, now)?;
                 }
                 7 if session.account.is_some() => {
@@ -4469,7 +4606,7 @@ fn publish_roster(
     // permanent raid IDs 414,462,482,2449, enabled=1, three zero U32s each,
     // followed by zero U8 activity extras. This is one static protocol datum,
     // never a replay of an observed account response sequence.
-    let display = if services.journey_schedule.enabled {
+    let display = if services.journey_schedule.enabled || services.journey_schedule.weekly_enabled {
         services.journey_schedule.visibility()?
     } else {
         STANDARD

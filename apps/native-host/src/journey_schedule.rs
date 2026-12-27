@@ -8,6 +8,8 @@ use std::{collections::BTreeSet, io::Write};
 pub struct JourneySchedule {
     pub revision: i64,
     pub enabled: bool,
+    pub weekly_enabled: bool,
+    pub weekly_start_day: Option<i32>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -22,6 +24,10 @@ struct Event {
     id: u16,
     name: String,
     enabled: bool,
+    #[serde(default)]
+    start_utc: Option<String>,
+    #[serde(default)]
+    end_utc: Option<String>,
 }
 impl JourneySchedule {
     /// Existing shared activity file may be a skin-coupon-only profile. In
@@ -31,12 +37,19 @@ impl JourneySchedule {
         let snapshot: Snapshot = serde_json::from_str(json).map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid activity file")
         })?;
-        if snapshot.master_enabled && snapshot.events.iter().any(|e| e.id == 389 && e.enabled) {
+        if snapshot.master_enabled
+            && snapshot
+                .events
+                .iter()
+                .any(|e| matches!(e.id, 389 | 2208) && e.enabled)
+        {
             Self::from_json(json)
         } else {
             Ok(Self {
                 revision: snapshot.revision,
                 enabled: false,
+                weekly_enabled: false,
+                weekly_start_day: None,
             })
         }
     }
@@ -67,22 +80,41 @@ impl JourneySchedule {
                 || snapshot
                     .events
                     .iter()
-                    .any(|e| e.enabled && !matches!(e.id, 312 | 389)))
+                    .any(|e| e.enabled && !matches!(e.id, 312 | 389 | 2208)))
         {
             return Err(invalid());
         }
+        let weekly = snapshot.events.iter().find(|e| e.id == 2208);
+        let weekly_enabled = snapshot.master_enabled && weekly.is_some_and(|e| e.enabled);
+        if weekly_enabled && snapshot.events.iter().any(|e| e.id == 389 && e.enabled) {
+            return Err(invalid());
+        }
+        let parse = |v: Option<&String>| v.map(|v| parse_offset(v).ok_or_else(invalid)).transpose();
+        let start = parse(weekly.and_then(|e| e.start_utc.as_ref()))?;
+        let end = parse(weekly.and_then(|e| e.end_utc.as_ref()))?;
+        if matches!((start,end),(Some(a),Some(b)) if a>=b) {
+            return Err(invalid());
+        }
+        let weekly_start_day = start
+            .map(|(sec, _)| crate::journey::service_day(sec).map_err(|_| invalid()))
+            .transpose()?;
         Ok(Self {
             revision: snapshot.revision,
             enabled: snapshot.master_enabled
                 && snapshot.events.iter().any(|e| e.id == 389 && e.enabled),
+            weekly_enabled,
+            weekly_start_day,
         })
     }
     pub fn visibility(&self) -> std::io::Result<Vec<u8>> {
-        let ids: &[u16] = if self.enabled {
-            &[312, 389, 414, 462, 482, 2449]
-        } else {
-            &[414, 462, 482, 2449]
-        };
+        let mut ids = vec![414u16, 462, 482, 2449];
+        if self.enabled {
+            ids.extend([312, 389]);
+        }
+        if self.weekly_enabled {
+            ids.push(2208);
+        }
+        ids.sort_unstable();
         let mut raw = Vec::new();
         raw.extend((ids.len() as u16).to_le_bytes());
         for id in ids {
@@ -95,4 +127,99 @@ impl JourneySchedule {
         compressor.write_all(&raw)?;
         compressor.finish()
     }
+}
+
+// Parse the canonical .NET DateTimeOffset JSON representation, including its
+// UTC offset and optional fractional seconds. The stored dates are rotation
+// anchors, not additional activity switches in the pinned source.
+fn parse_offset(value: &str) -> Option<(i64, u32)> {
+    let bytes = value.as_bytes();
+    let n = |a: usize, b: usize| {
+        let digits = value.get(a..b)?;
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse::<i64>().ok()
+    };
+    if bytes.len() < 20
+        || bytes.get(4) != Some(&b'-')
+        || bytes.get(7) != Some(&b'-')
+        || bytes.get(10) != Some(&b'T')
+        || bytes.get(13) != Some(&b':')
+        || bytes.get(16) != Some(&b':')
+    {
+        return None;
+    }
+    let (year, month, day, hour, minute, second) = (
+        n(0, 4)?,
+        n(5, 7)?,
+        n(8, 10)?,
+        n(11, 13)?,
+        n(14, 16)?,
+        n(17, 19)?,
+    );
+    if !(1..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let months = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if day < 1 || day > months[(month - 1) as usize] {
+        return None;
+    }
+    let mut pos = 19;
+    let mut frac = 0;
+    if bytes.get(pos) == Some(&b'.') {
+        pos += 1;
+        let first = pos;
+        while bytes.get(pos).is_some_and(u8::is_ascii_digit) {
+            pos += 1
+        }
+        if pos == first || pos - first > 7 {
+            return None;
+        }
+        frac = value.get(first..pos)?.parse::<u32>().ok()? * 10u32.pow((7 + first - pos) as u32);
+    }
+    let offset = match bytes.get(pos) {
+        Some(b'Z') if bytes.len() == pos + 1 => 0,
+        Some(sign @ (b'+' | b'-'))
+            if bytes.len() == pos + 6 && bytes.get(pos + 3) == Some(&b':') =>
+        {
+            let h = n(pos + 1, pos + 3)?;
+            let m = n(pos + 4, pos + 6)?;
+            if h > 14 || m > 59 || h == 14 && m != 0 {
+                return None;
+            }
+            (h * 3600 + m * 60) * if *sign == b'+' { 1 } else { -1 }
+        }
+        _ => return None,
+    };
+    let y = year - 1;
+    let days = y * 365 + y / 4 - y / 100
+        + y / 400
+        + months[..(month - 1) as usize].iter().sum::<i64>()
+        + day
+        - 1
+        - 719162;
+    Some((
+        days * 86400 + hour * 3600 + minute * 60 + second - offset,
+        frac,
+    ))
 }
