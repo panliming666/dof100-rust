@@ -164,7 +164,7 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
         .iter()
         .chain(family["HeaderCases"].as_array().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(cases.len(), 19);
+    assert_eq!(cases.len(), 20);
     let (store, mut sql) = database();
     let mut writes = 0;
     let mut skipped = 0;
@@ -254,8 +254,8 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
         assert_eq!(saved, usize::from(result.wrote));
         assert_eq!(result.state.runtime.accepted_quests, accepted);
         let variant = case["Variant"].as_u64().unwrap();
-        assert_eq!(result.attempted, !matches!(variant, 0..=2));
-        assert_eq!(result.wrote, !matches!(variant, 0..=2 | 6 | 7));
+        assert_eq!(result.attempted, !matches!(variant, 0..=2 | 19));
+        assert_eq!(result.wrote, !matches!(variant, 0..=2 | 6 | 7 | 19));
         assert_eq!(result.caught.is_some(), matches!(variant, 6 | 7));
         final_state(&store, &mut sql, case, &result.state);
         if variant >= 16 {
@@ -271,9 +271,19 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
                 "real current metadata differs from old selected header"
             );
             let final_row: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
-            assert_eq!(final_row.name, old.name);
-            assert_eq!(final_row.level, old.level);
-            assert_eq!(final_row.job, old.job);
+            if variant == 19 {
+                assert!(!result.attempted && !result.wrote && seen == 0);
+                assert_ne!(final_row.name, old.name);
+                assert_eq!(
+                    result.state.selected.as_ref().unwrap().name,
+                    old.name,
+                    "same-day hook leaves old Selected intact despite newer physical metadata"
+                );
+            } else {
+                assert_eq!(final_row.name, old.name);
+                assert_eq!(final_row.level, old.level);
+                assert_eq!(final_row.job, old.job);
+            }
         }
         writes += usize::from(result.wrote);
         skipped += usize::from(!result.attempted);
@@ -302,7 +312,7 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
             );
         }
     }
-    assert_eq!((writes, skipped, caught), (14, 3, 2));
+    assert_eq!((writes, skipped, caught), (14, 4, 2));
     println!(
         "NATIVE_DAILY_SESSION_SQL_CSHARP_PASS cases={} frames={frames} writes={writes} same-day+no-selected+wrong-owner={skipped} stale+SQL-null={caught} PC=send-before-assignment C4=after-old-selected-refresh",
         cases.len()
