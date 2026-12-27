@@ -54,6 +54,7 @@ pub mod ordinary3_settlement_session;
 pub mod ordinary_catalog;
 pub mod period_inventory;
 pub mod personal_cargo;
+pub mod personal_cargo_expansion;
 pub mod personal_cargo_sort;
 pub mod pet_bead;
 pub mod pet_inventory;
