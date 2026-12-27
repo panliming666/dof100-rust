@@ -177,3 +177,40 @@ fn actual_csharp_switch_commit_fixed_pool_presence_and_direct_save_exclusion() {
         preserved
     );
 }
+
+#[test]
+#[ignore = "actual pinned C# full light-saber set and early N19 predicate; GitHub Actions only"]
+fn actual_csharp_selection_early_skill_packet_predicate_complete_resource() {
+    use dof100_native_host::skill_switch_projection::wears_learned_light_sword;
+    let source = source();
+    let data = &source["Game"]["SelectionSwitch"];
+    let base = row(&data["EarlyBase"]);
+    let rules = data["EarlyItems"].as_array().unwrap();
+    assert_eq!(rules.len(), 811);
+    for rule in rules {
+        let mut role = base.clone();
+        let mut state = role.state().unwrap();
+        state["equipment"] = serde_json::json!([[11, rule["Item"]]]);
+        role.state_json = state.to_string();
+        assert_eq!(
+            wears_learned_light_sword(&role, 0).unwrap(),
+            rule["Early"].as_bool().unwrap(),
+            "actual original light-saber resource {}",
+            rule["Item"]
+        );
+    }
+    let cases = data["EarlyCases"].as_array().unwrap();
+    assert_eq!(cases.len(), 520);
+    for case in cases {
+        assert_eq!(
+            wears_learned_light_sword(&row(&case["Row"]), 0).unwrap(),
+            case["Early"].as_bool().unwrap(),
+            "actual early skill job/grow/learned/slot {case}"
+        );
+    }
+    println!(
+        "NATIVE_SELECTION_EARLY_SKILL_CSHARP_PASS items={} cases={} resource=actual skills=stored initial=false slots=11,25",
+        rules.len(),
+        cases.len()
+    );
+}

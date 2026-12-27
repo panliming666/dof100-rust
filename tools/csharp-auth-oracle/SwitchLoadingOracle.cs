@@ -18,7 +18,13 @@ internal static class NativeSwitchLoadingOracle
     internal const int Count=16;
     internal static CharRow Seed(CharStore store,CharRow prototype,int variant){
         if(variant is <0 or >=Count)throw new ArgumentOutOfRangeException(nameof(variant));
-        var cleared=NativeGuildOracle.Seed(store,prototype,0);var row=NativeSkillSwitchOracle.Seed(store,cleared,variant);Contracts(store,row.AccountId,variant);return row;
+        var cleared=NativeGuildOracle.Seed(store,prototype,0);var row=NativeSkillSwitchOracle.Seed(store,cleared,variant);Contracts(store,row.AccountId,variant);
+        if(variant==2){
+            var lights=((Lazy<HashSet<long>>)typeof(CharStore).GetField("VagabondLightsabers",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!).Value;
+            var state=System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)!.AsObject();var learned=CharStore.GetSkills(row);if(!learned.TryGetValue(33,out var lightSkill)||lightSkill.Level<=0){learned[33]=(1,SkillCatalog.AllocateSlot(learned.Values.Select(value=>value.Slot).ToHashSet(),SkillBranches.Get(0,33,0x11).Active));state["skills"]=JsonSerializer.SerializeToNode(learned.Select(pair=>new[]{pair.Key,pair.Value.Level,pair.Value.Slot}).ToArray());row=row with{StateJson=state.ToJsonString()};}long item=lights.Order().First(item=>store.CanPutOn(row,item,11));var weapon=state["equipment"]!.AsArray().Single(part=>part!.AsArray()[0]!.GetValue<int>()==11)!.AsArray();weapon[1]=item;row=row with{StateJson=state.ToJsonString()};
+            var old=File(store);var next=old.GetType().GetMethod("StageRoster")!.Invoke(old,null)!;next.GetType().GetProperty("Characters")!.SetValue(next,((List<CharRow>)old.GetType().GetProperty("Characters")!.GetValue(old)!).Select(stored=>stored.Id==row.Id&&stored.AccountId==row.AccountId?row:stored).ToList());typeof(CharStore).GetMethod("SaveFile",Private)!.Invoke(store,[next]);row=store.ListCharacters(row.AccountId).Single(stored=>stored.Id==row.Id);
+        }
+        return row;
     }
     internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype){
         var cases=new List<object>();var replayCases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;

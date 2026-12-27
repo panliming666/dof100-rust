@@ -457,6 +457,37 @@ pub fn active_switch(
     parts.sort_by_key(|part| part.target);
     Ok(SwitchLoadout { skill, parts })
 }
+/// The original early N19 requirement is its explicit light-saber resource,
+/// separate from the more general per-weapon equip permission rules.
+pub fn wears_learned_light_sword(row: &CharacterRecord, now: i64) -> Result<bool, StoreError> {
+    let state = row.state()?;
+    let grow = grow(row, &state)?;
+    let required = match (row.job, grow & 15) {
+        (0, 1) => 33,
+        (11, 4) => 95,
+        _ => return Ok(false),
+    };
+    if learned(row, &state)?.get(&required).copied().unwrap_or(0) <= 0 {
+        return Ok(false);
+    }
+    static LIGHTSABERS: OnceLock<Result<BTreeSet<i64>, StoreError>> = OnceLock::new();
+    let items = LIGHTSABERS
+        .get_or_init(|| {
+            let items: BTreeSet<i64> = serde_json::from_slice(include_bytes!(
+                "../resources/native-entry/vagabond-lightsabers.json"
+            ))
+            .map_err(|_| invalid())?;
+            if items.len() != 809 {
+                return Err(invalid());
+            }
+            Ok(items)
+        })
+        .as_ref()
+        .map_err(|e| *e)?;
+    Ok(equipment(&state, now)
+        .iter()
+        .any(|&(slot, item)| matches!(slot, 11 | 25) && items.contains(&item)))
+}
 /// Source CanPutOn predicate used by the live switch equipment reader.
 pub fn can_put_on(
     row: &CharacterRecord,

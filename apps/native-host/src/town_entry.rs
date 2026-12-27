@@ -162,6 +162,20 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
     }
     Ok(())
 }
+/// Opt-in admission used only after the caller applies the source selection
+/// mutators and their individual CommitCharacterState switch projections.
+pub fn validate_ordinary_entry_character_with_switch(
+    row: &CharacterRecord,
+) -> Result<(), StoreError> {
+    let mut view = row.clone();
+    let mut state = row.state()?;
+    state
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .remove("skill_switch_cn");
+    view.state_json = state.to_string();
+    validate_ordinary_entry_character(&view)
+}
 fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> {
     for key in [
         "DevilServices",
@@ -237,6 +251,104 @@ pub fn ordinary_entry_packets(
         mailbox,
         guild,
     )
+}
+/// Complete town packets for the independently verified switch-capable path.
+/// The original default entry guard stays closed until its store integration
+/// selects this API. No physical field is removed by this packet-only view.
+pub fn ordinary_entry_packets_with_switch(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+    legacy_room: bool,
+    account_options_due: bool,
+    mailbox: &TownMailbox,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let guild = NativeGuildEntry::prepare(
+        &snapshot.globals,
+        row,
+        &snapshot.characters,
+        now,
+        &GuildRuntime::default(),
+    )?;
+    ordinary_entry_packets_with_switch_guild(
+        snapshot,
+        row,
+        now,
+        legacy_room,
+        account_options_due,
+        mailbox,
+        guild,
+    )
+}
+pub(crate) fn ordinary_entry_packets_with_switch_guild(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+    legacy_room: bool,
+    account_options_due: bool,
+    mailbox: &TownMailbox,
+    guild: NativeGuildEntry,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    validate_ordinary_entry_character_with_switch(row)?;
+    if row.account_id != snapshot.account.id
+        || !snapshot.characters.iter().any(|stored| stored == row)
+    {
+        return Err(invalid());
+    }
+    let mut view = row.clone();
+    let mut state = row.state()?;
+    state
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .remove("skill_switch_cn");
+    view.state_json = state.to_string();
+    let mut projected = NativeAccountSnapshot {
+        revision: snapshot.revision,
+        account: snapshot.account.clone(),
+        globals: snapshot.globals.clone(),
+        characters: snapshot.characters.clone(),
+    };
+    for stored in &mut projected.characters {
+        if stored.id == row.id && stored.account_id == row.account_id {
+            *stored = view.clone();
+        }
+    }
+    let mut out = ordinary_entry_packets_with_guild(
+        &projected,
+        &view,
+        now,
+        legacy_room,
+        account_options_due,
+        mailbox,
+        guild,
+    )?;
+    let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?;
+    let loadout = crate::skill_switch_projection::active_switch(row, now, premium.active(22, now))?;
+    let switch = out
+        .iter_mut()
+        .find(|packet| packet.class == 0 && packet.opcode == 1361)
+        .ok_or_else(invalid)?;
+    switch.body = crate::skill_switch_projection::inventory_body(&loadout)?;
+    if crate::skill_switch_projection::wears_learned_light_sword(row, now)? {
+        let skill = out
+            .iter()
+            .position(|packet| packet.class == 0 && packet.opcode == 19)
+            .ok_or_else(invalid)?;
+        let packet = out.remove(skill);
+        let anchor = out
+            .iter()
+            .position(|packet| packet.class == 0 && packet.opcode == 1437)
+            .ok_or_else(invalid)?;
+        let actor = out
+            .iter()
+            .enumerate()
+            .skip(anchor + 1)
+            .find(|(_, packet)| packet.class == 0 && packet.opcode == 2)
+            .map(|(index, _)| index)
+            .ok_or_else(invalid)?;
+        out.insert(actor, packet);
+    }
+    Ok(out)
 }
 pub(crate) fn ordinary_entry_packets_with_guild(
     snapshot: &NativeAccountSnapshot,
