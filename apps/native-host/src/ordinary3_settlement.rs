@@ -612,6 +612,16 @@ pub fn plan46(
         )?
         .active561()?,
     ));
+    // GameServer.SendAsync expands an empty active list into the ordered
+    // active/completed snapshot, even outside the normal entry projection.
+    if out.packets.last().is_some_and(|p| p.body == [0, 0, 0, 0]) {
+        out.packets.push(EntryPacket {
+            class: 0,
+            opcode: 342,
+            body: quests.completed342_body(&out.character)?,
+            compressed: true,
+        });
+    }
     if out.character.level > selected.level {
         let premium =
             crate::premium_state::PremiumView::read(&snapshot.globals, &selected.account_id)?;
