@@ -20,7 +20,8 @@ internal static class NativeRoomTransitionOracle
     private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var result=new List<byte[]>();while(stream.Position<stream.Length)result.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return result.ToArray();}
     internal static CharRow Seed(CharStore store,CharRow prototype,int variant){
         if(variant is <0 or >=Count)throw new ArgumentOutOfRangeException(nameof(variant));var route=TutorialCatalog.Routes[variant];
-        var created=store.CreateCharacter(prototype.AccountId,"移动源角色",route.Job,1,(byte)route.Grow)??throw new InvalidDataException("Original tutorial character creation rejected");
+        var file=typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;int next=Convert.ToInt32(file.GetType().GetProperty("NextCharId")!.GetValue(file));
+        var created=store.CreateCharacter(prototype.AccountId,$"移源{variant:D2}_{next}",route.Job,1,(byte)route.Grow)??throw new InvalidDataException("Original tutorial character creation rejected");
         NativeGuildOracle.Seed(store,created,0);var state=JsonNode.Parse(created.StateJson)!.AsObject();state["tutorial_finished"]=false;
         var row=(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!.Invoke(store,[store.FindCharacter(created.Id),state.ToJsonString()]);
         return row??throw new InvalidDataException("Original tutorial movement seed commit rejected");
