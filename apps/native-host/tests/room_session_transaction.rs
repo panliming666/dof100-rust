@@ -481,7 +481,56 @@ fn actual_csharp_room_session_commit_noop_rollback_and_retained_run() {
         pickups += 1;
     }
     assert!(pickups >= 18 && pickup_rollback);
+    let mut finish_commands = 0;
+    let mut finish_rollback = false;
+    for (name, opcode) in [("TutorialFinish", 46), ("TutorialBossCheck", 117)] {
+        for case in source["Game"][name]["Cases"].as_array().unwrap() {
+            if case["CurrentOwner"] != true {
+                continue;
+            }
+            let row: CharacterRecord =
+                serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+            let expected: CharacterRecord =
+                serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+            let runtime: RoomRuntime =
+                serde_json::from_value(case["RuntimeBefore"].clone()).unwrap();
+            let globals =
+                json!({"proof":"tutorial finish does not alter owner ledgers","unrelated":[3,2,1]});
+            let foreign = import(&mut sql, &account, &row, &globals, 10000 + finish_commands);
+            let before = image(&mut sql);
+            let body = decode(&case["Body"]);
+            let changed = row.state().unwrap() != expected.state().unwrap();
+            if changed && !finish_rollback {
+                sql.query_drop("CREATE TRIGGER finish_receipt_rollback BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='finish receipt rollback'").unwrap();
+                assert!(matches!(
+                    store.prepare_tutorial_finish(&row, &runtime, opcode, &body),
+                    Err(StoreError::Unavailable)
+                ));
+                assert_eq!(image(&mut sql), before);
+                sql.query_drop("DROP TRIGGER finish_receipt_rollback")
+                    .unwrap();
+                finish_rollback = true;
+            }
+            if !changed {
+                no_update_triggers(&mut sql, true);
+            }
+            let (prepared, after) = store
+                .prepare_tutorial_finish(&row, &runtime, opcode, &body)
+                .unwrap();
+            if !changed {
+                no_update_triggers(&mut sql, false);
+                assert_eq!(image(&mut sql), before);
+            }
+            same_row(&prepared.character, &expected);
+            packets(&prepared.packets, &case["Frames"]);
+            assert_eq!(serde_json::to_value(after).unwrap(), case["RuntimeAfter"]);
+            assert_eq!(prepared.snapshot.globals, globals);
+            assert_eq!(store.characters(&foreign.account_id).unwrap(), [foreign]);
+            finish_commands += 1;
+        }
+    }
+    assert!(finish_commands >= 350 && finish_rollback);
     println!(
-        "NATIVE_ROOM_SESSION_TRANSACTION_PASS loading={loading} completion=126 exits={exits} pickups={pickups} receipts={receipts} noops={noops} rollback=actual,exit,gold run=retained stale=rejected owner=isolated"
+        "NATIVE_ROOM_SESSION_TRANSACTION_PASS loading={loading} completion=126 exits={exits} pickups={pickups} finish-boss={finish_commands} receipts={receipts} noops={noops} rollback=actual,exit,gold,finish run=retained stale=rejected owner=isolated"
     );
 }

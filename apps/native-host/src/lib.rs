@@ -51,5 +51,6 @@ pub mod town_entry;
 pub mod town_exit;
 pub mod tutorial_bootstrap;
 pub mod tutorial_combat;
+pub mod tutorial_finish;
 pub mod tutorial_flags;
 pub mod worn_inventory;

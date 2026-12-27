@@ -609,6 +609,40 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
             }
+            46 | 117 => {
+                let tutorial = crate::tutorial_flags::TUTORIAL_DUNGEONS
+                    .contains(&session.room_runtime.dungeon_id);
+                if session.selected.is_none() || !tutorial {
+                    if packet.key.opcode == 117 {
+                        let actor = packet.body.get(2..4).map_or([0, 0], |v| [v[0], v[1]]);
+                        send(&mut writer, 0, 115, &[1, 1, actor[0], actor[1]])?;
+                    }
+                    continue;
+                }
+                let row = session.selected.as_ref().expect("selected tutorial");
+                let (prepared, runtime) = services
+                    .store
+                    .prepare_tutorial_finish(
+                        row,
+                        &session.room_runtime,
+                        packet.key.opcode,
+                        &packet.body,
+                    )
+                    .map_err(db)?;
+                session.selected = Some(prepared.character);
+                session.roster = prepared.snapshot.characters;
+                session.room_runtime = runtime;
+                for packet in prepared.packets {
+                    writer.write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )?;
+                }
+            }
             37 | 42 | 45 => {
                 let Some(row) = session.selected.as_ref() else {
                     send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
