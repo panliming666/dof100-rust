@@ -6,6 +6,7 @@ using FreshRoot;
 using MySqlConnector;
 
 if(args.Length==2&&args[0]=="--journey-grave-interop"){await NativeJourneyGraveInteropOracle.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--career-preview-return"){await NativeCareerPreviewReturnOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--career-preview"){await NativeCareerPreviewOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-midline"){await NativeQuestCompleteMidlineOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-late"){await NativeQuestCompleteLateOracle.Run(args[1]);return;}

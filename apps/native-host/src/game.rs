@@ -5326,3 +5326,7 @@ mod game_guild_ranking_detail_proof;
 #[cfg(test)]
 #[path = "game_quest_abandon_owner_proof.rs"]
 mod game_quest_abandon_owner_proof;
+
+#[cfg(test)]
+#[path = "game_career_preview_owner_proof.rs"]
+mod game_career_preview_owner_proof;
