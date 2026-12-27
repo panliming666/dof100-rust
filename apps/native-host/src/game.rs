@@ -3790,6 +3790,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     weekly_claim(681, &mut writer, &mut session, services, &packet.body, now)?;
                 }
                 18 => {
+                    let switch_before = session
+                        .selected
+                        .as_ref()
+                        .map(|row| {
+                            session
+                                .roster_authority
+                                .get(&row.id)
+                                .map_or(row, |view| &view.row)
+                        })
+                        .filter(|row| row.state_json.contains("\"skill_switch_cn\""))
+                        .cloned();
                     session.paid_skill_cubes = None;
                     let context = crate::bag_delete::Context {
                         current_owner: current_town_owner(&session, services)?,
@@ -3831,6 +3842,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             packet.compressed,
                         )
                     })?;
+                    let switch_after = session.selected.as_ref().map(|row| {
+                        session
+                            .roster_authority
+                            .get(&row.id)
+                            .map_or(row, |view| &view.row)
+                    });
+                    crate::switch_commands::publish_skill_change(
+                        &services.store,
+                        switch_before.as_ref(),
+                        switch_after,
+                        &session.room_runtime.phase,
+                        (now / 1000) as i64,
+                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                    )?;
                 }
                 38 => {
                     let context = crate::event_skill::Context {
