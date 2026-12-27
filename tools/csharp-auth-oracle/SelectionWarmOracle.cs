@@ -58,7 +58,8 @@ internal static class NativeSelectionWarmOracle
         row=row with{Job=0,Level=20,StateJson=clean.ToJsonString()};Replace(store,row);
         CharRow? peerRow=null;
         if(cross>=0||transport>0){
-            peerRow=store.CreateCharacter(row.AccountId,"同账号切换乙",0,1,1)??throw new InvalidDataException("Original cross-role peer creation failed");
+            string secondOwner=transport>0?"transport_peer":row.AccountId;if(transport>0&&!store.CreateAccount(secondOwner,"tcp-test-only"))throw new InvalidDataException("Original second transport account creation failed");
+            peerRow=store.CreateCharacter(secondOwner,"同账号切换乙",0,transport>0?0:1,1)??throw new InvalidDataException("Original cross-role peer creation failed");
             var other=JsonNode.Parse(CharStore.NewState(0,25,1))!.AsObject();
             other["tutorial_finished"]=true;other["town_rest_seconds"]=transport>0?0:300;other["gold"]=200000;
             other["inventory"]=new JsonArray(new JsonArray(65,1065,2));
@@ -77,13 +78,13 @@ internal static class NativeSelectionWarmOracle
             session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(prime,[session]);
         }
         if(peerRow!=null){
-            using var stream=new MemoryStream();int primedPeerId=peerRow.Id;
-            var session=new GameSession{Authed=true,Account=row.AccountId,Roster=store.ListCharacters(row.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            using var stream=new MemoryStream();int primedPeerId=peerRow.Id;string primedAccount=peerRow.AccountId;
+            var session=new GameSession{Authed=true,Account=primedAccount,Roster=store.ListCharacters(primedAccount),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
             var index=checked((ushort)session.Roster.FindIndex(role=>role.Id==primedPeerId));
             await(Task)typeof(GameServer).GetMethod("DispatchAsync",Private)!.Invoke(prime,[stream,session,"selection-cross-peer-prime",(ushort)4,BitConverter.GetBytes(index)])!;
             await(Task)typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",Private)!.Invoke(prime,[stream,session,(ushort)4,BitConverter.GetBytes(index)])!;
             session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(prime,[session]);
-            peerRow=store.ListCharacters(row.AccountId).Single(r=>r.Id==primedPeerId);
+            peerRow=store.ListCharacters(primedAccount).Single(r=>r.Id==primedPeerId);
         }
         row=store.ListCharacters(row.AccountId).Single(r=>r.Id==row.Id);
         if(warm>=0||onlineOwner||peerRow!=null){
@@ -91,7 +92,7 @@ internal static class NativeSelectionWarmOracle
             // initial unread message before starting the live host.
             var field=typeof(GameServer).GetField("_auctionState",Private)!;var book=field.GetValue(prime)!;
             typeof(GameServer).GetMethod("AppendAuctionMail",Private)!.Invoke(prime,[book,row.Id,row.AccountId,"赛丽亚",onlineOwner?"在线唯一领取见证":peerRow!=null?"跨角甲信":"选角缓存见证",onlineOwner?"仅当前角色持有者领取":peerRow!=null?"跨角共享邮箱":"同角色重选保留共享邮箱",onlineOwner?1234L:0L,0L,null,null,false]);
-            if(peerRow!=null)for(int n=0;n<2;n++)typeof(GameServer).GetMethod("AppendAuctionMail",Private)!.Invoke(prime,[book,peerRow.Id,row.AccountId,"赛丽亚",$"跨角乙信{n}","不同角色的未读计数",0L,0L,null,null,false]);
+            if(peerRow!=null)for(int n=0;n<2;n++)typeof(GameServer).GetMethod("AppendAuctionMail",Private)!.Invoke(prime,[book,peerRow.Id,peerRow.AccountId,"赛丽亚",$"跨角乙信{n}","不同角色的未读计数",0L,0L,null,null,false]);
         }
         var reset=JsonNode.Parse(row.StateJson)!.AsObject();reset["town_rest_seconds"]=reconnect||onlineOwner||transport>0||(opaque>=0&&opaque!=3)?0:600;
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
@@ -195,12 +196,13 @@ internal static class NativeSelectionWarmOracle
             await Select(tcp,index);
             if(transport>0){
                 if(peerRow==null)throw new InvalidDataException("Native transport missing second legitimate role");
-                int peerId=peerRow.Id;ushort peerIndex=checked((ushort)store.ListCharacters(row.AccountId).FindIndex(role=>role.Id==peerId));
+                int peerId=peerRow.Id;string peerAccount=peerRow.AccountId;const string peerMac="aabbccddee20";ushort peerIndex=checked((ushort)store.ListCharacters(peerAccount).FindIndex(role=>role.Id==peerId));
+                byte[] peerBody=JsonSerializer.SerializeToUtf8Bytes(new{account=peerAccount,password="tcp-test-only",mac=peerMac});var peerMid=new List<byte>();byte[] peerBytes=Encoding.ASCII.GetBytes(peerAccount);Wire.PutU32(peerMid,(uint)peerBytes.Length);peerMid.AddRange(peerBytes);peerMid.Add(0);Wire.PutU32(peerMid,0);peerMid.Add(0);Wire.PutU32(peerMid,0);Wire.PutU32(peerMid,512);peerMid.AddRange(new byte[512+12+2]);
                 var initial=World(preview);string physical=JsonSerializer.Serialize(Rows(preview,store)),document=JsonSerializer.Serialize(Documents(preview));
                 void Checkpoint(string label,params int[] online){var w=World(preview);var rows=Rows(preview,store);if(w.Revision!=initial.Revision||w.Globals.GetRawText()!=initial.Globals.GetRawText()||JsonSerializer.Serialize(rows)!=physical||JsonSerializer.Serialize(Documents(preview))!=document||game.IsOnline(row.Id)!=online.Contains(row.Id)||game.IsOnline(peerId)!=online.Contains(peerId))throw new InvalidDataException("Original transport checkpoint changed source authority/durable state "+label);operations.Add(new{Kind="transport-checkpoint",Label=label,Online=online,w.Revision,w.Globals,Rows=rows,Documents=Documents(preview),Now=Now(),Tick=Environment.TickCount64});}
-                async Task LoginHttp(){using var client=new TcpClient();await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var wire=client.GetStream();byte[] header=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(header);await wire.WriteAsync(body);using var response=new MemoryStream();await wire.CopyToAsync(response);operations.Add(new{Kind="http",Body=body,Response=response.ToArray(),Now=now,Tick=tick});}
+                async Task LoginHttp(){using var client=new TcpClient();await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var wire=client.GetStream();byte[] header=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {peerBody.Length}\r\nConnection: close\r\n\r\n");long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(header);await wire.WriteAsync(peerBody);using var response=new MemoryStream();await wire.CopyToAsync(response);operations.Add(new{Kind="http",Body=peerBody,Response=response.ToArray(),Now=now,Tick=tick});}
                 async Task<TcpClient> OpenPeer(){sequence=0;var client=new TcpClient{NoDelay=true};await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);var wire=client.GetStream();operations.Add(new{Kind="connect",Responses=await Read(wire,1),Now=Now(),Tick=Environment.TickCount64});return client;}
-                byte[] report=new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray();
+                byte[] report=new byte[8].Concat(Encoding.ASCII.GetBytes(peerMac)).ToArray();
                 async Task Early(NetworkStream wire){byte[] request=Packet(8,[]);long now=Now(),tick=Environment.TickCount64;var fragments=await FragmentWrite(wire,request);operations.Add(new{Kind="send",Request=request,Fragments=fragments,Now=now,Tick=tick});await Task.Delay(100);}
                 async Task Exit(NetworkStream wire){await Exchange(wire,3,[0],1);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));if(await wire.ReadAsync(new byte[1],timeout.Token)!=0)throw new InvalidDataException("Original transport C3 did not close");}
                 async Task Bad(string label,Func<byte[]> input){using var client=await OpenPeer();var wire=client.GetStream();byte[] request=input();long now=Now(),tick=Environment.TickCount64;var fragments=await FragmentWrite(wire,request);try{client.Client.Shutdown(SocketShutdown.Send);}catch(SocketException){}using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));int n;try{n=await wire.ReadAsync(new byte[1],timeout.Token);}catch(IOException ex)when(ex.InnerException is SocketException){n=0;}if(n!=0)throw new InvalidDataException("Original incomplete/invalid frame dispatched "+label);operations.Add(new{Kind="bad-close",Label=label,Request=request,Fragments=fragments,Now=now,Tick=tick});}
@@ -213,7 +215,7 @@ internal static class NativeSelectionWarmOracle
                         await Exchange(tcp,469,[],1);Checkpoint("other-owner-during-partial",row.Id);firstSequence=sequence;
                         operations.Add(new{Kind="owner-swap",Now=Now(),Tick=Environment.TickCount64});sequence=secondSequence;
                         await Task.Delay(1200);byte[] list=Packet(8,[]);byte[] tail=full[7..].Concat(list).ToArray();long now=Now(),tick=Environment.TickCount64;var tailFragments=await FragmentWrite(wire,tail);operations.Add(new{Kind="split-finish",Request=tail,Fragments=tailFragments,Responses=await Read(wire,7),Now=now,Tick=tick});
-                        await Exchange(wire,1,mid.ToArray(),1);await Select(wire,peerIndex);Checkpoint("fragmented-second-role",row.Id,peerId);await Exit(wire);
+                        await Exchange(wire,1,peerMid.ToArray(),1);await Select(wire,peerIndex);Checkpoint("fragmented-second-role",row.Id,peerId);await Exit(wire);
                     }
                     operations.Add(new{Kind="resume-connection",Now=Now(),Tick=Environment.TickCount64});sequence=firstSequence;await Exchange(tcp,469,[],1);await Exit(tcp);Checkpoint("both-retired");
                     // Same legitimately approved pending report survives two
@@ -225,7 +227,7 @@ internal static class NativeSelectionWarmOracle
                     await Bad("length-over-limit",()=>{var req=Packet(8,[]);BinaryPrimitives.WriteInt32LittleEndian(req.AsSpan(3),1048577);return req;});
                     await Bad("invalid-checksum",()=>{var req=Packet(8,[]);req[7]^=1;return req;});
                     Checkpoint("partial-malformed-no-write");
-                    using(var fresh=await OpenPeer()){var wire=fresh.GetStream();await Early(wire);await Exchange(wire,585,report,7);await Exchange(wire,1,mid.ToArray(),1);await Select(wire,peerIndex);Checkpoint("fresh-full-report-same-approved-grant",peerId);await Exit(wire);}
+                    using(var fresh=await OpenPeer()){var wire=fresh.GetStream();await Early(wire);await Exchange(wire,585,report,7);await Exchange(wire,1,peerMid.ToArray(),1);await Select(wire,peerIndex);Checkpoint("fresh-full-report-same-approved-grant",peerId);await Exit(wire);}
                 }else{
                     await Exit(tcp);await LoginHttp();using(var slow=await OpenPeer()){
                         var wire=slow.GetStream();byte[] full=Packet(585,report);byte[] prefix=full[..7];long splitNow=Now(),splitTick=Environment.TickCount64;var prefixFragments=await FragmentWrite(wire,prefix);operations.Add(new{Kind="split-prefix",Request=prefix,Fragments=prefixFragments,Now=splitNow,Tick=splitTick});
