@@ -2359,10 +2359,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         },
                     )?;
                 }
-                3 => {
-                    send(&mut writer, 1, 3, &[1, 0, 0, 0, 0])?;
-                    break;
-                }
                 _ => {}
             }
         }
