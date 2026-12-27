@@ -7,6 +7,7 @@ use crate::{
     adventure_session::{AdventureCommandContext, AdventureSession, after_tutorial_command},
     mailbox::prepare_level100_mail,
     ordinary3_combat::{LootItem, OrdinaryCombatContext, plan39_with_outcome},
+    ordinary3_pickup::OrdinaryPickupPlan,
     room_loading::RoomRuntime,
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
     town_entry::EntryPacket,
@@ -147,6 +148,33 @@ pub struct OrdinaryNetworkPlan {
     /// source document/role commit sequence and its own failure semantics.
     pub mailbox: Option<Value>,
     pub packets: Vec<EntryPacket>,
+}
+pub struct PickupDocumentAbort {
+    pub character: CharacterRecord,
+    pub globals: Value,
+    pub runtime: RoomRuntime,
+    pub packets: Vec<EntryPacket>,
+    pub close_transport: bool,
+}
+/// Original EnsureAuctionState/type failures escape after the successful
+/// role/world grant and Picked assignment but before ACK43. SaveAuctionState
+/// returning false is a different, non-aborting branch and must not use this.
+pub fn abort_pickup_document_load(
+    grant: OrdinaryPickupPlan,
+) -> Result<PickupDocumentAbort, StoreError> {
+    if grant.journey_item_trigger.is_none()
+        || grant.runtime.dungeon_id != 3
+        || grant.runtime.phase != "Dungeon"
+    {
+        return Err(StoreError::InvalidRecord);
+    }
+    Ok(PickupDocumentAbort {
+        character: grant.character,
+        globals: grant.globals,
+        runtime: grant.runtime,
+        packets: Vec::new(),
+        close_transport: true,
+    })
 }
 /// Assemble only the successfully returned ordinary-three core's suffix.
 /// Exceptions from AddExp never reach this point; a rejected durability CAS
