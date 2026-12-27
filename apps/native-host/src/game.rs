@@ -3920,7 +3920,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             "Connected" | "CharacterList"
                         )
                         && let Some(owner) = session.account.clone()
-                        && let Some(request) = crate::character_order::OrderRequest::read(&packet.body)
+                        && let Some(request) =
+                            crate::character_order::OrderRequest::read(&packet.body)
                     {
                         if let Some(replay) = session.order_replay.as_ref().filter(|replay| {
                             replay.sequence == packet.sequence
@@ -3929,10 +3930,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }) {
                             success = replay.success;
                         } else {
-                            let result =
-                                services
-                                    .store
-                                    .change_character_order(&owner, &session.roster, request);
+                            let result = services.store.change_character_order(
+                                &owner,
+                                &session.roster,
+                                request,
+                            );
                             let cacheable = match result {
                                 Ok(crate::store::CharacterOrderOutcome::Applied(snapshot)) => {
                                     session.adopt_roster_snapshot(&snapshot);
@@ -3941,7 +3943,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                     true
                                 }
                                 Ok(crate::store::CharacterOrderOutcome::Rejected) => true,
-                                Err(StoreError::Unavailable | StoreError::RevisionConflict) => false,
+                                Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
+                                    false
+                                }
                                 Err(error) => return Err(db(error)),
                             };
                             if cacheable {
