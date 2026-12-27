@@ -259,3 +259,247 @@ pub fn publish(
     }
     Ok(())
 }
+
+/// C1107 has no client-provided slot: the durable source card chooses the next
+/// reward, and the ordinary and makeup conditions share exactly one operation.
+pub enum StampClaim {
+    Reject(String),
+    Commit {
+        document: Value,
+        item: i64,
+        next_total: i32,
+    },
+}
+fn recipient_name(roster: &[CharacterRecord], row: &CharacterRecord, who: i32) -> String {
+    roster
+        .iter()
+        .find(|r| i32::from(r.id) == who && r.account_id == row.account_id)
+        .map_or_else(
+            || "当时角色的邮箱".to_owned(),
+            |r| format!("「{}」的邮箱", r.name),
+        )
+}
+pub fn plan_stamp(
+    saved: Option<&Value>,
+    row: &CharacterRecord,
+    roster: &[CharacterRecord],
+    day: i32,
+    start_day: Option<i32>,
+    now: i64,
+) -> Result<StampClaim, StoreError> {
+    let reject = |text: &str| Ok(StampClaim::Reject(text.to_owned()));
+    if row.level < 17 {
+        return reject("需要 17 级以上角色。");
+    }
+    let catalog = NativeJourneyCatalog::pinned()?;
+    let mut document = catalog.document(saved)?;
+    let mut festival = catalog.festival(&document, &row.account_id)?;
+    let old: Card = serde_json::from_value(festival["Weekly03"].clone())
+        .map_err(|_| StoreError::InvalidRecord)?;
+    let week = (day - 3) / 7;
+    let first = start_day.map_or(week, |d| week.min((d - 3) / 7));
+    let Some(mut card) = old
+        .at(week, first)
+        .filter(|card| card.live() && (0..=7).contains(&card.stamps))
+    else {
+        return reject("签到进度未同步，请重新打开窗口。");
+    };
+    if !card.can_stamp() {
+        let mut reason = if card.stamps >= 7 {
+            "已完成全部 7 格签到。".into()
+        } else if card.signed && !card.makeup() {
+            "本周已签，没有可补签的格子。".into()
+        } else if card.signed {
+            format!(
+                "补签还需通关 {} 次推荐地下城。",
+                20i32.wrapping_sub(card.proper)
+            )
+        } else if card.stamps >= card.number() {
+            "本周已完成签到。".into()
+        } else {
+            format!(
+                "本周还需通关 {} 次推荐地下城。",
+                4i32.wrapping_sub(card.proper)
+            )
+        };
+        if card.signed && card.stamps > 0 && !card.makeup() {
+            let who = card
+                .recipients
+                .as_ref()
+                .and_then(|r| r.get((card.stamps - 1) as usize))
+                .copied()
+                .unwrap_or(0);
+            reason += &format!(
+                "第 {} 格已寄至{}。",
+                card.stamps,
+                recipient_name(roster, row, who)
+            )
+        }
+        return Ok(StampClaim::Reject(reason));
+    }
+    if document.get("Pending").is_some_and(|p| !p.is_null()) {
+        return reject("领取未保存，请稍后重试。");
+    }
+    let index = card.stamps as usize;
+    let mut recipients = card
+        .recipients
+        .take()
+        .filter(|r| r.len() == 7)
+        .unwrap_or_else(|| vec![0; 7]);
+    recipients[index] = i32::from(row.id);
+    card.recipients = Some(recipients);
+    card.stamps += 1;
+    if card.signed {
+        card.extra += 1;
+        card.proper -= 20;
+    } else {
+        card.proper -= 4;
+    }
+    card.signed = true;
+    let next_total = if matches!(card.stamps, 3 | 6) && card.due(card.stamps) {
+        card.stamps
+    } else {
+        0
+    };
+    let item = 490022652 + index as i64;
+    let id = document["NextId"]
+        .as_u64()
+        .ok_or(StoreError::InvalidRecord)?;
+    let Some(next) = id.checked_add(1) else {
+        return reject("领取未保存，请稍后重试。");
+    };
+    let Some(expires) = now.checked_add(30 * 86400) else {
+        return reject("领取未保存，请稍后重试。");
+    };
+    document["NextId"] = json!(next);
+    document["Mails"].as_array_mut().ok_or(StoreError::InvalidRecord)?.push(json!({"Id":id,"ToCharId":row.id,"ToAccount":row.account_id,"Sender":"赛丽亚","Title":"周周惊喜乐开怀","Body":"[周周惊喜乐开怀] 签到奖励已送达，请查收。","Gold":0,"Cera":0,"Items":[{"RawItem":null,"Transfer":null,"ItemId":item,"Count":1,"Claimed":false}],"CreatedAt":now,"ExpiresAt":expires,"Read":false,"Claimed":false,"GoldClaimed":false,"Saved":false}));
+    festival["Weekly03"] = card.wire_record()?;
+    document["Festivals"][&row.account_id] = festival;
+    Ok(StampClaim::Commit {
+        document,
+        item,
+        next_total,
+    })
+}
+
+pub fn commit_stamp(
+    store: &NativeMysqlStore,
+    cache: &mut JourneyDocument,
+    plan: StampClaim,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<StampResult, StoreError> {
+    match plan {
+        StampClaim::Reject(reason) => Ok(StampResult {
+            ok: false,
+            reason,
+            notifications: Vec::new(),
+            next_total: 0,
+        }),
+        StampClaim::Commit {
+            document,
+            item,
+            next_total,
+        } => {
+            let Ok(updated) = store.commit_auction_document(cache, document) else {
+                return Ok(StampResult::rejected("领取未保存，请稍后重试。"));
+            };
+            *cache = updated;
+            let mut notifications = vec![crate::ordinary3_cards::unread_mail(
+                cache.document.as_ref().ok_or(StoreError::InvalidRecord)?,
+                row,
+                now,
+            )?];
+            crate::mailbox_commands::activity(
+                &mut notifications,
+                &format!(
+                    "周周惊喜乐开怀 · 第{}周签到礼盒 ×1 已寄到「{}」邮箱",
+                    item - 490022651,
+                    row.name
+                ),
+                true,
+            )?;
+            Ok(StampResult {
+                ok: true,
+                reason: String::new(),
+                notifications,
+                next_total,
+            })
+        }
+    }
+}
+
+pub struct StampResult {
+    pub ok: bool,
+    pub reason: String,
+    notifications: Vec<EntryPacket>,
+    next_total: i32,
+}
+impl StampResult {
+    pub fn rejected(reason: &str) -> Self {
+        Self {
+            ok: false,
+            reason: reason.into(),
+            notifications: Vec::new(),
+            next_total: 0,
+        }
+    }
+    /// AlarmMailboxAsync suppresses its write error; after transport retirement
+    /// CurrentPlayer is false, but the original still attempts C1107 ACK.
+    pub fn publish_prefix(
+        &self,
+        mut send: impl FnMut(&EntryPacket) -> std::io::Result<()>,
+    ) -> std::io::Result<bool> {
+        for packet in &self.notifications {
+            if packet.opcode == 99 {
+                if send(packet).is_err() {
+                    return Ok(false);
+                }
+            } else {
+                send(packet)?;
+            }
+        }
+        Ok(true)
+    }
+    pub fn publish_finish(
+        &self,
+        current: bool,
+        mut send: impl FnMut(&EntryPacket) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        if current {
+            let mut notifications = Vec::new();
+            if self.ok && self.next_total > 0 {
+                crate::mailbox_commands::activity(
+                    &mut notifications,
+                    &format!(
+                        "周周惊喜乐开怀 · 已签到 {} 格，请另点下方的累积签到奖励。",
+                        self.next_total
+                    ),
+                    false,
+                )
+                .map_err(std::io::Error::other)?;
+            }
+            if !self.ok {
+                crate::mailbox_commands::activity(
+                    &mut notifications,
+                    &format!("周周惊喜乐开怀 · {}", self.reason),
+                    true,
+                )
+                .map_err(std::io::Error::other)?;
+            }
+            for p in notifications {
+                send(&p)?;
+            }
+        }
+        send(&EntryPacket {
+            class: 1,
+            opcode: 1107,
+            compressed: false,
+            body: if self.ok {
+                vec![1, 0, 0, 0, 0]
+            } else {
+                vec![0, 1, 0]
+            },
+        })
+    }
+}

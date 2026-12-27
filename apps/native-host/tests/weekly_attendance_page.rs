@@ -381,10 +381,10 @@ fn source_weekly_attendance_page() {
     {
         let mut c = connect(auth_address, address, &source["Sessions"][1]);
         cases.push(case(&mut c, &mut sql, &source, "ready"));
-        // Page only: even a source eligible card cannot execute not-yet-
-        // implemented stamp or total-reward commands in this candidate.
+        // Page only: a malformed stamp request and not-yet-implemented total reward
+        // cannot execute a claim. Valid C1107 is covered by its own gate.
         for (opcode, body) in [
-            (1107, vec![0; 13]),
+            (1107, vec![0; 12]),
             (681, [2208u32.to_le_bytes().as_slice(), &[0; 12]].concat()),
         ] {
             let before = snapshot(&mut sql);

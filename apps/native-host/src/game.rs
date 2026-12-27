@@ -1998,6 +1998,100 @@ fn weekly_publish_locked(
         )
     })
 }
+fn weekly_stamp(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    if !current_town_owner(session, services)? {
+        // Source only calls C1107 handler for CurrentPlayer.
+        return Ok(());
+    }
+    use crate::weekly_attendance::{self, StampResult};
+    let enabled = services.journey_schedule.weekly_enabled;
+    let mut send_packet = |packet: &crate::town_entry::EntryPacket| {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )
+    };
+    let initial_reason = if body.len() != 13 {
+        "请重新打开签到窗口。"
+    } else if !enabled {
+        "活动未开启。"
+    } else {
+        "请回到城镇后再领。"
+    };
+    if !enabled {
+        return StampResult::rejected(initial_reason).publish_finish(true, send_packet);
+    }
+    let row = session.selected.as_ref().expect("current selected owner");
+    let snapshot = services
+        .store
+        .account_snapshot(&row.account_id)
+        .map_err(db)?;
+    let mut auction = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    crate::ordinary3_session::initialize_shared_auction_cache(
+        &services.store,
+        &snapshot,
+        &mut auction,
+    )
+    .map_err(db)?;
+    let cache = auction
+        .as_mut()
+        .ok_or_else(|| io::Error::other("missing shared auction cache"))?;
+    let now = (now / 1000) as i64;
+    let day = crate::journey::service_day(now).map_err(db)?;
+    let stamp = if body.len() == 13 && session.room_runtime.phase == "Town" {
+        let plan = weekly_attendance::plan_stamp(
+            cache.document.as_ref(),
+            row,
+            &session.roster,
+            day,
+            services.journey_schedule.weekly_start_day,
+            now,
+        )
+        .map_err(db)?;
+        weekly_attendance::commit_stamp(&services.store, cache, plan, row, now).map_err(db)?
+    } else {
+        StampResult::rejected(initial_reason)
+    };
+    let current = stamp.publish_prefix(&mut send_packet)?;
+    if current {
+        if session
+            .weekly_clock
+            .as_ref()
+            .is_none_or(|c| c.character != row.id)
+        {
+            session.weekly_clock = Some(weekly_attendance::WeekClock::new(row.id));
+        }
+        let clock = session.weekly_clock.as_mut().expect("weekly clock");
+        if let Some(projection) = weekly_attendance::plan(
+            cache.document.as_ref(),
+            row,
+            &session.roster,
+            day,
+            services.journey_schedule.weekly_start_day,
+            clock.stamp_week,
+        )
+        .map_err(db)?
+            && let Ok(projection) =
+                weekly_attendance::commit_projection(&services.store, cache, projection)
+        {
+            weekly_attendance::publish(projection, clock, &mut send_packet)?;
+        }
+    }
+    stamp.publish_finish(current, send_packet)
+}
 fn journey_publish(
     writer: &mut SharedWriter,
     session: &mut Session,
@@ -2592,7 +2686,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 post.fatigue_before = session.selected.clone();
             }
             if let Some(row) = session.selected.as_ref()
-                && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1715)
+                && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1107 | 1715)
                 && !crate::skin_slot_unlock::matches(packet.key.opcode, &packet.body)
                 && services
                     .online
@@ -2638,8 +2732,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             match packet.key.opcode {
-                1107 if services.journey_schedule.weekly_enabled => {
-                    send(&mut writer, 1, 1107, &[0, 1, 0])?;
+                1107 => {
+                    weekly_stamp(&mut writer, &mut session, services, &packet.body, now)?;
                 }
                 681 if services.journey_schedule.weekly_enabled
                     && packet
