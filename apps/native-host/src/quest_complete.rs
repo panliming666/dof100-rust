@@ -45,7 +45,7 @@ struct Reward {
 fn catalog() -> Result<&'static Rewards, StoreError> {
     static DATA: OnceLock<Result<Rewards, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
-        let data: Rewards = serde_json::from_slice(include_bytes!(
+        let mut data: Rewards = serde_json::from_slice(include_bytes!(
             "../resources/native-entry/quest-complete-rewards.json"
         ))
         .map_err(|_| invalid())?;
@@ -54,6 +54,22 @@ fn catalog() -> Result<&'static Rewards, StoreError> {
         {
             return Err(invalid());
         }
+        // Frozen C# quest-rewards.json.gz 6595 (Lv10, zero EXP/gold,
+        // fixed title 26704 category1); no TitleBook section includes it.
+        data.quests.insert(
+            6595,
+            Some(Reward {
+                lv: 10,
+                exp: 0,
+                diff: 0,
+                epic: 0,
+                ign: 0,
+                gold: -1,
+                fix: vec![vec![26704, 1, -1, -1]],
+                sel: Vec::new(),
+            }),
+        );
+        data.item_cats.insert(26704, 1);
         Ok(data)
     })
     .as_ref()
@@ -221,7 +237,7 @@ fn plan(
     let data = catalog()?;
     let quests = NativeQuestCatalog::pinned()?;
     let progress = NativeQuestProgressCatalog::pinned()?;
-    if row.level >= 100
+    if (row.level >= 100 && id != 6595)
         || !data.quests.contains_key(&id)
         || !quests.manual_acceptance_scope(id)
         || (progress.is_npc_objective(id) && phase != "Town")
@@ -249,6 +265,7 @@ fn plan(
         || flags.contains(&id)
         || !quests.acceptance_character_eligible(row, id)?
         || !quests.finish_step_allowed(id, &active.iter().copied().collect(), &flags)
+        || (id == 6595 && !quests.requirements_state(id, &flags))
     {
         return Ok(None);
     }

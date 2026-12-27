@@ -622,6 +622,10 @@ impl NativeQuestCatalog {
     /// C31 is not a dungeon-entry assignment. Only verified ordinary manual
     /// grades with no additional session/asset side effects are opened here.
     pub(crate) fn manual_acceptance_scope(&self, id: u32) -> bool {
+        // Exact ordinary town-stay title, not generic TitleBook admission.
+        if id == 6595 {
+            return true;
+        }
         self.rows.iter().find(|q|q.id==id).is_some_and(|q|
             matches!(q.grade.as_str(),"`[epic]`"|"`[side]`"|"`[sub]`"|"`[common unique]`")
             && !matches!(q.chain,10|20)

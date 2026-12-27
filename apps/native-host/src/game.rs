@@ -1596,9 +1596,11 @@ fn observe_town_title(
     }
     let row = session.selected.as_ref().expect("town owner").clone();
     let tick = services.clock.monotonic_millis()?;
-    if session.title_stay.as_ref().is_none_or(|stay| {
-        stay.character != row.id || stay.account != row.account_id
-    }) {
+    if session
+        .title_stay
+        .as_ref()
+        .is_none_or(|stay| stay.character != row.id || stay.account != row.account_id)
+    {
         session.title_stay = Some(TownTitleStay {
             character: row.id,
             account: row.account_id.clone(),
@@ -1612,8 +1614,13 @@ fn observe_town_title(
         return Ok(());
     }
     let mut state = row.state().map_err(db)?;
-    if state["completed_quests"].as_array().is_some_and(|done| done.iter().any(|id| id.as_u64()==Some(6595)))
-        || state["title_actions"]["6595"].as_i64().and_then(|n| i32::try_from(n).ok()).is_some_and(|n|n>=1)
+    if state["completed_quests"]
+        .as_array()
+        .is_some_and(|done| done.iter().any(|id| id.as_u64() == Some(6595)))
+        || state["title_actions"]["6595"]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .is_some_and(|n| n >= 1)
     {
         stay.credited = true;
         return Ok(());
@@ -1621,8 +1628,10 @@ fn observe_town_title(
     if state.get("title_actions").is_none_or(Value::is_null) {
         state["title_actions"] = serde_json::json!({});
     }
-    let Some(actions) = state["title_actions"].as_object_mut() else {return Ok(())};
-    actions.insert("6595".to_owned(),serde_json::json!(1));
+    let Some(actions) = state["title_actions"].as_object_mut() else {
+        return Ok(());
+    };
+    actions.insert("6595".to_owned(), serde_json::json!(1));
     let now = (services.clock.unix_millis()? / 1000) as i64;
     let save = (|| {
         let snapshot = services.store.account_snapshot(&row.account_id)?;
@@ -1630,22 +1639,43 @@ fn observe_town_title(
             return Err(StoreError::RevisionConflict);
         }
         let mut next = row.clone();
-        next.state_json=state.to_string();
-        let next=crate::selection_switch::commit_projection(&snapshot,&row,&next,now)?;
-        services.store.save_native_character_no_cera_delta_stage(&snapshot,&next)
+        next.state_json = state.to_string();
+        let next = crate::selection_switch::commit_projection(&snapshot, &row, &next, now)?;
+        services
+            .store
+            .save_native_character_no_cera_delta_stage(&snapshot, &next)
     })();
-    let Ok(saved) = save else {return Ok(())};
-    stay.credited=true;
-    session.selected=Some(saved.character.clone());
-    session.owner_snapshot=Some(saved.snapshot.clone());
+    let Ok(saved) = save else { return Ok(()) };
+    stay.credited = true;
+    session.selected = Some(saved.character.clone());
+    session.owner_snapshot = Some(saved.snapshot.clone());
     session.adopt_roster_snapshot(&saved.snapshot);
-    if state["accepted_quests"].as_array().is_some_and(|list|list.iter().any(|id|id.as_u64()==Some(6595))) {
-        let catalog=crate::quests::NativeQuestCatalog::pinned().map_err(db)?;
-        let view_row=crate::inventory::runtime_row(&saved.snapshot,&saved.character,now).map_err(db)?;
-        let progress=crate::quest_progress::NativeQuestProgressView::new(&view_row,catalog,crate::quest_progress::NativeQuestProgressCatalog::pinned().map_err(db)?,now).map_err(db)?;
-        send(writer,0,561,&progress.active561().map_err(db)?)?;
+    if state["accepted_quests"]
+        .as_array()
+        .is_some_and(|list| list.iter().any(|id| id.as_u64() == Some(6595)))
+    {
+        let catalog = crate::quests::NativeQuestCatalog::pinned().map_err(db)?;
+        let view_row =
+            crate::inventory::runtime_row(&saved.snapshot, &saved.character, now).map_err(db)?;
+        let progress = crate::quest_progress::NativeQuestProgressView::new(
+            &view_row,
+            catalog,
+            crate::quest_progress::NativeQuestProgressCatalog::pinned().map_err(db)?,
+            now,
+        )
+        .map_err(db)?;
+        send(writer, 0, 561, &progress.active561().map_err(db)?)?;
     }
-    send(writer,0,488,&crate::town_entry::activity_body("已在城镇连续停留 5 小时，可在称号簿领取对应称号。",false).map_err(db)?)?;
+    send(
+        writer,
+        0,
+        488,
+        &crate::town_entry::activity_body(
+            "已在城镇连续停留 5 小时，可在称号簿领取对应称号。",
+            false,
+        )
+        .map_err(db)?,
+    )?;
     Ok(())
 }
 
