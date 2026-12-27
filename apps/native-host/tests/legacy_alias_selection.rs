@@ -133,7 +133,7 @@ fn connect(
     address: std::net::SocketAddr,
     auth: &AuthService<NativeMysqlStore>,
     now: u64,
-) -> TcpStream {
+) -> (TcpStream, Vec<Vec<u8>>) {
     assert_eq!(auth.login(br#"{"account":"cargo_legacy_test","password":"cargo-legacy-password","mac":"aabbccddee10"}"#,now).unwrap().status,200);
     let mut stream = TcpStream::connect(address).unwrap();
     stream
@@ -146,8 +146,8 @@ fn connect(
         &[vec![0; 8], b"aabbccddee10".to_vec()].concat(),
     );
     send(&mut stream, 8, &[]);
-    let _ = drain(&mut stream);
-    stream
+    let roster = drain(&mut stream);
+    (stream, roster)
 }
 fn compare_frame(mut got: Vec<u8>, expected: &[u8], label: &str) {
     // Compare the entire C4 body and compression while allowing only the
@@ -332,7 +332,7 @@ fn actual_legacy_alias_c4_through_native_tcp() {
             fixed_rejects += 1;
         }
         let selections = case["Selections"].as_array().unwrap();
-        let now = selections[0]["Now"].as_u64().unwrap() * 1000;
+        let now = case["RosterNow"].as_u64().unwrap() * 1000;
         let clock = Arc::new(Clock(AtomicU64::new(now)));
         let pending = Arc::new(PendingLogins::default());
         let auth = AuthService::new(store.clone(), pending.clone());
@@ -350,7 +350,31 @@ fn actual_legacy_alias_c4_through_native_tcp() {
             clock.clone(),
         )
         .unwrap();
-        let mut peer = connect(address, &auth, now);
+        let (mut peer, roster) = connect(address, &auth, now);
+        let expect_roster = case["RosterFrames"].as_array().unwrap();
+        let after_roster = world(&mut sql);
+        observations.push(json!({"AliasSlot":alias,"NativeRosterFrames":roster.iter().map(|p|STANDARD.encode(p)).collect::<Vec<_>>(),"AfterRoster":after_roster}));
+        std::fs::write(
+            &native_path,
+            serde_json::to_vec_pretty(&observations).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            roster.len(),
+            expect_roster.len(),
+            "complete actual source C8 roster frames"
+        );
+        let options = |p: &[u8]| p[0] == 0 && u16::from_le_bytes([p[1], p[2]]) == 173;
+        assert_eq!(roster.iter().filter(|p| options(p)).count(), 1);
+        for (index, (got, expected)) in roster.into_iter().zip(expect_roster).enumerate() {
+            compare_frame(
+                got,
+                &STANDARD.decode(expected.as_str().unwrap()).unwrap(),
+                &format!("legacy alias={alias} C8 frame={index}"),
+            );
+            compared += 1;
+        }
+        assert_legacy(initial, &after_roster, alias);
         for select in selections {
             let slot = select["Slot"].as_u64().unwrap() as u8;
             clock
@@ -472,7 +496,7 @@ fn actual_legacy_alias_c4_through_native_tcp() {
             Arc::new(Clock(AtomicU64::new(now))),
         )
         .unwrap();
-        let mut peer = connect(address, &auth, now);
+        let (mut peer, _) = connect(address, &auth, now);
         send(&mut peer, 4, &[0, 0]);
         let got = drain(&mut peer);
         assert!(

@@ -64,6 +64,11 @@ foreach(int aliasSlot in new[]{121,176}){
         stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,session,"alias-selection-source",op,body])!;
         stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();
     }
+    long rosterNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    var rosterFrames=await Call(8,[]);
+    if(rosterFrames.Count(p=>p[0]==0&&BitConverter.ToUInt16(p,1)==173)!=1||session.NativeOptionsAccount!=owner)
+        throw new InvalidOperationException("Actual source C8 must publish account options before C4");
+    var afterRoster=new{Revision=Revision(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
     var selections=new List<object>();
     foreach(int slot in new[]{0,1}){
         if(slot==1)await Call(7,[]);
@@ -83,7 +88,7 @@ foreach(int aliasSlot in new[]{121,176}){
         selections.Add(new{Slot=slot,Now=now,Before=before,After=after,Frames=frames,Bag=bag[0]});
     }
     session.Stream=null;unregister.Invoke(game,[session]);
-    cases.Add(new{AliasSlot=aliasSlot,Initial=initial,Selections=selections});
+    cases.Add(new{AliasSlot=aliasSlot,Initial=initial,RosterNow=rosterNow,RosterFrames=rosterFrames,AfterRoster=afterRoster,Selections=selections});
 }
 File.WriteAllBytes(path,JsonSerializer.SerializeToUtf8Bytes(new{Account=account,Cases=cases}));
 Console.WriteLine($"CSHARP_LEGACY_ALIAS_SELECTION_SOURCE_PASS cases={cases.Count} selects={cases.Count*2}");
