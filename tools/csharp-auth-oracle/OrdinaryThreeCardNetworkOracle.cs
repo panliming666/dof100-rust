@@ -251,7 +251,11 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 }else if(variant==1){
                     await Deny("overflow-five",BitConverter.GetBytes((ushort)66),true);await Gain("gain-at-max",65,1);await Deny("overflow-at-max",BitConverter.GetBytes((ushort)66),true);
                 }else if(variant==2){
-                    await Deny("reserved-slot-occupied",BitConverter.GetBytes((ushort)65),true);
+                    // Original GetInventory ignores a raw slot-one row unless ItemId==1.
+                    // The malformed legacy row is not an effective balance or an
+                    // effective occupied slot, so the real C30 still consumes one voucher.
+                    if(CharStore.GetInventory(Row()).Any(i=>i.Slot==1&&i.ItemId!=1))throw new InvalidDataException("Original slot-one effective inventory filter changed");
+                    await Gain("gain-canonical-slot1",65,1);
                 }else{
                     await Gain("gain-N14-send-fault",65,1,14);
                 }
@@ -261,7 +265,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 cases.Add(new{Variant=variant,EntrySeed=origin,Steps=steps,Now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()});
             }finally{BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");Disconnect();stream.Dispose();}
         }
-        Console.WriteLine("CSHARP_REVIVAL_REFILL_SOURCE_PASS cases=4 C30=42,7180,7181 undefined-retained=true wrong-C44=true atomic-exchange=true overflow-and-slot-guard=true SQL-retry=true real-C41=true N14-after-ACK30-fault=true relog=true");return new{Rules=rules,Cases=cases};
+        Console.WriteLine("CSHARP_REVIVAL_REFILL_SOURCE_PASS cases=4 C30=42,7180,7181 undefined-retained=true wrong-C44=true atomic-exchange=true overflow-and-invalid-slot1-filter=true SQL-retry=true real-C41=true N14-after-ACK30-fault=true relog=true");return new{Rules=rules,Cases=cases};
     }
 
     private static async Task<object> ReadOrdinaryLife(string connection,FileLog log,string output,CharRow prototype){

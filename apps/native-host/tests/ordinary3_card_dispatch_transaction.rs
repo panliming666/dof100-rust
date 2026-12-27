@@ -1968,13 +1968,13 @@ mod host_tcp {
             drop(peer);
             host.stop();
         }
-        assert_eq!(gained, 10);
+        assert_eq!(gained, 11);
         assert_eq!(consumed, 1);
         assert_eq!(sql_faults, 1);
         assert_eq!(send_faults, 1);
         assert!(denied >= 12);
         println!(
-            "NATIVE_REVIVAL_REFILL_TCP_PASS cases=4 C30=42,7180,7181 coins-credit={gained} real-C41-spent={consumed} wrong-C44=true no-undefined-amount=true overflow-and-slot-guard=true SQL-retry=true source-N14-fault-real-close-after-ACK30=true relog=true"
+            "NATIVE_REVIVAL_REFILL_TCP_PASS cases=4 C30=42,7180,7181 coins-credit={gained} real-C41-spent={consumed} wrong-C44=true no-undefined-amount=true overflow-and-invalid-slot1-filter=true SQL-retry=true source-N14-fault-real-close-after-ACK30=true relog=true"
         );
     }
 
