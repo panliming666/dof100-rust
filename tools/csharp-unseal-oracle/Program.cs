@@ -51,13 +51,20 @@ async Task Case(string name,int slot,int item,int gold,Action<JsonObject>? chang
     foreach(var key in new[]{"unsealed","equipment_lock","inventory_locks","sort_lock","equipment_craft","durability","skill_switch_cn"})state.Remove(key);
     state["unknown_test"]=new JsonObject{{"retained",123}};
     change?.Invoke(state);
+    // Source SaveFile rejects a malformed fixed-material metadata container
+    // before the command runs. Preserve the physical valid source row, and
+    // put the damaged legacy shape only in Selected for this guard witness.
+    // This exercises LockedForCraft itself, not an impossible seeded write.
+    string selectedState=state.ToJsonString();
+    if(name=="malformed-lock")state.Remove("inventory_locks");
     var seeded=(CharRow?)commitState.Invoke(store,[actual,state.ToJsonString()])??throw new InvalidDataException("Source seed "+name);
+    var selected=name=="malformed-lock"?seeded with{StateJson=selectedState}:seeded;
     if(stale){
         var other=JsonNode.Parse(seeded.StateJson)!.AsObject();other["unknown_test"]!["retained"]=456;
         if(commitState.Invoke(store,[seeded,other.ToJsonString()])==null)throw new InvalidDataException("Source stale seed");
     }
     using var stream=new MemoryStream();
-    var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=seeded,Roster=store.ListCharacters(seeded.AccountId),Phase="Town",Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019};
+    var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=selected,Roster=store.ListCharacters(seeded.AccountId),Phase="Town",Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019};
     if(owner)online[seeded.Id]=s;
     var request=body??Body(slot);
     async Task<object> Call(string command,bool fail){
