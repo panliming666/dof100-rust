@@ -178,6 +178,8 @@ pub(crate) fn old_adventure(case: &Value) -> Option<AdventureSession> {
 }
 fn publications(case: &Value) -> (Vec<EntryPacket>, bool, usize) {
     let mut reset = false;
+    let guild_roster: Vec<CharacterRecord> =
+        serde_json::from_value(case["AllCharacters"].clone()).unwrap();
     let (ack_snapshot, ack, ack_context) = capture(case, "Ack");
     let (select_snapshot, select, select_context) = capture(case, "Select");
     let (pre_snapshot, pre, pre_context) = capture(case, "Prelude");
@@ -222,6 +224,7 @@ fn publications(case: &Value) -> (Vec<EntryPacket>, bool, usize) {
             SelectionPacketView {
                 snapshot: &select_snapshot,
                 row: &select,
+                guild_roster: &guild_roster,
             },
             select_context,
             &mail.notifications,
@@ -234,6 +237,7 @@ fn publications(case: &Value) -> (Vec<EntryPacket>, bool, usize) {
             SelectionPacketView {
                 snapshot: &area_snapshot,
                 row: &area,
+                guild_roster: &guild_roster,
             },
             area_context,
         )
@@ -244,6 +248,7 @@ fn publications(case: &Value) -> (Vec<EntryPacket>, bool, usize) {
             SelectionPacketView {
                 snapshot: &adventure_snapshot,
                 row: &adventure,
+                guild_roster: &guild_roster,
             },
             adventure_context,
             old_adventure(case).as_ref(),
@@ -255,6 +260,7 @@ fn publications(case: &Value) -> (Vec<EntryPacket>, bool, usize) {
             SelectionPacketView {
                 snapshot: &details_snapshot,
                 row: &details,
+                guild_roster: &guild_roster,
             },
             details_context,
         )
@@ -265,6 +271,7 @@ fn publications(case: &Value) -> (Vec<EntryPacket>, bool, usize) {
             SelectionPacketView {
                 snapshot: &after_snapshot,
                 row: &after,
+                guild_roster: &guild_roster,
             },
             after_context,
             &mail.notifications,

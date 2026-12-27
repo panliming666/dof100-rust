@@ -336,7 +336,10 @@ fn packet_context(context: &SelectionContext<'_>, now: i64) -> SelectionPacketCo
         account_options_due: context.account_options_due,
     }
 }
-fn view(result: &SelectionSessionResult) -> Result<SelectionPacketView<'_>, SelectionFault> {
+fn view<'a>(
+    result: &'a SelectionSessionResult,
+    context: &'a SelectionContext<'_>,
+) -> Result<SelectionPacketView<'a>, SelectionFault> {
     if physical_selected(result)? != *cached(result)? {
         return Err(fault(
             SelectionServiceStage::Guard,
@@ -346,6 +349,7 @@ fn view(result: &SelectionSessionResult) -> Result<SelectionPacketView<'_>, Sele
     Ok(SelectionPacketView {
         snapshot: &result.state.snapshot,
         row: cached(result)?,
+        guild_roster: context.all_characters,
     })
 }
 fn world_save<P>(
@@ -611,9 +615,12 @@ where
         daily_suffix(result, &daily_before, context, clock(), publisher)?;
     }
     let mailbox = mailbox_snapshot(result, clock())?;
-    let packets =
-        selection_packets::select_burst(view(result)?, packet_context(context, clock()), &mailbox)
-            .map_err(|e| fault(SelectionServiceStage::SelectBurst, e))?;
+    let packets = selection_packets::select_burst(
+        view(result, context)?,
+        packet_context(context, clock()),
+        &mailbox,
+    )
+    .map_err(|e| fault(SelectionServiceStage::SelectBurst, e))?;
     publish(
         result,
         SelectionServiceStage::SelectBurst,
@@ -649,8 +656,9 @@ where
     ] {
         character_stage(store, result, stage, context, clock(), publisher)?;
     }
-    let packets = selection_packets::town_area(view(result)?, packet_context(context, clock()))
-        .map_err(|e| fault(SelectionServiceStage::Area, e))?;
+    let packets =
+        selection_packets::town_area(view(result, context)?, packet_context(context, clock()))
+            .map_err(|e| fault(SelectionServiceStage::Area, e))?;
     publish(
         result,
         SelectionServiceStage::Area,
@@ -662,7 +670,7 @@ where
     challenges(store, result, clock(), publisher)?;
     let now = clock();
     let packets = selection_packets::adventure_login_cached(
-        view(result)?,
+        view(result, context)?,
         packet_context(context, now),
         result.state.adventure.as_ref(),
     )
@@ -678,8 +686,9 @@ where
         false,
         publisher,
     )?;
-    let packets = selection_packets::town_details(view(result)?, packet_context(context, clock()))
-        .map_err(|e| fault(SelectionServiceStage::Details, e))?;
+    let packets =
+        selection_packets::town_details(view(result, context)?, packet_context(context, clock()))
+            .map_err(|e| fault(SelectionServiceStage::Details, e))?;
     publish(
         result,
         SelectionServiceStage::Details,
@@ -1212,7 +1221,7 @@ where
 {
     let mailbox = mailbox_snapshot(result, clock())?;
     let mut prefix = selection_packets::tail_part(
-        view(result)?,
+        view(result, context)?,
         packet_context(context, clock()),
         &mailbox,
         SelectionTailPart::BeforeArad,
@@ -1255,7 +1264,7 @@ where
         crate::ordinary3_session::plan_arad_refresh(&result.state.snapshot, clock())
             .map_err(|e| fault(SelectionServiceStage::AradSave, e))?;
     let packets = selection_packets::tail_part(
-        view(result)?,
+        view(result, context)?,
         packet_context(context, clock()),
         &mailbox,
         SelectionTailPart::AradToGuild,
@@ -1300,7 +1309,7 @@ where
         );
     }
     let suffix = selection_packets::tail_part(
-        view(result)?,
+        view(result, context)?,
         packet_context(context, clock()),
         &mailbox,
         SelectionTailPart::AfterGuild,
@@ -1331,7 +1340,7 @@ where
         )?;
         let mailbox = grave_mail(store, result, clock(), publisher)?;
         let suffix = selection_packets::tail_part(
-            view(result)?,
+            view(result, context)?,
             packet_context(context, clock()),
             &mailbox,
             SelectionTailPart::AfterGuild,
