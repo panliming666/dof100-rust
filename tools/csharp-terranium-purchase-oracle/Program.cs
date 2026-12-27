@@ -73,8 +73,10 @@ async Task<byte[][]> Prefix(MemoryStream stream){using var capture=new MemoryStr
 
 var cap=(long)typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[10158700L])!;
 if(cap!=int.MaxValue||CharStore.CategoryRange(10158700).Start!=121||CharStore.SeparateCopies(10158700)||RepairCatalog.MaxDurability(10158700)!=0)throw new InvalidOperationException("Original Stone container and capacity");
+var oreCap=(long)typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[10312876L])!;
+if(oreCap!=int.MaxValue||CharStore.CategoryRange(10312876).Start!=121||CharStore.SeparateCopies(10312876)||RepairCatalog.MaxDurability(10312876)!=0)throw new InvalidOperationException("Original ore container and capacity");
 var cases=new List<object>();int commits=0,sendFaults=0;
-async Task Case(string name,byte[] buy,bool ok,int ownerBought=0,int siblingBought=0,int ownerSold=0,int siblingSold=0,string? date=null,bool open=true,ushort queryOp=707,uint queryNpc=609,bool authed=true,bool stale=false,bool staleFixed=false,bool staleWindow=false,bool fault=false,int failAfter=-1,Action<JsonObject>? edit=null,int denyFrames=3){
+async Task Case(string name,byte[] buy,bool ok,int ownerBought=0,int siblingBought=0,int ownerSold=0,int siblingSold=0,string? date=null,bool open=true,ushort queryOp=707,uint queryNpc=609,bool authed=true,bool stale=false,bool staleFixed=false,bool staleWindow=false,bool fault=false,int failAfter=-1,Action<JsonObject>? edit=null,int denyFrames=3,int successFrames=2){
     Seed(sibling,90,5936,siblingSold,siblingBought,date);
     var seed=Seed(role,90,5936,ownerSold,ownerBought,date,edit);
     var game=new GameServer(config,store,log,new AuthPending());using var stream=new FaultStream(-1);
@@ -111,7 +113,7 @@ async Task Case(string name,byte[] buy,bool ok,int ownerBought=0,int siblingBoug
     try{try{frames=await Dispatch(game,actor,stream,21,buy);}catch(IOException)when(failAfter>=0){failed=true;frames=await Prefix(stream);}}
     finally{if(fault)Sql("DROP TRIGGER terranium_buy_fault");}
     if((failAfter>=0)!=failed||failed&&(frames.Length!=failAfter||!actor.TransportFailed))throw new InvalidOperationException("Source transport prefix "+name);
-    if(ok){if(Revision()!=rev+1||failAfter<0&&(frames.Length!=2||frames[0][16]!=1||BitConverter.ToUInt16(frames[1],1)!=14))throw new InvalidOperationException("Source purchase failed "+name);commits++;}
+    if(ok){if(Revision()!=rev+1||failAfter<0&&(frames.Length!=successFrames||frames[0][16]!=1||frames.Skip(1).Any(f=>BitConverter.ToUInt16(f,1)!=14)))throw new InvalidOperationException("Source purchase failed "+name);commits++;}
     else if(Physical()!=raw||frames.Length!=denyFrames||frames[0][16]!=0)throw new InvalidOperationException("Original denied purchase changed state/frames "+name);
     if(failed)sendFaults++;
     cases.Add(new{Name=name,Body=buy,Before=before,After=Snapshot(),Selected=authed?seed:null,SelectedFixedRevision=seed.FixedMaterialRevision,Frames=frames,QueryFrames=queryFrames,QueryOp=queryOp,Npc=queryNpc,Open=open,Authed=authed,Committed=ok,SaveFault=fault,FailAfter=failAfter,StaleWindow=staleWindow,StaleFixed=staleFixed,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
@@ -163,9 +165,41 @@ await Case("ack-send-fault",Purchase(1),true,failAfter:0);
 await Case("delta-send-fault",Purchase(1),true,failAfter:1);
 await Case("unauth",Purchase(1),false,authed:false,denyFrames:1);
 
+// F236 uses the original source ore material; reverse consumption and
+// simultaneous output/inputs are asserted against original physical state.
+void Ore(JsonObject s,int qty=10,int slot=123)=>((JsonArray)s["inventory"]!).Add(new JsonArray(slot,10312876,qty));
+byte[] Exchange(uint qty)=>Purchase(qty,mode:2);
+await Case("ore-partial",Exchange(3),true,edit:s=>Ore(s),successFrames:3);
+await Case("ore-exact-slot",Exchange(3),true,edit:s=>Ore(s,3),successFrames:3);
+await Case("ore-reverse-stacks",Exchange(4),true,edit:s=>{Ore(s,2,123);Ore(s,3,124);},successFrames:4);
+await Case("ore-full-reuses-consumed-slot",Exchange(2),true,edit:s=>{Full(s);((JsonArray)s["inventory"]!)[0]=new JsonArray(121,10312876,2);});
+await Case("ore-absent",Exchange(1),false);
+await Case("ore-insufficient",Exchange(3),false,edit:s=>Ore(s,2));
+await Case("ore-locked-any-stack",Exchange(1),false,edit:s=>{Ore(s,5,123);Ore(s,5,124);s["inventory_locks"]=new JsonObject{["124"]=false};});
+await Case("ore-wrong-material-position",Exchange(1),false,edit:s=>Ore(s,5,66));
+await Case("ore-locked-output",Exchange(1),false,edit:s=>{Ore(s);s["sort_lock"]=new JsonObject{["122"]=false};});
+await Case("ore-full-bag-partial-no-space",Exchange(3),false,edit:s=>{Full(s);((JsonArray)s["inventory"]!)[0]=new JsonArray(121,10312876,5);});
+await Case("ore-zero",Exchange(0),false,edit:s=>Ore(s));
+await Case("ore-above-cap",Exchange(2801),false,edit:s=>Ore(s,2801));
+await Case("ore-daily-max",Exchange(2800),true,edit:s=>Ore(s,2800),successFrames:3);
+await Case("ore-shared-cap",Exchange(2),true,ownerBought:2000,siblingBought:798,date:today,edit:s=>Ore(s,3),successFrames:3);
+await Case("ore-shared-cap-denied",Exchange(3),false,ownerBought:2000,siblingBought:798,date:today,edit:s=>Ore(s,3));
+await Case("ore-legacy-sale-cap-denied",Exchange(1),false,ownerSold:80,siblingSold:1,date:today,edit:s=>Ore(s));
+await Case("ore-stale-raw",Exchange(1),false,stale:true,edit:s=>Ore(s));
+await Case("ore-stale-hidden-token",Exchange(1),false,staleFixed:true,edit:s=>Ore(s));
+await Case("ore-world-fault",Exchange(1),false,fault:true,edit:s=>Ore(s));
+await Case("ore-ack-send-fault",Exchange(1),true,failAfter:0,edit:s=>Ore(s),successFrames:3);
+await Case("ore-second-delta-send-fault",Exchange(1),true,failAfter:2,edit:s=>Ore(s),successFrames:3);
+await Case("ore-consumed-slot-clears-metadata",Exchange(2),true,edit:s=>{
+    Ore(s,2);
+    s["durability"]=new JsonObject{["121"]=11,["123"]=5,["124"]=7,["125"]=8};
+    s["equipment_craft"]=new JsonObject{["123"]=JsonSerializer.SerializeToNode(new CharStore.CraftState(10312876))};
+    s["change_ability"]=new JsonObject{["123"]=new JsonArray(10312876,5)};
+},successFrames:3);
+
 // Real C4/C36/C707/C885 + two same-account roles. Source network scene
 // synchronization is a separate receipt, exactly as verified for F239.
-Seed(sibling,90,5936,0,0,today);Seed(role,90,5936,0,0,today);
+Seed(sibling,90,5936,0,0,today,s=>Ore(s,1000));Seed(role,90,5936,0,0,today,s=>Ore(s,1000));
 var warmGame=new GameServer(config,store,log,new AuthPending());
 for(byte i=0;i<2;i++)using(var w=new MemoryStream()){
     var warm=Session(w,null,true,"CharacterList");var f=await Dispatch(warmGame,warm,w,4,[i,0]);
@@ -195,7 +229,12 @@ await Step("Second",second,wire2,36,Area(54,1,863,82),false);
 await Step("First",first,wire1,707,Npc(609));
 await Step("First",first,wire1,21,Purchase(2000));
 await Step("Second",second,wire2,885,Npc(609));
-await Step("Second",second,wire2,21,Purchase(600));
+await Step("Second",second,wire2,21,Exchange(600));
+if(store.TerraniumUsage(store.FindCharacter(role.Id)!).Bought!=2600)throw new InvalidOperationException("Actual mixed gold and ore buy share the account limit");
+await Dispatch(server,second,wire2,7,[]);await Sync(second,7,[]);await Select(second,wire2,1);await Sync(second,4,[1,0]);Clear(wire2);
+await Step("RelogSecond",second,wire2,21,Exchange(1));
+await Step("Second",second,wire2,36,Area(54,1,863,82),false);
+await Step("Second",second,wire2,885,Npc(609));
 await Step("First",first,wire1,707,Npc(609));
 var beforeConcurrent=Snapshot();
 var race=await Task.WhenAll(Task.Run(()=>Dispatch(server,first,wire1,21,Purchase(200))),Task.Run(()=>Dispatch(server,second,wire2,21,Purchase(200))));
@@ -208,9 +247,9 @@ await Dispatch(server,first,wire1,7,[]);await Sync(first,7,[]);await Select(firs
 await Step("Relog",first,wire1,21,Purchase(1),false);
 await Step("First",first,wire1,36,Area(54,0,863,82),false);
 await Step("First",first,wire1,707,Npc(609),false);
-await Step("First",first,wire1,21,Purchase(1),false);
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,BeforeConcurrent=beforeConcurrent,AfterConcurrent=afterConcurrent,Race=race,Today=today,Capacity=cap}));
-Console.WriteLine($"CSHARP_TERRANIUM_GOLD_BUY_PASS cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} raceWins={wins}");
+await Step("First",first,wire1,21,Exchange(1),false);
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,BeforeConcurrent=beforeConcurrent,AfterConcurrent=afterConcurrent,Race=race,Today=today,Capacity=cap,OreCapacity=oreCap}));
+Console.WriteLine($"CSHARP_TERRANIUM_GOLD_BUY_PASS cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} raceWins={wins} ore=22 mixed=1");
 sealed class FaultStream(int failAfter):MemoryStream{
     public int Attempts;public int FailAfter=failAfter;
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){if(Attempts++==FailAfter)throw new IOException("Terranium purchase source send fault");return base.WriteAsync(buffer,token);}

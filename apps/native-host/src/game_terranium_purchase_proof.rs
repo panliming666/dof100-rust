@@ -244,6 +244,15 @@ fn stone(row: &CharacterRecord) -> i64 {
         .map(|v| v[2].as_i64().unwrap())
         .sum()
 }
+fn ore(row: &CharacterRecord) -> i64 {
+    row.state().unwrap()["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v[1] == 10312876)
+        .map(|v| v[2].as_i64().unwrap())
+        .sum()
+}
 fn gold(row: &CharacterRecord) -> i64 {
     row.state().unwrap()["gold"].as_i64().unwrap()
 }
@@ -274,9 +283,10 @@ fn actual_csharp_terranium_gold_buy_tcp() {
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
-    assert_eq!(source["Commits"], 16);
-    assert_eq!(source["SendFaults"], 2);
+    assert_eq!(source["Commits"], 25);
+    assert_eq!(source["SendFaults"], 4);
     assert_eq!(source["Capacity"], i32::MAX);
+    assert_eq!(source["OreCapacity"], i32::MAX);
     let db = std::env::var("RUST_TERRANIUM_GOLD_BUY_DATABASE").unwrap();
     assert!(
         db.strip_prefix("dnf100_terranium_gold_buy_rust_")
@@ -306,7 +316,9 @@ fn actual_csharp_terranium_gold_buy_tcp() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 38);
+    assert_eq!(cases.len(), 60);
+    let mut ore_cases = 0;
+    let mut ore_commits = 0;
     let mut commits = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
@@ -378,6 +390,10 @@ fn actual_csharp_terranium_gold_buy_tcp() {
         let committed = case["Committed"].as_bool().unwrap();
         assert_eq!(outcome.saved.is_some(), committed, "{name}: save");
         commits += usize::from(committed);
+        if name.starts_with("ore-") {
+            ore_cases += 1;
+            ore_commits += usize::from(committed);
+        }
         let mut packets = Vec::new();
         let mut attempts = 0;
         let fail = case["FailAfter"].as_i64().unwrap();
@@ -397,7 +413,8 @@ fn actual_csharp_terranium_gold_buy_tcp() {
         compare_packets(&packets, &case["Frames"], name);
         compare(&mut sql, &case["After"], name);
     }
-    assert_eq!(commits, 16);
+    assert_eq!(commits, 25);
+    assert_eq!((ore_cases, ore_commits), (22, 9));
     seed(&mut sql, &source["TcpInitial"]);
     let now = source["TcpNow"].as_u64().unwrap() * 1000;
     let clock = Arc::new(Clock(std::sync::atomic::AtomicU64::new(now)));
@@ -421,9 +438,9 @@ fn actual_csharp_terranium_gold_buy_tcp() {
     let (mut second, mut second_seq) =
         join(addr, store.clone(), pending.clone(), "aabbccddee62", now, 1);
     let steps = source["Tcp"].as_array().unwrap();
-    assert_eq!(steps.len(), 14);
+    assert_eq!(steps.len(), 17);
     for (index, step) in steps.iter().enumerate() {
-        if index == 8 {
+        if index == 11 {
             compare(
                 &mut sql,
                 &source["BeforeConcurrent"],
@@ -509,15 +526,15 @@ fn actual_csharp_terranium_gold_buy_tcp() {
         }
         let peer = step["Peer"].as_str().unwrap();
         let code = step["Opcode"].as_u64().unwrap() as u16;
-        let (wire, seq) = if peer == "Second" {
+        let (wire, seq) = if matches!(peer, "Second" | "RelogSecond") {
             (&mut second, &mut second_seq)
         } else {
             (&mut first, &mut first_seq)
         };
-        if peer == "Relog" {
+        if matches!(peer, "Relog" | "RelogSecond") {
             request(wire, seq, 7, &[]);
             barrier(wire, seq);
-            request(wire, seq, 4, &[0, 0]);
+            request(wire, seq, 4, &[u8::from(peer == "RelogSecond"), 0]);
             assert!(
                 barrier(wire, seq)
                     .iter()
@@ -540,10 +557,23 @@ fn actual_csharp_terranium_gold_buy_tcp() {
                 &format!("step {index} {peer} C{code}"),
             );
         }
-        if index < 8 && step["Compare"].as_bool().unwrap() {
+        if index < 11 && step["Compare"].as_bool().unwrap() {
             compare(&mut sql, &step["After"], peer);
         }
-        if index >= 8 && code != 36 {
+        if index == 6 {
+            let after = rows(&mut sql);
+            let source_before = row(&step["Before"]["Characters"][1]);
+            assert_eq!(
+                (
+                    bought(&after[0]) + bought(&after[1]),
+                    ore(&source_before) - ore(&after[1]),
+                    stone(&after[1]) - stone(&source_before),
+                    gold(&after[1]) - gold(&source_before)
+                ),
+                (2600, 600, 600, 0)
+            );
+        }
+        if index >= 11 && code != 36 {
             assert_eq!(
                 physical(&mut sql),
                 before,
@@ -590,6 +620,6 @@ fn actual_csharp_terranium_gold_buy_tcp() {
     drop(second);
     game.stop();
     println!(
-        "NATIVE_TERRANIUM_GOLD_BUY_TCP_PASS cases=38 commits=16 sendFaults=2 tcp=14 raceWins=1 crossDay=1"
+        "NATIVE_TERRANIUM_GOLD_BUY_TCP_PASS cases=60 commits=25 sendFaults=4 tcp=17 raceWins=1 ore=22 mixed=1 crossDay=1"
     );
 }

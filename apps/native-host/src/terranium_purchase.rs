@@ -1,5 +1,5 @@
-//! Original C21 gold purchase of the raw Terranium stone (F237).
-//! Other modes remain explicitly deferred at the same source dispatch boundary.
+//! Original C21 gold purchase and ore exchange of raw Terranium (F236/F237).
+//! Refined and unrelated goods remain explicitly deferred at the source boundary.
 use crate::{
     craft::NativeCraftView,
     store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
@@ -9,6 +9,7 @@ use crate::{
 use dof100_wire::InventoryRow153;
 use serde_json::json;
 use std::collections::BTreeSet;
+const ORE: i64 = 10312876;
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
@@ -44,13 +45,14 @@ pub(crate) fn execute(
     let Some(selected) = context.selected.filter(|_| context.owner) else {
         return reject();
     };
-    // Only the original raw stone, mode 1, is implemented here.
-    if body.len() != 17
-        || u32::from_le_bytes(body[..4].try_into().unwrap()) != STONE as u32
-        || body[16] != 1
-    {
+    if body.len() != 17 || u32::from_le_bytes(body[..4].try_into().unwrap()) != STONE as u32 {
         return reject();
     }
+    let input = match body[16] {
+        1 => 0,
+        2 => ORE,
+        _ => return reject(),
+    };
     let qty = u32::from_le_bytes(body[4..8].try_into().unwrap());
     if qty == 0 || qty > DAILY_BUY as u32 {
         return reject();
@@ -96,7 +98,7 @@ pub(crate) fn execute(
     let mut bag = crate::period_inventory::effective_inventory(&state, context.now);
     if bag.iter().any(|i| {
         i.2 <= 0
-            || i.1 == STONE
+            || (i.1 == STONE || i.1 == input)
                 && (!terranium_sale::material_slot(&state, i.0)
                     || terranium_sale::locked_for_craft(&state, i.0))
     }) || bag.iter().map(|i| i.0).collect::<BTreeSet<_>>().len() != bag.len()
@@ -107,16 +109,63 @@ pub(crate) fn execute(
     {
         return reject();
     }
-    let cost = i64::from(BUY) * i64::from(qty);
-    let gold = state["gold"]
+    let mut gold = state["gold"]
         .as_i64()
         .and_then(|n| i32::try_from(n).ok())
         .unwrap_or(0)
         .max(0) as i64;
-    if gold < cost {
-        return reject();
-    }
     let amount = i64::from(qty);
+    if input == 0 {
+        let cost = i64::from(BUY) * amount;
+        if gold < cost {
+            return reject();
+        }
+        gold -= cost;
+    } else {
+        // Original ConsumeQuestItems consumes the last matching stack first.
+        // Clear each fully consumed slot before PlaceInBag can reuse it.
+        let original = bag.clone();
+        let mut remaining = amount;
+        for index in (0..bag.len()).rev() {
+            if remaining == 0 {
+                break;
+            }
+            if bag[index].1 != input {
+                continue;
+            }
+            let used = remaining.min(bag[index].2);
+            remaining -= used;
+            if used == bag[index].2 {
+                bag.remove(index);
+            } else {
+                bag[index].2 -= used;
+            }
+        }
+        if remaining != 0 {
+            return reject();
+        }
+        for (slot, _, _) in original {
+            if bag.iter().any(|i| i.0 == slot) {
+                continue;
+            }
+            let key = slot.to_string();
+            for field in [
+                "unsealed",
+                "durability",
+                "equipment_craft",
+                "change_ability",
+            ] {
+                if let Some(raw) = state.get_mut(field).filter(|v| !v.is_null()) {
+                    let Some(map) = raw.as_object_mut() else {
+                        return reject();
+                    };
+                    if map.get(&key).is_some_and(|v| !v.is_null()) {
+                        map.shift_remove(&key);
+                    }
+                }
+            }
+        }
+    }
     // PlaceInBag preserves the original effective inventory order and skips
     // an overflowed stack, before searching the unlocked material positions.
     let (slot, total) = if let Some(index) = bag
@@ -136,7 +185,7 @@ pub(crate) fn execute(
         bag.push((slot, STONE, amount));
         (slot, amount)
     };
-    state["gold"] = json!(gold - cost);
+    state["gold"] = json!(gold);
     let order = state.clone();
     let Some(next) =
         crate::tutorial_flags::write_received_items(&runtime, state, &bag, context.now, |item| {
