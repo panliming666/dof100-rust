@@ -1737,8 +1737,7 @@ fn journey_publish(
         )
         .map_err(db)?;
     if let Ok(saved) = services.store.commit_journey_projection(cached, projection) {
-        *cache = Some(saved.document);
-        for packet in saved.packets {
+        saved.publish(&mut cache, &mut session.journey_shown, |packet| {
             writer.write_packet(
                 MessageKey {
                     class: packet.class,
@@ -1746,9 +1745,8 @@ fn journey_publish(
                 },
                 &packet.body,
                 packet.compressed,
-            )?;
-        }
-        session.journey_shown = saved.shown;
+            )
+        })?;
     }
     Ok(())
 }
