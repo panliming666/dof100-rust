@@ -356,5 +356,13 @@
     "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
     "workflow_run": 52067444077,
     "artifact_id": 17958682758
+  },
+  "ordinary3_card_claim_catalog": {
+    "artifact_sha256": "7218ec5cb8d1354b2e31a16b514267434fbcebf83ba7bb0471c5afad63069cd1",
+    "sha256": "333f4dad2adb7df2606ac5e7d96c0182f815454b7aded8d4a4c902bcb88476b1",
+    "file": "ordinary3-card-claim-catalog.json",
+    "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "workflow_run": 52071431131,
+    "artifact_id": 17960766885
   }
 }
