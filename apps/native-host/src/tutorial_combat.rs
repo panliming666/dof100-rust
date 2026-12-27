@@ -632,13 +632,15 @@ pub fn plan39(
     } {
         return Ok(result);
     }
-    let state = row.state()?;
-    if !crate::quests::accepted_ids(&state)?.is_empty()
-        || snapshot
-            .globals
-            .get("DevilServices")
-            .and_then(|owners| owners.get(&row.account_id))
-            .is_some_and(|value| !value.is_null())
+    // The pinned 18 tutorial layouts have no source HuntTarget, collection
+    // rule, or Siroco story-layout intersection. Retained accepted quests are
+    // unchanged by these kills; the source oracle checks every placement and
+    // difficulty through the original match methods before exercising C39.
+    if snapshot
+        .globals
+        .get("DevilServices")
+        .and_then(|owners| owners.get(&row.account_id))
+        .is_some_and(|value| !value.is_null())
     {
         return Err(invalid());
     }

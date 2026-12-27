@@ -20,32 +20,53 @@ internal static class NativeTutorialCombatOracle
         if(growth){var property=next.GetType().GetProperty("PremiumExpirations")!;var accounts=JsonSerializer.SerializeToNode(property.GetValue(old))!.AsObject();accounts[row.AccountId]=new JsonObject{["84"]=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+7200};property.SetValue(next,accounts.Deserialize(property.PropertyType));}
         typeof(CharStore).GetMethod("SaveFile",Private)!.Invoke(store,[next]);
     }
-    internal static async Task<object> ReadAdvanced(string connection,FileLog log,string output,CharRow prototype){
+    internal static Task<object> ReadAdvanced(string connection,FileLog log,string output,CharRow prototype)=>ReadLegacy(connection,log,output,prototype,false);
+    internal static Task<object> ReadAccepted(string connection,FileLog log,string output,CharRow prototype)=>ReadLegacy(connection,log,output,prototype,true);
+    private static object QuestTargetProof(){
+        object Lazy(Type type,string name){var lazy=type.GetField(name,Static)!.GetValue(null)!;return lazy.GetType().GetProperty("Value")!.GetValue(lazy)!;}
+        var hunts=(Dictionary<uint,EpicQuests.HuntDef>)Lazy(typeof(EpicQuests),"HuntMap");
+        var collections=(Dictionary<uint,QuestCollectionDrops.Definition>)Lazy(typeof(QuestCollectionDrops),"Catalog");
+        var huntMatches=new List<object>();var collectionMatches=new List<object>();long huntChecks=0,collectionChecks=0;int placements=0;
+        foreach(var route in TutorialCatalog.Routes)foreach(var tile in TutorialCatalog.Find(route.Dungeon).Rooms)foreach(var monster in Packets.BaseRoomMonsters(tile.Id)){
+            if(Packets.IsExtendedFriend(tile.Id,monster.Item1))continue;placements++;int kind=monster.Item4==5?2:1;bool boss=Packets.RoomBossPlacement(tile.Id,monster.Item1,monster.Item2,monster.Item4);
+            for(int difficulty=0;difficulty<=4;difficulty++){
+                foreach(var hunt in hunts.Values)for(int index=0;index<hunt.Targets.Length;index++){huntChecks++;if(EpicQuests.MatchesTarget(hunt.Targets[index],route.Dungeon,difficulty,monster.Item2,kind,boss))huntMatches.Add(new{Quest=hunt.Quest,Index=index,route.Dungeon,Map=tile.Id,Actor=monster.Item1,Difficulty=difficulty});}
+                foreach(var collection in collections.Values)for(int index=0;index<collection.Rules.Length;index++){collectionChecks++;if(QuestCollectionDrops.Matches(collection,collection.Rules[index],route.Dungeon,difficulty,monster.Item2,kind))collectionMatches.Add(new{Quest=collection.Id,Index=index,route.Dungeon,Map=tile.Id,Actor=monster.Item1,Difficulty=difficulty});}
+            }
+        }
+        var tutorialIds=TutorialCatalog.Routes.Select(route=>route.Dungeon).ToHashSet();var stories=SirocoQuestChain.Layouts.Value.Where(layout=>tutorialIds.Contains(layout.Dungeon)).ToArray();
+        if(huntMatches.Count!=0||collectionMatches.Count!=0||stories.Length!=0)throw new InvalidDataException("Original tutorial has a matching quest target; implement its actual side effect before admitting retained quests");
+        return new{Routes=tutorialIds.Count,Placements=placements,HuntDefinitions=hunts.Count,CollectionDefinitions=collections.Count,HuntChecks=huntChecks,CollectionChecks=collectionChecks,HuntMatches=huntMatches,CollectionMatches=collectionMatches,StoryLayouts=stories};
+    }
+    private static async Task<object> ReadLegacy(string connection,FileLog log,string output,CharRow prototype,bool accepted){
+        var proof=accepted?QuestTargetProof():null;
         var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
-        for(int routeIndex=0;routeIndex<TutorialCatalog.Routes.Length;routeIndex++)for(int variant=0;variant<10;variant++){
+        for(int routeIndex=0;routeIndex<TutorialCatalog.Routes.Length;routeIndex++)for(int variant=0;variant<(accepted?2:10);variant++){
             var route=TutorialCatalog.Routes[routeIndex];int level=variant switch{0=>17,1 or 8=>50,2 or 6 or 7=>99,_=>100};byte grow=(byte)(route.EventOnly?route.Grow:variant is 0 or 3?0:route.Job is 9 or 10?16:1);
             var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"tutorial-advanced-preview"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
             var state=JsonNode.Parse(CharStore.NewState(route.Job,level,grow))!.AsObject();if(variant is 3 or 6)state["exp"]=0UL;if(variant==7)state["exp"]=CharStore.TotalExpForLevel(100)-1;
+            if(accepted){state["accepted_quests"]=JsonSerializer.SerializeToNode(new uint[]{3203,3346,13607,12476,17004,20738});state["epic_hunt_counts"]=new JsonObject{["3203"]=new JsonArray(-7,999),["12476"]=new JsonArray(2),["17004"]=new JsonArray(1)};}
             var created=prototype with{Job=route.Job,Level=level,StateJson=state.ToJsonString()};NativeGuildOracle.Seed(fixture.Store,created,0);created=NativeSocialStateOracle.Seed(fixture.Store,created,0);{var seed=JsonNode.Parse(created.StateJson)!.AsObject();seed["tutorial_finished"]=false;created=(CharRow)commit.Invoke(fixture.Store,[created,seed.ToJsonString()])!;}
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var session=new GameSession{Authed=true,Account=created.AccountId,Roster=fixture.Store.ListCharacters(created.AccountId),Stream=stream,Phase="Roster",GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};int command=0;
             async Task Send(ushort op,byte[] body){stream.SetLength(0);stream.Position=0;await (Task)dispatch.Invoke(game,[stream,session,"tutorial-advanced-setup",op,body])!;}
             async Task Capture(byte[] body){
-                stream.SetLength(0);stream.Position=0;var row=session.Selected!;var physical=Physical(sql,row.Id);var world=World(sql);var roster=Roster(sql,row.AccountId);var before=NativeRoomLoadingOracle.View(session);var adventureBefore=new{session.AdventureOwner,session.AdventureDay,session.Adventure,session.LastMasteryExperience};long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                stream.SetLength(0);stream.Position=0;var row=session.Selected!;var physical=Physical(sql,row.Id);var world=World(sql);var roster=Roster(sql,row.AccountId);var before=NativeRoomLoadingOracle.View(session);var adventureBefore=new{session.AdventureOwner,session.AdventureDay,session.Adventure,session.LastMasteryExperience,session.ChallengeMasteryLevel};long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 await (Task)core.Invoke(game,[stream,session,"tutorial-advanced-core",(ushort)39,body,null,null])!;
                 long after=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var frames=await Frames(stream);var afterRow=Physical(sql,row.Id);var afterWorld=World(sql);var afterRuntime=NativeRoomLoadingOracle.View(session);ulong mastery=session.LastMasteryExperience;stream.SetLength(0);stream.Position=0;long postNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 await (Task)typeof(GameServer).GetMethod("SyncAdventureAfterCommandAsync",Private)!.Invoke(game,[stream,session,row,(ushort)39])!;var postFrames=await Frames(stream);
-                cases.Add(new{Name=$"tutorial-advanced-{routeIndex}-{variant}-{command++}",Route=routeIndex,Variant=variant,Now=now,ClockAfter=after,Body=body,PhysicalBeforeRow=physical,PhysicalAfterRow=afterRow,BeforeWorld=world,AfterWorld=afterWorld,SourceOwnerRoster=roster,RuntimeBefore=before,RuntimeAfter=afterRuntime,CurrentOwner=true,Frames=frames,MasteryAfter=mastery,PostNow=postNow,PostClockAfter=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),PostFrames=postFrames,PostWorld=World(sql),PostRow=Physical(sql,row.Id),AdventureBefore=adventureBefore,AdventureAfter=new{session.AdventureOwner,session.AdventureDay,session.Adventure,session.LastMasteryExperience}});
+                cases.Add(new{Name=$"tutorial-advanced-{routeIndex}-{variant}-{command++}",Route=routeIndex,Variant=variant,Now=now,ClockAfter=after,Body=body,PhysicalBeforeRow=physical,PhysicalAfterRow=afterRow,BeforeWorld=world,AfterWorld=afterWorld,SourceOwnerRoster=roster,RuntimeBefore=before,RuntimeAfter=afterRuntime,CurrentOwner=true,Frames=frames,MasteryAfter=mastery,PostNow=postNow,PostClockAfter=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),PostFrames=postFrames,PostWorld=World(sql),PostRow=Physical(sql,row.Id),AdventureBefore=adventureBefore,AdventureAfter=new{session.AdventureOwner,session.AdventureDay,session.Adventure,session.LastMasteryExperience,session.ChallengeMasteryLevel}});
             }
             try{
                 await Send(4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(row=>row.Id==created.Id))));await Send(120,Array.Empty<byte>());await Send(37,Array.Empty<byte>());
                 if(session.DungeonId!=route.Dungeon)throw new InvalidDataException("Actual advanced career selected a different tutorial route");
                 var tile=TutorialCatalog.Find(route.Dungeon).Rooms.First(room=>TutorialCatalog.Map(room.Id).Enemies.Length>0);if(session.MapId!=tile.Id){await Send(45,new byte[]{tile.X,tile.Y});await Send(37,Array.Empty<byte>());}
                 if(variant is 5 or 8 or 9)AdvancedAccount(fixture.Store,session.Selected!,variant==5,variant is 8 or 9);
+                if(accepted&&CharStore.GetAcceptedQuests(session.Selected!).Count==0)throw new InvalidDataException("Original C4 removed every retained tutorial quest");
                 uint actor=route.Dungeon==7115?402u:(uint)TutorialCatalog.Map(session.MapId).Enemies.First();await Capture(BitConverter.GetBytes(actor));await Capture(BitConverter.GetBytes(actor));
             }finally{session.Stream=null;unregister.Invoke(game,[session]);}
         }
-        Console.WriteLine($"CSHARP_TUTORIAL_ADVANCED_SOURCE_PASS cases={cases.Count} routes=18 levels=17,50,99,100 legacy-exp=zero,cross-cap capped=extra,capsule,mastery growth-contract=real repeat=actual");
-        return new{Cases=cases};
+        Console.WriteLine(accepted?$"CSHARP_TUTORIAL_ACCEPTED_SOURCE_PASS cases={cases.Count} routes=18 accepted=retained-through-C4 hunt=actual-MatchesTarget collection=actual-Matches story=actual-layouts repeat=actual":$"CSHARP_TUTORIAL_ADVANCED_SOURCE_PASS cases={cases.Count} routes=18 levels=17,50,99,100 legacy-exp=zero,cross-cap capped=extra,capsule,mastery growth-contract=real repeat=actual");
+        return new{Cases=cases,QuestTargetProof=proof};
     }
     internal static async Task<object> ReadGold(string connection,FileLog log,string output,CharRow prototype){
         var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
@@ -56,11 +77,11 @@ internal static class NativeTutorialCombatOracle
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var session=new GameSession{Authed=true,Account=created.AccountId,Roster=fixture.Store.ListCharacters(created.AccountId),Stream=stream,Phase="Roster",GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};int command=0;
             async Task Send(ushort op,byte[] body){stream.SetLength(0);stream.Position=0;await (Task)dispatch.Invoke(game,[stream,session,"tutorial-gold-setup",op,body])!;}
             async Task Capture(byte[] body,string kind){
-                stream.SetLength(0);stream.Position=0;var row=session.Selected!;var before=NativeRoomLoadingOracle.View(session);var physical=Physical(sql,row.Id);var world=World(sql);var roster=Roster(sql,row.AccountId);var adventureBefore=new{session.AdventureOwner,session.AdventureDay,session.Adventure};long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();bool owns=(bool)current.Invoke(game,[session])!;
+                stream.SetLength(0);stream.Position=0;var row=session.Selected!;var before=NativeRoomLoadingOracle.View(session);var physical=Physical(sql,row.Id);var world=World(sql);var roster=Roster(sql,row.AccountId);var adventureBefore=new{session.AdventureOwner,session.AdventureDay,session.Adventure,session.LastMasteryExperience,session.ChallengeMasteryLevel};long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();bool owns=(bool)current.Invoke(game,[session])!;
                 await (Task)core.Invoke(game,[stream,session,"tutorial-gold-core",(ushort)43,body,null,null])!;
                 var frames=await Frames(stream);var afterRow=Physical(sql,row.Id);var afterWorld=World(sql);var afterRuntime=NativeRoomLoadingOracle.View(session);stream.SetLength(0);stream.Position=0;
                 await (Task)typeof(GameServer).GetMethod("SyncAdventureAfterCommandAsync",Private)!.Invoke(game,[stream,session,row,(ushort)43])!;var postFrames=await Frames(stream);
-                cases.Add(new{Name=$"tutorial-gold-{variant}-{command++}-{kind}",Variant=variant,Kind=kind,Now=now,Body=body,PhysicalBeforeRow=physical,PhysicalAfterRow=afterRow,SourceOwnerRoster=roster,BeforeWorld=world,AfterWorld=afterWorld,RuntimeBefore=before,RuntimeAfter=afterRuntime,CurrentOwner=owns,Frames=frames,PostFrames=postFrames,PostWorld=World(sql),PostRow=Physical(sql,row.Id),AdventureBefore=adventureBefore,AdventureAfter=new{session.AdventureOwner,session.AdventureDay,session.Adventure}});
+                cases.Add(new{Name=$"tutorial-gold-{variant}-{command++}-{kind}",Variant=variant,Kind=kind,Now=now,Body=body,PhysicalBeforeRow=physical,PhysicalAfterRow=afterRow,SourceOwnerRoster=roster,BeforeWorld=world,AfterWorld=afterWorld,RuntimeBefore=before,RuntimeAfter=afterRuntime,CurrentOwner=owns,Frames=frames,PostFrames=postFrames,PostWorld=World(sql),PostRow=Physical(sql,row.Id),AdventureBefore=adventureBefore,AdventureAfter=new{session.AdventureOwner,session.AdventureDay,session.Adventure,session.LastMasteryExperience,session.ChallengeMasteryLevel}});
             }
             try{
                 await Send(4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(row=>row.Id==created.Id))));await Send(120,Array.Empty<byte>());await Send(37,Array.Empty<byte>());
@@ -86,7 +107,7 @@ internal static class NativeTutorialCombatOracle
             var created=fixture.Store.CreateCharacter(prototype.AccountId,"链路源角色",route.Job,1,(byte)route.Grow)??throw new InvalidDataException("Actual tutorial network creation rejected");NativeGuildOracle.Seed(fixture.Store,created,0);created=NativeSocialStateOracle.Seed(fixture.Store,created,0);
             {var state=JsonNode.Parse(created.StateJson)!.AsObject();state["tutorial_finished"]=false;created=(CharRow)commit.Invoke(fixture.Store,[created,state.ToJsonString()])!;}
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var session=new GameSession{Authed=true,Account=created.AccountId,Roster=fixture.Store.ListCharacters(created.AccountId),Stream=stream,Phase="Roster",GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};var steps=new List<object>();
-            object Adventure()=>new{session.AdventureOwner,session.AdventureDay,session.Adventure};
+            object Adventure()=>new{session.AdventureOwner,session.AdventureDay,session.Adventure,session.LastMasteryExperience,session.ChallengeMasteryLevel};
             async Task Send(ushort op,byte[] body){
                 stream.SetLength(0);stream.Position=0;var before=NativeRoomLoadingOracle.View(session);var beforeRow=Physical(sql,created.Id);var beforeWorld=World(sql);var adventure=Adventure();var ownerRoster=Roster(sql,created.AccountId);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 await (Task)dispatch.Invoke(game,[stream,session,"tutorial-full-dispatch",op,body])!;

@@ -303,15 +303,45 @@ fn actual_csharp_tutorial_combat_kills_repeats_scene_drop_and_experience() {
 #[test]
 #[ignore = "actual C# tutorial C39 for legacy level 17..100 and capped account XP; GitHub Actions only"]
 fn actual_csharp_tutorial_advanced_experience_caps_mastery_and_legacy() {
+    let (capped, caught_up, saturated) = compare_legacy_cases("TutorialAdvanced", 360, false);
+    assert!(capped > 0 && caught_up > 0 && saturated > 0);
+    println!(
+        "NATIVE_TUTORIAL_ADVANCED_CSHARP_PASS cases=360 routes=18 levels=17,50,99,100 capped={capped} caught-up={caught_up} saturation={saturated} mastery=actual growth-contract=actual repeat=zero-credit"
+    );
+}
+
+#[test]
+#[ignore = "retained accepted quests through real C4/C120/C37 and original C39 match methods; GitHub Actions only"]
+fn actual_csharp_tutorial_retained_quests_match_original_targets_and_preserve_progress() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let proof = &source["Game"]["TutorialAccepted"]["QuestTargetProof"];
+    assert_eq!(proof["Routes"], 18);
+    assert!(proof["Placements"].as_u64().unwrap() > 200);
+    assert!(proof["HuntChecks"].as_u64().unwrap() > 100_000);
+    assert!(proof["CollectionChecks"].as_u64().unwrap() > 100_000);
+    for field in ["HuntMatches", "CollectionMatches", "StoryLayouts"] {
+        assert!(proof[field].as_array().unwrap().is_empty(), "{field}");
+    }
+    compare_legacy_cases("TutorialAccepted", 72, true);
+    println!(
+        "NATIVE_TUTORIAL_ACCEPTED_CSHARP_PASS cases=72 routes=18 accepted=actual-C4-retained progress=unchanged source-matching=all-targets-all-placements-all-difficulties story-layouts=no-intersection repeat=actual"
+    );
+}
+
+fn compare_legacy_cases(
+    source_key: &str,
+    expected_count: usize,
+    accepted: bool,
+) -> (usize, usize, usize) {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
-    let cases = source["Game"]["TutorialAdvanced"]["Cases"]
-        .as_array()
-        .unwrap();
-    assert_eq!(cases.len(), 360);
+    let cases = source["Game"][source_key]["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), expected_count);
     let mut capped = 0;
     let mut caught_up = 0;
     let mut saturated = 0;
@@ -320,6 +350,27 @@ fn actual_csharp_tutorial_advanced_experience_caps_mastery_and_legacy() {
             serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
         let expected: CharacterRecord =
             serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+        if accepted {
+            let before_state = row.state().unwrap();
+            let after_state = expected.state().unwrap();
+            assert!(
+                !before_state["accepted_quests"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+            for field in ["accepted_quests", "completed_quests", "epic_hunt_counts"] {
+                assert_eq!(
+                    before_state[field], after_state[field],
+                    "{} {field}",
+                    case["Name"]
+                );
+            }
+            assert!(case["Frames"].as_array().unwrap().iter().all(|frame| {
+                let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+                u16::from_le_bytes(frame[1..3].try_into().unwrap()) != 561
+            }));
+        }
         let runtime: RoomRuntime = serde_json::from_value(case["RuntimeBefore"].clone()).unwrap();
         let expected_runtime: RoomRuntime =
             serde_json::from_value(case["RuntimeAfter"].clone()).unwrap();
@@ -377,8 +428,5 @@ fn actual_csharp_tutorial_advanced_experience_caps_mastery_and_legacy() {
             saturated += 1;
         }
     }
-    assert!(capped > 0 && caught_up > 0 && saturated > 0);
-    println!(
-        "NATIVE_TUTORIAL_ADVANCED_CSHARP_PASS cases=360 routes=18 levels=17,50,99,100 capped={capped} caught-up={caught_up} saturation={saturated} mastery=actual growth-contract=actual repeat=zero-credit"
-    );
+    (capped, caught_up, saturated)
 }
