@@ -47,7 +47,7 @@ internal static class NativeRosterImageOracle
         Replace(store,targetCurrent with{StateJson=targetState.ToJsonString()});
         const string foreignOwner="image_other";const string mac="aabbccddee40";const string foreignMac="aabbccddee41";
         if(mode=="basic"){
-            if(!store.CreateAccount(foreignOwner,"tcp-test-only")||store.CreateCharacter(foreignOwner,"名册主题旁账号",0,0,1)==null)
+            if(!store.CreateAccount(foreignOwner,"tcp-test-only")||store.CreateCharacter(foreignOwner,"主题旁角",0,0,1)==null)
                 throw new InvalidDataException("source actual secondary roster account");
         }
         Sql(db,"DELETE FROM cn100_documents WHERE document_key='auction-mailbox'");
