@@ -168,6 +168,7 @@ jobs:
           parity ordinary3_card_session_transaction actual_csharp_ordinary_three_card_service_independent_sql_stages ordinary3-card-service-transaction RUST_ORDINARY3_CARD_SERVICE_SQL_SOURCE_PASS
           parity ordinary3_card_session_transaction actual_csharp_ordinary_three_card_service_choice_timeout_exit_sql ordinary3-card-flow-transaction RUST_ORDINARY3_CARD_FLOW_SQL_SOURCE_PASS
           require_marker CSHARP_JOURNEY_RESTORE_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_ORDINARY3_SELECTED_BOUNDARY_SOURCE_PASS artifacts/auth/source.log
           parity selection_fragments actual_csharp_selection_legacy_fragment_collection_and_atomic_wallet selection-fragments NATIVE_SELECTION_FRAGMENTS_CSHARP_PASS
           parity selection_packets actual_csharp_selection_packets_all_frames_from_original_stage_rows selection-packets NATIVE_SELECTION_PACKETS_CSHARP_PASS
           parity selection_packets actual_csharp_selection_packets_fixed_pool_runtime_and_foreign_serialization selection-fixed-packets NATIVE_SELECTION_FIXED_PACKETS_CSHARP_PASS
