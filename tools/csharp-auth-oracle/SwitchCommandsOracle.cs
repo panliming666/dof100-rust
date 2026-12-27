@@ -84,6 +84,17 @@ internal static class NativeSwitchCommandsOracle
                 return (CharRow)(commit.Invoke(fixture.Store,[r,root.ToJsonString(),r.Level])??throw new InvalidDataException("Source shared cube setup"));
             }
             if(fixtureIndex==0)row=SetCube(row.Id,60);
+            // The original first Lv100 login persists random Arad daily
+            // attributes. Retain that actual source state as the fixture
+            // baseline so the next C4 on both servers uses the same already
+            // saved account data; never mask or rewrite random fields.
+            var warmGame=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
+            using(var warmWire=new MemoryStream()){
+                var warm=Session(fixture.Store,row,warmWire);
+                try{await Call(warmGame,warm,warmWire,4,SelectBody(warm,row.Id));if(warm.Phase!="Town")throw new InvalidDataException("Actual source initial random account state");_=await Frames(warmWire);}
+                finally{warm.Stream=null;unregister.Invoke(warmGame,[warm]);}
+            }
+            row=fixture.Store.FindCharacter(row.Id)!;
             var seed=Physical(sql,row.Id);var siblingSeed=Physical(sql,sibling.Id);var seedWorld=World(sql);var seedRevision=Revision(sql);var seedDocs=Docs(sql);
             long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
