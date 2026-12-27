@@ -1185,7 +1185,16 @@ fn actual_csharp_selection_login_replay_race_tcp() {
     run_native_selection_tcp("login-race");
 }
 
+#[test]
+#[ignore = "real same-role C4 repeated native host with rest save/failure, shared cache and re-login; GitHub Actions only"]
+fn actual_csharp_selection_same_role_warm_native_tcp() {
+    run_native_selection_tcp("same-role-warm");
+    run_native_selection_tcp("same-role-warm-fault");
+}
+
 fn run_native_selection_tcp(mode: &str) {
+    let same_role_warm = mode.starts_with("same-role-warm");
+    let warm_fault = mode == "same-role-warm-fault";
     let login_race = mode == "login-race";
     let login_wait = mode == "login-wait" || login_race;
     let cold_clean = mode == "cold-clean";
@@ -1255,6 +1264,8 @@ fn run_native_selection_tcp(mode: &str) {
         "cold-clean" => "ColdCleanTcpCase",
         "login-wait" => "LoginWaitTcpCase",
         "login-race" => "LoginReplayRaceTcpCase",
+        "same-role-warm" => "SameRoleWarmTcpCase",
+        "same-role-warm-fault" => "SameRoleWarmFaultTcpCase",
         "reconnect" => "ReconnectTcpCase",
         "landing" => "ReconnectLandingTcpCase",
         "opaque-raw" => "OpaqueRawTcpCase",
@@ -1273,7 +1284,7 @@ fn run_native_selection_tcp(mode: &str) {
             .unwrap(),
             AradAccountState::default()
         );
-    } else if !reconnect && !opaque && !login_wait {
+    } else if !reconnect && !opaque && !login_wait && !same_role_warm {
         assert!(case["RequestedFixedRevision"].as_i64().is_some());
         assert_ne!(case["RequestedFixedRevision"], case["CurrentFixedRevision"]);
     }
@@ -1324,6 +1335,7 @@ fn run_native_selection_tcp(mode: &str) {
     let mut opaque_rejects = 0;
     let mut last_landing_checkpoint: Option<(i64, Value, CharacterRecord)> = None;
     let mut exits = 0;
+    let mut warm_initial_cache: Option<Value> = None;
     let mut first_arad = None;
     let mut first_source_raw: Option<String> = None;
     let mut first_actual_raw: Option<String> = None;
@@ -1412,6 +1424,32 @@ fn run_native_selection_tcp(mode: &str) {
                         let actual = frame(stream);
                         let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
                         let opcode = u16::from_le_bytes(actual[1..3].try_into().unwrap());
+                        if same_role_warm && selections == 2 && actual[0] == 1 && opcode == 4 {
+                            let next = operations[index + 1..]
+                                .iter()
+                                .find(|op| op["Kind"] == "warm-checkpoint")
+                                .unwrap();
+                            let snapshot = store.account_snapshot(&owner).unwrap();
+                            assert_eq!(
+                                snapshot.revision,
+                                next["Revision"].as_i64().unwrap(),
+                                "old role rest save/rejection is resolved before repeat C4 ACK"
+                            );
+                            let expected: CharacterRecord =
+                                serde_json::from_value(next["Row"].clone()).unwrap();
+                            equal(
+                                &snapshot.characters[0],
+                                &expected,
+                                "repeat C4 ACK follows physical rest boundary",
+                            );
+                        }
+                        if same_role_warm && actual[0] == 0 && opcode == 99 {
+                            assert_eq!(
+                                &actual[16..],
+                                &1u16.to_le_bytes(),
+                                "live shared mailbox still reports cached unread count"
+                            );
+                        }
                         if cold && actual[0] == 0 && opcode == 707 {
                             let durable = store.account_snapshot(&owner).unwrap();
                             assert!(
@@ -1456,7 +1494,8 @@ fn run_native_selection_tcp(mode: &str) {
                     }
                 }
                 if operation["Kind"] == "close-exchange"
-                    || ((reconnect || opaque || cold || login_wait) && request[..3] == [1, 3, 0])
+                    || ((reconnect || opaque || cold || login_wait || same_role_warm)
+                        && request[..3] == [1, 3, 0])
                 {
                     if request[..3] == [1, 3, 0] {
                         exits += 1;
@@ -1469,6 +1508,99 @@ fn run_native_selection_tcp(mode: &str) {
                     );
                     connection = None;
                 }
+            }
+            "warm-audit-on" => {
+                assert!(same_role_warm);
+                sql.query_drop("CREATE TABLE selection_warm_audit (ordinal_value BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,revision BIGINT NOT NULL,globals_json LONGTEXT NOT NULL,role_json LONGTEXT NOT NULL) ENGINE=InnoDB").unwrap();
+                sql.query_drop(format!("CREATE TRIGGER selection_warm_world AFTER UPDATE ON cn100_world FOR EACH ROW INSERT INTO selection_warm_audit(revision,globals_json,role_json) SELECT NEW.revision,NEW.globals_json,snapshot_json FROM cn100_characters WHERE character_id={}",initial_row.id)).unwrap();
+            }
+            "warm-document" => {
+                assert!(same_role_warm && checkpoints == 1);
+                let doc = operation["Documents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|doc| doc["Key"] == "auction-mailbox")
+                    .unwrap();
+                let before: (i64,String) = sql.query_first("SELECT revision,payload FROM cn100_documents WHERE document_key='auction-mailbox'").unwrap().unwrap();
+                let mut payload: Value = serde_json::from_str(&before.1).unwrap();
+                let read = payload["Mails"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|mail| mail["Title"] == "选角缓存见证")
+                    .unwrap();
+                assert_eq!(read["Read"], false);
+                read["Read"] = Value::Bool(true);
+                assert_eq!(payload, doc["Payload"]);
+                let after = doc["Revision"].as_i64().unwrap();
+                assert_eq!(before.0 + 1, after);
+                sql.exec_drop("UPDATE cn100_documents SET revision=:revision,payload=:payload WHERE document_key='auction-mailbox'",params!{"revision"=>after,"payload"=>payload.to_string()}).unwrap();
+            }
+            "warm-fault-on" | "warm-fault-off" => {
+                assert!(warm_fault);
+                if operation["Kind"] == "warm-fault-on" {
+                    sql.query_drop(format!("CREATE TRIGGER selection_warm_leave_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF OLD.character_id={} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual warm unregister rest save rejected'; END IF; END",initial_row.id)).unwrap();
+                } else {
+                    sql.query_drop("DROP TRIGGER IF EXISTS selection_warm_leave_fault")
+                        .unwrap();
+                }
+            }
+            "warm-checkpoint" => {
+                assert!(same_role_warm);
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                let expected: CharacterRecord =
+                    serde_json::from_value(operation["Row"].clone()).unwrap();
+                let physical = &snapshot.characters[0];
+                equal(physical, &expected, "same-role rest physical checkpoint");
+                assert_eq!(snapshot.revision, operation["Revision"].as_i64().unwrap());
+                assert_eq!(snapshot.globals, operation["Globals"]);
+                let label = operation["Label"].as_str().unwrap();
+                let left = physical.state().unwrap()["town_rest_seconds"]
+                    .as_i64()
+                    .unwrap();
+                if label == "saved-rest" {
+                    assert!((595..600).contains(&left));
+                    assert_eq!(snapshot.revision, initial_revision + 1);
+                } else if label == "first" || label == "rejected-rest" {
+                    assert_eq!(left, 600);
+                    assert_eq!(snapshot.revision, initial_revision);
+                    assert_eq!(physical.state_json, initial_row.state_json);
+                }
+                let docs: Vec<(String,i64,String)> = sql.query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key").unwrap();
+                let docs: Vec<Value> = docs.into_iter().map(|(key, revision, raw)| serde_json::json!({"Key":key,"Revision":revision,"Payload":serde_json::from_str::<Value>(&raw).unwrap()})).collect();
+                assert_eq!(Value::Array(docs.clone()), operation["Documents"]);
+                let source_cached = &operation["Cache"];
+                let mail = source_cached["Mails"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|mail| mail["Title"] == "选角缓存见证")
+                    .unwrap();
+                assert_eq!(mail["Read"], false);
+                let durable = docs.iter().find(|d| d["Key"] == "auction-mailbox").unwrap()["Payload"]["Mails"].as_array().unwrap().iter().find(|mail| mail["Title"] == "选角缓存见证").unwrap();
+                assert_eq!(durable["Read"], label != "first");
+                if let Some(prior) = &warm_initial_cache {
+                    assert_eq!(source_cached, prior);
+                } else {
+                    warm_initial_cache = Some(source_cached.clone());
+                }
+                let saves: Vec<(i64,String,String)> = sql.query("SELECT revision,globals_json,role_json FROM selection_warm_audit ORDER BY ordinal_value").unwrap();
+                let source_saves = operation["WorldSaves"].as_array().unwrap();
+                assert_eq!(saves.len(), source_saves.len());
+                for ((revision, globals, row), source) in saves.into_iter().zip(source_saves) {
+                    assert_eq!(revision, source["Revision"].as_i64().unwrap());
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&globals).unwrap(),
+                        source["Globals"]
+                    );
+                    equal(
+                        &serde_json::from_str::<CharacterRecord>(&row).unwrap(),
+                        &serde_json::from_value::<CharacterRecord>(source["Row"].clone()).unwrap(),
+                        "same-role real world audit",
+                    );
+                }
+                checkpoints += 1;
             }
             "login-race-report" => {
                 assert!(login_race);
@@ -1830,6 +1962,25 @@ fn run_native_selection_tcp(mode: &str) {
             }
             kind => panic!("unknown stale-positive native operation {kind}"),
         }
+    }
+    if same_role_warm {
+        assert_eq!((selections, exits, checkpoints, mutations), (3, 2, 3, 0));
+        assert!(connection.is_none());
+        game.stop();
+        auth.stop();
+        let snapshot = store.account_snapshot(&owner).unwrap();
+        let expected: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
+        equal(&snapshot.characters[0], &expected, "same-role final relog");
+        assert_eq!(snapshot.revision, case["AfterRevision"].as_i64().unwrap());
+        assert_eq!(snapshot.globals, case["AfterGlobals"]);
+        sql.query_drop("DROP TRIGGER IF EXISTS selection_warm_world")
+            .unwrap();
+        sql.query_drop("DROP TABLE IF EXISTS selection_warm_audit")
+            .unwrap();
+        println!(
+            "NATIVE_SELECTION_SAME_ROLE_WARM_TCP_CSHARP_PASS mode={mode} selections={selections} frames={compared} checkpoints={checkpoints} same-role=true rest-before-ack=true shared-cache=true fresh-connection-relogin=true"
+        );
+        return;
     }
     if login_race {
         assert_eq!((selections, exits, checkpoints, mutations), (2, 4, 3, 0));
