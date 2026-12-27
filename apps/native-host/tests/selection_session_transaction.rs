@@ -1503,7 +1503,12 @@ fn run_native_selection_tcp(mode: &str) {
                     }
                 }
                 if operation["Kind"] == "close-exchange"
-                    || ((reconnect || opaque || cold || login_wait || same_role_warm || online_owner)
+                    || ((reconnect
+                        || opaque
+                        || cold
+                        || login_wait
+                        || same_role_warm
+                        || online_owner)
                         && request[..3] == [1, 3, 0])
                 {
                     if request[..3] == [1, 3, 0] {
@@ -1538,7 +1543,9 @@ fn run_native_selection_tcp(mode: &str) {
                             error.kind(),
                             io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
                         ) => {}
-                    result => panic!("competing owner must close without accepting queued traffic: {result:?}"),
+                    result => panic!(
+                        "competing owner must close without accepting queued traffic: {result:?}"
+                    ),
                 }
                 connection = None;
                 selections += 1;
@@ -1561,7 +1568,9 @@ fn run_native_selection_tcp(mode: &str) {
                 if let Some((revision, globals, prior, old_docs)) = &last_owner_checkpoint {
                     if matches!(
                         label,
-                        "competing-no-write" | "old-late-and-exit-no-write" | "durable-fresh-relogin"
+                        "competing-no-write"
+                            | "old-late-and-exit-no-write"
+                            | "durable-fresh-relogin"
                     ) {
                         assert_eq!(snapshot.revision, *revision);
                         assert_eq!(&snapshot.globals, globals);
@@ -2041,10 +2050,16 @@ fn run_native_selection_tcp(mode: &str) {
         auth.stop();
         let snapshot = store.account_snapshot(&owner).unwrap();
         let expected: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
-        equal(&snapshot.characters[0], &expected, "unique online owner final relog");
+        equal(
+            &snapshot.characters[0],
+            &expected,
+            "unique online owner final relog",
+        );
         assert_eq!(snapshot.revision, case["AfterRevision"].as_i64().unwrap());
         assert_eq!(snapshot.globals, case["AfterGlobals"]);
-        println!("NATIVE_SELECTION_ONLINE_OWNER_TCP_CSHARP_PASS selections={selections} frames={compared} checkpoints={checkpoints} competing-queued-denied=true primary-preserved=true legal-new-owner=true old-late-denied=true old-exit-safe=true actual-assets=true actual-mail=true fresh-relogin=true");
+        println!(
+            "NATIVE_SELECTION_ONLINE_OWNER_TCP_CSHARP_PASS selections={selections} frames={compared} checkpoints={checkpoints} competing-queued-denied=true primary-preserved=true legal-new-owner=true old-late-denied=true old-exit-safe=true actual-assets=true actual-mail=true fresh-relogin=true"
+        );
         return;
     }
     if same_role_warm {
