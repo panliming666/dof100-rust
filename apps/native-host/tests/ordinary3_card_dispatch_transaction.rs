@@ -1702,6 +1702,177 @@ mod host_tcp {
     }
 
     #[test]
+    #[ignore = "actual source C37 full first/replay/late frames, native TCP disconnect and persistent restart; Actions only"]
+    fn actual_source_ordinary_three_loading_lifecycle_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let family = &game["OrdinaryThreeCardNetwork"]["LoadingLifecycle"];
+        let origin = &family["EntrySeed"];
+        let id = origin["SelectedId"].as_u64().unwrap() as u16;
+        let row = origin["Rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["Id"] == id)
+            .unwrap();
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let mut db = sql();
+        let store = Arc::new(store());
+        seed(
+            &mut db,
+            &account,
+            &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+        );
+        let now = family["Now"].as_u64().unwrap();
+        let clock = Arc::new(Clock(AtomicU64::new(now)));
+        let pending = Arc::new(PendingLogins::default());
+        let auth = AuthService::new(store.clone(), pending.clone());
+        let start = || {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let host = NativeGameServer::start_with_clock(
+                listener,
+                store.clone(),
+                pending.clone(),
+                NativeGameConfig {
+                    public_address: Ipv4Addr::LOCALHOST,
+                    relay_port: 20181,
+                    roster_slots: 50,
+                },
+                clock.clone(),
+            )
+            .unwrap();
+            (address, host)
+        };
+        let steps = family["Steps"].as_array().unwrap();
+        let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+        let (address, host) = start();
+        let (mut peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+        let mut killed = 0;
+        let mut load_count = 0;
+        let mut reject_count = 0;
+        let expected_frames = |step: &Value| {
+            step["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                .collect::<Vec<_>>()
+        };
+        for step in steps.iter().skip(1) {
+            let name = step["Name"].as_str().unwrap();
+            let op = step["Opcode"].as_u64().unwrap() as u16;
+            let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+            let before = read_row(&mut db, id);
+            let revision = store.account_snapshot(&account.id).unwrap().revision;
+            let before_doc = document(&mut db);
+            if name == "send-fault" {
+                // The source deliberately rejects the N30 write after ACK37.
+                // The production TCP peer instead disappears on the observed ACK;
+                // the OS may already have queued N30, so this is not an exact
+                // duplicate of the deterministic source write failure.
+                assert_eq!(step["Rejected"], 1);
+                assert_eq!(step["Error"], "IOException");
+                peer.send(37, &[]);
+                let ack = peer.read();
+                assert_eq!(packet_key(&ack), (1, 37));
+                assert_eq!(&ack[16..], &[1]);
+                peer.stream.shutdown(std::net::Shutdown::Both).unwrap();
+                drop(peer);
+                host.stop();
+                assert_eq!(read_row(&mut db, id), before);
+                assert_eq!(
+                    store.account_snapshot(&account.id).unwrap().revision,
+                    revision
+                );
+                assert_eq!(document(&mut db), before_doc);
+                break;
+            }
+            let frames = peer.command(op, &body);
+            match op {
+                16 => {
+                    assert_eq!(
+                        require(&frames, 1, 16),
+                        require(&expected_frames(step), 1, 16)
+                    );
+                }
+                37 => {
+                    let expected = expected_frames(step);
+                    let frame_keys =
+                        |fs: &[Vec<u8>]| fs.iter().map(|f| packet_key(f)).collect::<Vec<_>>();
+                    assert_eq!(frame_keys(&frames), frame_keys(&expected), "{name}");
+                    for f in &expected {
+                        let (class, opcode) = packet_key(f);
+                        assert_eq!(
+                            require(&frames, class, opcode),
+                            &f[16..],
+                            "{name} C/N{class}:{opcode}"
+                        );
+                    }
+                    assert_eq!(read_row(&mut db, id), before, "{name}");
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        revision,
+                        "{name}"
+                    );
+                    assert_eq!(document(&mut db), before_doc, "{name}");
+                    if require(&frames, 1, 37) == [1] {
+                        load_count += 1;
+                    } else {
+                        reject_count += 1;
+                        assert_eq!(require(&frames, 1, 37), &[0, 20, 0]);
+                    }
+                }
+                39 => {
+                    require(&frames, 0, 38);
+                    require(&frames, 0, 37);
+                    killed += 1;
+                }
+                42 => {
+                    assert_eq!(require(&frames, 1, 42)[0], 1);
+                }
+                45 => {
+                    assert_eq!(
+                        require(&frames, 1, 45),
+                        require(&expected_frames(step), 1, 45)
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(killed, family["Killed"].as_u64().unwrap());
+        assert_eq!(load_count, 5);
+        assert_eq!(reject_count, 3);
+        let (address, host) = start();
+        let (mut peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+        let before = read_row(&mut db, id);
+        let revision = store.account_snapshot(&account.id).unwrap().revision;
+        let before_doc = document(&mut db);
+        let frames = peer.command(37, &[]);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(require(&frames, 1, 37), &[0, 20, 0]);
+        let last = steps.last().unwrap();
+        assert_eq!(last["Name"], "restart-stale-load");
+        assert_eq!(
+            require(&expected_frames(last), 1, 37),
+            require(&frames, 1, 37)
+        );
+        assert_eq!(read_row(&mut db, id), before);
+        assert_eq!(
+            store.account_snapshot(&account.id).unwrap().revision,
+            revision
+        );
+        assert_eq!(document(&mut db), before_doc);
+        drop(peer);
+        host.stop();
+        println!(
+            "NATIVE_ORDINARY_LOAD_LIFECYCLE_TCP_PASS kills={killed} successful-loads={load_count} stale-loads={} complete-source-frame-parity=true persistent-unchanged=true source-N30-fault=true TCP-disconnect-after-ACK=true restart-stale-rejected=true",
+            reject_count + 1
+        );
+    }
+
+    #[test]
     #[ignore = "actual pinned source directory plus live dungeon5 full TCP path and MySQL authority; Actions only"]
     fn actual_source_dungeon_five_complete_tcp() {
         run_source_dungeon_base(5, 50, 8);
