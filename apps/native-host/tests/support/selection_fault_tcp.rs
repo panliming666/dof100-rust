@@ -140,6 +140,36 @@ fn actual_csharp_selection_remaining_faults_native_tcp() {
         .unwrap();
     assert_eq!(cases.len(), 3);
     for case in cases {
+        if case["Stage"] == "Perks" {
+            let row: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
+            assert_eq!(
+                row.state().unwrap()["gm_room_fatigue"],
+                serde_json::json!({"extra":32,"baseLeft":156})
+            );
+            let guard =
+                dof100_native_host::town_entry::validate_ordinary_entry_character_with_switch;
+            assert!(
+                guard(&row).is_ok(),
+                "original successful native Perks ledger admitted"
+            );
+            for invalid in [
+                serde_json::json!("bad"),
+                serde_json::json!({"extra":"32","baseLeft":156}),
+                serde_json::json!({"extra":157,"baseLeft":156}),
+                serde_json::json!({"extra":32,"baseLeft":-1}),
+                serde_json::json!({"extra":32,"baseLeft":156,"spentAboveLimit":-1}),
+                serde_json::json!({"extra":32,"baseLeft":156,"unimplemented":true}),
+            ] {
+                let mut malformed = row.clone();
+                let mut state = malformed.state().unwrap();
+                state["gm_room_fatigue"] = invalid;
+                malformed.state_json = state.to_string();
+                assert!(
+                    guard(&malformed).is_err(),
+                    "unsupported fatigue ledger remains refused"
+                );
+            }
+        }
         run(case);
     }
 }
