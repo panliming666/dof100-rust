@@ -648,8 +648,8 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
         let expected_physical: CharacterRecord =
             serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
         let eligible = case["MasteryEligible"].as_bool().unwrap();
-        let seed = case["Seed"].as_u64().unwrap();
-        assert_eq!(eligible, seed == 5, "{}", case["Name"]);
+        let fixture_variant = case["Seed"].as_u64().unwrap();
+        assert_eq!(eligible, fixture_variant == 5, "{}", case["Name"]);
         if expected.level == 100 {
             mastery_boundaries.push((eligible, failed));
         }
