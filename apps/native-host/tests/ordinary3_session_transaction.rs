@@ -97,7 +97,23 @@ fn seed(sql: &mut Conn, account: &AccountRecord, case: &Value) {
     foreign.name = "ordinary-foreign".to_owned();
     foreign.slot = 0;
     assert_ne!(foreign.id, physical.id);
-    for (ordinal, character) in [&physical, &foreign].into_iter().enumerate() {
+    let mut roles: Vec<CharacterRecord> = case
+        .get("SourceOwnerRoster")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .map(|row| serde_json::from_value(row.clone()).unwrap())
+                .collect()
+        })
+        .unwrap_or_else(|| vec![physical.clone()]);
+    assert!(roles.iter().any(|row| row == &physical));
+    assert!(
+        roles
+            .iter()
+            .all(|row| row.account_id == physical.account_id && row.id != foreign.id)
+    );
+    roles.push(foreign);
+    for (ordinal, character) in roles.iter().enumerate() {
         sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ordinal,:record)",params!{"id"=>character.id,"owner"=>&character.account_id,"slot"=>character.slot,"name"=>&character.name,"ordinal"=>ordinal as i32,"record"=>serde_json::to_string(character).unwrap()}).unwrap();
     }
     sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:world WHERE singleton=1",params!{"revision"=>case["BeforeRevision"].as_i64().unwrap(),"world"=>case["BeforeWorld"].to_string()}).unwrap();
@@ -771,7 +787,7 @@ fn actual_csharp_ordinary_three_pickup_stale_selected_rejection_keeps_socket_and
     let cases = source["Game"]["OrdinaryThreePickupSelectedBoundaries"]["Cases"]
         .as_array()
         .unwrap();
-    assert_eq!(cases.len(), 4);
+    assert_eq!(cases.len(), 7);
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
     let metadata = &source["Game"]["OrdinaryThreeCombat"];
@@ -780,11 +796,13 @@ fn actual_csharp_ordinary_three_pickup_stale_selected_rejection_keeps_socket_and
     let mut count = 0;
     let mut early = 0;
     let mut wear_commits = 0;
-    let (mut stale, mut positive) = (0, 0);
+    let (mut stale, mut positive, mut raw_only, mut zero_to_positive) = (0, 0, 0, 0);
     for family in cases {
         for case in family["Commands"].as_array().unwrap() {
             assert_eq!(case["PhysicalBeforeRow"], case["PhysicalAfterRow"]);
             assert_eq!(case["RuntimeBefore"], case["RuntimeAfter"]);
+            assert_eq!(case["RawMatchesCurrent"], false);
+            assert_eq!(case["BeforeRevision"], case["AfterRevision"]);
             assert!(
                 case["Frames"].as_array().unwrap().iter().any(|frame| {
                     let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
@@ -805,6 +823,30 @@ fn actual_csharp_ordinary_three_pickup_stale_selected_rejection_keeps_socket_and
                 serde_json::from_value(case["SelectedBefore"].clone()).unwrap();
             let physical_before: CharacterRecord =
                 serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+            if case["RawOnly"] == true {
+                let current: CharacterRecord =
+                    serde_json::from_value(case["CurrentBeforeRow"].clone()).unwrap();
+                assert_eq!(current.state().unwrap(), selected_before.state().unwrap());
+                assert_ne!(current.state_json, selected_before.state_json);
+                raw_only += 1;
+            }
+            if case["ZeroToPositivePool"] == true {
+                let current: CharacterRecord =
+                    serde_json::from_value(case["CurrentBeforeRow"].clone()).unwrap();
+                assert_eq!(physical_before.state_json, selected_before.state_json);
+                assert_ne!(
+                    current.state().unwrap()["inventory"],
+                    selected_before.state().unwrap()["inventory"]
+                );
+                assert!(
+                    current.state().unwrap()["inventory"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r[1] == 3033 && r[2] == 23)
+                );
+                zero_to_positive += 1;
+            }
             if case["Kind"] == "gold-first" && case["StaleSelectedSetup"] == true {
                 assert_ne!(
                     selected_before.state().unwrap()["gold"],
@@ -938,10 +980,11 @@ fn actual_csharp_ordinary_three_pickup_stale_selected_rejection_keeps_socket_and
             count += 1;
         }
     }
-    assert_eq!(count, 8);
+    assert_eq!(count, 14);
     assert_eq!((stale, positive), (4, 4));
+    assert_eq!((raw_only, zero_to_positive), (4, 2));
     assert_eq!(early, 0);
     println!(
-        "NATIVE_ORDINARY3_PICKUP_SELECTED_TRANSACTION_PASS cases={count} stale-wallet={stale} positive3033={positive} N38-before-XP={early} wear-commits={wear_commits} source-revisions=exact full-wire=true logical-selected-physical-SQL=separate"
+        "NATIVE_ORDINARY3_PICKUP_SELECTED_TRANSACTION_PASS cases={count} stale-wallet={stale} positive3033={positive} raw-only={raw_only} zero-to-positive={zero_to_positive} N38-before-XP={early} wear-commits={wear_commits} source-revisions=exact full-wire=true logical-selected-physical-SQL=separate"
     );
 }

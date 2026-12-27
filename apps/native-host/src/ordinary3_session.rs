@@ -288,7 +288,17 @@ fn selected_authority(
         .ok_or(StoreError::InvalidRecord)?
         .remove("gold");
     if expected != actual {
-        return Err(StoreError::InvalidRecord);
+        // A peer may have made the pool positive while Selected still holds
+        // the old physical bag. This is only formula admission: C43 still
+        // checks the exact projected current string before any SQL save.
+        let mut unprojected = physical.state()?;
+        unprojected
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .remove("gold");
+        if unprojected != actual {
+            return Err(StoreError::InvalidRecord);
+        }
     }
     Ok(physical.clone())
 }
