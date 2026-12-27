@@ -169,7 +169,12 @@ internal static class NativeFirstBranchOracle
                     if(ok&&name.Contains("actual")&&!frames.Any(p=>p[0]==0&&Op(p)==1331))throw new InvalidDataException("Original real branch role change must refresh Adventure");
                     if(ok&&name.Contains("repeat")&&frames.Length!=5)throw new InvalidDataException("Original idempotent branch no Adventure refresh");
                 }
-                steps.Add(new{Name=name,Opcode=op,Body=body,SqlFault=fault,Success=ok,Stale=stale,BeforeRole=before,AfterRole=Physical(sql,role.Id),BeforeSibling=sib,AfterSibling=Physical(sql,sibling.Id),BeforeRevision=rev,AfterRevision=Revision(sql),BeforeGlobals=world,AfterGlobals=World(sql),BeforeDocuments=docs,AfterDocuments=Docs(sql),Frames=frames});
+                var actualStore=(CharStore)typeof(GameServer).GetField("_store",Private)!.GetValue(host)!;
+                var file=typeof(CharStore).GetField("_file",Private)!.GetValue(actualStore)!;
+                var memoryRow=((IEnumerable<CharRow>)file.GetType().GetProperty("Characters")!.GetValue(file)!).Single(r=>r.Id==role.Id);
+                bool rawMatch=actor.Selected?.StateJson==memoryRow.StateJson;
+                if(ok&&op==1880&&name.Contains("actual")&&!rawMatch)throw new InvalidDataException("Actual source Arad raw Selected must match in-memory logical FileDb after branch");
+                steps.Add(new{Name=name,Opcode=op,Body=body,SqlFault=fault,Success=ok,Stale=stale,BeforeRole=before,AfterRole=Physical(sql,role.Id),BeforeSibling=sib,AfterSibling=Physical(sql,sibling.Id),BeforeRevision=rev,AfterRevision=Revision(sql),BeforeGlobals=world,AfterGlobals=World(sql),BeforeDocuments=docs,AfterDocuments=Docs(sql),SelectedAfter=actor.Selected,FileLogicalMatches=rawMatch,Frames=frames});
             }
             try
             {

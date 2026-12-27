@@ -30,6 +30,38 @@ impl NativeMysqlStore {
         was_online: bool,
         region: u8,
     ) -> Result<PreparedAradOverview, StoreError> {
+        self.prepare_arad_overview_inner(expected, None, now, was_online, region)
+    }
+
+    /// The source in-memory FileDb keeps the positive fixed-material
+    /// projection; only its durable copy strips those rows. AradAction
+    /// compares Selected with that logical raw row, not the SQL shape or
+    /// the hidden revision (identical projected balances remain identical).
+    pub fn prepare_arad_overview_selected(
+        &self,
+        expected_physical: &CharacterRecord,
+        expected_logical: &CharacterRecord,
+        now: i64,
+        was_online: bool,
+        region: u8,
+    ) -> Result<PreparedAradOverview, StoreError> {
+        self.prepare_arad_overview_inner(
+            expected_physical,
+            Some(expected_logical),
+            now,
+            was_online,
+            region,
+        )
+    }
+
+    fn prepare_arad_overview_inner(
+        &self,
+        expected: &CharacterRecord,
+        logical: Option<&CharacterRecord>,
+        now: i64,
+        was_online: bool,
+        region: u8,
+    ) -> Result<PreparedAradOverview, StoreError> {
         let invalid = || StoreError::InvalidRecord;
         let catalog = AradCatalog::pinned()?;
         let mut sql = Self::connection(&self.config)?;
@@ -65,6 +97,18 @@ impl NativeMysqlStore {
             return Err(StoreError::RevisionConflict);
         }
         let mut globals: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        if let Some(logical) = logical {
+            let view = NativeAccountSnapshot {
+                revision,
+                globals: globals.clone(),
+                account: account.clone(),
+                characters: characters.clone(),
+            };
+            let actual_logical = crate::selection_switch::source_selected_runtime(&view, actual)?;
+            if actual_logical != *logical {
+                return Err(StoreError::RevisionConflict);
+            }
+        }
         let prior_globals = globals.clone();
         let previous = globals
             .get("AdventureAccounts")

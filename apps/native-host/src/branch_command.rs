@@ -235,9 +235,10 @@ pub fn publish_adventure(
         return Ok(());
     }
     let logical = source_selected_runtime(snapshot, row).map_err(io::Error::other)?;
-    // Original AradAction compares the raw cached role to the physical row.
-    // A nonzero fixed-material logical projection legitimately declines.
-    match store.prepare_arad_overview(&logical, now, true, 0) {
+    // The source's in-memory FileDb keeps the logical fixed-material
+    // rows while physical SQL strips them. Verify the matching projection
+    // at the actual Arad save lock, never mistake the shapes for staleness.
+    match store.prepare_arad_overview_selected(row, &logical, now, true, 0) {
         Ok(prepared) => {
             *snapshot = prepared.snapshot;
             for op in [1880, 1879] {

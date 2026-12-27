@@ -397,6 +397,14 @@ fn check_step(
         assert_eq!(before.revision, after.revision);
     }
     if label.contains("actual") {
+        assert_eq!(step["FileLogicalMatches"], true);
+        let logical =
+            dof100_native_host::selection_switch::source_selected_runtime(&after, actual).unwrap();
+        same_row(
+            &logical,
+            row(&step["SelectedAfter"]),
+            "actual in-memory source Arad projection",
+        );
         let state = actual.state().unwrap();
         assert_eq!(state["grow_type"], 1);
         assert_eq!(state["sp_spent"], 0);
