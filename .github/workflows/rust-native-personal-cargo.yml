@@ -1,7 +1,7 @@
 name: Native personal cargo source parity
 on:
   push:
-    branches: ['feat/prd-m2-personal-cargo', 'feat/prd-m2-personal-gear']
+    branches: ['feat/prd-m2-personal-cargo', 'feat/prd-m2-personal-gear', 'feat/prd-m2-personal-expiry']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-personal-cargo-oracle/**'
@@ -69,7 +69,7 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_PERSONAL_CARGO_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/personal-cargo/source.json"
           dotnet run --project tools/csharp-personal-cargo-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_PERSONAL_CARGO_SOURCE_JSON" 2>&1 | tee artifacts/personal-cargo/source.log
-          grep -q 'CSHARP_PERSONAL_CARGO_SOURCE_PASS cases=28' artifacts/personal-cargo/source.log
+          grep -q 'CSHARP_PERSONAL_CARGO_SOURCE_PASS cases=46' artifacts/personal-cargo/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test personal_cargo_commands actual_csharp_personal_cargo_moves_through_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/personal-cargo/rust.log
           grep -q 'NATIVE_PERSONAL_CARGO_TCP_CSHARP_PASS' artifacts/personal-cargo/rust.log
           grep -q 'test result: ok. 1 passed' artifacts/personal-cargo/rust.log

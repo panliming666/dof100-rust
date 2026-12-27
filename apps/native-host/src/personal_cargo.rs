@@ -210,8 +210,12 @@ fn ordinary_gear(item: i64) -> bool {
     .contains(&(item as u32))
 }
 
+const PROTOTYPE_VOUCHER: i64 = 10302653;
+
 fn move_range(item: i64) -> Option<i32> {
-    if ordinary_gear(item) {
+    if item == PROTOTYPE_VOUCHER {
+        Some(65)
+    } else if ordinary_gear(item) {
         Some(9)
     } else {
         plain_range(item)
@@ -465,6 +469,51 @@ fn move_gear_attributes(state: &Value, next: &mut Value, from: i32, to: i32, now
     true
 }
 
+// Source MoveAdventureTimes reads the original expiry, not a newly stamped
+// bag slot. A legacy two-copy prototype can split one item even though new
+// grants have capacity 1. Both surviving copies retain the exact old
+// deadline, and an unstamped old copy remains unstamped.
+fn move_prototype_expiry(state: &Value, next: &mut Value, from: i32, to: i32, split: bool) -> bool {
+    const KEY: &str = "adventure_item_expiry";
+    if state.get(KEY).is_none() && next.get(KEY).is_none() {
+        return true;
+    }
+    let from = from.to_string();
+    let target = to.to_string();
+    let old = state
+        .get(KEY)
+        .and_then(Value::as_object)
+        .and_then(|map| map.get(&from))
+        .filter(|v| !v.is_null())
+        .cloned();
+    if next.get(KEY).is_none_or(Value::is_null) {
+        next[KEY] = serde_json::json!({});
+    }
+    let Some(map) = next[KEY].as_object_mut() else {
+        return false;
+    };
+    map.remove(&from);
+    if let Some(old) = old {
+        if !old.as_array().is_some_and(|v| {
+            v.len() == 2
+                && v[0].as_i64() == Some(PROTOTYPE_VOUCHER)
+                && v[1].as_i64().is_some_and(|end| end > 0)
+        }) {
+            return false;
+        }
+        if split {
+            map.insert(from, old.clone());
+        }
+        map.insert(target, old);
+    } else {
+        map.remove(&target);
+    }
+    if map.is_empty() {
+        next.as_object_mut().expect("object").remove(KEY);
+    }
+    true
+}
+
 pub fn plan_plain_move(
     snapshot: &crate::store::NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -481,8 +530,9 @@ pub fn plan_plain_move(
         return Ok(None);
     };
     let gear = start == 9;
+    let prototype = item == PROTOTYPE_VOUCHER;
     let count = i64::from(request.count);
-    if !(1..=i64::from(i32::MAX)).contains(&count) || (gear && count != 1) {
+    if !(1..=i64::from(i32::MAX)).contains(&count) || ((gear || prototype) && count != 1) {
         return Ok(None);
     }
     let state = crate::selection_switch::commit_view(snapshot, row)?;
@@ -543,6 +593,9 @@ pub fn plan_plain_move(
     {
         return Ok(None);
     }
+    if prototype && deposit && !allowed_bag(&state, item, source_slot) {
+        return Ok(None);
+    }
     let allowed = |slot| {
         if deposit {
             (0..=cargo_end).contains(&slot) && !crate::tutorial_flags::locked(&state, 131072 + slot)
@@ -551,7 +604,11 @@ pub fn plan_plain_move(
         }
     };
     let mut target_slot = i32::from(request.target);
-    let cap = if gear { 1 } else { i64::from(i32::MAX) };
+    let cap = if gear || prototype {
+        1
+    } else {
+        i64::from(i32::MAX)
+    };
     if request.target == u16::MAX {
         if let Some(r) = target
             .iter()
@@ -620,6 +677,22 @@ pub fn plan_plain_move(
     };
     if gear && !move_gear_attributes(&state, &mut next, from_key, to_key, now) {
         return Ok(None);
+    }
+    if prototype {
+        let bag_slot = if deposit { source_slot } else { target_slot };
+        let split = from.2 > count && old.is_none() && allowed_bag(&state, item, bag_slot);
+        if !move_prototype_expiry(&state, &mut next, from_key, to_key, split) {
+            return Ok(None);
+        }
+        let mut actual_bag = crate::tutorial_flags::inventory(&next, now);
+        let mut actual_cargo = rows(&next, now)?;
+        bag.sort_unstable();
+        cargo.sort_unstable();
+        actual_bag.sort_unstable();
+        actual_cargo.sort_unstable();
+        if actual_bag != bag || actual_cargo != cargo {
+            return Ok(None);
+        }
     }
     let character = crate::ordinary3_pickup::commit_candidate(snapshot, row, next, now)?;
     Ok(Some(PersonalMove {

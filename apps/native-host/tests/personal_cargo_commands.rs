@@ -75,6 +75,7 @@ fn actual_csharp_personal_cargo_moves_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_PERSONAL_CARGO_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 46);
     let name = std::env::var("RUST_PERSONAL_CARGO_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_personal_rust_")
@@ -193,7 +194,11 @@ fn actual_csharp_personal_cargo_moves_through_tcp() {
             assert_eq!(dof100_wire::checksum(&got[11..]).to_le_bytes(), got[7..11]);
             compared += 1;
         }
-        if case["Name"] == "gear-deposit-stale-count" {
+        if case["Name"] == "gear-deposit-stale-count"
+            || case["Name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("prototype-"))
+        {
             stream
                 .set_read_timeout(Some(Duration::from_millis(300)))
                 .unwrap();
@@ -231,6 +236,6 @@ fn actual_csharp_personal_cargo_moves_through_tcp() {
     }
     drop(stream);
     server.stop();
-    assert!(compared >= 30);
+    assert!(compared >= 89);
     println!("NATIVE_PERSONAL_CARGO_TCP_CSHARP_PASS frames={compared}");
 }
