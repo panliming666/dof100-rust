@@ -4,7 +4,10 @@
 use crate::{
     selection_switch::commit_projection,
     skills::{NativeTpCatalog, learned_skills, normalized_grow},
-    store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
+    store::{
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
+    },
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_domain::native_skill_source_metadata::original_skill_source_metadata;
@@ -213,6 +216,26 @@ pub fn plan(
 pub struct SkillEditResult {
     pub ack: Vec<u8>,
     pub saved: Option<PreparedSessionCommand>,
+}
+
+impl SkillEditResult {
+    // One ACK is the sole source send boundary. Candidate SQL and the live
+    // row/roster are published before attempting it; a transport failure
+    // must not undo the committed edit or leave the session on the old row.
+    pub fn publish(
+        self,
+        selected: &mut Option<CharacterRecord>,
+        owner_snapshot: &mut Option<NativeAccountSnapshot>,
+        roster: &mut Vec<CharacterRecord>,
+        send: impl FnOnce(&[u8]) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        if let Some(saved) = self.saved {
+            *selected = Some(saved.character);
+            *roster = saved.snapshot.characters.clone();
+            *owner_snapshot = Some(saved.snapshot);
+        }
+        send(&self.ack)
+    }
 }
 
 pub fn execute(

@@ -1971,12 +1971,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         (now / 1000) as i64,
                     )
                     .map_err(db)?;
-                    if let Some(saved) = result.saved {
-                        session.selected = Some(saved.character);
-                        session.owner_snapshot = Some(saved.snapshot.clone());
-                        session.roster = saved.snapshot.characters;
-                    }
-                    send(&mut writer, 1, packet.key.opcode, &result.ack)?;
+                    result.publish(
+                        &mut session.selected,
+                        &mut session.owner_snapshot,
+                        &mut session.roster,
+                        |ack| send(&mut writer, 1, packet.key.opcode, ack),
+                    )?;
                 }
                 485 if packet.body.first() != Some(&1) && session.selected.is_some() => {
                     let row = session.selected.as_ref().expect("selected skill panel");
