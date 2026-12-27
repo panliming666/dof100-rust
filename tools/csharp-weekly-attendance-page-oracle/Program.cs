@@ -33,7 +33,7 @@ foreach(var entry in new[]{("fresh",new[]{16,17}),("ready",new[]{24}),("makeup",
     var rows=roles[owner]=new List<CharRow>();
     for(int slot=0;slot<entry.Item2.Length;slot++)
     {
-        int level=entry.Item2[slot];var row=store.CreateCharacter(owner,$"{owner[..Math.Min(3,owner.Length)]}{slot}",0,slot,0)??throw new InvalidDataException("Source role");
+        int level=entry.Item2[slot];var row=store.CreateCharacter(owner,$"周签{roles.Count:D2}{slot:D2}",0,slot,0)??throw new InvalidDataException("Source role "+owner+"/"+slot);
         var state=JsonNode.Parse(row.StateJson)!.AsObject();state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();state["gold"]=0;state["inventory"]=new JsonArray();state["level"]=level;state["exp"]=CharStore.TotalExpForLevel(level);rows.Add((CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),level])??throw new InvalidDataException("Source role save"));
     }
 }
