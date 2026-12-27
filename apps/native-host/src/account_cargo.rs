@@ -333,11 +333,18 @@ pub fn execute_capacity(
         Ok(None) | Err(StoreError::InvalidRecord) => return Ok(reject()),
         Err(error) => return Err(error),
     };
-    let prepared =
-        match store.save_native_world_stage(&snapshot, &plan.character, &plan.globals, true) {
-            Ok(saved) => saved,
-            Err(_) => return Ok(reject()),
-        };
+    // The original no-Cera-delta capacity commit still reconciles historical
+    // wallets in the same durable world transaction. A separately admitted
+    // isolated legacy gold-only plan must retain its existing guard and mode.
+    let saved = if crate::legacy_fixed::blocked(&snapshot.globals, &row.account_id) {
+        store.save_native_world_stage(&snapshot, &plan.character, &plan.globals, true)
+    } else {
+        store.save_native_account_capacity_stage(&snapshot, &plan.character, &plan.globals)
+    };
+    let prepared = match saved {
+        Ok(saved) => saved,
+        Err(_) => return Ok(reject()),
+    };
     let bag = crate::inventory::main_bag_body(&prepared.snapshot, &prepared.character, now)?;
     let cargo = account_cargo_body(&prepared.snapshot, &prepared.character, now)?;
     Ok(CapacityResult {

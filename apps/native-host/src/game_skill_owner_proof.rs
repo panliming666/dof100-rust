@@ -367,3 +367,6 @@ fn actual_csharp_skill_edit_matrix_and_retired_native_tcp() {
         cases.len()
     );
 }
+
+#[path = "capacity_wallet_cas_proof.rs"]
+mod capacity_wallet_cas_proof;
