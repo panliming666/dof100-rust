@@ -8,7 +8,7 @@ internal static class NativeRoomLoadingOracle
 {
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     internal const int Count=43;
-    private static object View(GameSession s)=>new{
+    internal static object View(GameSession s)=>new{
         s.Phase,s.DungeonId,s.DungeonDifficulty,s.MapId,s.Room,PendingRoom=s.PendingRoom is {} p?new uint[]{p.X,p.Y,p.Map}:null,
         LoadedRooms=s.LoadedRooms.Select(p=>new uint[]{p.Key.X,p.Key.Y,p.Value}).ToArray(),
         DungeonEnteredAtTicks=s.DungeonEnteredAt.UtcTicks,RoomKills=s.RoomKills.Order().ToArray(),
