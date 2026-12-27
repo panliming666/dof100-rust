@@ -367,3 +367,6 @@ fn actual_csharp_skill_edit_matrix_and_retired_native_tcp() {
         cases.len()
     );
 }
+
+#[path = "second_notice_proof.rs"]
+mod second_notice_proof;
