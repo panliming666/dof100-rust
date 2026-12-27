@@ -6,10 +6,11 @@
 use crate::{
     adventure_session::{AdventureCommandContext, AdventureSession, after_tutorial_command},
     mailbox::prepare_mail,
+    ordinary3_combat::{LootItem, OrdinaryCombatContext, plan39_with_outcome},
     room_loading::RoomRuntime,
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
     town_entry::EntryPacket,
-    tutorial_combat::expert_level_packet,
+    tutorial_combat::{CombatEntropy, expert_level_packet},
 };
 use serde_json::Value;
 
@@ -27,6 +28,116 @@ pub struct OrdinaryNetworkContext<'a> {
     pub core_mastery_experience: Option<u64>,
     /// Original timed Arad refresh is a separate authority path.
     pub arad_refresh_at: i64,
+}
+
+/// Outcomes of the two independent original saves, supplied by the service
+/// after actual SQL. A rejected experience save aborts DispatchAsync; a
+/// rejected durability commit is caught by the source and Core continues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CombatSaveBoundary {
+    ExperienceRejected,
+    WearRejected,
+    Committed,
+}
+pub struct CombatBoundaryPlan {
+    pub character: CharacterRecord,
+    pub globals: Value,
+    pub runtime: RoomRuntime,
+    pub packets: Vec<EntryPacket>,
+    pub last_mastery_experience: Option<u64>,
+    pub core_completed: bool,
+    /// Exact low-level experience-only SaveRosterRow candidate. Wear has its
+    /// own CommitCharacterState candidate and never joins this write.
+    pub experience_candidate: Option<CharacterRecord>,
+    pub wear_candidate: Option<CharacterRecord>,
+}
+/// Plan the already-published prefix and surviving state at a C39 save
+/// boundary. The ordinary base scope has no accepted objective/event writers;
+/// their earlier source side effects must be added before expanding admission.
+pub fn combat_save_boundary(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryCombatContext<'_>,
+    loot: &[LootItem],
+    outcome: CombatSaveBoundary,
+) -> Result<CombatBoundaryPlan, StoreError> {
+    let no_wear = OrdinaryCombatContext {
+        runtime: context.runtime,
+        current_owner: context.current_owner,
+        battle_pass_open: context.battle_pass_open,
+        now: context.now,
+        wear: CombatEntropy {
+            weapon_roll: 1,
+            armor_roll: 1,
+            armor_part_roll: 0,
+        },
+        equipment_percent: context.equipment_percent,
+        world_percent: context.world_percent,
+    };
+    let experience = plan39_with_outcome(snapshot, row, body, &no_wear, loot)?;
+    let Some(experience_packet) = experience
+        .packets
+        .iter()
+        .position(|packet| packet.class == 0 && packet.opcode == 37)
+    else {
+        if outcome != CombatSaveBoundary::Committed {
+            return Err(StoreError::InvalidRecord);
+        }
+        return Ok(CombatBoundaryPlan {
+            character: experience.character,
+            globals: experience.globals,
+            runtime: experience.runtime,
+            packets: experience.packets,
+            last_mastery_experience: experience.last_mastery_experience,
+            core_completed: true,
+            experience_candidate: None,
+            wear_candidate: None,
+        });
+    };
+    let experience_candidate = (row.level < 100).then(|| experience.character.clone());
+    if outcome == CombatSaveBoundary::ExperienceRejected {
+        // CreditMaxLevelAdventure is a different source writer and failure
+        // contract; this AddExp rejection path deliberately covers <100 only.
+        if row.level >= 100 {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut runtime = context.runtime.clone();
+        runtime.kills = experience.runtime.kills;
+        runtime.ground_drops = experience.runtime.ground_drops;
+        return Ok(CombatBoundaryPlan {
+            character: row.clone(),
+            globals: snapshot.globals.clone(),
+            runtime,
+            packets: experience
+                .packets
+                .into_iter()
+                .take(experience_packet)
+                .collect(),
+            last_mastery_experience: None,
+            core_completed: false,
+            experience_candidate,
+            wear_candidate: None,
+        });
+    }
+    let complete = plan39_with_outcome(snapshot, row, body, context, loot)?;
+    let wear_candidate =
+        (complete.character != experience.character).then(|| complete.character.clone());
+    let result = if outcome == CombatSaveBoundary::WearRejected {
+        experience
+    } else {
+        complete
+    };
+    Ok(CombatBoundaryPlan {
+        character: result.character,
+        globals: result.globals,
+        runtime: result.runtime,
+        packets: result.packets,
+        last_mastery_experience: result.last_mastery_experience,
+        core_completed: true,
+        experience_candidate,
+        wear_candidate,
+    })
 }
 pub struct OrdinaryNetworkPlan {
     pub character: CharacterRecord,

@@ -3,7 +3,9 @@ use dof100_native_host::{
     adventure_session::{AdventureProgress, AdventureSession},
     journey::{JourneyContext, JourneyFact, NativeJourneyCatalog},
     ordinary3_combat::{LootItem, OrdinaryCombatContext, plan39_with_outcome},
-    ordinary3_network::{OrdinaryNetworkContext, after_core},
+    ordinary3_network::{
+        CombatSaveBoundary, OrdinaryNetworkContext, after_core, combat_save_boundary,
+    },
     ordinary3_pickup::{OrdinaryPickupContext, plan43_grant},
     room_loading::RoomRuntime,
     store::{AccountRecord, CharacterRecord, NativeAccountSnapshot},
@@ -44,6 +46,166 @@ fn frames_match(packets: &[EntryPacket], frames: &[Value]) -> bool {
                 encoded == frame
             }
         })
+}
+
+#[test]
+#[ignore = "actual original selective AddExp/CombatWear role and world SQL failures; Actions only"]
+fn actual_csharp_ordinary_three_experience_wear_independent_failures_and_replays() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let families = source["Game"]["OrdinaryThreeNetworkFailures"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(families.len(), 4);
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let metadata = &source["Game"]["OrdinaryThreeCombat"];
+    let mut count = 0;
+    let mut experience_faults = 0;
+    let mut wear_faults = 0;
+    let mut repeats = 0;
+    for family in families {
+        let cases = family["Commands"].as_array().unwrap();
+        assert_eq!(cases.len(), 2);
+        for (index, case) in cases.iter().enumerate() {
+            let row: CharacterRecord =
+                serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+            let expected: CharacterRecord =
+                serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+            let runtime: RoomRuntime =
+                serde_json::from_value(case["RuntimeBefore"].clone()).unwrap();
+            let expected_runtime: RoomRuntime =
+                serde_json::from_value(case["RuntimeAfter"].clone()).unwrap();
+            let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+            let loot: Vec<LootItem> = serde_json::from_value(case["ObservedLoot"].clone()).unwrap();
+            let snapshot = NativeAccountSnapshot {
+                revision: 0,
+                account: account.clone(),
+                globals: case["BeforeWorld"].clone(),
+                characters: serde_json::from_value(case["SourceOwnerRoster"].clone()).unwrap(),
+            };
+            let start = case["Now"].as_i64().unwrap();
+            let end = case["ClockAfter"].as_i64().unwrap();
+            assert!((start..=start + 60).contains(&end));
+            let old = &case["AdventureBefore"];
+            let mut cache = AdventureSession::from_snapshot(&snapshot, row.id, start).unwrap();
+            cache.owner = old["AdventureOwner"].as_u64().unwrap().try_into().unwrap();
+            cache.day = old["AdventureDay"].as_i64().unwrap().try_into().unwrap();
+            cache.progress = serde_json::from_value(old["Adventure"].clone()).unwrap();
+            cache.last_mastery_experience = old["LastMasteryExperience"].as_u64().unwrap();
+            cache.mastery_level = old["ChallengeMasteryLevel"]
+                .as_u64()
+                .unwrap()
+                .try_into()
+                .unwrap();
+            let fault = index == 0;
+            let field = case["Field"].as_str().unwrap();
+            let outcome = if !fault {
+                CombatSaveBoundary::Committed
+            } else if field == "exp" {
+                CombatSaveBoundary::ExperienceRejected
+            } else {
+                CombatSaveBoundary::WearRejected
+            };
+            let mut sample = None;
+            let matched=(start..=end).any(|now|CombatEntropy::legal_outcomes().any(|wear|{
+                let core=combat_save_boundary(&snapshot,&row,&body,&OrdinaryCombatContext{runtime:&runtime,current_owner:case["CurrentOwner"].as_bool().unwrap(),battle_pass_open:case["BattlePassOpen"].as_bool().unwrap(),now,wear,equipment_percent:metadata["Scales"]["Equipment"].as_i64().unwrap() as i32,world_percent:metadata["Scales"]["World"].as_i64().unwrap() as i32},&loot,outcome).unwrap();
+                if fault&&field=="durability"&&core.wear_candidate.is_none(){return false;}
+                let mut actual_row=core.character.clone();let mut globals=core.globals.clone();let mut actual_cache=cache.clone();let mut packets=core.packets;
+                if core.core_completed {
+                    let next=NativeAccountSnapshot{revision:0,account:account.clone(),globals,characters:snapshot.characters.iter().map(|r|if r.id==actual_row.id{actual_row.clone()}else{r.clone()}).collect()};
+                    let post=after_core(&next,&actual_row,&OrdinaryNetworkContext{before:&row,runtime:&core.runtime,cache:&cache,mailbox:None,current_owner:case["CurrentOwner"].as_bool().unwrap(),opcode:39,now,guild:(0,0),core_mastery_experience:core.last_mastery_experience,arad_refresh_at:old["AradRefreshAt"].as_i64().unwrap()}).unwrap();
+                    actual_row=post.character;globals=post.globals;actual_cache=post.cache;packets.extend(post.packets);
+                }
+                let same=actual_row.state().unwrap()==expected.state().unwrap()&&core.runtime==expected_runtime&&native_world::normalized(globals.clone())==native_world::normalized(case["AfterWorld"].clone())&&frames_match(&packets,case["Frames"].as_array().unwrap())&&serde_json::to_value(&actual_cache.progress).unwrap()==case["AdventureAfter"]["Adventure"]&&u64::from(actual_cache.mastery_level)==case["AdventureAfter"]["ChallengeMasteryLevel"].as_u64().unwrap()&&actual_cache.last_mastery_experience==case["AdventureAfter"]["LastMasteryExperience"].as_u64().unwrap();
+                if sample.is_none(){sample=Some(serde_json::json!({"row":actual_row,"runtime":core.runtime,"world":globals,"cache":actual_cache.progress,"packets":packets.iter().map(|p|serde_json::json!([p.class,p.opcode,p.body])).collect::<Vec<_>>()}));}same
+            }));
+            assert!(
+                matched,
+                "actual ordinary3 {} SQL boundary {} expected-row={} expected-world={} expected-runtime={} frames={} candidate={sample:?}",
+                case["Target"],
+                case["Name"],
+                case["PhysicalAfterRow"],
+                case["AfterWorld"],
+                case["RuntimeAfter"],
+                case["Frames"]
+            );
+            let frames = case["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                .collect::<Vec<_>>();
+            let has = |opcode: u16| {
+                frames
+                    .iter()
+                    .any(|f| f[0] == 0 && u16::from_le_bytes(f[1..3].try_into().unwrap()) == opcode)
+            };
+            if fault {
+                assert_eq!(
+                    case["FaultAfter"].as_u64().unwrap(),
+                    case["FaultBefore"].as_u64().unwrap() + 1,
+                    "real selective trigger ran once before rollback"
+                );
+                assert!(has(38));
+                if field == "exp" {
+                    assert!(case["Failure"].as_str().is_some());
+                    assert!(!has(37));
+                    assert_eq!(
+                        expected.effective_experience().unwrap(),
+                        row.effective_experience().unwrap()
+                    );
+                    assert_eq!(expected_runtime.room_kills, runtime.room_kills);
+                    assert_eq!(expected_runtime.killed_by_map, runtime.killed_by_map);
+                    assert_eq!(expected_runtime.kills, runtime.kills + 1);
+                    experience_faults += 1;
+                } else {
+                    assert!(
+                        case["Failure"].is_null(),
+                        "CommitCharacterState catches durability SQL rejection and dispatch continues"
+                    );
+                    assert!(has(37));
+                    assert!(!has(14));
+                    assert!(
+                        expected.effective_experience().unwrap()
+                            > row.effective_experience().unwrap()
+                    );
+                    assert!(
+                        case["AfterRevision"].as_i64().unwrap()
+                            > case["BeforeRevision"].as_i64().unwrap()
+                    );
+                    wear_faults += 1;
+                }
+            } else {
+                assert!(case["Failure"].is_null());
+                assert_eq!(case["FaultBefore"], case["FaultAfter"]);
+                if field == "durability" {
+                    assert_eq!(frames.len(), 1);
+                    assert!(has(38));
+                    assert_eq!(
+                        expected.effective_experience().unwrap(),
+                        row.effective_experience().unwrap()
+                    );
+                } else {
+                    assert!(has(37));
+                    assert!(
+                        expected.effective_experience().unwrap()
+                            > row.effective_experience().unwrap()
+                    );
+                }
+                repeats += 1;
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(
+        (count, experience_faults, wear_faults, repeats),
+        (8, 2, 2, 4)
+    );
+    println!(
+        "NATIVE_ORDINARY3_NETWORK_FAILURE_CSHARP_PASS cases={count} AddExp-aborts={experience_faults} wear-caught={wear_faults} repeats={repeats}"
+    );
 }
 
 #[test]

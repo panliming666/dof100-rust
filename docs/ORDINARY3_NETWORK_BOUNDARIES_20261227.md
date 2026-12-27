@@ -21,3 +21,13 @@
 `GameServer.cs::DispatchTestSerializedAsync` 在 Core 返回后依序 ObserveTownTitle、UpdateTownRest、普通场景相关恢复、活动计时；跨100先 `EnsureLevel100MailAsync`，副职业等级变化再N205，然后共用 `SyncAdventureAfterCommandAsync`。C39/C43都使用该同一源后置方法，不存在教程专用的冒险团后置分支。纯装配可复用 `adventure_session::after_tutorial_command`，但必须比较实际完整派发帧、角色、邮箱和缓存后才开放范围。
 
 默认活动实际值随 Source case 导出；已启用且尚未实现的活动不能悄悄丢弃。Journey是C43核心内独立文档保存，先角色资产再Journey再ACK；不挪到全派发尾部。跨100邮件同样按原文档和角色保存边界处理，不并入C39经验/耐久的一次大事务。
+
+## 可用纯API及失败源入口
+
+`ordinary3_network::after_core(snapshot, committed_row, OrdinaryNetworkContext)` 只生成 Core 正常返回之后的后缀；context 带可信 now、原 before、更新后的 runtime、源缓存、邮箱视图、当前owner、opcode、guild、Core实际更新的mastery缓存和Arad到期时钟。返回角色、globals、缓存、独立邮箱候选及后置帧。到期Arad刷新、跨日或其它未覆盖条件继续保持单独准入；不把已有普通3有效帧后的错误换成全事务回滚。
+
+`combat_save_boundary(..., CombatSaveBoundary)` 按 `ExperienceRejected/WearRejected/Committed` 返回真实存活的角色、world、runtime、已发帧、`core_completed`，并分别给出经验和耐久候选。经验拒绝只覆盖源AddExp的低于100路径：前缀N38保留，后缀不执行，耐久候选为None（源尚未抽耐久）。耐久拒绝则使用已提交的无耐久变化结果，Core后续及完整派发后缀继续。该纯适配用于服务按实际SQL结果逐阶段推进，不代替真实数据库执行，也不允许从客户端包选择掉落或磨损随机数。
+
+`NativeOrdinaryThreeNetworkOracle.ReadFailures(...)` 输出 `Game.OrdinaryThreeNetworkFailures`：exp/durability各role/world两处真实选择性SQL触发器，4个family共8条失败/后续复报命令。触发器只匹配目标角色的exp或durability字段变化；不会提前误伤源冒险团写入。耐久维持原Random.Shared，从实际C4/C16/C37和六房可达清怪路径中搜索到真实保存尝试，不强制随机结果或伪造杀怪。独立MyISAM审计表只观察已触发而随业务InnoDB回滚消失的尝试；结束删除该审计及触发器。Source原保存路径、异常捕获和派发代码不变。
+
+Actions专项 `actual_csharp_ordinary_three_full_dispatch_mail_expert_adventure_and_pickup` 比对96条完整源命令，标记 `NATIVE_ORDINARY3_NETWORK_CSHARP_PASS`。`actual_csharp_ordinary_three_experience_wear_independent_failures_and_replays` 比对8条真实SQL故障及复报，标记 `NATIVE_ORDINARY3_NETWORK_FAILURE_CSHARP_PASS`。两项使用 `CSHARP_AUTH_SOURCE_JSON`、ignored和512MiB读界，全部编译/运行留给GitHub Actions。
