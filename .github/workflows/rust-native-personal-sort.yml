@@ -1,7 +1,7 @@
 name: Native personal sort source parity
 on:
   push:
-    branches: ['feat/prd-m2-personal-sort', 'integration/prd-wave3-candidate-*']
+    branches: ['feat/prd-m2-personal-sort', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-personal-sort-oracle/**'

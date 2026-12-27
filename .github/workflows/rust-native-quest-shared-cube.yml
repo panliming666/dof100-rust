@@ -2,7 +2,7 @@ name: Native quest shared cubes source parity
 
 on:
   push:
-    branches: ['feat/prd-quest-shared-cube-*']
+    branches: ['feat/prd-quest-shared-cube-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'

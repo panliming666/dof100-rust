@@ -1,7 +1,7 @@
 name: Native personal cargo source parity
 on:
   push:
-    branches: ['feat/prd-m2-personal-cargo', 'feat/prd-m2-personal-gear', 'feat/prd-m2-personal-expiry', 'integration/prd-wave3-candidate-*']
+    branches: ['feat/prd-m2-personal-cargo', 'feat/prd-m2-personal-gear', 'feat/prd-m2-personal-expiry', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-personal-cargo-oracle/**'

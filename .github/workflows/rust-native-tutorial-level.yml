@@ -2,7 +2,7 @@ name: Native tutorial level source parity
 
 on:
   push:
-    branches: ['feat/prd-tutorial-level-*', 'integration/prd-wave3-candidate-*']
+    branches: ['feat/prd-tutorial-level-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'

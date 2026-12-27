@@ -2,7 +2,7 @@ name: Native quest midline source parity
 
 on:
   push:
-    branches: ['feat/prd-quest-midlane-*']
+    branches: ['feat/prd-quest-midlane-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'

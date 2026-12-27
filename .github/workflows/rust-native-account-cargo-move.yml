@@ -1,7 +1,7 @@
 name: Native account cargo move source parity
 on:
   push:
-    branches: ['feat/prd-m2-account-items', 'feat/prd-m2-account-gold-boundary']
+    branches: ['feat/prd-m2-account-items', 'feat/prd-m2-account-gold-boundary', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-account-cargo-move-oracle/**'

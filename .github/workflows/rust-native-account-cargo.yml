@@ -1,7 +1,7 @@
 name: Native account cargo source parity
 on:
   push:
-    branches: ['feat/prd-m2-account-cargo', 'integration/prd-wave2-candidate-*', 'integration/prd-wave3-candidate-*']
+    branches: ['feat/prd-m2-account-cargo', 'integration/prd-wave2-candidate-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-account-cargo-oracle/**'

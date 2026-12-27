@@ -1,7 +1,7 @@
 name: Native amplify source parity
 on:
   push:
-    branches: ['ci/m4-amplify-random-*']
+    branches: ['ci/m4-amplify-random-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-amplify-oracle/**'

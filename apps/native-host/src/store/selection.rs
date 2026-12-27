@@ -347,8 +347,14 @@ impl NativeMysqlStore {
         }
         let globals = crate::quest_shared_cube::updated_globals(expected, &next.account_id, quest)?
             .ok_or(StoreError::InvalidRecord)?;
-        let result =
-            self.save_native_world_stage_inner(expected, before, next, &globals, true, true)?;
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
         Ok(PreparedSessionCommand {
             snapshot: result.snapshot,
             character: result.character,

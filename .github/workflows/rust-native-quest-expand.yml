@@ -2,7 +2,7 @@ name: Native quest expanded source parity
 
 on:
   push:
-    branches: ['feat/prd-quest-expand-*']
+    branches: ['feat/prd-quest-expand-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'

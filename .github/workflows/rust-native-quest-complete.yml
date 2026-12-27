@@ -2,7 +2,7 @@ name: Native quest complete source parity
 
 on:
   push:
-    branches: ['feat/prd-quest-complete-*', 'integration/prd-wave3-candidate-*']
+    branches: ['feat/prd-quest-complete-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'

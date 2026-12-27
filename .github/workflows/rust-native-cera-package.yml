@@ -1,7 +1,7 @@
 name: Native cera-package source parity
 on:
   push:
-    branches: ['ci/m4-cera-package-*']
+    branches: ['ci/m4-cera-package-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-cera-package-oracle/**'

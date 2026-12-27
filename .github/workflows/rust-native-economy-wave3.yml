@@ -1,7 +1,7 @@
 name: Native economy third wave integration
 on:
   push:
-    branches: ['ci/economy-wave3-*', 'integration/prd-wave3-candidate-*']
+    branches: ['ci/economy-wave3-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/**'
