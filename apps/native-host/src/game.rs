@@ -324,6 +324,7 @@ struct Session {
     roster: Vec<CharacterRecord>,
     roster_authority: BTreeMap<u16, crate::selection_session::RequestedRoster>,
     selected: Option<CharacterRecord>,
+    selected_resume_view: Option<crate::town_movement::resume::SelectedResumeView>,
     journey_shown: Option<crate::journey::JourneyView>,
     weekly_clock: Option<crate::weekly_attendance::WeekClock>,
     journey_sample: Option<(u16, i64, i64)>,
@@ -936,10 +937,30 @@ fn town_resume_authority(services: &Services) -> crate::town_movement::ResumeAut
     }
 }
 
+fn cache_selected_resume_view(
+    session: &mut Session,
+    snapshot: &crate::store::NativeAccountSnapshot,
+) {
+    session.selected_resume_view = session.selected.as_ref().and_then(|row| {
+        crate::town_movement::resume::SelectedResumeView::capture(snapshot, row)
+            .ok()
+            .flatten()
+    });
+}
 fn adopt_town_resume(session: &mut Session, state: &crate::town_movement::resume::State) {
     session.room_runtime.in_login_room = state.runtime.in_login_room;
     session.room_runtime.seria_entry_town = state.runtime.seria_entry_town;
-    if session.selected != state.selected {
+    let unchanged_logical = session
+        .selected
+        .as_ref()
+        .zip(state.selected.as_ref())
+        .is_some_and(|(selected, logical)| {
+            session
+                .selected_resume_view
+                .as_ref()
+                .is_some_and(|view| view.unchanged_logical(selected, logical))
+        });
+    if session.selected != state.selected && !unchanged_logical {
         session.selected = state.selected.clone();
         if let Some(row) = state.selected.as_ref()
             && let Some(roster) = session
@@ -966,6 +987,7 @@ fn adopt_town_resume(session: &mut Session, state: &crate::town_movement::resume
             }
         }
         session.owner_snapshot = Some(state.snapshot.clone());
+        cache_selected_resume_view(session, &state.snapshot);
     }
 }
 
@@ -995,9 +1017,17 @@ fn remember_public_town(session: &mut Session, services: &Services, now: u64) ->
         // Never replace Selected with a different character just to retry it.
         Err(_) => return Ok(()),
     };
+    let logical = crate::town_movement::resume::host_selected(
+        &snapshot,
+        row,
+        session.selected_resume_view.as_ref(),
+    )
+    .ok()
+    .flatten();
+    let current_owner = logical.is_some();
     let mut state = crate::town_movement::resume::State {
         snapshot,
-        selected: session.selected.clone(),
+        selected: logical.or_else(|| session.selected.clone()),
         runtime: crate::town_movement::resume_view(&session.room_runtime.movement_view()),
     };
     let outcome = crate::town_movement::resume::remember(
@@ -1005,7 +1035,7 @@ fn remember_public_town(session: &mut Session, services: &Services, now: u64) ->
         authority.catalog,
         &mut state,
         authority.policy,
-        true,
+        current_owner,
         (now / 1000) as i64,
     )
     .map_err(db)?;
@@ -1056,9 +1086,17 @@ fn publish_town_movement(
             false,
         ),
     };
+    let logical = crate::town_movement::resume::host_selected(
+        &snapshot,
+        row,
+        session.selected_resume_view.as_ref(),
+    )
+    .ok()
+    .flatten();
+    let current_owner = current_owner && logical.is_some();
     let state = crate::town_movement::resume::State {
         snapshot,
-        selected: session.selected.clone(),
+        selected: logical.or_else(|| session.selected.clone()),
         runtime: crate::town_movement::resume_view(&session.room_runtime.movement_view()),
     };
     let execution = crate::town_movement::execute_with_resume(
@@ -1368,6 +1406,7 @@ fn try_staged_selection(
             })
             .transpose()
             .map_err(db)?;
+        cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
         session.completion_projection_character = None;
         if services.journey_schedule.enabled {
@@ -3285,6 +3324,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         roster: Vec::new(),
         roster_authority: BTreeMap::new(),
         selected: None,
+        selected_resume_view: None,
         journey_shown: None,
         weekly_clock: None,
         journey_sample: None,
@@ -4585,6 +4625,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.selected = Some(prepared.character);
                     session.owner_snapshot = Some(prepared.snapshot.clone());
                     session.adopt_roster_snapshot(&prepared.snapshot);
+                    cache_selected_resume_view(&mut session, &prepared.snapshot);
                     session.options_sent = true;
                     session.entry_quest_pending = true;
                     session.guild_circles = prepared.guild_circles;
@@ -5855,6 +5896,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let previous_selected = session.selected.as_ref().map(|row| row.id);
                     session.purify_ready_at.clear();
                     session.selected = None;
+                    session.selected_resume_view = None;
                     session
                         .room_runtime
                         .apply_ordinary_deselection(previous_selected)
