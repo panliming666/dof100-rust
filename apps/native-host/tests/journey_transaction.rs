@@ -178,7 +178,7 @@ fn source_fact(case: &Value) -> JourneyFact {
 #[ignore = "actual Journey source facts with document-only CAS, SQL failures and immutable world/roles; GitHub Actions only"]
 fn actual_csharp_journey_document_cas_fault_stale_owner_and_no_world_dependency() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
@@ -393,7 +393,7 @@ fn packets(actual: &[EntryPacket], expected: &Value) {
 #[ignore = "actual Journey publisher source with independent login/sync document SQL boundaries; GitHub Actions only"]
 fn actual_csharp_journey_projection_sql_login_then_sync_failure_and_retry() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();

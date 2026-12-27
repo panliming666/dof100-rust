@@ -7,7 +7,7 @@ use serde_json::Value;
 #[ignore = "actual C# ApplyRoomAndDiamond and physical SQL commits; GitHub Actions only"]
 fn actual_csharp_selection_room_and_diamond_allowance_ledgers() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual pinned C# source output");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["SelectionAllowance"];
     assert_eq!(

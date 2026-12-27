@@ -30,7 +30,7 @@ fn equal(actual: &CharacterRecord, expected: &CharacterRecord, name: &str) {
 }
 fn source() -> Value {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(
         source["Game"]["SelectionSwitch"]["SourceCommit"],

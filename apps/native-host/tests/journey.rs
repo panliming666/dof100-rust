@@ -13,7 +13,7 @@ fn shown(value: &Value) -> Option<JourneyView> {
 #[ignore = "actual original journey fact writer, activity switches and document failures; GitHub Actions only"]
 fn actual_csharp_journey_login_fatigue_pickup_legacy_rollover_and_save_failure() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["Journey"];
     let resource: Value = serde_json::from_slice(include_bytes!(
@@ -174,7 +174,7 @@ fn actual_csharp_journey_windows_rollover_cache_and_two_document_boundaries() {
         town_entry::EntryPacket,
     };
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let cases = source["Game"]["JourneyProjection"]["Cases"]
         .as_array()

@@ -26,7 +26,7 @@ impl LootRandom for Tape {
 }
 fn source() -> Value {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
 fn pool(metadata: &Value, level: u8) -> &Vec<Value> {

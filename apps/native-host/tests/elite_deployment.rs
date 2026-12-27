@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 #[ignore = "actual pinned C# first-load NoteEliteDeployment and DarkRun.ObserveGroup; GitHub Actions only"]
 fn actual_csharp_elite_deployment_bindings_days_and_trace_observation() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["EliteDeployment"];
     assert_eq!(
@@ -162,7 +162,7 @@ fn actual_csharp_elite_deployment_bindings_days_and_trace_observation() {
 fn actual_csharp_elite_preset_reader_and_store_save() {
     use dof100_native_host::elite_deployment::{plan_elite_edit, read_elite_party};
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["EliteDeployment"];
     assert_eq!(

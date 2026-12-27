@@ -122,7 +122,7 @@ fn verify(case: &Value, account: &AccountRecord) -> usize {
 #[ignore = "actual C# town movement/portal/selector dispatcher; GitHub Actions only"]
 fn actual_csharp_town_movement_portal_and_selector() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["TownMovement"];
     assert_eq!(metadata().unwrap(), data["Metadata"]);

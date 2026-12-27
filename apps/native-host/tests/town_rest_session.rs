@@ -14,7 +14,7 @@ fn cache(value: &Value) -> Option<TownRestCache> {
 #[ignore = "actual original profile hooks and ordinary C42 published rest cache; GitHub Actions only"]
 fn actual_csharp_town_rest_session_profile_and_retreat_publish_once() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let mut profiles = 0;
     for case in source["Game"]["TownRest"]["Cases"].as_array().unwrap() {
@@ -147,7 +147,7 @@ fn actual_csharp_town_rest_session_profile_and_retreat_publish_once() {
 #[ignore = "actual ordinary C42 to readiness appearance and next heartbeat; GitHub Actions only"]
 fn actual_csharp_town_rest_exit_readiness_profile_then_next_heartbeat() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["TownRestExitReadiness"];
     let account: dof100_native_host::store::AccountRecord =

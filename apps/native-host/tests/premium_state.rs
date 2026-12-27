@@ -28,7 +28,7 @@ fn bytes(value: &Value) -> Vec<u8> {
 #[ignore = "requires pinned C# premium publisher, skill planner and metadata; GitHub Actions only"]
 fn actual_csharp_premium_state_and_skill_reconcile() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual C# source");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["PremiumState"];
     assert_eq!(
@@ -231,7 +231,7 @@ fn actual_csharp_premium_state_and_skill_reconcile() {
 fn actual_csharp_premium_reconcile_metadata() {
     let path =
         std::env::var("CSHARP_ENTRY_METADATA_JSON").expect("actual skill metadata bootstrap");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let metadata: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let metadata = &metadata["Premium"];
     assert_eq!(

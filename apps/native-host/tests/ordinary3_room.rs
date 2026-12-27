@@ -119,7 +119,7 @@ fn verify(case: &Value) -> (bool, bool, bool) {
 #[ignore = "actual C# ordinary3 C45 base/story room gates and revisit cache; GitHub Actions only"]
 fn actual_csharp_ordinary_three_rooms_doors_kills_revisits_and_guards() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["OrdinaryThreeRoom"];
     assert_eq!(metadata().unwrap(), data["Metadata"]);

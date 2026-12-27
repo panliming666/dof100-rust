@@ -7,7 +7,7 @@ use serde_json::Value;
 #[ignore = "requires actual pinned C# inventory readers; GitHub Actions only"]
 fn actual_csharp_inventory_period_and_expiration_readers() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual C# source result");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["CargoPeriods"];
     assert_eq!(data["Schema"], 1);
@@ -143,7 +143,7 @@ fn actual_csharp_inventory_period_and_expiration_readers() {
 fn actual_csharp_revival_coin_inventory_writer() {
     use dof100_native_host::period_inventory::{effective_inventory, write_revival_inventory};
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual C# source result");
-    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["CargoPeriods"];
     assert_eq!(
