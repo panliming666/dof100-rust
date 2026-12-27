@@ -2526,6 +2526,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
+                // A fresh/cleared session has no ordinary dispatch scope.
+                // Source C69/C70 still send inactive UI failures after C4/C7,
+                // rather than silently dropping the stale result-window request.
+                69 | 70
+                    if session.room_runtime.dungeon_id == 0
+                        && session.room_runtime.phase != "Dungeon" =>
+                {
+                    send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                }
                 // C4/C7 retain card round identity but C7 clears the active
                 // dungeon. The original generic card selector still emits
                 // its full inactive C71 rejection; C72 remains silent. Never

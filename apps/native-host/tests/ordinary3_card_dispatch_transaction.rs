@@ -2017,7 +2017,7 @@ mod host_tcp {
                         );
                         assert_eq!(document(&mut db), before_doc);
                     }
-                    "town" | "area" | "movement" | "gate" | "load" | "move" => {}
+                    "deselect" | "town" | "area" | "movement" | "gate" | "load" | "move" => {}
                     _ => panic!("unexpected settlement recovery step {name}"),
                 }
             }
