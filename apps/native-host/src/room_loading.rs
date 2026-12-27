@@ -116,6 +116,10 @@ pub struct RoomRuntime {
     pub seria_door_sent_until: i64,
     pub seria_motion: Option<crate::town_movement::SeriaMotion>,
     pub pending_story_walk: Option<Value>,
+    pub active_dungeon_route: Option<Value>,
+    pub entry_pet_serial: u32,
+    pub material_run_paid: bool,
+    pub pet_fatigue_paid: i32,
 }
 impl From<&TutorialRuntime> for RoomRuntime {
     fn from(source: &TutorialRuntime) -> Self {
