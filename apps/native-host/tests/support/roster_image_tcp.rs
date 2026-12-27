@@ -54,14 +54,18 @@ fn http(address: SocketAddr, body: &[u8]) -> Vec<u8> {
     stream.read_to_end(&mut response).unwrap();
     response
 }
-fn frame(stream: &mut TcpStream) -> Vec<u8> {
+fn frame(stream: &mut TcpStream, context: &str) -> Vec<u8> {
     let mut header = [0u8; 16];
-    stream.read_exact(&mut header).unwrap();
+    stream
+        .read_exact(&mut header)
+        .unwrap_or_else(|e| panic!("{context} header: {e:?}"));
     let size = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
     assert!((16..=1_048_576).contains(&size));
     let mut frame = vec![0u8; size];
     frame[..16].copy_from_slice(&header);
-    stream.read_exact(&mut frame[16..]).unwrap();
+    stream
+        .read_exact(&mut frame[16..])
+        .unwrap_or_else(|e| panic!("{context} body: {e:?}"));
     frame
 }
 fn closed(stream: &mut TcpStream, stage: &str) {
@@ -80,9 +84,15 @@ fn compare(stream: &mut TcpStream, source: &Value, stage: &str, index: usize) ->
     let frames = source.as_array().unwrap();
     for (n, expected) in frames.iter().enumerate() {
         packet_support::compare(
-            frame(stream),
+            frame(
+                stream,
+                &format!(
+                    "native roster image {stage} step{index} frame{n} expected-key={:?}",
+                    &bytes(expected)[..3]
+                ),
+            ),
             &bytes(expected),
-            &format!("native C4 fault {stage} step{index} frame{n}"),
+            &format!("native roster image {stage} step{index} frame{n}"),
         );
     }
     frames.len()
@@ -184,6 +194,14 @@ fn run(case: &Value) {
         clock
             .tick
             .store(op["Tick"].as_i64().unwrap(), Ordering::SeqCst);
+        eprintln!(
+            "NATIVE_ROSTER_IMAGE_TRACE mode={stage} step={index} kind={} label={} request-key={:?}",
+            op["Kind"],
+            op["Label"],
+            op["Request"]
+                .as_str()
+                .map(|_| bytes(&op["Request"])[..3].to_vec())
+        );
         match op["Kind"].as_str().unwrap() {
             "http" => assert_eq!(
                 http(auth_address, &bytes(&op["Body"])),
