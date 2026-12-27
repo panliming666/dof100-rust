@@ -290,7 +290,7 @@ internal static class NativeGameOracle
                     foreach(var command in roomCommands){
                         preview.SetLength(0);preview.Position=0;
                         await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"room-network-count",command.Opcode,command.Body])!;
-                        preview.Position=0;int count=0;while(preview.Position<preview.Length){await Wire.ReadServerFrameAsync(preview,CancellationToken.None);count++;}roomCounts.Add(count);
+                        preview.Position=0;int roomFrameCount=0;while(preview.Position<preview.Length){await Wire.ReadServerFrameAsync(preview,CancellationToken.None);roomFrameCount++;}roomCounts.Add(roomFrameCount);
                     }
                     int reentryCount=0;int reentryReadyCount=0;
                     if(Reentry(history)){
