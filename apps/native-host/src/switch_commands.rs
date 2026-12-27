@@ -22,7 +22,20 @@ pub struct SwitchResult {
     packets: Vec<(u8, u16, Vec<u8>)>,
 }
 impl SwitchResult {
-    pub fn publish(self, mut send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>) -> io::Result<()> {
+    pub fn publish(
+        self,
+        selected: &mut Option<CharacterRecord>,
+        owner_snapshot: &mut Option<crate::store::NativeAccountSnapshot>,
+        roster: &mut Vec<CharacterRecord>,
+        mut send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
+        // ApplyTicketRow occurs before the source ACK. No failed send may
+        // reverse a committed selection or adopt a fresh no-op authority.
+        if let Some(saved) = self.saved {
+            *selected = Some(saved.character);
+            *roster = saved.snapshot.characters.clone();
+            *owner_snapshot = Some(saved.snapshot);
+        }
         for (class, op, body) in self.packets {
             send(class, op, &body)?;
         }
@@ -129,4 +142,40 @@ pub fn execute(
             }
         }
     }
+}
+
+/// The real source dispatcher sends this after the entire C29/C483 core
+/// succeeds, not inside its transaction or before the original ACK/N19.
+/// Other asset commands must use their own proved source publication point.
+pub fn publish_skill_change(
+    store: &NativeMysqlStore,
+    before: Option<&CharacterRecord>,
+    after: Option<&CharacterRecord>,
+    phase: &str,
+    now: i64,
+    mut send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let Some((before, after)) = before.zip(after).filter(|(a, b)| {
+        phase == "Town"
+            && a.id == b.id
+            && a.account_id == b.account_id
+            && a.state_json != b.state_json
+            && a.state_json.contains("\"skill_switch_cn\"")
+    }) else {
+        return Ok(());
+    };
+    let snapshot = store
+        .account_snapshot(&after.account_id)
+        .map_err(io::Error::other)?;
+    let growth = crate::premium_state::PremiumView::read(&snapshot.globals, &after.account_id)
+        .map_err(io::Error::other)?
+        .active(22, now);
+    let prior = projection::active_switch(before, now, growth).map_err(io::Error::other)?;
+    let next = projection::active_switch(after, now, growth).map_err(io::Error::other)?;
+    if let Some((opcode, body)) =
+        projection::change_packet(&prior, &next).map_err(io::Error::other)?
+    {
+        send(0, opcode, &body)?;
+    }
+    Ok(())
 }

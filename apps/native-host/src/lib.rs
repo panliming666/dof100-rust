@@ -132,3 +132,5 @@ pub(crate) mod terranium_purchase;
 
 #[cfg(test)]
 mod selection_native_transport_test;
+
+pub(crate) mod level_gold_shop;

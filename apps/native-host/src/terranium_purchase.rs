@@ -28,6 +28,28 @@ pub(crate) struct Outcome {
     receipt: Option<(i32, i64, i64)>,
     denial: Vec<EntryPacket>,
 }
+pub(crate) fn plain_shop_denial() -> Outcome {
+    Outcome {
+        saved: None,
+        before: None,
+        receipt: None,
+        denial: vec![packet(1, 21, vec![0, 4, 0])],
+    }
+}
+pub(crate) fn shop_receipt(
+    saved: PreparedSessionCommand,
+    before: CharacterRecord,
+    slot: i32,
+    item: i64,
+    total: i64,
+) -> Outcome {
+    Outcome {
+        saved: Some(saved),
+        before: Some(before),
+        receipt: Some((slot, item, total)),
+        denial: vec![],
+    }
+}
 fn denied(owner: bool) -> Result<Outcome, StoreError> {
     Ok(Outcome {
         saved: None,

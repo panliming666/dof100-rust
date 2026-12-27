@@ -880,6 +880,9 @@ impl NativeQuestProgressCatalog {
             .get(&id)
             .map_or_else(Vec::new, |q| q.requirements.clone())
     }
+    pub(crate) fn is_npc_or_collection_objective(&self, id: u32) -> bool {
+        self.npc.contains_key(&id) || self.collections.contains_key(&id)
+    }
     pub(crate) fn is_npc_objective(&self, id: u32) -> bool {
         self.npc.contains_key(&id)
     }

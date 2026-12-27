@@ -2,7 +2,7 @@ name: Native skill reset full proof
 
 on:
   push:
-    branches: ['feat/prd-skill-reset-proof-*', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-switch-skill-sync-*', 'feat/prd-skill-reset-proof-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'

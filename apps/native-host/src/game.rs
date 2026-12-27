@@ -3611,6 +3611,60 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 send(&mut writer, 1, 21, &[0, 4, 0])?;
                 continue;
             }
+            if packet.key.opcode == 21 && crate::level_gold_shop::request(&packet.body) {
+                let owner = current_town_owner(&session, services)?;
+                let context = crate::terranium_sale::Context {
+                    selected: session.selected.as_ref(),
+                    owner,
+                    runtime: &session.room_runtime,
+                    window: None,
+                    now: (now / 1000) as i64,
+                };
+                let fixed = session
+                    .selected
+                    .as_ref()
+                    .and_then(|row| session.roster_authority.get(&row.id))
+                    .and_then(|view| view.fixed_revision);
+                let outcome =
+                    crate::level_gold_shop::execute(&services.store, &context, &packet.body, fixed)
+                        .map_err(db)?;
+                if let Some(saved) = outcome.saved.as_ref() {
+                    session.selected = Some(saved.character.clone());
+                    session.owner_snapshot = Some(saved.snapshot.clone());
+                    session.room_runtime.accepted_quests =
+                        crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                            .map_err(db)?;
+                    if let Some(row) = session
+                        .roster
+                        .iter_mut()
+                        .find(|r| r.id == saved.character.id)
+                    {
+                        *row = saved.character.clone();
+                        session.roster_authority.insert(
+                            row.id,
+                            crate::selection_session::RequestedRoster::from_physical(
+                                &saved.snapshot,
+                                row,
+                            )
+                            .map_err(db)?,
+                        );
+                    }
+                }
+                crate::level_gold_shop::publish(outcome, (now / 1000) as i64, |p| {
+                    writer
+                        .write_packet(
+                            MessageKey {
+                                class: p.class,
+                                opcode: p.opcode,
+                            },
+                            &p.body,
+                            p.compressed,
+                        )
+                        .map_err(|_| StoreError::Unavailable)
+                })
+                .map_err(db)?;
+                continue;
+            }
             if run_ordinary_card_dispatch(
                 &mut writer,
                 &mut session,
@@ -4896,17 +4950,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                     if let Some(saved) = result.saved.as_ref() {
                         session.adopt_roster_snapshot(&saved.snapshot);
-                        session.selected = Some(saved.character.clone());
-                        session.roster = saved.snapshot.characters.clone();
-                        session.owner_snapshot = Some(saved.snapshot.clone());
                     }
-                    result.publish(|class, opcode, body| send(&mut writer, class, opcode, body))?;
+                    result.publish(
+                        &mut session.selected,
+                        &mut session.owner_snapshot,
+                        &mut session.roster,
+                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                    )?;
                 }
                 483 => {
                     let authority = session
                         .selected
                         .as_ref()
                         .and_then(|row| session.roster_authority.get(&row.id));
+                    let switch_before = authority
+                        .map(|view| &view.row)
+                        .or(session.selected.as_ref())
+                        .filter(|row| row.state_json.contains("\"skill_switch_cn\""))
+                        .cloned();
                     let result = crate::skill_training::execute_reset_scoped(
                         &services.store,
                         crate::skill_training::ResetScope {
@@ -4930,12 +4991,31 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         (now / 1000) as i64,
                         |class, opcode, body| send(&mut writer, class, opcode, body),
                     )?;
+                    let switch_after = session.selected.as_ref().map(|row| {
+                        session
+                            .roster_authority
+                            .get(&row.id)
+                            .map_or(row, |view| &view.row)
+                    });
+                    crate::switch_commands::publish_skill_change(
+                        &services.store,
+                        switch_before.as_ref(),
+                        switch_after,
+                        &session.room_runtime.phase,
+                        (now / 1000) as i64,
+                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                    )?;
                 }
                 29 => {
                     let authority = session
                         .selected
                         .as_ref()
                         .and_then(|row| session.roster_authority.get(&row.id));
+                    let switch_before = authority
+                        .map(|view| &view.row)
+                        .or(session.selected.as_ref())
+                        .filter(|row| row.state_json.contains("\"skill_switch_cn\""))
+                        .cloned();
                     let result = crate::skill_training::execute_scoped(
                         &services.store,
                         crate::skill_training::TrainingScope {
@@ -4960,6 +5040,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             account: session.account.as_deref(),
                             now: (now / 1000) as i64,
                         },
+                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                    )?;
+                    let switch_after = session.selected.as_ref().map(|row| {
+                        session
+                            .roster_authority
+                            .get(&row.id)
+                            .map_or(row, |view| &view.row)
+                    });
+                    crate::switch_commands::publish_skill_change(
+                        &services.store,
+                        switch_before.as_ref(),
+                        switch_after,
+                        &session.room_runtime.phase,
+                        (now / 1000) as i64,
                         |class, opcode, body| send(&mut writer, class, opcode, body),
                     )?;
                 }
@@ -6514,3 +6608,7 @@ mod game_terranium_purchase_proof;
 #[cfg(test)]
 #[path = "game_career_preview_owner_proof.rs"]
 pub(crate) mod game_career_preview_owner_proof;
+
+#[cfg(test)]
+#[path = "game_level_gold_shop_proof.rs"]
+mod game_level_gold_shop_proof;
