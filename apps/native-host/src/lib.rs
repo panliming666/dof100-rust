@@ -31,6 +31,7 @@ pub mod guild_packets;
 pub mod inventory;
 pub mod journey;
 pub mod mailbox;
+pub mod mailbox_commands;
 pub mod medal_rune;
 pub mod ordinary3_cards;
 pub mod ordinary3_combat;

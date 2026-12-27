@@ -1,0 +1,289 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_domain::native_encoded_name::{
+    NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+};
+use dof100_native_host::{
+    auth::{AuthService, PendingLogins, hash_csharp_password},
+    auth_http::HostClock,
+    game::{NativeGameConfig, NativeGameServer},
+    store::{AccountRepository, CharacterRecord, NativeMysqlConfig, NativeMysqlStore},
+};
+use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+use serde_json::Value;
+use std::{
+    io::{self, Read, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+struct Clock(AtomicU64);
+impl HostClock for Clock {
+    fn unix_millis(&self) -> io::Result<u64> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+fn decode(v: &Value) -> Vec<u8> {
+    STANDARD.decode(v.as_str().unwrap()).unwrap()
+}
+fn client(stream: &mut TcpStream, op: u16, body: &[u8]) {
+    let mut packet = vec![0u8; 13];
+    packet[0] = 1;
+    packet[1..3].copy_from_slice(&op.to_le_bytes());
+    packet[3..7].copy_from_slice(&((13 + body.len()) as u32).to_le_bytes());
+    packet.extend(body);
+    let checksum = dof100_wire::checksum(&packet[11..]);
+    packet[7..11].copy_from_slice(&checksum.to_le_bytes());
+    stream.write_all(&packet).unwrap();
+}
+fn frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
+    let mut head = [0u8; 16];
+    stream.read_exact(&mut head)?;
+    let size = u32::from_le_bytes(head[3..7].try_into().unwrap()) as usize;
+    assert!((16..=1_048_576).contains(&size));
+    let mut out = vec![0; size];
+    out[..16].copy_from_slice(&head);
+    stream.read_exact(&mut out[16..])?;
+    Ok(out)
+}
+fn drain(stream: &mut TcpStream) {
+    stream
+        .set_read_timeout(Some(Duration::from_millis(1000)))
+        .unwrap();
+    loop {
+        match frame(stream) {
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                break;
+            }
+            Err(e) => panic!("mailbox login/entry {e}"),
+        }
+    }
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+}
+
+#[test]
+#[ignore = "actual C# mailbox dispatch, TCP native host and isolated MySQL; GitHub Actions only"]
+fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
+    let fixture: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("CSHARP_MAILBOX_SOURCE_JSON").unwrap()).unwrap(),
+    )
+    .unwrap();
+    let prototype: CharacterRecord = serde_json::from_value(fixture["Role"].clone()).unwrap();
+    let name = std::env::var("RUST_MAILBOX_TEST_DATABASE").unwrap();
+    assert!(
+        name.strip_prefix("dnf100_mail_rust_")
+            .is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let config = NativeMysqlConfig::local(
+        "127.0.0.1:33360".parse().unwrap(),
+        &name,
+        "cn100_audit",
+        password.clone(),
+    )
+    .unwrap();
+    let store = Arc::new(NativeMysqlStore::initialize_empty(config).unwrap());
+    let pending = Arc::new(PendingLogins::default());
+    let clock = Arc::new(Clock(AtomicU64::new(
+        fixture["Cases"][0]["Now"].as_u64().unwrap() * 1000,
+    )));
+    let now = clock.0.load(Ordering::SeqCst);
+    assert!(
+        store
+            .create_account(
+                &prototype.account_id,
+                &hash_csharp_password("mailbox-test-only").unwrap(),
+                (now / 1000) as i64
+            )
+            .unwrap()
+    );
+    let name_profile = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap();
+    let role_name = NativeEncodedRoleName::from_decoded(name_profile, &prototype.name).unwrap();
+    let role = store
+        .create_character(
+            &prototype.account_id,
+            &role_name,
+            0,
+            0,
+            50,
+            (now / 1000) as i64,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(role.id, prototype.id);
+    let source_sibling: CharacterRecord =
+        serde_json::from_value(fixture["Sibling"].clone()).unwrap();
+    let sibling_name =
+        NativeEncodedRoleName::from_decoded(name_profile, &source_sibling.name).unwrap();
+    let sibling = store
+        .create_character(
+            &prototype.account_id,
+            &sibling_name,
+            0,
+            0,
+            50,
+            (now / 1000) as i64,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(sibling.id, source_sibling.id);
+    let auth = AuthService::new(store.clone(), pending.clone());
+    assert_eq!(
+        auth.login(
+            br#"{"account":"mailbox_test","password":"mailbox-test-only","mac":"aabbccddee10"}"#,
+            now
+        )
+        .unwrap()
+        .status,
+        200
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = NativeGameServer::start_with_clock(
+        listener,
+        store.clone(),
+        pending,
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        clock.clone(),
+    )
+    .unwrap();
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    frame(&mut stream).unwrap();
+    client(
+        &mut stream,
+        585,
+        &[vec![0; 8], b"aabbccddee10".to_vec()].concat(),
+    );
+    client(&mut stream, 8, &[]);
+    drain(&mut stream);
+    client(&mut stream, 4, &[0, 0]);
+    drain(&mut stream);
+    let post_selection = store
+        .characters(&role.account_id)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == role.id)
+        .unwrap();
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(name))
+            .user(Some("cn100_audit"))
+            .pass(Some(password)),
+    )
+    .unwrap();
+    sql.exec_drop("INSERT INTO cn100_documents(document_key, revision,payload) VALUES('auction-mailbox',:revision,:payload) ON DUPLICATE KEY UPDATE revision=VALUES(revision),payload=VALUES(payload)",params!{"revision"=>fixture["InitialRevision"].as_i64().unwrap(),"payload"=>fixture["Initial"].to_string()}).unwrap();
+    let mut compared = 0;
+    for c in fixture["Cases"].as_array().unwrap() {
+        clock
+            .0
+            .store(c["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
+        if c["Reselect"].as_bool().unwrap() {
+            client(&mut stream, 7, &[]);
+            drain(&mut stream);
+            client(&mut stream, 4, &[0, 0]);
+            drain(&mut stream);
+        }
+        let opcode = c["Opcode"].as_u64().unwrap() as u16;
+        if c["Fault"].as_bool().unwrap() {
+            sql.query_drop("CREATE TRIGGER mailbox_state_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='mailbox fixture rollback'").unwrap();
+        }
+        let world_before = store.world_revision().unwrap();
+        if c["WorldFault"].as_bool().unwrap() {
+            sql.query_drop("CREATE TRIGGER mailbox_wallet_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='wallet fixture rollback'").unwrap();
+        }
+        client(&mut stream, opcode, &decode(&c["Body"]));
+        // The source's prior C4 and this host's C4 have separate sequence
+        // spaces. Compare exact body and frame key, then validate local checksum.
+        let frames = c["Frames"].as_array().unwrap();
+        assert!(
+            !frames.is_empty(),
+            "source command has frames {}",
+            c["Name"]
+        );
+        for expect in frames {
+            let expect = decode(expect);
+            let actual = frame(&mut stream).unwrap();
+            assert_eq!(&actual[..7], &expect[..7], "class/op/size {}", c["Name"]);
+            assert_eq!(&actual[13..], &expect[13..], "body {}", c["Name"]);
+            assert_eq!(
+                dof100_wire::checksum(&actual[11..]).to_le_bytes(),
+                actual[7..11]
+            );
+            compared += 1;
+        }
+        if c["Fault"].as_bool().unwrap() {
+            sql.query_drop("DROP TRIGGER mailbox_state_fault").unwrap();
+        }
+        if c["WorldFault"].as_bool().unwrap() {
+            sql.query_drop("DROP TRIGGER mailbox_wallet_fault").unwrap();
+        }
+        assert_eq!(
+            store.world_revision().unwrap() - world_before,
+            c["WorldDelta"].as_i64().unwrap(),
+            "world independent save {}",
+            c["Name"]
+        );
+        let current = store.load_journey_document().unwrap();
+        assert_eq!(
+            current.revision,
+            c["AfterRevision"].as_i64().unwrap(),
+            "document CAS {}",
+            c["Name"]
+        );
+        assert_eq!(
+            current.document.unwrap()["Mails"],
+            c["Document"]["Mails"],
+            "persisted mail headers {}",
+            c["Name"]
+        );
+        let rows = store.characters(&role.account_id).unwrap();
+        let row = rows.iter().find(|r| r.id == role.id).unwrap();
+        let sibling = rows.iter().find(|r| r.id == sibling.id).unwrap();
+        let expected: CharacterRecord = serde_json::from_value(c["Selected"].clone()).unwrap();
+        let expected_sibling: CharacterRecord =
+            serde_json::from_value(c["Sibling"].clone()).unwrap();
+        for key in ["gold", "cera", "mail_receipts"] {
+            assert_eq!(
+                row.state().unwrap()[key],
+                expected.state().unwrap()[key],
+                "selected wallet/receipt {key} {}",
+                c["Name"]
+            );
+            assert_eq!(
+                sibling.state().unwrap()[key],
+                expected_sibling.state().unwrap()[key],
+                "sibling wallet/receipt {key} {}",
+                c["Name"]
+            );
+        }
+        assert_eq!(
+            row.state().unwrap()["inventory"],
+            post_selection.state().unwrap()["inventory"],
+            "header action must not grant inventory"
+        );
+    }
+    drop(stream);
+    server.stop();
+    assert!(compared >= 20);
+    println!("NATIVE_MAILBOX_TCP_CSHARP_PASS frames={compared}");
+}

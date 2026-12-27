@@ -2,7 +2,7 @@ name: Native skill edit source parity
 
 on:
   push:
-    branches: ['feat/prd-skills-*']
+    branches: ['feat/prd-skills-*', 'feat/prd-m2-cera-modes']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
