@@ -195,6 +195,60 @@ fn actual_csharp_pet_rename_sql_cooldown_and_native_frames() {
             "{name}: sibling unchanged"
         );
     }
+    let open_cases = source["OpenCases"].as_array().unwrap();
+    assert_eq!(open_cases.len(), 12);
+    for case in open_cases {
+        let name = case["Name"].as_str().unwrap();
+        setup(&mut sql, case);
+        let before = row(&case["Before"]);
+        let selected = row(&case["SelectedBefore"]);
+        let request = STANDARD.decode(case["Request"].as_str().unwrap()).unwrap();
+        let context = Context {
+            current_owner: case["CurrentOwner"].as_bool().unwrap(),
+            phase: case["Phase"].as_str().unwrap(),
+            now_ms: case["NowMs"].as_i64().unwrap(),
+            guild: (0, 0),
+        };
+        let reply = pet_rename::open_dialog(Some(&selected), &request, &context)
+            .unwrap()
+            .unwrap();
+        let frames = case["Frames"].as_array().unwrap();
+        assert_eq!(
+            frames.len(),
+            1,
+            "{name}: original opener sends only ack/reject"
+        );
+        let expected = STANDARD.decode(frames[0].as_str().unwrap()).unwrap();
+        assert_eq!(
+            (reply.class, reply.opcode, reply.compressed),
+            (
+                expected[0],
+                u16::from_le_bytes([expected[1], expected[2]]),
+                expected[15] != 0
+            ),
+            "{name}"
+        );
+        assert_eq!(reply.body, expected[16..], "{name}");
+        assert_eq!(
+            sql_row(&mut sql, before.id),
+            before,
+            "{name}: Rust no card/cooldown mutation"
+        );
+        assert_eq!(
+            row(&case["After"]),
+            before,
+            "{name}: original no card/cooldown mutation"
+        );
+        assert_eq!(
+            revision(&mut sql),
+            case["AfterWorld"]["Revision"].as_i64().unwrap(),
+            "{name}: revision unchanged"
+        );
+    }
+    println!(
+        "NATIVE_PET_RENAME_OPEN_PASS cases={} commits=0",
+        open_cases.len()
+    );
     assert_eq!(success, 10);
     println!(
         "NATIVE_PET_RENAME_SOURCE_PASS cases={} commits={success} real-mysql=true source-frames=exact",
@@ -391,6 +445,26 @@ fn real_native_host_pet_rename_and_relogin() {
     );
     let before = sql_row(&mut sql, initial.id);
     assert_eq!(before.state().unwrap()["pet_inventory"][0]["Name"], "旧名");
+    let open = source["OpenCases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["Name"] == "open-supply-first")
+        .unwrap();
+    let opener = STANDARD.decode(open["Request"].as_str().unwrap()).unwrap();
+    send(&mut stream, 44, &opener, &mut sequence);
+    let frames = through_barrier(&mut stream, &mut sequence);
+    assert_eq!(frames.len(), 1);
+    let expected = STANDARD
+        .decode(open["Frames"][0].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&frames[0][..3], &expected[..3]);
+    assert_eq!(&frames[0][16..], &expected[16..]);
+    assert_eq!(
+        sql_row(&mut sql, initial.id),
+        initial,
+        "opening native dialog spends nothing"
+    );
     send(&mut stream, 100, &request, &mut sequence);
     let frames = through_barrier(&mut stream, &mut sequence);
     assert_eq!(frames.len(), 7);

@@ -264,6 +264,91 @@ pub struct Context<'a> {
     pub now_ms: i64,
     pub guild: (u32, u32),
 }
+/// Only the rename-card branch of native C44 is implemented here; other stackables
+/// retain their prior routing. Opening the dialog consumes nothing.
+pub fn open_dialog(
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    context: &Context<'_>,
+) -> Result<Option<EntryPacket>, StoreError> {
+    let compact = body.len() == 10;
+    let (slot, list, instance, code) = if compact {
+        (
+            i32::from(u16::from_le_bytes([body[0], body[1]])),
+            0,
+            u32::from_le_bytes(body[2..6].try_into().map_err(|_| invalid())?),
+            u32::from_le_bytes(body[6..10].try_into().map_err(|_| invalid())?),
+        )
+    } else if body.len() >= 15 {
+        (
+            i32::from(u16::from_le_bytes([body[0], body[1]])),
+            body[2],
+            u32::from_le_bytes(body[3..7].try_into().map_err(|_| invalid())?),
+            u32::from_le_bytes(body[7..11].try_into().map_err(|_| invalid())?),
+        )
+    } else {
+        return Ok(None);
+    };
+    if !matches!(code, 0 | 25) || (compact && code == 0) {
+        return Ok(None);
+    }
+    let reject = || Some(packet(1, 44, vec![0, 20, 0]));
+    let Some(row) = selected else {
+        return Ok(if code == 25 { reject() } else { None });
+    };
+    let state = row.state()?;
+    let pets = crate::pet_inventory::read_pets(row)?;
+    let bag = crate::tutorial_flags::inventory(&state, context.now_ms / 1000);
+    let known_card = match list {
+        7 => pets.iter().any(|p| p.slot == slot && p.item == 25),
+        0 => bag.iter().any(|i| i.0 == slot && i.1 == 25),
+        _ => false,
+    };
+    let ready_card = match list {
+        7 => {
+            food(slot)
+                && pets.iter().filter(|p| p.slot == slot).count() == 1
+                && pets
+                    .iter()
+                    .any(|p| p.slot == slot && p.item == 25 && p.serial > 0)
+        }
+        0 => {
+            bag_slot(&state, slot)
+                && !locked(&state, &slot.to_string())
+                && bag.iter().filter(|i| i.0 == slot).count() == 1
+                && bag.iter().any(|i| i.0 == slot && i.1 == 25 && i.2 > 0)
+        }
+        _ => false,
+    };
+    if code == 0 && !known_card {
+        return Ok(None);
+    }
+    if !context.current_owner || context.phase != "Town" || !ready_card {
+        return Ok(reject());
+    }
+    let equipped = pets.iter().filter(|p| p.slot == 1000).collect::<Vec<_>>();
+    if equipped.len() != 1 || eggs()?.binary_search(&equipped[0].item).is_ok() {
+        return Ok(reject());
+    }
+    if let Some(raw) = state.get("pet_supply_until").filter(|v| !v.is_null()) {
+        let Some(times) = raw.as_object() else {
+            return Ok(reject());
+        };
+        if times
+            .get("25")
+            .filter(|v| !v.is_null())
+            .is_some_and(|v| v.as_i64().is_none_or(|until| until > context.now_ms))
+        {
+            return Ok(reject());
+        }
+    }
+    let mut ack = vec![1];
+    ack.extend((slot as u16).to_le_bytes());
+    ack.push(list);
+    ack.extend(instance.to_le_bytes());
+    ack.extend(25_u32.to_le_bytes());
+    Ok(Some(packet(1, 44, ack)))
+}
 pub struct Outcome {
     pub prepared: Option<PreparedSessionCommand>,
     pub reply: EntryPacket,

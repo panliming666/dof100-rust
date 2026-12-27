@@ -44,10 +44,13 @@ var encoding=System.Text.Encoding.GetEncoding(54936);
 byte[] Body(int slot,byte list,byte[] text)=>BitConverter.GetBytes((ushort)slot).Concat(new[]{list}).Concat(BitConverter.GetBytes(text.Length)).Concat(text).ToArray();
 byte[] Name(int slot,byte list,string text)=>Body(slot,list,encoding.GetBytes(text));
 var cases=new List<object>();
+var openCases=new List<object>();
+var openHandler=typeof(GameServer).GetMethod("HandleUseStackableAsync",Private)!;
+byte[] Open(int slot,byte list,uint code=25,bool compact=false)=>BitConverter.GetBytes((ushort)slot).Concat(compact?Array.Empty<byte>():new[]{list}).Concat(BitConverter.GetBytes(777u)).Concat(BitConverter.GetBytes(code)).Concat(compact?Array.Empty<byte>():new byte[4]).ToArray();
 var forms=(Dictionary<uint,PetProgress.Form>)typeof(PetProgress).GetField("Forms",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
 var eggs=forms.Where(p=>p.Value.Egg).Select(p=>p.Key).Order().ToArray();
 
-async Task Case(string name,byte list,int slot,string requested,int count=2,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false){
+async Task Case(string name,byte list,int slot,string requested,int count=2,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false){
     var actual=store.FindCharacter(role.Id)!;
     var state=JsonNode.Parse(actual.StateJson)!.AsObject();
     state["inventory"]=list==0?new JsonArray(new JsonArray(slot,25,count)):new JsonArray(new JsonArray(65,25,count));
@@ -70,15 +73,16 @@ async Task Case(string name,byte list,int slot,string requested,int count=2,Acti
         var before=Physical(role.Id);var beforeSibling=Physical(sibling.Id);var beforeWorld=World();var logical=s.Selected;
         if(fail)Sql("CREATE TRIGGER pet_rename_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='pet rename save fault'");
         stream.SetLength(0);stream.Position=0;long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        try{await(Task)handler.Invoke(game,[stream,s,request])!;}
+        try{await(Task)(opener?openHandler:handler).Invoke(game,[stream,s,request])!;}
         finally{if(fail)Sql("DROP TRIGGER pet_rename_fault");}
         long after=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         stream.Position=0;var frames=new List<byte[]>();
         while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
         return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,Request=request,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
     }
-    cases.Add(await Call("first",fault));
-    if(retry)cases.Add(await Call("retry",false));
+    var sink=opener?openCases:cases;
+    sink.Add(await Call("first",fault));
+    if(retry)sink.Add(await Call("retry",false));
     online.TryRemove(seeded.Id,out _);
 }
 await Case("bag-name",0,65,"新名宠物",retry:true);
@@ -110,5 +114,15 @@ await Case("unauthorized",7,216,"新名",owner:false);
 await Case("dungeon",7,216,"新名",phase:"Dungeon");
 await Case("save-fault",0,65,"新名",fault:true,retry:true);
 await Case("tcp-clean",7,216,"abcdefghijklmnopqrst",clean:true);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,Eggs=eggs}));
-Console.WriteLine($"CSHARP_PET_RENAME_SOURCE_PASS cases={cases.Count} eggs={eggs.Length}");
+await Case("open-bag",0,65,"",body:Open(65,0),opener:true,retry:true);
+await Case("open-supply",7,216,"",body:Open(216,7),opener:true,retry:true);
+await Case("open-compact",0,65,"",body:Open(65,0,compact:true),opener:true);
+await Case("open-code-zero",7,216,"",body:Open(216,7,0),opener:true);
+await Case("open-no-pet",7,216,"",body:Open(216,7),opener:true,edit:s=>((JsonArray)s["pet_inventory"]!).RemoveAt(0));
+await Case("open-cooldown",7,216,"",body:Open(216,7),opener:true,edit:s=>s["pet_supply_until"]=new JsonObject{{"25",DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+60000}});
+await Case("open-locked",0,65,"",body:Open(65,0),opener:true,edit:s=>s["sort_lock"]=new JsonObject{{"65",false}});
+await Case("open-unowned",7,216,"",body:Open(216,7),opener:true,owner:false);
+await Case("open-other-phase",7,216,"",body:Open(216,7),opener:true,phase:"Dungeon");
+await Case("open-other-item",7,216,"",body:Open(216,7),opener:true,edit:s=>s["pet_inventory"]![2]!["Item"]=24);
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,OpenCases=openCases,Eggs=eggs}));
+Console.WriteLine($"CSHARP_PET_RENAME_SOURCE_PASS cases={cases.Count} eggs={eggs.Length} open={openCases.Count}");

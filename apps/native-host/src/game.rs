@@ -1279,6 +1279,26 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 143, &[1, 0])?;
                     }
                 }
+                44 => {
+                    let owner = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    let context = crate::pet_rename::Context {
+                        current_owner: owner,
+                        phase: &session.room_runtime.phase,
+                        now_ms: now as i64,
+                        guild: (session.scene_guild, session.scene_circle),
+                    };
+                    if let Some(reply) = crate::pet_rename::open_dialog(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?
+                    {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
                 100 => {
                     let owner = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
