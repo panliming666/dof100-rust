@@ -64,7 +64,7 @@ internal static class NativeTutorialCombatOracle
             var row=new CharRow(1,"tutorial_metadata_owner",0,"metadata",1,route.Job,CharStore.NewState(route.Job,growType:(byte)route.Grow));
             var session=new GameSession{Account=row.AccountId,Authed=true,Selected=row,Phase="Dungeon",DungeonId=route.Dungeon,MapId=Packets.DungeonFirstRoom(route.Dungeon),DungeonEnteredAt=DateTimeOffset.UnixEpoch.AddDays(1)};
             var worn=CharStore.GetEquipment(row).Select(e=>new{Part=e.EquipSlot,Item=e.ItemId,Maximum=RepairCatalog.MaxDurability((int)e.ItemId)}).ToArray();
-            return new{route.Job,route.Grow,route.Dungeon,route.EventOnly,StoryDrops=(bool)story.Invoke(null,[session])!,NoCombatExp=(bool)noExp.Invoke(null,[route.Dungeon])!,StarterWear=worn};
+            return new{route.Job,route.Grow,route.Dungeon,route.EventOnly,StoryDrops=(bool)story.Invoke(null,[session])!,NoCombatExp=(bool)noExp.Invoke(null,[route.Dungeon])!,BladeBasis=BladeSongDungeons.Find(route.Dungeon)?.BasisLevel??0,StarterWear=worn};
         }).ToArray();
         var rooms=TutorialCatalog.Rooms.Select(room=>new{
             Map=room.Id,room.X,room.Y,room.Enemies,Boss=TutorialCatalog.IsBoss(room.Id),NativeBoss=Packets.IsBossRoom(room.Id),
@@ -79,6 +79,8 @@ internal static class NativeTutorialCombatOracle
         var difficulty=(double[])typeof(Packets).GetField("DifficultyExpRate",Static)!.GetValue(null)!;
         var penalty=Enumerable.Range(-20,41).Select(diff=>new{Difference=diff,Rate=Packets.LevelPenalty(50,50+diff)}).ToArray();
         Console.WriteLine($"CSHARP_TUTORIAL_COMBAT_METADATA_SOURCE_PASS routes={routes.Length} rooms={rooms.Length} monster-exp={monsterExp.Length} rules=original templates=constructors");
-        return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Routes=routes,Rooms=rooms,MonsterExperience=monsterExp,DifficultyRates=difficulty,LevelPenalties=penalty,ModCoins=coins,Templates=templates};
+        var bladeBonus=(double[])typeof(BladeSongDungeons).GetField("ExpLevelBonus",Static)!.GetValue(null)!;
+        var bladePenalty=(double[])typeof(BladeSongDungeons).GetField("ExpPenaltyTable",Static)!.GetValue(null)!;
+        return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Routes=routes,Rooms=rooms,MonsterExperience=monsterExp,DifficultyRates=difficulty,LevelPenalties=penalty,BladeBonus=bladeBonus,BladePenalty=bladePenalty,ModCoins=coins,Templates=templates};
     }
 }
