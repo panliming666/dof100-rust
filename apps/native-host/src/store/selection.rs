@@ -73,12 +73,14 @@ fn source_cera(row: &CharacterRecord) -> Result<i32, StoreError> {
 /// Select the caller's exact independently verified wallet commit boundary.
 /// Generic stages do not introduce wallet repairs; skill/no-delta stages
 /// recover missing baseline wallets across owners, and mail credits mirror
-/// only the owner of the explicitly validated credit.
+/// only the owner of the explicitly validated credit; purchase debits use
+/// their own strictly positive, owner-checked entry point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CeraSaveMode {
     Preserve,
     ReconcileMissingWallets,
     MirrorCreditedOwner,
+    MirrorDebitedOwner,
 }
 
 impl NativeMysqlStore {
@@ -218,6 +220,57 @@ impl NativeMysqlStore {
         })
     }
 
+    /// The original cash mutation charges one account wallet and mirrors
+    /// that exact post-debit balance to every durable role of its owner.
+    /// Keep this validation separate from the nonnegative mail-credit path.
+    pub fn save_native_cera_debit_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        cera_cost: i64,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        if cera_cost <= 0 {
+            return Err(StoreError::InvalidRecord);
+        }
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id && row.account_id == expected.account.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        let amount = before.state()?["cera"]
+            .as_i64()
+            .filter(|v| (0..=i64::from(i32::MAX)).contains(v))
+            .ok_or(StoreError::InvalidRecord)?;
+        let mut globals = expected.globals.clone();
+        let ledger = globals["AccountCera"]
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?;
+        if ledger.get(&expected.account.id).and_then(Value::as_i64) != Some(amount) {
+            return Err(StoreError::RevisionConflict);
+        }
+        let left = amount
+            .checked_sub(cera_cost)
+            .filter(|v| *v >= 0)
+            .ok_or(StoreError::InvalidRecord)?;
+        if next.state()?["cera"].as_i64() != Some(left) {
+            return Err(StoreError::InvalidRecord);
+        }
+        ledger.insert(expected.account.id.clone(), serde_json::json!(left));
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::MirrorDebitedOwner,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     fn save_native_world_stage_inner(
         &self,
         expected: &NativeAccountSnapshot,
@@ -321,7 +374,9 @@ impl NativeMysqlStore {
                         row.state_json = state.to_string();
                     }
                 }
-                CeraSaveMode::MirrorCreditedOwner if row.account_id == account.id => {
+                CeraSaveMode::MirrorCreditedOwner | CeraSaveMode::MirrorDebitedOwner
+                    if row.account_id == account.id =>
+                {
                     let amount = next_globals["AccountCera"][&account.id]
                         .as_i64()
                         .ok_or(StoreError::InvalidRecord)?;
@@ -331,7 +386,9 @@ impl NativeMysqlStore {
                         row.state_json = state.to_string();
                     }
                 }
-                CeraSaveMode::Preserve | CeraSaveMode::MirrorCreditedOwner => {}
+                CeraSaveMode::Preserve
+                | CeraSaveMode::MirrorCreditedOwner
+                | CeraSaveMode::MirrorDebitedOwner => {}
             }
             *row = physical_fixed_row(&serialization, row)?;
             if *row != previous {
