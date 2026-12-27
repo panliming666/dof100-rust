@@ -81,12 +81,13 @@ jobs:
           completion_db="dnf100_completion_rust_$GITHUB_RUN_ID"
           room_session_db="dnf100_room_session_rust_$GITHUB_RUN_ID"
           life_db="dnf100_life_rust_$GITHUB_RUN_ID"
+          rest_db="dnf100_rest_rust_$GITHUB_RUN_ID"
           game_source_db="dnf100_game_source_$GITHUB_RUN_ID"
           game_rust_db="dnf100_game_rust_$GITHUB_RUN_ID"
           game_preview_db="dnf100_game_preview_$GITHUB_RUN_ID"
           {
             printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
-            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$completion_db" "$room_session_db" "$life_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
+            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$completion_db" "$room_session_db" "$life_db" "$rest_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
             done
           } | sql
@@ -112,6 +113,7 @@ jobs:
           export RUST_COMPLETION_TEST_DATABASE="$completion_db"
           export RUST_ROOM_SESSION_TEST_DATABASE="$room_session_db"
           export RUST_LIFE_TEST_DATABASE="$life_db"
+          export RUST_REST_TEST_DATABASE="$rest_db"
           export RUST_GAME_TEST_DATABASE="$game_rust_db"
           parity_failures=0
           require_marker() {
@@ -164,6 +166,7 @@ jobs:
           parity town_rest actual_csharp_town_rest_pause_zero_leave_profile_and_failed_saves town-rest-state NATIVE_TOWN_REST_STATE_CSHARP_PASS
           parity town_rest actual_csharp_town_stamina_paid_inactive_free_and_post_dispatch_order town-stamina NATIVE_TOWN_STAMINA_CSHARP_PASS
           parity town_rest actual_csharp_town_rest_reselect_heartbeat_and_failed_leave_network town-rest-network NATIVE_TOWN_REST_NETWORK_CSHARP_PASS
+          parity town_rest_transaction actual_csharp_town_rest_atomic_payment_clock_save_failure_and_replay town-rest-transaction NATIVE_TOWN_REST_TRANSACTION_PASS
           parity elite_deployment actual_csharp_elite_preset_reader_and_store_save elite-edit NATIVE_ELITE_EDIT_CSHARP_PASS
           parity cargo_period actual_csharp_revival_coin_inventory_writer revival-inventory NATIVE_REVIVAL_INVENTORY_CSHARP_PASS
           parity tutorial_life actual_csharp_tutorial_death_payload_cooldowns_duplicates_and_guards tutorial-death NATIVE_TUTORIAL_DEATH_CSHARP_PASS
