@@ -74,7 +74,7 @@ long seededAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-60;
 seededMail["Id"]=1;seededMail["ToCharId"]=row.Id;seededMail["ToAccount"]=row.AccountId;seededMail["Sender"]="系统";seededMail["Title"]="共享缓存测试";seededMail["Body"]="真实普通附件与钱包";seededMail["Gold"]=12;seededMail["Cera"]=45;seededMail["CreatedAt"]=seededAt;seededMail["ExpiresAt"]=seededAt+30L*86400;
 seededItem["ItemId"]=6002;seededItem["Count"]=3;
 seededMail["Items"]=new JsonArray(seededItem);
-oldAuction["Mails"]=new JsonArray(seededMail);oldAuction["NextId"]=2;
+var deferredMail=seededMail.DeepClone();deferredMail["Id"]=2;deferredMail["Title"]="邮箱表头故障测试";deferredMail["Gold"]=7;deferredMail["Cera"]=0;deferredMail["Items"]=new JsonArray();oldAuction["Mails"]=new JsonArray(seededMail,deferredMail);oldAuction["NextId"]=3;
 store.ReadNativeDocument("auction-mailbox");
 store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(JsonSerializer.Deserialize(oldAuction.ToJsonString(),auctionType),auctionType));
 var initial=Capture();
@@ -203,13 +203,14 @@ try
         if(!roster.Any(frame=>frame[0]==0&&Opcode(frame)==2))throw new InvalidDataException("Source roster missing");
 
         static byte[] Claim(uint id,int slot)=>BitConverter.GetBytes(id).Concat(BitConverter.GetBytes(slot)).ToArray();
-        void Fault(bool enable)
+        void Fault(bool enable,bool header=false)
         {
             using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand(enable?
+                header?"CREATE TRIGGER journey_claim_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='real mailbox header commit failure'; END IF; END":
                 "CREATE TRIGGER journey_claim_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_EXTRACT(NEW.payload,'$.Festivals.tcp_account.Journey.Power')<>JSON_EXTRACT(OLD.payload,'$.Festivals.tcp_account.Journey.Power') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='real journey reward commit failure'; END IF; END":
                 "DROP TRIGGER IF EXISTS journey_claim_fault",db);cmd.ExecuteNonQuery();
         }
-        async Task Case(string phase,ushort op,byte[] body,string title,bool fault=false,bool peer=false)
+        async Task Case(string phase,ushort op,byte[] body,string title,bool fault=false,bool peer=false,bool headerFault=false)
         {
             // Keep wall timestamps within the same whole second whenever possible.
             if(op==680 && master && phase=="Town")
@@ -218,9 +219,9 @@ try
                 if(ms>600)await Task.Delay(1100-ms);
             }
             var before=Capture();long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            if(fault)Fault(true);
+            if(fault||headerFault)Fault(true,headerFault);
             byte[][] frames;
-            try{frames=peer?await PeerExchange(op,body):await Exchange(op,body);}finally{if(fault)Fault(false);}
+            try{frames=peer?await PeerExchange(op,body):await Exchange(op,body);}finally{if(fault||headerFault)Fault(false);}
             var after=Capture();
             var selected=frames.Where(f=>(Opcode(f) is 680 or 681 or 1292 or 1785 or 108) || (op==680 && (Opcode(f) is 99 or 488)) || ((op is 95 or 96 or 134) && (Opcode(f) is 95 or 96 or 97 or 99 or 134 or 488 or 13 or 53))).ToArray();
             if(op==680 && (!selected.Any(f=>f[0]==1&&Opcode(f)==680)|| selected.Count(f=>Opcode(f)==1292)!=(master&&phase=="Town"?1:0)|| selected.Count(f=>Opcode(f)==1785)!=(master&&phase=="Town"?1:0)))
@@ -242,7 +243,7 @@ try
                     now=Math.Max(now,observed*1000);
                 }
             }
-            cases.Add(new{Name=title,Master=master,Peer=peer,Phase=phase,Opcode=op,Body=body,Now=now,ClockAfter=clockAfter,Fault=fault,Frames=selected,Before=before,After=after});
+            cases.Add(new{Name=title,Master=master,Peer=peer,Phase=phase,Opcode=op,Body=body,Now=now,ClockAfter=clockAfter,Fault=fault,HeaderFault=headerFault,Frames=selected,Before=before,After=after});
         }
         await Case("Roster",680,Claim(312,0),"roster-claim");
         await Case("Roster",4,[0,0],"entry");
@@ -263,6 +264,9 @@ try
             var claimBody=BitConverter.GetBytes(1u).Concat(BitConverter.GetBytes(1ul)).ToArray();
             await Case("Town",95,claimBody,"seeded-wallet-and-ordinary-attachment");
             await Case("Town",95,claimBody,"seeded-mail-replay");
+            var deferredBody=BitConverter.GetBytes(1u).Concat(BitConverter.GetBytes(2ul)).ToArray();
+            await Case("Town",95,deferredBody,"seeded-header-fault",headerFault:true);
+            await Task.Delay(30);
         }
         if(master)
         {
@@ -270,6 +274,8 @@ try
             await Case("Town",680,Claim(389,0),"peer-retry",peer:true);
             await Case("Town",7,[],"peer-exit",peer:true);
             await Case("Town",681,Body(389,4),"primary-refresh");
+            var deferredBody=BitConverter.GetBytes(1u).Concat(BitConverter.GetBytes(2ul)).ToArray();
+            await Case("Town",95,deferredBody,"seeded-header-fault-replay");
             peerClient!.Dispose();
         }
         await Case("Town",680,Claim(312,0),"daily-duplicate");
@@ -345,7 +351,7 @@ finally
 {
     auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;
 }
-if(cases.Count!=40||sessions.Count!=2||disconnect==null)throw new InvalidDataException($"Incomplete original journey window: {cases.Count}");
+if(cases.Count!=42||sessions.Count!=2||disconnect==null)throw new InvalidDataException($"Incomplete original journey window: {cases.Count}");
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Complete=true,Initial=initial,Sessions=sessions,Cases=cases,Disconnect=disconnect}));
 Console.WriteLine($"CSHARP_JOURNEY_CLAIM_SOURCE_PASS cases={cases.Count} sessions={sessions.Count} SQL=actual TCP=actual claim=actual source={Pin} rust={rust}");
 

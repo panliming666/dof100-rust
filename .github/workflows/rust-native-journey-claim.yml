@@ -96,9 +96,9 @@ jobs:
           export CSHARP_JOURNEY_CLAIM_JSON="$evidence/source.json"
           export RUST_JOURNEY_CLAIM_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-journey-claim-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_JOURNEY_CLAIM_JSON" 2>&1 | tee "$evidence/source.log"
-          grep -F 'CSHARP_JOURNEY_CLAIM_SOURCE_PASS cases=40 sessions=2 SQL=actual TCP=actual claim=actual' "$evidence/source.log"
+          grep -F 'CSHARP_JOURNEY_CLAIM_SOURCE_PASS cases=42 sessions=2 SQL=actual TCP=actual claim=actual' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test journey_claim --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F 'NATIVE_JOURNEY_CLAIM_PASS cases=40' "$evidence/rust.log"
+          grep -F 'NATIVE_JOURNEY_CLAIM_PASS cases=42' "$evidence/rust.log"
           python3 - <<'PY'
           import base64, hashlib, json, os, zlib
           from pathlib import Path
@@ -106,7 +106,7 @@ jobs:
           rust_path=Path(os.environ['RUST_JOURNEY_CLAIM_EVIDENCE'])
           src, rust=json.loads(src_path.read_bytes()),json.loads(rust_path.read_bytes())
           assert src['SourceCommit']==os.environ['SOURCE_COMMIT'] and src['RustCommit']==os.environ['RUST_COMMIT']
-          assert src['Complete'] is True and len(src['Cases'])==len(rust['Cases'])==40
+          assert src['Complete'] is True and len(src['Cases'])==len(rust['Cases'])==42
           def checksum(data):
               state=0xffffffff
               for byte in data:
@@ -158,7 +158,7 @@ jobs:
                   assert ba[:42]==bb[:42] and ba[46:]==bb[46:]
               else:assert ba==bb
           print('JOURNEY_CLAIM_RST_SQL_PASS actual-delay-before-reset both-source-native durable-tier-replay-rejected')
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':40,
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':42,
                  'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
           rust_path.with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_JOURNEY_CLAIM_INDEPENDENT_PASS',proof)

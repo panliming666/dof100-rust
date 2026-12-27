@@ -291,7 +291,7 @@ fn source_journey_claim_tcp_sql() {
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     assert_eq!(source["Complete"], true);
-    assert_eq!(source["Cases"].as_array().unwrap().len(), 40);
+    assert_eq!(source["Cases"].as_array().unwrap().len(), 42);
     let database = std::env::var("RUST_JOURNEY_CLAIM_DATABASE").unwrap();
     assert!(
         database
@@ -332,7 +332,7 @@ fn source_journey_claim_tcp_sql() {
             .iter()
             .filter(|c| c["Master"] == master)
             .collect();
-        assert_eq!(cases.len(), if master { 24 } else { 16 });
+        assert_eq!(cases.len(), if master { 26 } else { 16 });
         let first_time = cases[0]["Now"].as_u64().unwrap();
         let schedule = JourneySchedule::from_json(&session["Settings"].to_string()).unwrap();
         assert_eq!(schedule.enabled, master);
@@ -348,7 +348,11 @@ fn source_journey_claim_tcp_sql() {
         .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let game = NativeGameServer::start_with_journey_schedule(
+        let config_path =
+            std::path::PathBuf::from(std::env::var("RUST_JOURNEY_CLAIM_EVIDENCE").unwrap())
+                .with_file_name(format!("native-activities-{master}.json"));
+        std::fs::write(&config_path, session["Settings"].to_string()).unwrap();
+        let game = NativeGameServer::start_with_clock_and_activity_file(
             listener,
             store.clone(),
             pending,
@@ -358,7 +362,7 @@ fn source_journey_claim_tcp_sql() {
                 roster_slots: 50,
             },
             clock.clone(),
-            schedule,
+            Some(config_path),
         )
         .unwrap();
         let mut client = connect(auth_address, address, session);
@@ -403,7 +407,10 @@ fn source_journey_claim_tcp_sql() {
                 secondary = Some(connect(auth_address, address, &peer_session));
             }
             let fault = case["Fault"].as_bool().unwrap();
-            if fault {
+            let header_fault = case["HeaderFault"].as_bool().unwrap();
+            if header_fault {
+                sql.query_drop("CREATE TRIGGER journey_claim_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='real mailbox header commit failure'; END IF; END").unwrap();
+            } else if fault {
                 sql.query_drop("CREATE TRIGGER journey_claim_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_EXTRACT(NEW.payload,'$.Festivals.tcp_account.Journey.Power')<>JSON_EXTRACT(OLD.payload,'$.Festivals.tcp_account.Journey.Power') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='real journey reward commit failure'; END IF; END").unwrap();
             }
             let transport = if peer {
@@ -412,7 +419,7 @@ fn source_journey_claim_tcp_sql() {
                 &mut client
             };
             let frames = transport.exchange(opcode, &decode(&case["Body"]));
-            if fault {
+            if fault || header_fault {
                 sql.query_drop("DROP TRIGGER journey_claim_fault").unwrap();
             }
 
@@ -481,7 +488,10 @@ fn source_journey_claim_tcp_sql() {
                 let ack = actual.iter().find(|f| op(f) == 95).unwrap();
                 assert_eq!(
                     u32::from_le_bytes(ack[17..21].try_into().unwrap()),
-                    u32::from(case["Name"] == "seeded-wallet-and-ordinary-attachment")
+                    u32::from(
+                        case["Name"] == "seeded-wallet-and-ordinary-attachment"
+                            || case["Name"] == "seeded-header-fault"
+                    )
                 );
                 let row_state = |snap: &Value, index: usize| {
                     let row: CharacterRecord =
@@ -495,6 +505,39 @@ fn source_journey_claim_tcp_sql() {
                         assert_eq!(src[key], native[key], "C95 physical role {index} {key}");
                     }
                 }
+            }
+            if case["Name"] == "seeded-header-fault" {
+                assert_eq!(
+                    auction(&before),
+                    auction(&after),
+                    "failed header CAS leaves original SQL payload/revision"
+                );
+                let wallet = |snap: &Value| {
+                    let row: CharacterRecord =
+                        serde_json::from_str(snap["Characters"][0].as_str().unwrap()).unwrap();
+                    row.state().unwrap()["gold"].as_i64().unwrap()
+                };
+                assert_eq!(
+                    wallet(&after) - wallet(&before),
+                    7,
+                    "real role/wallet grant survives later document failure"
+                );
+            }
+            if matches!(
+                case["Name"].as_str(),
+                Some("peer-stale" | "seeded-header-fault-replay")
+            ) {
+                let (_, doc) = auction(&after);
+                let mail = doc["Mails"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|m| m["Id"] == 2)
+                    .unwrap();
+                assert_eq!(
+                    mail["Claimed"], true,
+                    "shared live header carried through Journey save"
+                );
             }
             let source_doc = auction(&case["After"]);
             let rust_doc = auction(&after);
@@ -591,11 +634,11 @@ fn source_journey_claim_tcp_sql() {
         drop(game);
         drop(auth);
     }
-    assert_eq!(evidence.len(), 40);
+    assert_eq!(evidence.len(), 42);
     std::fs::write(
         std::env::var("RUST_JOURNEY_CLAIM_EVIDENCE").unwrap(),
         serde_json::to_vec(&json!({"Cases":evidence,"Disconnect":disconnect_evidence})).unwrap(),
     )
     .unwrap();
-    println!("NATIVE_JOURNEY_CLAIM_PASS cases=40 source=actual-TCP native=actual-TCP SQL=actual");
+    println!("NATIVE_JOURNEY_CLAIM_PASS cases=42 source=actual-TCP native=actual-TCP SQL=actual");
 }
