@@ -25,6 +25,8 @@ var original=JsonNode.Parse(role.StateJson)!.AsObject();var peerOriginal=JsonNod
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
 var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;
 var register=typeof(GameServer).GetMethod("RegisterOnline",Private)!;
+var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
+var currentPlayer=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
 using var sql=new MySqlConnection(connection);sql.Open();
 string Scalar(string command){using var q=new MySqlCommand(command,sql);return Convert.ToString(q.ExecuteScalar())!;}
 void Sql(string command){using var q=new MySqlCommand(command,sql);q.ExecuteNonQuery();}
@@ -95,7 +97,9 @@ void Add(JsonObject s,int slot,long item,long amount){var inv=(JsonArray)s["inve
 void Full(JsonObject s,bool quick=true){foreach(int slot in Enumerable.Range(65,32))Add(s,slot,3038,1);if(quick)foreach(int slot in Enumerable.Range(3,6))Add(s,slot,3038,1);}
 foreach(var sku in listings)await Case("sku-"+sku.Npc+"-"+sku.Item,Buy(sku.Item,1,sku.Shop,sku.Npc),true,town:sku.Town,area:sku.Area);
 await Case("alternate-west-coast",Buy(3164,1,4,11),true,town:40,area:4);
-await Case("alternate-roger",Buy(3164,1,49,29),true,town:40,area:3);
+await Case("alternate-roger-deferred-parent",Buy(3164,1,49,29),true,town:40,area:3);
+// Preserve the actual successful original case, but do not count the native unsupported parent area as parity.
+var deferredOriginal=cases[^1];cases.RemoveAt(cases.Count-1);commits--;
 await Case("level-one-no-quest",Buy(3175),true,level:1,questId:0);
 await Case("wrong-town",Buy(3175),false,town:39,area:3);
 await Case("wrong-area",Buy(3175),false,area:1);
@@ -160,13 +164,46 @@ await Step(21,Buy(3164,1,4,11),"commit");
 await Step(36,Area(40,0,5,5),"move");
 await Step(21,Buy(3175,1,49,29),"commit");
 await Dispatch(server,actorTcp,stream,7,[]);await Sync(7,[]);await Select(0);
-await Step(36,Area(40,3,5,5),"relog-move");
+await Step(36,Area(40,0,5,5),"relog-move");
 await Step(21,Buy(3161,1,49,29),"commit");
 await Step(4,[1,0],"switch");
 await Step(36,Area(38,0,5,5),"move");
 await Step(21,Buy(3175),"commit");
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Catalog=catalog,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,TcpCommits=tcpCommits}));
-Console.WriteLine($"CSHARP_LEVEL_GOLD_PASS catalog={catalog.Count} cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} tcpCommits={tcpCommits}");
+// A fresh actual C4 owns the same role; old and new commands are distinguished.
+await Dispatch(server,actorTcp,stream,7,[]);await Sync(7,[]);
+Seed(sibling);Seed(role,edit:s=>s["gold"]=500);
+var ownerWarm=new GameServer(config,store,log,new AuthPending());
+using(var w=new MemoryStream()){
+    var a=Session(w,null,true,"CharacterList");var f=await Dispatch(ownerWarm,a,w,4,[0,0]);
+    if(a.Selected?.Id!=role.Id||!f.Any(v=>v[0]==1&&Op(v)==4&&v[16]==1))throw new InvalidOperationException("Retired source warm C4");
+    await Dispatch(ownerWarm,a,w,7,[]);
+}
+var retiredInitial=Snapshot();long retiredNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+var retireHost=new GameServer(config,store,log,new AuthPending());using var oldWire=new MemoryStream();using var freshWire=new MemoryStream();
+var oldActor=Session(oldWire,null,true,"CharacterList");var freshActor=Session(freshWire,null,true,"CharacterList");
+async Task RetireSelect(GameSession a,MemoryStream w){var f=await Dispatch(retireHost,a,w,4,[0,0]);if(a.Selected?.Id!=role.Id||!f.Any(v=>v[0]==1&&Op(v)==4&&v[16]==1))throw new InvalidOperationException("Actual original replacement C4");await(Task)sync.Invoke(retireHost,[a,(ushort)4,new byte[]{0,0},false])!;w.SetLength(0);w.Position=0;}
+await RetireSelect(oldActor,oldWire);
+var retiredArea=Area(38,0,5,5);
+async Task<byte[][]> RetireMove(GameSession a,MemoryStream w){
+    var raw=Physical();var f=await Dispatch(retireHost,a,w,36,retiredArea);
+    await(Task)sync.Invoke(retireHost,[a,(ushort)36,retiredArea,false])!;
+    f=await Prefix(w);w.SetLength(0);w.Position=0;
+    if(a.Town!=38||a.Area!=0||Physical()!=raw)throw new InvalidOperationException("Original owner area no write");
+    return f;
+}
+var oldMove=await RetireMove(oldActor,oldWire);
+if(!((int[])unregister.Invoke(retireHost,[oldActor])!).Contains(role.Id)||oldActor.Selected?.Id!=role.Id)throw new InvalidOperationException("Retired original Selected remains");
+await RetireSelect(freshActor,freshWire);
+var freshMove=await RetireMove(freshActor,freshWire);
+if((bool)currentPlayer.Invoke(retireHost,[oldActor])!||!(bool)currentPlayer.Invoke(retireHost,[freshActor])!)throw new InvalidOperationException("Actual outer ownership");
+var retiredPending=new[]{await Prefix(oldWire),await Prefix(freshWire)};
+var retiredBefore=Snapshot();var retiredRaw=Physical();var retiredRev=Revision();var retiredBody=Buy(3175);
+var retiredFrames=await Dispatch(retireHost,oldActor,oldWire,21,retiredBody);
+if(retiredFrames.Length!=1||!IsAck(retiredFrames[0],0)||!retiredFrames[0].AsSpan(16).SequenceEqual(new byte[]{0,20,0})||Physical()!=retiredRaw)throw new InvalidOperationException("Original retired selected C21 zero write");
+var newFrames=await Dispatch(retireHost,freshActor,freshWire,21,retiredBody);
+if(!IsAck(newFrames[0],1)||Revision()!=retiredRev+1||CharStore.GetGold(store.FindCharacter(role.Id)!)!=490)throw new InvalidOperationException("Original current selected C21 success after replacement");
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Catalog=catalog,DeferredOriginal=deferredOriginal,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,TcpCommits=tcpCommits,RetiredInitial=retiredInitial,RetiredNow=retiredNow,RetiredBefore=retiredBefore,RetiredAfter=Snapshot(),RetiredPending=retiredPending,RetiredArea=retiredArea,OldMove=oldMove,FreshMove=freshMove,RetiredBody=retiredBody,RetiredFrames=retiredFrames,NewFrames=newFrames}));
+Console.WriteLine($"CSHARP_LEVEL_GOLD_PASS catalog={catalog.Count} cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} tcpCommits={tcpCommits} retiredTcp=2 deferredArea=1");
 sealed class FaultStream(int failAfter):MemoryStream{
     public int Attempts;public int FailAfter=failAfter;
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){if(Attempts++==FailAfter)throw new IOException("Mia source send fault");return base.WriteAsync(buffer,token);}

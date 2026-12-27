@@ -20,10 +20,12 @@ fn price(npc: u32, shop: u32, item: i64) -> Option<i64> {
         _ => None,
     }
 }
+// Source Roger area 3 also sends a dynamic Sirocco challenge N589 on C36.
+// Keep that parent route deferred until its original state model is implemented.
 fn location(npc: u32, town: u32, area: u32) -> bool {
     matches!(
         (npc, town, area),
-        (1, 38, 0) | (4, 39, 3) | (11, 40, 1 | 4) | (29, 40, 0 | 3)
+        (1, 38, 0) | (4, 39, 3) | (11, 40, 1 | 4) | (29, 40, 0)
     )
 }
 fn parse(body: &[u8]) -> Option<(u32, u32, i64, i64)> {

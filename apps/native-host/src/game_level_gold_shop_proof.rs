@@ -33,6 +33,41 @@ fn frame(stream: &mut TcpStream) -> Vec<u8> {
     }
     out
 }
+fn idle_frames(stream: &mut TcpStream) -> Vec<Vec<u8>> {
+    stream
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let mut packets = Vec::new();
+    loop {
+        let mut h = [0; 16];
+        match stream.read_exact(&mut h) {
+            Ok(()) => {
+                let size = u32::from_le_bytes(h[3..7].try_into().unwrap()) as usize;
+                assert!((16..=1_048_576).contains(&size));
+                let mut row = vec![0; size];
+                row[..16].copy_from_slice(&h);
+                stream.read_exact(&mut row[16..]).unwrap();
+                if row[15] == 0 {
+                    assert_eq!(dof100_wire::checksum(&row[11..]).to_le_bytes(), row[7..11]);
+                }
+                packets.push(row);
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                break;
+            }
+            Err(e) => panic!("Retired old socket unexpectedly closed: {e}"),
+        }
+    }
+    stream
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    packets
+}
 fn request(stream: &mut TcpStream, sequence: &mut u16, op: u16, body: &[u8]) {
     let mut bytes = vec![0; 13 + body.len()];
     bytes[0] = 1;
@@ -275,7 +310,7 @@ fn actual_csharp_level_gold_tcp() {
         assert_eq!(r["Start"], 65);
         assert_eq!(r["End"], 120);
     }
-    assert_eq!(source["Commits"], 28);
+    assert_eq!(source["Commits"], 27);
     assert_eq!(source["SendFaults"], 4);
     assert_eq!(source["TcpCommits"], 7);
     let db = std::env::var("RUST_LEVEL_GOLD_DATABASE").unwrap();
@@ -307,7 +342,7 @@ fn actual_csharp_level_gold_tcp() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 42);
+    assert_eq!(cases.len(), 41);
     let mut commits = 0;
     let mut send_faults = 0;
     for case in cases {
@@ -373,7 +408,46 @@ fn actual_csharp_level_gold_tcp() {
         }
         assert_eq!(documents(&mut sql), docs, "{name}: documents");
     }
-    assert_eq!((commits, send_faults), (28, 4));
+    assert_eq!((commits, send_faults), (27, 4));
+    let deferred = &source["DeferredOriginal"];
+    assert_eq!(
+        deferred["Committed"], true,
+        "actual original allows deferred 40/3"
+    );
+    assert_eq!(deferred["Town"], 40);
+    assert_eq!(deferred["Area"], 3);
+    seed(&mut sql, &deferred["Before"]);
+    let prior = physical(&mut sql);
+    let docs = documents(&mut sql);
+    let selected = row(&deferred["Selected"]);
+    let runtime = crate::room_loading::RoomRuntime {
+        phase: "Town".into(),
+        town: 40,
+        area: 3,
+        x: 5,
+        y: 5,
+        ..Default::default()
+    };
+    let context = Context {
+        selected: Some(&selected),
+        owner: true,
+        runtime: &runtime,
+        window: None,
+        now: deferred["Now"].as_i64().unwrap(),
+    };
+    let result = crate::level_gold_shop::execute(
+        &store,
+        &context,
+        &decode(&deferred["Body"]),
+        deferred["SelectedFixedRevision"].as_i64(),
+    )
+    .unwrap();
+    assert!(
+        result.saved.is_none(),
+        "deferred parent safely refuses without asset mutation"
+    );
+    assert_eq!(physical(&mut sql), prior);
+    assert_eq!(documents(&mut sql), docs);
     seed(&mut sql, &source["TcpInitial"]);
     let now = source["TcpNow"].as_u64().unwrap() * 1000;
     let clock = Arc::new(Clock(std::sync::atomic::AtomicU64::new(now)));
@@ -460,7 +534,100 @@ fn actual_csharp_level_gold_tcp() {
     assert_eq!(tcp_commits, 7);
     drop(wire);
     game.stop();
+    // Exercise the actual shared outer owner gate with two real TCP sessions.
+    // Only the private test registry transition simulates the old queued socket;
+    // production has no route to retire another peer.
+    seed(&mut sql, &source["RetiredInitial"]);
+    let now = source["RetiredNow"].as_u64().unwrap() * 1000;
+    let pending = Arc::new(PendingLogins::default());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let game = NativeGameServer::start_with_clock(
+        listener,
+        store.clone(),
+        pending.clone(),
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        Arc::new(Clock(std::sync::atomic::AtomicU64::new(now))),
+    )
+    .unwrap();
+    let (mut old, mut old_seq) = join(addr, store.clone(), pending.clone(), "aabbccddee73", now, 0);
+    let role_id: String = sql
+        .query_first("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value LIMIT 1")
+        .unwrap()
+        .unwrap();
+    let id = row(&serde_json::from_str(&role_id).unwrap()).id;
+    let area = decode(&source["RetiredArea"]);
+    request(&mut old, &mut old_seq, 36, &area);
+    actual_packets(
+        &barrier(&mut old, &mut old_seq),
+        &source["OldMove"],
+        "old actual source area",
+    );
+    {
+        let _gate = game.test_services.command_gate.lock().unwrap();
+        assert_eq!(
+            game.test_services.online.lock().unwrap().remove(&id),
+            Some(1)
+        );
+    }
+    let (mut fresh, mut fresh_seq) = join(addr, store.clone(), pending, "aabbccddee74", now, 0);
+    assert_eq!(game.test_services.online.lock().unwrap().get(&id), Some(&2));
+    request(&mut fresh, &mut fresh_seq, 36, &area);
+    actual_packets(
+        &barrier(&mut fresh, &mut fresh_seq),
+        &source["FreshMove"],
+        "new actual source area",
+    );
+    actual_packets(
+        &idle_frames(&mut old),
+        &source["RetiredPending"][0],
+        "old pre-command",
+    );
+    actual_packets(
+        &barrier(&mut fresh, &mut fresh_seq),
+        &source["RetiredPending"][1],
+        "new pre-command",
+    );
+    compare(&mut sql, &source["RetiredBefore"], "real old/new baseline");
+    let before = physical(&mut sql);
+    let docs = documents(&mut sql);
+    let body = decode(&source["RetiredBody"]);
+    request(&mut old, &mut old_seq, 21, &body);
+    let denied = vec![frame(&mut old)];
+    actual_packets(
+        &denied,
+        &source["RetiredFrames"],
+        "real retired source Fail20",
+    );
+    assert!(idle_frames(&mut old).is_empty());
+    assert_eq!(physical(&mut sql), before);
+    assert_eq!(documents(&mut sql), docs);
+    request(&mut fresh, &mut fresh_seq, 21, &body);
+    let accepted = barrier(&mut fresh, &mut fresh_seq);
+    actual_packets(
+        &accepted,
+        &source["NewFrames"],
+        "real replacement owner source success",
+    );
+    compare(&mut sql, &source["RetiredAfter"], "replacement actual SQL");
+    assert_eq!(physical(&mut sql).2.0, before.2.0 + 1);
+    let role: String = sql
+        .query_first("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value LIMIT 1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row(&serde_json::from_str(&role).unwrap()).state().unwrap()["gold"],
+        490
+    );
+    assert_eq!(documents(&mut sql), docs);
+    drop(old);
+    drop(fresh);
+    game.stop();
     println!(
-        "NATIVE_LEVEL_GOLD_PASS catalog=10 cases=42 commits=28 sendFaults=4 tcp=15 tcpCommits=7"
+        "NATIVE_LEVEL_GOLD_PASS catalog=10 cases=41 commits=27 sendFaults=4 tcp=15 tcpCommits=7 retiredTcp=2 deferredArea=1"
     );
 }
