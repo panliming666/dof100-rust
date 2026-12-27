@@ -350,7 +350,8 @@ fn actual_csharp_tutorial_advanced_experience_caps_mastery_and_legacy() {
         let matches=(now..=after).any(|at| CombatEntropy::legal_outcomes().any(|entropy| {
             let actual=plan39(&snapshot,&row,&runtime,true,&body,at,entropy).unwrap();
             let packets=actual.packets.iter().map(|packet|(packet.class,packet.opcode,packet.body.clone())).collect::<Vec<_>>();
-            let same=actual.character.state().unwrap()==expected.state().unwrap()&&actual.runtime==expected_runtime&&actual.globals==case["AfterWorld"]&&packets==expected_packets;
+            let expected_mastery=if expected_packets.iter().any(|(class,opcode,body)|*class==0&&*opcode==37&&body.len()==91&&body[0]==100){Some(case["MasteryAfter"].as_u64().unwrap())}else{None};
+            let same=actual.character.state().unwrap()==expected.state().unwrap()&&actual.runtime==expected_runtime&&actual.globals==case["AfterWorld"]&&packets==expected_packets&&actual.last_mastery_experience==expected_mastery;
             if sample.is_none(){sample=Some(serde_json::json!({"row":actual.character,"world":actual.globals,"runtime":actual.runtime,"packets":packets}));}same
         }));
         assert!(

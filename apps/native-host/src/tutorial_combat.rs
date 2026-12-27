@@ -127,6 +127,37 @@ pub struct TutorialCombatPlan {
     pub character: CharacterRecord,
     pub runtime: RoomRuntime,
     pub packets: Vec<EntryPacket>,
+    /// Source ProjectMastery updates this cache when a standard N37 is sent.
+    pub last_mastery_experience: Option<u64>,
+}
+pub fn character_mastery(globals: &Value, row: &CharacterRecord) -> Result<u64, StoreError> {
+    if row.level < 100 {
+        return Ok(0);
+    }
+    let state = row.state()?;
+    let mut grow = state
+        .get("grow_type")
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|value| u8::try_from(value).ok())
+        .ok_or_else(invalid)?;
+    if matches!(row.job, 9 | 10) && grow & 15 == 1 {
+        grow &= 0xf0;
+    }
+    let eligible = if matches!(row.job, 9 | 10) {
+        (grow >> 4) & 7 >= 1
+    } else {
+        grow & 15 > 0 && ReconcileCatalog::pinned()?.has_branch(row.job, grow & 15)
+    };
+    if !eligible {
+        return Ok(0);
+    }
+    globals
+        .get("AdventureAccounts")
+        .and_then(|accounts| accounts.get(&row.account_id))
+        .and_then(|account| account.get("MasteryByCharacter"))
+        .and_then(|totals| totals.get(row.id.to_string()))
+        .map_or(Some(0), Value::as_u64)
+        .ok_or_else(invalid)
 }
 fn credit_capped_experience(
     snapshot: &NativeAccountSnapshot,
@@ -389,7 +420,7 @@ fn available_sp(row: &CharacterRecord) -> Result<u16, StoreError> {
         .max(0);
     Ok(panel.saturating_sub(spent).max(0) as u16)
 }
-fn experience_packet(row: &CharacterRecord) -> Result<EntryPacket, StoreError> {
+fn experience_packet(row: &CharacterRecord, globals: &Value) -> Result<EntryPacket, StoreError> {
     let mut body = CombatCatalog::pinned()?.template("Experience37")?;
     if body.len() < 17 {
         return Err(invalid());
@@ -404,6 +435,19 @@ fn experience_packet(row: &CharacterRecord) -> Result<EntryPacket, StoreError> {
     let sp = available_sp(row)?.to_le_bytes();
     body[13..15].copy_from_slice(&sp);
     body[15..17].copy_from_slice(&sp);
+    if row.level >= 100 && body.len() == 91 && body[50] == 0 {
+        let total = character_mastery(globals, row)?;
+        if total > 0 {
+            let level =
+                dof100_domain::native_adventure_mastery_level_display::observe_mastery_level(Some(
+                    total,
+                ))
+                .map_err(|_| invalid())?
+                .displayed_level;
+            body[59..63].copy_from_slice(&level.to_le_bytes());
+            body[63..71].copy_from_slice(&total.to_le_bytes());
+        }
+    }
     Ok(packet(0, 37, body))
 }
 fn actor_slot(part: i32) -> i32 {
@@ -533,6 +577,7 @@ pub fn plan39(
         character: row.clone(),
         runtime: runtime.clone(),
         packets: Vec::new(),
+        last_mastery_experience: None,
     };
     if !current_owner {
         result.packets.push(packet(1, 39, vec![0, 20, 0]));
@@ -657,7 +702,13 @@ pub fn plan39(
     result
         .packets
         .push(packet(0, 38, std::mem::take(&mut death)));
-    result.packets.push(experience_packet(&result.character)?);
+    result
+        .packets
+        .push(experience_packet(&result.character, &result.globals)?);
+    if result.character.level >= 100 {
+        result.last_mastery_experience =
+            Some(character_mastery(&result.globals, &result.character)?);
+    }
     if level > row.level {
         result.packets.push(packet(
             0,
