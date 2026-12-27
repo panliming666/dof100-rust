@@ -94,6 +94,7 @@ jobs:
           export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
           export RUST_AUTH_TEST_PASSWORD="$password" RUST_ACTIVITY_TEST_DATABASE="$rust_db"
           export CSHARP_ACTIVITY_SOURCE_JSON="$evidence/source.json"
+          export RUST_ACTIVITY_EVIDENCE_JSON="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-activity-route-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ACTIVITY_SOURCE_JSON" 2>&1 | tee "$evidence/source.log"
           grep -F 'CSHARP_ACTIVITY_ROUTE_SOURCE_PASS cases=86 sessions=2 SQL=actual TCP=actual enabled-unknown=actual' "$evidence/source.log"
           python3 - <<'PY'
@@ -126,6 +127,47 @@ jobs:
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test activity_routes actual_csharp_activity_fallback_native_tcp_and_sql -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$evidence/rust.log"
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$evidence/rust.log"
           grep -F 'RUST_ACTIVITY_ROUTE_NATIVE_TCP_PASS cases=86 selected=48 roster=38 SQL=unchanged recognized-routes=preserved' "$evidence/rust.log"
+          python3 - <<'PY'
+          import base64, hashlib, json, os
+          from pathlib import Path
+          source_path=Path(os.environ['CSHARP_ACTIVITY_SOURCE_JSON'])
+          rust_path=Path(os.environ['RUST_ACTIVITY_EVIDENCE_JSON'])
+          source_bytes, rust_bytes=source_path.read_bytes(), rust_path.read_bytes()
+          source, native=json.loads(source_bytes),json.loads(rust_bytes)
+          assert native['SourceCommit']==source['SourceCommit']==os.environ['SOURCE_COMMIT']
+          assert native['RustCommit']==source['RustCommit']==os.environ['RUST_COMMIT']
+          assert source['Complete'] is native['Complete'] is True
+          assert len(source['Cases'])==len(native['Cases'])==86
+          def checksum(data):
+              state=0xffffffff
+              for byte in data:
+                  state ^= byte
+                  for _ in range(8):
+                      state=(state>>1)^(0x4db89129 if state&1 else 0)
+              return (~state)&0xffffffff
+          for expected, actual in zip(source['Cases'],native['Cases']):
+              assert expected['Master']==actual['SourceMaster']
+              for field in ('Name','Phase','Opcode','Body'):
+                  assert expected[field]==actual[field]
+              assert expected['Before']==expected['After']
+              assert actual['Before']==actual['After']
+              assert len(expected['Frames'])==len(actual['Frames'])==1
+              for snap in (actual['Before'],actual['After']):
+                  assert set(snap)=={'Revision','Globals','Accounts','Characters','Documents'}
+                  assert len(snap['Accounts'])==len(snap['Characters'])==1
+              a,b=base64.b64decode(actual['Frames'][0]),base64.b64decode(expected['Frames'][0])
+              assert a[:7]==b[:7] and a[13:]==b[13:]
+              for frame in (a,b):
+                  assert frame[15]==0 and len(frame)==int.from_bytes(frame[3:7],'little')
+                  assert checksum(frame[11:])==int.from_bytes(frame[7:11],'little')
+              assert int.from_bytes(a[11:13],'little')==actual['SequenceBefore']
+              assert actual['SequenceAfter']==(actual['SequenceBefore']+2)%65536
+          proof={'source_commit':source['SourceCommit'],'rust_commit':native['RustCommit'],'cases':86,
+                 'files':{path.name:{'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
+                          for path,data in ((source_path,source_bytes),(rust_path,rust_bytes))}}
+          rust_path.with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
+          print('ACTIVITY_ROUTE_INDEPENDENT_EVIDENCE_PASS',json.dumps(proof,separators=(',',':')))
+          PY
           printf 'NATIVE_ACTIVITY_ROUTE_FOCUSED_PASS tests=1 source=%s rust=%s\n' "$SOURCE_COMMIT" "$RUST_COMMIT" | tee "$evidence/result.txt"
       - name: Preserve exact CSharp and Rust TCP/SQL evidence
         if: always()

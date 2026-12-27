@@ -24,3 +24,19 @@ Source 活动设置开关与未知 ID 可见性只作为 Source 样本条件，�
 动态活动设置/显示已实现；已识别活动玩法、累计签到和奖励不在本候选范围。
 
 仅 Actions 编译/测试；无本地运行结论、未合并 dev、未部署。
+
+## 首轮候选验收（已完成）
+
+[Actions 52105787991](https://github.com/panliming666/dof100-rust/actions/runs/52105787991)
+针对 `2a3e968d4f2d84de0339d67c506a45e6260d0283` 运行成功：exact target 1/1，
+C680 34、C681 34、C613 10、C614 8，48 Town、38 roster。独立下载并核对 artifact
+`17975260541` ZIP SHA-256
+`3af4e28e734a11c76bfcf48b1d962fb2d803f7300838df208dfdcd7c449aac51`，
+Source JSON SHA-256
+`886799fb7a1f1a39897c8bed86aff1ea4bdc4037c0d3b7c3ca9c446658ecdc8b`。
+完整 Source SQL 前后记录、实际原网络帧与两端测试日志已存在。
+
+后续仅验收增强提交：Rust 也必须导出每次实际原生网络帧及完整 raw SQL 快照。
+独立 Python 审核同一候选 SHA、Source/Rust 数据文件双 SHA-256、所有 86 个对应请求、
+精确响应字节（只排除实际独立连接序号及其校验和）、两端校验和、Rust 帧序边界，以及
+两边各自请求前后 SQL 不变。此新增证据输出需要新提交 Action 运行，不沿用首轮成功标记作证明。

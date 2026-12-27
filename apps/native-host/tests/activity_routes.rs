@@ -295,6 +295,7 @@ fn actual_csharp_activity_fallback_native_tcp_and_sql() {
     .unwrap();
     let all_cases = source["Cases"].as_array().unwrap();
     let (mut compared, mut town, mut roster) = (0, 0, 0);
+    let mut native_evidence = Vec::with_capacity(86);
     for session in source["Sessions"].as_array().unwrap() {
         let master = session["Master"].as_bool().unwrap();
         assert_eq!(session["UnknownVisible"], master);
@@ -342,7 +343,9 @@ fn actual_csharp_activity_fallback_native_tcp_and_sql() {
             let before = snapshot(&mut sql);
             let opcode = case["Opcode"].as_u64().unwrap() as u16;
             let body = decode(&case["Body"]);
+            let sequence_before = client.inbound;
             let frames = client.exchange(opcode, &body);
+            let sequence_after = client.inbound;
             let expected = case["Frames"].as_array().unwrap();
             assert_eq!(
                 frames.len(),
@@ -352,12 +355,19 @@ fn actual_csharp_activity_fallback_native_tcp_and_sql() {
             );
             assert_eq!(expected.len(), 1, "exact Source fallback frame");
             compare_frame(&frames[0], &expected[0]);
+            let after = snapshot(&mut sql);
             assert_eq!(
-                snapshot(&mut sql),
-                before,
+                after, before,
                 "unhandled activity must not write any native SQL: {}",
                 case["Name"]
             );
+            native_evidence.push(json!({
+                "Name":case["Name"],"SourceMaster":master,"Phase":case["Phase"],
+                "Opcode":opcode,"Body":STANDARD.encode(&body),
+                "Frames":frames.iter().map(|frame|STANDARD.encode(frame)).collect::<Vec<_>>(),
+                "Before":before,"After":after,
+                "SequenceBefore":sequence_before,"SequenceAfter":sequence_after
+            }));
             compared += 1;
             if current {
                 town += 1;
@@ -374,6 +384,19 @@ fn actual_csharp_activity_fallback_native_tcp_and_sql() {
     game.stop();
     auth.stop();
     assert_eq!((compared, town, roster), (86, 48, 38));
+    // Preserve independently collected Rust packets and complete physical SQL
+    // records for every exact request, not just the aggregated PASS marker.
+    std::fs::write(
+        std::env::var("RUST_ACTIVITY_EVIDENCE_JSON").expect("native evidence output path"),
+        serde_json::to_vec(&json!({
+            "SourceCommit":PIN,
+            "RustCommit":std::env::var("RUST_COMMIT").unwrap(),
+            "Complete":true,
+            "Cases":native_evidence
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     println!(
         "RUST_ACTIVITY_ROUTE_NATIVE_TCP_PASS cases={compared} selected={town} roster={roster} SQL=unchanged recognized-routes=preserved source={PIN}"
     );
