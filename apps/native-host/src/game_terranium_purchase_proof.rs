@@ -227,6 +227,9 @@ fn physical(sql: &mut Conn) -> (Vec<String>, Vec<String>, (i64, String)) {
             .unwrap(),
     )
 }
+fn documents(sql: &mut Conn) -> Vec<String> {
+    sql.query("SELECT CONCAT(document_key,':',revision,':',payload) FROM cn100_documents ORDER BY document_key").unwrap()
+}
 fn rows(sql: &mut Conn) -> Vec<CharacterRecord> {
     let rows: Vec<String> = sql
         .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value")
@@ -687,7 +690,122 @@ fn actual_csharp_terranium_gold_buy_tcp() {
     drop(first);
     drop(second);
     game.stop();
+
+    // Independent F009 connection: preserve ordinary unknown-shop rejection
+    // as an explicitly recorded gap rather than misclassify it as Terranium.
+    seed(&mut sql, &source["WindowInitial"]);
+    let window_now = source["WindowNow"].as_u64().unwrap() * 1000;
+    let pending = Arc::new(PendingLogins::default());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let game = NativeGameServer::start_with_clock(
+        listener,
+        store.clone(),
+        pending.clone(),
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        Arc::new(Clock(std::sync::atomic::AtomicU64::new(window_now))),
+    )
+    .unwrap();
+    let (mut wire, mut seq) = join(addr, store.clone(), pending, "aabbccddee63", window_now, 0);
+    let window_steps = source["WindowSteps"].as_array().unwrap();
+    assert_eq!(window_steps.len(), 33);
+    assert_eq!(source["WindowCommits"], 4);
+    let mut window_commits = 0;
+    let mut ordinary_gap = 0;
+    for (index, step) in window_steps.iter().enumerate() {
+        let code = step["Opcode"].as_u64().unwrap() as u16;
+        let body = decode(&step["Body"]);
+        let kind = step["Kind"].as_str().unwrap();
+        let label = format!("F009 step {index} C{code} {kind}");
+        actual_packets(&barrier(&mut wire, &mut seq), &step["Pending"], &label);
+        let before = physical(&mut sql);
+        let before_documents = documents(&mut sql);
+        request(&mut wire, &mut seq, code, &body);
+        let frames = barrier(&mut wire, &mut seq);
+        match kind {
+            "move" => {
+                // C36 surrounding town appearances are covered by the town
+                // movement oracle. The next business command proves the old
+                // window was invalidated, including returning to its NPC.
+            }
+            "switch" => {
+                let actual: Vec<_> = frames
+                    .iter()
+                    .filter(|f| f[..3] == [1, 4, 0])
+                    .cloned()
+                    .collect();
+                let expected = Value::Array(
+                    step["Frames"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|f| decode(f)[..3] == [1, 4, 0])
+                        .cloned()
+                        .collect(),
+                );
+                assert_eq!(actual.len(), 1, "{label}");
+                assert_eq!(actual[0][16], 1, "{label}");
+                actual_packets(&actual, &expected, &label);
+            }
+            "ordinary-gap" => {
+                assert!(!terranium_sale::purchase_request(&body), "{label}");
+                let expected = step["Frames"].as_array().unwrap();
+                assert_eq!(expected.len(), 1);
+                let src = decode(&expected[0]);
+                assert_eq!(&src[..3], &[1, 21, 0]);
+                assert_eq!(&src[16..], &[0, 4, 0]);
+                assert!(
+                    frames.is_empty(),
+                    "known unrelated shop fallback gap {label}"
+                );
+                ordinary_gap += 1;
+                assert_eq!(physical(&mut sql), before, "{label}");
+                compare(&mut sql, &step["After"], &label);
+            }
+            _ => {
+                actual_packets(&frames, &step["Frames"], &label);
+                let after = physical(&mut sql);
+                if kind == "commit" {
+                    window_commits += 1;
+                    assert_eq!(after.2.0, before.2.0 + 1, "{label}");
+                } else {
+                    assert_eq!(after, before, "{label} no raw write");
+                }
+                compare(&mut sql, &step["After"], &label);
+            }
+        }
+        assert_eq!(
+            documents(&mut sql),
+            before_documents,
+            "{label}: no document write"
+        );
+    }
+    assert_eq!((window_commits, ordinary_gap), (4, 1));
+    let final_roles = rows(&mut sql);
+    assert_eq!(
+        (
+            bought(&final_roles[0]),
+            gold(&final_roles[0]),
+            stone(&final_roles[0])
+        ),
+        (2, 50_000_000 - 2 * 8332, 87)
+    );
+    assert_eq!(
+        (
+            bought(&final_roles[1]),
+            gold(&final_roles[1]),
+            ore(&final_roles[1]),
+            stone(&final_roles[1])
+        ),
+        (1, 50_000_000 + 6666, 9, 85)
+    );
+    drop(wire);
+    game.stop();
     println!(
-        "NATIVE_TERRANIUM_GOLD_BUY_TCP_PASS cases=85 commits=37 sendFaults=6 tcp=21 raceWins=1 ore=22 mixed=1 refined=25 crossDay=1"
+        "NATIVE_TERRANIUM_GOLD_BUY_TCP_PASS cases=85 commits=37 sendFaults=6 tcp=21 raceWins=1 ore=22 mixed=1 refined=25 crossDay=1 window=33 windowCommits=4 ordinaryGap=1"
     );
 }
