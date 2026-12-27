@@ -426,6 +426,12 @@ pub(crate) mod source_transport_fixture {
         );
     }
 
+    pub(crate) fn reset() {
+        if let Ok(mut slot) = CUT.lock() {
+            *slot = None;
+        }
+    }
+
     pub(crate) fn finish() -> (io::ErrorKind, Vec<u8>) {
         let cut = CUT
             .lock()

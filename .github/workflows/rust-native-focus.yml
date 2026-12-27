@@ -238,7 +238,7 @@ jobs:
 
 
               assert coverage['selection_transport_cases'] == 7
-              native_transport = transport['TcpCases']
+              native_transport = game['SelectionTransport']['TcpCases']
               assert [case['Stage'] for case in native_transport]==['Ack','Select','Area','Adventure','Details','AfterMail','Ready']
               assert all(sum(op['Kind']=='transport-close' for op in case['Operations'])==1 and sum(op['Kind']=='restart-host' for op in case['Operations'])==1 and sum(op['Kind']=='checkpoint' for op in case['Operations'])==5 for case in native_transport)
               coverage['native_selection_transport_host_cases']=len(native_transport)
