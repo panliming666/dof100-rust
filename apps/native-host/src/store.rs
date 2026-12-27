@@ -300,6 +300,7 @@ impl AccountRepository for NativeMysqlStore {
         let next = revision.checked_add(1).ok_or(StoreError::InvalidRecord)?;
         let mut globals: Value =
             serde_json::from_str(&globals).map_err(|_| StoreError::InvalidRecord)?;
+        let prior_globals = globals.clone();
         let map = globals.as_object_mut().ok_or(StoreError::InvalidRecord)?;
         // Match FileDb defaults serialized by the first original account commit.
         // All existing values, including unrelated gameplay state, are retained.
@@ -332,6 +333,7 @@ impl AccountRepository for NativeMysqlStore {
         pools
             .entry(account)
             .or_insert(json!({"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}));
+        crate::legacy_fixed::preserve_globals(&prior_globals, &globals)?;
         let ordinal: Option<i32> = tx
             .query_first("SELECT COALESCE(MAX(ordinal_value),-1)+1 FROM cn100_accounts")
             .map_err(|_| StoreError::Unavailable)?;

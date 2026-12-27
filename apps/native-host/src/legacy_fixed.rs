@@ -154,8 +154,18 @@ fn cargo_view(raw: Option<&Value>) -> Result<Value, StoreError> {
     if !root.is_object() {
         return Err(invalid());
     }
+    if let Some(items) = root.get("Items").filter(|v| !v.is_null()) {
+        let rows = items.as_array().ok_or_else(invalid)?;
+        if rows.iter().any(|v| {
+            !v.as_array()
+                .is_some_and(|row| row.len() == 3 && row.iter().all(|n| n.as_i64().is_some()))
+        }) {
+            return Err(invalid());
+        }
+    }
     let mut state = serde_json::json!({"personal_cargo_items":root["Items"].clone()});
-    if let Some(attrs) = root.get("Attributes").and_then(Value::as_object) {
+    if let Some(attrs) = root.get("Attributes").filter(|v| !v.is_null()) {
+        let attrs = attrs.as_object().ok_or_else(invalid)?;
         for name in META {
             if let Some(value) = attrs.get(name) {
                 state[name] = value.clone();

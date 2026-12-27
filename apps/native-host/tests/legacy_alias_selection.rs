@@ -273,7 +273,7 @@ fn actual_legacy_alias_c4_through_native_tcp() {
         let stable = world(&mut sql);
         let snapshot = store.account_snapshot(OWNER).unwrap();
         let selected = snapshot.characters.iter().find(|r| r.slot == 0).unwrap();
-        for attempt in 0..6 {
+        for attempt in 0..8 {
             let mut changed = selected.clone();
             let mut globals = snapshot.globals.clone();
             let mut st = changed.state().unwrap();
@@ -304,6 +304,12 @@ fn actual_legacy_alias_c4_through_native_tcp() {
                 }
                 5 => {
                     globals["AccountCargoItems"] = json!({(OWNER):json!({"Items":[[0,3262,1]],"Gold":0,"Capacity":1}).to_string()});
+                }
+                6 => {
+                    globals["AccountCargoItems"] = json!({(OWNER):json!({"Items":[],"Attributes":"unverified","Gold":0,"Capacity":1}).to_string()});
+                }
+                7 => {
+                    globals["AccountCargoItems"] = json!({(OWNER):json!({"Items":[[0,"3262",1]],"Attributes":{},"Gold":0,"Capacity":1}).to_string()});
                 }
                 _ => unreachable!(),
             }
@@ -407,7 +413,7 @@ fn actual_legacy_alias_c4_through_native_tcp() {
         game.stop();
     }
     assert_eq!(source["Cases"].as_array().unwrap().len(), 2);
-    assert_eq!(fixed_rejects, 12);
+    assert_eq!(fixed_rejects, 16);
     // Existing conflicting pool and misplaced non-alias item remain refused.
     for conflict in [true, false] {
         let mut initial = source["Cases"][0]["Initial"].clone();
@@ -463,7 +469,37 @@ fn actual_legacy_alias_c4_through_native_tcp() {
         drop(peer);
         game.stop();
     }
+    let mut orphan = source["Cases"][0]["Initial"].clone();
+    let orphan_id = "cargo_legacy_orphan";
+    orphan["Globals"]["AccountFixedMaterialBlocks"][orphan_id] =
+        json!("legacy or misplaced fixed material");
+    seed(&mut sql, &orphan, &source["Account"]);
+    let before = world(&mut sql);
+    let hash = source["Account"]["PasswordHash"].as_str().unwrap();
+    assert!(matches!(
+        store.create_account(
+            orphan_id,
+            hash,
+            source["Cases"][0]["Selections"][0]["Now"].as_i64().unwrap()
+        ),
+        Err(StoreError::InvalidRecord)
+    ));
+    assert_eq!(
+        world(&mut sql),
+        before,
+        "an orphan blocked marker cannot receive a new pool"
+    );
+    let created: Option<u8> = sql
+        .exec_first(
+            "SELECT 1 FROM cn100_accounts WHERE account_id=:id",
+            params! {"id"=>orphan_id},
+        )
+        .unwrap();
+    assert!(
+        created.is_none(),
+        "no new owner row or pool from a rejected account creation"
+    );
     println!(
-        "NATIVE_LEGACY_ALIAS_SELECTION_CSHARP_PASS frames={compared} selections=4 fixed_guard_rejects={fixed_rejects} nonalias_conflict_rejects=2"
+        "NATIVE_LEGACY_ALIAS_SELECTION_CSHARP_PASS frames={compared} selections=4 fixed_guard_rejects={fixed_rejects} nonalias_conflict_rejects=2 orphan_block_reject=1"
     );
 }
