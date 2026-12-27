@@ -109,6 +109,13 @@ pub struct RoomRuntime {
     pub potion_ready_at: BTreeMap<i32, i64>,
     pub pending_story_object: Option<Value>,
     pub accepted_quests: Vec<u32>,
+    pub backpack_init_sent: bool,
+    pub channel_entry_area_pending: bool,
+    pub in_login_room: bool,
+    pub seria_entry_town: u32,
+    pub seria_door_sent_until: i64,
+    pub seria_motion: Option<crate::town_movement::SeriaMotion>,
+    pub pending_story_walk: Option<Value>,
 }
 impl From<&TutorialRuntime> for RoomRuntime {
     fn from(source: &TutorialRuntime) -> Self {
@@ -129,6 +136,7 @@ impl From<&TutorialRuntime> for RoomRuntime {
             map_id: source.map_id,
             room: source.room,
             pending_room: source.pending_room,
+            backpack_init_sent: source.backpack_init_sent,
             ..Self::default()
         }
     }
