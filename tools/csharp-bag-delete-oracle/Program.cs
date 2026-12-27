@@ -138,7 +138,19 @@ await Case("ack-send-fault",One(65,490703887),true,failAfter:0);
 await Case("bag-send-fault",One(65,490703887),true,failAfter:1);
 if(cases.Count!=38||commits!=15||faults!=2||unsupported!=2)throw new InvalidOperationException($"Unexpected matrix {cases.Count}/{commits}/{faults}/{unsupported}");
 // Real source C4 / same-selected retirement / C7 and replacement sequence.
-var tcpSeed=Seed();var tcpInitial=Snapshot();long tcpNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+var tcpSeed=Seed();
+// The original C4 samples three unrelated Arad campaign fields on a fresh
+// day. Materialize the actual source sample on the fixture before both
+// hosts enter the TCP comparison; never seed or normalize production RNG.
+var warmGame=new GameServer(config,store,log,new AuthPending());
+using(var warmWire=new MemoryStream()){
+    var warm=Session(warmWire,null,true,"CharacterList");
+    var warmFrames=await Dispatch(warmGame,warm,warmWire,4,[0,0]);
+    if(warm.Selected?.Id!=role.Id||!warmFrames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==4&&f[16]==1))throw new InvalidOperationException("Source original warm C4");
+    await Dispatch(warmGame,warm,warmWire,7,[]);
+    if(warm.Selected!=null)throw new InvalidOperationException("Source original warm C7");
+}
+var tcpInitial=Snapshot();long tcpNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 var game=new GameServer(config,store,log,new AuthPending());var online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",Private)!.GetValue(game)!;
 using var wire1=new MemoryStream();using var wire2=new MemoryStream();
 var old=Session(wire1,null,true,"CharacterList");var active=Session(wire2,null,true,"CharacterList");
