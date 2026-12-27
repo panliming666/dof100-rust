@@ -235,7 +235,10 @@ fn craft_encoder_state(state: &Value, rows: &[(i32, u32)]) -> Result<Value, Stor
     {
         let mut canonical = BTreeMap::<i32, (Option<Value>, bool)>::new();
         for (key, record) in records.iter() {
-            let digits = key.strip_prefix('-').unwrap_or(key);
+            let digits = key
+                .strip_prefix('-')
+                .or_else(|| key.strip_prefix('+'))
+                .unwrap_or(key);
             if digits.is_empty() || !digits.bytes().all(|v| v.is_ascii_digit()) {
                 return Err(invalid());
             }
