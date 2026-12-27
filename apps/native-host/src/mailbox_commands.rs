@@ -628,7 +628,7 @@ fn wallet_candidate(
         },
         None => serde_json::Map::new(),
     };
-    receipts.retain(|_, v| !v.as_i64().is_some_and(|until| until <= now));
+    receipts.retain(|_, v| v.as_i64().is_none_or(|until| until > now));
     let key = format!("{}/{}/wallet", id(mail), number(mail, "CreatedAt"));
     if receipts.contains_key(&key) {
         return Ok(Err("余额到账记录需要核对，未重复入账"));
