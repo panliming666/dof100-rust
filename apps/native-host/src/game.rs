@@ -437,10 +437,9 @@ fn finish_town_appearance(
         &session.room_runtime.phase,
         session.rest_cache.as_ref(),
         services.clock.monotonic_millis()?,
-        prepared
-            .packets
-            .iter()
-            .any(|packet| packet.class == 0 && packet.opcode == 2 && !packet.body.is_empty()),
+        prepared.packets.iter().any(|packet| {
+            packet.class == 0 && packet.opcode == 2 && packet.body.first() == Some(&1)
+        }),
     )
     .map_err(db)?;
     for packet in prepared.packets {
