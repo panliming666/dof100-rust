@@ -2471,6 +2471,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 .map_err(db)?;
                 continue;
             }
+            // Source RouteFestivalShop/HandleDaphneBuy require exact 17-byte
+            // mode 0 for any ordinary positive purchase. Recognized Terranium
+            // and career-preview dispatch already ran above; leave every
+            // legally shaped ordinary purchase for its own original handler.
+            if packet.key.opcode == 21 && (packet.body.len() != 17 || packet.body[16] != 0) {
+                send(&mut writer, 1, 21, &[0, 4, 0])?;
+                continue;
+            }
             if run_ordinary_card_dispatch(
                 &mut writer,
                 &mut session,

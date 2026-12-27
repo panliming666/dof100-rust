@@ -712,10 +712,12 @@ fn actual_csharp_terranium_gold_buy_tcp() {
     .unwrap();
     let (mut wire, mut seq) = join(addr, store.clone(), pending, "aabbccddee63", window_now, 0);
     let window_steps = source["WindowSteps"].as_array().unwrap();
-    assert_eq!(window_steps.len(), 33);
+    assert_eq!(window_steps.len(), 42);
     assert_eq!(source["WindowCommits"], 4);
+    assert_eq!(source["OrdinaryRejects"], 7);
     let mut window_commits = 0;
     let mut ordinary_gap = 0;
+    let mut ordinary_rejects = 0;
     for (index, step) in window_steps.iter().enumerate() {
         let code = step["Opcode"].as_u64().unwrap() as u16;
         let body = decode(&step["Body"]);
@@ -751,8 +753,19 @@ fn actual_csharp_terranium_gold_buy_tcp() {
                 assert_eq!(actual[0][16], 1, "{label}");
                 actual_packets(&actual, &expected, &label);
             }
+            "ordinary-reject" => {
+                assert!(!terranium_sale::purchase_request(&body), "{label}");
+                assert!(body.len() != 17 || body[16] != 0, "{label}");
+                actual_packets(&frames, &step["Frames"], &label);
+                assert_eq!(frames.len(), 1, "{label}");
+                assert_eq!(&frames[0][16..], &[0, 4, 0], "{label}");
+                assert_eq!(physical(&mut sql), before, "{label}");
+                compare(&mut sql, &step["After"], &label);
+                ordinary_rejects += 1;
+            }
             "ordinary-gap" => {
                 assert!(!terranium_sale::purchase_request(&body), "{label}");
+                assert_eq!((body.len(), body[16]), (17, 0), "{label}");
                 let expected = step["Frames"].as_array().unwrap();
                 assert_eq!(expected.len(), 1);
                 let src = decode(&expected[0]);
@@ -784,7 +797,7 @@ fn actual_csharp_terranium_gold_buy_tcp() {
             "{label}: no document write"
         );
     }
-    assert_eq!((window_commits, ordinary_gap), (4, 1));
+    assert_eq!((window_commits, ordinary_rejects, ordinary_gap), (4, 7, 1));
     let final_roles = rows(&mut sql);
     assert_eq!(
         (
@@ -806,6 +819,6 @@ fn actual_csharp_terranium_gold_buy_tcp() {
     drop(wire);
     game.stop();
     println!(
-        "NATIVE_TERRANIUM_GOLD_BUY_TCP_PASS cases=85 commits=37 sendFaults=6 tcp=21 raceWins=1 ore=22 mixed=1 refined=25 crossDay=1 window=33 windowCommits=4 ordinaryGap=1"
+        "NATIVE_TERRANIUM_GOLD_BUY_TCP_PASS cases=85 commits=37 sendFaults=6 tcp=21 raceWins=1 ore=22 mixed=1 refined=25 crossDay=1 window=42 windowCommits=4 ordinaryRejects=7 ordinaryGap=1"
     );
 }

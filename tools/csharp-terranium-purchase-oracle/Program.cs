@@ -319,7 +319,7 @@ if(windowActor.Selected?.Id!=role.Id||!windowSelect.Any(x=>x[0]==1&&BitConverter
 async Task WindowSync(ushort op,byte[] body)=>await(Task)syncTown.Invoke(windowHost,[windowActor,op,body,false])!;
 await WindowSync(4,[0,0]);Clear(windowWire);
 byte[] WindowSale(ushort slot){var b=new List<byte>();Wire.PutU32(b,609);Wire.PutU32(b,uint.MaxValue);b.Add(1);b.Add(0);Wire.PutU16(b,slot);Wire.PutU32(b,1);Wire.PutU32(b,(uint)(slot+1)*2);return b.ToArray();}
-var windowSteps=new List<object>();int windowCommits=0;
+var windowSteps=new List<object>();int windowCommits=0,ordinaryRejects=0;
 async Task WindowStep(ushort op,byte[] body,string kind){
     var pending=await Prefix(windowWire);Clear(windowWire);
     var before=Snapshot();var raw=Physical();var rev=Revision();
@@ -334,8 +334,9 @@ async Task WindowStep(ushort op,byte[] body,string kind){
         if(!Ack(1)||Revision()!=rev+1)throw new InvalidOperationException("Original F009 successful mutation");windowCommits++;
     }else{
         if(Physical()!=raw)throw new InvalidOperationException("Original F009 window/check changed physical state");
-        if(kind=="silent"&&frames.Length!=0||kind=="open"&&(!Ack(1)||frames.Length!=1)||kind=="deny4"&&(!Ack(0,4)||frames.Length!=3)||kind=="deny20"&&(!Ack(0,20)||frames.Length!=1)||kind=="sale-deny20"&&(!Ack(0,20)||frames.Length!=3)||kind=="ordinary-gap"&&(!Ack(0,4)||frames.Length!=1))throw new InvalidOperationException("Original F009 window response "+kind+" C"+op);
+        if(kind=="silent"&&frames.Length!=0||kind=="open"&&(!Ack(1)||frames.Length!=1)||kind=="deny4"&&(!Ack(0,4)||frames.Length!=3)||kind=="deny20"&&(!Ack(0,20)||frames.Length!=1)||kind=="sale-deny20"&&(!Ack(0,20)||frames.Length!=3)||(kind is "ordinary-reject" or "ordinary-gap")&&(!Ack(0,4)||frames.Length!=1))throw new InvalidOperationException("Original F009 window response "+kind+" C"+op);
     }
+    if(kind=="ordinary-reject")ordinaryRejects++;
     windowSteps.Add(new{Opcode=op,Body=body,Kind=kind,Pending=pending,Frames=frames,Before=before,After=Snapshot()});
 }
 await WindowStep(36,Area(54,0,863,82),"move");
@@ -358,10 +359,22 @@ await WindowStep(21,Purchase(1),"deny4");
 await WindowStep(36,Area(54,0,863,82),"move");
 await WindowStep(21,Purchase(1),"deny4");
 await WindowStep(707,Npc(609),"open");
-// Deliberately unknown ordinary product: source fallback responds Fail4;
-// the existing native unrelated-shop route remains unimplemented and must
-// never be treated as a Terranium authorization or consume anything.
-await WindowStep(21,Purchase(1,item:uint.MaxValue),"ordinary-gap");
+// The pinned ordinary source rejects every non-17-byte and nonzero-mode
+// request with its bare Fail4. None can acquire/consume the Terranium window.
+await WindowStep(21,[],"ordinary-reject");
+await WindowStep(21,[1,2,3],"ordinary-reject");
+await WindowStep(21,Purchase(1,item:uint.MaxValue,mode:0)[..^1],"ordinary-reject");
+await WindowStep(21,[..Purchase(1,item:uint.MaxValue,mode:0),0],"ordinary-reject");
+await WindowStep(21,Purchase(1,item:uint.MaxValue),"ordinary-reject");
+await WindowStep(21,Purchase(1,item:uint.MaxValue,mode:2),"ordinary-reject");
+await WindowStep(21,Purchase(1,item:uint.MaxValue,mode:255),"ordinary-reject");
+// The legally shaped unknown ordinary mode0 remains its own deferred route;
+// original rejection is captured, not falsely called native parity.
+await WindowStep(21,Purchase(1,item:uint.MaxValue,mode:0),"ordinary-gap");
+// A recognized raw item with malformed length/mode must keep its original
+// Terranium feedback, not the new ordinary bare rejection.
+await WindowStep(21,Purchase(1)[..^1],"deny4");
+await WindowStep(21,Purchase(1,mode:0),"deny4");
 await WindowStep(21,Purchase(1),"commit");
 await WindowStep(707,Npc(609),"open");
 await WindowStep(4,[1,0],"switch");
@@ -374,9 +387,9 @@ await WindowStep(22,WindowSale(121),"commit");
 await WindowStep(707,Npc(609),"open");
 await WindowStep(36,Area(54,0,863,82),"move");
 await WindowStep(22,WindowSale(121),"sale-deny20");
-if(windowSteps.Count!=33||windowCommits!=4)throw new InvalidOperationException("F009 matrix count");
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,BeforeConcurrent=beforeConcurrent,AfterConcurrent=afterConcurrent,RacePending=racePending,Race=race,Today=today,Capacity=cap,OreCapacity=oreCap,RefinedCapacity=refinedCap,WindowInitial=windowInitial,WindowNow=windowNow,WindowSteps=windowSteps,WindowCommits=windowCommits}));
-Console.WriteLine($"CSHARP_TERRANIUM_GOLD_BUY_PASS cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} raceWins={wins} ore=22 mixed=1 refined=25 window=33 windowCommits=4 ordinaryGap=1");
+if(windowSteps.Count!=42||windowCommits!=4||ordinaryRejects!=7)throw new InvalidOperationException("F009 matrix count");
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,BeforeConcurrent=beforeConcurrent,AfterConcurrent=afterConcurrent,RacePending=racePending,Race=race,Today=today,Capacity=cap,OreCapacity=oreCap,RefinedCapacity=refinedCap,WindowInitial=windowInitial,WindowNow=windowNow,WindowSteps=windowSteps,WindowCommits=windowCommits,OrdinaryRejects=ordinaryRejects}));
+Console.WriteLine($"CSHARP_TERRANIUM_GOLD_BUY_PASS cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} raceWins={wins} ore=22 mixed=1 refined=25 window=42 windowCommits=4 ordinaryRejects=7 ordinaryGap=1");
 sealed class FaultStream(int failAfter):MemoryStream{
     public int Attempts;public int FailAfter=failAfter;
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){if(Attempts++==FailAfter)throw new IOException("Terranium purchase source send fault");return base.WriteAsync(buffer,token);}
