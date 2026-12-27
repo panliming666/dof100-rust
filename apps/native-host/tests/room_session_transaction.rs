@@ -530,7 +530,72 @@ fn actual_csharp_room_session_commit_noop_rollback_and_retained_run() {
         }
     }
     assert!(finish_commands >= 350 && finish_rollback);
+    let mut ordinary_entries = 0;
+    let mut entry_rollback = false;
+    for case in source["Game"]["TownMovement"]["EntryCases"]
+        .as_array()
+        .unwrap()
+    {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let expected: CharacterRecord =
+            serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+        let runtime: RoomRuntime = serde_json::from_value(case["RoomBefore"].clone()).unwrap();
+        let foreign = import(
+            &mut sql,
+            &account,
+            &row,
+            &case["BeforeWorld"],
+            12000 + ordinary_entries,
+        );
+        let before = image(&mut sql);
+        let body = decode(&case["Body"]);
+        let now = case["Now"].as_i64().unwrap();
+        let ticks = case["EnteredTicks"].as_i64().unwrap();
+        if !entry_rollback {
+            sql.query_drop("CREATE TRIGGER ordinary_entry_rollback BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='ordinary entry rollback'").unwrap();
+            assert!(matches!(
+                store.prepare_ordinary3_entry(&row, &runtime, &body, now, ticks, (0, 0)),
+                Err(StoreError::Unavailable)
+            ));
+            assert_eq!(
+                image(&mut sql),
+                before,
+                "entry fatigue and pruned switch roll back together"
+            );
+            sql.query_drop("DROP TRIGGER ordinary_entry_rollback")
+                .unwrap();
+            let mut stale = row.clone();
+            let mut state = stale.state().unwrap();
+            state["gold"] = json!(123);
+            stale.state_json = state.to_string();
+            assert!(matches!(
+                store.prepare_ordinary3_entry(&stale, &runtime, &body, now, ticks, (0, 0)),
+                Err(StoreError::RevisionConflict)
+            ));
+            assert_eq!(
+                image(&mut sql),
+                before,
+                "stale ordinary entry does not debit fatigue"
+            );
+            entry_rollback = true;
+        }
+        let (prepared, after) = store
+            .prepare_ordinary3_entry(&row, &runtime, &body, now, ticks, (0, 0))
+            .unwrap();
+        same_row(&prepared.character, &expected);
+        assert_eq!(
+            serde_json::to_value(after).unwrap(),
+            case["RoomAfter"],
+            "source ordinary entry run ledger"
+        );
+        packets(&prepared.packets, &case["CommandFrames"]);
+        assert_eq!(prepared.snapshot.globals, case["AfterWorld"]);
+        assert_eq!(store.characters(&foreign.account_id).unwrap(), [foreign]);
+        ordinary_entries += 1;
+    }
+    assert_eq!(ordinary_entries, 18);
+    assert!(entry_rollback);
     println!(
-        "NATIVE_ROOM_SESSION_TRANSACTION_PASS loading={loading} completion=126 exits={exits} pickups={pickups} finish-boss={finish_commands} receipts={receipts} noops={noops} rollback=actual,exit,gold,finish run=retained stale=rejected owner=isolated"
+        "NATIVE_ROOM_SESSION_TRANSACTION_PASS loading={loading} completion=126 exits={exits} pickups={pickups} finish-boss={finish_commands} ordinary-entry={ordinary_entries} receipts={receipts} noops={noops} rollback=actual,exit,gold,finish,entry run=retained stale=rejected owner=isolated"
     );
 }

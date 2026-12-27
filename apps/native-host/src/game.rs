@@ -432,6 +432,56 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             continue;
         }
         match packet.key.opcode {
+            16 => {
+                if packet.body.len() < 5 || packet.body[4] > 4 {
+                    send(&mut writer, 1, 16, &[0, 0, 0])?;
+                    continue;
+                }
+                let Some(row) = session.selected.as_ref() else {
+                    if session.room_runtime.phase == "Town" {
+                        send(&mut writer, 1, 16, &[0, 20, 0])?;
+                    }
+                    continue;
+                };
+                if packet.body[..4] != 3u32.to_le_bytes() {
+                    send(&mut writer, 1, 16, &[0, 20, 0])?;
+                    continue;
+                }
+                let result = services.store.prepare_ordinary3_entry(
+                    row,
+                    &session.room_runtime,
+                    &packet.body,
+                    (now / 1000) as i64,
+                    crate::room_session::entered_at_ticks(now).map_err(db)?,
+                    (session.scene_guild, session.scene_circle),
+                );
+                let packets = match result {
+                    Ok((prepared, runtime)) => {
+                        session.room_runtime = runtime;
+                        session.selected = Some(prepared.character);
+                        session.roster = prepared.snapshot.characters;
+                        prepared.packets
+                    }
+                    Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                        let failed =
+                            crate::ordinary3_entry::save_failed(row, &session.room_runtime)
+                                .map_err(db)?;
+                        session.room_runtime = failed.runtime;
+                        failed.packets
+                    }
+                    Err(error) => return Err(db(error)),
+                };
+                for packet in packets {
+                    writer.write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )?;
+                }
+            }
             35 | 36 | 623 | 15 => {
                 let view = session.room_runtime.movement_view();
                 let context = crate::town_movement::TownMovementContext {
