@@ -2,7 +2,7 @@ name: Native adventure service day source parity
 
 on:
   push:
-    branches: ['ci/adventure-service-day-*', 'integration/prd-*-candidate-*']
+    branches: ['ci/adventure-service-day-*', 'ci/npc-favor-list-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-adventure-day-oracle/**'
@@ -97,9 +97,9 @@ jobs:
           export CSHARP_ADVENTURE_DAY_JSON="$evidence/source.json"
           export RUST_ADVENTURE_DAY_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-adventure-day-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ADVENTURE_DAY_JSON" 2>&1 | tee "$evidence/source.log"
-          grep -F 'CSHARP_ADVENTURE_DAY_SOURCE_PASS cases=6 peer=1 reset=1 SQL=actual TCP=actual' "$evidence/source.log"
+          grep -F 'CSHARP_ADVENTURE_DAY_SOURCE_PASS cases=7 peer=1 reset=1 favor=1 SQL=actual TCP=actual' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test adventure_day --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F 'NATIVE_ADVENTURE_DAY_PASS cases=6 peer=1 reset=1' "$evidence/rust.log"
+          grep -F 'NATIVE_ADVENTURE_DAY_PASS cases=7 peer=1 reset=1 favor=1' "$evidence/rust.log"
           python3 - <<'PY'
           import base64,hashlib,json,os,zlib
           from pathlib import Path
@@ -127,7 +127,7 @@ jobs:
           def days(e):return account(e['Before'],e['Account'])['LoginDay'],account(e['After'],e['Account'])['LoginDay']
           for fixture in (src,rust):
               assert fixture['Complete'] and fixture['RustCommit']==os.environ['RUST_COMMIT'] and fixture['SourceCommit']==os.environ['SOURCE_COMMIT']
-              assert len(fixture['Cases'])==6 and fixture['Reset']['Blocked']
+              assert len(fixture['Cases'])==7 and fixture['Reset']['Blocked']
               for e in fixture['Cases']:
                   owner=e['Account'];a,b=days(e)
                   assert (b==a)==(e['Stage']=='login')
@@ -146,9 +146,19 @@ jobs:
               for (k,x),(_,y) in zip(pa,pb):
                   if int.from_bytes(k[1:],'little') not in (1881,1969):assert x==y
           assert payloads(src['Peer']['Frames'])==payloads(rust['Peer']['Frames'])
+          # Independently pin all valid records, original insertion order, null default,
+          # old-day count reset, current/future counts, sparse color mask and invalid skips.
+          import struct
+          expected=bytes([4])+struct.pack('<IIBB',78,110000,0,3)+bytes([0,47,2,2,3,1])+struct.pack('<IIBB',1,0,4,0)+struct.pack('<IIBB',100000051,70000,3,1)+bytes([3,47])+struct.pack('<IIBB',2,0,0,0)
+          expected_wire=(bytes([0,733&255,733>>8]),expected)
+          assert wire(src['Favor']['Entry'])==wire(src['Favor']['Reselect'])==wire(rust['Favor']['Reselect'])==expected_wire
+          for fixture in (src,rust):
+              e=next(x for x in fixture['Cases'] if x['Account']=='favor')
+              assert [w for w in payloads(e['Frames']) if w[0]==expected_wire[0]]==[expected_wire]
+
           for k in ('Before','After'):assert canonical(account(src['Reset'][k],'reset'))==canonical(account(rust['Reset'][k],'reset'))
           assert wire(src['Reset']['Notice'])==wire(rust['Reset']['Notice'])
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':6,'peer':1,'reset':1,'scope':'inactive Arad timer, no outstanding challenge awards, empty NPC favor','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':7,'peer':1,'reset':1,'scope':'inactive Arad timer, no outstanding challenge awards, complete original NPC favor read-only projection','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
           paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_ADVENTURE_DAY_INDEPENDENT_PASS',proof)
           PY

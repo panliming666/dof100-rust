@@ -539,7 +539,7 @@ pub fn tail_part(
                 13,
                 crate::inventory::main_bag_body(&snapshot, &row, context.now)?,
             ),
-            packet(733, vec![0]),
+            packet(733, crate::npc_favor::body(&row, context.now)?),
         ];
         for body in crate::inventory::quickbar_updates(&snapshot, &row, context.now)? {
             out.push(packet(14, body));

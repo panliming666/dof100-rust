@@ -618,7 +618,7 @@ fn guild_packets(
         out.push(packet(99, mailbox.after.to_le_bytes().to_vec()));
     }
     out.push(packet(13, main_bag_body(snapshot, row, now)?));
-    out.push(packet(733, vec![0]));
+    out.push(packet(733, crate::npc_favor::body(row, now)?));
     for body in crate::inventory::quickbar_updates(snapshot, row, now)? {
         out.push(packet(14, body));
     }

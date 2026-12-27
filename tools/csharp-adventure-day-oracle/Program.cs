@@ -26,18 +26,36 @@ File.WriteAllText(Path.Combine(stateDir,"activities.json"),JsonSerializer.Serial
 var store=new CharStore(cfg,log,root);
 const BindingFlags Hidden=BindingFlags.NonPublic|BindingFlags.Instance;
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Hidden,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
+int day=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[DateTimeOffset.UtcNow])!;int week=(day-3)/7;
 var roles=new Dictionary<string,List<CharRow>>();
-foreach(var entry in new[]{("daily",new[]{17}),("week",new[]{17}),("peer",new[]{17,18}),("faultlogin",new[]{17}),("faultchallenge",new[]{17}),("faultarad",new[]{17}),("reset",new[]{17})})
+foreach(var entry in new[]{("daily",new[]{17}),("week",new[]{17}),("peer",new[]{17,18}),("faultlogin",new[]{17}),("faultchallenge",new[]{17}),("faultarad",new[]{17}),("reset",new[]{17}),("favor",new[]{17})})
 {
     string owner=entry.Item1;if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("Source account");
     var rows=roles[owner]=new List<CharRow>();
     for(int slot=0;slot<entry.Item2.Length;slot++)
     {
         int level=entry.Item2[slot];var row=store.CreateCharacter(owner,$"周签{roles.Count:D2}{slot:D2}",0,slot,0)??throw new InvalidDataException("Source role "+owner+"/"+slot);
-        var state=JsonNode.Parse(row.StateJson)!.AsObject();state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();state["gold"]=0;state["inventory"]=new JsonArray();state["level"]=level;state["exp"]=CharStore.TotalExpForLevel(level);state["created"]=DateTimeOffset.UtcNow.AddDays(-40).ToUnixTimeSeconds();rows.Add((CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),level])??throw new InvalidDataException("Source role save"));
+        var state=JsonNode.Parse(row.StateJson)!.AsObject();state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();state["gold"]=0;state["inventory"]=new JsonArray();state["level"]=level;state["exp"]=CharStore.TotalExpForLevel(level);state["created"]=DateTimeOffset.UtcNow.AddDays(-40).ToUnixTimeSeconds();if(owner=="favor")
+        {
+            JsonObject Record(int points,int date,int sent,JsonNode? colors=null)=>new(){["points"]=points,["day"]=date,["sent"]=sent,["colors"]=colors};
+            state["npc_favor_cn"]=new JsonObject{
+                ["78"]=Record(110000,day-1,5,new JsonArray(47,0,2,1)),
+                ["1"]=Record(0,day,4),
+                ["100000051"]=Record(70000,day+1,3,new JsonArray(0,0,0,47)),
+                ["2"]=null,["11"]=Record(50001,day,0),
+                ["56"]=Record(1,day,1),["01"]=Record(1,day,1),
+                ["12"]=Record(1,day,-1),["17"]=Record(1,day,6),
+                ["18"]=Record(1,-1,0),["19"]=Record(-1,day,0),
+                ["26"]=Record(1,day,1,new JsonArray(0,0,0,48)),
+                ["27"]=Record(1,day,1,new JsonArray(0,0,0)),
+                ["28"]=new JsonObject{["points"]="1",["day"]=day,["sent"]=1},
+                ["29"]=new JsonArray(1),["2147483648"]=null,
+            };
+        }
+        rows.Add((CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),level])??throw new InvalidDataException("Source role save"));
     }
 }
-int day=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[DateTimeOffset.UtcNow])!;int week=(day-3)/7;
+
 Physical Capture()
 {
     using var sql=new MySqlConnection(connection);sql.Open();
@@ -56,7 +74,7 @@ var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
-var sessions=new List<object>();var cases=new List<object>();object? reset=null;object? peer=null;
+var sessions=new List<object>();var cases=new List<object>();object? reset=null;object? peer=null;object? favor=null;
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 void Sql(string statement){using var conn=new MySqlConnection(connection);conn.Open();using var cmd=new MySqlCommand(statement,conn);cmd.ExecuteNonQuery();}
 async Task<NativeClient> Open(string account,string label)
@@ -85,7 +103,7 @@ async Task<NativeClient> Open(string account,string label)
 }
 
 byte[][] Scope(byte[][] frames)=>frames.Where(f=>f[0]==0&&Opcode(f) is 402 or 733 or 1763 or 1765 or 1331 or 707 or 708 or 1878 or 1879 or 1880 or 1882 or 1881 or 1883 or 1884 or 1970 or 1969 || f[0]==0&&Opcode(f)==13&&f[16]==44).ToArray();
-async Task Select(NativeClient c,int slot){if(!(await c.Exchange(4,BitConverter.GetBytes((ushort)slot))).Any(f=>f[0]==1&&Opcode(f)==4&&f[16]==1))throw new InvalidDataException("Source selection");}
+async Task<byte[]> Select(NativeClient c,int slot){var frames=await c.Exchange(4,BitConverter.GetBytes((ushort)slot));if(!frames.Any(f=>f[0]==1&&Opcode(f)==4&&f[16]==1))throw new InvalidDataException("Source selection");return frames.Single(f=>f[0]==0&&Opcode(f)==733);}
 var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",Hidden)!.GetValue(game)!;
 var readAdventure=typeof(CharStore).GetMethod("AdventureData",Hidden)!;
 var saveAdventure=typeof(CharStore).GetMethod("SaveAdventureData",Hidden)!;
@@ -144,12 +162,13 @@ async Task Run(NativeClient c,string owner,string stage="")
     cases.Add(new{Account=owner,Stage=stage,Before=before,After=after,Frames=frames});
 }
 var clients=new Dictionary<string,NativeClient>();
+byte[]? favorEntry=null;
 Physical? initial=null;
 try
 {
     foreach(var owner in roles.Keys)
     {
-        var c=await Open(owner,owner);clients[owner]=c;await Select(c,0);
+        var c=await Open(owner,owner);clients[owner]=c;var entry=await Select(c,0);if(owner=="favor")favorEntry=entry;
         if(owner=="peer"){var b=await Open(owner,"peer1");clients["peer1"]=b;await Select(b,1);await c.Probe();}
     }
     using var barrier=await Open("daily","barrier");await barrier.Probe();
@@ -162,6 +181,9 @@ try
     var beforePeer=Capture();await Run(clients["peer"],"peer");
     var secondary=Scope(await clients["peer1"].Probe());if(!secondary.Any(f=>Opcode(f)==1331)||secondary.Any(f=>Opcode(f)==733||Opcode(f)==707))throw new InvalidDataException("Source peer private profile update");
     peer=new{Account="peer",Before=beforePeer,After=Capture(),Frames=secondary};
+    await Run(clients["favor"],"favor");
+    var fc=clients["favor"];await fc.Exchange(7,[]);var reselection=await Select(fc,0);
+    favor=new{Entry=favorEntry,Reselect=reselection};
     await Run(clients["faultlogin"],"faultlogin","login");
     await Run(clients["faultchallenge"],"faultchallenge","challenge");
     await Run(clients["faultarad"],"faultarad","arad");
@@ -178,9 +200,9 @@ try
     }
 }
 finally{foreach(var c in clients.Values)c.Dispose();auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=6||initial==null||peer==null||reset==null)throw new InvalidDataException("Incomplete adventure day fixture");
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Week=week,Sessions=sessions,Cases=cases,Peer=peer,Reset=reset,Complete=true}));
-Console.WriteLine("CSHARP_ADVENTURE_DAY_SOURCE_PASS cases=6 peer=1 reset=1 SQL=actual TCP=actual");
+if(cases.Count!=7||initial==null||peer==null||reset==null||favor==null)throw new InvalidDataException("Incomplete adventure day fixture");
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Week=week,Sessions=sessions,Cases=cases,Peer=peer,Reset=reset,Favor=favor,Complete=true}));
+Console.WriteLine("CSHARP_ADVENTURE_DAY_SOURCE_PASS cases=7 peer=1 reset=1 favor=1 SQL=actual TCP=actual");
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);
 sealed class NativeClient:IDisposable

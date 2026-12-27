@@ -1,6 +1,6 @@
 //! Source GameServer.Adventure.cs service-day refresh. The ordinary archive
-//! currently admits no active expedition timer, no pending auto-grant and
-//! no nonempty NPC favor records. Those retain their independent guards.
+//! currently admits no active expedition timer and
+//! no pending auto-grant. NPC favor is a read-only complete projection.
 use crate::{
     adventure::NativeAdventureProfile,
     adventure_account::{account_challenges, normalized_account, note_login, weekly_dungeons_body},
@@ -161,7 +161,7 @@ fn arad_packets(
     Ok(packets)
 }
 
-/// Source NoteAdventureLogin, complete empty favor list, PublishAdventure
+/// Source NoteAdventureLogin, complete favor list, PublishAdventure
 /// and InitializeArad are separate persistence/publication stages. A failed
 /// send or SQL write retains exactly the successfully committed prefix.
 pub fn refresh(
@@ -186,13 +186,6 @@ pub fn refresh(
     // not hide a real timer/award/favor operation behind a fabricated empty UI.
     if !arad.campaign.runs.is_empty() || arad.campaign.rest_until.values().any(|&end| end > 0) {
         return Err(fault(Stage::AradSave, StoreError::InvalidRecord));
-    }
-    let favor = row.state().map_err(|e| fault(Stage::Favor, e))?;
-    if favor
-        .get("npc_favor_cn")
-        .is_some_and(|v| !v.is_null() && !v.as_object().is_some_and(|o| o.is_empty()))
-    {
-        return Err(fault(Stage::Favor, StoreError::InvalidRecord));
     }
     let new = if old["LoginDay"]
         .as_i64()
@@ -221,7 +214,8 @@ pub fn refresh(
         save(store, state, row, new, Stage::Login)?;
     }
     publish(Stage::Login, state, &[]).map_err(|e| fault(Stage::Login, e))?;
-    publish(Stage::Favor, state, &[packet(733, vec![0])]).map_err(|e| fault(Stage::Favor, e))?;
+    let favor = crate::npc_favor::body(row, now).map_err(|e| fault(Stage::Favor, e))?;
+    publish(Stage::Favor, state, &[packet(733, favor)]).map_err(|e| fault(Stage::Favor, e))?;
     let (next, body) =
         challenge_globals(&state.snapshot, now).map_err(|e| fault(Stage::Challenges, e))?;
     if next != state.snapshot.globals {

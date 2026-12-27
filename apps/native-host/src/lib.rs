@@ -38,6 +38,7 @@ pub mod journey_schedule;
 pub mod mailbox;
 pub mod mailbox_commands;
 pub mod medal_rune;
+pub mod npc_favor;
 mod online_delivery;
 pub mod ordinary3_card_dispatch;
 pub mod ordinary3_card_session;

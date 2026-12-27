@@ -343,12 +343,13 @@ fn scope(frames: &[Vec<u8>]) -> Vec<Vec<u8>> {
         .cloned()
         .collect()
 }
-fn select(c: &mut Client, slot: u16) {
-    assert!(
-        c.exchange(4, &slot.to_le_bytes())
-            .iter()
-            .any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1)
-    );
+fn select(c: &mut Client, slot: u16) -> Vec<u8> {
+    let frames = c.exchange(4, &slot.to_le_bytes());
+    assert!(frames.iter().any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1));
+    let mut favor = frames.into_iter().filter(|f| f[0] == 0 && op(f) == 733);
+    let frame = favor.next().expect("every actual C4 sends N733");
+    assert!(favor.next().is_none());
+    frame
 }
 fn session<'a>(source: &'a Value, label: &str) -> &'a Value {
     source["Sessions"]
@@ -539,6 +540,7 @@ fn source_adventure_day() {
         "faultchallenge",
         "faultarad",
         "reset",
+        "favor",
     ] {
         let mut c = connect(auth_address, address, session(&source, owner));
         select(&mut c, 0);
@@ -586,6 +588,19 @@ fn source_adventure_day() {
     );
     let peer =
         json!({"Account":"peer","Before":before_peer,"After":after_peer,"Frames":peer_frames});
+    cases.push(case(
+        clients.get_mut("favor").unwrap(),
+        &mut sql,
+        &source,
+        "favor",
+        (now / 1000) as i64,
+    ));
+    let c = clients.get_mut("favor").unwrap();
+    c.exchange(7, &[]);
+    let reselection = select(c, 0);
+    compare_frame(&reselection, &source["Favor"]["Reselect"]);
+    compare_frame(&reselection, &source["Favor"]["Entry"]);
+    let favor = json!({"Reselect": STANDARD.encode(&reselection)});
     for owner in ["faultlogin", "faultchallenge", "faultarad"] {
         cases.push(case(
             clients.get_mut(owner).unwrap(),
@@ -627,12 +642,12 @@ fn source_adventure_day() {
     drop(barrier);
     drop(game);
     drop(auth);
-    assert_eq!(cases.len(), 6);
-    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Reset":reset,"Peer":peer});
+    assert_eq!(cases.len(), 7);
+    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Reset":reset,"Peer":peer,"Favor":favor});
     std::fs::write(
         std::env::var("RUST_ADVENTURE_DAY_EVIDENCE").unwrap(),
         serde_json::to_vec(&evidence).unwrap(),
     )
     .unwrap();
-    println!("NATIVE_ADVENTURE_DAY_PASS cases=6 peer=1 reset=1");
+    println!("NATIVE_ADVENTURE_DAY_PASS cases=7 peer=1 reset=1 favor=1");
 }
