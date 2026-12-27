@@ -291,8 +291,8 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                             }
                             var nowCurrent=fixture.Store.ListCharacters(seed.AccountId).Single(r=>r.Id==seed.Id);
                             if(old==null||FixedVersion(nowCurrent)!=old+2||FixedVersion(session.Selected)!=old||selected.StateJson!=nowCurrent.StateJson||!RawMatchesCurrent(fixture.Store,session.Selected))throw new InvalidDataException("Actual same-value stale source token missing");
-                            for(int repeat=0;repeat<2;repeat++){
-                                var deniedToken=await Step("stale-token-"+repeat,43,BitConverter.GetBytes(drop.Key),true);NoWrite(deniedToken);
+                            for(int tokenAttempt=0;tokenAttempt<2;tokenAttempt++){
+                                var deniedToken=await Step("stale-token-"+tokenAttempt,43,BitConverter.GetBytes(drop.Key),true);NoWrite(deniedToken);
                                 if(deniedToken.GetProperty("Attempts").GetInt32()!=0||!Ack(deniedToken,variant==2?[0,22,0]:[1])||!PickupKeys(deniedToken).SequenceEqual(variant==2?new (byte,ushort)[]{(1,43)}:new (byte,ushort)[]{(1,43),(0,39),(0,53)})||session.GroundDrops[drop.Key].Picked!=(variant==3))throw new InvalidDataException("Original stale token changed pickup or receipt");
                                 if(FixedVersion(session.Selected)!=old)throw new InvalidDataException("Original stale pickup refreshed token");
                             }
