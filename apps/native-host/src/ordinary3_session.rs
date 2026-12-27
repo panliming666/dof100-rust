@@ -279,7 +279,9 @@ fn selected_authority(
         return Err(StoreError::InvalidRecord);
     }
     let (mut expected, mut actual) = (view.state()?, selected.state()?);
-    let current = expected == actual;
+    // FileDb CommitCharacterState uses the original StateJson string. Value
+    // equality is useful only for our narrow combat-input scope below.
+    let current = view.state_json == selected.state_json;
     expected
         .as_object_mut()
         .ok_or(StoreError::InvalidRecord)?
