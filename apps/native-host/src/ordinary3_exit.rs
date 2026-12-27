@@ -38,14 +38,20 @@ fn committed(
     before: &CharacterRecord,
     mut state: Value,
     now: i64,
+    source_selected: bool,
 ) -> Result<CharacterRecord, StoreError> {
     let mut next = before.clone();
     next.state_json = state.to_string();
-    let projected = crate::inventory::runtime_row(snapshot, &next, now)?;
+    let projected = if source_selected {
+        next.clone()
+    } else {
+        crate::inventory::runtime_row(snapshot, &next, now)?
+    };
     let counts = &snapshot.globals["AccountFixedMaterials"][before.account_id.as_str()]["Counts"];
-    let before_runtime = if counts
-        .as_array()
-        .is_some_and(|rows| rows.iter().any(|n| n.as_i64().is_some_and(|n| n > 0)))
+    let before_runtime = if !source_selected
+        && counts
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|n| n.as_i64().is_some_and(|n| n > 0)))
     {
         crate::inventory::runtime_row(snapshot, before, now)?
     } else {
@@ -138,7 +144,7 @@ pub fn plan(
     body: &[u8],
     context: &Ordinary3ExitContext<'_, '_>,
 ) -> Result<Ordinary3ExitPlan, StoreError> {
-    plan_stage(snapshot, row, body, context, false)
+    plan_stage(snapshot, row, body, context, false, false)
 }
 /// Continue the original C42 after ClaimFreeCardOnExitAsync has run and its
 /// actual partial outcomes have been adopted. A failed card save leaves the
@@ -149,7 +155,21 @@ pub fn plan_after_card_attempt(
     body: &[u8],
     context: &Ordinary3ExitContext<'_, '_>,
 ) -> Result<Ordinary3ExitPlan, StoreError> {
-    plan_stage(snapshot, row, body, context, true)
+    plan_stage(snapshot, row, body, context, true, false)
+}
+/// A stale Selected still reaches the town scene after C72 ACK, while each
+/// attempted character save fails its original raw-StateJson CAS. Its read
+/// packets retain that old Selected inventory rather than a fresh pool view.
+pub fn plan_stale_selected_after_card_attempt(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &Ordinary3ExitContext<'_, '_>,
+) -> Result<Ordinary3ExitPlan, StoreError> {
+    if context.rest_store_ok || context.title_store_ok {
+        return Err(invalid());
+    }
+    plan_stage(snapshot, row, body, context, true, true)
 }
 fn plan_stage(
     snapshot: &NativeAccountSnapshot,
@@ -157,6 +177,7 @@ fn plan_stage(
     body: &[u8],
     context: &Ordinary3ExitContext<'_, '_>,
     card_stage_complete: bool,
+    source_selected: bool,
 ) -> Result<Ordinary3ExitPlan, StoreError> {
     let mut runtime = context.runtime.clone();
     // DispatchAsync consumes room-load timing even when C42 is denied.
@@ -204,7 +225,7 @@ fn plan_stage(
             result.town_rest_reset = Some(600);
         } else {
             state["town_rest_seconds"] = json!(600);
-            let candidate = committed(snapshot, &character, state, context.now)?;
+            let candidate = committed(snapshot, &character, state, context.now, source_selected)?;
             result.rest_candidate = Some(candidate.clone());
             if context.rest_store_ok {
                 character = candidate;
@@ -214,7 +235,7 @@ fn plan_stage(
         }
     }
     if was_dungeon && let Some(state) = title_return(&character)? {
-        let candidate = committed(snapshot, &character, state, context.now)?;
+        let candidate = committed(snapshot, &character, state, context.now, source_selected)?;
         result.title_candidate = Some(candidate.clone());
         if context.title_store_ok {
             character = candidate;
@@ -227,7 +248,12 @@ fn plan_stage(
         serde_json::from_value(serde_json::to_value(&runtime).map_err(|_| invalid())?)
             .map_err(|_| invalid())?;
     location.dungeon_id = 0;
-    let restored = crate::town_exit::plan(
+    let publisher = if source_selected {
+        crate::town_exit::plan_source_selected
+    } else {
+        crate::town_exit::plan
+    };
+    let restored = publisher(
         snapshot,
         &character,
         body,

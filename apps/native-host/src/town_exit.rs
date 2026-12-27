@@ -312,8 +312,27 @@ pub(crate) fn location_packets(
 pub fn plan(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
+    body: &[u8],
+    context: &TownExitContext<'_, '_>,
+) -> Result<TownExitPlan, StoreError> {
+    plan_view(snapshot, row, body, context, false)
+}
+/// Original GetInventory reads the supplied Selected view, even after another
+/// store operation replaced its account's current fixed-material projection.
+pub fn plan_source_selected(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &TownExitContext<'_, '_>,
+) -> Result<TownExitPlan, StoreError> {
+    plan_view(snapshot, row, body, context, true)
+}
+fn plan_view(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
     _body: &[u8],
     context: &TownExitContext<'_, '_>,
+    source_selected: bool,
 ) -> Result<TownExitPlan, StoreError> {
     let mut runtime = context.runtime.clone();
     let mut character = row.clone();
@@ -414,7 +433,11 @@ pub fn plan(
         false,
     ));
     let quests = NativeQuestCatalog::pinned()?;
-    let source = crate::inventory::runtime_row(snapshot, &character, context.now)?;
+    let source = if source_selected {
+        character.clone()
+    } else {
+        crate::inventory::runtime_row(snapshot, &character, context.now)?
+    };
     // MarkTutorialFinished preserves the session's original active list. Its
     // missing-field fallback may differ from the newly finished stored row.
     let mut active_row = source.clone();

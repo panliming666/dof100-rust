@@ -468,33 +468,74 @@ where
     )
     .map_err(|e| fault(CardDispatchStage::Exit, e))?;
     let row = physical(state).map_err(|e| fault(CardDispatchStage::Exit, e))?;
-    let next = ordinary3_exit_session::prepare_exit_after_card_attempt(
-        store,
-        &state.snapshot,
-        &row,
-        &[],
-        &Ordinary3ExitContext {
-            selected: true,
-            current_owner: context.command.current_owner,
-            now: at.card.unix_seconds,
-            now_millis: at.card.unix_seconds.saturating_mul(1000),
-            runtime: &state.runtime,
-            actor: &actor,
-            rest_store_ok: true,
-            title_store_ok: true,
-            pending_clear: false,
-            unclaimed_free_card: !state.runtime.cards.free_card_claimed,
-        },
-        result.state.rest.as_ref(),
-        || Ok(clock().monotonic),
-    )
-    .map_err(|e| fault(CardDispatchStage::Exit, e))?;
+    let source_current =
+        ordinary3_card_session::selected_matches_current(&state.snapshot, &state.character)
+            .map_err(|e| fault(CardDispatchStage::Exit, e))?;
+    let context = Ordinary3ExitContext {
+        selected: true,
+        current_owner: context.command.current_owner,
+        now: at.card.unix_seconds,
+        now_millis: at.card.unix_seconds.saturating_mul(1000),
+        runtime: &state.runtime,
+        actor: &actor,
+        rest_store_ok: source_current,
+        title_store_ok: source_current,
+        pending_clear: false,
+        unclaimed_free_card: !state.runtime.cards.free_card_claimed,
+    };
+    let next = if source_current {
+        ordinary3_exit_session::prepare_exit_after_card_attempt(
+            store,
+            &state.snapshot,
+            &row,
+            &[],
+            &context,
+            result.state.rest.as_ref(),
+            || Ok(clock().monotonic),
+        )
+        .map_err(|e| fault(CardDispatchStage::Exit, e))?
+    } else {
+        let mut plan = crate::ordinary3_exit::plan_stale_selected_after_card_attempt(
+            &state.snapshot,
+            &state.character,
+            &[],
+            &context,
+        )
+        .map_err(|e| fault(CardDispatchStage::Exit, e))?;
+        let reset_tick = plan.town_rest_reset.map(|_| clock().monotonic);
+        let rest_cache = if let Some(tick) = reset_tick {
+            let tail = plan
+                .packets
+                .pop()
+                .ok_or_else(|| fault(CardDispatchStage::Exit, StoreError::InvalidRecord))?;
+            if tail.class != 0 || tail.opcode != 4 || tail.body != [50] {
+                return Err(fault(CardDispatchStage::Exit, StoreError::InvalidRecord));
+            }
+            Some(crate::town_rest::reset(&plan.character, 600, true, tick))
+        } else {
+            result.state.rest.clone()
+        };
+        ordinary3_exit_session::OrdinaryExitStep {
+            snapshot: state.snapshot.clone(),
+            character: plan.character,
+            runtime: plan.runtime,
+            packets: plan.packets,
+            rest_cache,
+            rest_failed: plan.rest_candidate.map(|_| StoreError::RevisionConflict),
+            title_failed: plan.title_candidate.map(|_| StoreError::RevisionConflict),
+            reset_tick,
+        }
+    };
     result.state.ordinary.snapshot = next.snapshot;
-    result.state.ordinary.character = crate::selection_switch::source_selected_runtime(
-        &result.state.ordinary.snapshot,
-        &next.character,
-    )
-    .map_err(|e| fault(CardDispatchStage::Exit, e))?;
+    result.state.ordinary.character = if source_current {
+        crate::selection_switch::source_selected_runtime(
+            &result.state.ordinary.snapshot,
+            &next.character,
+        )
+        .map_err(|e| fault(CardDispatchStage::Exit, e))?
+    } else {
+        next.character
+    };
     let old_avatar = (
         result.state.ordinary.runtime.need_town_avatar_resend,
         result.state.ordinary.runtime.town_avatar_refresh_pending,
@@ -543,6 +584,11 @@ where
 {
     let at = clock();
     let state = &result.state.ordinary;
+    if !ordinary3_card_session::selected_matches_current(&state.snapshot, &state.character)
+        .map_err(|e| fault(CardDispatchStage::TownRest, e))?
+    {
+        return stale_rest(result, context, at, clock, publisher);
+    }
     let row = physical(state).map_err(|e| fault(CardDispatchStage::TownRest, e))?;
     let mut next = crate::town_rest_session::prepare_step(
         store,
@@ -584,6 +630,93 @@ where
     )?;
     next.after_publish(clock().monotonic);
     result.state.rest = next.cache;
+    publish(
+        result,
+        CardDispatchStage::TownRest,
+        Vec::new(),
+        clock,
+        publisher,
+    )
+}
+/// SaveTownRest has an original same-seconds shortcut before Commit/CAS. A
+/// stale Selected can still pause/resume that cached duration, but cannot save
+/// a different duration by borrowing the current physical row's authority.
+fn stale_rest<P, C>(
+    result: &mut CardDispatchResult,
+    context: &CardDispatchContext<'_>,
+    at: CardDispatchClock,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), CardDispatchFault>
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+{
+    if !context.command.current_owner {
+        return Ok(());
+    }
+    let state = &result.state.ordinary;
+    let mut rest = crate::town_rest::restore(
+        &state.character,
+        &state.runtime.phase,
+        result.state.rest.as_ref(),
+        at.monotonic,
+    )
+    .map_err(|e| fault(CardDispatchStage::TownRest, e))?;
+    result.state.rest = Some(rest.clone());
+    if rest.left_ms <= 0 {
+        return publish(
+            result,
+            CardDispatchStage::TownRest,
+            Vec::new(),
+            clock,
+            publisher,
+        );
+    }
+    let seconds = rest.current(at.monotonic);
+    let town = state.runtime.phase == "Town";
+    if rest.running != town || seconds == 0 {
+        if crate::town_rest::rest_seconds(&state.character)
+            .map_err(|e| fault(CardDispatchStage::TownRest, e))?
+            != seconds
+        {
+            result.caught.push(fault(
+                CardDispatchStage::TownRest,
+                StoreError::RevisionConflict,
+            ));
+            return publish(
+                result,
+                CardDispatchStage::TownRest,
+                Vec::new(),
+                clock,
+                publisher,
+            );
+        }
+        if seconds > 0 {
+            rest.reset(seconds, town, clock().monotonic);
+            result.state.rest = Some(rest.clone());
+        }
+    }
+    let stamina = crate::town_rest::stamina(seconds);
+    if town && rest.display != i32::from(stamina) {
+        publish(
+            result,
+            CardDispatchStage::TownRest,
+            vec![EntryPacket {
+                class: 0,
+                opcode: 4,
+                body: vec![stamina],
+                compressed: false,
+            }],
+            clock,
+            publisher,
+        )?;
+        rest.display = i32::from(stamina);
+    }
+    if seconds == 0 {
+        rest.reset(0, false, clock().monotonic);
+    }
+    result.state.rest = Some(rest);
     publish(
         result,
         CardDispatchStage::TownRest,

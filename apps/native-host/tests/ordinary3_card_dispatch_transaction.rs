@@ -199,8 +199,14 @@ mod full_dispatch {
         let store = store();
         let mut sql = sql();
         title_fault(&mut sql, 0, false);
-        let (mut commands, mut frames, mut auto_before_ui, mut partial_exit, mut cache_handoff) =
-            (0, 0, 0, 0, 0);
+        let (
+            mut commands,
+            mut frames,
+            mut auto_before_ui,
+            mut partial_exit,
+            mut cache_handoff,
+            mut external_edits,
+        ) = (0, 0, 0, 0, 0, 0);
         for family in families {
             assert_eq!(family["KillerCommands"], 32);
             assert_eq!(
@@ -220,6 +226,59 @@ mod full_dispatch {
             for case in cases {
                 assert!(case["Exception"].is_null());
                 let opcode = case["Opcode"].as_u64().unwrap() as u16;
+                if !case["External"].is_null() {
+                    let external = &case["External"];
+                    assert_eq!(external["Kind"], "original-SaveRosterRow-format-only");
+                    same_view(
+                        &live,
+                        &external["Before"],
+                        "before explicit original external roster edit",
+                    );
+                    let candidate: CharacterRecord = serde_json::from_value(
+                        external["After"]["Rows"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|r| r["Id"] == id)
+                            .unwrap()
+                            .clone(),
+                    )
+                    .unwrap();
+                    let current = live
+                        .ordinary
+                        .snapshot
+                        .characters
+                        .iter()
+                        .find(|r| r.id == id)
+                        .unwrap();
+                    assert_eq!(candidate.state().unwrap(), current.state().unwrap());
+                    assert_ne!(candidate.state_json, current.state_json);
+                    let selected_raw = live.ordinary.character.state_json.clone();
+                    let saved = store
+                        .save_native_world_stage(
+                            &live.ordinary.snapshot,
+                            &candidate,
+                            &external["After"]["World"],
+                            true,
+                        )
+                        .unwrap();
+                    live.ordinary.snapshot = saved.snapshot;
+                    assert_eq!(live.ordinary.character.state_json, selected_raw);
+                    assert_eq!(external["After"]["RawMatchesCurrent"], false);
+                    assert!(
+                        !dof100_native_host::ordinary3_card_session::selected_matches_current(
+                            &live.ordinary.snapshot,
+                            &live.ordinary.character
+                        )
+                        .unwrap()
+                    );
+                    same_view(
+                        &live,
+                        &external["After"],
+                        "after explicit original external roster edit",
+                    );
+                    external_edits += 1;
+                }
                 if family["Variant"] == 3
                     && opcode == 43
                     && !live.ordinary.runtime.ground_drops.contains_key(&60000)
@@ -256,6 +315,7 @@ mod full_dispatch {
                 };
                 let mut publications =
                     Vec::<(CardDispatchPublication, JourneyDocument, CharacterRecord)>::new();
+                let selected_raw = live.ordinary.character.state_json.clone();
                 let failure = case["TitleFailure"].as_bool().unwrap();
                 if failure {
                     title_fault(&mut sql, id, true);
@@ -329,6 +389,13 @@ mod full_dispatch {
                     frames += 1;
                 }
                 same_view(&result.state, &case["After"], "complete command final");
+                if case["Before"]["RawMatchesCurrent"] == false {
+                    assert_eq!(
+                        result.state.ordinary.character.state_json, selected_raw,
+                        "stale Selected is not replaced by a fresh physical row during C72/readiness"
+                    );
+                    assert_eq!(case["After"]["RawMatchesCurrent"], false);
+                }
                 let saved = store.account_snapshot(&account.id).unwrap();
                 assert_eq!(saved.revision, result.state.ordinary.snapshot.revision);
                 assert_eq!(saved.globals, result.state.ordinary.snapshot.globals);
@@ -401,11 +468,17 @@ mod full_dispatch {
             same_view(&live, &family["Final"], "continuous family final");
         }
         assert_eq!(
-            (commands, auto_before_ui, partial_exit, cache_handoff),
-            (15, 1, 1, 1)
+            (
+                commands,
+                auto_before_ui,
+                partial_exit,
+                cache_handoff,
+                external_edits
+            ),
+            (15, 1, 1, 1, 1)
         );
         println!(
-            "RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS families=4 commands=15 frames={frames} original-kills=128 auto-before-C70=1 ACK72-title-partial=1 same-cache-Journey=1 every-published-state=true"
+            "RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS families=4 commands=15 frames={frames} original-kills=128 auto-before-C70=1 ACK72-title-partial=1 same-cache-Journey=1 stale-Selected-external-edit=1 every-published-state=true"
         );
     }
 }

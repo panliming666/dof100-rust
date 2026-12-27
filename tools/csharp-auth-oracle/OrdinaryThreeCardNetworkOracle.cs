@@ -29,10 +29,10 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
             using var stream=new NativeOrdinaryThreeCardFlowOracle.CheckpointStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
             async Task Invoke(string method,params object?[] args){await(Task)typeof(GameServer).GetMethod(method,Private)!.Invoke(game,args)!;}
             JsonElement View()=>JsonSerializer.SerializeToElement(new{Row=s.Selected,RawMatchesCurrent=RawMatchesCurrent(fixture.Store,s.Selected),CurrentRow=fixture.Store.FindCharacter(seed.Id),Rows=Roster(sql,seed.AccountId),Revision=Revision(sql),DocumentRevision=Revision(sql,true),World=World(sql),Runtime=NativeRoomLoadingOracle.View(s),Cards=NativeOrdinaryThreeSettlementOracle.Cards(s),Mailbox=Document(fixture.Store),Cache=Cache(game),Adventure=Adventure(s),Rest=Rest(game,s),JourneyShown=typeof(GameSession).GetField("JourneyShown",Private)!.GetValue(s)});
-            var setup=new List<object>();
+            var setup=new List<object>();JsonElement? externalBeforeStep=null;
             async Task Setup(ushort op,byte[] body){stream.Reset();await Invoke("DispatchAsync",stream,s,"ordinary3-card-network-setup",op,body);setup.Add(new{Opcode=op,Body=body,Frames=stream.Seen.Select(f=>f.ToArray()).ToArray()});}
             async Task<object> Step(string name,ushort op,byte[] body,bool fault=false){
-                var before=View();var published=new List<object>();var checkpoints=new List<object>();string stage="daily-fatigue";var now=DateTimeOffset.UtcNow;long tick=Environment.TickCount64;bool owner=(bool)typeof(GameServer).GetMethod("CurrentPlayer",Private)!.Invoke(game,[s])!;stream.Reset();
+                var external=externalBeforeStep;externalBeforeStep=null;var before=View();var published=new List<object>();var checkpoints=new List<object>();string stage="daily-fatigue";var now=DateTimeOffset.UtcNow;long tick=Environment.TickCount64;bool owner=(bool)typeof(GameServer).GetMethod("CurrentPlayer",Private)!.Invoke(game,[s])!;stream.Reset();
                 stream.Frame=frame=>{var state=View();published.Add(new{Stage=stage,Frame=frame,State=state});if(frame[0]==1&&BitConverter.ToUInt16(frame,1)==72&&frame.AsSpan(16).StartsWith(new byte[]{1,1}))checkpoints.Add(new{Stage="ACK72-before-real-goto42",State=state});};
                 void Check(string label){checkpoints.Add(new{Stage=label,State=View()});}
                 string? error=null;if(fault)TitleFault(sql,seed.Id,true);
@@ -46,7 +46,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                     stage="town-presence";await Invoke("SyncTownPresenceAsync",s,op,body,false);Check(stage);
                     stage="initial-town-appearance";await Invoke("CompleteInitialTownAppearanceAsync",stream,s,op,body);Check(stage);
                 }catch(Exception e){error=e.GetBaseException().GetType().FullName;}finally{if(fault)TitleFault(sql,seed.Id,false);}
-                var after=DateTimeOffset.UtcNow;return new{Name=name,Opcode=op,Body=body,CurrentOwner=owner,Before=before,After=View(),Frames=stream.Seen.Select(f=>f.ToArray()).ToArray(),Published=published,Checkpoints=checkpoints,Now=now.ToUnixTimeSeconds(),ClockAfter=after.ToUnixTimeSeconds(),NowTicks=now.UtcTicks,ClockAfterTicks=after.UtcTicks,TickBefore=tick,TickAfter=Environment.TickCount64,TitleFailure=fault,Exception=error};
+                var after=DateTimeOffset.UtcNow;return new{Name=name,Opcode=op,Body=body,External=external,CurrentOwner=owner,Before=before,After=View(),Frames=stream.Seen.Select(f=>f.ToArray()).ToArray(),Published=published,Checkpoints=checkpoints,Now=now.ToUnixTimeSeconds(),ClockAfter=after.ToUnixTimeSeconds(),NowTicks=now.UtcTicks,ClockAfterTicks=after.UtcTicks,TickBefore=tick,TickAfter=Environment.TickCount64,TitleFailure=fault,Exception=error};
             }
             try{
                 await Setup(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(r=>r.Id==seed.Id))));
@@ -60,7 +60,12 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 if(variant is 2 or 3){var state=JsonNode.Parse(s.Selected!.StateJson)!.AsObject();if(variant==2){state["sp_spent"]=CharStore.TotalSpForLevel(s.Selected.Level);state.Remove("title_actions");state.Remove("gm_sp");}else state["inventory"]=new JsonArray(Enumerable.Range(9,32).Select(slot=>(JsonNode)new JsonArray(slot,s.CardEquipment,1)).ToArray());s.Selected=(CharRow?)commit.Invoke(fixture.Store,[fixture.Store.FindCharacter(seed.Id),state.ToJsonString()])??throw new InvalidDataException("Original card network persisted input rejected");s.AcceptedQuests=CharStore.GetAcceptedQuests(s.Selected);}
                 if(variant==1){s.CardRound.Deadline=DateTimeOffset.UtcNow.AddSeconds(-1);s.AutoCardDue=s.CardRound.Deadline;}
                 var initial=View();var commands=new List<object>();
-                if(variant==0){commands.Add(await Step("free-gold-Adventure",71,[0]));commands.Add(await Step("free-repeat",71,[0]));commands.Add(await Step("paid",71,[1,1]));commands.Add(await Step("choice-return",72,[1,1]));}
+                if(variant==0){commands.Add(await Step("free-gold-Adventure",71,[0]));commands.Add(await Step("free-repeat",71,[0]));commands.Add(await Step("paid",71,[1,1]));
+                    var before=View();var original=fixture.Store.FindCharacter(seed.Id)!;var changed=JsonNode.Parse(original.StateJson)!.ToJsonString(new JsonSerializerOptions{WriteIndented=true});
+                    if(changed==original.StateJson||!JsonNode.DeepEquals(JsonNode.Parse(changed),JsonNode.Parse(original.StateJson)))throw new InvalidDataException("Original post-card stale edit must preserve every value");
+                    var file=typeof(CharStore).GetField("_file",Private)!.GetValue(fixture.Store)!;int index=((IEnumerable<CharRow>)file.GetType().GetProperty("Characters")!.GetValue(file)!).ToList().FindIndex(row=>row.Id==seed.Id);typeof(CharStore).GetMethod("SaveRosterRow",Private)!.Invoke(fixture.Store,[index,original with{StateJson=changed}]);
+                    if(RawMatchesCurrent(fixture.Store,s.Selected))throw new InvalidDataException("Original post-card stale edit accidentally refreshed Selected");externalBeforeStep=JsonSerializer.SerializeToElement(new{Kind="original-SaveRosterRow-format-only",Before=before,After=View()});
+                    commands.Add(await Step("choice-return-keeps-stale-Selected",72,[1,1]));}
                 else if(variant==1){commands.Add(await Step("past-deadline-C70-runs-auto-first",70,[]));commands.Add(await Step("choice-return",72,[1,1]));}
                 else if(variant==2)commands.Add(await Step("ACK72-free-then-title-save-rejected",72,[1,1],true));
                 else{

@@ -11,3 +11,5 @@ CardDispatchState 仅包装既有 OrdinarySessionState 与 rest 缓存，卡牌�
 本批组合支持普通 3 已准入 solo 轮次的 C69/70/71/72、同场 C43 与空 C1715 就绪。调用者仍保留原命令/世界和拍卖缓存 gate，并负责共享 socket 前置的日期/券投影及其他活动系统；不据此扩大特殊副本准入。独立普通3 C39 继续由既有 ordinary3_session 处理。
 
 Actions 专项 target ordinary3_card_dispatch_transaction，exact test full_dispatch::actual_csharp_ordinary_three_card_full_dispatch_sql_and_publications；marker RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS。沿用 RUST_CARD_TEST_DATABASE 隔离 schema，必须排在其他 card SQL 后且顺序执行。测试复用既有 card SQL harness，完整连续执行 15 命令，不每步重置 SQL/Runtime。对全部最终值及每帧发布瞬间的角色、世界/revision、Runtime、Adventure缓存、rest、文档持久/缓存双视图强比；N342 比较全部解压字节与协议头，保留 foreign row 和 unrelated doc 守恒。Source 文件上限 512 MiB。所有编译、测试与 SQL 执行交由 GitHub Actions。
+
+现有 family0 在免费/付费领取后额外执行原 SaveRosterRow 格式更新，Selected 不刷新；C72 与下一次就绪必须保留旧 Selected 原串。External 导出保存前后全视图，SQL 连续测试按同一真实 SaveFile 边界提交该外部行，保留 Selected，再逐包/最终强比。rawfalse 的回城使用 plan_stale_selected_after_card_attempt，候选按原 CAS 拒绝，plan_source_selected 直接读旧物品视图，不把当前账号池注入旧 Selected。休息同秒 shortcut 仍按原允许，秒数变化才记录拒绝，旧 Selected 与其他持久字段保留。四组/15 命令/128 击杀数量保持。
