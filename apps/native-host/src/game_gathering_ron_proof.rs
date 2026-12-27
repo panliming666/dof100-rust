@@ -398,9 +398,13 @@ fn actual_csharp_gathering_ron_tcp() {
     assert_eq!(steps.len(), 20);
     assert_eq!(source["TransientNoWrites"], 5);
     assert_eq!(source["Restores"], 3);
+    assert_eq!(source["PublicWrites"], 2);
+    assert_eq!(source["PublicNoWrite"], 1);
     let mut tcp_commits = 0;
     let mut transient = 0;
     let mut restores = 0;
+    let mut public_writes = 0;
+    let mut public_no_write = 0;
     for (index, step) in steps.iter().enumerate() {
         let code = step["Opcode"].as_u64().unwrap() as u16;
         let body = decode(&step["Body"]);
@@ -437,6 +441,13 @@ fn actual_csharp_gathering_ron_tcp() {
             "restore" | "relog-restore" => {
                 actual_packets(&frames, &step["Frames"], &label);
                 compare(&mut sql, &step["After"], &label);
+                let after = physical(&mut sql);
+                if after.2.0 == prior.2.0 + 1 {
+                    public_writes += 1;
+                } else {
+                    assert_eq!(after, prior, "{label}: unchanged original public exit");
+                    public_no_write += 1;
+                }
                 restores += 1;
             }
             "switch" => {
@@ -472,7 +483,16 @@ fn actual_csharp_gathering_ron_tcp() {
         }
         assert_eq!(documents(&mut sql), docs, "{label}: documents");
     }
-    assert_eq!((tcp_commits, transient, restores), (7, 5, 3));
+    assert_eq!(
+        (
+            tcp_commits,
+            transient,
+            restores,
+            public_writes,
+            public_no_write
+        ),
+        (7, 5, 3, 2, 1)
+    );
     let roles = rows(&mut sql);
     assert_eq!(
         (
@@ -500,6 +520,6 @@ fn actual_csharp_gathering_ron_tcp() {
     drop(stream);
     game.stop();
     println!(
-        "NATIVE_GATHERING_RON_PASS cases=55 commits=27 sendFaults=4 tcp=20 tcpCommits=7 transient=5 restores=3"
+        "NATIVE_GATHERING_RON_PASS cases=55 commits=27 sendFaults=4 tcp=20 tcpCommits=7 transient=5 restores=3 publicWrites=2 publicNoWrite=1"
     );
 }

@@ -182,13 +182,13 @@ async Task Select(byte index){var f=await Dispatch(server,actorTcp,stream,4,[ind
 byte[] Area(uint town,byte area,ushort x,ushort y){var b=new byte[20];BitConverter.GetBytes(town).CopyTo(b,0);b[4]=area;BitConverter.GetBytes(x).CopyTo(b,5);BitConverter.GetBytes(y).CopyTo(b,7);b[9]=5;return b;}
 await Select(0);
 byte[] Walk(ushort x,ushort y){var b=new byte[7];BitConverter.GetBytes(x).CopyTo(b,0);BitConverter.GetBytes(y).CopyTo(b,2);b[4]=5;return b;}
-var tcp=new List<object>();int tcpCommits=0,transientNoWrites=0,restores=0;
+var tcp=new List<object>();int tcpCommits=0,transientNoWrites=0,restores=0,publicWrites=0,publicNoWrite=0;
 async Task Step(ushort op,byte[] body,string kind){
     var pending=await Prefix(stream);Clear();var before=Snapshot();var raw=Physical();long rev=Revision();
     await Dispatch(server,actorTcp,stream,op,body);await Sync(op,body);var frames=await Prefix(stream);Clear();
     if(kind=="move"){if(actorTcp.Town!=62||actorTcp.Area!=0||actorTcp.X!=BitConverter.ToUInt16(body,5)||actorTcp.Y!=BitConverter.ToUInt16(body,7)||Physical()!=raw)throw new InvalidOperationException("Actual Stadium C36 transient, no saved town write");transientNoWrites++;}
     else if(kind=="walk"){if(actorTcp.Town!=62||actorTcp.Area!=0||actorTcp.X!=BitConverter.ToUInt16(body,0)||actorTcp.Y!=BitConverter.ToUInt16(body,2)||Physical()!=raw)throw new InvalidOperationException("Actual Stadium C35 transient, no saved town write");transientNoWrites++;}
-    else if(kind is "restore" or "relog-restore"){if(actorTcp.Town!=54||actorTcp.Area!=1||actorTcp.X!=1050||actorTcp.Y!=494)throw new InvalidOperationException("Actual original Seria restores prior public town, never Stadium");restores++;}
+    else if(kind is "restore" or "relog-restore"){if(actorTcp.Town!=54||actorTcp.Area!=1||actorTcp.X!=1050||actorTcp.Y!=494)throw new InvalidOperationException("Actual original Seria restores prior public town, never Stadium");restores++;if(Revision()==rev+1)publicWrites++;else if(Physical()==raw)publicNoWrite++;else throw new InvalidOperationException("Original public restore receipt boundary");}
     else if(kind=="switch"){if(actorTcp.Selected?.Id!=sibling.Id||!frames.Any(v=>v[0]==1&&Op(v)==4&&v[16]==1))throw new InvalidOperationException("Actual sibling C4");}
     else if(kind=="commit"){if(!IsAck(frames[0],1)||Revision()!=rev+1)throw new InvalidOperationException("Actual Ron success");tcpCommits++;}
     else if(Physical()!=raw||frames.Length!=1||!IsAck(frames[0],0)||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,4,0}))throw new InvalidOperationException("Actual Ron denied");
@@ -215,8 +215,9 @@ await Step(36,Area(62,0,418,97),"move");
 await Step(21,Buy(1),"deny");
 await Step(21,Buy(1,returned),"commit");
 await Step(21,Buy(1),"commit");
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Hashes=hashes,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,TcpCommits=tcpCommits,TransientNoWrites=transientNoWrites,Restores=restores}));
-Console.WriteLine($"CSHARP_GATHERING_RON_PASS cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} tcpCommits={tcpCommits} transient={transientNoWrites} restores={restores}");
+if(publicWrites!=2||publicNoWrite!=1)throw new InvalidOperationException("Original public restore exactly two writes and one no-write");
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Hashes=hashes,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,TcpCommits=tcpCommits,TransientNoWrites=transientNoWrites,Restores=restores,PublicWrites=publicWrites,PublicNoWrite=publicNoWrite}));
+Console.WriteLine($"CSHARP_GATHERING_RON_PASS cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} tcpCommits={tcpCommits} transient={transientNoWrites} restores={restores} publicWrites={publicWrites} publicNoWrite={publicNoWrite}");
 sealed class FaultStream(int failAfter):MemoryStream{
     public int Attempts;public int FailAfter=failAfter;
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){if(Attempts++==FailAfter)throw new IOException("Ron source send fault");return base.WriteAsync(buffer,token);}
