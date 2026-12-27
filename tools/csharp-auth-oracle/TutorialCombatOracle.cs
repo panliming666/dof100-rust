@@ -10,7 +10,7 @@ internal static class NativeTutorialCombatOracle
     internal static object ReadMetadata(){
         var assembly=typeof(GameServer).Assembly;
         var mod=assembly.GetType("FreshRoot.ModCatalog")!.GetProperty("Data",Static)!.GetValue(null)!;
-        var coins=JsonSerializer.SerializeToElement(mod).GetProperty("Coins");
+        var coins=JsonSerializer.SerializeToElement(mod.GetType().GetProperty("Coins",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!.GetValue(mod));
         var story=typeof(GameServer).GetMethod("IsStoryDropRoom",Static)!;
         var noExp=assembly.GetType("FreshRoot.StoryEntry")!.GetMethod("NoCombatExp",Static)!;
         var routes=TutorialCatalog.Routes.Select(route=>{
