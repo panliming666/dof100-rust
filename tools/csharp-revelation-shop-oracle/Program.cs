@@ -58,7 +58,7 @@ foreach(var sku in expected){
     if(start!=65||CharStore.SeparateCopies(sku.Item)||RepairCatalog.MaxDurability((int)sku.Item)!=0||cap!=(sku.Item is 10318080 or 10318082 or 10318084 or 10318086?1000:int.MaxValue))throw new InvalidOperationException("Original Mia offer inventory layout "+sku.Item);
     catalog.Add(new{sku.Item,p.Currency,p.Count,p.Limit,p.Stones,p.Restores,Capacity=cap,Start=start});
 }
-int Week(DateTimeOffset time)=((int)typeof(CharStore).GetMethod("RevelationDay",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[time])!+4)/7;
+int Week(DateTimeOffset time)=>((int)typeof(CharStore).GetMethod("RevelationDay",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[time])!+4)/7;
 var thursdayBefore=new DateTimeOffset(2026,12,24,5,59,59,TimeSpan.FromHours(8));var thursdayAfter=thursdayBefore.AddSeconds(1);
 int beforeWeek=Week(thursdayBefore),afterWeek=Week(thursdayAfter),week=Week(DateTimeOffset.UtcNow);
 if(afterWeek!=beforeWeek+1)throw new InvalidOperationException("Original Thursday CN06 boundary");
