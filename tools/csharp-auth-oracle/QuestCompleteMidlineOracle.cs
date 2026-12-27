@@ -84,7 +84,7 @@ internal static class NativeQuestCompleteMidlineOracle
             bool filtered=fix!=null&&fix.Any(x=>x![2]!.GetValue<int>()>=0);
             if(filtered)careerIds.Add(id);
             if(sel?.Count>0)selectableIds.Add(id);
-            specs.Add(new("catalog-"+id,id,9,0,level,sel?.Count>0?(ushort)0:ushort.MaxValue,true));
+            specs.Add(new("catalog-"+id,id,id==3568?2:id==3569?5:9,0,level,sel?.Count>0?(ushort)0:ushort.MaxValue,true));
             if(filtered){
                 for(int job=0;job<16;job++){
                     // Branch0 and branch1 cover the original base/promoted filters.
@@ -119,6 +119,8 @@ internal static class NativeQuestCompleteMidlineOracle
         specs.Add(new("child-orphan",3425,9,0,48,ushort.MaxValue,false,9));
         specs.Add(new("missing-multimaterial",3481,9,0,58,ushort.MaxValue,false,10));
         specs.Add(new("npc-wrong-phase",3250,9,0,35,ushort.MaxValue,false,12));
+        specs.Add(new("wrong-career-3568",3568,9,0,63,ushort.MaxValue,false));
+        specs.Add(new("wrong-career-3569",3569,9,0,63,ushort.MaxValue,false));
         var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;
         var register=typeof(GameServer).GetMethod("RegisterOnline",Private)!;
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;

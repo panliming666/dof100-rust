@@ -189,7 +189,7 @@ fn actual_csharp_quest_midline_sql_and_native_tcp() {
     assert_eq!(source["Schema"], 1);
     let account: AccountRecord = serde_json::from_value(source["Account"].clone()).unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 1023);
+    assert_eq!(cases.len(), 1025);
     assert_eq!(source["CatalogIds"].as_array().unwrap().len(), 244);
     assert_eq!(source["CareerIds"].as_array().unwrap().len(), 24);
     assert_eq!(source["SelectableIds"].as_array().unwrap().len(), 0);

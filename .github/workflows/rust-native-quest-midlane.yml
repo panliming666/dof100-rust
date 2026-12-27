@@ -133,12 +133,12 @@ jobs:
           dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- --quest-midline "$CSHARP_QUEST_MIDLINE_JSON" 2>&1 | tee artifacts/midline/source.log
-          grep -F 'CSHARP_QUEST_MIDLINE_SOURCE_PASS ids=244 career-ids=24 selectable-ids=0 item-rules=530 cases=1023 successful=1013 careers=16' artifacts/midline/source.log
+          grep -F 'CSHARP_QUEST_MIDLINE_SOURCE_PASS ids=244 career-ids=24 selectable-ids=0 item-rules=530 cases=1025 successful=1013 careers=16' artifacts/midline/source.log
           sha256sum artifacts/midline/source.json > artifacts/midline/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test quest_complete_midline \
             actual_csharp_quest_midline_sql_and_native_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/midline/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/midline/rust.log
-          grep -F 'NATIVE_QUEST_MIDLINE_SOURCE_PASS ids=244 career-variants=768 cases=1023 saves=1013 item-rules=530 native-tcp=true chain=3 retry=true relogin=true' artifacts/midline/rust.log
+          grep -F 'NATIVE_QUEST_MIDLINE_SOURCE_PASS ids=244 career-variants=768 cases=1025 saves=1013 item-rules=530 native-tcp=true chain=3 retry=true relogin=true' artifacts/midline/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
