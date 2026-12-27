@@ -80,6 +80,35 @@ fn actual_csharp_completion_projection_socket_hook() {
             serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
         let expected: CharacterRecord =
             serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+        if case["Variant"].as_u64() == Some(16) {
+            let source_runtime: CharacterRecord =
+                serde_json::from_value(case["Row"].clone()).unwrap();
+            assert!(
+                source_runtime.state().unwrap()["inventory"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item[0].as_i64() == Some(363)
+                        && item[1].as_i64() == Some(3033)
+                        && item[2].as_i64().is_some_and(|count| count > 0)),
+                "source runtime carries the shared account material"
+            );
+            for physical in [&row, &expected] {
+                assert!(
+                    physical.state().unwrap()["inventory"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|item| item[1].as_i64() != Some(3033)),
+                    "shared material remains outside physical role SQL"
+                );
+            }
+            assert!(
+                case["BeforeWorld"]["AccountFixedMaterials"][row.account_id.as_str()]["Counts"][0]
+                    .as_i64()
+                    .is_some_and(|count| count > 0)
+            );
+        }
         let snapshot = NativeAccountSnapshot {
             revision: case["PhysicalBeforeRevision"].as_i64().unwrap(),
             account: account.clone(),
