@@ -1396,6 +1396,151 @@ fn journey_request(
     Ok(())
 }
 
+fn journey_claim(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    let current = current_town_owner(session, services)?;
+    let open = current && session.room_runtime.phase == "Town" && services.journey_schedule.enabled;
+    let mut ok = false;
+    let mut notifications = Vec::new();
+    if open && body.len() == 8 {
+        journey_time(session, services, now, false, true)?;
+        journey_login(session, services, now)?;
+        if let Some(shown) = session.journey_shown.as_ref() {
+            let row = session.selected.as_ref().expect("current owner");
+            let snapshot = services
+                .store
+                .account_snapshot(&row.account_id)
+                .map_err(db)?;
+            let mut cache = services
+                .auction
+                .lock()
+                .map_err(|_| io::Error::other("shared auction cache"))?;
+            crate::ordinary3_session::initialize_shared_auction_cache(
+                &services.store,
+                &snapshot,
+                &mut cache,
+            )
+            .map_err(db)?;
+            let cached = cache
+                .as_ref()
+                .ok_or_else(|| io::Error::other("missing auction cache"))?;
+            let result = crate::journey::NativeJourneyCatalog::pinned()
+                .map_err(db)?
+                .plan_claim(
+                    cached.document.as_ref(),
+                    row,
+                    &crate::journey::JourneyClaimContext {
+                        shown,
+                        schedule: services.journey_schedule.revision,
+                        event: u32::from_le_bytes(body[..4].try_into().expect("event")),
+                        slot: i32::from_le_bytes(body[4..].try_into().expect("slot")),
+                        now: (now / 1000) as i64,
+                    },
+                )
+                .map_err(db)?;
+            let reason = match result {
+                crate::journey::JourneyClaim::Reject(reason) => Some(reason),
+                crate::journey::JourneyClaim::Commit(plan) => {
+                    match services
+                        .store
+                        .commit_auction_document(cached, plan.document)
+                    {
+                        Ok(saved) => {
+                            // Commit and adopt before any alarm, receipt or ACK.
+                            // Source leaves its previous view until the final window.
+                            *cache = Some(saved);
+                            let mailed = !plan.letters.is_empty();
+                            if mailed {
+                                notifications.push(
+                                    crate::ordinary3_cards::unread_mail(
+                                        cache
+                                            .as_ref()
+                                            .and_then(|d| d.document.as_ref())
+                                            .ok_or_else(|| {
+                                                io::Error::other("committed auction document")
+                                            })?,
+                                        row,
+                                        (now / 1000) as i64,
+                                    )
+                                    .map_err(db)?,
+                                );
+                                crate::journey_rewards::receipt(
+                                    &mut notifications,
+                                    row,
+                                    &plan.letters,
+                                )
+                                .map_err(db)?;
+                            }
+                            crate::mailbox_commands::activity(
+                                &mut notifications,
+                                &format!(
+                                    "阿拉德流浪之旅 · 探索度 +{}，累计{}。",
+                                    plan.points, plan.total
+                                ),
+                                !mailed,
+                            )
+                            .map_err(db)?;
+                            ok = true;
+                            None
+                        }
+                        Err(_) => Some("奖励未保存，请刷新后重试。".into()),
+                    }
+                }
+            };
+            if let Some(reason) = reason {
+                crate::mailbox_commands::activity(
+                    &mut notifications,
+                    &format!("阿拉德流浪之旅 · {reason}"),
+                    true,
+                )
+                .map_err(db)?;
+            }
+        } else {
+            crate::mailbox_commands::activity(
+                &mut notifications,
+                "阿拉德流浪之旅 · 请按刷新后的任务列表领取。",
+                true,
+            )
+            .map_err(db)?;
+        }
+    } else if current {
+        let reason = if services.journey_schedule.enabled {
+            "请在城镇重新打开流浪之旅，选择已完成的任务。"
+        } else {
+            "阿拉德流浪之旅当前未开启。"
+        };
+        crate::mailbox_commands::activity(&mut notifications, reason, true).map_err(db)?;
+    }
+    for packet in notifications {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    let mut reply = vec![0; if ok { 45 } else { 7 }];
+    if ok {
+        reply[0] = 1;
+        reply[1..5].copy_from_slice(&body[..4]);
+    } else {
+        reply[1..3].copy_from_slice(&19u16.to_le_bytes());
+        reply[3..7].copy_from_slice(&body[..4]);
+    }
+    send(writer, 1, 680, &reply)?;
+    if open {
+        journey_publish(writer, session, services, now)?;
+    }
+    Ok(())
+}
+
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
     let _ownership = PeerOwnership {
         online: &services.online,
@@ -1532,6 +1677,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             match packet.key.opcode {
+                680 if packet.body.get(..4).is_some_and(|v| {
+                    matches!(
+                        u32::from_le_bytes(v.try_into().expect("four bytes")),
+                        312 | 389
+                    )
+                }) =>
+                {
+                    journey_claim(&mut writer, &mut session, services, &packet.body, now)?;
+                }
                 681 if packet.body.get(..4).is_some_and(|v| {
                     matches!(
                         u32::from_le_bytes(v.try_into().expect("four bytes")),

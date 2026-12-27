@@ -98,7 +98,11 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
-fn activity(out: &mut Vec<EntryPacket>, msg: &str, feedback: bool) -> Result<(), StoreError> {
+pub(crate) fn activity(
+    out: &mut Vec<EntryPacket>,
+    msg: &str,
+    feedback: bool,
+) -> Result<(), StoreError> {
     let mut b = vec![2];
     dstr(&mut b, msg, 1000)?;
     if feedback {
@@ -109,6 +113,12 @@ fn activity(out: &mut Vec<EntryPacket>, msg: &str, feedback: bool) -> Result<(),
     } else {
         out.push(packet(0, 488, b));
     }
+    Ok(())
+}
+pub(crate) fn activity_short(out: &mut Vec<EntryPacket>, msg: &str) -> Result<(), StoreError> {
+    let mut body = vec![3];
+    dstr(&mut body, msg, 1000)?;
+    out.push(packet(0, 488, body));
     Ok(())
 }
 fn online_mail(v: &Value) -> bool {
