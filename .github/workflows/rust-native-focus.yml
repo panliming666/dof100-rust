@@ -2,7 +2,7 @@ name: Native host focused source parity
 
 on:
   push:
-    branches: [dev, 'integration/**']
+    branches: [dev, 'integration/**', 'ci/cards-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
@@ -31,13 +31,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - profile: selection
-            schema_code: '1'
-          - profile: combat
-            schema_code: '2'
-          - profile: cards
-            schema_code: '3'
+        # A dedicated cards-fix branch runs only that profile for fast feedback.
+        # dev and integration refs must retain all three profiles; no full
+        # host gate or other profile acceptance is inferred from this lane.
+        include: ${{ fromJSON(startsWith(github.ref, 'refs/heads/ci/cards-') && '[{"profile":"cards","schema_code":"3"}]' || '[{"profile":"selection","schema_code":"1"},{"profile":"combat","schema_code":"2"},{"profile":"cards","schema_code":"3"}]') }}
     env:
       PROFILE: ${{ matrix.profile }}
       SCHEMA_CODE: ${{ matrix.schema_code }}
