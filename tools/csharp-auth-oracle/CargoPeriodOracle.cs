@@ -91,7 +91,7 @@ internal static class NativeCargoPeriodOracle
             RemainingCase(cases,$"remaining-family-{family}-{stamp}-{mode}",state,mode);
         }
         for(int deadline=0;deadline<6;deadline++)for(int mode=0;mode<5;mode++){
-            var raw=new List<long[]>{[9,710,7]};raw.AddRange(families.Select((item,index)=>new long[]{65+index,item,3}));raw.AddRange([new long[]{71,10302653,4},new long[]{72,490024545,5},new long[]{73,10149044,1},new long[]{74,490019649,2}]);
+            List<long[]> raw=[[9,710,7]];raw.AddRange(families.Select((item,index)=>new long[]{65+index,item,3}));raw.AddRange([new long[]{71,10302653,4},new long[]{72,490024545,5},new long[]{73,10149044,1},new long[]{74,490019649,2}]);
             var state=new JsonObject{["inventory"]=JsonSerializer.SerializeToNode(raw),["spirit_stone_cargo_week"]="unchanged",["adventure_item_expiry"]=new JsonObject{["131072"]=new JsonArray(10302653,1),["not-a-slot"]=new JsonArray(),["2147483648"]=new JsonArray()}};
             for(int family=0;family<families.Length;family++)state[BagFields[family]]=Date(BagCalendars[family],family%3==0?now.AddMonths(-3):family%3==1?now:now.AddMonths(3));
             foreach(var item in raw.Where(i=>i[0]>=71)){
