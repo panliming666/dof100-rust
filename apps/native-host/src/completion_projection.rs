@@ -175,16 +175,15 @@ pub fn plan(
         }
     }
     let quests = NativeQuestCatalog::pinned()?;
+    // Source FindCharacter includes the account's fixed-material cells in its
+    // temporary inventory view. Quest collection counts read those cells;
+    // only the physical character above is returned for persistence.
+    let runtime = crate::inventory::runtime_row(snapshot, &character, now)?;
     packets.push(packet(
         0,
         561,
-        NativeQuestProgressView::new(
-            &character,
-            quests,
-            NativeQuestProgressCatalog::pinned()?,
-            now,
-        )?
-        .active561()?,
+        NativeQuestProgressView::new(&runtime, quests, NativeQuestProgressCatalog::pinned()?, now)?
+            .active561()?,
         false,
     ));
     packets.push(packet(0, 342, quests.completed342_body(&character)?, true));
@@ -197,7 +196,7 @@ pub fn plan(
         0,
         21,
         quests
-            .entry_view(&character, &environment)?
+            .entry_view(&runtime, &environment)?
             .available_quest21()
             .to_vec(),
         false,

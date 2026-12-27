@@ -71,7 +71,7 @@ fn actual_csharp_completion_projection_socket_hook() {
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
     let cases = data["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 16);
+    assert_eq!(cases.len(), 17);
     let mut projected = 0;
     let mut stable = 0;
     let mut changed = 0;
@@ -140,7 +140,7 @@ fn actual_csharp_completion_projection_socket_hook() {
             assert_eq!(case["StorageChanged"], false);
         }
     }
-    assert_eq!(projected, 14);
+    assert_eq!(projected, 15);
     assert!(stable >= 1);
     assert!(changed >= 1);
     println!(
