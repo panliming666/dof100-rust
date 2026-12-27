@@ -31,6 +31,10 @@ impl NativeTpCatalog {
             .is_some_and(|skills| skills.contains_key(&id))
     }
 
+    pub(crate) fn costs(&self, job: u8, id: u32) -> Option<&[i32]> {
+        self.rows.get(&job)?.get(&id).map(Vec::as_slice)
+    }
+
     pub fn pinned() -> Result<&'static Self, StoreError> {
         PINNED
             .get_or_init(|| {
@@ -97,10 +101,7 @@ pub(crate) fn normalized_grow(row: &CharacterRecord) -> Result<u8, StoreError> {
 /// Original SkillBranches.Initial fallback from the same source grants,
 /// including branch cancellation and level/awakening floors. Retain original
 /// insertion order so duplicate-slot display and shortcut moves match source.
-fn starting_skills(row: &CharacterRecord) -> Result<Vec<(u32, u32, u32)>, StoreError> {
-    let grow = normalized_grow(row)?;
-    let branch = grow & 15;
-    let stage = grow >> 4;
+pub(crate) fn starting_skills(row: &CharacterRecord) -> Result<Vec<(u32, u32, u32)>, StoreError> {
     let mut learned = if row.job == 0 {
         vec![
             (5, 1, 0),
@@ -114,6 +115,18 @@ fn starting_skills(row: &CharacterRecord) -> Result<Vec<(u32, u32, u32)>, StoreE
     } else {
         Vec::new()
     };
+    grant_starting_skills(row, &mut learned)?;
+    Ok(learned)
+}
+
+/// Source SkillBranches.Grant applied to an existing detached skill ledger.
+pub(crate) fn grant_starting_skills(
+    row: &CharacterRecord,
+    learned: &mut Vec<(u32, u32, u32)>,
+) -> Result<(), StoreError> {
+    let grow = normalized_grow(row)?;
+    let branch = grow & 15;
+    let stage = grow >> 4;
     let extra = if branch != 0 {
         raw_initial_skill_source_group(row.job, branch).map_or(&[][..], |g| g.triples)
     } else {
@@ -152,7 +165,7 @@ fn starting_skills(row: &CharacterRecord) -> Result<Vec<(u32, u32, u32)>, StoreE
             .ok_or_else(invalid)?;
         learned.push((id, rank, slot));
     }
-    Ok(learned)
+    Ok(())
 }
 
 pub(crate) fn learned_skills(row: &CharacterRecord) -> Result<Vec<(u32, u32, u32)>, StoreError> {

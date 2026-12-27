@@ -1,0 +1,329 @@
+//! Original C32 abandon transaction. Parent/child rules, objective progress,
+//! quest-owned consumable, and the post-save quest snapshot follow source.
+use crate::{
+    quest_progress::{NativeQuestProgressCatalog, NativeQuestProgressView},
+    quests::{NativeQuestCatalog, QuestEnvironment, accepted_ids, ids},
+    store::{
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
+    },
+    town_entry::EntryPacket,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+// Original EpicQuests.Objectives.Locked, pinned source epic-quests-meta.json.
+const LOCKED: [u32; 33] = [
+    12735, 12746, 12786, 12791, 8660, 8661, 8662, 8663, 8664, 8665, 8666, 8667, 8668, 8669, 8670,
+    8671, 6220, 6221, 6222, 6223, 6224, 16001, 6413, 6420, 6421, 6422, 6423, 6238, 6239, 12330,
+    12313, 12434, 12435,
+];
+
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+fn packet(class: u8, opcode: u16, body: Vec<u8>, compressed: bool) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed,
+    }
+}
+
+fn request_id(body: &[u8]) -> Option<u32> {
+    let raw = if body.len() >= 4 {
+        &body[2..4]
+    } else {
+        body.get(..2)?
+    };
+    let id = u32::from(u16::from_le_bytes(raw.try_into().ok()?));
+    (id > 0 && id < 30_000).then_some(id)
+}
+
+fn remove_object_key(root: &mut Value, field: &str, key: &str) {
+    if let Some(map) = root.get_mut(field).and_then(Value::as_object_mut) {
+        map.shift_remove(key);
+    }
+}
+
+// DazzlementCN.Read deserializes an ordered task HashSet and a typed Record;
+// when a removed task was present, it serializes the full Record + Box defaults
+// rather than retaining unknown fields from the old tower JSON.
+fn remove_tower_task(state: &mut Value, id: u32) -> Result<(), StoreError> {
+    let Some(tower) = state.get("tower_dazzlement").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let tasks = tower
+        .get("Tasks")
+        .map_or(Some(&[][..]), |v| v.as_array().map(Vec::as_slice))
+        .ok_or_else(invalid)?;
+    let mut unique = Vec::new();
+    for task in tasks {
+        let task = task
+            .as_u64()
+            .and_then(|t| u32::try_from(t).ok())
+            .ok_or_else(invalid)?;
+        if !unique.contains(&task) {
+            unique.push(task);
+        }
+    }
+    if !unique.contains(&id) {
+        return Ok(());
+    }
+    unique.retain(|&t| t != id);
+    let mut boxes = serde_json::Map::new();
+    if let Some(original) = tower.get("Boxes") {
+        for (key, b) in original.as_object().ok_or_else(invalid)? {
+            let key = key.parse::<i32>().map_err(|_| invalid())?.to_string();
+            let items = b
+                .get("Items")
+                .map_or(Some(&[][..]), |v| v.as_array().map(Vec::as_slice))
+                .ok_or_else(invalid)?;
+            let mut normalized = Vec::new();
+            for item in items {
+                normalized.push(json!({"Item":number(item,"Item",0)?, "Count":number(item,"Count",0)?, "ClaimedSlot":number(item,"ClaimedSlot",0)?}));
+            }
+            boxes.insert(key,json!({"LastDay":number(b,"LastDay",-1)?, "Depth":number(b,"Depth",0)?, "Fixed":number(b,"Fixed",0)?, "Items":normalized}));
+        }
+    }
+    state["tower_dazzlement"] =
+        json!({"Boxes":boxes,"Tasks":unique,"Last":number(tower,"Last",-1)?});
+    Ok(())
+}
+fn number(row: &Value, field: &str, fallback: i32) -> Result<i32, StoreError> {
+    row.get(field)
+        .map_or(Some(fallback), |v| {
+            v.as_i64().and_then(|n| i32::try_from(n).ok())
+        })
+        .ok_or_else(invalid)
+}
+
+pub fn plan(
+    row: &CharacterRecord,
+    id: u32,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let catalog = NativeQuestCatalog::pinned()?;
+    let mut state = row.state()?;
+    let mut active = accepted_ids(&state)?;
+    let done = ids(&state, "completed_quests")?;
+    if !active.contains(&id)
+        || LOCKED.contains(&id)
+        || (matches!(id, 3868 | 3869) && done.contains(&id))
+        || catalog.all_step_parent(id)
+    {
+        return Ok(None);
+    }
+    let mut clear = BTreeSet::from([id]);
+    clear.extend(catalog.all_steps(id));
+    if id == 8736 {
+        active.retain(|&q| catalog.parent_id(q) != Some(8736));
+    }
+    active.retain(|q| !clear.contains(q));
+    state["accepted_quests"] = json!(active);
+    for q in clear {
+        for field in [
+            "npc_quest_ready",
+            "epic_hunt_counts",
+            "wisdom_map_ready",
+            "quest_hunt_ready",
+            "quest_clear_counts",
+            "story_map_ready",
+            "faction_question_answers",
+        ] {
+            remove_object_key(&mut state, field, &q.to_string());
+        }
+    }
+    if (3870..=3874).contains(&id)
+        && state.get("faction_choice").and_then(Value::as_u64) == Some(u64::from(id))
+        && !done.contains(&id)
+    {
+        state
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .shift_remove("faction_choice");
+    }
+    if id == 12122 {
+        state
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .shift_remove("quest_airship_used");
+    }
+    if (6400..=6403).contains(&id) {
+        remove_tower_task(&mut state, id)?;
+    }
+    if matches!(id, 11009 | 11015 | 10021 | 11018) {
+        remove_object_key(&mut state, "expert_job", "practice");
+    }
+    if dof100_domain::native_pet_quest_step_metadata::pet_quest_source_step(id).is_some() {
+        remove_object_key(&mut state, "pet_quest_serial", &id.to_string());
+    }
+    if id == 5654 {
+        let mut bag = crate::inventory::rows_at(&row.state()?, now)?;
+        if bag.iter().any(|i| i.1 == 4365) {
+            let Some(index) = bag
+                .iter()
+                .rposition(|i| i.1 == 4365 && !crate::tutorial_flags::locked(&state, i.0))
+            else {
+                return Ok(None);
+            };
+            if bag[index].2 == 1 {
+                bag.remove(index);
+            } else {
+                bag[index].2 -= 1;
+            }
+            state = crate::period_inventory::write_remaining_inventory(&state, &bag, now)?;
+        }
+    }
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    Ok(Some(next))
+}
+
+pub struct AbandonResult {
+    pub quest: Option<u32>,
+    pub saved: Option<PreparedSessionCommand>,
+    pub failure: Option<u8>,
+}
+
+pub fn execute(
+    store: &NativeMysqlStore,
+    row: Option<&CharacterRecord>,
+    account: Option<&str>,
+    body: &[u8],
+    now: i64,
+) -> Result<AbandonResult, StoreError> {
+    let fail = |error| {
+        Ok(AbandonResult {
+            quest: None,
+            saved: None,
+            failure: Some(error),
+        })
+    };
+    let (Some(row), Some(account), Some(id)) = (row, account, request_id(body)) else {
+        return fail(20);
+    };
+    if account != row.account_id {
+        return fail(7);
+    }
+    let attempt = (|| {
+        let snapshot = store.account_snapshot(account)?;
+        if !snapshot.characters.iter().any(|physical| physical == row) {
+            return Err(StoreError::RevisionConflict);
+        }
+        let Some(next) = plan(row, id, now)? else {
+            return Ok(None);
+        };
+        let next = crate::selection_switch::commit_projection(&snapshot, row, &next, now)?;
+        store
+            .save_native_character_no_cera_delta_stage(&snapshot, &next)
+            .map(Some)
+    })();
+    match attempt {
+        Ok(Some(saved)) => Ok(AbandonResult {
+            quest: Some(id),
+            saved: Some(saved),
+            failure: None,
+        }),
+        Ok(None) | Err(StoreError::Unavailable | StoreError::RevisionConflict) => fail(7),
+        Err(error) => Err(error),
+    }
+}
+
+/// Source applies the saved selected row before publishing the optional
+/// inventory delta, C32 ACK, reset, active + completed snapshot, and offers.
+pub fn publish(
+    before: &CharacterRecord,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    quest: u32,
+    now: i64,
+    environment: &QuestEnvironment<'_>,
+    mut send: impl FnMut(EntryPacket) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if quest == 5654 {
+        let old = crate::inventory::rows_at(&before.state().map_err(std::io::Error::other)?, now)
+            .map_err(std::io::Error::other)?;
+        let new = crate::inventory::rows_at(&row.state().map_err(std::io::Error::other)?, now)
+            .map_err(std::io::Error::other)?;
+        let slots = old
+            .iter()
+            .chain(new.iter())
+            .map(|i| i.0)
+            .collect::<BTreeSet<_>>();
+        for slot in slots {
+            let prior = old.iter().find(|i| i.0 == slot);
+            let current = new.iter().find(|i| i.0 == slot);
+            if prior == current {
+                continue;
+            }
+            let (item, count) = current.map_or((i64::from(u32::MAX), 0), |i| (i.1, i.2));
+            let body = crate::ordinary3_pickup::item_update(
+                &row.state().map_err(std::io::Error::other)?,
+                slot,
+                item,
+                count,
+                0,
+            )
+            .map_err(std::io::Error::other)?;
+            send(packet(0, 14, body, false))?;
+        }
+    }
+    let mut ack = vec![1];
+    ack.extend((quest as u16).to_le_bytes());
+    send(packet(1, 32, ack, false))?;
+    send(packet(0, 345, vec![0; 20], false))?;
+    let catalog = NativeQuestCatalog::pinned().map_err(std::io::Error::other)?;
+    let runtime =
+        crate::inventory::runtime_row(snapshot, row, now).map_err(std::io::Error::other)?;
+    let progress = NativeQuestProgressView::new(
+        &runtime,
+        catalog,
+        NativeQuestProgressCatalog::pinned().map_err(std::io::Error::other)?,
+        now,
+    )
+    .map_err(std::io::Error::other)?;
+    send(packet(
+        0,
+        561,
+        progress.active561().map_err(std::io::Error::other)?,
+        false,
+    ))?;
+    send(packet(
+        0,
+        342,
+        catalog
+            .completed342_body(row)
+            .map_err(std::io::Error::other)?,
+        true,
+    ))?;
+    send(packet(
+        0,
+        21,
+        catalog
+            .entry_view(&runtime, environment)
+            .map_err(std::io::Error::other)?
+            .available_quest21()
+            .to_vec(),
+        false,
+    ))?;
+    Ok(())
+}
+
+/// Collected packet trace of the same production publication path.
+pub fn packets(
+    before: &CharacterRecord,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    quest: u32,
+    now: i64,
+    environment: &QuestEnvironment<'_>,
+) -> std::io::Result<Vec<EntryPacket>> {
+    let mut packets = Vec::new();
+    publish(before, snapshot, row, quest, now, environment, |packet| {
+        packets.push(packet);
+        Ok(())
+    })?;
+    Ok(packets)
+}

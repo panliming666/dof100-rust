@@ -188,6 +188,16 @@ jobs:
               assert coverage['card_service_families'] == 7
               assert coverage['card_network_families'] == 4
               assert coverage['card_network_commands'] == 15
+              host_seeds = [family['EntrySeed'] for family in network]
+              assert len(host_seeds) == 4 and all(any(row['Id'] == seed['SelectedId'] for row in seed['Rows']) for seed in host_seeds)
+              coverage['card_host_seed_families'] = len(host_seeds)
+              boundaries = game['OrdinaryThreeCardNetwork']['BoundaryCases']
+              assert len(boundaries) == 2 and [len(family['Commands']) for family in boundaries] == [2, 4]
+              assert [family['KillerCommands'] for family in boundaries] == [32, 32]
+              assert boundaries[0]['Commands'][0]['Frames'] == []
+              assert boundaries[1]['Commands'][0]['AttemptsAfter'] == 1
+              coverage['card_boundary_families'] = len(boundaries)
+              coverage['card_boundary_commands'] = sum(len(family['Commands']) for family in boundaries)
               assert coverage['settlement_publish_cases'] == 10
               assert coverage['failed_publish_opcodes'] == [32, 34, 34, 34, 35, 35, 35, 37, 37, 37]
               mastery_boundaries = sorted((case['Seed'], case['FailedPublishOpcode'], case['MasteryEligible']) for case in publish)
@@ -290,7 +300,10 @@ jobs:
               parity ordinary3_card_session_transaction actual_csharp_ordinary_three_card_service_independent_sql_stages ordinary3-card-service-transaction RUST_ORDINARY3_CARD_SERVICE_SQL_SOURCE_PASS CSHARP_ORDINARY3_CARD_CLAIM_SOURCE_PASS
               parity ordinary3_card_session_transaction actual_csharp_ordinary_three_card_service_choice_timeout_exit_sql ordinary3-card-flow-transaction RUST_ORDINARY3_CARD_FLOW_SQL_SOURCE_PASS CSHARP_ORDINARY3_CARD_FLOW_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction full_dispatch::actual_csharp_ordinary_three_card_full_dispatch_sql_and_publications ordinary3-card-dispatch-transaction RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS
-              test "$parity_count" = 17
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_cards_native_tcp_and_idle ordinary3-card-host-tcp NATIVE_ORDINARY3_CARD_HOST_TCP_PASS CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS
+              parity ordinary3_card_dispatch_transaction full_dispatch::actual_csharp_ordinary_three_card_direct_exit_and_idle_retry_boundaries ordinary3-card-boundary-source NATIVE_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_card_exit_and_idle_retry_real_tcp ordinary3-card-boundary-tcp NATIVE_ORDINARY3_CARD_BOUNDARY_TCP_PASS CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS
+              test "$parity_count" = 20
               ;;
             *) exit 2 ;;
           esac

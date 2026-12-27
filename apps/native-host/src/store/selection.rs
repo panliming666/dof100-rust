@@ -70,6 +70,17 @@ fn source_cera(row: &CharacterRecord) -> Result<i32, StoreError> {
         .max(0))
 }
 
+/// Select the caller's exact independently verified wallet commit boundary.
+/// Generic stages do not introduce wallet repairs; skill/no-delta stages
+/// recover missing baseline wallets across owners, and mail credits mirror
+/// only the owner of the explicitly validated credit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CeraSaveMode {
+    Preserve,
+    ReconcileMissingWallets,
+    MirrorCreditedOwner,
+}
+
 impl NativeMysqlStore {
     /// A declined/non-attempted source mutator does not even open SQL. Every
     /// actual SaveFile advances world revision, even when its value is equal.
@@ -84,7 +95,7 @@ impl NativeMysqlStore {
             &plan.next,
             &expected.globals,
             plan.attempted,
-            false,
+            CeraSaveMode::Preserve,
         )
     }
 
@@ -102,8 +113,14 @@ impl NativeMysqlStore {
             .iter()
             .find(|row| row.id == next.id)
             .ok_or(StoreError::InvalidRecord)?;
-        let result =
-            self.save_native_world_stage_inner(expected, before, next, globals, attempted, false)?;
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            globals,
+            attempted,
+            CeraSaveMode::Preserve,
+        )?;
         Ok(PreparedSessionCommand {
             snapshot: result.snapshot,
             character: result.character,
@@ -132,7 +149,67 @@ impl NativeMysqlStore {
             next,
             &expected.globals,
             true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
+    /// ReceiveMail's character receipt and shared account Cera are one
+    /// SaveFile boundary. The mailbox document is deliberately independent.
+    pub fn save_mail_wallet_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        cera_credit: i64,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        let old_state = before.state()?;
+        let new_state = next.state()?;
+        let mut globals = expected.globals.clone();
+        if cera_credit < 0 {
+            return Err(StoreError::InvalidRecord);
+        }
+        if cera_credit > 0 {
+            let amount = old_state["cera"]
+                .as_i64()
+                .filter(|v| (0..=i64::from(i32::MAX)).contains(v))
+                .ok_or(StoreError::InvalidRecord)?;
+            let ledger = globals["AccountCera"]
+                .as_object_mut()
+                .ok_or(StoreError::InvalidRecord)?;
+            if ledger.get(&expected.account.id).and_then(Value::as_i64) != Some(amount) {
+                return Err(StoreError::RevisionConflict);
+            }
+            let new_amount = amount
+                .checked_add(cera_credit)
+                .filter(|v| *v <= i64::from(i32::MAX))
+                .ok_or(StoreError::InvalidRecord)?;
+            if new_state["cera"].as_i64() != Some(new_amount) {
+                return Err(StoreError::InvalidRecord);
+            }
+            ledger.insert(expected.account.id.clone(), serde_json::json!(new_amount));
+        } else if new_state.get("cera") != old_state.get("cera") {
+            return Err(StoreError::InvalidRecord);
+        }
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
             true,
+            if cera_credit > 0 {
+                CeraSaveMode::MirrorCreditedOwner
+            } else {
+                CeraSaveMode::Preserve
+            },
         )?;
         Ok(PreparedSessionCommand {
             snapshot: result.snapshot,
@@ -148,7 +225,7 @@ impl NativeMysqlStore {
         next_row: &CharacterRecord,
         next_globals: &Value,
         attempted: bool,
-        reconcile_missing_wallets: bool,
+        cera_mode: CeraSaveMode,
     ) -> Result<PreparedSelectionStage, StoreError> {
         if expected.account.id != before_row.account_id
             || next_row.id != before_row.id
@@ -204,7 +281,7 @@ impl NativeMysqlStore {
             return Err(StoreError::RevisionConflict);
         }
         let mut staged_globals = next_globals.clone();
-        if reconcile_missing_wallets {
+        if cera_mode == CeraSaveMode::ReconcileMissingWallets {
             let wallets = staged_globals
                 .as_object_mut()
                 .ok_or(StoreError::InvalidRecord)?
@@ -231,17 +308,30 @@ impl NativeMysqlStore {
             if row.id == before_row.id {
                 *row = next_row.clone();
             }
-            if reconcile_missing_wallets {
-                let amount = next_globals["AccountCera"][&row.account_id]
-                    .as_i64()
-                    .and_then(|v| i32::try_from(v).ok())
-                    .filter(|v| *v >= 0)
-                    .ok_or(StoreError::InvalidRecord)?;
-                if source_cera(row)? != amount {
-                    let mut state = row.state()?;
-                    state["cera"] = serde_json::json!(amount);
-                    row.state_json = state.to_string();
+            match cera_mode {
+                CeraSaveMode::ReconcileMissingWallets => {
+                    let amount = next_globals["AccountCera"][&row.account_id]
+                        .as_i64()
+                        .and_then(|v| i32::try_from(v).ok())
+                        .filter(|v| *v >= 0)
+                        .ok_or(StoreError::InvalidRecord)?;
+                    if source_cera(row)? != amount {
+                        let mut state = row.state()?;
+                        state["cera"] = serde_json::json!(amount);
+                        row.state_json = state.to_string();
+                    }
                 }
+                CeraSaveMode::MirrorCreditedOwner if row.account_id == account.id => {
+                    let amount = next_globals["AccountCera"][&account.id]
+                        .as_i64()
+                        .ok_or(StoreError::InvalidRecord)?;
+                    let mut state = row.state()?;
+                    if state["cera"].as_i64() != Some(amount) {
+                        state["cera"] = serde_json::json!(amount);
+                        row.state_json = state.to_string();
+                    }
+                }
+                CeraSaveMode::Preserve | CeraSaveMode::MirrorCreditedOwner => {}
             }
             *row = physical_fixed_row(&serialization, row)?;
             if *row != previous {

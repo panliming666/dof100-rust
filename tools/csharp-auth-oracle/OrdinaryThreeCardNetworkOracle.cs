@@ -30,6 +30,10 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
             var seededRoster=fixture.Store.ListCharacters(seed.AccountId);
             int peerSlot=Enumerable.Range(0,fixture.Config.RosterSlots).First(slot=>seededRoster.All(row=>row.Slot!=slot));
             if(fixture.Store.CreateCharacter(seed.AccountId,$"翻牌旁源{variant}",0,peerSlot,0)==null)throw new InvalidDataException("Original card network peer creation rejected");
+            // Native-host TCP replay begins at this real persisted authority,
+            // not at a synthetic already-settled Rust runtime. Keep it frozen
+            // before C4 or any random/asset-mutating setup command.
+            var entrySeed=new{SelectedId=seed.Id,Rows=Roster(sql,seed.AccountId),World=World(sql),Revision=Revision(sql),Mailbox=Document(fixture.Store),DocumentRevision=Revision(sql,true)};
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
             if(variant==3){var events=game.Activities.Read();game.Activities.Update(events.Revision,true,events.Events.Select(entry=>entry with{Enabled=entry.Id==389}).ToArray());}
             using var stream=new NativeOrdinaryThreeCardFlowOracle.CheckpointStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
@@ -89,9 +93,56 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                     commands.Add(await Step("same-cache-original-C43-Journey",43,BitConverter.GetBytes(key)));commands.Add(await Step("picked-repeat-no-new-Journey",43,BitConverter.GetBytes(key)));commands.Add(await Step("choice-return",72,[1,1]));
                 }
                 if(s.Phase!="Town")throw new InvalidDataException("Original card network did not execute actual C42 continuation");commands.Add(await Step("town-readiness-complete-appearance",1715,[]));
-                cases.Add(new{Name=$"ordinary3-card-network-{variant}",Variant=variant,FixtureKind="actual-six-room-clear-46-69-70",KillerCommands=killed,JourneyVisible=variant==3,PickupRules=fixture.Store.OperatingRules().Pickup,Setup=setup,Initial=initial,Commands=commands,Final=View(),TrustedDeadlineAdvance=variant==1,InjectedGroundAuthority=variant==3?new{Key=60000,Scene=60000,Item=0,Count=1}:null});
+                cases.Add(new{Name=$"ordinary3-card-network-{variant}",Variant=variant,FixtureKind="actual-six-room-clear-46-69-70",KillerCommands=killed,JourneyVisible=variant==3,PickupRules=fixture.Store.OperatingRules().Pickup,EntrySeed=entrySeed,Setup=setup,Initial=initial,Commands=commands,Final=View(),TrustedDeadlineAdvance=variant==1,InjectedGroundAuthority=variant==3?new{Key=60000,Scene=60000,Item=0,Count=1}:null});
             }finally{TitleFault(sql,seed.Id,false);s.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases};
+        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype)};
+    }
+
+    // Test-only observation: a nontransactional counter retains proof that the
+    // real InnoDB update reached its trigger even though the update rolls back.
+    // Nothing in production or the source dispatcher reads this table.
+    private static void BoundarySql(string sql,string command){using var db=new MySqlConnection(sql);db.Open();using var cmd=new MySqlCommand(command,db);cmd.ExecuteNonQuery();}
+    private static int Attempts(string sql){using var db=new MySqlConnection(sql);db.Open();using var cmd=new MySqlCommand("SELECT COUNT(*) FROM card_boundary_attempts",db);return Convert.ToInt32(cmd.ExecuteScalar());}
+    private static void BoundaryFault(string sql,bool enable)=>BoundarySql(sql,enable?"CREATE TRIGGER card_boundary_idle_fault BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN INSERT INTO card_boundary_attempts(marker) VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='original automatic card SQL rollback'; END":"DROP TRIGGER IF EXISTS card_boundary_idle_fault");
+
+    private static async Task<object> ReadBoundaries(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();
+        for(int variant=0;variant<2;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-three-card-boundary-{variant}"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeCardClaimOracle.Seed(fixture.Store,prototype,1);
+            var entrySeed=new{SelectedId=seed.Id,Rows=Roster(sql,seed.AccountId),World=World(sql),Revision=Revision(sql),Mailbox=Document(fixture.Store),DocumentRevision=Revision(sql,true)};
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new NativeOrdinaryThreeCardFlowOracle.CheckpointStream();var session=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            async Task Invoke(string method,params object?[] args)=>await(Task)typeof(GameServer).GetMethod(method,Private)!.Invoke(game,args)!;
+            JsonElement View()=>JsonSerializer.SerializeToElement(new{Row=session.Selected,RawMatchesCurrent=RawMatchesCurrent(fixture.Store,session.Selected),CurrentRow=fixture.Store.FindCharacter(seed.Id),Rows=Roster(sql,seed.AccountId),Revision=Revision(sql),DocumentRevision=Revision(sql,true),World=World(sql),Runtime=NativeRoomLoadingOracle.View(session),Cards=NativeOrdinaryThreeSettlementOracle.Cards(session),Mailbox=Document(fixture.Store),Cache=Cache(game),Adventure=Adventure(session),Rest=Rest(game,session),JourneyShown=typeof(GameSession).GetField("JourneyShown",Private)!.GetValue(session)});
+            var setup=new List<object>();
+            async Task Setup(ushort op,byte[] body){stream.Reset();await Invoke("DispatchAsync",stream,session,"ordinary3-card-boundary-setup",op,body);setup.Add(new{Opcode=op,Body=body,Frames=stream.Seen.Select(f=>f.ToArray()).ToArray()});}
+            BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");BoundarySql(sql,"CREATE TABLE card_boundary_attempts(marker INT NOT NULL) ENGINE=MyISAM");
+            async Task<JsonElement> Step(string name,ushort? op,byte[] body,DateTimeOffset? poll=null,bool fault=false){
+                var before=View();var frames=new List<object>();var now=DateTimeOffset.UtcNow;long tick=Environment.TickCount64;int attemptsBefore=Attempts(sql);stream.Reset();stream.Frame=frame=>frames.Add(new{Frame=frame,State=View()});
+                if(fault)BoundaryFault(sql,true);
+                try{
+                    if(op.HasValue){await Invoke("RefreshDailyFatigueAsync",stream,session);typeof(GameServer).GetMethod("TracePlayerInteraction",Private)!.Invoke(game,[session,op.Value,body]);await Invoke("ReconcileTicketProjectionAsync",stream,session,op.Value);await Invoke("DispatchAsync",stream,session,"ordinary3-card-boundary-source",op.Value,body);await Invoke("CheckHeldSeriaDoorAsync",stream,session);await Invoke("PublishAltarResultAsync",stream,session,Environment.TickCount64);await Invoke("CheckLoginWaitAsync",stream,session);await Invoke("SyncTownPresenceAsync",session,op.Value,body,false);await Invoke("CompleteInitialTownAppearanceAsync",stream,session,op.Value,body);}
+                    else await Invoke("MaybeAutomaticCardAsync",stream,session,poll??throw new InvalidDataException("No trusted automatic poll timestamp"));
+                }finally{if(fault)BoundaryFault(sql,false);}
+                var after=DateTimeOffset.UtcNow;return JsonSerializer.SerializeToElement(new{Name=name,Opcode=op,Body=body,PollTicks=poll?.UtcTicks,Before=before,After=View(),Frames=stream.Seen.Select(f=>f.ToArray()).ToArray(),Published=frames,Now=now.ToUnixTimeSeconds(),ClockAfter=after.ToUnixTimeSeconds(),NowTicks=now.UtcTicks,ClockAfterTicks=after.UtcTicks,TickBefore=tick,TickAfter=Environment.TickCount64,SqlFault=fault,AttemptsBefore=attemptsBefore,AttemptsAfter=Attempts(sql)});
+            }
+            try{
+                await Setup(4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==seed.Id))));await Setup(1715,[]);session.Phase="Town";session.Town=38;session.Area=2;session.X=300;session.Y=250;session.Dir=5;await Setup(16,[3,0,0,0,0]);await Setup(37,[]);int killed=0;
+                foreach(int index in new[]{0,1,3,4,2,4,5}){uint map=Packets.DungeonRooms(3)[index];if(session.MapId!=map){Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);await Setup(45,[x,y]);await Setup(37,[]);if(session.MapId!=map||session.Phase!="Dungeon")throw new InvalidDataException("Original boundary route rejected");}foreach(var actor in Packets.BaseRoomMonsters(map)){if(session.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor.Item1))continue;await Setup(39,BitConverter.GetBytes((uint)actor.Item1));killed++;}}
+                if(killed!=32||!session.SettlementStarted||session.SettlementPublished)throw new InvalidDataException("Original boundary requires actual ordinary3 boss clear");await Setup(46,[]);if(session.CardRound==null||session.CardLayoutReady||session.FreeCardClaimed)throw new InvalidDataException("Original C46 must freeze unopened card");
+                var steps=new List<JsonElement>();
+                if(variant==0){
+                    var denied=await Step("valid-C16-in-dungeon-is-silent",16,[3,0,0,0,0]);steps.Add(denied);if(denied.GetProperty("Frames").GetArrayLength()!=0||denied.GetProperty("Before").GetProperty("Revision").GetInt64()!=denied.GetProperty("After").GetProperty("Revision").GetInt64()||session.Phase!="Dungeon"||session.FreeCardClaimed)throw new InvalidDataException("Original ordinary C16 improperly entered another map");
+                    steps.Add(await Step("C42-before-card-layout-opens-and-claims",42,[]));if(session.Phase!="Town"||!session.FreeCardClaimed||session.FreeCardIndex<0)throw new InvalidDataException("Original direct C42 failed to claim before teardown");
+                }else{
+                    await Setup(69,[]);await Setup(70,[]);session.CardRound!.Deadline=DateTimeOffset.UtcNow.AddSeconds(-1);session.AutoCardDue=session.CardRound.Deadline;
+                    var failed=await Step("idle-asset-save-fails-silently",null,[],DateTimeOffset.UtcNow,true);steps.Add(failed);long retry=session.AutoCardDue.UtcTicks;if(session.FreeCardClaimed||session.FreeCardIndex>=0||failed.GetProperty("Frames").GetArrayLength()!=0||failed.GetProperty("AttemptsAfter").GetInt32()!=1||failed.GetProperty("Before").GetProperty("Revision").GetInt64()!=failed.GetProperty("After").GetProperty("Revision").GetInt64()||retry<failed.GetProperty("NowTicks").GetInt64()+TimeSpan.TicksPerSecond*5||retry>failed.GetProperty("ClockAfterTicks").GetInt64()+TimeSpan.TicksPerSecond*5)throw new InvalidDataException("Original failed idle attempt did not preserve card and defer exactly five seconds");
+                    var deferred=await Step("idle-one-tick-before-retry-is-silent",null,[],session.AutoCardDue.AddTicks(-1));steps.Add(deferred);if(deferred.GetProperty("Frames").GetArrayLength()!=0||deferred.GetProperty("Before").GetProperty("Revision").GetInt64()!=deferred.GetProperty("After").GetProperty("Revision").GetInt64()||session.FreeCardClaimed||session.AutoCardDue.UtcTicks!=retry)throw new InvalidDataException("Original idle retry ran early");
+                    var due=session.AutoCardDue;steps.Add(await Step("idle-retry-at-exact-deadline",null,[],due));if(!session.FreeCardClaimed||session.FreeCardIndex<0||session.AutoCardDue!=default)throw new InvalidDataException("Original idle retry failed to grant");steps.Add(await Step("idle-replay-does-not-grant-again",null,[],due.AddTicks(1)));
+                }
+                cases.Add(new{Name=$"ordinary3-card-boundary-{variant}",Variant=variant,EntrySeed=entrySeed,Setup=setup,KillerCommands=killed,Commands=steps,Final=View(),PickupRules=fixture.Store.OperatingRules().Pickup});
+            }finally{BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);}
+        }
+        Console.WriteLine($"CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS families={cases.Count} actual-kills=64 direct-C16-silent=true direct-C42-unopened-card=true idle-world-trigger-attempt=1 retry-exact-five-seconds=true");return cases;
     }
 }

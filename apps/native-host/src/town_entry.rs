@@ -113,6 +113,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "duel_4745",
         "quest_last_clear_day",
         "quest_reward_receipts",
+        "title_actions", // C483 and native title progress share this durable counter.
         "quest_daily_day",
         "altar_entry_day",
         "infinite_altar_entries",
@@ -120,6 +121,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "lost_land_day",
         "tower_dazzlement",
         "level100_highest_mail_sent",
+        "mail_receipts",
         "ozma_compound_v1",
         "equipment_lock",
         "inventory_locks",

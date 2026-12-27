@@ -108,7 +108,8 @@
         "InitialAccount",
         "OrdinaryThreeCardClaim",
         "OrdinaryThreeCardFlow",
-        "OrdinaryThreeCardNetwork"
+        "OrdinaryThreeCardNetwork",
+        "OrdinaryThreeCardUi"
       ],
       "top_level_keys": []
     },

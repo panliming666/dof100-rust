@@ -121,6 +121,42 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
         .unwrap()
         .unwrap();
     assert_eq!(role.id, prototype.id);
+    let source_sibling: CharacterRecord =
+        serde_json::from_value(fixture["Sibling"].clone()).unwrap();
+    let sibling_name =
+        NativeEncodedRoleName::from_decoded(name_profile, &source_sibling.name).unwrap();
+    let sibling = store
+        .create_character(
+            &prototype.account_id,
+            &sibling_name,
+            0,
+            0,
+            50,
+            (now / 1000) as i64,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(sibling.id, source_sibling.id);
+    // Source created a legal material tab with only its last slot free.
+    // Seed exactly that original physical role before either host selects.
+    {
+        let mut fixture_sql = Conn::new(
+            OptsBuilder::new()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(33360)
+                .prefer_socket(false)
+                .db_name(Some(name.clone()))
+                .user(Some("cn100_audit"))
+                .pass(Some(password.clone())),
+        )
+        .unwrap();
+        fixture_sql
+            .exec_drop(
+                "UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=:id",
+                params! {"row"=>fixture["Role"].to_string(),"id"=>prototype.id},
+            )
+            .unwrap();
+    }
     let auth = AuthService::new(store.clone(), pending.clone());
     assert_eq!(
         auth.login(
@@ -159,12 +195,6 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
     drain(&mut stream);
     client(&mut stream, 4, &[0, 0]);
     drain(&mut stream);
-    let post_selection = store
-        .characters(&role.account_id)
-        .unwrap()
-        .into_iter()
-        .find(|r| r.id == role.id)
-        .unwrap();
     let mut sql = Conn::new(
         OptsBuilder::new()
             .ip_or_hostname(Some("127.0.0.1"))
@@ -181,9 +211,19 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
         clock
             .0
             .store(c["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
+        if c["Reselect"].as_bool().unwrap() {
+            client(&mut stream, 7, &[]);
+            drain(&mut stream);
+            client(&mut stream, 4, &[0, 0]);
+            drain(&mut stream);
+        }
         let opcode = c["Opcode"].as_u64().unwrap() as u16;
         if c["Fault"].as_bool().unwrap() {
             sql.query_drop("CREATE TRIGGER mailbox_state_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='mailbox fixture rollback'").unwrap();
+        }
+        let world_before = store.world_revision().unwrap();
+        if c["WorldFault"].as_bool().unwrap() {
+            sql.query_drop("CREATE TRIGGER mailbox_wallet_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='wallet fixture rollback'").unwrap();
         }
         client(&mut stream, opcode, &decode(&c["Body"]));
         // The source's prior C4 and this host's C4 have separate sequence
@@ -208,6 +248,15 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
         if c["Fault"].as_bool().unwrap() {
             sql.query_drop("DROP TRIGGER mailbox_state_fault").unwrap();
         }
+        if c["WorldFault"].as_bool().unwrap() {
+            sql.query_drop("DROP TRIGGER mailbox_wallet_fault").unwrap();
+        }
+        assert_eq!(
+            store.world_revision().unwrap() - world_before,
+            c["WorldDelta"].as_i64().unwrap(),
+            "world independent save {}",
+            c["Name"]
+        );
         let current = store.load_journey_document().unwrap();
         assert_eq!(
             current.revision,
@@ -221,16 +270,30 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
             "persisted mail headers {}",
             c["Name"]
         );
-        let row = store
-            .characters(&role.account_id)
-            .unwrap()
-            .into_iter()
-            .find(|r| r.id == role.id)
-            .unwrap();
+        let rows = store.characters(&role.account_id).unwrap();
+        let row = rows.iter().find(|r| r.id == role.id).unwrap();
+        let sibling = rows.iter().find(|r| r.id == sibling.id).unwrap();
+        let expected: CharacterRecord = serde_json::from_value(c["Selected"].clone()).unwrap();
+        let expected_sibling: CharacterRecord =
+            serde_json::from_value(c["Sibling"].clone()).unwrap();
+        for key in ["gold", "cera", "mail_receipts"] {
+            assert_eq!(
+                row.state().unwrap()[key],
+                expected.state().unwrap()[key],
+                "selected wallet/receipt {key} {}",
+                c["Name"]
+            );
+            assert_eq!(
+                sibling.state().unwrap()[key],
+                expected_sibling.state().unwrap()[key],
+                "sibling wallet/receipt {key} {}",
+                c["Name"]
+            );
+        }
         assert_eq!(
             row.state().unwrap()["inventory"],
-            post_selection.state().unwrap()["inventory"],
-            "header action must not grant inventory"
+            expected.state().unwrap()["inventory"],
+            "exact source bag after header/attachment command"
         );
     }
     drop(stream);
