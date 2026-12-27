@@ -243,6 +243,7 @@ struct Session {
     adventure_cache: Option<crate::adventure_session::AdventureSession>,
     owner_snapshot: Option<crate::store::NativeAccountSnapshot>,
     rest_cache: Option<crate::town_rest::TownRestCache>,
+    purify_ready_at: BTreeMap<i64, i64>,
 }
 struct DispatchPost {
     opcode: u16,
@@ -1376,6 +1377,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         adventure_cache: None,
         owner_snapshot: None,
         rest_cache: None,
+        purify_ready_at: BTreeMap::new(),
     };
     let mut command_guard = None;
     let result = (|| -> io::Result<()> {
@@ -1508,6 +1510,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             ) {
                 send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                 continue;
+            }
+            if session.room_runtime.phase != "Town" {
+                session.purify_ready_at.clear();
             }
             match packet.key.opcode {
                 71 | 72 if session.selected.is_none() => {
@@ -2702,6 +2707,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     remember_public_town(&mut session, services, now)?;
                     let old_ids = registered_rest_ids(&session, services)?;
                     let previous_selected = session.selected.as_ref().map(|row| row.id);
+                    session.purify_ready_at.clear();
                     session.selected = None;
                     session
                         .room_runtime
@@ -2713,6 +2719,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .lock()
                         .map_err(|_| io::Error::other("online session lock"))?
                         .retain(|_, owner| *owner != peer);
+                    session.purify_ready_at.clear();
                     session.selected = None;
                     session.adventure_cache = None;
                     session.journey_shown = None;
@@ -2746,6 +2753,89 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         false
                     };
                     send(&mut writer, 1, 684, if allowed { &[1] } else { &[0, 1, 0] })?;
+                }
+                44 => {
+                    let owner = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    let events =
+                        crate::purify::visible_purify_events(services.activity_file.as_deref())
+                            .map_err(db)?;
+                    let portable_ready_at = session.purify_ready_at.clone();
+                    let context = crate::purify::Context {
+                        current_owner: owner,
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        tick: services.clock.monotonic_millis()?,
+                        ordinary_channel: true,
+                        visible_events: &events,
+                        portable_ready_at: &portable_ready_at,
+                    };
+                    if let Some(replies) = crate::purify::open_dialog(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?
+                    {
+                        for reply in replies {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                    }
+                }
+                204 => {
+                    let owner = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    // Retired owners already take the original generic Fail20 above.
+                    let events =
+                        crate::purify::visible_purify_events(services.activity_file.as_deref())
+                            .map_err(db)?;
+                    let portable_ready_at = session.purify_ready_at.clone();
+                    let context = crate::purify::Context {
+                        current_owner: owner,
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        tick: services.clock.monotonic_millis()?,
+                        ordinary_channel: true,
+                        visible_events: &events,
+                        portable_ready_at: &portable_ready_at,
+                    };
+                    let outcome = crate::purify::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?;
+                    if let Some(prepared) = outcome.prepared.as_ref() {
+                        session.selected = Some(prepared.character.clone());
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.roster = prepared.snapshot.characters.clone();
+                    }
+                    if let Some(item) = outcome.cooldown_item {
+                        session.purify_ready_at.insert(
+                            item,
+                            services
+                                .clock
+                                .monotonic_millis()?
+                                .checked_add(1000)
+                                .ok_or_else(|| io::Error::other("purify timer overflow"))?,
+                        );
+                    }
+                    crate::purify::publish(outcome, &context, |packet| {
+                        writer
+                            .write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                            .map_err(|_| StoreError::Unavailable)
+                    })
+                    .map_err(db)?;
                 }
                 637 => {
                     send(

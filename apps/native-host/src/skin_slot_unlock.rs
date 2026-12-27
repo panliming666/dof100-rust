@@ -11,9 +11,9 @@ fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
 /// Source activities.json uses the master switch plus individual event flags.
-/// The two expansion coupon events use VisibleTogether, not date expiry.
+/// This returns direct configured flags; each domain enforces its own event constraints.
 /// This is server-operator configuration, never a client-supplied event bit.
-pub fn visible_coupon_events(file: Option<&Path>) -> Result<BTreeSet<u16>, StoreError> {
+pub fn visible_configured_events(file: Option<&Path>) -> Result<BTreeSet<u16>, StoreError> {
     let Some(file) = file else {
         return Ok(BTreeSet::new());
     };
@@ -45,11 +45,17 @@ pub fn visible_coupon_events(file: Option<&Path>) -> Result<BTreeSet<u16>, Store
         {
             return Err(invalid());
         }
-        if event["Enabled"].as_bool().ok_or_else(invalid)? && master && matches!(id, 601 | 2557) {
+        if event["Enabled"].as_bool().ok_or_else(invalid)? && master {
             visible.insert(id);
         }
     }
     Ok(visible)
+}
+pub fn visible_coupon_events(file: Option<&Path>) -> Result<BTreeSet<u16>, StoreError> {
+    Ok(visible_configured_events(file)?
+        .into_iter()
+        .filter(|id| matches!(id, 601 | 2557))
+        .collect())
 }
 pub fn matches(opcode: u16, body: &[u8]) -> bool {
     opcode == 857 || opcode == 507 && body.len() >= 11 && body[7..11] == 230u32.to_le_bytes()
