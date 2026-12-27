@@ -326,11 +326,11 @@
     "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
   },
   "ordinary3_combat_catalog": {
-    "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
-    "artifact_id": 17957167071,
-    "sha256": "45088a96467ece667575ea7bf2833d44eb4b290f81de2a4b0a12f598fdd106af",
+    "sha256": "f4a5a38412249208f008e4890217c2dff675a507ae78347246b56a9de9b7c169",
+    "artifact_sha256": "0ffbe93fd695a2ec7721fe2f510ad9762aafaaee70882dbbcb9eb1981a91c05f",
+    "artifact_id": 17957101751,
     "file": "ordinary3-combat-catalog.json",
-    "workflow_run": 52062288616,
-    "artifact_sha256": "37ce95f5a930a87360c851e4f517376d7620ad81b51ea205ef904667e057d3df"
+    "workflow_run": 52062751390,
+    "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
   }
 }
