@@ -142,6 +142,12 @@ jobs:
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/account-cargo.log
           grep -F 'NATIVE_ACCOUNT_CARGO_CSHARP_PASS' artifacts/auth/account-cargo.log
           grep -F 'CSHARP_SOCIAL_STATE_SOURCE_PASS' artifacts/auth/source.log
+          grep -F 'CSHARP_PREMIUM_STATE_SOURCE_PASS' artifacts/auth/source.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test premium_state \
+            actual_csharp_premium_state_and_skill_reconcile -- --ignored --exact --nocapture --test-threads=1 \
+            | tee artifacts/auth/premium-state.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/auth/premium-state.log
+          grep -F 'NATIVE_PREMIUM_STATE_CSHARP_PASS' artifacts/auth/premium-state.log
           grep -F 'CSHARP_TUTORIAL_FLAGS_SOURCE_PASS' artifacts/auth/source.log
           grep -F 'CSHARP_TUTORIAL_BOOTSTRAP_SOURCE_PASS' artifacts/auth/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test social_state \
