@@ -348,6 +348,26 @@ fn received_potion(
 /// returns the original maximum durability; retained copies are unchanged.
 pub(crate) fn write_received_untimed(
     row: &CharacterRecord,
+    next: Value,
+    items: &[(i32, i64, i64)],
+    now: i64,
+    maximum: impl Fn(i64) -> Option<u16>,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    write_received_items(row, next, items, now, |item| {
+        if period_inventory::voucher_days(item) == 0
+            && period_inventory::classify(item) & period_inventory::SHARED_STONE == 0
+        {
+            maximum(item)
+        } else {
+            None
+        }
+    })
+}
+/// Source WriteReceivedItems/WithInventory for validated non-myth copies.
+/// Callers validate the item family; this writer assigns original voucher
+/// deadlines as well as preserving the period/deadline records of old stock.
+pub(crate) fn write_received_items(
+    row: &CharacterRecord,
     mut next: Value,
     items: &[(i32, i64, i64)],
     now: i64,
@@ -381,9 +401,52 @@ pub(crate) fn write_received_untimed(
             next["durability"][slot.to_string()] = json!(durability);
         }
     }
-    // All other rows are the same effective copies just read at `now`.
-    // Thus the new-voucher/shared-stone deadline branches are ineligible;
-    // only callback-validated untimed copies are new. Do not use the removal writer.
+    // StampNewVouchers inspects the raw prior array, not effective GetInventory.
+    // A retained same-slot/item legacy copy keeps an absent deadline; an expired
+    // identical copy no longer occupies that slot and gets a new elapsed date.
+    for &(slot, item, _) in items {
+        let days = period_inventory::voucher_days(item);
+        if days == 0 {
+            continue;
+        }
+        let old = next
+            .get("inventory")
+            .and_then(Value::as_array)
+            .is_some_and(|old| {
+                old.iter().any(|raw| {
+                    raw.as_array().filter(|r| r.len() >= 3).is_some_and(|r| {
+                        r[0].as_i64().and_then(|v| i32::try_from(v).ok()) == Some(slot)
+                            && r[1].as_i64() == Some(item)
+                    })
+                })
+            });
+        let expired = next
+            .get("adventure_item_expiry")
+            .and_then(|v| v.get(slot.to_string()))
+            .and_then(Value::as_array)
+            .filter(|v| v.len() == 2)
+            .is_some_and(|v| {
+                v[0].as_i64() == Some(item)
+                    && v[1].as_i64().is_some_and(|end| end > 0 && end <= now)
+            });
+        if old && !expired {
+            continue;
+        }
+        if next.get("adventure_item_expiry").is_none_or(Value::is_null) {
+            next["adventure_item_expiry"] = json!({});
+        }
+        if let Some(records) = next
+            .get_mut("adventure_item_expiry")
+            .and_then(Value::as_object_mut)
+        {
+            let expiry = now
+                .checked_add(i64::from(days) * 86400)
+                .ok_or_else(invalid)?;
+            records.insert(slot.to_string(), json!([item, expiry]));
+        }
+    }
+    // New shared event stones remain a caller-owned branch; retained effective
+    // stones read at the same `now` cannot be expired here.
     let prior = next.clone();
     lesson_tool(&prior, &mut next, items);
     let mut ordered = items.to_vec();

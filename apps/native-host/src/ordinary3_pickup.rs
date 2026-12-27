@@ -357,7 +357,10 @@ pub fn plan43(
                 .iter()
                 .find(|r| r.item == drop.item)
                 .ok_or_else(invalid)?;
-            if rule.voucher_days != 0 || rule.shared_stone || rule.rarity == 7 {
+            if rule.voucher_days != crate::period_inventory::voucher_days(rule.item)
+                || rule.shared_stone
+                || rule.rarity == 7
+            {
                 return Err(invalid());
             }
             let original = crate::inventory::runtime_row(snapshot, row, context.now)?;
@@ -367,7 +370,7 @@ pub fn plan43(
                 out.packets.push(packet(1, 43, vec![0, 22, 0]));
                 return Ok(out);
             }
-            let Some(written) = crate::tutorial_flags::write_received_untimed(
+            let Some(written) = crate::tutorial_flags::write_received_items(
                 &original,
                 next,
                 &items,
@@ -375,9 +378,7 @@ pub fn plan43(
                 |id| {
                     rules
                         .iter()
-                        .find(|r| {
-                            r.item == id && r.voucher_days == 0 && !r.shared_stone && r.rarity != 7
-                        })
+                        .find(|r| r.item == id && !r.shared_stone && r.rarity != 7)
                         .map(|r| r.durability)
                 },
             )?
