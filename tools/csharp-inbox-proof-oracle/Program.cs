@@ -25,6 +25,7 @@ if(seed.Counts()!=(0,0)||!seed.CreateAccount(owner,password)||!seed.CreateAccoun
     throw new InvalidOperationException("Fresh isolated schema required");
 var role=seed.CreateCharacter(owner,"通知测试一",0,0,0)!;var sibling=seed.CreateCharacter(owner,"通知测试二",0,1,0)!;
 var foreign=seed.CreateCharacter(foreignOwner,"独立通知账号",0,0,0)!;
+var escaped=seed.CreateCharacter(foreignOwner,"历史凭据词法",0,1,0)!;
 using var sql=new MySqlConnection(connection);sql.Open();
 string Scalar(string command){using var q=new MySqlCommand(command,sql);return (string)q.ExecuteScalar()!;}
 long created=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-100;
@@ -33,10 +34,13 @@ void SeedRole(int id){
     var state=JsonNode.Parse(raw["StateJson"]!.GetValue<string>())!.AsObject();
     raw["Level"]=60;state["level"]=60;state["gold"]=123456;state["tutorial_finished"]=true;
     if(id==role.Id)state["mail_receipts"]=new JsonObject{[$"1/{created}/wallet"]=created+100000,[$"1/{created}/0"]=created+100000,[$"2/{created}/0"]=created+100000,[$"3/{created}/wallet"]=created-1,[$"4/{created-1}/wallet"]=created+100000};
-    raw["StateJson"]=state.ToJsonString();
+    if(id==escaped.Id)state["mail_receipts"]=new JsonObject{[$"92/{created}/wallet"]=created+100000};
+    var stateJson=state.ToJsonString();
+    if(id==escaped.Id)stateJson=stateJson.Replace("\"mail_receipts\"","\"mail_\\u0072eceipts\"",StringComparison.Ordinal);
+    raw["StateJson"]=stateJson;
     using var q=new MySqlCommand("UPDATE cn100_characters SET snapshot_json=@row WHERE character_id=@id",sql);q.Parameters.AddWithValue("row",raw.ToJsonString());q.Parameters.AddWithValue("id",id);q.ExecuteNonQuery();
 }
-SeedRole(role.Id);SeedRole(sibling.Id);SeedRole(foreign.Id);
+SeedRole(role.Id);SeedRole(sibling.Id);SeedRole(foreign.Id);SeedRole(escaped.Id);
 var source=new CharStore(cfg,log,dir);
 var account=source.GetAccount(owner);
 if(!account.Exists||!CharStore.CheckPassword(password,account.PasswordHash))throw new InvalidOperationException("Source credential verification fixture failed");
@@ -75,6 +79,7 @@ mails.Add(Letter(81,sibling.Id,owner,created,expire,items:5));
 mails.Add(Letter(82,sibling.Id,owner,created-2,expire,items:1));
 mails.Add(Letter(90,foreign.Id,foreignOwner,created+1,expire,items:256));
 mails.Add(Letter(91,foreign.Id,foreignOwner,created,expire,items:1));
+mails.Add(Letter(92,escaped.Id,foreignOwner,created,expire,gold:100));
 var wireDoc=new JsonObject{["NextId"]=100,["Mails"]=mails,["BotGoldPool"]=5000000000L};
 var auctionType=typeof(GameServer).GetNestedType("AuctionState",BindingFlags.NonPublic)!;
 var typed=JsonSerializer.Deserialize(wireDoc.ToJsonString(),auctionType)!;
@@ -192,19 +197,25 @@ if((bool)Mail(repaired,1)["Claimed"]! !=true||(bool)Mail(repaired,1)["Read"]! !=
 await Open("arbitrary-body-same-page","first",[0,255,1,2],"read",outside:13,summary:9);
 await Open("repeat-empty","first",[],"read",outside:13,summary:9);
 await Prelude("first",4,[1,0],"Town",sibling.Id);
-await Open("exact-255-summary-limit","first",[],"read",outside:1,summary:255);
+await Open("exact-255-summary-limit","first",[],"read",outside:2,summary:255);
 await Prelude("first",1715,[]);await Prelude("first",36,[38,0,0,0,1,194,1,234,0,5]);
 await Prelude("first",35,[194,1,74,1,2,0,0]);await Prelude("first",36,[38,0,0,0,2,44,1,250,0,5]);
 await Prelude("first",16,[3,0,0,0,0],"DungeonSelect",sibling.Id);
-await Open("dungeon-select-still-current","first",[1],"read",outside:1,summary:255);
+await Open("dungeon-select-still-current","first",[1],"read",outside:2,summary:255);
 await Prelude("first",37,[],"Dungeon",sibling.Id);
-await Open("dungeon-still-current","first",[],"read",outside:1,summary:255);
+await Open("dungeon-still-current","first",[],"read",outside:2,summary:255);
 await Prelude("first",42,[],"Town",sibling.Id);
-await Open("returned-town","first",[],"read",outside:1,summary:255);
+await Open("returned-town","first",[],"read",outside:2,summary:255);
 await Prelude("first",7,[]);await Open("returned-roster","first",[],"denied");
 NewPeer("foreign");await Bind("foreign","aabbccddee14",true,foreignOwner,"notice-other-password");
 await Prelude("foreign",8,[]);await Prelude("foreign",4,[0,0],"Town",foreign.Id);
 await Open("single-letter-over-255","foreign",[],"read",outside:1,summary:255);
+await Prelude("foreign",4,[1,0],"Town",escaped.Id);
+var lexical=source.FindCharacter(escaped.Id)!.StateJson.Contains("\"mail_receipts\"",StringComparison.Ordinal);
+var priorLexicalClaim=(bool)Mail(Doc(),92)["GoldClaimed"]!;
+await Open("escaped-receipt-source-lexical-boundary","foreign",[],lexical&&!priorLexicalClaim?"save":"read",outside:0,summary:lexical||priorLexicalClaim?0:1);
+if((bool)Mail(Doc(),92)["GoldClaimed"]! != (lexical||priorLexicalClaim))throw new InvalidOperationException("Original source lexical receipt guard");
+Console.WriteLine($"CSHARP_INBOX_LEXICAL_RECEIPT observed_literal={lexical} prior_header_claimed={priorLexicalClaim}");
 NewPeer("second");await Bind("second","aabbccddee11",true);await Prelude("second",8,[]);await Prelude("second",4,[0,0],"Town",role.Id);
 await Open("reselect-persists-repaired","second",[],"read",outside:13,summary:9);
 var stale=sessions["second"].Session;
@@ -236,7 +247,7 @@ for(int failAt=0;failAt<3;failAt++){
     operations.Add(new{Kind="transport",Peer=peer,FailAt=failAt,Selected=role.Id,Now=observed*1000});
 }
 foreach(var (s,stream) in sessions.Values){s.Stream=null;unregister.Invoke(game,[s]);stream.Dispose();}
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Initial=initial,Owner=owner,Role=role.Id,Sibling=sibling.Id,Foreign=foreign.Id,Operations=operations,Notices=noticeCount,Transport=transports}));
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Initial=initial,Owner=owner,Role=role.Id,Sibling=sibling.Id,Foreign=foreign.Id,Escaped=escaped.Id,Operations=operations,Notices=noticeCount,Transport=transports}));
 Console.WriteLine($"CSHARP_INBOX_SOURCE_PASS opens={noticeCount} transports={transports.Count} operations={operations.Count}");
 sealed class InboxFaultStream(int failAt):MemoryStream{
     public int Attempts;public byte[] Attempted=Array.Empty<byte>();

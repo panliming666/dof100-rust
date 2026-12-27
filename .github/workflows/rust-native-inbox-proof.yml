@@ -71,9 +71,9 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_INBOX_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/inbox-proof/source.json"
           dotnet run --project tools/csharp-inbox-proof-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_INBOX_SOURCE_JSON" 2>&1 | tee artifacts/inbox-proof/source.log
-          grep -q 'CSHARP_INBOX_SOURCE_PASS opens=18 transports=3' artifacts/inbox-proof/source.log
+          grep -q 'CSHARP_INBOX_SOURCE_PASS opens=19 transports=3' artifacts/inbox-proof/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib game::game_skill_owner_proof::inbox_open_proof::actual_csharp_inbox_open_through_native_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/inbox-proof/rust.log
-          grep -q 'NATIVE_INBOX_CSHARP_PASS opens=18 retired_selected=2 transport_faults=3 actual_http_tcp=true' artifacts/inbox-proof/rust.log
+          grep -q 'NATIVE_INBOX_CSHARP_PASS opens=19 retired_selected=2 transport_faults=3 actual_http_tcp=true' artifacts/inbox-proof/rust.log
           grep -q 'test result: ok. 1 passed' artifacts/inbox-proof/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
