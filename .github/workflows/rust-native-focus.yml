@@ -2,7 +2,7 @@ name: Native host focused source parity
 
 on:
   push:
-    branches: [dev, 'integration/**']
+    branches: [dev, 'integration/**', 'ci/cards-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
@@ -31,13 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - profile: selection
-            schema_code: '1'
-          - profile: combat
-            schema_code: '2'
-          - profile: cards
-            schema_code: '3'
+        include: ${{ fromJSON(startsWith(github.ref, 'refs/heads/ci/cards-') && '[{"profile":"cards","schema_code":"3"}]' || '[{"profile":"selection","schema_code":"1"},{"profile":"combat","schema_code":"2"},{"profile":"cards","schema_code":"3"}]') }}
     env:
       PROFILE: ${{ matrix.profile }}
       SCHEMA_CODE: ${{ matrix.schema_code }}
@@ -286,6 +280,8 @@ jobs:
               test "$parity_count" = 14
               ;;
             cards)
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_card_mail_relog_real_tcp ordinary3-card-mail-relog-tcp NATIVE_ORDINARY3_CARD_MAIL_RELOG_TCP_PASS CSHARP_ORDINARY3_CARD_MAIL_RELOG_SOURCE_PASS
+              test "$parity_failures" = 0
               parity ordinary3_settlement actual_csharp_ordinary_three_settlement_card_pools_and_packet_components ordinary3-settlement-components RUST_ORDINARY3_SETTLEMENT_COMPONENT_SOURCE_PASS CSHARP_ORDINARY3_CARD_UI_SOURCE_PASS
               parity ordinary3_settlement actual_csharp_ordinary_three_settlement_experience_cards_and_partial_failure ordinary3-settlement-core RUST_ORDINARY3_SETTLEMENT_CORE_SOURCE_PASS CSHARP_ORDINARY3_SETTLEMENT_SOURCE_PASS
               parity ordinary3_settlement actual_csharp_ordinary_three_card_scroll_layout_deadline_and_owner_replay ordinary3-card-ui RUST_ORDINARY3_CARD_UI_SOURCE_PASS CSHARP_ORDINARY3_CARD_UI_SOURCE_PASS
@@ -306,7 +302,6 @@ jobs:
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_cards_native_tcp_and_idle ordinary3-card-host-tcp NATIVE_ORDINARY3_CARD_HOST_TCP_PASS CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction full_dispatch::actual_csharp_ordinary_three_card_direct_exit_and_idle_retry_boundaries ordinary3-card-boundary-source NATIVE_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_card_exit_and_idle_retry_real_tcp ordinary3-card-boundary-tcp NATIVE_ORDINARY3_CARD_BOUNDARY_TCP_PASS CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS
-              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_card_mail_relog_real_tcp ordinary3-card-mail-relog-tcp NATIVE_ORDINARY3_CARD_MAIL_RELOG_TCP_PASS CSHARP_ORDINARY3_CARD_MAIL_RELOG_SOURCE_PASS
               test "$parity_count" = 21
               ;;
             *) exit 2 ;;
