@@ -1072,7 +1072,7 @@ fn actual_csharp_ordinary_three_original_transport_failures_keep_each_prior_save
     let cases = source["Game"]["OrdinaryThreePublishFailures"]["Cases"]
         .as_array()
         .unwrap();
-    assert_eq!(cases.len(), 3);
+    assert_eq!(cases.len(), 6);
     let metadata = &source["Game"]["OrdinaryThreeCombat"];
     let store = store();
     let mut db = sql();
