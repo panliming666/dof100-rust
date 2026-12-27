@@ -1,0 +1,244 @@
+name: Native selection mail receipt full-source context
+
+on:
+  push:
+    branches: ['ci/prd-selection-mail-receipt-*']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-auth-oracle/**'
+      - 'tools/source-projection/**'
+      - 'crates/domain/**'
+      - 'crates/wire/**'
+      - '.github/workflows/rust-native-selection-receipt-full.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-selection-receipt-full-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  auth-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and check independent native host
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/auth
+          node --test tools/source-projection/project-source.test.mjs 2>&1 | tee artifacts/auth/source-projection-unit.log
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+      - name: Real CSharp HTTP and Rust HTTP against independent native schemas
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          python3 tools/generate-character-reserved-keys.py .csharp-reference --check
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-auth-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          source_db="dnf100_auth_source_$GITHUB_RUN_ID"
+          rust_db="dnf100_auth_rust_$GITHUB_RUN_ID"
+          roles_db="dnf100_roles_rust_$GITHUB_RUN_ID"
+          tutorial_db="dnf100_tutorial_rust_$GITHUB_RUN_ID"
+          bootstrap_db="dnf100_bootstrap_rust_$GITHUB_RUN_ID"
+          completion_db="dnf100_completion_rust_$GITHUB_RUN_ID"
+          room_session_db="dnf100_room_session_rust_$GITHUB_RUN_ID"
+          life_db="dnf100_life_rust_$GITHUB_RUN_ID"
+          rest_db="dnf100_rest_rust_$GITHUB_RUN_ID"
+          journey_db="dnf100_journey_rust_$GITHUB_RUN_ID"
+          ordinary_db="dnf100_ordinary_rust_$GITHUB_RUN_ID"
+          card_db="dnf100_card_rust_$GITHUB_RUN_ID"
+          game_source_db="dnf100_game_source_$GITHUB_RUN_ID"
+          game_rust_db="dnf100_game_rust_$GITHUB_RUN_ID"
+          game_preview_db="dnf100_game_preview_$GITHUB_RUN_ID"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$rust_db" "$roles_db" "$tutorial_db" "$bootstrap_db" "$completion_db" "$room_session_db" "$life_db" "$rest_db" "$journey_db" "$game_source_db" "$game_rust_db" "$game_preview_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_GAME_PREVIEW_DATABASE="$game_preview_db"
+          mkdir -p artifacts/auth
+          dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --entry-metadata "$GITHUB_WORKSPACE/artifacts/auth/entry-metadata.json" 2>&1 | tee artifacts/auth/entry-metadata.log
+          grep -F 'CSHARP_TUTORIAL_METADATA_SOURCE_PASS' artifacts/auth/entry-metadata.log
+          grep -F 'CSHARP_PREMIUM_METADATA_SOURCE_PASS' artifacts/auth/entry-metadata.log
+          dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- "$GITHUB_WORKSPACE/artifacts/auth/source.json" 2>&1 | tee artifacts/auth/source.log
+          grep -F 'CSHARP_AUTH_SOURCE_PASS' artifacts/auth/source.log
+          node tools/source-projection/project-source.mjs \
+            --source "$GITHUB_WORKSPACE/artifacts/auth/source.json" \
+            --mapping tools/source-projection/binary-map.json \
+            --output-dir "$GITHUB_WORKSPACE/artifacts/auth/source-projections" \
+            --source-commit "$(git -C .csharp-reference rev-parse HEAD)" \
+            --rust-commit "$(git rev-parse HEAD)" \
+            --workflow .github/workflows/rust-native-host.yml 2>&1 | tee artifacts/auth/source-projection.log
+          projection_manifest="$GITHUB_WORKSPACE/artifacts/auth/source-projections/projection-manifest.json"
+          export CSHARP_AUTH_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/auth/source.json"
+          export CSHARP_ENTRY_METADATA_JSON="$GITHUB_WORKSPACE/artifacts/auth/entry-metadata.json"
+          export RUST_AUTH_TEST_DATABASE="$rust_db"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_ROLES_TEST_DATABASE="$roles_db"
+          export RUST_TUTORIAL_TEST_DATABASE="$tutorial_db"
+          export RUST_BOOTSTRAP_TEST_DATABASE="$bootstrap_db"
+          export RUST_COMPLETION_TEST_DATABASE="$completion_db"
+          export RUST_ROOM_SESSION_TEST_DATABASE="$room_session_db"
+          export RUST_LIFE_TEST_DATABASE="$life_db"
+          export RUST_REST_TEST_DATABASE="$rest_db"
+          export RUST_JOURNEY_TEST_DATABASE="$journey_db"
+          export RUST_ORDINARY_TEST_DATABASE="$ordinary_db"
+          export RUST_CARD_TEST_DATABASE="$card_db"
+          export RUST_GAME_TEST_DATABASE="$game_rust_db"
+          parity_failures=0
+          printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$ordinary_db" "$ordinary_db" | sql
+          printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$card_db" "$card_db" | sql
+          require_marker() {
+            if ! grep -F "$1" "$2"; then parity_failures=1; fi
+          }
+          parity() {
+            local target="$1" case_name="$2" output="$3" marker="$4"
+            local projected_source
+            projected_source="$(node -e '
+              const fs = require("node:fs");
+              const manifest = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+              const target = process.argv[2];
+              if (manifest.complete !== true || manifest.rust_commit !== process.env.GITHUB_SHA ||
+                  manifest.source_commit !== "68d38fbd5e2a26e6cbef6a500325a27299ddac1f" ||
+                  !Object.hasOwn(manifest.outputs, target)) throw new Error("missing exact-commit Source projection");
+              process.stdout.write(manifest.outputs[target].output_file);
+            ' "$projection_manifest" "$target")"
+            test -f "$projected_source"
+            if ! CSHARP_AUTH_SOURCE_JSON="$projected_source" cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" \
+              "$case_name" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "artifacts/auth/$output.log"; then
+              parity_failures=1
+            fi
+            require_marker 'test result: ok. 1 passed; 0 failed; 0 ignored;' "artifacts/auth/$output.log"
+            require_marker "$marker" "artifacts/auth/$output.log"
+          }
+          require_marker SOURCE_PROJECTION_PASS artifacts/auth/source-projection.log
+          parity selection_session_transaction selection_fault_tcp::actual_csharp_selection_independent_faults_native_tcp selection-native-fault-tcp NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Starter attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Starter variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Level attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Level variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Growth attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Growth variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Guide attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Guide variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=AcceptedAppend attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=AcceptedAppend variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=AcceptedRetain attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=AcceptedRetain variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Hunt:3458 attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Hunt:3458 variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Avatar attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Avatar variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=DailyFatigue attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=DailyFatigue variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Mail attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Mail variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=MailDocument attempts=' artifacts/auth/selection-native-fault-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=MailDocument variant=' artifacts/auth/source.log
+          parity selection_session_transaction selection_fault_tcp::actual_csharp_selection_additional_faults_native_tcp selection-native-fault-extra-tcp NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=DenseOre attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=DenseOre variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Medals attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=Medals variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=SharedQuestCompleted attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=SharedQuestCompleted variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=SharedQuestBooks attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=SharedQuestBooks variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=AdventureLogin attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=AdventureLogin variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=ChallengeRoster attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=ChallengeRoster variant=' artifacts/auth/source.log
+          require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=GuildSave attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
+          require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=GuildSave variant=' artifacts/auth/source.log
+          require_marker CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_SELECTION_STALE_TCP_SOURCE_PASS artifacts/auth/source.log
+          receipt_evidence=artifacts/auth
+          receipt_expected=2
+          python3 - "$receipt_evidence" "$receipt_expected" <<'PY' | tee "$receipt_evidence/receipt-context.log"
+          import sys, pathlib, re, json
+          root=pathlib.Path(sys.argv[1]); expected_new=int(sys.argv[2])
+          source_file=root/'source-projections/selection_session_transaction.json'
+          if not source_file.exists(): source_file=root/'source.json'
+          source=json.loads(source_file.read_bytes())['Game']['SelectionFailures']
+          assert source['SourceCommit']=='68d38fbd5e2a26e6cbef6a500325a27299ddac1f'
+          cases=source['TcpCases']+source['ExtraTcpCases']
+          logs=(root/'selection-native-fault-tcp.log').read_text()+(root/'selection-native-fault-extra-tcp.log').read_text()
+          witnesses=re.findall(r'NATIVE_SELECTION_MAIL_RECEIPT_WITNESS_PASS stage=(\S+) initial-marker=(true|false) initial-receipt=(true|false) initial-legacy=(true|false) old-mails=(\d+) final-marker=true final-receipt=(true|false) new-mail=([01])',logs)
+          clocks=re.findall(r'NATIVE_SELECTION_NEW_MAIL_CLOCK_PASS stage=(\S+) ',logs)
+          assert len(cases)==len(witnesses)==18 and len(set(w[0] for w in witnesses))==18
+          observed={w[0]:w[1:] for w in witnesses}; required_clock=[]
+          for case in cases:
+              owner=case['Account']['Id']; role=case['TargetId']; row=next(r for r in case['AllCharacters'] if r['Id']==role)
+              marker=json.loads(row['StateJson']).get('level100_highest_mail_sent') is True
+              doc=next((d['Payload'] for d in case['DocumentsBefore'] if d['Key']=='auction-mailbox'),{})
+              receipt=f'{owner}/{role}' in (doc.get('Level100Deliveries') or [])
+              mails=doc.get('Mails') or []
+              legacy=any(m.get('ToCharId')==role and m.get('ToAccount')==owner and m.get('Sender')=='赛丽亚' and m.get('Title')=='满级奖励：最高天装备' and any(a.get('ItemId')==10313658 and a.get('Count')==1 for a in m['Items']) for m in mails)
+              new=int(not(marker or receipt or legacy)); truth=lambda b:str(b).lower()
+              actual=observed[case['Stage']]
+              assert actual[:4]==(truth(marker),truth(receipt),truth(legacy),str(len(mails))) and actual[-1]==str(new)
+              assert actual[-2]=='true' or marker
+              if new: required_clock.append(case['Stage'])
+          assert sorted(clocks)==sorted(required_clock) and len(clocks)==expected_new
+          if expected_new==2:
+              assert set(required_clock)=={'Mail','MailDocument'}
+              assert sum(w[2]=='true' for w in witnesses)==16 and all(w[4]=='1' for w in witnesses)
+          else:
+              assert expected_new==18 and all(w[2]=='false' for w in witnesses)
+          print('SELECTION_RECEIPT_SOURCE_CONTEXT_PASS witnesses=18 new='+str(expected_new)+' old='+str(18-expected_new))
+          PY
+          git -C .csharp-reference rev-parse HEAD > artifacts/auth/source-dev-commit.txt
+          test "$parity_failures" = 0
+      - name: Save actual source and Rust evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-auth-mail-receipt-full-${{ github.sha }}
+          path: artifacts/auth/
+          if-no-files-found: ignore
