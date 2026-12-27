@@ -92,7 +92,7 @@ fn recover_grave(
         pending: false,
     }))
 }
-fn default_document() -> Value {
+pub(crate) fn default_document() -> Value {
     json!({"NextId":1,"Listings":[],"Bids":[],"History":[],"Mails":[],"GmDeliveries":{},
         "StoryCardDeliveries":[],"DevilHelperDeliveries":{},"Level100Deliveries":[],
         "BladeSongDeliveries":{},"AssaultGiftDays":{},"Festivals":{},"BotGoldPool":5000000000i64,

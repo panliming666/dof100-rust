@@ -604,6 +604,26 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             match packet.key.opcode {
+                96 | 134 => {
+                    for response in crate::mailbox_commands::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        packet.key.opcode,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        writer.write_packet(
+                            MessageKey {
+                                class: response.class,
+                                opcode: response.opcode,
+                            },
+                            &response.body,
+                            response.compressed,
+                        )?;
+                    }
+                }
                 9 => {
                     if session.selected.is_none() {
                         send(&mut writer, 1, 9, &[0, 18, 0])?;
