@@ -337,6 +337,77 @@ fn actual_csharp_cargo_resync_through_native_tcp() {
     )
     .unwrap();
     seed(&mut sql, &source["Initial"]);
+    // Test the read-only boundary before dispatch: current exact canonical
+    // over-count is rejected, not a transfer authorization. Other quantities,
+    // slots, templates and owners must not be promoted into this narrow path.
+    let owner_snapshot = store
+        .account_snapshot(source["Owner"].as_str().unwrap())
+        .unwrap();
+    let selected = owner_snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == source["Role"].as_u64().unwrap() as u16)
+        .unwrap();
+    let request = crate::personal_cargo::PersonalRequest {
+        source: 0,
+        source_slot: 367,
+        destination: 2,
+        target: 5,
+        count: 99,
+        item: 3037,
+    };
+    let now = source["Operations"][0]["Now"].as_u64().unwrap() as i64 / 1000;
+    assert!(crate::personal_cargo::oversized_fixed_deposit(
+        &owner_snapshot,
+        selected,
+        request,
+        now
+    ));
+    for changed in [
+        crate::personal_cargo::PersonalRequest {
+            count: 10,
+            ..request
+        },
+        crate::personal_cargo::PersonalRequest {
+            count: 0,
+            ..request
+        },
+        crate::personal_cargo::PersonalRequest {
+            source_slot: 366,
+            ..request
+        },
+        crate::personal_cargo::PersonalRequest {
+            item: 3036,
+            ..request
+        },
+        crate::personal_cargo::PersonalRequest {
+            destination: 0,
+            ..request
+        },
+    ] {
+        assert!(!crate::personal_cargo::oversized_fixed_deposit(
+            &owner_snapshot,
+            selected,
+            changed,
+            now
+        ));
+    }
+    let foreign = role(
+        &source["Initial"],
+        source["Foreign"].as_u64().unwrap() as u16,
+    );
+    assert!(!crate::personal_cargo::oversized_fixed_deposit(
+        &owner_snapshot,
+        &foreign,
+        request,
+        now
+    ));
+    assert_eq!(
+        snapshot(&mut sql),
+        source["Initial"],
+        "fixed rejection guard never persists"
+    );
+
     sql.query_drop("CREATE TABLE resync_write_probe(n BIGINT NOT NULL) ENGINE=MyISAM")
         .unwrap();
     sql.query_drop("INSERT INTO resync_write_probe VALUES(0)")

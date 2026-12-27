@@ -556,6 +556,17 @@ pub fn execute(
         return Ok(Some(reject()));
     }
     if plain_range(item).is_none() {
+        if request.source == 0
+            && request.destination == 12
+            && request.item == 3037
+            && request.source_slot == 367
+            && let Some(selected) = selected
+            && let Ok(snapshot) = store.account_snapshot(&selected.account_id)
+            && matches!(crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id), Ok(rev) if rev == requested_fixed_revision && rev.is_some())
+            && crate::personal_cargo::oversized_fixed_deposit(&snapshot, selected, request, now)
+        {
+            return Ok(Some(reject()));
+        }
         return Ok(None);
     }
     let selected = selected.expect("checked");

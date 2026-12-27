@@ -704,6 +704,57 @@ pub struct PersonalMoveResult {
     pub prepared: Option<crate::store::PreparedSessionCommand>,
     pub packets: Vec<crate::town_entry::EntryPacket>,
 }
+// An over-count of the actually observed positive canonical colorless
+// crystal stack is an original C19 rejection only. It is outside the
+// ordinary cargo transfer planner: never project a smaller hypothetical
+// transfer, never refresh an old token, and never save or broadcast here.
+pub(crate) fn oversized_fixed_deposit(
+    snapshot: &crate::store::NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    request: PersonalRequest,
+    now: i64,
+) -> bool {
+    use dof100_domain::native_shared_materials::SharedMaterialKind;
+    let kind = SharedMaterialKind::ColorlessCube;
+    if request.source != 0
+        || !matches!(request.destination, 2 | 12)
+        || request.source_slot != kind.slot()
+        || request.item != kind.item()
+        || request.count == 0
+        || selected.account_id != snapshot.account.id
+        || crate::legacy_fixed::blocked(&snapshot.globals, &selected.account_id)
+    {
+        return false;
+    }
+    let Some(row) = snapshot.characters.iter().find(|r| r.id == selected.id) else {
+        return false;
+    };
+    if row != selected
+        || !matches!(
+            crate::selection_session::fixed_view_revision(snapshot, &row.account_id),
+            Ok(Some(_))
+        )
+    {
+        return false;
+    }
+    let Ok(view) = crate::inventory::runtime_row(snapshot, row, now) else {
+        return false;
+    };
+    let Ok(state) = view.state() else {
+        return false;
+    };
+    let Ok(rows) = crate::inventory::rows_at(&state, now) else {
+        return false;
+    };
+    let mut at = rows.iter().filter(|r| r.0 == i32::from(kind.slot()));
+    let Some(&(_, item, count)) = at.next() else {
+        return false;
+    };
+    at.next().is_none()
+        && item == i64::from(kind.item())
+        && count > 0
+        && count < i64::from(request.count)
+}
 pub fn execute_plain_move(
     store: &crate::store::NativeMysqlStore,
     selected: Option<&CharacterRecord>,
@@ -731,6 +782,16 @@ pub fn execute_plain_move(
         return Ok(Some(reject()));
     }
     if move_range(i64::from(request.item)).is_none() {
+        if request.source == 0
+            && request.destination == 2
+            && request.item == 3037
+            && request.source_slot == 367
+            && let Some(selected) = selected
+            && let Ok(snapshot) = store.account_snapshot(&selected.account_id)
+            && oversized_fixed_deposit(&snapshot, selected, request, now)
+        {
+            return Ok(Some(reject()));
+        }
         return Ok(None);
     }
     let selected = selected.expect("checked");
