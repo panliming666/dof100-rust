@@ -64,6 +64,7 @@ pub mod selection_switch;
 pub mod selection_sync;
 pub mod skill_switch_projection;
 pub mod skills;
+pub mod skin_slot_unlock;
 pub mod skins;
 pub mod social_state;
 pub mod store;

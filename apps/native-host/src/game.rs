@@ -19,6 +19,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     net::{Ipv4Addr, TcpListener, TcpStream},
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -43,6 +44,7 @@ struct Services {
     pending: Arc<PendingLogins>,
     clock: Arc<dyn HostClock>,
     config: NativeGameConfig,
+    activity_file: Option<PathBuf>,
     stop: Arc<AtomicBool>,
     online: Mutex<BTreeMap<u16, u32>>,
     /// The original dispatcher serializes commands across all game sessions.
@@ -75,6 +77,18 @@ impl NativeGameServer {
         config: NativeGameConfig,
         clock: Arc<dyn HostClock>,
     ) -> io::Result<Self> {
+        Self::start_with_clock_and_activity_file(listener, store, pending, config, clock, None)
+    }
+    /// Explicit source-compatible activity switch file; absence is disabled.
+    pub fn start_with_clock_and_activity_file(
+        listener: TcpListener,
+        store: Arc<NativeMysqlStore>,
+        pending: Arc<PendingLogins>,
+        config: NativeGameConfig,
+        clock: Arc<dyn HostClock>,
+        activity_file: Option<PathBuf>,
+    ) -> io::Result<Self> {
+        crate::skin_slot_unlock::visible_coupon_events(activity_file.as_deref()).map_err(db)?;
         if !listener.local_addr()?.ip().is_loopback()
             || config.relay_port == 0
             || config.roster_slots > 50
@@ -91,6 +105,7 @@ impl NativeGameServer {
             pending,
             clock,
             config,
+            activity_file,
             stop: Arc::clone(&stop),
             online: Mutex::new(BTreeMap::new()),
             command_gate: Mutex::new(()),
@@ -593,6 +608,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             )?;
             if let Some(row) = session.selected.as_ref()
                 && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1715)
+                && !crate::skin_slot_unlock::matches(packet.key.opcode, &packet.body)
                 && services
                     .online
                     .lock()
@@ -1277,6 +1293,82 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     } else {
                         send(&mut writer, 1, 143, &[1, 0])?;
+                    }
+                }
+                op if crate::skin_slot_unlock::matches(op, &packet.body) => {
+                    let owner = if let Some(row) = session.selected.as_ref() {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                            && services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?
+                                .get(&row.id)
+                                == Some(&peer)
+                    } else {
+                        false
+                    };
+                    let events = crate::skin_slot_unlock::visible_coupon_events(
+                        services.activity_file.as_deref(),
+                    )
+                    .map_err(db)?;
+                    let context = crate::skin_slot_unlock::Context {
+                        current_owner: owner,
+                        phase: &session.room_runtime.phase,
+                        // This native host currently serves only ordinary game channels.
+                        ordinary_channel: true,
+                        now: (now / 1000) as i64,
+                        visible_events: &events,
+                        guild: (session.scene_guild, session.scene_circle),
+                    };
+                    let outcome = crate::skin_slot_unlock::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        op,
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?;
+                    // Source adopts Selected before ACK, so a send failure
+                    // cannot undo the durable unlock or coupon consumption.
+                    if let Some(prepared) = outcome.prepared.as_ref() {
+                        session.selected = Some(prepared.character.clone());
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.roster = prepared.snapshot.characters.clone();
+                    }
+                    writer.write_packet(
+                        MessageKey {
+                            class: outcome.reply.class,
+                            opcode: outcome.reply.opcode,
+                        },
+                        &outcome.reply.body,
+                        outcome.reply.compressed,
+                    )?;
+                    if let Some(prepared) = outcome.prepared {
+                        crate::skin_slot_unlock::publish_refresh(&prepared, &context, |packet| {
+                            if packet.class == 0 && packet.opcode == 2 && !packet.body.is_empty() {
+                                session.rest_cache = crate::town_rest_session::profile(
+                                    session.selected.as_ref(),
+                                    context.phase,
+                                    session.rest_cache.as_ref(),
+                                    services
+                                        .clock
+                                        .monotonic_millis()
+                                        .map_err(|_| StoreError::Unavailable)?,
+                                    true,
+                                )?;
+                            }
+                            writer
+                                .write_packet(
+                                    MessageKey {
+                                        class: packet.class,
+                                        opcode: packet.opcode,
+                                    },
+                                    &packet.body,
+                                    packet.compressed,
+                                )
+                                .map_err(|_| StoreError::Unavailable)
+                        })
+                        .map_err(db)?;
                     }
                 }
                 120 if session.account.is_some() => {
