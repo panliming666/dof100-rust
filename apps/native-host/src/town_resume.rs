@@ -470,6 +470,65 @@ impl SelectedResumeView {
     }
 }
 
+/// The pinned source C1715 projection can commit a changed role before its
+/// packets while retaining the exact selected fixed-material view. Only the
+/// proven skills-order normalization is admitted here, not arbitrary grants,
+/// fresh retry, unchanged projection, or a newer shared-pool revision.
+pub(crate) fn after_completion_reorder(
+    prior_snapshot: &NativeAccountSnapshot,
+    prior_selected: &CharacterRecord,
+    prior_view: &SelectedResumeView,
+    saved_snapshot: &NativeAccountSnapshot,
+    saved: &CharacterRecord,
+) -> Result<Option<SelectedResumeView>, StoreError> {
+    if prior_view
+        .authorized(prior_snapshot, prior_selected)?
+        .is_none()
+        || saved_snapshot.revision <= prior_snapshot.revision
+        || prior_snapshot.account.id != saved_snapshot.account.id
+        || prior_snapshot.globals["AccountFixedMaterials"].get(&prior_selected.account_id)
+            != saved_snapshot.globals["AccountFixedMaterials"].get(&prior_selected.account_id)
+        || prior_snapshot.globals["AccountFixedMaterialBlocks"].get(&prior_selected.account_id)
+            != saved_snapshot.globals["AccountFixedMaterialBlocks"].get(&prior_selected.account_id)
+        || prior_view.fixed_revision()
+            != crate::selection_session::fixed_view_revision(saved_snapshot, &saved.account_id)?
+    {
+        return Ok(None);
+    }
+    let mut old_header = prior_selected.clone();
+    old_header.state_json = saved.state_json.clone();
+    if old_header != *saved {
+        return Ok(None);
+    }
+    let mut before = prior_selected.state()?;
+    let mut after = saved.state()?;
+    let old = before.as_object_mut().and_then(|r| r.remove("skills"));
+    let new = after.as_object_mut().and_then(|r| r.remove("skills"));
+    if before != after {
+        return Ok(None);
+    }
+    let (Some(Value::Array(mut old)), Some(Value::Array(new))) = (old, new) else {
+        return Ok(None);
+    };
+    if old == new {
+        return Ok(None);
+    }
+    let key = |row: &Value| {
+        row.as_array()
+            .filter(|r| r.len() == 3)
+            .and_then(|r| r[0].as_i64())
+            .filter(|id| *id > 0)
+    };
+    if old.iter().any(|r| key(r).is_none()) || new.iter().any(|r| key(r).is_none()) {
+        return Ok(None);
+    }
+    old.sort_by_key(key);
+    if old.windows(2).any(|pair| key(&pair[0]) == key(&pair[1])) || old != new {
+        return Ok(None);
+    }
+    SelectedResumeView::capture(saved_snapshot, saved)
+}
+
 /// Legacy zero-revision rows already use exact physical StateJson in the
 /// host. Preserve that existing path. A nonzero/positive fixed view requires
 /// the captured selected token, even if all counts have since fallen to zero.

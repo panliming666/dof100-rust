@@ -559,7 +559,7 @@ fn refresh_completion_projection(
     let result = services
         .store
         .prepare_completion_projection(row, now, guild);
-    let result = match result {
+    let (result, retried) = match result {
         Err(StoreError::RevisionConflict) => {
             let fresh = services
                 .store
@@ -570,11 +570,14 @@ fn refresh_completion_projection(
             let Some(fresh) = fresh else {
                 return Ok(());
             };
-            services
-                .store
-                .prepare_completion_projection(&fresh, now, guild)
+            (
+                services
+                    .store
+                    .prepare_completion_projection(&fresh, now, guild),
+                true,
+            )
         }
-        other => other,
+        other => (other, false),
     };
     match result {
         Ok(prepared) if prepared.packets.is_empty() => {
@@ -583,12 +586,36 @@ fn refresh_completion_projection(
             session.completion_projection_character = Some(id);
         }
         Ok(prepared) => {
+            let resume_refresh =
+                if opcode == 1715 && !retried && current_town_owner(session, services)? {
+                    match (
+                        session.owner_snapshot.as_ref(),
+                        session.selected_resume_view.as_ref(),
+                    ) {
+                        (Some(prior), Some(view)) => {
+                            crate::town_movement::resume::after_completion_reorder(
+                                prior,
+                                row,
+                                view,
+                                &prepared.snapshot,
+                                &prepared.character,
+                            )
+                            .map_err(db)?
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
             session.room_runtime.accepted_quests =
                 crate::quests::accepted_ids(&prepared.character.state().map_err(db)?)
                     .map_err(db)?;
             session.selected = Some(prepared.character);
             session.owner_snapshot = Some(prepared.snapshot.clone());
             session.adopt_roster_snapshot(&prepared.snapshot);
+            if let Some(view) = resume_refresh {
+                session.selected_resume_view = Some(view);
+            }
             for packet in prepared.packets {
                 observe_full_rest_profile(session, services, &packet)?;
                 writer.write_packet(

@@ -360,6 +360,78 @@ fn actual_csharp_faction_question_tcp() {
     let mut sql = connect(&database, &password);
     let cases = source["Cases"].as_array().unwrap();
     assert_eq!(cases.len(), 5);
+    // Source artifact's real C1715-only skill order commit is the
+    // narrow cache refresh authority. The exact same historical read or
+    // same-value newer hidden token may not create one.
+    let heartbeat = cases.iter().find(|c| c["Positive"] == true).unwrap()["Steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["Name"] == "heartbeat")
+        .unwrap();
+    let prior = crate::store::NativeAccountSnapshot {
+        account: account.clone(),
+        revision: heartbeat["BeforeRevision"].as_i64().unwrap(),
+        globals: heartbeat["BeforeGlobals"].clone(),
+        characters: vec![
+            row(&heartbeat["BeforeRole"]),
+            row(&heartbeat["BeforeSibling"]),
+        ],
+    };
+    let mut after = crate::store::NativeAccountSnapshot {
+        account: account.clone(),
+        revision: heartbeat["AfterRevision"].as_i64().unwrap(),
+        globals: heartbeat["AfterGlobals"].clone(),
+        characters: vec![
+            row(&heartbeat["AfterRole"]),
+            row(&heartbeat["AfterSibling"]),
+        ],
+    };
+    let view =
+        crate::town_movement::resume::SelectedResumeView::capture(&prior, &prior.characters[0])
+            .unwrap()
+            .unwrap();
+    let refreshed = crate::town_movement::resume::after_completion_reorder(
+        &prior,
+        &prior.characters[0],
+        &view,
+        &after,
+        &after.characters[0],
+    )
+    .unwrap()
+    .expect("actual source reorder authority");
+    assert!(
+        refreshed
+            .authorized(&after, &after.characters[0])
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        crate::town_movement::resume::after_completion_reorder(
+            &prior,
+            &prior.characters[0],
+            &view,
+            &prior,
+            &prior.characters[0]
+        )
+        .unwrap()
+        .is_none()
+    );
+    let token = after.globals["AccountFixedMaterials"][&account.id]["Revision"]
+        .as_i64()
+        .unwrap();
+    after.globals["AccountFixedMaterials"][&account.id]["Revision"] = json!(token + 2);
+    assert!(
+        crate::town_movement::resume::after_completion_reorder(
+            &prior,
+            &prior.characters[0],
+            &view,
+            &after,
+            &after.characters[0]
+        )
+        .unwrap()
+        .is_none()
+    );
     let mut commands = 0;
     for case in cases {
         let role = seed(&mut sql, &account, case);
