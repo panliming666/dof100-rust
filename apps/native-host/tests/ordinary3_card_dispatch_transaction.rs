@@ -1797,7 +1797,14 @@ mod host_tcp {
                     assert_eq!(store.account_snapshot(&account.id).unwrap().revision, rev);
                     assert_eq!(&document(db), doc);
                 };
-            let mut chosen = None;
+            let mut chosen: Option<u32> = None;
+            let pickup_keys = |frames: &[Vec<u8>]| {
+                frames
+                    .iter()
+                    .map(|f| packet_key(f))
+                    .filter(|k| matches!(k, (1, 43) | (0, 39) | (0, 14) | (0, 53)))
+                    .collect::<Vec<_>>()
+            };
             let mut crossed = false;
             let mut moved = false;
             for step in steps {
@@ -1899,6 +1906,7 @@ mod host_tcp {
                 probe.enable();
                 let refused = peer.command(43, &key.to_le_bytes());
                 assert_eq!(require(&refused, 1, 43), &[0, 22, 0]);
+                assert_eq!(pickup_keys(&refused), [(1, 43)]);
                 assert_eq!(probe.attempts(), variant);
                 drop(probe);
                 check_no_write(&mut db, &before, rev, &doc);
@@ -1907,6 +1915,7 @@ mod host_tcp {
                 let after = read_row(&mut db, id);
                 if variant == 0 {
                     assert_eq!(require(&granted, 1, 43), &[0, 22, 0]);
+                    assert_eq!(pickup_keys(&granted), [(1, 43)]);
                     check_no_write(&mut db, &before, rev, &doc);
                     full += 1;
                 } else {
@@ -1918,6 +1927,7 @@ mod host_tcp {
                         other => panic!("unreviewed actual item tab {other}"),
                     };
                     assert_eq!(require(&granted, 1, 43), &[1]);
+                    assert_eq!(pickup_keys(&granted), [(1, 43), (0, 39), (0, 14), (0, 53)]);
                     let old = before.state().unwrap();
                     let new = after.state().unwrap();
                     let old_inventory = old["inventory"].as_array().unwrap();
@@ -1981,6 +1991,13 @@ mod host_tcp {
                         u32::from_le_bytes(update[9..13].try_into().unwrap()),
                         amount as u32
                     );
+                    let mut original_body = vec![0; 156];
+                    original_body[..3].copy_from_slice(&[0, 1, 0]);
+                    original_body[3..5].copy_from_slice(&(expected_slot as u16).to_le_bytes());
+                    original_body[5..9].copy_from_slice(&(item as u32).to_le_bytes());
+                    original_body[9..13].copy_from_slice(&(amount as u32).to_le_bytes());
+                    original_body[14..16].copy_from_slice(&(max as u16).to_le_bytes());
+                    assert_eq!(update, original_body);
                     let days = rule["VoucherDays"].as_i64().unwrap();
                     if days > 0 {
                         let exp = &new["adventure_item_expiry"][expected_slot.to_string()];
@@ -2002,6 +2019,14 @@ mod host_tcp {
                     }
                 );
                 assert!(!repeat.iter().any(|f| packet_key(f) == (0, 14)));
+                assert_eq!(
+                    pickup_keys(&repeat),
+                    if variant == 0 {
+                        vec![(1, 43)]
+                    } else {
+                        vec![(1, 43), (0, 39), (0, 53)]
+                    }
+                );
                 if variant != 0 {
                     assert_eq!(require(&repeat, 0, 39), require(&granted, 0, 39));
                 }

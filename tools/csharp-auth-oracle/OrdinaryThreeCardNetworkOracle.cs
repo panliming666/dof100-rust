@@ -249,6 +249,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
             }
             void NoWrite(JsonElement step){var a=step.GetProperty("Before");var b=step.GetProperty("After");foreach(string name in new[]{"Physical","Revision","World","DocumentRevision","Mailbox"})if(a.GetProperty(name).GetRawText()!=b.GetProperty(name).GetRawText())throw new InvalidDataException("Source refused pickup wrote "+name+" "+step.GetProperty("Name"));}
             byte[][] PacketsOf(JsonElement step)=>step.GetProperty("Frames").EnumerateArray().Select(f=>f.GetBytesFromBase64()).ToArray();
+            (byte,ushort)[] PickupKeys(JsonElement step)=>PacketsOf(step).Select(f=>(f[0],BitConverter.ToUInt16(f,1))).Where(k=>k==(1,43)||k==(0,39)||k==(0,14)||k==(0,53)).ToArray();
             bool Ack(JsonElement step,byte[] expected)=>PacketsOf(step).Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==43&&f.AsSpan(16).SequenceEqual(expected));
             void UnchangedBag(CharRow before,CharRow after){var a=JsonNode.Parse(before.StateJson)!;var b=JsonNode.Parse(after.StateJson)!;foreach(var name in new[]{"inventory","inventory_locks","equipment_craft","adventure_item_expiry","dungeon_reward_receipts"})if(!JsonNode.DeepEquals(a[name],b[name]))throw new InvalidDataException("Re-entry changed pickup asset "+name);}
             uint? pickedKey=null;uint pickedMap=0;bool stale=false;object? natural=null;
@@ -270,21 +271,21 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                         var ground=PacketsOf(kill).Single(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==38);
                         int count=BitConverter.ToUInt16(ground,18);if(!Enumerable.Range(0,count).Any(i=>BitConverter.ToUInt32(ground,20+161*i)==drop.Key&&BitConverter.ToUInt32(ground,26+161*i)==drop.Item&&BitConverter.ToUInt32(ground,30+161*i)==drop.Count))throw new InvalidDataException("Actual C39 did not publish picked item");
                         var before=Row();var denied=await Step("item-probe-sql",43,BitConverter.GetBytes(drop.Key),true);NoWrite(denied);
-                        if(!Ack(denied,[0,22,0])||denied.GetProperty("Attempts").GetInt32()!=(variant==0?0:1)||session.GroundDrops[drop.Key].Picked)throw new InvalidDataException("Source full/SQL pickup failure");
+                        if(!Ack(denied,[0,22,0])||!PickupKeys(denied).SequenceEqual(new (byte,ushort)[]{(1,43)})||denied.GetProperty("Attempts").GetInt32()!=(variant==0?0:1)||session.GroundDrops[drop.Key].Picked)throw new InvalidDataException("Source full/SQL pickup failure");
                         var claimed=await Step("natural-item-pick",43,BitConverter.GetBytes(drop.Key));
                         int slot=-1;var rule=items.Single(i=>i.GetProperty("Item").GetInt64()==drop.Item);
-                        if(variant==0){NoWrite(claimed);if(!Ack(claimed,[0,22,0])||session.GroundDrops[drop.Key].Picked)throw new InvalidDataException("Source full bag accepted item");}
+                        if(variant==0){NoWrite(claimed);if(!Ack(claimed,[0,22,0])||!PickupKeys(claimed).SequenceEqual(new (byte,ushort)[]{(1,43)})||session.GroundDrops[drop.Key].Picked)throw new InvalidDataException("Source full bag accepted item");}
                         else{
                             var after=Row();var old=CharStore.GetInventory(before);var next=CharStore.GetInventory(after);var added=next.Where(i=>i.ItemId==drop.Item&&!old.Contains(i)).ToArray();
                             int expected=rule.GetProperty("Start").GetInt32() switch{9=>10,65=>68,121=>127,233=>235,_=>throw new InvalidDataException("Unreviewed actual loot tab")};
                             if(added.Length!=1||added[0].Slot!=expected||added[0].Count!=drop.Count||old.Any(i=>!next.Contains(i))||!Ack(claimed,[1])||!session.GroundDrops[drop.Key].Picked||session.GroundDrops[drop.Key].Slot!=expected||PacketsOf(claimed).Count(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==14)!=1)throw new InvalidDataException("Source locked bag placement changed");
                             slot=expected;var b=JsonNode.Parse(before.StateJson)!;var a=JsonNode.Parse(after.StateJson)!;foreach(var name in new[]{"inventory_locks","equipment_craft"})if(!JsonNode.DeepEquals(b[name],a[name]))throw new InvalidDataException("Source pickup altered locked old instance "+name);
                             if(b["durability"] is JsonObject oldDurability && oldDurability.Any(kv=>!JsonNode.DeepEquals(kv.Value,a["durability"]?[kv.Key])))throw new InvalidDataException("Source pickup altered old durability");
-                            int max=rule.GetProperty("Durability").GetInt32();if(max>0&&a["durability"]?[slot.ToString()]?.GetValue<int>()!=max)throw new InvalidDataException("Source new instance durability");
+                            if(!PickupKeys(claimed).SequenceEqual(new (byte,ushort)[]{(1,43),(0,39),(0,14),(0,53)}))throw new InvalidDataException("Source grant packet order");int max=rule.GetProperty("Durability").GetInt32();if(max>0&&a["durability"]?[slot.ToString()]?.GetValue<int>()!=max)throw new InvalidDataException("Source new instance durability");
                             int days=rule.GetProperty("VoucherDays").GetInt32();if(days>0){var exp=a["adventure_item_expiry"]?[slot.ToString()] as JsonArray;long start=new DateTimeOffset(claimed.GetProperty("NowTicks").GetInt64(),TimeSpan.Zero).ToUnixTimeSeconds(),end=DateTimeOffset.UtcNow.ToUnixTimeSeconds();if(exp==null||exp[0]!.GetValue<long>()!=drop.Item||exp[1]!.GetValue<long>()<start+days*86400||exp[1]!.GetValue<long>()>end+days*86400)throw new InvalidDataException("Source natural voucher expiry");}
                             if(a["dungeon_reward_receipts"]?[$"pickup:{session.DungeonEnteredAt.UtcTicks}:{drop.Key}"]?.GetValue<bool>()!=true)throw new InvalidDataException("Missing actual source receipt");
                         }
-                        var repeat=await Step("repeat-natural-item",43,BitConverter.GetBytes(drop.Key));NoWrite(repeat);if(!Ack(repeat,variant==0?[0,22,0]:[1])||PacketsOf(repeat).Any(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==14))throw new InvalidDataException("Source repeated item grant");
+                        var repeat=await Step("repeat-natural-item",43,BitConverter.GetBytes(drop.Key));NoWrite(repeat);if(!Ack(repeat,variant==0?[0,22,0]:[1])||!PickupKeys(repeat).SequenceEqual(variant==0?new (byte,ushort)[]{(1,43)}:new (byte,ushort)[]{(1,43),(0,39),(0,53)})||PacketsOf(repeat).Any(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==14))throw new InvalidDataException("Source repeated item grant");
                         pickedKey=drop.Key;pickedMap=map;natural=new{drop.Key,drop.Item,drop.Count,Slot=slot,Map=map,Kill=kill,Denied=denied,Claimed=claimed,Repeat=repeat};
                     }
                 }
