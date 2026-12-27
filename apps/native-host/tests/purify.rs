@@ -6,6 +6,25 @@ use dof100_native_host::{
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::Value;
 
+struct FaultWriter {
+    fail_after: i64,
+    attempts: usize,
+    frames: Vec<Vec<u8>>,
+}
+impl std::io::Write for FaultWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let index = self.attempts;
+        self.attempts += 1;
+        if self.fail_after == index as i64 {
+            return Err(std::io::Error::other("Rust purify transport fault"));
+        }
+        self.frames.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 fn row(value: &Value) -> CharacterRecord {
     serde_json::from_value(value.clone()).unwrap()
 }
@@ -46,7 +65,7 @@ fn setup(sql: &mut Conn, case: &Value) {
 }
 
 #[test]
-#[ignore = "actual source C204 pet rename and isolated real MySQL; Actions only"]
+#[ignore = "actual source C204 purify and isolated real MySQL; Actions only"]
 fn actual_csharp_purify_sql_materials_and_native_frames() {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("PURIFY_SOURCE_JSON").unwrap()).unwrap(),
@@ -114,7 +133,7 @@ fn actual_csharp_purify_sql_materials_and_native_frames() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 88);
+    assert_eq!(cases.len(), 91);
     let mut success = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
@@ -131,7 +150,7 @@ fn actual_csharp_purify_sql_materials_and_native_frames() {
         };
         let fault = case["Fault"].as_bool().unwrap();
         if fault {
-            sql.query_drop("CREATE TRIGGER purify_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual Rust pet rename failure'").unwrap();
+            sql.query_drop("CREATE TRIGGER purify_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual Rust purify failure'").unwrap();
         }
         let outcome = purify::execute(&store, Some(&selected), &request, &context).unwrap();
         if fault {
@@ -158,30 +177,80 @@ fn actual_csharp_purify_sql_materials_and_native_frames() {
                 "{name}: original rejection has no state change"
             );
         }
-        let mut packets = Vec::new();
-        purify::publish(outcome, &context, |packet| {
-            packets.push(packet);
-            Ok::<(), StoreError>(())
-        })
-        .unwrap();
+        let fail_after = case["SendFailureAfter"].as_i64().unwrap();
+        let mut writer = dof100_wire::NativeServerWriter::new(FaultWriter {
+            fail_after,
+            attempts: 0,
+            frames: Vec::new(),
+        });
+        let transport = purify::publish(outcome, &context, |packet| {
+            writer
+                .write_packet(
+                    dof100_wire::MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
+                )
+                .map_err(|_| StoreError::Unavailable)
+        });
+        assert_eq!(
+            transport.is_err(),
+            fail_after >= 0,
+            "{name}: transport fault"
+        );
+        assert_eq!(
+            writer.failed(),
+            case["TransportFailed"].as_bool().unwrap(),
+            "{name}: failed writer"
+        );
+        let sent = writer.into_inner();
         let frames = case["Frames"].as_array().unwrap();
-        assert_eq!(packets.len(), frames.len(), "{name}: frame count");
-        for (i, (packet, expected)) in packets.iter().zip(frames).enumerate() {
-            let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
+        assert_eq!(
+            sent.frames.len(),
+            frames.len(),
+            "{name}: exact source send prefix"
+        );
+        if fail_after >= 0 {
             assert_eq!(
-                (packet.class, packet.opcode, packet.compressed),
-                (
-                    expected[0],
-                    u16::from_le_bytes([expected[1], expected[2]]),
-                    expected[15] != 0
-                ),
-                "{name}: frame kind {i}"
+                sent.attempts,
+                case["WriteAttempts"].as_u64().unwrap() as usize
+            );
+            assert_eq!(case["TransportError"], "IOException");
+            assert_eq!(
+                sql_row(&mut sql, before.id),
+                physical,
+                "{name}: commit survives send fault"
             );
             assert_eq!(
-                packet.body,
-                expected[16..],
+                row(&case["SelectedAfter"]),
+                expected_after,
+                "{name}: source adopts committed row"
+            );
+        }
+        for (i, (actual, expected)) in sent.frames.iter().zip(frames).enumerate() {
+            let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
+            assert_eq!(&actual[..7], &expected[..7], "{name}: frame header {i}");
+            assert_eq!(
+                &actual[13..],
+                &expected[13..],
                 "{name}: complete frame body {i}"
             );
+            if actual[15] == 0 {
+                let source_sequence = u16::from_le_bytes(expected[11..13].try_into().unwrap());
+                let rust_sequence = u16::from_le_bytes(actual[11..13].try_into().unwrap());
+                assert_eq!(rust_sequence, i as u16);
+                if i > 0 {
+                    let previous = STANDARD.decode(frames[i - 1].as_str().unwrap()).unwrap();
+                    let prev_sequence = u16::from_le_bytes(previous[11..13].try_into().unwrap());
+                    assert_eq!(source_sequence, prev_sequence.wrapping_add(1));
+                }
+                assert_eq!(
+                    dof100_wire::checksum(&actual[11..]),
+                    u32::from_le_bytes(actual[7..11].try_into().unwrap())
+                );
+            }
         }
         assert_eq!(
             revision(&mut sql),
@@ -199,7 +268,7 @@ fn actual_csharp_purify_sql_materials_and_native_frames() {
             "{name}: sibling unchanged"
         );
     }
-    assert_eq!(success, 64);
+    assert_eq!(success, 67);
     let open_cases = source["OpenCases"].as_array().unwrap();
     assert_eq!(open_cases.len(), 7);
     for case in open_cases {

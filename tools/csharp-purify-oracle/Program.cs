@@ -50,7 +50,7 @@ var categories=rules.Keys.Order().Select(item=>new{Item=item,Range=CharStore.Cat
 Console.WriteLine("PURIFY_CATEGORIES "+string.Join(",",categories.Where(c=>c.Range!=65||c.End!=120||c.Event!=0).Select(c=>$"{c.Item}:{c.Range}-{c.End}:event={c.Event}")));
 var activities=store.ActivitySwitches;
 activities.Update(activities.Read().Revision,false,[]);
-async Task Case(string name,int target=9,uint item=10000,int material=65,long code=1183,int count=2,int kind=129,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false,bool expected=true){
+async Task Case(string name,int target=9,uint item=10000,int material=65,long code=1183,int count=2,int kind=129,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false,bool expected=true,int failAfter=-1){
     var actual=store.FindCharacter(role.Id)!;
     var state=JsonNode.Parse(actual.StateJson)!.AsObject();
     state["inventory"]=new JsonArray(new JsonArray(target,item,1),new JsonArray(material,code,count));
@@ -62,20 +62,23 @@ async Task Case(string name,int target=9,uint item=10000,int material=65,long co
     if(!clean)state["equipment_craft"]![target.ToString()]!["UnknownField"]=123;
     edit?.Invoke(state);
     var seeded=(CharRow?)commitState.Invoke(store,[actual,state.ToJsonString()])??throw new InvalidDataException("Source seed "+name);
-    using var stream=new MemoryStream();
+    using var stream=new FaultStream(failAfter);
     var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=seeded,Roster=store.ListCharacters(seeded.AccountId),Phase=phase,Town=38,Area=1,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
     if(owner)online[seeded.Id]=s;
     var request=body??Body(target,item,material,(uint)code);
     async Task<object> Call(string command,bool fail){
         var before=Physical(role.Id);var beforeSibling=Physical(sibling.Id);var beforeWorld=World();var logical=s.Selected;
-        if(fail)Sql("CREATE TRIGGER purify_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='pet rename save fault'");
+        if(fail)Sql("CREATE TRIGGER purify_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='purify save fault'");
         stream.SetLength(0);stream.Position=0;long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        string? transportError=null;
         try{await(Task)(opener?openHandler:handler).Invoke(game,[stream,s,request])!;}
+        catch(IOException error)when(failAfter>=0){transportError=error.GetType().Name;}
         finally{if(fail)Sql("DROP TRIGGER purify_fault");}
         long after=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        stream.Position=0;var frames=new List<byte[]>();
-        while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
-        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,ExpectedCommit=expected&&!fail&&!opener&&(!retry||command=="first"||fault),Request=request,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
+        if(failAfter>=0 && (transportError==null || !s.TransportFailed || stream.CanWrite))throw new InvalidDataException("Source purify send fault not exercised "+name);
+        using var copy=new MemoryStream(stream.ToArray(),writable:false);var frames=new List<byte[]>();
+        while(copy.Position<copy.Length)frames.Add(await Wire.ReadServerFrameAsync(copy,CancellationToken.None));
+        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,ExpectedCommit=expected&&!fail&&!opener&&(!retry||command=="first"||fault),Request=request,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
     }
     var sink=opener?openCases:cases;
     sink.Add(await Call("first",fault));
@@ -109,5 +112,15 @@ await Case("open-zero",body:Open(65,0),opener:true);
 await Case("open-locked-compact",body:Open(65,1183,true),opener:true,edit:s=>s["sort_lock"]=new JsonObject{{"65",false}});
 await Case("open-event-closed",code:490710300,body:Open(65,490710300),opener:true);
 await Case("open-mismatch",body:Open(65,1184),opener:true);
+for(int index=0;index<3;index++)await Case("transport-"+index,failAfter:index);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,OpenCases=openCases,Rules=rules,Categories=categories}));
 Console.WriteLine($"CSHARP_PURIFY_SOURCE_PASS cases={cases.Count} rules={rules.Count} open={openCases.Count}");
+
+sealed class FaultStream(int failAfter):MemoryStream {
+    public int Attempts;
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){
+        int index=Attempts++;
+        if(index==failAfter)throw new IOException("Source purify send fault");
+        return base.WriteAsync(buffer,token);
+    }
+}
