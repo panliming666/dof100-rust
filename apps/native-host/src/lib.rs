@@ -18,6 +18,7 @@ pub mod craft;
 pub mod daily_fatigue;
 pub mod dungeon_entry;
 pub mod elite;
+pub mod elite_deployment;
 pub mod entry_actor;
 pub mod entry_dungeons;
 pub mod entry_selection;

@@ -66,6 +66,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
     let state = row.state()?;
     // Deferred systems must never be represented by empty inventory or receipts.
     const KNOWN: &[&str] = &[
+        "dungeon_reward_receipts",
         "job",
         "grow_type",
         "level",
@@ -420,6 +421,12 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     out.push(packet(13, arad_inventory_body(&account["Materials"])?));
     out.push(packet(1331, profile.info_body(row.id, false)?));
     out.push(packet(1762, elite1762_body(snapshot, now)?));
+    if row.level >= 100 && crate::tutorial_combat::character_mastery(&snapshot.globals, row)? > 0 {
+        out.push(crate::tutorial_combat::experience_packet(
+            row,
+            &snapshot.globals,
+        )?);
+    }
     out.push(packet(13, TownLiteral::ItemHead13.body()));
     out.push(packet(1437, TownLiteral::N1437.body()));
     out.push(packet(13, vec![47, 0, 0]));

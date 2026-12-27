@@ -76,7 +76,7 @@ fn actual_csharp_tutorial_combat_full_adventure_and_challenge_dispatch() {
             let mut failures = Vec::new();
             let matched=CombatEntropy::legal_outcomes().any(|entropy| {
                 let mut core=plan39(&snapshot,&before,&runtime,true,&body,now,entropy).unwrap();
-                let next=NativeAccountSnapshot {revision:0,globals:snapshot.globals.clone(),account:account.clone(),characters:snapshot.characters.iter().map(|r|if r.id==before.id {core.character.clone()}else{r.clone()}).collect()};
+                let next=NativeAccountSnapshot {revision:0,globals:core.globals.clone(),account:account.clone(),characters:snapshot.characters.iter().map(|r|if r.id==before.id {core.character.clone()}else{r.clone()}).collect()};
                 let post=after_tutorial_command(&next,&core.character,&AdventureCommandContext {before:&before,runtime:&core.runtime,cache:&cache,now,guild:(0,0)}).unwrap();
                 core.packets.extend(post.packets);
                 let packets=core.packets.iter().map(|p|(p.class,p.opcode,p.body.clone())).collect::<Vec<_>>();

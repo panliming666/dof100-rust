@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 #[ignore = "actual pinned C# first-load NoteEliteDeployment and DarkRun.ObserveGroup; GitHub Actions only"]
 fn actual_csharp_elite_deployment_bindings_days_and_trace_observation() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["EliteDeployment"];
     assert_eq!(

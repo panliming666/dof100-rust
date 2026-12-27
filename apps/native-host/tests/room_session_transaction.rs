@@ -1,5 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
+    adventure_session::{AdventureCommandContext, AdventureProgress, AdventureSession},
     room_loading::RoomRuntime,
     store::{AccountRecord, CharacterRecord, NativeMysqlConfig, NativeMysqlStore, StoreError},
     town_entry::EntryPacket,
@@ -372,7 +373,99 @@ fn actual_csharp_room_session_commit_noop_rollback_and_retained_run() {
     }
     assert_eq!(exits, 36);
     assert!(exit_rollback);
+    let mut pickups = 0;
+    let mut pickup_rollback = false;
+    for case in source["Game"]["TutorialGold"]["Cases"].as_array().unwrap() {
+        if case["CurrentOwner"] != true {
+            continue;
+        }
+        let row: CharacterRecord =
+            serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+        let expected: CharacterRecord = serde_json::from_value(case["PostRow"].clone()).unwrap();
+        let foreign = import(
+            &mut sql,
+            &account,
+            &row,
+            &case["BeforeWorld"],
+            8000 + pickups,
+        );
+        for (ordinal, value) in case["SourceOwnerRoster"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let other: CharacterRecord = serde_json::from_value(value.clone()).unwrap();
+            if other.id == row.id {
+                continue;
+            }
+            sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:account,:slot,:name,:ordinal,:record)", params!{"id"=>other.id,"account"=>&other.account_id,"slot"=>other.slot,"name"=>&other.name,"ordinal"=>ordinal as i32,"record"=>serde_json::to_string(&other).unwrap()}).unwrap();
+        }
+        let before = image(&mut sql);
+        let runtime: RoomRuntime = serde_json::from_value(case["RuntimeBefore"].clone()).unwrap();
+        let now = case["Now"].as_i64().unwrap();
+        let snapshot = store.account_snapshot(&row.account_id).unwrap();
+        let mut cache = AdventureSession::from_snapshot(&snapshot, row.id, now).unwrap();
+        cache.owner = case["AdventureBefore"]["AdventureOwner"]
+            .as_u64()
+            .unwrap()
+            .try_into()
+            .unwrap();
+        cache.day = case["AdventureBefore"]["AdventureDay"]
+            .as_i64()
+            .unwrap()
+            .try_into()
+            .unwrap();
+        cache.progress =
+            serde_json::from_value(case["AdventureBefore"]["Adventure"].clone()).unwrap();
+        let context = AdventureCommandContext {
+            before: &row,
+            runtime: &runtime,
+            cache: &cache,
+            now,
+            guild: (0, 0),
+        };
+        let body = decode(&case["Body"]);
+        let changed = row.state().unwrap() != expected.state().unwrap()
+            || case["BeforeWorld"] != case["PostWorld"];
+        if changed && !pickup_rollback {
+            sql.query_drop("CREATE TRIGGER gold_receipt_rollback BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='gold receipt rollback'").unwrap();
+            assert!(matches!(
+                store.prepare_tutorial_command(&context, 43, &body),
+                Err(StoreError::Unavailable)
+            ));
+            assert_eq!(
+                image(&mut sql),
+                before,
+                "gold, receipt and income challenge roll back together"
+            );
+            sql.query_drop("DROP TRIGGER gold_receipt_rollback")
+                .unwrap();
+            pickup_rollback = true;
+        }
+        if !changed {
+            no_update_triggers(&mut sql, true);
+        }
+        let result = store.prepare_tutorial_command(&context, 43, &body).unwrap();
+        let (prepared, after, adventure) = (result.prepared, result.runtime, result.adventure);
+        if !changed {
+            no_update_triggers(&mut sql, false);
+            assert_eq!(image(&mut sql), before);
+        }
+        same_row(&prepared.character, &expected);
+        assert_eq!(prepared.snapshot.globals, case["PostWorld"]);
+        assert_eq!(serde_json::to_value(after).unwrap(), case["RuntimeAfter"]);
+        let progress: AdventureProgress =
+            serde_json::from_value(case["AdventureAfter"]["Adventure"].clone()).unwrap();
+        assert_eq!(adventure.progress, progress);
+        let mut frames = case["Frames"].as_array().unwrap().clone();
+        frames.extend(case["PostFrames"].as_array().unwrap().clone());
+        packets(&prepared.packets, &Value::Array(frames));
+        assert_eq!(store.characters(&foreign.account_id).unwrap(), [foreign]);
+        pickups += 1;
+    }
+    assert!(pickups >= 18 && pickup_rollback);
     println!(
-        "NATIVE_ROOM_SESSION_TRANSACTION_PASS loading={loading} completion=126 exits={exits} receipts={receipts} noops={noops} rollback=actual,exit run=retained stale=rejected owner=isolated"
+        "NATIVE_ROOM_SESSION_TRANSACTION_PASS loading={loading} completion=126 exits={exits} pickups={pickups} receipts={receipts} noops={noops} rollback=actual,exit,gold run=retained stale=rejected owner=isolated"
     );
 }

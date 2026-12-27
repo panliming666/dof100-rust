@@ -93,6 +93,8 @@ pub struct AdventureSession {
     pub day: i32,
     pub progress: AdventureProgress,
     pub challenges: Vec<u8>,
+    pub mastery_level: u32,
+    pub last_mastery_experience: u64,
 }
 impl AdventureSession {
     pub fn from_snapshot(
@@ -112,15 +114,70 @@ impl AdventureSession {
             day: service_day(now)?,
             progress: AdventureProgress::read(snapshot, now)?,
             challenges: ChallengeCatalog::pinned()?.notification1763(&data, false)?,
+            mastery_level: snapshot
+                .characters
+                .iter()
+                .find(|row| row.id == owner)
+                .map(|row| mastery_level(snapshot, row))
+                .transpose()?
+                .unwrap_or(0),
+            last_mastery_experience: snapshot
+                .characters
+                .iter()
+                .find(|row| row.id == owner)
+                .map(|row| crate::tutorial_combat::character_mastery(&snapshot.globals, row))
+                .transpose()?
+                .unwrap_or(0),
         })
     }
+}
+fn mastery_level(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+) -> Result<u32, StoreError> {
+    if row.level < 100 {
+        return Ok(0);
+    }
+    let state = row.state()?;
+    let grow = state
+        .get("grow_type")
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|v| u8::try_from(v).ok())
+        .ok_or_else(invalid)?;
+    let eligible = if matches!(row.job, 9 | 10) {
+        (grow >> 4) & 7 >= 1
+    } else {
+        grow & 15 > 0
+            && crate::premium_reconcile::ReconcileCatalog::pinned()?.has_branch(row.job, grow & 15)
+    };
+    let total = if eligible {
+        snapshot
+            .globals
+            .get("AdventureAccounts")
+            .and_then(|v| v.get(&row.account_id))
+            .and_then(|v| v.get("MasteryByCharacter"))
+            .and_then(|v| v.get(row.id.to_string()))
+            .map_or(Some(0), Value::as_u64)
+            .ok_or_else(invalid)?
+    } else {
+        0
+    };
+    Ok(
+        dof100_domain::native_adventure_mastery_level_display::observe_mastery_level(Some(total))
+            .map_err(|_| invalid())?
+            .displayed_level,
+    )
 }
 fn service_day(now: i64) -> Result<i32, StoreError> {
     i32::try_from(FatigueDay::from_unix_seconds(now).ordinal() + 719_162).map_err(|_| invalid())
 }
 // Both inputs are this implementation's normal owner-list projection. The
 // seven-byte rows and recent-category tail are the original packet schema.
-fn challenge_rows(body: &[u8]) -> Result<(Vec<(u8, Vec<u8>)>, &[u8]), StoreError> {
+struct ChallengeRows<'a> {
+    rows: Vec<(u8, Vec<u8>)>,
+    tail: &'a [u8],
+}
+fn challenge_rows(body: &[u8]) -> Result<ChallengeRows<'_>, StoreError> {
     if body.first() != Some(&5) {
         return Err(invalid());
     }
@@ -152,11 +209,17 @@ fn challenge_rows(body: &[u8]) -> Result<(Vec<(u8, Vec<u8>)>, &[u8]), StoreError
     if tail.len() != 2 + 2 * count + 4 {
         return Err(invalid());
     }
-    Ok((rows, tail))
+    Ok(ChallengeRows { rows, tail })
 }
 fn challenge_changes(before: &[u8], after: &[u8]) -> Result<Vec<EntryPacket>, StoreError> {
-    let (prior, old_tail) = challenge_rows(before)?;
-    let (current, tail) = challenge_rows(after)?;
+    let ChallengeRows {
+        rows: prior,
+        tail: old_tail,
+    } = challenge_rows(before)?;
+    let ChallengeRows {
+        rows: current,
+        tail,
+    } = challenge_rows(after)?;
     let key = |row: &[u8]| i16::from_le_bytes([row[0], row[1]]);
     let old: BTreeMap<_, _> = prior
         .iter()
@@ -227,7 +290,8 @@ pub fn after_tutorial_command(
         || progress.level != prior.level
         || progress.glory != prior.glory
         || progress.coins != prior.coins;
-    if row.level != context.before.level || publish {
+    let mastery = mastery_level(&next, row)?;
+    if row.level != context.before.level || publish || mastery != context.cache.mastery_level {
         let refreshed = ChallengeCatalog::pinned()?.refresh_roster(
             &next,
             context.now,
@@ -252,6 +316,7 @@ pub fn after_tutorial_command(
     plan.packets
         .extend(challenge_changes(&context.cache.challenges, &body)?);
     plan.cache.challenges = body;
+    plan.cache.mastery_level = mastery;
     if progress != *prior {
         if progress.materials == prior.materials {
             plan.packets

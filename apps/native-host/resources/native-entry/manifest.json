@@ -308,5 +308,13 @@
     "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
     "artifact_id": 17952138677,
     "workflow_run": 52052019941
+  },
+  "town_movement_catalog": {
+    "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "workflow_run": 52053455393,
+    "file": "town-movement-catalog.json",
+    "sha256": "a2044b45df117184f5e8acbcaebd96be969288a4dea204ec9cbb6a6b875e5ec6",
+    "artifact_id": 17953198961,
+    "artifact_sha256": "fe47e3e50b495c2a3673fcd837db91d8ed2907df969605391d4c0ac056886a74"
   }
 }

@@ -154,6 +154,7 @@ struct Session {
     scene_guild: u32,
     scene_circle: u32,
     completion_projection_character: Option<u16>,
+    adventure_cache: Option<crate::adventure_session::AdventureSession>,
 }
 
 fn refresh_completion_projection(
@@ -330,6 +331,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         scene_guild: 0,
         scene_circle: 0,
         completion_projection_character: None,
+        adventure_cache: None,
     };
     while !services.stop.load(Ordering::Acquire) {
         let now = services.clock.unix_millis()?;
@@ -520,6 +522,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 };
                 online.retain(|_, owner| *owner != peer);
                 online.insert(selected.id, peer);
+                session.adventure_cache = Some(
+                    crate::adventure_session::AdventureSession::from_snapshot(
+                        &prepared.snapshot,
+                        prepared.character.id,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?,
+                );
                 session.selected = Some(prepared.character);
                 session.roster = prepared.snapshot.characters;
                 session.options_sent = true;
@@ -546,6 +556,48 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.scene_guild = prepared.scene_guild;
                 session.scene_circle = prepared.scene_circle;
                 session.completion_projection_character = None;
+                for packet in prepared.packets {
+                    writer.write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )?;
+                }
+            }
+            39 | 43 => {
+                let (Some(row), Some(cache)) =
+                    (session.selected.as_ref(), session.adventure_cache.as_ref())
+                else {
+                    send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                    continue;
+                };
+                let context = crate::adventure_session::AdventureCommandContext {
+                    before: row,
+                    runtime: &session.room_runtime,
+                    cache,
+                    now: (now / 1000) as i64,
+                    guild: (session.scene_guild, session.scene_circle),
+                };
+                let result = match services.store.prepare_tutorial_command(
+                    &context,
+                    packet.key.opcode,
+                    &packet.body,
+                ) {
+                    Ok(prepared) => prepared,
+                    Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
+                        send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                        continue;
+                    }
+                    Err(error) => return Err(db(error)),
+                };
+                let prepared = result.prepared;
+                session.selected = Some(prepared.character);
+                session.roster = prepared.snapshot.characters;
+                session.room_runtime = result.runtime;
+                session.adventure_cache = Some(result.adventure);
                 for packet in prepared.packets {
                     writer.write_packet(
                         MessageKey {
@@ -881,6 +933,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(|_| io::Error::other("online session lock"))?
                     .retain(|_, owner| *owner != peer);
                 session.selected = None;
+                session.adventure_cache = None;
                 session.room_runtime = crate::room_loading::RoomRuntime {
                     phase: "Roster".to_owned(),
                     ..Default::default()

@@ -12,6 +12,24 @@ pub fn entered_at_ticks(unix_millis: u64) -> Result<i64, StoreError> {
         .ok_or(StoreError::InvalidRecord)
 }
 
+pub(crate) fn combat_entropy() -> Result<crate::tutorial_combat::CombatEntropy, StoreError> {
+    fn sample(bound: u8) -> Result<u8, StoreError> {
+        let limit = 256 - 256 % u16::from(bound);
+        loop {
+            let mut draw = [0u8];
+            getrandom::fill(&mut draw).map_err(|_| StoreError::Unavailable)?;
+            if u16::from(draw[0]) < limit {
+                return Ok(draw[0] % bound);
+            }
+        }
+    }
+    Ok(crate::tutorial_combat::CombatEntropy {
+        weapon_roll: sample(crate::tutorial_combat::CombatEntropy::WEAPON_ROOMS)?,
+        armor_roll: sample(crate::tutorial_combat::CombatEntropy::ARMOR_ROOMS)?,
+        armor_part_roll: sample(5)?,
+    })
+}
+
 impl RoomRuntime {
     pub fn exit_view(&self) -> TownExitRuntime {
         TownExitRuntime {

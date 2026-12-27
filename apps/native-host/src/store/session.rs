@@ -10,8 +10,101 @@ pub struct PreparedSessionCommand {
     pub character: CharacterRecord,
     pub packets: Vec<EntryPacket>,
 }
+pub struct PreparedTutorialCommand {
+    pub prepared: PreparedSessionCommand,
+    pub runtime: crate::room_loading::RoomRuntime,
+    pub adventure: crate::adventure_session::AdventureSession,
+}
 
 impl NativeMysqlStore {
+    pub fn prepare_tutorial_command(
+        &self,
+        context: &crate::adventure_session::AdventureCommandContext<'_>,
+        opcode: u16,
+        body: &[u8],
+    ) -> Result<PreparedTutorialCommand, StoreError> {
+        let mut next_runtime = context.runtime.clone();
+        let mut next_cache = context.cache.clone();
+        let prepared = self.prepare_session_command(context.before, |snapshot, row| {
+            let (globals, character, runtime, mut packets, mastery) = if opcode == 39 {
+                let plan = crate::tutorial_combat::plan39(
+                    snapshot,
+                    row,
+                    context.runtime,
+                    true,
+                    body,
+                    context.now,
+                    crate::room_session::combat_entropy()?,
+                )?;
+                (
+                    plan.globals,
+                    plan.character,
+                    plan.runtime,
+                    plan.packets,
+                    plan.last_mastery_experience,
+                )
+            } else if opcode == 43 {
+                let plan = crate::tutorial_combat::plan43(
+                    snapshot,
+                    row,
+                    context.runtime,
+                    true,
+                    body,
+                    context.now,
+                )?;
+                (
+                    plan.globals,
+                    plan.character,
+                    plan.runtime,
+                    plan.packets,
+                    None,
+                )
+            } else {
+                return Err(StoreError::InvalidRecord);
+            };
+            let next = NativeAccountSnapshot {
+                revision: snapshot.revision,
+                globals,
+                account: snapshot.account.clone(),
+                characters: snapshot
+                    .characters
+                    .iter()
+                    .map(|r| {
+                        if r.id == row.id {
+                            character.clone()
+                        } else {
+                            r.clone()
+                        }
+                    })
+                    .collect(),
+            };
+            let mut cache = context.cache.clone();
+            if let Some(total) = mastery {
+                cache.last_mastery_experience = total;
+            }
+            let post = crate::adventure_session::after_tutorial_command(
+                &next,
+                &character,
+                &crate::adventure_session::AdventureCommandContext {
+                    before: row,
+                    runtime: &runtime,
+                    cache: &cache,
+                    now: context.now,
+                    guild: context.guild,
+                },
+            )?;
+            packets.extend(post.packets);
+            next_runtime = runtime;
+            next_cache = post.cache;
+            Ok((post.globals, character, packets))
+        })?;
+        Ok(PreparedTutorialCommand {
+            prepared,
+            runtime: next_runtime,
+            adventure: next_cache,
+        })
+    }
+
     pub fn prepare_town_exit_command(
         &self,
         expected: &CharacterRecord,
