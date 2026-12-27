@@ -101,6 +101,9 @@ pub struct RoomRuntime {
     pub op31_sent: bool,
     pub settlement_started: bool,
     pub settlement_published: bool,
+    /// Original session card state; selection changes retain the same round.
+    #[serde(default)]
+    pub cards: crate::ordinary3_settlement::OrdinaryCardState,
     pub player_dead: bool,
     pub pc_room_buff: u32,
     pub privilege_buff_entry: i64,

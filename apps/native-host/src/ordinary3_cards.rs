@@ -113,6 +113,12 @@ pub struct CardClaimPlan {
     pub persisted_document: Option<Value>,
     pub runtime_document: Option<Value>,
 }
+impl CardClaimPlan {
+    fn synchronized(mut self) -> Self {
+        self.runtime.cards = self.cards.clone();
+        self
+    }
+}
 fn unchanged(
     snapshot: &NativeAccountSnapshot,
     selected: &CharacterRecord,
@@ -136,7 +142,8 @@ fn unchanged(
         confirm_candidate: None,
         persisted_document: context.persisted_mailbox.cloned(),
         runtime_document: context.mailbox.cloned(),
-    })
+    }
+    .synchronized())
 }
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     EntryPacket {
@@ -473,10 +480,10 @@ pub fn resume_mail(
     }
     let current_view = crate::inventory::runtime_row(snapshot, current, context.now)?;
     if selected.state()? != current.state()? && selected.state()? != current_view.state()? {
-        return Ok(out);
+        return Ok(out.synchronized());
     }
     deliver(snapshot, &mut out, context)?;
-    Ok(out)
+    Ok(out.synchronized())
 }
 pub fn plan71(
     snapshot: &NativeAccountSnapshot,
@@ -492,18 +499,18 @@ pub fn plan71(
     let mut out = unchanged(snapshot, selected, context)?;
     if !context.current_owner {
         out.packets.push(packet(1, 71, vec![0, 20, 0]));
-        return Ok(out);
+        return Ok(out.synchronized());
     }
     if !out.cards.card_layout_ready
         || !out.runtime.settlement_published
         || out.runtime.phase != "Dungeon"
     {
         out.packets.push(packet(1, 71, card_rejection(20)));
-        return Ok(out);
+        return Ok(out.synchronized());
     }
     if !(body.len() == 1 && body[0] < 4 || body.len() == 2 && body[0] <= 1 && body[1] < 4) {
         out.packets.push(packet(1, 71, card_rejection(20)));
-        return Ok(out);
+        return Ok(out.synchronized());
     }
     if snapshot.account.id != selected.account_id
         || out.runtime.dungeon_id != 3
@@ -536,7 +543,7 @@ pub fn plan71(
         }) != card
         {
             out.packets.push(packet(1, 71, card_rejection(22)));
-            return Ok(out);
+            return Ok(out.synchronized());
         }
     } else {
         if (if paid {
@@ -547,7 +554,7 @@ pub fn plan71(
         .contains_key(&card)
         {
             out.packets.push(packet(1, 71, card_rejection(22)));
-            return Ok(out);
+            return Ok(out.synchronized());
         }
         let item = if paid {
             *round.paid_rewards.get(&0).ok_or_else(invalid)?
@@ -556,7 +563,7 @@ pub fn plan71(
         };
         if item == 0 {
             out.packets.push(packet(1, 71, card_rejection(22)));
-            return Ok(out);
+            return Ok(out.synchronized());
         }
         if !catalog()?.items.iter().any(|i| i.item == i64::from(item)) {
             return Err(invalid());
@@ -637,7 +644,7 @@ pub fn plan71(
                     .ok_or_else(invalid)?;
             }
             out.packets.push(packet(1, 71, card_rejection(22)));
-            return Ok(out);
+            return Ok(out.synchronized());
         }
         if paid {
             out.cards.paid_card_index = card;
@@ -696,7 +703,7 @@ pub fn plan71(
         .entry(selected.id)
         .or_default()
         .extend(round.paid_owners.keys());
-    Ok(out)
+    Ok(out.synchronized())
 }
 
 pub struct CardActionPlan {
@@ -705,6 +712,12 @@ pub struct CardActionPlan {
     pub claim_succeeded: bool,
     /// Generic ordinary C72 ACK is followed by the original C42 teardown.
     pub town_exit_requested: bool,
+}
+impl CardActionPlan {
+    fn synchronized(mut self) -> Self {
+        self.grant = self.grant.synchronized();
+        self
+    }
 }
 fn random_free(
     snapshot: &NativeAccountSnapshot,
@@ -866,7 +879,7 @@ pub fn plan72(
     };
     if !context.current_owner {
         out.grant.packets.push(packet(1, 72, vec![0, 20, 0]));
-        return Ok(out);
+        return Ok(out.synchronized());
     }
     if context.runtime.dungeon_id != 3 || context.runtime.active_dungeon_route.is_some() {
         return Err(invalid());
@@ -886,7 +899,7 @@ pub fn plan72(
                 72,
                 vec![0, 22, 0, body.get(1).copied().unwrap_or(0)],
             ));
-            return Ok(out);
+            return Ok(out.synchronized());
         }
     }
     let valid = matches!(body.len(), 2 | 3)
@@ -898,11 +911,11 @@ pub fn plan72(
         || out.grant.runtime.phase != "Dungeon"
         || !valid
     {
-        return Ok(out);
+        return Ok(out.synchronized());
     }
     out.grant
         .packets
         .push(packet(1, 72, vec![1, body[0], body[1]]));
     out.town_exit_requested = body[0] == 1;
-    Ok(out)
+    Ok(out.synchronized())
 }

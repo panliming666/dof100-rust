@@ -408,6 +408,7 @@ pub fn plan(
     runtime.pending_story_object = None;
     runtime.settlement_started = false;
     runtime.settlement_published = false;
+    runtime.cards = crate::ordinary3_settlement::OrdinaryCardState::default();
     runtime.entry_pet_serial = pet_serial(&character)?;
     // DispatchTestSerializedAsync observes actual fatigue after C16's core.
     // This ledger is independent of having a pet or a material-run reward.

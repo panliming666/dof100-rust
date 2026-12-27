@@ -240,8 +240,10 @@ fn actual_csharp_ordinary_three_card_scroll_layout_deadline_and_owner_replay() {
             case["Name"]
         );
         assert_eq!(tape.at, tape.calls.len());
+        let mut expected_runtime = case["BeforeRuntime"].clone();
+        expected_runtime["Cards"] = case["CardsAfter"].clone();
         assert_eq!(
-            case["BeforeRuntime"], case["AfterRuntime"],
+            expected_runtime, case["AfterRuntime"],
             "all non-card runtime preserved"
         );
         assert_eq!(

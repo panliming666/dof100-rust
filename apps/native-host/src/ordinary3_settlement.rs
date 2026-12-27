@@ -241,6 +241,41 @@ impl Default for OrdinaryCardState {
         }
     }
 }
+impl OrdinaryCardState {
+    /// Solo rounds hold the same GameSession reference through C4/C7. The
+    /// selected character is only its current observable projection; zero
+    /// means that this session is temporarily deselected, never a role id.
+    pub fn selection_changed(
+        &mut self,
+        previous: Option<u16>,
+        selected: Option<u16>,
+    ) -> Result<(), StoreError> {
+        let mut next = self.clone();
+        let Some(round) = next.round.as_mut() else {
+            return Ok(());
+        };
+        let before = previous.unwrap_or(0);
+        let after = selected.unwrap_or(0);
+        if round.members != [before] {
+            return Err(invalid());
+        }
+        round.members[0] = after;
+        if before != after {
+            if let Some(cards) = round.published_free.remove(&before)
+                && round.published_free.insert(after, cards).is_some()
+            {
+                return Err(invalid());
+            }
+            if let Some(cards) = round.published_paid.remove(&before)
+                && round.published_paid.insert(after, cards).is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+}
 impl OrdinaryCardRound {
     pub fn solo(character: u16, draw: CardDraw) -> Self {
         Self {
@@ -437,6 +472,12 @@ pub struct OrdinarySettlementPlan {
     pub save_failed: bool,
     pub last_mastery_experience: Option<u64>,
 }
+impl OrdinarySettlementPlan {
+    fn synchronized(mut self) -> Self {
+        self.runtime.cards = self.cards.clone();
+        self
+    }
+}
 /// No-active-quest, no-pet, no-guild ordinary3 C46. Activity master and opal
 /// effects retain explicit boundaries until their independent clear planners
 /// are composed. This is distinct from the atomic quest-route StoryClear path.
@@ -461,10 +502,10 @@ pub fn plan46(
     };
     if !context.current_owner {
         out.packets.push(packet(1, 46, vec![0, 20, 0]));
-        return Ok(out);
+        return Ok(out.synchronized());
     }
     if !out.runtime.settlement_started || out.runtime.settlement_published {
-        return Ok(out);
+        return Ok(out.synchronized());
     }
     if out.runtime.phase != "Dungeon"
         || out.runtime.map_id != 58553
@@ -552,7 +593,7 @@ pub fn plan46(
     out.candidate_globals = Some(globals.clone());
     if out.requires_save && !context.store_ok {
         out.save_failed = true;
-        return Ok(out);
+        return Ok(out.synchronized());
     }
     out.character = if award.experience == 0 {
         selected.clone()
@@ -656,5 +697,5 @@ pub fn plan46(
     fatigue.extend(context.fatigue_limit.to_le_bytes());
     fatigue.extend([0; 6]);
     out.packets.push(packet(0, 36, fatigue));
-    Ok(out)
+    Ok(out.synchronized())
 }

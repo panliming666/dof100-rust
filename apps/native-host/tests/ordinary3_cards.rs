@@ -11,6 +11,77 @@ fn document(value: &Value) -> Option<&Value> {
     (!value.is_null()).then_some(value)
 }
 
+#[test]
+#[ignore = "actual C4/C7 retain GameSession references in solo card rounds; GitHub Actions only"]
+fn actual_csharp_ordinary_three_card_round_selection_identity() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = source["Game"]["OrdinaryThreeCardSelection"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 4);
+    let mut count = 0;
+    let mut deselected_rounds = 0;
+    let mut published_remaps = 0;
+    for family in cases {
+        for case in family["Commands"].as_array().unwrap() {
+            let before = &case["Before"];
+            let after = &case["After"];
+            let mut runtime: RoomRuntime =
+                serde_json::from_value(before["Runtime"].clone()).unwrap();
+            let after_runtime: RoomRuntime =
+                serde_json::from_value(after["Runtime"].clone()).unwrap();
+            let before_cards: OrdinaryCardState =
+                serde_json::from_value(before["Cards"].clone()).unwrap();
+            let after_cards: OrdinaryCardState =
+                serde_json::from_value(after["Cards"].clone()).unwrap();
+            assert_eq!(
+                runtime.cards, before_cards,
+                "source view has one card authority"
+            );
+            assert_eq!(after_runtime.cards, after_cards);
+            let old = before["SelectedId"]
+                .as_u64()
+                .map(|v| u16::try_from(v).unwrap());
+            let new = after["SelectedId"]
+                .as_u64()
+                .map(|v| u16::try_from(v).unwrap());
+            runtime.cards.selection_changed(old, new).unwrap();
+            assert_eq!(
+                runtime.cards, after_cards,
+                "all original card fields and session-key projections {}/{}",
+                family["Name"], case["Name"]
+            );
+            if let Some(round) = after_cards.round.as_ref() {
+                assert_eq!(round.members, [new.unwrap_or(0)]);
+                if new.is_none() {
+                    deselected_rounds += 1;
+                }
+                if !round.published_free.is_empty() || !round.published_paid.is_empty() {
+                    published_remaps += 1;
+                    assert!(
+                        round
+                            .published_free
+                            .keys()
+                            .chain(round.published_paid.keys())
+                            .all(|&id| id == new.unwrap_or(0))
+                    );
+                }
+            }
+            assert!(
+                !case["Frames"].as_array().unwrap().is_empty(),
+                "actual selection/deselection completed its responses"
+            );
+            count += 1;
+        }
+    }
+    assert_eq!((count, deselected_rounds, published_remaps), (20, 6, 10));
+    println!(
+        "RUST_ORDINARY3_CARD_SELECTION_SOURCE_PASS families=4 commands=20 c7-null-member=observed runtime-authority=single"
+    );
+}
+
 struct FreeChoice {
     card: i32,
     available: Vec<i32>,
