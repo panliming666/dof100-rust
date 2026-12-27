@@ -121,7 +121,21 @@ fn seed(sql: &mut Conn, account: &AccountRecord, case: &Value) {
     foreign.account_id = foreign_account.id;
     foreign.name = "card-foreign".to_owned();
     foreign.slot = 0;
-    for (ordinal, row) in [&physical, &foreign].into_iter().enumerate() {
+    let mut roster: Vec<CharacterRecord> = case["SourceOwnerRoster"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .map(|r| serde_json::from_value(r.clone()).unwrap())
+                .collect()
+        })
+        .unwrap_or_else(|| vec![physical.clone()]);
+    assert!(
+        roster
+            .iter()
+            .any(|r| r.id == physical.id && r.state_json == physical.state_json)
+    );
+    roster.push(foreign);
+    for (ordinal, row) in roster.iter().enumerate() {
         sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ordinal,:row)",params!{"id"=>row.id,"owner"=>&row.account_id,"slot"=>row.slot,"name"=>&row.name,"ordinal"=>ordinal as i32,"row"=>serde_json::to_string(row).unwrap()}).unwrap();
     }
     sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:world WHERE singleton=1",params!{"revision"=>case["BeforeRevision"].as_i64().unwrap(),"world"=>case["BeforeWorld"].to_string()}).unwrap();
@@ -138,7 +152,27 @@ fn seed(sql: &mut Conn, account: &AccountRecord, case: &Value) {
 }
 fn state(store: &NativeMysqlStore, account: &AccountRecord, case: &Value) -> OrdinarySessionState {
     let snapshot = store.account_snapshot(&account.id).unwrap();
-    let character: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+    let mut character: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+    if case["SourceSelectedRawMatchesCurrent"] == true {
+        let source_current: CharacterRecord =
+            serde_json::from_value(case["CurrentBeforeRow"].clone()).unwrap();
+        assert_eq!(source_current.state_json, character.state_json);
+        let physical = snapshot
+            .characters
+            .iter()
+            .find(|r| r.id == character.id)
+            .unwrap();
+        let native_current =
+            dof100_native_host::selection_switch::source_selected_runtime(&snapshot, physical)
+                .unwrap();
+        assert_eq!(
+            native_current.state().unwrap(),
+            source_current.state().unwrap()
+        );
+        // Adapt only a Source-proven fresh reference to the native serializer.
+        // A Source-stale reference keeps its exact original bytes below.
+        character.state_json = native_current.state_json;
+    }
     let adventure =
         AdventureSession::from_snapshot(&snapshot, character.id, case["Now"].as_i64().unwrap())
             .unwrap();
@@ -230,7 +264,7 @@ fn actual_csharp_ordinary_three_card_service_independent_sql_stages() {
     let service_cases = source["Game"]["OrdinaryThreeCardClaim"]["ServiceCases"]
         .as_array()
         .unwrap();
-    assert_eq!(service_cases.len(), 4);
+    assert_eq!(service_cases.len(), 7);
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
     let store = store();
@@ -244,11 +278,23 @@ fn actual_csharp_ordinary_three_card_service_independent_sql_stages() {
         mut input_split,
         mut second_mail_failure,
         mut shared_projection,
-    ) = (0, 0, 0, 0, 0, 0, 0, 0);
+        mut raw_conflicts,
+    ) = (0, 0, 0, 0, 0, 0, 0, 0, 0);
     for family in families.iter().chain(service_cases) {
         for case in family["Commands"].as_array().unwrap() {
             seed(&mut sql, &account, case);
             let initial = state(&store, &account, case);
+            let raw_witness = (36..=38).contains(&family["Variant"].as_i64().unwrap());
+            if raw_witness {
+                assert_eq!(case["SourceSelectedRawMatchesCurrent"], false);
+                assert!(
+                    !dof100_native_host::ordinary3_card_session::selected_matches_current(
+                        &initial.snapshot,
+                        &initial.character
+                    )
+                    .unwrap()
+                );
+            }
             let foreign = read_row(&mut sql, 60001);
             let id = initial.character.id;
             trigger(
@@ -291,6 +337,28 @@ fn actual_csharp_ordinary_three_card_service_independent_sql_stages() {
             );
             same_row(&result.state.character, &case["SelectedAfter"]);
             same_row(&read_row(&mut sql, id), &case["PhysicalAfterRow"]);
+            if raw_witness {
+                let selected: CharacterRecord =
+                    serde_json::from_value(case["Row"].clone()).unwrap();
+                let physical: CharacterRecord =
+                    serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+                assert_eq!(result.state.character.state_json, selected.state_json);
+                assert_eq!(read_row(&mut sql, id).state_json, physical.state_json);
+                assert_eq!(
+                    result.state.snapshot.revision,
+                    case["BeforeRevision"].as_i64().unwrap()
+                );
+                if family["Variant"] == 38 {
+                    assert_eq!(
+                        physical.state_json, selected.state_json,
+                        "old physical equality must not authorize current projected CAS"
+                    );
+                } else {
+                    assert_eq!(physical.state().unwrap(), selected.state().unwrap());
+                    assert_ne!(physical.state_json, selected.state_json);
+                }
+                raw_conflicts += 1;
+            }
             if family["Variant"] == 35 {
                 shared_projection += 1;
                 assert!(
@@ -434,14 +502,15 @@ fn actual_csharp_ordinary_three_card_service_independent_sql_stages() {
             count += 1;
         }
     }
-    assert_eq!((count, doc_fail, confirm_fail, asset_fail), (116, 2, 2, 4));
+    assert_eq!((count, doc_fail, confirm_fail, asset_fail), (125, 2, 2, 10));
     assert!(cache_split > 4);
     assert!(input_split > 0);
     assert_eq!(second_mail_failure, 1);
     assert_eq!(shared_projection, 3);
+    assert_eq!(raw_conflicts, 9);
     publication_failures(&store, &mut sql, &account, &source);
     println!(
-        "RUST_ORDINARY3_CARD_SERVICE_SQL_SOURCE_PASS commands=116 independent-assets-doc-confirm=true actual-source-revisions=true cache-same-revision-split={cache_split} split-inputs={input_split} second-mail-partial=1 shared-material-view=3 publisher-faults=4 choice-ack-failure=1"
+        "RUST_ORDINARY3_CARD_SERVICE_SQL_SOURCE_PASS commands=125 independent-assets-doc-confirm=true actual-source-revisions=true cache-same-revision-split={cache_split} split-inputs={input_split} second-mail-partial=1 shared-material-view=3 raw-cas-witnesses=9 publisher-faults=4 choice-ack-failure=1"
     );
 }
 

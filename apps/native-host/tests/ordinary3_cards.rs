@@ -12,6 +12,88 @@ fn document(value: &Value) -> Option<&Value> {
 }
 
 #[test]
+#[ignore = "original C71 exact StateJson CAS witnesses; GitHub Actions only"]
+fn actual_csharp_ordinary_three_card_raw_state_cas_witnesses() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let families = source["Game"]["OrdinaryThreeCardClaim"]["ServiceCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(families.len(), 7);
+    let mut count = 0;
+    for family in families
+        .iter()
+        .filter(|f| (36..=38).contains(&f["Variant"].as_i64().unwrap()))
+    {
+        for case in family["Commands"].as_array().unwrap() {
+            let selected: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+            let current: CharacterRecord =
+                serde_json::from_value(case["CurrentBeforeRow"].clone()).unwrap();
+            let physical: CharacterRecord =
+                serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+            let after: CharacterRecord =
+                serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+            let selected_after: CharacterRecord =
+                serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
+            let snapshot = NativeAccountSnapshot {
+                revision: case["BeforeRevision"].as_i64().unwrap(),
+                account: account.clone(),
+                characters: serde_json::from_value(case["SourceOwnerRoster"].clone()).unwrap(),
+                globals: case["BeforeWorld"].clone(),
+            };
+            assert_eq!(case["SourceSelectedRawMatchesCurrent"], false);
+            assert_ne!(selected.state_json, current.state_json);
+            assert!(
+                !dof100_native_host::ordinary3_card_session::selected_matches_current(
+                    &snapshot, &selected
+                )
+                .unwrap()
+            );
+            if family["Variant"] == 38 {
+                assert_eq!(physical.state_json, selected.state_json);
+                assert_ne!(current.state().unwrap(), selected.state().unwrap());
+            } else {
+                assert_eq!(physical.state().unwrap(), selected.state().unwrap());
+                assert_ne!(physical.state_json, selected.state_json);
+            }
+            assert_eq!(selected_after.state_json, selected.state_json);
+            assert_eq!(after.state_json, physical.state_json);
+            assert_eq!(case["BeforeRevision"], case["AfterRevision"]);
+            assert_eq!(case["BeforeWorld"], case["AfterWorld"]);
+            assert_eq!(
+                case["BeforeDocumentRevision"],
+                case["AfterDocumentRevision"]
+            );
+            assert_eq!(case["MailboxBefore"], case["MailboxAfter"]);
+            assert_eq!(case["CacheBefore"], case["CacheAfter"]);
+            assert_eq!(case["Frames"].as_array().unwrap().len(), 1);
+            let frame = STANDARD
+                .decode(case["Frames"][0].as_str().unwrap())
+                .unwrap();
+            let expected = encode_native_server_packet(
+                MessageKey {
+                    class: 1,
+                    opcode: 71,
+                },
+                u16::from_le_bytes(frame[11..13].try_into().unwrap()),
+                &dof100_native_host::ordinary3_settlement::card_rejection(22),
+                false,
+            )
+            .unwrap();
+            assert_eq!(frame, expected);
+            count += 1;
+        }
+    }
+    assert_eq!(count, 9);
+    println!(
+        "RUST_ORDINARY3_CARD_RAW_CAS_SOURCE_PASS commands=9 whitespace=3 escaped-key=3 zero-to-positive-pool=3 original-raw-rejection=true"
+    );
+}
+
+#[test]
 #[ignore = "actual C4/C7 retain GameSession references in solo card rounds; GitHub Actions only"]
 fn actual_csharp_ordinary_three_card_round_selection_identity() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();

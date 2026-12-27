@@ -16,7 +16,9 @@ Selected 与 SQL 物理行分别处理共享固定材料投影，禁止把 363..
 
 SQL 证明使用隔离 `RUST_CARD_TEST_DATABASE`，只接受 `dnf100_card_rust_` 加数字后缀，密码复用 `RUST_AUTH_TEST_PASSWORD`，源上限 512 MiB。以下 ignored tests 需要 Actions 顺序执行，不能共用 schema 并行：
 
-- `actual_csharp_ordinary_three_card_service_independent_sql_stages`：原 32 family/100 命令保持，另 4 个 ServiceCases 提供原 Reserve 产生的双队列、第二封文档失败、确认失败重试、3033 正余额，共 116 条真实源命令；完整包、Selected/物理角色、世界和文档真实 revision、Runtime、双 payload、foreign/unrelated 守恒。额外验证发布中断与 C72 ACK 失败。标记 `RUST_ORDINARY3_CARD_SERVICE_SQL_SOURCE_PASS`。
+- `actual_csharp_ordinary_three_card_service_independent_sql_stages`：原 32 family/100 命令保持，另 7 个 ServiceCases 提供原 Reserve 产生的双队列、第二封文档失败、确认失败重试、3033 正余额，共 125 条真实源命令；完整包、Selected/物理角色、世界和文档真实 revision、Runtime、双 payload、foreign/unrelated 守恒。额外验证发布中断与 C72 ACK 失败。标记 `RUST_ORDINARY3_CARD_SERVICE_SQL_SOURCE_PASS`。
 - `actual_csharp_ordinary_three_card_service_choice_timeout_exit_sql`：24 个原 C72/自动/退出补领用例逐帧与完整 SQL/运行时比较，3 个返回保留完整原 C42 尾包供主机继续。标记 `RUST_ORDINARY3_CARD_FLOW_SQL_SOURCE_PASS`。
 
 Source 仍使用原 CardClaimOracle/FlowOracle，新增真实 world/document revision；原 Cases32 与全部既有纯对照保持。ServiceCases 属于相同卡牌存档边界。编译、测试、Clippy 和实际 SQL 执行仅在 GitHub Actions。
+
+原 CommitCharacterState 的 CAS 仅按 id/account 和当前运行时 StateJson 原串比较，不按 JSON 值或旧物理行放行。selected_matches_current 是共享精确守卫。新增三组真实 SaveRosterRow/同账号余额提交见证（空白、escaped gold 键、零池转正池）保留旧 Selected，9 条原 C71 均拒绝且角色、世界、文档零写。SQL fixture 只在 SourceSelectedRawMatchesCurrent=true 时将已证实新鲜的源引用转为本机投影编码；stale 输入始终保持原串。独立 ignored test actual_csharp_ordinary_three_card_raw_state_cas_witnesses，标记 RUST_ORDINARY3_CARD_RAW_CAS_SOURCE_PASS。

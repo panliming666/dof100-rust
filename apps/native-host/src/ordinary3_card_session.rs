@@ -69,6 +69,22 @@ pub struct CardSessionResult {
 fn fault(stage: CardStage, error: StoreError) -> CardServiceFault {
     CardServiceFault { stage, error }
 }
+/// Source CAS compares the exact current runtime StateJson for id/account.
+/// Value-equivalent whitespace or escaped keys are not interchangeable.
+pub fn selected_matches_current(
+    snapshot: &crate::store::NativeAccountSnapshot,
+    selected: &crate::store::CharacterRecord,
+) -> Result<bool, StoreError> {
+    let Some(current) = snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == selected.id && row.account_id == selected.account_id)
+    else {
+        return Ok(false);
+    };
+    let view = crate::selection_switch::source_selected_runtime(snapshot, current)?;
+    Ok(view.state_json == selected.state_json)
+}
 fn publish<P>(
     result: &mut CardSessionResult,
     stage: CardStage,
@@ -207,12 +223,14 @@ where
         CardCommandAction::ExitFree => CardAssetAction::Exit,
         CardCommandAction::ResumeMail => unreachable!(),
     };
-    let current = original
+    if !original
         .snapshot
         .characters
         .iter()
-        .find(|r| r.id == original.character.id && r.account_id == original.character.account_id)
-        .ok_or_else(|| fault(CardStage::Guard, StoreError::InvalidRecord))?;
+        .any(|r| r.id == original.character.id && r.account_id == original.character.account_id)
+    {
+        return Err(fault(CardStage::Guard, StoreError::InvalidRecord));
+    }
     if original.snapshot.account.id != original.character.account_id {
         return Err(fault(CardStage::Guard, StoreError::InvalidRecord));
     }
@@ -243,15 +261,8 @@ where
     let first = plan(false, false, clock(), random)?;
     let matches =
         if first.grant.asset_candidate.is_some() || first.grant.reserve_candidate.is_some() {
-            let projected =
-                crate::selection_switch::source_selected_runtime(&original.snapshot, current)
-                    .map_err(|e| fault(CardStage::Guard, e))?;
-            let selected = original
-                .character
-                .state()
-                .map_err(|e| fault(CardStage::Guard, e))?;
-            selected == current.state().map_err(|e| fault(CardStage::Guard, e))?
-                || selected == projected.state().map_err(|e| fault(CardStage::Guard, e))?
+            selected_matches_current(&original.snapshot, &original.character)
+                .map_err(|e| fault(CardStage::Guard, e))?
         } else {
             true
         };
@@ -362,25 +373,9 @@ where
     initialize_auction_cache(store, &mut result.state)
         .map_err(|e| fault(CardStage::MailLoad, e))?;
     publish(result, CardStage::MailLoad, Vec::new(), publisher)?;
-    let current = result
-        .state
-        .snapshot
-        .characters
-        .iter()
-        .find(|r| r.id == row.id)
-        .ok_or_else(|| fault(CardStage::MailConfirm, StoreError::InvalidRecord))?;
-    let current_view =
-        crate::selection_switch::source_selected_runtime(&result.state.snapshot, current)
-            .map_err(|e| fault(CardStage::MailConfirm, e))?;
     let state = row.state().map_err(|e| fault(CardStage::MailConfirm, e))?;
-    if state
-        != current
-            .state()
-            .map_err(|e| fault(CardStage::MailConfirm, e))?
-        && state
-            != current_view
-                .state()
-                .map_err(|e| fault(CardStage::MailConfirm, e))?
+    if !selected_matches_current(&result.state.snapshot, &row)
+        .map_err(|e| fault(CardStage::MailConfirm, e))?
     {
         return Ok(());
     }
