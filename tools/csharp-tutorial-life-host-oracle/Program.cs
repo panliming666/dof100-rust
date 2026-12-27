@@ -60,7 +60,7 @@ foreach(string mode in modes){
             state["adventure_item_expiry"]=expiry;state["life_fixture_unrelated"]=new JsonObject{["keep"]="原物品以外元数据",["number"]=19};
         }
         state["inventory"]=JsonSerializer.SerializeToNode(bag.Select(i=>new long[]{i.Slot,i.ItemId,i.Count}).ToList());
-        rows.Add((CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),row.Level])??throw new InvalidDataException("Source tutorial asset setup"));
+        rows.Add((CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString()])??throw new InvalidDataException("Source tutorial asset setup"));
     }
 }
 if(store.AddInventoryItem("old",roles["old"][0].Id,3037,10).Row==null)throw new InvalidDataException("Actual source positive fixed pool setup");
