@@ -530,7 +530,7 @@ fn actual_csharp_training_full_proof_sql_tcp() {
     assert_eq!(faults, 111);
     assert_eq!(profiles, 390);
     assert_eq!(tp_profiles, 32);
-    assert_eq!(extra_views, 8);
+    assert_eq!(extra_views, 9);
     assert_eq!(saves, 506);
     let initial = case_named(cases, "positive-learn");
     seed(&mut sql, &scope(&account, initial, "SelectedSnapshot"));

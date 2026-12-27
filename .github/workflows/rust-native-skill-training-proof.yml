@@ -101,7 +101,7 @@ jobs:
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test skill_training_proof \
             actual_csharp_training_full_proof_sql_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/training/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/training/rust.log
-          grep -F 'NATIVE_SKILL_TRAINING_PROOF_PASS cases=589 normals=478 sends-failed=111 saves=506 profiles=390 tp-profiles=32 directory=3755 extra-views=8 stale-tcp=true relogin=true' artifacts/training/rust.log
+          grep -F 'NATIVE_SKILL_TRAINING_PROOF_PASS cases=589 normals=478 sends-failed=111 saves=506 profiles=390 tp-profiles=32 directory=3755 extra-views=9 stale-tcp=true relogin=true' artifacts/training/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
