@@ -45,6 +45,8 @@ struct Services {
     config: NativeGameConfig,
     stop: Arc<AtomicBool>,
     online: Mutex<BTreeMap<u16, u32>>,
+    /// The original dispatcher serializes commands across all game sessions.
+    command_gate: Mutex<()>,
 }
 struct PeerOwnership<'a> {
     online: &'a Mutex<BTreeMap<u16, u32>>,
@@ -91,6 +93,7 @@ impl NativeGameServer {
             config,
             stop: Arc::clone(&stop),
             online: Mutex::new(BTreeMap::new()),
+            command_gate: Mutex::new(()),
         });
         let handle = thread::spawn(move || {
             let peers = AtomicU32::new(0);
@@ -509,6 +512,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         owner_snapshot: None,
         rest_cache: None,
     };
+    let mut command_guard = None;
     let result = (|| -> io::Result<()> {
         let mut post_dispatch: Option<DispatchPost> = None;
         loop {
@@ -528,6 +532,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     &post.body,
                     post.now,
                 )?;
+                command_guard.take();
             }
             if services.stop.load(Ordering::Acquire) {
                 break;
@@ -568,6 +573,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             };
             stream.set_read_timeout(Some(Duration::from_millis(500)))?;
             let now = services.clock.unix_millis()?;
+            command_guard = Some(
+                services
+                    .command_gate
+                    .lock()
+                    .map_err(|_| io::Error::other("native command gate"))?,
+            );
             post_dispatch = Some(DispatchPost {
                 opcode: packet.key.opcode,
                 body: packet.body.clone(),
@@ -1462,6 +1473,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         }
         Ok(())
     })();
+    drop(command_guard);
+    let _cleanup_guard = services
+        .command_gate
+        .lock()
+        .map_err(|_| io::Error::other("native command cleanup gate"))?;
     let cleanup = registered_rest_ids(&session, services)
         .and_then(|ids| leave_rest_ids(&mut session, services, &ids));
     result.and(cleanup)
