@@ -58,9 +58,9 @@ internal static class NativeEliteDeploymentOracle
                 4=>new EliteMember?[]{new(int.MaxValue,[]),null,null},
                 5=>new EliteMember?[3],_=>friends.Select(row=>(EliteMember?)new EliteMember(row.Id,[511,1,202])).ToArray()};
             var inputParty=new EliteParty(variant%8==6?0:variant%8==7?3:variant%2==0?1:2,inputMembers);
-            bool saveRejected=false,saved=false;try{saved=store.SaveEliteParty(owner,inputParty);}catch(Exception error)when(error is NullReferenceException or ArgumentException or JsonException){saveRejected=true;}
+            bool saveRejected=false,saveAccepted=false;try{saveAccepted=store.SaveEliteParty(owner,inputParty);}catch(Exception saveError)when(saveError is NullReferenceException or ArgumentException or JsonException){saveRejected=true;}
             var saveAfter=World(preview);
-            saveCases.Add(new{Name=$"elite-save-{variant}",Now=now,Account=account,Characters=rows.Where(row=>row.AccountId==owner.AccountId).ToArray(),Owner=owner,Party=inputParty,Globals=saveBefore,AfterGlobals=saveAfter,Saved=saved,Rejected=saveRejected,Changed=saveBefore.GetRawText()!=saveAfter.GetRawText()});
+            saveCases.Add(new{Name=$"elite-save-{variant}",Now=now,Account=account,Characters=rows.Where(row=>row.AccountId==owner.AccountId).ToArray(),Owner=owner,Party=inputParty,Globals=saveBefore,AfterGlobals=saveAfter,Saved=saveAccepted,Rejected=saveRejected,Changed=saveBefore.GetRawText()!=saveAfter.GetRawText()});
         }
         var readCases=new List<object>();
         for(int variant=0;variant<32;variant++){

@@ -1,6 +1,6 @@
-# 教程 C120 入口之后的 C37 加载缺口
+# 教程加载对齐状态与后续差距
 
-本批恢复 `C120 → BeginTutorialIfPendingAsync → C16` 的首批入场响应及 `DungeonSelect` 会话状态。实现提交 `e49584e6d0508621a51ec18c6bc8588097b8b25c` 已在 [Actions 52048608562](https://github.com/panliming666/dof100-rust/actions/runs/52048608562) 全部通过并合入 dev：15 项指定测试各实际执行1项，完整 TCP 为186组历史档案、203次进城、34619帧。本文件记录后续 C37/C45 及教程运行开发项；这些路由仍待实现。全部编译、测试、数据库和网络回归均在 Actions 执行，本地仅源码读改、格式化和证据读取。
+当前 dev 为 `b759b5383671bf56523dd29f11aa88a1d20eec13`，经 [Actions 52057357257](https://github.com/panliming666/dof100-rust/actions/runs/52057357257) 27项指定专项各实际执行1项全部通过。C120→C16→C37、教程C45、C143药剂、C39经验/磨损/金币和C42返回已接入；完整TCP为204组档案、222次进城、39944帧。126个完成谓词、36个C42事务、20个金币事务以及回滚/零写/归属隔离均已验证。本文保留原始源行为说明，末尾清单需结合最新状态阅读；C46/C117、死亡复活、跨100级完整派发与普通3仍在整合分支执行后续门禁。全部编译、测试、数据库和网络回归均在Actions，本地只读改源码、格式化及读取证据。
 
 固定对照为 `panliming666/dof100` 的 `dev` 提交 `68d38fbd5e2a26e6cbef6a500325a27299ddac1f`。以下文件位置均相对于 `100CN/02-开发源码/精灵的诗歌/src/FreshRoot/`。
 
@@ -8,7 +8,7 @@
 
 `GameServer.Tutorials.cs:67` 的 `BeginTutorialIfPendingAsync` 在同账号已选角、`Selected` 或 `Town`、教程未完成时，先发 `1:15 [1,1,0]`、`0:27 Z(47)`，再实际调度 C16。C16 完成后是 `DungeonSelect`，已发地下城资料、N28/N29、疲劳和 N120；这不等于已经完成加载。
 
-当前 Rust `apps/native-host/src/game.rs` 已有 C120、`tutorial_runtime` 和 C143 路由，尚无 C37 或 C45 分支。C37 是进入源服务器 `Dungeon` 状态的下一条命令。它沿用 C16 已选中的地下城、地图、角色和入场时刻，不重新选择路线，不再次支付入场费用，也不重新扣除教程疲劳。
+当前Rust使用单一 `room_loading::RoomRuntime`，C37/C45已接入并通过真实TCP和存档对照。C37沿用C16的地下城、地图、角色和可信入场时刻，不再次支付入场费用或扣教程疲劳；C45按原教程分支处理访问/击杀历史和回房缓存。
 
 ## C37 的入口边界
 
