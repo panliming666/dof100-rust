@@ -571,6 +571,7 @@ fn worn_update(state: &Value, part: i32, item: u32) -> Result<Vec<u8>, StoreErro
 fn combat_wear(
     row: &CharacterRecord,
     entropy: CombatEntropy,
+    now: i64,
 ) -> Result<(CharacterRecord, Vec<EntryPacket>), StoreError> {
     if entropy.weapon_roll >= CombatEntropy::WEAPON_ROOMS
         || entropy.armor_roll >= CombatEntropy::ARMOR_ROOMS
@@ -632,6 +633,7 @@ fn combat_wear(
     for &(part, _, value) in &changes {
         next["durability"][(65536 + part).to_string()] = json!(value);
     }
+    let next = crate::skill_switch_projection::prune_missing_on_commit(row, &next, now)?;
     let mut after = row.clone();
     after.state_json = next.to_string();
     let packets = changes
@@ -642,7 +644,8 @@ fn combat_wear(
 }
 
 /// First ordinary tutorial combat scope: current owner, original tutorial route,
-/// default activity configuration, no active quest objectives or devil service.
+/// default activity configuration and no devil service. Retained quests have
+/// no matching objectives in these original tutorial placements.
 /// The existing entry admission enforces the corresponding account boundary.
 pub fn plan39(
     snapshot: &NativeAccountSnapshot,
@@ -816,7 +819,7 @@ pub fn plan39(
         && !runtime.settlement_started
         && !runtime.settlement_published
     {
-        let (after, packets) = combat_wear(&result.character, entropy)?;
+        let (after, packets) = combat_wear(&result.character, entropy, now)?;
         result.character = after;
         result.packets.extend(packets);
     }
