@@ -316,11 +316,14 @@ where
         .as_ref()
         .map(|r| (r.published_free.clone(), r.published_paid.clone()));
     let mut runtime = plan.grant.runtime;
-    if let Some(round) = runtime.cards.round.as_mut()
-        && let Some(before) = original.runtime.cards.round.as_ref()
-    {
-        round.published_free = before.published_free.clone();
-        round.published_paid = before.published_paid.clone();
+    if let Some(round) = runtime.cards.round.as_mut() {
+        if let Some(before) = original.runtime.cards.round.as_ref() {
+            round.published_free = before.published_free.clone();
+            round.published_paid = before.published_paid.clone();
+        } else {
+            round.published_free.clear();
+            round.published_paid.clear();
+        }
     }
     result.state.character = plan.grant.character;
     result.state.runtime = runtime;
@@ -337,6 +340,9 @@ where
         let exit = packet.class == 1
             && packet.opcode == 72
             && packet.body.get(..2) == Some([1, 1].as_slice());
+        if owners && let Some(round) = result.state.runtime.cards.round.as_mut() {
+            round.begin_owner_publication(result.state.character.id);
+        }
         publish(result, CardStage::CorePacket, vec![packet], publisher)?;
         if owners {
             if let (Some(round), Some((free, paid))) = (

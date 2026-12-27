@@ -426,7 +426,10 @@ where
             final_maps
         });
     for packet in plan.packets {
-        let owner = packet.class == 1 && packet.opcode == 71;
+        let owner = packet.class == 1 && packet.opcode == 71 && packet.body.first() == Some(&1);
+        if owner && let Some(round) = result.state.ordinary.runtime.cards.round.as_mut() {
+            round.begin_owner_publication(result.state.ordinary.character.id);
+        }
         publish(
             result,
             CardDispatchStage::Ui,

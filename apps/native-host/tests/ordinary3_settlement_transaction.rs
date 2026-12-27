@@ -628,10 +628,11 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
         .as_array()
         .unwrap();
     let meta = &source["Game"]["OrdinaryThreeCardUi"]["Metadata"];
-    assert_eq!(cases.len(), 7);
+    assert_eq!(cases.len(), 10);
     let store = store();
     let mut db = sql();
     let (mut caught_revive, mut direct_failure) = (0, 0);
+    let mut mastery_boundaries = Vec::new();
     for case in cases {
         assert_eq!(case["TransportException"], "System.IO.IOException");
         assert_eq!(case["FailedWriteAttempts"], 1);
@@ -646,16 +647,29 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
             serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
         let expected_physical: CharacterRecord =
             serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+        let eligible = case["MasteryEligible"].as_bool().unwrap();
+        let seed = case["Seed"].as_u64().unwrap();
+        assert_eq!(eligible, seed == 5, "{}", case["Name"]);
         if expected.level == 100 {
+            mastery_boundaries.push((eligible, failed));
+        }
+        assert_eq!(case["MasteryAuthorityBefore"], case["MasteryBefore"]);
+        if eligible {
+            assert_eq!(expected.level, 100);
             assert!(
                 case["MasteryAuthorityAfter"].as_u64().unwrap()
-                    > case["MasteryBefore"].as_u64().unwrap()
+                    > case["MasteryAuthorityBefore"].as_u64().unwrap(),
+                "an eligible max-level role retains committed mastery at {failed}"
             );
             if failed == 34 {
                 assert_eq!(case["MasteryAfter"], case["MasteryBefore"]);
             } else {
                 assert_eq!(case["MasteryAfter"], case["MasteryAuthorityAfter"]);
             }
+        } else {
+            assert_eq!(case["MasteryAuthorityBefore"], 0);
+            assert_eq!(case["MasteryAuthorityAfter"], 0);
+            assert_eq!(case["MasteryAfter"], 0);
         }
         let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
         let command = command(&body, case);
@@ -760,9 +774,21 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
             case["Name"], case["AfterRuntime"], case["Frames"]
         );
     }
-    assert_eq!((caught_revive, direct_failure), (1, 6));
+    assert_eq!((caught_revive, direct_failure), (1, 9));
+    mastery_boundaries.sort_unstable();
+    assert_eq!(
+        mastery_boundaries,
+        vec![
+            (false, 34),
+            (false, 35),
+            (false, 37),
+            (true, 34),
+            (true, 35),
+            (true, 37)
+        ]
+    );
     println!(
-        "NATIVE_ORDINARY3_SETTLEMENT_PUBLISH_TRANSACTION_PASS cases={} caught-revive={caught_revive} direct-failure={direct_failure} all-EXP-saves=7 original-IOException=true no-rollback-of-prior-save=true",
+        "NATIVE_ORDINARY3_SETTLEMENT_PUBLISH_TRANSACTION_PASS cases={} caught-revive={caught_revive} direct-failure={direct_failure} all-EXP-saves=10 eligible-and-ineligible-mastery=true original-IOException=true no-rollback-of-prior-save=true",
         cases.len()
     );
 }

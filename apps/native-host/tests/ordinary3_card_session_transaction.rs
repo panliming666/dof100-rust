@@ -736,17 +736,23 @@ fn publication_failures(
         assert!(stopped && result.close_transport && result.failure.is_some());
         assert!(!result.town_exit_requested);
         assert!(result.state.runtime.cards.free_card_claimed);
+        let before_round = before_cards.round.as_ref().unwrap();
+        let after_round = result.state.runtime.cards.round.as_ref().unwrap();
+        let mut expected_free = before_round.published_free.clone();
+        let mut expected_paid = before_round.published_paid.clone();
+        if failure == 3 {
+            // Source inserts both viewer buckets immediately before C71.
+            // The failed write must not advance either set with new owners.
+            expected_free.entry(id).or_default();
+            expected_paid.entry(id).or_default();
+        }
         assert_eq!(
-            result
-                .state
-                .runtime
-                .cards
-                .round
-                .as_ref()
-                .unwrap()
-                .published_free,
-            before_cards.round.as_ref().unwrap().published_free,
-            "failed ACK never adopts published ownership"
+            after_round.published_free, expected_free,
+            "failed ACK never adopts new free ownership"
+        );
+        assert_eq!(
+            after_round.published_paid, expected_paid,
+            "failed ACK never adopts new paid ownership"
         );
         let physical = read_row(sql, id);
         let saved = store.account_snapshot(&account.id).unwrap();
