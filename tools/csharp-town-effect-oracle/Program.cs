@@ -32,7 +32,7 @@ int day=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|Bind
 
 var roles=new Dictionary<string,CharRow>();var slotMap=new Dictionary<uint,ushort>();
 uint[] items=[10002625,2680401,2680415,7576,10000113,10000114];
-foreach(string owner in new[]{"actor","visible","far","private","faulta","faultb","faultc"})
+foreach(string owner in new[]{"actor","visible","far","private","faulta","faultb","faultc","healthy"})
 {
     if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("Source account");
     var row=store.CreateCharacter(owner,$"烟火{roles.Count:D2}",0,0,0)??throw new InvalidDataException("Source role");
@@ -72,7 +72,7 @@ var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
-var sessions=new List<object>();var cases=new List<object>();var boundaries=new List<object>();object? reset=null;
+var sessions=new List<object>();var cases=new List<object>();var boundaries=new List<object>();object? reset=null;var peerCases=new List<object>();
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 void Sql(string statement){using var conn=new MySqlConnection(connection);conn.Open();using var cmd=new MySqlCommand(statement,conn);cmd.ExecuteNonQuery();}
 async Task<NativeClient> Open(string account,string label)
@@ -184,11 +184,55 @@ try{
         boundaries.Add(new{Account=owner,Role=roles[owner].Id,Index=fail,Body=req,Before=prior,After=post,Frames=stream.Successful.ToArray(),FailedFrame=stream.FailedFrame,Ready=ready,Tick=tick,End=end});
         unregister.Invoke(game,[sess]);
     }
+    // Reuse a real reconnected actor, two same-screen viewers, and real
+    // private/different-area observers. Prove the target's writer fails while
+    // the authoritative C251 transaction is blocked, rather than simulating
+    // a receipt or merely disconnecting a viewer before the command.
+    await Select(back,"actor");await back.Exchange(36,Area(0));foreach(var p in viewers.Values)await p.Probe();
+    var healthy=await Open("healthy","healthy");viewers["healthy"]=healthy;await Select(healthy,"healthy");await healthy.Exchange(36,Area(0));
+    foreach(var p in viewers.Values)await p.Probe();await back.Probe();
+    async Task PeerCase(string name,uint item,bool failTarget){
+        await Age("actor",item);var prior=Capture();var req=Req(item);byte[][] frames;bool blocked=false;
+        if(failTarget){
+            Trigger(id,true);
+            try{
+                var command=back.Exchange(251,req);
+                await WaitBlocked();blocked=true;
+                var target=viewers["visible"];
+                // The original target command is waiting at the serialized
+                // dispatch gate, so TCP teardown cannot unregister it early.
+                using(var token=new CancellationTokenSource(TimeSpan.FromSeconds(5)))await target.Send(637,[],token.Token);
+                await Task.Delay(100);
+                target.Client.Client.LingerState=new LingerOption(true,0);target.Dispose();viewers.Remove("visible");
+                frames=await command;
+            }finally{Sql("DROP TRIGGER effect_fault");}
+            await WaitOffline(roles["visible"].Id);
+            string logText=File.ReadAllText(Path.Combine(dir,"town-effect-source-log","log","server.log"));
+            if(!logText.Contains("native-send-disconnected opcode=219 account=visible")||!logText.Contains($"native-peer-delivery-failed opcode=219 char={roles["visible"].Id} origin={id}"))throw new InvalidDataException("Actual original peer N219 transport failure absent");
+        }else frames=await back.Exchange(251,req);
+        if(!frames.Any(f=>f[0]==1&&Opcode(f)==251&&f[16]==1)||!online.ContainsKey(id)||!online.ContainsKey(roles["healthy"].Id))throw new InvalidDataException("Source owner/healthy peer not live");
+        // Failed peer retirement may append presence-only N2/N6/N24 to
+        // the origin. Retain those frames separately; C251 receipt exactly
+        // ACK251 -> N219 -> N14, and all peer N219 are individually fenced.
+        var receipt=frames.Where(f=>Opcode(f) is 251 or 219 or 14).ToArray();
+        if(!receipt.Select(Opcode).SequenceEqual(new ushort[]{251,219,14}))throw new InvalidDataException("Source C251 receipt order");
+        var actualPeers=new Dictionary<string,byte[][]>();
+        foreach(var v in viewers){var f=Effects(await v.Value.Probe());int n=v.Key is "visible" or "healthy"?1:0;if(f.Length!=n||n==1&&!f[0].AsSpan(16).SequenceEqual(receipt[1].AsSpan(16)))throw new InvalidDataException("Source peer exact receipt "+v.Key);actualPeers[v.Key]=f;}
+        if(failTarget&&online.ContainsKey(roles["visible"].Id))throw new InvalidDataException("Failed peer retained");
+        var post=Capture();peerCases.Add(new{Name=name,Role=id,Target=roles["visible"].Id,Body=req,Before=prior,After=post,Frames=receipt,AllFrames=frames,Peer=actualPeers,Failed=failTarget,Blocked=blocked,TargetOnline=online.ContainsKey(roles["visible"].Id),HealthyOnline=online.ContainsKey(roles["healthy"].Id)});
+    }
+    await PeerCase("before-peer-failure",10000113,false);
+    await PeerCase("actual-peer-rst",10000114,true);
+    var returned=await Open("visible","visible-return");viewers["visible"]=returned;await Select(returned,"visible");await returned.Exchange(36,Area(0));foreach(var p in viewers.Values)await p.Probe();await back.Probe();
+    await PeerCase("new-peer-receives",10002625,false);
+    await back.Exchange(7,[]);
+
 }
 finally{foreach(var v in viewers.Values)v.Dispose();auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=20||boundaries.Count!=3||reset==null)throw new InvalidDataException("Incomplete source effect cases "+cases.Count);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Boundaries=boundaries,Reset=reset,Slots=slotMap,Complete=true}));
+if(cases.Count!=20||boundaries.Count!=3||peerCases.Count!=3||reset==null)throw new InvalidDataException("Incomplete source effect cases "+cases.Count);
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Boundaries=boundaries,Reset=reset,PeerCases=peerCases,Slots=slotMap,Complete=true}));
 Console.WriteLine("CSHARP_TOWN_EFFECT_PASS cases=20 boundaries=3 reset=1");
+Console.WriteLine("CSHARP_TOWN_EFFECT_PEER_PASS cases=3 real-peer-N219-failure=1");
 sealed class FaultStream(int fail):MemoryStream
 {
     int at;public byte[]? FailedFrame{get;private set;} public List<byte[]> Successful{get;}=new();

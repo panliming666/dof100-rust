@@ -98,8 +98,10 @@ jobs:
           export RUST_TOWN_EFFECT_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-town-effect-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_TOWN_EFFECT_JSON" 2>&1 | tee "$evidence/source.log"
           grep -F 'CSHARP_TOWN_EFFECT_PASS cases=20 boundaries=3 reset=1' "$evidence/source.log"
+          grep -F 'CSHARP_TOWN_EFFECT_PEER_PASS cases=3 real-peer-N219-failure=1' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test town_effect --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
           grep -F 'NATIVE_TOWN_EFFECT_PASS cases=20 boundaries=3 reset=1' "$evidence/rust.log"
+          grep -F 'NATIVE_TOWN_EFFECT_PEER_PASS cases=3 real-peer-N219-failure=1' "$evidence/rust.log"
 
 
 
@@ -166,7 +168,23 @@ jobs:
           for a,b in zip(src['Boundaries'],rust['Boundaries']):
               assert a['Index']==b['Index'] and a['Account']==b['Account']
               assert payloads(a['Frames'])==payloads(b['Frames']) and wire(a['FailedFrame'])==wire(b['FailedFrame'])
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':20,'boundaries':3,'reset':1,'scope':'six pure C251 effect items in ordinary scene; excludes Joust reward effects','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          for d in (src,rust):
+              assert [e['Name'] for e in d['PeerCases']]==['before-peer-failure','actual-peer-rst','new-peer-receives']
+              for i,e in enumerate(d['PeerCases']):
+                  debit(e,actor)
+                  w=payloads(e['Frames'])
+                  assert [op(x) for x in w]==[251,219,14]
+                  assert e['Failed']==e['Blocked']==(i==1) and e['TargetOnline']==(i!=1) and e['HealthyOnline']
+                  assert set(e['Peer'])==({'healthy','far','private'} if i==1 else {'healthy','visible','far','private'})
+                  for peer,p in e['Peer'].items():assert payloads(p)==([w[1]] if peer in ('healthy','visible') else [])
+                  extra=[op(x) for x in payloads(e['AllFrames']) if op(x) not in (251,219,14)]
+                  assert set(extra)<=({2,6,24} if i==1 else set()),(e['Name'],extra)
+          assert [e['FailedCount'] for e in rust['PeerCases']]==[0,1,1]
+          for a,b in zip(src['PeerCases'],rust['PeerCases']):
+              assert (a['Name'],a['Body'],a['Target'])==(b['Name'],b['Body'],b['Target'])
+              assert payloads(a['Frames'])==payloads(b['Frames'])
+              for peer,p in a['Peer'].items():assert payloads(p)==payloads(b['Peer'][peer])
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':20,'boundaries':3,'reset':1,'peer_cases':3,'real_peer_failure':1,'scope':'six pure C251 effect items in ordinary scene and actual target N219 failure; excludes Joust reward effects','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
           paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_TOWN_EFFECT_INDEPENDENT_PASS',proof)
           PY

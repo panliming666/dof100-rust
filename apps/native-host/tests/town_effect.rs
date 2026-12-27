@@ -533,17 +533,97 @@ fn source_town_effect() {
         boundaries.push(json!({"Account":owner,"Role":row.id,"Index":index,"Body":e["Body"],"Before":before,"After":after,"Frames":enc(&frames),"FailedFrame":STANDARD.encode(failed),"Ready":tick+100,"Tick":tick,"End":tick,"PeersCalled":peers_called}));
         drop(q);
     }
+    select(&mut back, 0);
+    back.exchange(36, &area(0, 622, 196));
+    for p in viewers.values_mut() {
+        p.probe();
+    }
+    let mut healthy = connect(auth_addr, game_addr, session(&source, "healthy"));
+    select(&mut healthy, 0);
+    healthy.exchange(36, &area(0, 622, 196));
+    viewers.insert("healthy".to_owned(), healthy);
+    for p in viewers.values_mut() {
+        p.probe();
+    }
+    back.probe();
+    assert_eq!(game.peer_delivery_failures(), 0);
+    let mut peer_cases = Vec::new();
+    for e in source["PeerCases"].as_array().unwrap() {
+        let name = e["Name"].as_str().unwrap();
+        if name == "new-peer-receives" {
+            let mut returned = connect(auth_addr, game_addr, session(&source, "visible-return"));
+            select(&mut returned, 0);
+            returned.exchange(36, &area(0, 622, 196));
+            viewers.insert("visible".to_owned(), returned);
+            for p in viewers.values_mut() {
+                p.probe();
+            }
+            back.probe();
+        }
+        clock.tick.fetch_add(10_001, Ordering::SeqCst);
+        let before = snapshot(&mut sql);
+        let failure = e["Failed"] == true;
+        let mut blocked = false;
+        let all_frames = if failure {
+            trigger(&mut sql, id, true);
+            back.send(251, &decode(&e["Body"]));
+            back.send(637, &[]);
+            for _ in 0..150 {
+                let count:Option<u64>=sql.query_first("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE STATE='User sleep' AND DB=DATABASE()").unwrap();
+                if count.unwrap_or(0) > 0 {
+                    blocked = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(blocked);
+            let mut target = viewers.remove("visible").unwrap();
+            target.send(637, &[]);
+            std::thread::sleep(Duration::from_millis(100));
+            let socket = socket2::Socket::from(target.stream);
+            socket.set_linger(Some(Duration::ZERO)).unwrap();
+            drop(socket);
+            let frames = back.until_barrier();
+            sql.query_drop("DROP TRIGGER effect_fault").unwrap();
+            assert_eq!(
+                game.peer_delivery_failures(),
+                1,
+                "actual N219 failed target was retired, not the origin"
+            );
+            std::thread::sleep(Duration::from_millis(300));
+            frames
+        } else {
+            back.exchange(251, &decode(&e["Body"]))
+        };
+        let frames: Vec<_> = all_frames
+            .iter()
+            .filter(|f| matches!(op(f), 251 | 219 | 14))
+            .cloned()
+            .collect();
+        compare(&frames, &e["Frames"], name);
+        let peers = peer_frames(&mut viewers, &e["Peer"]);
+        back.probe();
+        assert_eq!(
+            game.peer_delivery_failures(),
+            u32::from(name != "before-peer-failure")
+        );
+        let after = snapshot(&mut sql);
+        peer_cases.push(json!({"Name":name,"Role":id,"Target":e["Target"],"Body":e["Body"],"Before":before,"After":after,"Frames":enc(&frames),"AllFrames":enc(&all_frames),"Peer":peers,"Failed":failure,"Blocked":blocked,"TargetOnline":viewers.contains_key("visible"),"HealthyOnline":viewers.contains_key("healthy"),"FailedCount":game.peer_delivery_failures()}));
+    }
+    back.exchange(7, &[]);
+    assert_eq!(peer_cases.len(), 3);
     drop(viewers);
     drop(back);
     drop(game);
     drop(auth);
     assert_eq!(cases.len(), 20);
     assert_eq!(boundaries.len(), 3);
-    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Boundaries":boundaries,"Reset":reset});
+    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Boundaries":boundaries,"Reset":reset,"PeerCases":peer_cases});
     std::fs::write(
         std::env::var("RUST_TOWN_EFFECT_EVIDENCE").unwrap(),
         serde_json::to_vec(&evidence).unwrap(),
     )
     .unwrap();
     println!("NATIVE_TOWN_EFFECT_PASS cases=20 boundaries=3 reset=1");
+    println!("NATIVE_TOWN_EFFECT_PEER_PASS cases=3 real-peer-N219-failure=1");
 }
