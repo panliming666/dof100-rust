@@ -254,6 +254,8 @@ jobs:
           require_marker CSHARP_SELECTION_RECONNECT_LANDING_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_RECONNECT_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_session_transaction actual_csharp_selection_cold_arad_native_tcp selection-arad-cold-tcp NATIVE_SELECTION_ARAD_COLD_TCP_CSHARP_PASS
+          parity selection_session_transaction actual_csharp_selection_cold_arad_clean_relogin_tcp selection-arad-cold-clean-relogin-tcp NATIVE_SELECTION_ARAD_COLD_CLEAN_RELOGIN_TCP_CSHARP_PASS
+          require_marker CSHARP_SELECTION_ARAD_COLD_CLEAN_RELOGIN_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_STALE_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS
