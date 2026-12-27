@@ -1279,7 +1279,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             }
             poll_ordinary_card_locked(&mut writer, &mut session, services)?;
             match packet.key.opcode {
-                71 | 72 if session.selected.is_none() => {
+                // C4/C7 retain card round identity but C7 clears the active
+                // dungeon. The original generic card selector still emits
+                // its full inactive C71 rejection; C72 remains silent. Never
+                // run the previous grant through a newly selected role.
+                71 | 72
+                    if session.selected.is_none() || session.room_runtime.phase != "Dungeon" =>
+                {
                     for packet in
                         crate::ordinary3_cards::unselected_packets(packet.key.opcode).map_err(db)?
                     {
