@@ -54,15 +54,15 @@ fn http(address: SocketAddr, body: &[u8]) -> Vec<u8> {
     stream.read_to_end(&mut response).unwrap();
     response
 }
-fn frame(stream: &mut TcpStream) -> Vec<u8> {
+fn frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     let mut header = [0u8; 16];
-    stream.read_exact(&mut header).unwrap();
+    stream.read_exact(&mut header)?;
     let size = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
     assert!((16..=1_048_576).contains(&size));
     let mut frame = vec![0u8; size];
     frame[..16].copy_from_slice(&header);
-    stream.read_exact(&mut frame[16..]).unwrap();
-    frame
+    stream.read_exact(&mut frame[16..])?;
+    Ok(frame)
 }
 fn closed(stream: &mut TcpStream, stage: &str) {
     let mut byte = [0];
@@ -76,12 +76,31 @@ fn closed(stream: &mut TcpStream, stage: &str) {
         other => panic!("original C4 close boundary {stage}: {other:?}"),
     }
 }
-fn compare(stream: &mut TcpStream, source: &Value, stage: &str, index: usize) -> usize {
+fn compare(
+    stream: &mut TcpStream,
+    source: &Value,
+    stage: &str,
+    index: usize,
+    store: &NativeMysqlStore,
+    owner: &str,
+) -> usize {
     let frames = source.as_array().unwrap();
     for (n, expected) in frames.iter().enumerate() {
+        let expected = bytes(expected);
+        let actual=frame(stream).unwrap_or_else(|error| {
+            let snapshot=store.account_snapshot(owner).unwrap();
+            let rows=snapshot.characters.iter().map(|row| {
+                let state=row.state().unwrap();
+                let guard=dof100_native_host::town_entry::validate_ordinary_entry_character_with_switch(row);
+                serde_json::json!({"id":row.id,"fatigue":state["fatigue"],"limit":state["fatigue_limit"],
+                    "gm_room_fatigue":state["gm_room_fatigue"],"solo_black_diamond":state["solo_black_diamond"],
+                    "ordinary_entry_guard":format!("{guard:?}")})
+            }).collect::<Vec<_>>();
+            panic!("native C4 fault {stage} step{index} frame{n} expected=({},{}) read={error:?} revision={} actual_rows={rows:?}",expected[0],u16::from_le_bytes(expected[1..3].try_into().unwrap()),snapshot.revision)
+        });
         packet_support::compare(
-            frame(stream),
-            &bytes(expected),
+            actual,
+            &expected,
             &format!("native C4 fault {stage} step{index} frame{n}"),
         );
     }
@@ -184,7 +203,7 @@ fn run(case: &Value) {
             ),
             "connect" => {
                 let mut stream = connect(address);
-                compared += compare(&mut stream, &op["Responses"], stage, index);
+                compared += compare(&mut stream, &op["Responses"], stage, index, &store, &owner);
                 connection = Some(stream);
             }
             "send" | "exchange" | "close-exchange" => {
@@ -197,7 +216,7 @@ fn run(case: &Value) {
                     selections += 1;
                 }
                 if op["Responses"].is_array() {
-                    compared += compare(stream, &op["Responses"], stage, index);
+                    compared += compare(stream, &op["Responses"], stage, index, &store, &owner);
                 }
                 if op["Kind"] == "close-exchange" {
                     closed(stream, stage);
