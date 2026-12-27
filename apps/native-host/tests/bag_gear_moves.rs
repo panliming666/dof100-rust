@@ -283,7 +283,7 @@ fn actual_csharp_bag_gear_moves_through_tcp() {
     }
     drop(stream);
     server.stop();
-    assert_eq!(compared, 43);
+    assert_eq!(compared, 44);
     assert_eq!(selected_frames, 2);
     println!("NATIVE_BAG_GEAR_MOVE_TCP_CSHARP_PASS frames={compared} reselect={selected_frames}");
 }

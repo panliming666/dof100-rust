@@ -1625,6 +1625,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         crate::bag_gear_moves::execute(
                             &services.store,
                             session.selected.as_ref(),
+                            &session.room_runtime.phase,
                             request,
                             (now / 1000) as i64,
                         )

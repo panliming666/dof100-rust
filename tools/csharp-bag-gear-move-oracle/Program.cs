@@ -81,7 +81,7 @@ byte[] Move(ushort first,uint item,ushort second,uint target,uint count=0){
 bool Frame(byte[] frame,byte cls,ushort op)=>frame[0]==cls&&BitConverter.ToUInt16(frame,1)==op;
 (long Item,long Count)[] Totals(JsonNode physical)=>CharStore.GetInventory(physical.Deserialize<CharRow>()!).GroupBy(r=>r.ItemId)
     .Select(g=>(g.Key,g.Sum(r=>r.Count))).OrderBy(r=>r.Key).ToArray();
-async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool fault=false,bool resync=false,bool silent=false){
+async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool fault=false,bool resync=false,bool silent=false,byte[]? switchDelta=null){
     byte[][] selection=[];
     if(select){
         if(session.Selected!=null)await Call(7,[]);
@@ -102,8 +102,9 @@ async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool
     else{
         ushort from=BitConverter.ToUInt16(body,1),to=BitConverter.ToUInt16(body,12);uint item=BitConverter.ToUInt32(body,3);
         var expected=success?Packets.MoveItemspaceAck(0,from,moved!.Value,0,to):Packets.MoveItemspaceFail(2,0,0,item);
-        if(frames.Length!=(success?2:resync?3:1)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
-            ((success||resync)&&(!Frame(frames[1],0,13)||frames[1][16]!=0))||(resync&&(!Frame(frames[2],0,13)||frames[2][16]!=3)))
+        if(frames.Length!=(success?2+(switchDelta!=null?1:0):resync?3:1)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
+            ((success||resync)&&(!Frame(frames[1],0,13)||frames[1][16]!=0))||(resync&&(!Frame(frames[2],0,13)||frames[2][16]!=3))||
+            (switchDelta!=null&&(!Frame(frames[2],0,1360)||!frames[2][16..].SequenceEqual(switchDelta))))
             throw new InvalidOperationException("Source C19 bag-only gear contract "+name);
     }
     if(success){
@@ -145,7 +146,7 @@ await Check("same-template-swap",Move(12,10401,13,10401),moved:0);
 CopyAt(12,10401,4,"copy-b",2,20,65538,dateB);CopyAt(13,10401,3,"copy-a",1,10,65537,dateA);SlotRef(14,13);
 await Check("same-template-swap-again",Move(12,10401,13,10401),moved:0);
 CopyAt(12,10401,3,"copy-a",1,10,65537,dateA);SlotRef(14,12);
-await Check("two-distinct-equipped-templates-swap",Move(12,10401,14,12400,1),moved:0);
+await Check("two-distinct-equipped-templates-swap",Move(12,10401,14,12400,1),moved:0,switchDelta:[1,1,16,0,12,0]);
 CopyAt(14,10401,3,"copy-a",1,10,65537,dateA);CopyAt(12,12400,5,"copy-c",3,15,65539);SlotRef(14,14);SlotRef(16,12);
 await Check("repeat-stale-swap",Move(12,10401,14,12400,1),resync:true);
 await Check("legacy-worn-rehome",Move(14,10401,16,0,1),moved:1);

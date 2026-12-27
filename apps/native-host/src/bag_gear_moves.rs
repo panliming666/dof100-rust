@@ -329,9 +329,59 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
+// The source's post-dispatch SyncSwitchChanges publishes only changes in
+// the live eligible loadout, not every raw reference move.
+fn switch_delta(
+    before: &CharacterRecord,
+    saved: &PreparedSessionCommand,
+    phase: &str,
+    now: i64,
+) -> Result<Option<EntryPacket>, StoreError> {
+    if phase != "Town"
+        || before.state_json == saved.character.state_json
+        || !before.state_json.contains("\"skill_switch_cn\"")
+    {
+        return Ok(None);
+    }
+    let premium =
+        crate::premium_state::PremiumView::read(&saved.snapshot.globals, &before.account_id)?;
+    let old = crate::skill_switch_projection::active_switch(before, now, premium.active(22, now))?;
+    let next = crate::skill_switch_projection::active_switch(
+        &saved.character,
+        now,
+        premium.active(22, now),
+    )?;
+    if old.skill != next.skill {
+        return Ok(Some(packet(
+            0,
+            1361,
+            crate::skill_switch_projection::inventory_body(&next)?,
+        )));
+    }
+    let mut body = vec![0];
+    for part in &old.parts {
+        if !next.parts.iter().any(|p| p.target == part.target) {
+            body.extend([0, part.target, 49]);
+            body.extend(u16::MAX.to_le_bytes());
+        }
+    }
+    for part in &next.parts {
+        if !old.parts.contains(part) {
+            body.extend([1, part.target, part.list]);
+            body.extend(part.slot.to_le_bytes());
+        }
+    }
+    if body.len() == 1 {
+        return Ok(None);
+    }
+    body[0] = ((body.len() - 1) / 5) as u8;
+    Ok(Some(packet(0, 1360, body)))
+}
+
 pub fn execute(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
+    phase: &str,
     request: GearRequest,
     now: i64,
 ) -> Result<Option<PersonalMoveResult>, StoreError> {
@@ -396,7 +446,7 @@ pub fn execute(
             ack.extend(move_value.to_le_bytes());
             ack.push(0);
             ack.extend(request.second.to_le_bytes());
-            let packets = vec![
+            let mut packets = vec![
                 packet(1, 19, ack),
                 packet(
                     0,
@@ -404,6 +454,9 @@ pub fn execute(
                     crate::inventory::main_bag_body(&saved.snapshot, &saved.character, now)?,
                 ),
             ];
+            if let Some(delta) = switch_delta(row, &saved, phase, now)? {
+                packets.push(delta);
+            }
             Ok(Some(PersonalMoveResult {
                 prepared: Some(saved),
                 packets,
