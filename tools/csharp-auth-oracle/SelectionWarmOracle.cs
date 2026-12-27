@@ -58,7 +58,7 @@ internal static class NativeSelectionWarmOracle
         row=row with{Job=0,Level=20,StateJson=clean.ToJsonString()};Replace(store,row);
         CharRow? peerRow=null;
         if(cross>=0){
-            peerRow=store.CreateCharacter(row.AccountId,"同账号切换乙",0,0,1)??throw new InvalidDataException("Original cross-role peer creation failed");
+            peerRow=store.CreateCharacter(row.AccountId,"同账号切换乙",0,1,1)??throw new InvalidDataException("Original cross-role peer creation failed");
             var other=JsonNode.Parse(CharStore.NewState(0,25,1))!.AsObject();
             other["tutorial_finished"]=true;other["town_rest_seconds"]=300;other["gold"]=200000;
             other["inventory"]=new JsonArray(new JsonArray(65,1065,2));
