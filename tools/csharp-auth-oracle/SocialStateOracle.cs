@@ -35,7 +35,7 @@ internal static class NativeSocialStateOracle
     }
     internal static CharRow Seed(CharStore store,CharRow prototype,int variant){
         if(variant is <0 or >=Count)throw new ArgumentOutOfRangeException(nameof(variant));
-        var row=NativeAppearanceOracle.Row(prototype,0);var old=File(store);var next=old.GetType().GetMethod("StageRoster")!.Invoke(old,null)!;
+        var row=NativeAppearanceOracle.Row(prototype,0);var state=JsonNode.Parse(row.StateJson)!.AsObject();state["tutorial_finished"]=variant%2==0;state.Remove("watched_cutscenes");row=row with{StateJson=state.ToJsonString()};var old=File(store);var next=old.GetType().GetMethod("StageRoster")!.Invoke(old,null)!;
         var property=next.GetType().GetProperty("SocialAccounts")!;
         var accounts=JsonSerializer.SerializeToNode(Property(store,"SocialAccounts"))!.AsObject();
         if(variant==0)accounts.Remove(row.AccountId);else accounts[row.AccountId]=Account(row,variant);
