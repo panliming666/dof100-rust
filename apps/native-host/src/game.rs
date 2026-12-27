@@ -3925,6 +3925,63 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                777 => {
+                    let authority = session
+                        .selected
+                        .as_ref()
+                        .and_then(|row| session.roster_authority.get(&row.id));
+                    let activity = crate::quest_abandon::configured_quest_activity(
+                        services.activity_file.as_deref(),
+                    )
+                    .map_err(db)?;
+                    let result = crate::career_change::execute(
+                        &services.store,
+                        crate::career_change::CareerScope {
+                            selected: session.selected.as_ref(),
+                            authority,
+                            account: session.account.as_deref(),
+                            phase: &session.room_runtime.phase,
+                            current_owner: current_town_owner(&session, services)?,
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                            guild: (session.scene_guild, session.scene_circle),
+                            activity: &activity,
+                        },
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result.saved {
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                .map_err(db)?;
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                        session.selected = Some(saved.character);
+                        session.roster = saved.snapshot.characters.clone();
+                        session.owner_snapshot = Some(saved.snapshot);
+                    }
+                    for response in result.packets {
+                        if response.class == 0
+                            && response.opcode == 2
+                            && response.body.first() == Some(&1)
+                        {
+                            session.rest_cache = crate::town_rest_session::profile(
+                                session.selected.as_ref(),
+                                &session.room_runtime.phase,
+                                session.rest_cache.as_ref(),
+                                services.clock.monotonic_millis()?,
+                                true,
+                            )
+                            .map_err(db)?;
+                        }
+                        writer.write_packet(
+                            MessageKey {
+                                class: response.class,
+                                opcode: response.opcode,
+                            },
+                            &response.body,
+                            response.compressed,
+                        )?;
+                    }
+                }
                 1880 => {
                     let authority = session
                         .selected
@@ -5336,3 +5393,7 @@ mod game_quest_abandon_owner_proof;
 #[cfg(test)]
 #[path = "game_first_branch_peer_proof.rs"]
 mod game_first_branch_peer_proof;
+
+#[cfg(test)]
+#[path = "game_low_career_proof.rs"]
+mod game_low_career_proof;

@@ -2,7 +2,7 @@ name: Native first career branch C1880 selected account peer parity
 
 on:
   push:
-    branches: ['feat/prd-first-branch-peer-*', 'integration/prd-wave2-candidate-*', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-low-career-*', 'feat/prd-first-branch-peer-*', 'integration/prd-wave2-candidate-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'

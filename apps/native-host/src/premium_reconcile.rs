@@ -417,9 +417,9 @@ impl ReconcileCatalog {
         grow: u8,
         skills: &mut Vec<LearnedSkill>,
         views: (&[LearnedSkill], &[LearnedSkill]),
-        mode: (i64, bool, bool),
+        spent: i64,
+        discount: bool,
     ) -> i64 {
-        let (spent, discount, legacy) = mode;
         let (shared, floors) = views;
         let awakening = self.awakening(row.job, grow);
         let protected = |id| id == self.basic_attack || id == awakening || expert_skill(id);
@@ -508,7 +508,7 @@ impl ReconcileCatalog {
         if refund > spent {
             return spent;
         }
-        if legacy && refund > 0 {
+        if refund > 0 {
             let mut accounted = 0i64;
             for skill in skills.iter() {
                 if expert_skill(skill.id) {
@@ -875,7 +875,8 @@ pub fn reconcile_growth(
             grow,
             &mut skills,
             (&data.initial(row.job, 0, level)?, &floors),
-            (balance, discount, true),
+            balance,
+            discount,
         );
     }
     if premium.skill_contract_expired(now) {
@@ -979,66 +980,85 @@ pub fn reconcile_growth(
     Ok(planned)
 }
 
-/// Original first-branch SelectBranch / GrantGrowthSkills. Unlike the
-/// later login repair this is a witnessed transition: the source permits
-/// an exact lost-rank refund without its legacy full-SP accounting proof.
-pub fn grant_first_branch(
+/// Source CareerSkills: preserve expert ranks and surviving shortcuts, reset
+/// paid SP/TP and use the original allocator for new target floors.
+pub(crate) fn low_career_skills(
     row: &CharacterRecord,
-    branch: u8,
+    target: u8,
 ) -> Result<Option<CharacterRecord>, StoreError> {
     let catalog = ReconcileCatalog::pinned()?;
-    if branch == 0
-        || !catalog.has_branch(row.job, branch)
-        || crate::skills::normalized_grow(row)? != 0
-    {
+    let mut state = row.state()?;
+    let old = state
+        .get("grow_type")
+        .and_then(Value::as_u64)
+        .and_then(|v| u8::try_from(v).ok())
+        .unwrap_or(0);
+    let old_initial = catalog.initial(row.job, old, i32::from(row.level))?;
+    let mut prior = stored(&state);
+    if prior.is_empty() {
+        prior = old_initial.clone();
+    }
+    if prior.iter().any(|skill| {
+        !expert_skill(skill.id)
+            && !old_initial.iter().any(|r| r.id == skill.id)
+            && catalog.definition(row.job, skill.id, old).is_none()
+    }) {
         return Ok(None);
     }
-    let mut state = row.state()?;
-    state["grow_type"] = json!(branch);
-    let level = i32::from(row.level);
-    let mut skills = stored(&state);
-    let mut balance = state
-        .get("sp_spent")
-        .filter(|v| !v.is_null())
-        .map_or(Ok(0), |v| v.as_i64().ok_or_else(invalid))?;
-    if skills.is_empty() {
-        skills = catalog.initial(row.job, branch, level)?;
-    } else {
-        let previous = catalog.initial(row.job, 0, level)?;
-        let floors = catalog.initial(row.job, branch, level)?;
-        let discount = catalog.enabled(&state);
-        balance = catalog.branch_limits(
-            row,
-            branch,
-            &mut skills,
-            (&previous, &floors),
-            (balance, discount, false),
-        );
-        for floor in &floors {
-            let Some(known) = skills.iter().find(|s| s.id == floor.id) else {
-                continue;
-            };
-            let start = rank(&previous, floor.id);
-            let end = known.rank.min(floor.rank);
-            if start >= end {
-                continue;
-            }
-            let Some(def) = catalog
-                .definition(row.job, floor.id, 0)
-                .filter(|d| !d.uses_tp)
-            else {
-                continue;
-            };
-            for rank in start + 1..=end {
-                balance = balance.wrapping_sub(i64::from(
-                    catalog.discounted_cost(discount, row.job, floor.id, &def, rank),
-                ));
-            }
-        }
-        catalog.grant(&mut skills, row.job, branch, level)?;
+    let mut free = catalog.initial(row.job, target, i32::from(row.level))?;
+    if free.is_empty() {
+        return Ok(None);
     }
-    write_skills(&mut state, &skills, balance);
-    let mut next = row.clone();
-    next.state_json = state.to_string();
-    Ok(Some(next))
+    let mut used = BTreeSet::new();
+    let mut next = Vec::new();
+    for skill in prior.iter().filter(|s| expert_skill(s.id)) {
+        if !(0..=254).contains(&skill.slot) || !used.insert(skill.slot) {
+            return Ok(None);
+        }
+        next.push(skill.clone());
+    }
+    for skill in &free {
+        if let Some(saved) = prior
+            .iter()
+            .find(|s| s.id == skill.id && (0..=254).contains(&s.slot) && used.insert(s.slot))
+        {
+            next.push(LearnedSkill {
+                id: skill.id,
+                rank: skill.rank,
+                slot: saved.slot,
+            });
+        }
+    }
+    free.sort_by_key(|s| s.slot);
+    for mut skill in free {
+        if next.iter().any(|s| s.id == skill.id) {
+            continue;
+        }
+        if used.contains(&skill.slot) {
+            let active = catalog
+                .definition(row.job, skill.id, target)
+                .is_some_and(|p| p.active);
+            let Some(slot) = (if active {
+                (0..14).find(|i| !used.contains(i))
+            } else {
+                None
+            })
+            .or_else(|| (102..=254).find(|i| !used.contains(i))) else {
+                return Ok(None);
+            };
+            skill.slot = slot;
+        }
+        if !(0..=254).contains(&skill.slot) || !used.insert(skill.slot) {
+            return Ok(None);
+        }
+        next.push(skill);
+    }
+    if next.len() > 255 {
+        return Ok(None);
+    }
+    state["grow_type"] = json!(target);
+    write_skills(&mut state, &next, 0);
+    let mut result = row.clone();
+    result.state_json = state.to_string();
+    Ok(Some(result))
 }

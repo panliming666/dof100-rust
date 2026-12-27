@@ -56,6 +56,7 @@ if(args.Length==2&&args[0]=="--skill-training"){
 }
 
 if(args.Length==2&&args[0]=="--skill-reset-retired"){await NativeSkillResetRetiredOracle.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--low-career"){await NativeLowCareerOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--first-branch-peer"){await NativeFirstBranchPeerOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--first-branch"){await NativeFirstBranchOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--skill-reset-proof"){await NativeSkillResetProofOracle.Run(args[1]);return;}

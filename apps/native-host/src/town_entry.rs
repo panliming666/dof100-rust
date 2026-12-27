@@ -107,6 +107,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "dungeon_reward_receipts",
         "job",
         "grow_type",
+        "low_level_career_changes",
         "level",
         "town_id",
         "area_id",
@@ -557,7 +558,10 @@ fn guild_packets(
     }
     out.push(packet(376, options));
     out.push(packet(440, keys));
-    out.push(packet(1141, vec![0; 6]));
+    out.push(packet(
+        1141,
+        vec![crate::career_change::price_index(row)?, 0, 0, 0, 0, 0],
+    ));
     out.push(packet(
         402,
         include_bytes!("../resources/native-entry/Select402.bin").to_vec(),

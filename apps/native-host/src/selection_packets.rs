@@ -213,7 +213,10 @@ pub fn select_burst(
     out.extend([
         packet(376, options),
         packet(440, keys),
-        packet(1141, vec![0; 6]),
+        packet(
+            1141,
+            vec![crate::career_change::price_index(row)?, 0, 0, 0, 0, 0],
+        ),
         packet(
             402,
             include_bytes!("../resources/native-entry/Select402.bin").to_vec(),
