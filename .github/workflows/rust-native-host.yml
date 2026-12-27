@@ -162,6 +162,8 @@ jobs:
           parity selection_switch actual_csharp_selection_switch_mutator_order_and_physical_stages selection-switch NATIVE_SELECTION_SWITCH_CSHARP_PASS
           parity selection_switch actual_csharp_switch_commit_fixed_pool_presence_and_direct_save_exclusion switch-commit-projection NATIVE_SWITCH_COMMIT_PROJECTION_CSHARP_PASS
           parity selection_switch actual_csharp_selection_early_skill_packet_predicate_complete_resource selection-early-skill NATIVE_SELECTION_EARLY_SKILL_CSHARP_PASS
+          parity selection_switch actual_csharp_selection_level_reconciliation_preserves_stale_switch_references selection-direct-level NATIVE_SELECTION_DIRECT_LEVEL_CSHARP_PASS
+          parity selection_switch actual_csharp_selection_legacy_starter_write_and_explicit_null_preservation selection-legacy-starter NATIVE_SELECTION_LEGACY_STARTER_CSHARP_PASS
           parity elite_loading actual_csharp_elite_actor_loading_equipment_skills_and_guards elite-loading NATIVE_ELITE_LOADING_CSHARP_PASS
           parity elite_loading actual_csharp_elite_save_command_refresh_and_peer_broadcasts elite-save-command NATIVE_ELITE_SAVE_COMMAND_CSHARP_PASS
           parity elite_loading actual_csharp_elite_refresh_reset_and_selection_guards elite-refresh NATIVE_ELITE_REFRESH_CSHARP_PASS
@@ -174,6 +176,7 @@ jobs:
           parity town_rest_session actual_csharp_town_rest_session_profile_and_retreat_publish_once town-rest-profile-retreat NATIVE_TOWN_REST_PROFILE_RETREAT_CSHARP_PASS
           parity town_rest_session actual_csharp_town_rest_exit_readiness_profile_then_next_heartbeat town-rest-exit-readiness NATIVE_TOWN_REST_EXIT_READINESS_CSHARP_PASS
           parity town_rest_transaction actual_csharp_town_rest_session_atomic_core_post_and_reset_stages town-rest-session-transaction NATIVE_TOWN_REST_SESSION_TRANSACTION_PASS
+          require_marker NATIVE_TOWN_REST_NO_SQL_CSHARP_PASS artifacts/auth/town-rest-session-transaction.log
           parity elite_deployment actual_csharp_elite_preset_reader_and_store_save elite-edit NATIVE_ELITE_EDIT_CSHARP_PASS
           parity cargo_period actual_csharp_revival_coin_inventory_writer revival-inventory NATIVE_REVIVAL_INVENTORY_CSHARP_PASS
           parity tutorial_life actual_csharp_tutorial_death_payload_cooldowns_duplicates_and_guards tutorial-death NATIVE_TUTORIAL_DEATH_CSHARP_PASS
