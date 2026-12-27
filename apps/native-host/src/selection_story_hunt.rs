@@ -260,7 +260,7 @@ fn place(state: &Value, bag: &mut Vec<(i32, i64, i64)>, item: &Item, amount: i64
     }
     true
 }
-fn physical(
+pub(crate) fn physical(
     state: &mut Value,
     snapshot: &NativeAccountSnapshot,
     owner: &str,

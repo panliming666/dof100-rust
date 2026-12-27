@@ -509,7 +509,7 @@ pub fn plan_guide_reward_inventory(state: &Value, now: i64) -> Result<Option<Val
     Ok(Some(next))
 }
 
-fn write_effective_inventory(
+pub(crate) fn write_effective_inventory(
     state: &Value,
     items: &[(i32, i64, i64)],
     now: i64,
