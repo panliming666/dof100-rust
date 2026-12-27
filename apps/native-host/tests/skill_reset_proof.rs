@@ -142,34 +142,29 @@ fn request(stream: &mut TcpStream, sequence: &mut u16, opcode: u16, body: &[u8])
     packet[7..11].copy_from_slice(&checksum.to_le_bytes());
     stream.write_all(&packet).unwrap();
 }
-fn drain_to_idle(stream: &mut TcpStream) -> Vec<Vec<u8>> {
+// A quiet socket is not proof of completion: a real C4 can pause
+// between publications while the original SQL/service stages run. Read
+// every frame up to a real serialized command response, never discard
+// unrecognised or late frames.
+fn drain_to_barrier(
+    stream: &mut TcpStream,
+    sequence: &mut u16,
+    expected_barrier: &[u8],
+) -> Vec<Vec<u8>> {
+    request(stream, sequence, 637, &[]);
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
     let mut frames = Vec::new();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    frames.push(frame(stream).unwrap());
-    stream
-        .set_read_timeout(Some(Duration::from_millis(1000)))
-        .unwrap();
-    loop {
-        match frame(stream) {
-            Ok(frame) => frames.push(frame),
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                ) =>
-            {
-                break;
-            }
-            Err(err) => panic!("unexpected TCP closure: {err}"),
+    for _ in 0..1000 {
+        let received = frame(stream).unwrap();
+        if received[0] == 1 && opcode(&received) == 637 {
+            assert_eq!(&received[16..], expected_barrier);
+            return frames;
         }
-        assert!(frames.len() < 1000);
+        frames.push(received);
     }
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    frames
+    panic!("native C637 serialized command response missing");
 }
 fn opcode(frame: &[u8]) -> u16 {
     u16::from_le_bytes(frame[1..3].try_into().unwrap())
@@ -277,16 +272,22 @@ fn join(
     );
     request(&mut stream, &mut seq, 8, &[]);
     assert!(
-        drain_to_idle(&mut stream)
+        drain_to_barrier(&mut stream, &mut seq, &[1, 0])
             .iter()
             .any(|f| f[0] == 0 && opcode(f) == 2)
     );
     request(&mut stream, &mut seq, 4, &[0, 0]);
-    let entry = drain_to_idle(&mut stream);
+    let entry = drain_to_barrier(&mut stream, &mut seq, &[0, 1, 0]);
     assert!(
         entry
             .iter()
             .any(|f| f[0] == 1 && opcode(f) == 4 && f[16] == 1)
+    );
+    assert!(
+        entry.windows(3).any(|tail| {
+            tail.iter().all(|f| f[0] == 0) && tail.iter().map(|f| opcode(f)).eq([1605, 1606, 1])
+        }),
+        "C4 must publish the complete original town-entry tail"
     );
     (game, stream, seq, entry)
 }
@@ -298,9 +299,15 @@ fn case_named<'a>(cases: &'a [Value], name: &str) -> &'a Value {
 }
 fn tcp_case(stream: &mut TcpStream, sequence: &mut u16, case: &Value) -> Vec<Vec<u8>> {
     request(stream, sequence, 483, &decode(&case["Body"]));
-    let frames = drain_to_idle(stream);
+    let frames = drain_to_barrier(stream, sequence, &[0, 1, 0]);
     let expected = case["Frames"].as_array().unwrap();
-    assert_eq!(frames.len(), expected.len());
+    assert_eq!(
+        frames.len(),
+        expected.len(),
+        "C483 {} actual class/opcodes {:?}",
+        case["Name"],
+        frames.iter().map(|f| (f[0], opcode(f))).collect::<Vec<_>>()
+    );
     for (f, e) in frames.iter().zip(expected) {
         let e = decode(e);
         assert_eq!(&f[..3], &e[..3]);
@@ -572,7 +579,7 @@ fn actual_csharp_reset_full_proof_sql_tcp() {
         assert_eq!(state[field], expected[field]);
     }
     request(&mut stream, &mut seq, 483, &[0, 0]);
-    let repeat = drain_to_idle(&mut stream);
+    let repeat = drain_to_barrier(&mut stream, &mut seq, &[0, 1, 0]);
     assert_eq!(repeat.len(), 2);
     assert_eq!(&repeat[1][16..], &[1, 0, 0]);
     assert_eq!(&repeat[0][16..], &first[0][16..]);

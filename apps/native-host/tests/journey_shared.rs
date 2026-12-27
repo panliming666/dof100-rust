@@ -265,9 +265,75 @@ fn scoped(frames: &[Vec<u8>], opcode: u16) -> Vec<&Vec<u8>> {
         })
         .collect()
 }
-fn compare_docs(a: &Value, b: &Value) {
-    let (ar, mut a) = document(a);
-    let (br, mut b) = document(b);
+fn mail_times(document: &Value) -> BTreeMap<u64, (i64, i64)> {
+    let mails = document["Mails"].as_array().unwrap();
+    let times: BTreeMap<_, _> = mails
+        .iter()
+        .map(|m| {
+            (
+                m["Id"].as_u64().unwrap(),
+                (
+                    m["CreatedAt"].as_i64().unwrap(),
+                    m["ExpiresAt"].as_i64().unwrap(),
+                ),
+            )
+        })
+        .collect();
+    assert_eq!(times.len(), mails.len(), "unique original mail IDs");
+    times
+}
+fn compare_docs(
+    native_before: &Value,
+    native_after: &Value,
+    source_before: &Value,
+    source_after: &Value,
+    now: u64,
+    clock_after: u64,
+    account: &str,
+) {
+    let (ar, mut a) = document(native_after);
+    let (br, mut b) = document(source_after);
+    let prior_native = mail_times(&document(native_before).1);
+    let prior_source = mail_times(&document(source_before).1);
+    let native_times = mail_times(&a);
+    let source_times = mail_times(&b);
+    assert!(prior_native.keys().eq(prior_source.keys()));
+    assert!(native_times.keys().eq(source_times.keys()));
+    let first = i64::try_from(now / 1000).unwrap();
+    let last = i64::try_from(clock_after / 1000).unwrap();
+    assert!(first <= last);
+    // The original reads the external UTC clock separately for each
+    // CreatedAt and ExpiresAt assignment; a real request can cross a
+    // second. Verify both real source readings against the observed
+    // request window and the native readings against its injected clock,
+    // and require all previously stored timestamps to remain unchanged.
+    // Compare every other document property exactly below.
+    for mail in a["Mails"].as_array_mut().unwrap() {
+        let id = mail["Id"].as_u64().unwrap();
+        let actual = native_times[&id];
+        let expected = source_times[&id];
+        if let (Some(prior_a), Some(prior_b)) = (prior_native.get(&id), prior_source.get(&id)) {
+            assert_eq!(actual, *prior_a, "native existing mail {id} clock");
+            assert_eq!(expected, *prior_b, "source existing mail {id} clock");
+        } else {
+            assert!(!prior_native.contains_key(&id) && !prior_source.contains_key(&id));
+            assert_eq!(mail["ToAccount"].as_str(), Some(account));
+            assert_eq!(mail["Sender"], "土罐");
+            assert_eq!(mail["Title"], "阿拉德流浪之旅");
+            assert_eq!(actual, (first, first + 30 * 86400), "native new mail {id}");
+            assert!((first..=last).contains(&expected.0));
+            let source_expire_read = expected.1 - 30 * 86400;
+            assert!((expected.0..=last).contains(&source_expire_read));
+            assert_eq!(
+                dof100_native_host::journey::service_day(expected.0).unwrap(),
+                dof100_native_host::journey::service_day(first).unwrap()
+            );
+        }
+        // Only separately validated external clock fields are substituted
+        // in this comparison copy. Evidence and original SQL are untouched.
+        mail["CreatedAt"] = json!(expected.0);
+        mail["ExpiresAt"] = json!(expected.1);
+    }
     for account in ["tcp_account", "foreign_account"] {
         let av = a["Festivals"][account]
             .as_object_mut()
@@ -483,7 +549,15 @@ fn source_journey_shared() {
                 &race["Before"],
                 &race["After"],
             );
-            compare_docs(&after, &race["After"]);
+            compare_docs(
+                &before,
+                &after,
+                &race["Before"],
+                &race["After"],
+                first_now,
+                race["ClockAfter"].as_u64().unwrap(),
+                "tcp_account",
+            );
             assert_eq!(a.iter().find(|f| op(f) == 680).unwrap()[16], 1);
             assert_eq!(b.iter().find(|f| op(f) == 680).unwrap()[16], 0);
             assert!(!b.iter().any(|f| op(f) == 99));
@@ -558,7 +632,15 @@ fn source_journey_shared() {
             &case["Before"],
             &case["After"],
         );
-        compare_docs(&after, &case["After"]);
+        compare_docs(
+            &before,
+            &after,
+            &case["Before"],
+            &case["After"],
+            now,
+            case["ClockAfter"].as_u64().unwrap(),
+            account,
+        );
         if matches!(opcode, 680 | 681) {
             let ack = actual.iter().find(|f| op(f) == opcode).unwrap();
             assert_eq!(ack[16], u8::from(case["Ok"] == true));
