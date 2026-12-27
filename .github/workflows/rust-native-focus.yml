@@ -153,6 +153,10 @@ jobs:
           if os.environ['PROFILE'] == 'selection':
               warm = game['SelectionWarm']
               assert warm['SourceCommit'] == os.environ['SOURCE_COMMIT']
+              images = warm['RosterImageTcpCases']
+              assert [case['Mode'] for case in images] == ['basic','entitled','expiry']
+              coverage.update(roster_image_cases=len(images), roster_image_frames=sum(len(op.get('Responses', [])) for case in images for op in case['Operations']), roster_image_checkpoints=sum(op['Kind']=='checkpoint' for case in images for op in case['Operations']))
+              assert coverage['roster_image_frames'] > 500 and coverage['roster_image_checkpoints'] > 20
               transport = game['SelectionTransport']
               assert transport['SourceCommit'] == os.environ['SOURCE_COMMIT']
               coverage.update(warm_source_commit=warm['SourceCommit'], warm_main_cases=len(warm['Cases']), warm_other_cases=len(warm['OtherCases']), warm_stale_cases=len(warm['StaleCases']), warm_positive_cases=len(warm['PositiveCases']), warm_header_cases=len(warm['HeaderCases']), warm_total_cases=len(warm['Cases']) + len(warm['OtherCases']) + len(warm['StaleCases']) + len(warm['PositiveCases']) + len(warm['HeaderCases']), selection_transport_cases=len(transport['Cases']))
@@ -350,6 +354,11 @@ jobs:
               parity selection_session_transaction selection_transport_tcp::actual_native_long_partial_read_deadline_guard selection-native-transport-long NATIVE_SELECTION_TRANSPORT_LONG_PARTIAL_DIFFERENCE_PASS CSHARP_SELECTION_TRANSPORT_LONG_PARTIAL_SOURCE_PASS
               parity selection_session_transaction selection_fault_tcp::actual_csharp_selection_independent_faults_native_tcp selection-native-fault-tcp NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS
               parity selection_session_transaction selection_fault_tcp::actual_csharp_selection_additional_faults_native_tcp selection-native-fault-extra-tcp NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS
+              parity selection_session_transaction roster_image_tcp::actual_csharp_roster_image_native_tcp selection-roster-image-tcp NATIVE_ROSTER_IMAGE_CSHARP_PASS CSHARP_ROSTER_IMAGE_SOURCE_PASS
+              for mode in basic entitled expiry; do
+                if ! grep -F "NATIVE_ROSTER_IMAGE_CSHARP_PASS mode=$mode " "$evidence/selection-roster-image-tcp.log"; then parity_failures=1; fi
+                if ! grep -F "CSHARP_ROSTER_IMAGE_SOURCE_PASS mode=$mode " "$evidence/source.log"; then parity_failures=1; fi
+              done
               for stage in DenseOre Medals SharedQuestCompleted SharedQuestBooks AdventureLogin ChallengeRoster GuildSave; do
                 if ! grep -F "NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=$stage attempts=" "$evidence/selection-native-fault-extra-tcp.log"; then parity_failures=1; fi
                 if ! grep -F "CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=$stage variant=" "$evidence/source.log"; then parity_failures=1; fi

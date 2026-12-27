@@ -124,13 +124,20 @@ impl NativeFestivalCatalog {
         for (key, default) in self.account.as_object().ok_or_else(invalid)? {
             if !matches!(
                 key.as_str(),
-                "Abaddon" | "Grave" | "DazzleWeek" | "DazzleSeats"
+                "Abaddon"
+                    | "Grave"
+                    | "DazzleWeek"
+                    | "DazzleSeats"
+                    | "RosterImageGroup"
+                    | "RosterImageNumber"
+                    | "DestinyImageUntil"
+                    | "HasForestImage"
             ) && account.get(key) != Some(default)
             {
                 return Err(invalid());
             }
         }
-        Ok(())
+        crate::roster_image::validate(account)
     }
     pub fn jar_name(&self, id: u32) -> Option<&str> {
         self.jars.get(&id).map(String::as_str)

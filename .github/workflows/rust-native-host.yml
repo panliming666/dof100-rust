@@ -359,6 +359,13 @@ jobs:
           require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=MailDocument attempts=' artifacts/auth/selection-native-fault-tcp.log
           require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=MailDocument variant=' artifacts/auth/source.log
           parity selection_session_transaction selection_fault_tcp::actual_csharp_selection_additional_faults_native_tcp selection-native-fault-extra-tcp NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS
+          parity selection_session_transaction roster_image_tcp::actual_csharp_roster_image_native_tcp selection-roster-image-tcp NATIVE_ROSTER_IMAGE_CSHARP_PASS
+          require_marker 'NATIVE_ROSTER_IMAGE_CSHARP_PASS mode=basic ' artifacts/auth/selection-roster-image-tcp.log
+          require_marker 'CSHARP_ROSTER_IMAGE_SOURCE_PASS mode=basic ' artifacts/auth/source.log
+          require_marker 'NATIVE_ROSTER_IMAGE_CSHARP_PASS mode=entitled ' artifacts/auth/selection-roster-image-tcp.log
+          require_marker 'CSHARP_ROSTER_IMAGE_SOURCE_PASS mode=entitled ' artifacts/auth/source.log
+          require_marker 'NATIVE_ROSTER_IMAGE_CSHARP_PASS mode=expiry ' artifacts/auth/selection-roster-image-tcp.log
+          require_marker 'CSHARP_ROSTER_IMAGE_SOURCE_PASS mode=expiry ' artifacts/auth/source.log
           require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=DenseOre attempts=' artifacts/auth/selection-native-fault-extra-tcp.log
           require_marker 'CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=DenseOre variant=' artifacts/auth/source.log
           require_marker 'NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=Medals attempts=' artifacts/auth/selection-native-fault-extra-tcp.log

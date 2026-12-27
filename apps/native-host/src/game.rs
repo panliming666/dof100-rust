@@ -3910,6 +3910,54 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         publish_roster(&mut writer, &mut session, services, now)?;
                     }
                 }
+                1724 if packet.body.len() == 3
+                    && session.selected.is_none()
+                    && matches!(
+                        session.room_runtime.phase.as_str(),
+                        "Connected" | "CharacterList"
+                    ) =>
+                {
+                    if let Some(account) = session.account.as_deref() {
+                        let mut auction = services
+                            .auction
+                            .lock()
+                            .map_err(|_| io::Error::other("shared auction cache"))?;
+                        if auction.is_none() {
+                            let snapshot = services.store.account_snapshot(account).map_err(db)?;
+                            crate::ordinary3_session::initialize_shared_auction_cache(
+                                &services.store,
+                                &snapshot,
+                                &mut auction,
+                            )
+                            .map_err(db)?;
+                        }
+                        let cached = auction
+                            .as_ref()
+                            .ok_or_else(|| io::Error::other("missing auction cache"))?;
+                        let group = packet.body[0];
+                        let number = u16::from_le_bytes([packet.body[1], packet.body[2]]);
+                        if let Some(saved) = crate::roster_image::select(
+                            &services.store,
+                            cached,
+                            account,
+                            group,
+                            number,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                        {
+                            *auction = Some(saved);
+                        }
+                        let body = crate::roster_image::body(
+                            auction.as_ref().and_then(|cached| cached.document.as_ref()),
+                            account,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        drop(auction);
+                        send(&mut writer, 0, 1767, &body)?;
+                    }
+                }
                 8 => {
                     if session.account.is_some() {
                         session.list_due = None;
@@ -5718,7 +5766,7 @@ fn publish_roster(
     .map_err(db)?;
     send(writer, 0, 2, &body)?;
     session.adopt_roster_snapshot(&snapshot);
-    let globals = snapshot.globals;
+    let globals = &snapshot.globals;
     if !session.options_sent {
         send(
             writer,
@@ -5757,51 +5805,27 @@ fn publish_roster(
     if !primed {
         send(writer, 0, 1363, &adventure.name_body().map_err(db)?)?;
     }
-    let shared = services
-        .store
-        .native_document("auction-mailbox")
-        .map_err(db)?;
-    let festival = shared
-        .as_ref()
-        .and_then(|v| v.get("Festivals"))
-        .and_then(|v| v.get(&account));
-    send(
-        writer,
-        0,
-        1767,
-        &roster_images(festival, (now / 1000) as i64)?,
+    // Source SendRosterImagesAsync is the first shared auction load on
+    // a normal roster. Keep rev0/no physical document in the cache and
+    // do not reload around a same-instance C1724 or later C4.
+    let mut auction = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    crate::ordinary3_session::initialize_shared_auction_cache(
+        &services.store,
+        &snapshot,
+        &mut auction,
     )
-}
-
-fn roster_images(festival: Option<&Value>, now: i64) -> io::Result<Vec<u8>> {
-    let number = |key: &str| {
-        festival
-            .and_then(|v| v.get(key))
-            .map_or(Some(0), Value::as_i64)
-            .ok_or_else(|| io::Error::other("roster image record"))
-    };
-    let until = number("DestinyImageUntil")?;
-    let destiny = until > now && until <= i64::from(i32::MAX);
-    let forest = festival
-        .and_then(|v| v.get("HasForestImage"))
-        .map_or(Some(false), Value::as_bool)
-        .ok_or_else(|| io::Error::other("roster forest image"))?;
-    let group = u8::try_from(number("RosterImageGroup")?).map_err(io::Error::other)?;
-    let image = u16::try_from(number("RosterImageNumber")?).map_err(io::Error::other)?;
-    let mut body = vec![0; 4];
-    if group == 0 && image <= 5 || group == 1 && (image == 5 && destiny || image == 8 && forest) {
-        body[0] = group;
-        body[1..3].copy_from_slice(&image.to_le_bytes());
-    }
-    for (number, end, include) in [(5u16, until as i32, destiny), (8, i32::MAX, forest)] {
-        if include {
-            body[3] += 1;
-            body.push(1);
-            body.extend(number.to_le_bytes());
-            body.extend(end.to_le_bytes());
-        }
-    }
-    Ok(body)
+    .map_err(db)?;
+    let body = crate::roster_image::body(
+        auction.as_ref().and_then(|cached| cached.document.as_ref()),
+        &account,
+        (now / 1000) as i64,
+    )
+    .map_err(db)?;
+    drop(auction);
+    send(writer, 0, 1767, &body)
 }
 
 pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {

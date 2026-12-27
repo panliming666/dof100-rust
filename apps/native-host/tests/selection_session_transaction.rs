@@ -20,6 +20,8 @@ use serde_json::Value;
 use std::{cell::Cell, io::Read};
 #[path = "selection_packets.rs"]
 mod packet_support;
+#[path = "support/roster_image_tcp.rs"]
+mod roster_image_tcp;
 #[path = "support/selection_fault_tcp.rs"]
 mod selection_fault_tcp;
 #[path = "support/selection_transport_tcp.rs"]
