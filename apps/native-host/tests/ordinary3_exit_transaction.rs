@@ -65,16 +65,18 @@ fn actual_csharp_ordinary_three_exit_independent_commits_partial_failure_and_pos
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
-    let config = NativeMysqlConfig::local(
-        "127.0.0.1:33360".parse().unwrap(),
-        &database,
-        "cn100_audit",
-        &password,
-    )
-    .unwrap();
-    let store = match NativeMysqlStore::initialize_empty(config.clone()) {
+    let config = || {
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &database,
+            "cn100_audit",
+            password.clone(),
+        )
+        .unwrap()
+    };
+    let store = match NativeMysqlStore::initialize_empty(config()) {
         Ok(store) => store,
-        Err(StoreError::AlreadyInitialized) => NativeMysqlStore::open(config).unwrap(),
+        Err(StoreError::AlreadyInitialized) => NativeMysqlStore::open(config()).unwrap(),
         Err(e) => panic!("isolated schema: {e}"),
     };
     let mut sql = Conn::new(
