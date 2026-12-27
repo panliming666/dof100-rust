@@ -2431,6 +2431,39 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             match packet.key.opcode {
+                18 => {
+                    let context = crate::bag_delete::Context {
+                        current_owner: current_town_owner(&session, services)?,
+                        active_skill_payment_context: session.room_runtime.phase == "Dungeon"
+                            && session.room_runtime.dungeon_id != 0
+                            && session.room_runtime.map_id != 0
+                            && !session.room_runtime.player_dead
+                            && !session.room_runtime.settlement_started,
+                        now: (now / 1000) as i64,
+                    };
+                    let result = crate::bag_delete::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result.saved {
+                        session.selected = Some(saved.character.clone());
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    crate::bag_delete::publish(&result.packets, |packet| {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )
+                    })?;
+                }
                 680 if packet.body.get(..4).is_some_and(|v| {
                     matches!(
                         u32::from_le_bytes(v.try_into().expect("four bytes")),
@@ -4614,3 +4647,7 @@ pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 #[path = "game_skill_owner_proof.rs"]
 mod game_skill_owner_proof;
+
+#[cfg(test)]
+#[path = "game_bag_delete_proof.rs"]
+mod game_bag_delete_proof;
