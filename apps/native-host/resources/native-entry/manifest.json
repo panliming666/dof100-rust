@@ -316,5 +316,13 @@
     "sha256": "a2044b45df117184f5e8acbcaebd96be969288a4dea204ec9cbb6a6b875e5ec6",
     "artifact_id": 17953198961,
     "artifact_sha256": "fe47e3e50b495c2a3673fcd837db91d8ed2907df969605391d4c0ac056886a74"
+  },
+  "ordinary3_room_catalog": {
+    "file": "ordinary3-room-catalog.json",
+    "workflow_run": 52059014830,
+    "artifact_id": 17955488631,
+    "artifact_sha256": "9d70acd7dfb41a25ae6b88b235593713830019c4989b0ee69fa2e1473bf07fee",
+    "sha256": "9c33f39661f024b8af530f8a091ee973f75995c043843cb2ab1a7fbebd790878",
+    "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
   }
 }
