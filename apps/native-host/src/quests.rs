@@ -619,9 +619,19 @@ impl NativeQuestCatalog {
 }
 
 impl NativeQuestCatalog {
+    /// C31 is not a dungeon-entry assignment. Only verified ordinary manual
+    /// grades with no additional session/asset side effects are opened here.
+    pub(crate) fn manual_acceptance_scope(&self, id: u32) -> bool {
+        self.rows.iter().find(|q|q.id==id).is_some_and(|q|
+            matches!(q.grade.as_str(),"`[epic]`"|"`[side]`"|"`[sub]`"|"`[common unique]`")
+            && !matches!(q.chain,10|20)
+            && q.event==0 && !q.event_only
+            && !matches!(id,5654|2636|2941|3273|20737|20738|17000..=17004|8891..=8893|8736..=8746|16001|12435|2670..=2679|4740..=4745|6592..=6594|20698..=20701|12443..=12461|12486..=12497)
+        )
+    }
     /// C31's ordinary persistence path has no grade restriction. Keep only
     /// handlers with their own unimplemented receipt or location guard closed.
-    pub(crate) fn manual_acceptance_scope(&self, id: u32) -> bool {
+    pub(crate) fn acceptance_plain_scope(&self, id: u32) -> bool {
         self.rows.iter().find(|q|q.id==id).is_some_and(|q|
             q.chain != 10
             && q.event==0 && !q.event_only

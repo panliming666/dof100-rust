@@ -227,7 +227,7 @@ pub fn execute_scoped(
     let previous = accepted_ids(&state)?;
     let done_list = ids(&state, "completed_quests")?;
     let done = done_list.iter().copied().collect::<BTreeSet<_>>();
-    if !catalog.manual_acceptance_scope(id)
+    if !catalog.acceptance_plain_scope(id)
         && (catalog.knows_quest(id) || !previous.contains(&id) && !done.contains(&id))
     {
         return Ok(fail(20));
