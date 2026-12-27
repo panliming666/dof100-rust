@@ -88,6 +88,7 @@ pub struct RoomRuntime {
     /// X, Y, map, in original insertion order; one entry per coordinate.
     pub loaded_rooms: Vec<[u32; 3]>,
     pub dungeon_entered_at_ticks: i64,
+    pub paid_revival_entry_ticks: i64,
     pub room_kills: BTreeSet<u32>,
     pub killed_by_map: BTreeMap<u32, BTreeSet<u32>>,
     pub picked_drops: BTreeSet<u32>,
