@@ -1598,9 +1598,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 19 => {
-                    if let Some(request) =
-                        crate::personal_cargo::parse_personal_request(&packet.body)
-                        && let Some(result) = crate::personal_cargo::execute_plain_move(
+                    let result = if let Some(request) =
+                        crate::account_cargo_moves::parse_request(&packet.body)
+                    {
+                        crate::account_cargo_moves::execute(
                             &services.store,
                             session.selected.as_ref(),
                             &session.room_runtime.phase,
@@ -1608,7 +1609,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             (now / 1000) as i64,
                         )
                         .map_err(db)?
+                    } else if let Some(request) =
+                        crate::personal_cargo::parse_personal_request(&packet.body)
                     {
+                        crate::personal_cargo::execute_plain_move(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &session.room_runtime.phase,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                    } else {
+                        None
+                    };
+                    if let Some(result) = result {
                         if let Some(saved) = result.prepared {
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
