@@ -200,6 +200,29 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         return Err(invalid());
     }
     for key in state.as_object().ok_or_else(invalid)?.keys() {
+        if key == "gm_room_fatigue" {
+            // ApplyRoomAndDiamond already implements this ledger and the
+            // independent Perks save can write it before C4 ACK. Admit only
+            // the numeric shape that method actually produces.
+            let ledger = state[key].as_object().ok_or_else(invalid)?;
+            let in_range = |field: &str, max: i64| {
+                ledger
+                    .get(field)
+                    .and_then(serde_json::Value::as_i64)
+                    .is_some_and(|value| (0..=max).contains(&value))
+            };
+            if !in_range("extra", 156)
+                || !in_range("baseLeft", 65535)
+                || (ledger.contains_key("spentAboveLimit")
+                    && !in_range("spentAboveLimit", i64::from(i32::MAX)))
+                || ledger.keys().any(|field| {
+                    !matches!(field.as_str(), "extra" | "baseLeft" | "spentAboveLimit")
+                })
+            {
+                return Err(invalid());
+            }
+            continue;
+        }
         if !KNOWN.contains(&key.as_str()) && reserved_character_key(key)? {
             return Err(invalid());
         }
