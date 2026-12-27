@@ -5,7 +5,7 @@
 //! transaction. The host executes their original boundaries before this step.
 use crate::{
     adventure_session::{AdventureCommandContext, AdventureSession, after_tutorial_command},
-    mailbox::prepare_mail,
+    mailbox::prepare_level100_mail,
     ordinary3_combat::{LootItem, OrdinaryCombatContext, plan39_with_outcome},
     room_loading::RoomRuntime,
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
@@ -170,7 +170,7 @@ pub fn after_core(
     let mut packets = Vec::new();
     let mut mailbox = None;
     if context.before.level < 100 && row.level >= 100 {
-        let mail = prepare_mail(context.mailbox, row, context.now)?;
+        let mail = prepare_level100_mail(context.mailbox, row, context.now)?;
         character = mail.character;
         mailbox = mail.document;
         if mail.notifications.created {
