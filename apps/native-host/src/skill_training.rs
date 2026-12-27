@@ -2,7 +2,9 @@
 //! the current skill ledger, check all prerequisites and points, then persist
 //! exactly once. Both accepted and rejected attempts synchronize N19 afterward.
 use crate::{
-    skills::{NativeTpCatalog, learned_skills, normalized_grow, starting_skills},
+    skills::{
+        NativeTpCatalog, grant_starting_skills, learned_skills, normalized_grow, starting_skills,
+    },
     store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
 };
 use dof100_domain::{
@@ -58,6 +60,36 @@ impl Definition<'_> {
             0
         };
         (raw - reduction).max(0)
+    }
+    fn total_cost(
+        &self,
+        row: &CharacterRecord,
+        id: u16,
+        from: u32,
+        to: u32,
+        discount: bool,
+    ) -> i64 {
+        if from > to {
+            return 0;
+        }
+        // Beyond the source vector's final entry and rank-one discount,
+        // every further rank uses the identical tail price.
+        let step_limit = self.tp.map_or(self.sp.len(), |v| v.len()).max(1) as u32;
+        let prefix_end = to.min(step_limit);
+        let prefix = if from <= prefix_end {
+            (from..=prefix_end)
+                .map(|rank| self.cost(row, id, rank, discount))
+                .sum::<i64>()
+        } else {
+            0
+        };
+        let tail_start = from.max(step_limit + 1);
+        let tail = if tail_start <= to {
+            i64::from(to - tail_start + 1) * self.cost(row, id, tail_start, discount)
+        } else {
+            0
+        };
+        prefix + tail
     }
 }
 fn required_stage(job: u8, branch: u8, id: u16) -> u8 {
@@ -424,6 +456,156 @@ pub fn execute(
         let ack = ack(&plan, &saved.character)?;
         Ok(Some(TrainingResult {
             ack,
+            saved: Some(saved),
+        }))
+    })();
+    match attempt {
+        Ok(Some(result)) => Ok(result),
+        Ok(None) | Err(StoreError::Unavailable | StoreError::RevisionConflict) => Ok(fail()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Source ResetLearnedSkills. Keep slots for retained ranks, preserve
+/// unrecognized and expert-job rows, and grant missing free ranks afterward.
+pub fn plan_reset(row: &CharacterRecord) -> Result<Option<CharacterRecord>, StoreError> {
+    let skills = learned_skills(row)?;
+    let mut planned = skills.clone();
+    let grow = normalized_grow(row)?;
+    let catalog = NativeTpCatalog::pinned()?;
+    let floors = starting_skills(row)?
+        .into_iter()
+        .map(|(id, rank, _)| (id, rank))
+        .collect::<BTreeMap<_, _>>();
+    let mut state = row.state()?;
+    let discount = state
+        .get("completed_quests")
+        .and_then(Value::as_array)
+        .is_some_and(|v| v.iter().any(|id| matches!(id.as_u64(), Some(6413 | 12313))));
+    let mut common = row.clone();
+    let mut common_state = state.clone();
+    common_state["grow_type"] = json!(0);
+    common.state_json = common_state.to_string();
+    let shared = starting_skills(&common)?
+        .into_iter()
+        .map(|(id, rank, _)| (id, rank))
+        .collect::<BTreeMap<_, _>>();
+    let mut refund = 0i64;
+    for &(id, rank, _) in &skills {
+        if matches!(id, 191..=194) {
+            continue;
+        }
+        let Some((native_id, def)) = u16::try_from(id)
+            .ok()
+            .and_then(|id| definition(row.job, id, grow, catalog).map(|d| (id, d)))
+        else {
+            continue;
+        };
+        let floor = floors.get(&id).copied().unwrap_or(0);
+        if rank <= floor {
+            continue;
+        }
+        let free = floor.max(shared.get(&id).copied().unwrap_or(0));
+        if def.tp.is_none() {
+            refund = refund
+                .checked_add(def.total_cost(row, native_id, free + 1, rank, discount))
+                .ok_or_else(invalid)?;
+        }
+        if floor == 0 {
+            planned.retain(|&(skill, _, _)| skill != id);
+        } else if let Some(old) = planned.iter_mut().find(|r| r.0 == id) {
+            old.1 = floor;
+        }
+    }
+    grant_starting_skills(row, &mut planned)?;
+    let unknown = planned.iter().any(|&(id, _, _)| {
+        !matches!(id, 191..=194)
+            && u16::try_from(id)
+                .ok()
+                .and_then(|id| definition(row.job, id, grow, catalog))
+                .is_none()
+    });
+    let remaining = if unknown {
+        (spent(&state) - refund).max(0)
+    } else {
+        0
+    };
+    if planned.len() > 255 {
+        return Ok(None);
+    }
+    let actual_reset = skills.iter().any(|&(id, rank, _)| {
+        rank > planned
+            .iter()
+            .find(|r| r.0 == id)
+            .map_or(0, |r| r.1)
+            .max(shared.get(&id).copied().unwrap_or(0))
+    });
+    planned.sort_by_key(|r| r.0);
+    state["skills"] = json!(planned);
+    state["sp_spent"] = json!(remaining);
+    // TitleBook.Advance 6577 is earned only for a real paid-rank reset,
+    // at level >=10 and until its five-event goal is reached.
+    if actual_reset
+        && row.level >= 10
+        && !state
+            .get("completed_quests")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| rows.iter().any(|id| id.as_u64() == Some(6577)))
+    {
+        if state.get("title_actions").is_none_or(Value::is_null) {
+            state["title_actions"] = json!({});
+        }
+        if let Some(actions) = state
+            .get_mut("title_actions")
+            .and_then(Value::as_object_mut)
+        {
+            let count = actions
+                .get("6577")
+                .and_then(Value::as_i64)
+                .and_then(|n| i32::try_from(n).ok())
+                .unwrap_or(0)
+                .max(0);
+            if count < 5 {
+                actions.insert("6577".to_owned(), json!(count + 1));
+            }
+        }
+    }
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    Ok(Some(next))
+}
+
+pub fn execute_reset(
+    store: &NativeMysqlStore,
+    row: Option<&CharacterRecord>,
+    account: Option<&str>,
+    phase: &str,
+    body: &[u8],
+    now: i64,
+) -> Result<TrainingResult, StoreError> {
+    let fail = || TrainingResult {
+        ack: vec![0, 19, 0],
+        saved: None,
+    };
+    let Some(row) = row.filter(|r| account == Some(r.account_id.as_str()) && phase == "Town")
+    else {
+        return Ok(fail());
+    };
+    if body.len() != 2 || body[0] > 1 || body[1] > 1 {
+        return Ok(fail());
+    }
+    let attempt = (|| {
+        let snapshot = store.account_snapshot(&row.account_id)?;
+        if !snapshot.characters.iter().any(|r| r == row) {
+            return Err(StoreError::RevisionConflict);
+        }
+        let Some(next) = plan_reset(row)? else {
+            return Ok(None);
+        };
+        let next = crate::selection_switch::commit_projection(&snapshot, row, &next, now)?;
+        let saved = store.save_native_character_no_cera_delta_stage(&snapshot, &next)?;
+        Ok(Some(TrainingResult {
+            ack: vec![1, body[0], body[1]],
             saved: Some(saved),
         }))
     })();
