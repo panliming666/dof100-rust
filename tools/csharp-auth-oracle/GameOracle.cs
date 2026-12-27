@@ -198,6 +198,7 @@ internal static class NativeGameOracle
                 CharRow CommitFixture(CharRow expected,string state,int history,string phase)=>
                     (CharRow?)commitCharacter.Invoke(store,[expected,state])??throw new InvalidOperationException($"Original fixture commit rejected: history={history} phase={phase}");
                 for(int history=0;history<historyCount;history++){
+                    bool cacheReset=false;
                     int level=history<3?new[]{2,50,99}[history]:100;
                     var current=store.ListCharacters("tcp_account").Single();
                     ulong target=CharStore.TotalExpForLevel(level);ulong saved=CharStore.GetExp(current);
@@ -236,13 +237,13 @@ internal static class NativeGameOracle
                         if(history==6){mailbox["Level100Deliveries"]=null;mailbox["NextId"]=0;mailbox["BotGoldPool"]=0;}
                         else mailbox["Mails"]=new JsonArray();
                         store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(mailbox));
-                        typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);
+                        typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);cacheReset=true;
                     }
                     if(history>=8&&history!=12){
                         var mailbox=JsonNode.Parse(store.ReadNativeDocument("auction-mailbox")!)!.AsObject();
                         mailbox["Festivals"]!.AsObject()[current.AccountId]=NativeFestivalOracle.FullAccount(NativeFestivalOracle.EntryAccount(history-8));
                         store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(mailbox));
-                        typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);
+                        typeof(GameServer).GetField("_auctionState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(townGame,null);cacheReset=true;
                     }
                     current=CommitFixture(current,state.ToJsonString(),history,"base");
                     if(history>=15&&history<29)current=NativeGuildOracle.Seed(store,current,history-15,history>=26);
@@ -312,7 +313,7 @@ internal static class NativeGameOracle
                     typeof(GameServer).GetMethod("UnregisterOnline",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(probeGame,[previewSession]);
                     JsonElement nativeRow;
                     using(var sql=new MySqlConnection(options.ConnectionString)){sql.Open();using var command=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=1",sql);nativeRow=JsonSerializer.Deserialize<JsonElement>((string)command.ExecuteScalar()!);}
-                    operations.Add(new{Kind="native-record",PersonalCargoVariant=history>=personalStart&&history<accountStart?history-personalStart:-1,AccountCargoVariant=history>=accountStart&&history<bagPeriodStart?history-accountStart:-1,BagPeriodVariant=history>=bagPeriodStart&&history<premiumStart?history-bagPeriodStart:-1,AppearanceVariant=history>=29&&history<49?history-29:-1,MedalRuneVariant=history>=82&&history<98?history-82:-1,CraftVariant=history>=49&&history<82?history-49:-1,PremiumVariant=history>=premiumStart&&history<socialStart?history-premiumStart:-1,SocialVariant=socialCommand?history-socialStart:-1,RoomVariant=history>=roomStart?history-roomStart:-1,TutorialVariant=history>=tutorialStart&&history<roomStart?history-tutorialStart:-1,Row=nativeRow,OtherRows=NativeGuildOracle.OtherRows(store,current.AccountId),OtherAccounts=NativeGuildOracle.OtherAccounts(store,current.AccountId),World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
+                    operations.Add(new{Kind="native-record",ResetAuctionCache=cacheReset,PersonalCargoVariant=history>=personalStart&&history<accountStart?history-personalStart:-1,AccountCargoVariant=history>=accountStart&&history<bagPeriodStart?history-accountStart:-1,BagPeriodVariant=history>=bagPeriodStart&&history<premiumStart?history-bagPeriodStart:-1,AppearanceVariant=history>=29&&history<49?history-29:-1,MedalRuneVariant=history>=82&&history<98?history-82:-1,CraftVariant=history>=49&&history<82?history-49:-1,PremiumVariant=history>=premiumStart&&history<socialStart?history-premiumStart:-1,SocialVariant=socialCommand?history-socialStart:-1,RoomVariant=history>=roomStart?history-roomStart:-1,TutorialVariant=history>=tutorialStart&&history<roomStart?history-tutorialStart:-1,Row=nativeRow,OtherRows=NativeGuildOracle.OtherRows(store,current.AccountId),OtherAccounts=NativeGuildOracle.OtherAccounts(store,current.AccountId),World=World(),Documents=ReadDocuments(options.ConnectionString),Now=Now()});
                     var historyLogin=await Login();operations.Add(new{Kind="http",historyLogin.Body,historyLogin.Response,Now=Now()});
                     using var historyClient=new TcpClient();await historyClient.ConnectAsync((IPEndPoint)townListener.LocalEndpoint);using var historyStream=historyClient.GetStream();
                     operations.Add(new{Kind="connect",Responses=await Read(historyStream,1),Now=Now()});

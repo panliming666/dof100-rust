@@ -511,19 +511,21 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     )
     .unwrap();
     let town_listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let town_address = town_listener.local_addr().unwrap();
-    let town_game = NativeGameServer::start_with_clock(
-        town_listener,
-        Arc::clone(&store),
-        town_pending,
-        NativeGameConfig {
-            public_address: std::net::Ipv4Addr::LOCALHOST,
-            relay_port: 20181,
-            roster_slots: 50,
-        },
-        clock.clone(),
-    )
-    .unwrap();
+    let mut town_address = town_listener.local_addr().unwrap();
+    let mut town_game = Some(
+        NativeGameServer::start_with_clock(
+            town_listener,
+            Arc::clone(&store),
+            town_pending.clone(),
+            NativeGameConfig {
+                public_address: std::net::Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock.clone(),
+        )
+        .unwrap(),
+    );
     let mut connection: Option<TcpStream> = None;
     let mut town_compared = 0;
     let mut competing_rejected = false;
@@ -548,6 +550,29 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
             .store(operation["Now"].as_u64().unwrap(), Ordering::SeqCst);
         match operation["Kind"].as_str().unwrap() {
             "native-record" => {
+                if operation["ResetAuctionCache"].as_bool().unwrap_or(false) {
+                    // Source explicitly clears its runtime auction cache when
+                    // importing this fixture. A fresh host mirrors that reset
+                    // without giving the production cache a SQL-reload path.
+                    assert!(connection.is_none());
+                    town_game.take().unwrap().stop();
+                    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                    town_address = listener.local_addr().unwrap();
+                    town_game = Some(
+                        NativeGameServer::start_with_clock(
+                            listener,
+                            Arc::clone(&store),
+                            town_pending.clone(),
+                            NativeGameConfig {
+                                public_address: std::net::Ipv4Addr::LOCALHOST,
+                                relay_port: 20181,
+                                roster_slots: 50,
+                            },
+                            clock.clone(),
+                        )
+                        .unwrap(),
+                    );
+                }
                 let row: CharacterRecord =
                     serde_json::from_value(operation["Row"].clone()).unwrap();
                 assert_eq!((row.id, row.account_id.as_str()), (1, "tcp_account"));
@@ -950,7 +975,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         }
     }
     drop(connection);
-    town_game.stop();
+    town_game.take().unwrap().stop();
     town_auth.stop();
     assert!(
         competing_rejected,
