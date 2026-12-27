@@ -169,11 +169,29 @@ fn actual_csharp_skin_slot_source_sql_packets_and_event_guards() {
                 expected_after.state().unwrap().to_string(),
                 "{name}: source physical property order"
             );
+            let logical = dof100_native_host::selection_switch::source_selected_runtime(
+                &prepared.snapshot,
+                &prepared.character,
+            )
+            .unwrap();
+            let original_logical = row(&case["SelectedAfter"]);
             assert_eq!(
-                row(&case["SelectedAfter"]).state().unwrap(),
-                expected_after.state().unwrap(),
-                "{name}: original logical Selected after save"
+                logical.state().unwrap(),
+                original_logical.state().unwrap(),
+                "{name}: original logical Selected after save, including source fixed projection"
             );
+            assert_eq!(
+                logical.state().unwrap().to_string(),
+                original_logical.state().unwrap().to_string(),
+                "{name}: original logical property order"
+            );
+            let mut source_logical_header = original_logical;
+            source_logical_header.state_json = logical.state_json.clone();
+            assert_eq!(
+                logical, source_logical_header,
+                "{name}: original logical header"
+            );
+
             assert_eq!(
                 physical.state().unwrap(),
                 expected_after.state().unwrap(),
