@@ -137,7 +137,7 @@ fn actual_csharp_ordinary_shared_auction_restores_journey_sidecars_without_sql_w
         }
         // Once loaded, Source returns the same cache before consulting SQL or
         // later sidecar changes. Do not replay/overwrite C71 cache divergence.
-        snapshot.globals["JourneyKills"] = json!({&account.id:{"Day":700000,"Week":99999,"FromVersion":10,"Version":99,"Today":91,"Total":189}});
+        snapshot.globals["JourneyKills"] = json!({(account.id.clone()):{"Day":700000,"Week":99999,"FromVersion":10,"Version":99,"Today":91,"Total":189}});
         db.query_drop("RENAME TABLE cn100_documents TO ordinary_restore_hidden_documents")
             .unwrap();
         let repeated = initialize_shared_auction_cache(&store, &snapshot, &mut cache);
