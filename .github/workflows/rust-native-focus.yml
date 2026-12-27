@@ -212,6 +212,12 @@ jobs:
               assert len(stale)==7
               coverage['stale_family_frames']=[sum(len(op.get('Responses', [])) for op in case['Operations']) for case in stale]
               assert all(n>300 for n in coverage['stale_family_frames']) and all(sum(op['Kind']=='stale-checkpoint' for op in case['Operations'])==3 for case in stale)
+              transport=warm['TransportTcpCase']['Operations']
+              long_partial=warm['TransportLongPartialCase']['Operations']
+              coverage.update(native_transport_ops=len(transport),transport_bad_closes=sum(op['Kind']=='bad-close' for op in transport),transport_long_partial_elapsed=next(op['Elapsed'] for op in long_partial if op['Kind']=='long-split-finish'))
+              assert coverage['transport_bad_closes']==5 and coverage['transport_long_partial_elapsed']>=5500
+              assert sum(op['Kind']=='transport-checkpoint' for op in transport)==6
+
 
 
 
@@ -323,6 +329,9 @@ jobs:
               parity selection_session_transaction actual_csharp_selection_unique_online_owner_tcp selection-online-owner-tcp NATIVE_SELECTION_ONLINE_OWNER_TCP_CSHARP_PASS CSHARP_SELECTION_ONLINE_OWNER_TCP_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_cross_role_native_tcp selection-cross-role-tcp NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_all_stale_roster_native_tcp selection-stale-family-tcp NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS
+              parity selection_session_transaction selection_transport_tcp::actual_csharp_fragmented_and_half_native_tcp selection-native-transport-tcp NATIVE_SELECTION_TRANSPORT_TCP_CSHARP_PASS CSHARP_SELECTION_TRANSPORT_TCP_SOURCE_PASS
+              parity selection_session_transaction selection_transport_tcp::actual_native_long_partial_read_deadline_guard selection-native-transport-long NATIVE_SELECTION_TRANSPORT_LONG_PARTIAL_DIFFERENCE_PASS CSHARP_SELECTION_TRANSPORT_LONG_PARTIAL_SOURCE_PASS
+
               for variant in 0 1 2 3 4 5 6; do
                 if ! grep -F "NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=$variant selections=" "$evidence/selection-stale-family-tcp.log"; then parity_failures=1; fi
                 if ! grep -F "CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=$variant" "$evidence/source.log"; then parity_failures=1; fi
@@ -357,7 +366,7 @@ jobs:
               parity selection_allowance actual_csharp_selection_room_and_diamond_allowance_ledgers selection-allowance NATIVE_SELECTION_ALLOWANCE_CSHARP_PASS CSHARP_SELECTION_ALLOWANCE_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_complete_catalogue selection-sync-catalogue NATIVE_SELECTION_SYNC_CATALOGUE_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_physical_plan_and_commit_boundary selection-sync NATIVE_SELECTION_SYNC_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
-              test "$parity_count" = 44
+              test "$parity_count" = 46
               ;;
             combat)
               parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS

@@ -287,6 +287,11 @@ jobs:
           require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=5' artifacts/auth/source.log
           require_marker 'NATIVE_SELECTION_STALE_FAMILY_TCP_CSHARP_PASS variant=6 selections=' artifacts/auth/selection-stale-family-tcp.log
           require_marker 'CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant=6' artifacts/auth/source.log
+          parity selection_session_transaction selection_transport_tcp::actual_csharp_fragmented_and_half_native_tcp selection-native-transport-tcp NATIVE_SELECTION_TRANSPORT_TCP_CSHARP_PASS
+          require_marker CSHARP_SELECTION_TRANSPORT_TCP_SOURCE_PASS artifacts/auth/source.log
+          parity selection_session_transaction selection_transport_tcp::actual_native_long_partial_read_deadline_guard selection-native-transport-long NATIVE_SELECTION_TRANSPORT_LONG_PARTIAL_DIFFERENCE_PASS
+          require_marker CSHARP_SELECTION_TRANSPORT_LONG_PARTIAL_SOURCE_PASS artifacts/auth/source.log
+
           require_marker CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_STALE_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS

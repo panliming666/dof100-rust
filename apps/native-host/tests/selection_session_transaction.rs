@@ -20,6 +20,8 @@ use serde_json::Value;
 use std::{cell::Cell, io::Read};
 #[path = "selection_packets.rs"]
 mod packet_support;
+#[path = "support/selection_transport_tcp.rs"]
+mod selection_transport_tcp;
 
 fn source() -> Value {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();

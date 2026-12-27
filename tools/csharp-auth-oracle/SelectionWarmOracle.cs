@@ -44,23 +44,23 @@ internal static class NativeSelectionWarmOracle
     // the same isolated preview schema, leaving their original seed untouched.
     // C469/N402 is a real serialized dispatcher barrier, so no guessed C4
     // frame count or timeout-as-success is required.
-    private static async Task<object> ReadTcp(string connection,FileLog log,string output,CharRow prototype,bool reconnect=false,bool landing=false,int opaque=-1,int warm=-1,bool onlineOwner=false,int cross=-1,int stale=-1)
+    private static async Task<object> ReadTcp(string connection,FileLog log,string output,CharRow prototype,bool reconnect=false,bool landing=false,int opaque=-1,int warm=-1,bool onlineOwner=false,int cross=-1,int stale=-1,int transport=0)
     {
-        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,stale>=0?$"selection-stale-family-{stale}":cross>=0?$"selection-cross-role-tcp-preview-{cross}":onlineOwner?"selection-online-owner-tcp-preview":warm>=0?$"selection-same-role-warm-tcp-preview-{warm}":opaque>=0?$"selection-opaque-tcp-preview-{opaque}":landing?"selection-reconnect-landing-tcp-preview":reconnect?"selection-reconnect-tcp-preview":"selection-warm-tcp-preview"));
+        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,transport>0?$"selection-native-transport-{transport}":stale>=0?$"selection-stale-family-{stale}":cross>=0?$"selection-cross-role-tcp-preview-{cross}":onlineOwner?"selection-online-owner-tcp-preview":warm>=0?$"selection-same-role-warm-tcp-preview-{warm}":opaque>=0?$"selection-opaque-tcp-preview-{opaque}":landing?"selection-reconnect-landing-tcp-preview":reconnect?"selection-reconnect-tcp-preview":"selection-warm-tcp-preview"));
         var store=fixture.Store;string preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
         CharRow row;
         if(opaque>=0){const string owner="opaque_ext";if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("New opaque extension account rejected");row=store.CreateCharacter(owner,"存档扩展测试",0,0,1)??throw new InvalidDataException("Original opaque extension character rejected");}
         else row=NativeSelectionMutationsOracle.Seed(store,prototype,0);
         var clean=JsonNode.Parse(CharStore.NewState(0,20,1))!.AsObject();
-        clean["tutorial_finished"]=true;clean["town_rest_seconds"]=reconnect||onlineOwner||(opaque>=0&&opaque!=3)?0:600;clean["gold"]=100000;
+        clean["tutorial_finished"]=true;clean["town_rest_seconds"]=reconnect||onlineOwner||transport>0||(opaque>=0&&opaque!=3)?0:600;clean["gold"]=100000;
         clean["inventory"]=onlineOwner?new JsonArray(new JsonArray(65,8474,1),new JsonArray(66,1065,1)):new JsonArray(new JsonArray(65,8474,1));
         clean[SkillSwitchCN.Key]=JsonSerializer.SerializeToNode(new SkillSwitchCN.Loadout(38,[new SkillSwitchCN.Part(12,0,65,8474,0,0,0)]));
         row=row with{Job=0,Level=20,StateJson=clean.ToJsonString()};Replace(store,row);
         CharRow? peerRow=null;
-        if(cross>=0){
+        if(cross>=0||transport>0){
             peerRow=store.CreateCharacter(row.AccountId,"同账号切换乙",0,1,1)??throw new InvalidDataException("Original cross-role peer creation failed");
             var other=JsonNode.Parse(CharStore.NewState(0,25,1))!.AsObject();
-            other["tutorial_finished"]=true;other["town_rest_seconds"]=300;other["gold"]=200000;
+            other["tutorial_finished"]=true;other["town_rest_seconds"]=transport>0?0:300;other["gold"]=200000;
             other["inventory"]=new JsonArray(new JsonArray(65,1065,2));
             other["accepted_quests"]=new JsonArray(3146);other["completed_quests"]=new JsonArray(3145);
             peerRow=peerRow with{Job=0,Level=25,StateJson=other.ToJsonString()};Replace(store,peerRow);
@@ -93,10 +93,10 @@ internal static class NativeSelectionWarmOracle
             typeof(GameServer).GetMethod("AppendAuctionMail",Private)!.Invoke(prime,[book,row.Id,row.AccountId,"赛丽亚",onlineOwner?"在线唯一领取见证":peerRow!=null?"跨角甲信":"选角缓存见证",onlineOwner?"仅当前角色持有者领取":peerRow!=null?"跨角共享邮箱":"同角色重选保留共享邮箱",onlineOwner?1234L:0L,0L,null,null,false]);
             if(peerRow!=null)for(int n=0;n<2;n++)typeof(GameServer).GetMethod("AppendAuctionMail",Private)!.Invoke(prime,[book,peerRow.Id,row.AccountId,"赛丽亚",$"跨角乙信{n}","不同角色的未读计数",0L,0L,null,null,false]);
         }
-        var reset=JsonNode.Parse(row.StateJson)!.AsObject();reset["town_rest_seconds"]=reconnect||onlineOwner||(opaque>=0&&opaque!=3)?0:600;
+        var reset=JsonNode.Parse(row.StateJson)!.AsObject();reset["town_rest_seconds"]=reconnect||onlineOwner||transport>0||(opaque>=0&&opaque!=3)?0:600;
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
         row=(CharRow?)commit.Invoke(store,[row,reset.ToJsonString()])??throw new InvalidOperationException("TCP rest fixture rejected");
-        if(peerRow!=null){var other=JsonNode.Parse(peerRow.StateJson)!.AsObject();other["town_rest_seconds"]=300;peerRow=(CharRow?)commit.Invoke(store,[peerRow,other.ToJsonString()])??throw new InvalidOperationException("Original cross-role peer rest fixture rejected");}
+        if(peerRow!=null){var other=JsonNode.Parse(peerRow.StateJson)!.AsObject();other["town_rest_seconds"]=transport>0?0:300;peerRow=(CharRow?)commit.Invoke(store,[peerRow,other.ToJsonString()])??throw new InvalidOperationException("Original cross-role peer rest fixture rejected");}
         if(opaque>=0){
             var updated=JsonNode.Parse(row.StateJson)!.AsObject();if(opaque==1){updated["fatigue_day"]="20000101";updated["fatigue"]=12;}updated["last_public_town"]="bad-type-legacy-value";if(opaque==2){updated["hope_maze"]=4;updated["hope_ticket_123"]="bad-known-type";}
             // The original state keeps unknown nested properties, including
@@ -132,13 +132,24 @@ internal static class NativeSelectionWarmOracle
             for(int i=0;i<count;i++)frames.Add(await Wire.ReadServerFrameAsync(stream,timeout.Token));
             return frames.ToArray();
         }
+        async Task<int[]> FragmentWrite(NetworkStream stream,byte[] request){
+            var sizes=new List<int>();int offset=0;
+            while(offset<request.Length){
+                int remain=request.Length-offset;
+                int take=Math.Min(remain,offset<13?1:offset<24?2:offset<80?7:31);
+                await stream.WriteAsync(request.AsMemory(offset,take));sizes.Add(take);offset+=take;
+                if(offset<request.Length)await Task.Delay(2);
+            }
+            return sizes.ToArray();
+        }
         async Task Exchange(NetworkStream stream,ushort op,byte[] body,int count){
-            byte[] request=Packet(op,body);long now=Now(),tick=Environment.TickCount64;await stream.WriteAsync(request);
-            operations.Add(new{Kind="exchange",Request=request,Responses=await Read(stream,count),Now=now,Tick=tick});
+            byte[] request=Packet(op,body);long now=Now(),tick=Environment.TickCount64;
+            if(transport>0){var fragments=await FragmentWrite(stream,request);operations.Add(new{Kind="exchange",Request=request,Fragments=fragments,Responses=await Read(stream,count),Now=now,Tick=tick});}
+            else{await stream.WriteAsync(request);operations.Add(new{Kind="exchange",Request=request,Responses=await Read(stream,count),Now=now,Tick=tick});}
         }
         async Task Select(NetworkStream stream,ushort index){
             byte[] request=Packet(4,BitConverter.GetBytes(index)).Concat(Packet(469,[])).ToArray();
-            long now=Now(),tick=Environment.TickCount64;await stream.WriteAsync(request);
+            long now=Now(),tick=Environment.TickCount64;int[]? fragments=null;if(transport>0)fragments=await FragmentWrite(stream,request);else await stream.WriteAsync(request);
             var frames=new List<byte[]>();int notices=0;using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
             for(int i=0;i<600;i++){
                 var frame=await Wire.ReadServerFrameAsync(stream,timeout.Token);frames.Add(frame);
@@ -147,7 +158,7 @@ internal static class NativeSelectionWarmOracle
             if(frames.Count<100||notices!=2||frames[^1][0]!=0||BitConverter.ToUInt16(frames[^1],1)!=402||
                 !frames.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==4&&p[16]==1))
                 throw new InvalidOperationException("Actual C4 TCP barrier did not complete");
-            operations.Add(new{Kind="exchange",Request=request,Responses=frames,Now=now,Tick=tick});
+            if(transport>0)operations.Add(new{Kind="exchange",Request=request,Fragments=fragments,Responses=frames,Now=now,Tick=tick});else operations.Add(new{Kind="exchange",Request=request,Responses=frames,Now=now,Tick=tick});
         }
         CharRow final; (long Revision,JsonElement Globals) after; long? requestedFixed,currentFixed;
         try {
@@ -158,9 +169,9 @@ internal static class NativeSelectionWarmOracle
                 long now=Now(),tick=Environment.TickCount64;await stream.WriteAsync(header);await stream.WriteAsync(body);using var response=new MemoryStream();await stream.CopyToAsync(response);
                 operations.Add(new{Kind="http",Body=body,Response=response.ToArray(),Now=now,Tick=tick});
             }
-            using var clientTcp=new TcpClient();await clientTcp.ConnectAsync((IPEndPoint)listener.LocalEndpoint);using var tcp=clientTcp.GetStream();
+            using var clientTcp=new TcpClient();if(transport>0)clientTcp.NoDelay=true;await clientTcp.ConnectAsync((IPEndPoint)listener.LocalEndpoint);using var tcp=clientTcp.GetStream();
             operations.Add(new{Kind="connect",Responses=await Read(tcp,1),Now=Now(),Tick=Environment.TickCount64});
-            byte[] early=Packet(8,[]);await tcp.WriteAsync(early);operations.Add(new{Kind="send",Request=early,Now=Now(),Tick=Environment.TickCount64});await Task.Delay(100);
+            byte[] early=Packet(8,[]);if(transport>0){var fragments=await FragmentWrite(tcp,early);operations.Add(new{Kind="send",Request=early,Fragments=fragments,Now=Now(),Tick=Environment.TickCount64});}else{await tcp.WriteAsync(early);operations.Add(new{Kind="send",Request=early,Now=Now(),Tick=Environment.TickCount64});}await Task.Delay(100);
             await Exchange(tcp,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),7);
             var mid=new List<byte>();byte[] ownerBytes=Encoding.ASCII.GetBytes(row.AccountId);Wire.PutU32(mid,(uint)ownerBytes.Length);mid.AddRange(ownerBytes);mid.Add(0);Wire.PutU32(mid,0);mid.Add(0);Wire.PutU32(mid,0);Wire.PutU32(mid,512);mid.AddRange(new byte[512+12+2]);
             await Exchange(tcp,1,mid.ToArray(),1);
@@ -182,7 +193,47 @@ internal static class NativeSelectionWarmOracle
                 requestedFixed=null;currentFixed=null;
             }else{
             await Select(tcp,index);
-            if(stale>=0){
+            if(transport>0){
+                if(peerRow==null)throw new InvalidDataException("Native transport missing second legitimate role");
+                int peerId=peerRow.Id;ushort peerIndex=checked((ushort)store.ListCharacters(row.AccountId).FindIndex(role=>role.Id==peerId));
+                var initial=World(preview);string physical=JsonSerializer.Serialize(Rows(preview,store)),document=JsonSerializer.Serialize(Documents(preview));
+                void Checkpoint(string label,params int[] online){var w=World(preview);var rows=Rows(preview,store);if(w.Revision!=initial.Revision||w.Globals.GetRawText()!=initial.Globals.GetRawText()||JsonSerializer.Serialize(rows)!=physical||JsonSerializer.Serialize(Documents(preview))!=document||game.IsOnline(row.Id)!=online.Contains(row.Id)||game.IsOnline(peerId)!=online.Contains(peerId))throw new InvalidDataException("Original transport checkpoint changed source authority/durable state "+label);operations.Add(new{Kind="transport-checkpoint",Label=label,Online=online,w.Revision,w.Globals,Rows=rows,Documents=Documents(preview),Now=Now(),Tick=Environment.TickCount64});}
+                async Task LoginHttp(){using var client=new TcpClient();await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var wire=client.GetStream();byte[] header=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(header);await wire.WriteAsync(body);using var response=new MemoryStream();await wire.CopyToAsync(response);operations.Add(new{Kind="http",Body=body,Response=response.ToArray(),Now=now,Tick=tick});}
+                async Task<TcpClient> OpenPeer(){sequence=0;var client=new TcpClient{NoDelay=true};await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);var wire=client.GetStream();operations.Add(new{Kind="connect",Responses=await Read(wire,1),Now=Now(),Tick=Environment.TickCount64});return client;}
+                byte[] report=new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray();
+                async Task Early(NetworkStream wire){byte[] request=Packet(8,[]);long now=Now(),tick=Environment.TickCount64;var fragments=await FragmentWrite(wire,request);operations.Add(new{Kind="send",Request=request,Fragments=fragments,Now=now,Tick=tick});await Task.Delay(100);}
+                async Task Exit(NetworkStream wire){await Exchange(wire,3,[0],1);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));if(await wire.ReadAsync(new byte[1],timeout.Token)!=0)throw new InvalidDataException("Original transport C3 did not close");}
+                async Task Bad(string label,Func<byte[]> input){using var client=await OpenPeer();var wire=client.GetStream();byte[] request=input();long now=Now(),tick=Environment.TickCount64;var fragments=await FragmentWrite(wire,request);try{client.Client.Shutdown(SocketShutdown.Send);}catch(SocketException){}using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));int n;try{n=await wire.ReadAsync(new byte[1],timeout.Token);}catch(IOException ex)when(ex.InnerException is SocketException){n=0;}if(n!=0)throw new InvalidDataException("Original incomplete/invalid frame dispatched "+label);operations.Add(new{Kind="bad-close",Label=label,Request=request,Fragments=fragments,Now=now,Tick=tick});}
+                Checkpoint("fragmented-first-role",row.Id);
+                if(transport==1){
+                    ushort firstSequence=sequence;operations.Add(new{Kind="suspend-connection",Now=Now(),Tick=Environment.TickCount64});await LoginHttp();
+                    using(var slow=await OpenPeer()){
+                        var wire=slow.GetStream();byte[] full=Packet(585,report);byte[] prefix=full[..7];long splitNow=Now(),splitTick=Environment.TickCount64;var prefixFragments=await FragmentWrite(wire,prefix);operations.Add(new{Kind="split-prefix",Request=prefix,Fragments=prefixFragments,Now=splitNow,Tick=splitTick});
+                        ushort secondSequence=sequence;operations.Add(new{Kind="owner-swap",Now=Now(),Tick=Environment.TickCount64});sequence=firstSequence;
+                        await Exchange(tcp,469,[],1);Checkpoint("other-owner-during-partial",row.Id);firstSequence=sequence;
+                        operations.Add(new{Kind="owner-swap",Now=Now(),Tick=Environment.TickCount64});sequence=secondSequence;
+                        await Task.Delay(1200);byte[] list=Packet(8,[]);byte[] tail=full[7..].Concat(list).ToArray();long now=Now(),tick=Environment.TickCount64;var tailFragments=await FragmentWrite(wire,tail);operations.Add(new{Kind="split-finish",Request=tail,Fragments=tailFragments,Responses=await Read(wire,7),Now=now,Tick=tick});
+                        await Exchange(wire,1,mid.ToArray(),1);await Select(wire,peerIndex);Checkpoint("fragmented-second-role",row.Id,peerId);await Exit(wire);
+                    }
+                    operations.Add(new{Kind="resume-connection",Now=Now(),Tick=Environment.TickCount64});sequence=firstSequence;await Exchange(tcp,469,[],1);await Exit(tcp);Checkpoint("both-retired");
+                    // Same legitimately approved pending report survives two
+                    // incomplete disconnects and malformed wire-only sockets.
+                    await LoginHttp();
+                    await Bad("half-header",()=>Packet(585,report)[..7]);
+                    await Bad("half-body",()=>Packet(585,report)[..17]);
+                    await Bad("length-below-header",()=>{var req=Packet(8,[]);BinaryPrimitives.WriteInt32LittleEndian(req.AsSpan(3),12);return req;});
+                    await Bad("length-over-limit",()=>{var req=Packet(8,[]);BinaryPrimitives.WriteInt32LittleEndian(req.AsSpan(3),1048577);return req;});
+                    await Bad("invalid-checksum",()=>{var req=Packet(8,[]);req[7]^=1;return req;});
+                    Checkpoint("partial-malformed-no-write");
+                    using(var fresh=await OpenPeer()){var wire=fresh.GetStream();await Early(wire);await Exchange(wire,585,report,7);await Exchange(wire,1,mid.ToArray(),1);await Select(wire,peerIndex);Checkpoint("fresh-full-report-same-approved-grant",peerId);await Exit(wire);}
+                }else{
+                    await Exit(tcp);await LoginHttp();using(var slow=await OpenPeer()){
+                        var wire=slow.GetStream();byte[] full=Packet(585,report);byte[] prefix=full[..7];long splitNow=Now(),splitTick=Environment.TickCount64;var prefixFragments=await FragmentWrite(wire,prefix);operations.Add(new{Kind="split-prefix",Request=prefix,Fragments=prefixFragments,Now=splitNow,Tick=splitTick});
+                        await Task.Delay(5500);byte[] list=Packet(8,[]);byte[] tail=full[7..].Concat(list).ToArray();long now=Now(),tick=Environment.TickCount64;var fragments=await FragmentWrite(wire,tail);operations.Add(new{Kind="long-split-finish",Request=tail,FullRequest=full.Concat(list).ToArray(),Fragments=fragments,Responses=await Read(wire,7),Now=now,Tick=tick,Elapsed=tick-splitTick});Checkpoint("source-accepts-long-partial");await Exit(wire);
+                    }
+                }
+                final=Physical(preview,row.Id);after=World(preview);requestedFixed=null;currentFixed=null;
+            }else if(stale>=0){
                 var selected=store.ListCharacters(row.AccountId).Single(r=>r.Id==row.Id);var originalRow=Physical(preview,row.Id);var originalWorld=World(preview);
                 requestedFixed=FixedVersion(selected);
                 if(stale==0){var updated=JsonNode.Parse(selected.StateJson)!.AsObject();updated["gold"]=CharStore.GetGold(selected)+1;if(commit.Invoke(store,[selected,updated.ToJsonString()])==null)throw new InvalidDataException("Original trusted wallet update failed");}
@@ -375,7 +426,7 @@ internal static class NativeSelectionWarmOracle
             }
             }
         } finally {auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;if(warm>=0||cross>=0||stale>=0){LeaveFault(preview,row.Id,false);Audit(preview,row.Id,false);}if(opaque==1){using var db=new MySqlConnection(preview);db.Open();using var cmd=new MySqlCommand("DROP TRIGGER IF EXISTS selection_opaque_fatigue_fault",db);cmd.ExecuteNonQuery();}}
-        Console.WriteLine(stale>=0?$"CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant={stale} source-old-roster=true header-vs-raw=true hidden-fixed=true relogin=true":cross>=0?$"CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant={cross} private-isolated=true shared-pool=true shared-arad=true mailbox-owner-count=true relogin=true":onlineOwner?"CSHARP_SELECTION_ONLINE_OWNER_TCP_SOURCE_PASS competing-queued-denied=true primary-preserved=true legal-new-owner=true old-late-denied=true old-exit-safe=true actual-assets=true actual-mail=true fresh-relogin=true":warm>=0?$"CSHARP_SELECTION_SAME_ROLE_WARM_TCP_SOURCE_PASS variant={warm} same-role=true rest-write={warm==0} shared-cache=true relogin=true":opaque==3?"CSHARP_SELECTION_OPAQUE_POSITIVE_TCP_SOURCE_PASS raw-equal-hidden-stale=true opaque-preserved=true physical-pool-separated=true":opaque>=0?$"CSHARP_SELECTION_OPAQUE_TCP_SOURCE_PASS variant={opaque} raw-preserved=true verified-relogin=true fault={opaque==1}":landing?"CSHARP_SELECTION_RECONNECT_LANDING_TCP_SOURCE_PASS c585=authorized c35=clears-replay c36=area-corrected c16=ordinary3-entry no-write-mismatch-used-expired=true":reconnect?"CSHARP_SELECTION_RECONNECT_TCP_SOURCE_PASS ordinary=true authorized-switch=true normal-exit-no-ticket=true actual-network=true":"CSHARP_SELECTION_STALE_TCP_SOURCE_PASS positive-pool=true raw-equal-stale=true original-network=true");
+        Console.WriteLine(transport==1?"CSHARP_SELECTION_TRANSPORT_TCP_SOURCE_PASS fragmented=true two-owners=true partial-close=true length-bounds=true pending-unconsumed=true":transport==2?"CSHARP_SELECTION_TRANSPORT_LONG_PARTIAL_SOURCE_PASS accepted-after-5500ms=true no-write=true":stale>=0?$"CSHARP_SELECTION_STALE_FAMILY_TCP_SOURCE_PASS variant={stale} source-old-roster=true header-vs-raw=true hidden-fixed=true relogin=true":cross>=0?$"CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS variant={cross} private-isolated=true shared-pool=true shared-arad=true mailbox-owner-count=true relogin=true":onlineOwner?"CSHARP_SELECTION_ONLINE_OWNER_TCP_SOURCE_PASS competing-queued-denied=true primary-preserved=true legal-new-owner=true old-late-denied=true old-exit-safe=true actual-assets=true actual-mail=true fresh-relogin=true":warm>=0?$"CSHARP_SELECTION_SAME_ROLE_WARM_TCP_SOURCE_PASS variant={warm} same-role=true rest-write={warm==0} shared-cache=true relogin=true":opaque==3?"CSHARP_SELECTION_OPAQUE_POSITIVE_TCP_SOURCE_PASS raw-equal-hidden-stale=true opaque-preserved=true physical-pool-separated=true":opaque>=0?$"CSHARP_SELECTION_OPAQUE_TCP_SOURCE_PASS variant={opaque} raw-preserved=true verified-relogin=true fault={opaque==1}":landing?"CSHARP_SELECTION_RECONNECT_LANDING_TCP_SOURCE_PASS c585=authorized c35=clears-replay c36=area-corrected c16=ordinary3-entry no-write-mismatch-used-expired=true":reconnect?"CSHARP_SELECTION_RECONNECT_TCP_SOURCE_PASS ordinary=true authorized-switch=true normal-exit-no-ticket=true actual-network=true":"CSHARP_SELECTION_STALE_TCP_SOURCE_PASS positive-pool=true raw-equal-stale=true original-network=true");
         return new{Account=account,AllAccounts=accounts,AllCharacters=all,InputRoster=all.Where(r=>r.AccountId==row.AccountId).OrderBy(r=>r.Slot).ToArray(),InputRevision=before.Revision,InputGlobals=before.Globals,DocumentsBefore=docs,Operations=operations,RequestedFixedRevision=requestedFixed,CurrentFixedRevision=currentFixed,Final=final,AfterRevision=after.Revision,AfterGlobals=after.Globals};
     }
     private static async Task<object> ReadColdTcp(string connection,FileLog log,string output,bool injectFailure=true)
@@ -539,6 +590,6 @@ internal static class NativeSelectionWarmOracle
                 stream.Observe=null;var after=World(preview);var saves=Saves(preview);var item=new{Name=$"selection-warm-{variant}",Variant=variant,FaultInjected=variant==4,BeforeMillis=started,AfterMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),TickBefore=tick,TickAfter=Environment.TickCount64,PostTick=postTick,Account=owner,AllAccounts=accounts,AllCharacters=all,InputSequence=inputSequence,Input=input,InputRevision=world.Revision,InputGlobals=world.Globals,InputRoster=all.Where(role=>role.AccountId==row.AccountId).OrderBy(role=>role.Slot).ToArray(),InputRequestedFixedRevision=requestedFixed,InputCurrentFixedRevision=currentFixed,InputSelected=inputSelected,InputSessionRoster=inputSessionRoster,InputRuntime=inputRuntime,InputAdventure=inputAdventure,InputAuctionCache=inputAuction,InputOptionsDue=options,InputQuestPending=pending,InputRestCache=rest,DocumentsBefore=documents,DocumentsAfter=Documents(preview),Captures=captures,Frames=frames.ToArray(),CoreFrames=core.ToArray(),PostFrames=post.ToArray(),WorldSaves=saves,Final=Physical(preview,row.Id),AfterCharacters=Rows(preview,store),AfterRevision=after.Revision,AfterGlobals=after.Globals,Runtime=NativeRoomLoadingOracle.View(s),AdventureAfter=Adventure(s),RestAfter=Rest(game,s),EntryQuestSyncPending=s.EntryQuestSyncPending,Scene=Scene(store,s),Error=error};cases.Add(item);Audit(preview,row.Id,false);
             } finally {stream.Observe=null;LeaveFault(preview,oldId,false);Audit(preview,row.Id,false);s.Stream=null;unregister.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).Take(2).ToArray(),HeaderCases=cases.Skip(9).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype),SameRoleWarmTcpCase=await ReadTcp(connection,log,output,prototype,warm:0),SameRoleWarmFaultTcpCase=await ReadTcp(connection,log,output,prototype,warm:1),OnlineOwnerTcpCase=await ReadTcp(connection,log,output,prototype,onlineOwner:true),CrossRoleTcpCase=await ReadTcp(connection,log,output,prototype,cross:0),CrossRoleFaultTcpCase=await ReadTcp(connection,log,output,prototype,cross:1),StaleFamilyTcpCases=new[]{await ReadTcp(connection,log,output,prototype,stale:0),await ReadTcp(connection,log,output,prototype,stale:1),await ReadTcp(connection,log,output,prototype,stale:2),await ReadTcp(connection,log,output,prototype,stale:3),await ReadTcp(connection,log,output,prototype,stale:4),await ReadTcp(connection,log,output,prototype,stale:5),await ReadTcp(connection,log,output,prototype,stale:6)},ColdTcpCase=await ReadColdTcp(connection,log,output),ColdCleanTcpCase=await ReadColdTcp(connection,log,output,injectFailure:false),LoginWaitTcpCase=await ReadLoginWaitTcp(connection,log,output),LoginReplayRaceTcpCase=await ReadLoginWaitTcp(connection,log,output,race:true),ReconnectTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true),ReconnectLandingTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true,landing:true),OpaqueRawTcpCase=await ReadTcp(connection,log,output,prototype,opaque:0),OpaqueFaultTcpCase=await ReadTcp(connection,log,output,prototype,opaque:1),OpaqueReservedTcpCase=await ReadTcp(connection,log,output,prototype,opaque:2),OpaquePositiveTcpCase=await ReadTcp(connection,log,output,prototype,opaque:3)};
+        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).Take(2).ToArray(),HeaderCases=cases.Skip(9).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype),SameRoleWarmTcpCase=await ReadTcp(connection,log,output,prototype,warm:0),SameRoleWarmFaultTcpCase=await ReadTcp(connection,log,output,prototype,warm:1),OnlineOwnerTcpCase=await ReadTcp(connection,log,output,prototype,onlineOwner:true),CrossRoleTcpCase=await ReadTcp(connection,log,output,prototype,cross:0),CrossRoleFaultTcpCase=await ReadTcp(connection,log,output,prototype,cross:1),TransportTcpCase=await ReadTcp(connection,log,output,prototype,transport:1),TransportLongPartialCase=await ReadTcp(connection,log,output,prototype,transport:2),StaleFamilyTcpCases=new[]{await ReadTcp(connection,log,output,prototype,stale:0),await ReadTcp(connection,log,output,prototype,stale:1),await ReadTcp(connection,log,output,prototype,stale:2),await ReadTcp(connection,log,output,prototype,stale:3),await ReadTcp(connection,log,output,prototype,stale:4),await ReadTcp(connection,log,output,prototype,stale:5),await ReadTcp(connection,log,output,prototype,stale:6)},ColdTcpCase=await ReadColdTcp(connection,log,output),ColdCleanTcpCase=await ReadColdTcp(connection,log,output,injectFailure:false),LoginWaitTcpCase=await ReadLoginWaitTcp(connection,log,output),LoginReplayRaceTcpCase=await ReadLoginWaitTcp(connection,log,output,race:true),ReconnectTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true),ReconnectLandingTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true,landing:true),OpaqueRawTcpCase=await ReadTcp(connection,log,output,prototype,opaque:0),OpaqueFaultTcpCase=await ReadTcp(connection,log,output,prototype,opaque:1),OpaqueReservedTcpCase=await ReadTcp(connection,log,output,prototype,opaque:2),OpaquePositiveTcpCase=await ReadTcp(connection,log,output,prototype,opaque:3)};
     }
 }
