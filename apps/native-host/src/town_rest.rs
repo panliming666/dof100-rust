@@ -4,8 +4,31 @@ use crate::{
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
     town_entry::EntryPacket,
 };
+use dof100_domain::native_encoded_name::{
+    VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+// Original GameServer.NativeStamina.cs [stamina recovery cost], Lv1..99.
+const PRICES: [i32; 99] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5000, 5210, 5420, 5630, 5840, 6050,
+    6260, 6470, 6680, 6890, 7100, 7310, 7680, 8065, 8465, 8880, 9310, 9760, 10230, 10720, 11230,
+    11760, 12310, 12880, 13470, 14080, 14710, 15370, 16060, 16780, 17530, 18310, 19120, 19960,
+    20830, 21730, 22670, 23650, 24670, 25730, 26830, 27970, 29150, 30370, 31630, 32930, 34270,
+    35650, 37070, 38530, 40030, 41480, 42880, 44230, 45530, 46780, 47980, 49130, 50230, 51280,
+    52280, 53230, 54130, 54980, 55780, 56530, 57230, 57880, 58480, 59030, 59530, 59980, 60380,
+    60730, 61030, 61280, 61480, 61630, 61730, 61780,
+];
+pub fn prices() -> &'static [i32; 99] {
+    &PRICES
+}
+pub fn recovery_price(level: u8, value: u8) -> Option<i32> {
+    (6..=100)
+        .contains(&level)
+        .then(|| PRICES[usize::from(level).min(PRICES.len()) - 1] * (100 - i32::from(value)) / 90)
+        .filter(|_| value < 100)
+}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
@@ -49,6 +72,127 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         body,
         compressed: false,
     }
+}
+fn text(packets: &mut Vec<EntryPacket>, message: &str, kind: u8) -> Result<(), StoreError> {
+    let bytes = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
+        .map_err(|_| invalid())?
+        .encode_text(message)
+        .map_err(|_| invalid())?;
+    if bytes.len() > 1000 {
+        return Err(invalid());
+    }
+    let mut body = vec![kind];
+    body.extend((bytes.len() as u32).to_le_bytes());
+    body.extend(bytes);
+    packets.push(packet(0, 488, body));
+    Ok(())
+}
+fn declined(plan: &mut TownRestPlan, error: u8, free: bool) -> Result<(), StoreError> {
+    plan.packets.push(packet(1, 9, vec![0, error, 0]));
+    let message = if free {
+        "免费恢复不可用，请确认契约和今日剩余次数。未扣金币。"
+    } else if error == 22 {
+        "金币不足，未扣金币。"
+    } else {
+        "本次恢复未保存，请稍后重试。未扣金币。"
+    };
+    text(&mut plan.packets, message, 2)?;
+    text(&mut plan.packets, message, 3)
+}
+fn gold(state: &Value) -> i32 {
+    state
+        .get("gold")
+        .and_then(Value::as_i64)
+        .and_then(|n| i32::try_from(n).ok())
+        .unwrap_or(0)
+        .max(0)
+}
+
+/// C9 core only. Dispatch calls update afterwards, including after rejected
+/// requests. Active DevilServices retain their separate admission boundary.
+pub fn plan9(
+    snapshot: &NativeAccountSnapshot,
+    row: Option<&CharacterRecord>,
+    cache: Option<&TownRestCache>,
+    body: &[u8],
+    context: &TownRestContext<'_>,
+) -> Result<TownRestPlan, StoreError> {
+    let mut plan = TownRestPlan {
+        character: row.cloned(),
+        cache: cache.cloned(),
+        packets: Vec::new(),
+        candidate: None,
+    };
+    if row.is_some() && !context.current_owner {
+        plan.packets.push(packet(1, 9, vec![0, 20, 0]));
+        return Ok(plan);
+    }
+    let Some(row) = row.filter(|_| {
+        context.current_owner
+            && context.phase == "Town"
+            && body.len() == 2
+            && u16::from_le_bytes([body[0], body[1]]) <= 1
+    }) else {
+        plan.packets.push(packet(1, 9, vec![0, 18, 0]));
+        return Ok(plan);
+    };
+    let rest = restore(row, context.phase, cache, context.clock.current_tick)?;
+    let left = rest.current(context.clock.current_tick);
+    plan.cache = Some(rest);
+    if left <= 0 || rest_seconds(row)? == 0 {
+        plan.packets.push(packet(1, 9, vec![0, 19, 0]));
+        plan.packets.push(packet(0, 4, vec![100]));
+        return Ok(plan);
+    }
+    let free = body[0] == 1;
+    if free {
+        if snapshot
+            .globals
+            .get("DevilServices")
+            .and_then(|owners| owners.get(&row.account_id))
+            .is_some_and(|service| !service.is_null())
+        {
+            return Err(invalid());
+        }
+        declined(&mut plan, 126, true)?;
+        return Ok(plan);
+    }
+    let Some(price) = recovery_price(row.level, stamina(left)) else {
+        declined(&mut plan, 18, false)?;
+        return Ok(plan);
+    };
+    let mut state = row.state()?;
+    let balance = gold(&state);
+    if price > balance {
+        declined(&mut plan, 22, false)?;
+        return Ok(plan);
+    }
+    state
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .remove("town_rest_seconds");
+    if price != 0 {
+        state["gold"] = json!(balance - price);
+    }
+    let candidate = committed(snapshot, row, state, context.now)?;
+    plan.candidate = Some(candidate.clone());
+    if !context.store_ok {
+        declined(&mut plan, 18, false)?;
+        return Ok(plan);
+    }
+    let after = gold(&candidate.state()?);
+    plan.character = Some(candidate.clone());
+    plan.cache = Some(reset(&candidate, 0, false, context.clock.reset_tick));
+    let mut ack = vec![1];
+    ack.extend((after as u32).to_le_bytes());
+    plan.packets.push(packet(1, 9, ack));
+    plan.packets.push(packet(0, 4, vec![100]));
+    text(
+        &mut plan.packets,
+        &format!("虚弱已解除，花费 {} 金币。", balance - after),
+        2,
+    )?;
+    Ok(plan)
 }
 
 pub fn rest_seconds(row: &CharacterRecord) -> Result<i32, StoreError> {
