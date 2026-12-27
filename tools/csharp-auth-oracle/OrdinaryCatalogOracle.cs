@@ -43,6 +43,7 @@ internal static class NativeOrdinaryCatalogOracle
     internal static object MapFive()=>Map(5,6);
     internal static object MapSix()=>Map(6,8);
     internal static object MapSeven()=>Map(7,13);
+    internal static object MapEight()=>Map(8,15);
     private static object Map(uint dungeon,int level){
         var rooms=Packets.DungeonRooms(dungeon);
         var layouts=SirocoQuestChain.Layouts.Value.Where(l=>l.Dungeon==dungeon).ToArray();
@@ -79,5 +80,6 @@ internal static class NativeOrdinaryCatalogOracle
         File.WriteAllBytes(Path.Combine(directory,"ordinary5-source-catalog.json"),JsonSerializer.SerializeToUtf8Bytes(MapFive()));
         File.WriteAllBytes(Path.Combine(directory,"ordinary6-source-catalog.json"),JsonSerializer.SerializeToUtf8Bytes(MapSix()));
         File.WriteAllBytes(Path.Combine(directory,"ordinary7-source-catalog.json"),JsonSerializer.SerializeToUtf8Bytes(MapSeven()));
+        File.WriteAllBytes(Path.Combine(directory,"ordinary8-source-catalog.json"),JsonSerializer.SerializeToUtf8Bytes(MapEight()));
     }
 }
