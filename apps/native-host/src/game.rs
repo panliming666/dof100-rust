@@ -891,6 +891,246 @@ fn run_ordinary_three(
     Ok(true)
 }
 
+// Ordinary base-three is the only route with a complete ordinary card
+// planner. Quest mazes and special runs keep their existing dispatch paths.
+fn ordinary_card_scope(session: &Session) -> bool {
+    session.selected.is_some()
+        && session.room_runtime.dungeon_id == 3
+        && session.room_runtime.active_dungeon_route.is_none()
+        && session.room_runtime.siroco_chain_quest == 0
+}
+
+fn ordinary_card_clock(
+    services: &Services,
+) -> io::Result<crate::ordinary3_card_dispatch::CardDispatchClock> {
+    Ok(crate::ordinary3_card_dispatch::CardDispatchClock {
+        card: crate::ordinary3_card_session::CardClock::from_unix_millis(
+            services.clock.unix_millis()?,
+        )
+        .map_err(db)?,
+        monotonic: services.clock.monotonic_millis()?,
+    })
+}
+
+fn ordinary_card_state(
+    session: &Session,
+    services: &Services,
+    auction: Option<crate::store::JourneyDocument>,
+) -> io::Result<crate::ordinary3_session::OrdinarySessionState> {
+    let row = session
+        .selected
+        .clone()
+        .ok_or_else(|| io::Error::other("missing ordinary card selected row"))?;
+    Ok(crate::ordinary3_session::OrdinarySessionState {
+        snapshot: services
+            .store
+            .account_snapshot(&row.account_id)
+            .map_err(db)?,
+        character: row,
+        runtime: session.room_runtime.clone(),
+        adventure: session
+            .adventure_cache
+            .clone()
+            .ok_or_else(|| io::Error::other("missing ordinary adventure cache"))?,
+        auction,
+        journey_shown: session.journey_shown.clone(),
+    })
+}
+
+fn ordinary_card_owner(session: &Session, services: &Services) -> io::Result<bool> {
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(false);
+    };
+    Ok(services
+        .online
+        .lock()
+        .map_err(|_| io::Error::other("online session lock"))?
+        .get(&row.id)
+        == Some(&session.peer))
+}
+
+fn ordinary_card_settlement_inputs(
+    state: &crate::ordinary3_session::OrdinarySessionState,
+    now: u64,
+    guild_present: bool,
+) -> io::Result<crate::ordinary3_card_dispatch::CardSettlementInputs> {
+    let row = state.character.state().map_err(db)?;
+    let fatigue = crate::daily_fatigue::normalize_fatigue(&row, (now / 1000) as i64).map_err(db)?;
+    let limit = row["fatigue_limit"].as_i64().unwrap_or(156);
+    let remaining = fatigue["fatigue"]
+        .as_i64()
+        .map_or(156, |value| value.clamp(0, limit.max(0)));
+    // The existing independent host advertises SoloPerks.Legacy (QQ grade S,
+    // no black diamond). No activity master or event-bound ring is loaded.
+    let fruit = row["fruit_clear_exp_until_ms"]
+        .as_i64()
+        .is_some_and(|until| until > 0 && until as u64 > now);
+    Ok(crate::ordinary3_card_dispatch::CardSettlementInputs {
+        boosts: crate::ordinary3_settlement::ClearBoosts {
+            reward_grade: true,
+            fruit,
+            ..Default::default()
+        },
+        activities_master_enabled: false,
+        guild_present,
+        guild_solo: false,
+        opal_active: false,
+        remaining_fatigue: remaining.clamp(0, i64::from(u16::MAX)) as u16,
+        fatigue_limit: limit.clamp(0, i64::from(u16::MAX)) as u16,
+    })
+}
+
+/// The caller holds command_gate. This complete wrapper owns both auto ticks,
+/// core, the ordinary rest/recovery hooks, the common adventure suffix and
+/// readiness. The socket must not repeat its legacy post_dispatch for it.
+fn run_ordinary_card_dispatch(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now: u64,
+) -> io::Result<bool> {
+    if !ordinary_card_scope(session)
+        || !matches!(opcode, 39 | 42 | 43 | 46 | 69 | 70 | 71 | 72 | 1715)
+        || matches!(opcode, 39 | 43) && session.room_runtime.phase != "Dungeon"
+        || opcode == 1715 && !body.is_empty()
+        || opcode == 42
+            && !matches!(
+                session.room_runtime.phase.as_str(),
+                "Town" | "DungeonSelect" | "Dungeon"
+            )
+    {
+        return Ok(false);
+    }
+    let owner = ordinary_card_owner(session, services)?;
+    if !owner {
+        // Retired peers retain the common guard and heartbeat behavior.
+        return Ok(false);
+    }
+    let mut auction = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    let state = ordinary_card_state(session, services, auction.clone())?;
+    let settlement = (opcode == 46)
+        .then(|| ordinary_card_settlement_inputs(&state, now, session.scene_guild != 0))
+        .transpose()?;
+    let context = crate::ordinary3_card_dispatch::CardDispatchContext {
+        command: crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
+            opcode,
+            body,
+            owner,
+            &services.pickup_rules,
+            (session.scene_guild, session.scene_circle),
+            session.arad_refresh_at,
+        ),
+        free_fatigue: false,
+        settlement,
+    };
+    let initial_clock = ordinary_card_clock(services)?;
+    let result = crate::ordinary3_card_dispatch::execute(
+        &services.store,
+        crate::ordinary3_card_dispatch::CardDispatchState {
+            ordinary: state,
+            rest: session.rest_cache.clone(),
+        },
+        &context,
+        || ordinary_card_clock(services).unwrap_or(initial_clock),
+        |publication| {
+            adopt_ordinary(session, &publication.state.ordinary);
+            session.rest_cache = publication.state.rest;
+            *auction = publication.state.ordinary.auction;
+            for packet in publication.packets {
+                writer
+                    .write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
+            }
+            Ok(())
+        },
+    );
+    adopt_ordinary(session, &result.state.ordinary);
+    session.rest_cache = result.state.rest;
+    *auction = result.state.ordinary.auction;
+    if result.close_transport {
+        return Err(db(result
+            .failure
+            .map_or(StoreError::Unavailable, |failure| failure.error)));
+    }
+    Ok(true)
+}
+
+/// The actual Source idle/pre/post hook, not a synthetic heartbeat. Its caller
+/// holds the same command gate used by manual claims. No rest, adventure or
+/// appearance suffix runs as a side effect of an idle automatic grant.
+fn poll_ordinary_card_locked(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+) -> io::Result<()> {
+    if !ordinary_card_scope(session) || !ordinary_card_owner(session, services)? {
+        return Ok(());
+    }
+    let at = ordinary_card_clock(services)?;
+    if crate::ordinary3_cards::next_automatic_wait_millis(
+        &session.room_runtime,
+        &session.room_runtime.cards,
+        at.card.ticks,
+    ) != Some(0)
+    {
+        return Ok(());
+    }
+    let mut auction = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    let state = ordinary_card_state(session, services, auction.clone())?;
+    let result = crate::ordinary3_card_session::execute(
+        &services.store,
+        state,
+        &crate::ordinary3_card_session::CardCommandContext {
+            action: crate::ordinary3_card_session::CardCommandAction::Automatic {
+                poll_ticks: at.card.ticks,
+            },
+            body: &[],
+            current_owner: true,
+        },
+        || ordinary_card_clock(services).unwrap_or(at).card,
+        |publication| {
+            adopt_ordinary(session, &publication.state);
+            *auction = publication.state.auction;
+            for packet in publication.packets {
+                writer
+                    .write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
+            }
+            Ok(())
+        },
+    );
+    adopt_ordinary(session, &result.state);
+    *auction = result.state.auction;
+    if result.close_transport {
+        return Err(db(result
+            .failure
+            .map_or(StoreError::Unavailable, |failure| failure.error)));
+    }
+    Ok(())
+}
+
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
     let _ownership = PeerOwnership {
         online: &services.online,
@@ -937,6 +1177,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     crate::store::TownRestOperation::Update,
                     post.now,
                 )?;
+                poll_ordinary_card_locked(&mut writer, &mut session, services)?;
                 finish_town_appearance(
                     &mut writer,
                     &mut session,
@@ -976,6 +1217,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) =>
                 {
+                    if ordinary_card_scope(&session) {
+                        let _idle_guard = services
+                            .command_gate
+                            .lock()
+                            .map_err(|_| io::Error::other("native command gate"))?;
+                        poll_ordinary_card_locked(&mut writer, &mut session, services)?;
+                    }
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -1017,6 +1265,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                 continue;
             }
+            if run_ordinary_card_dispatch(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+                now,
+            )? {
+                post_dispatch = None;
+                drop(command_guard.take());
+                continue;
+            }
+            poll_ordinary_card_locked(&mut writer, &mut session, services)?;
             match packet.key.opcode {
                 71 | 72 if session.selected.is_none() => {
                     for packet in

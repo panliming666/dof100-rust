@@ -365,6 +365,7 @@ mod full_dispatch {
                     &CardDispatchContext {
                         command: ctx,
                         free_fatigue: false,
+                        settlement: None,
                     },
                     &mut random,
                     || at,
@@ -529,6 +530,319 @@ mod full_dispatch {
         );
         println!(
             "RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS families=4 commands=15 frames={frames} original-kills=128 auto-before-C70=1 ACK72-title-partial=1 same-cache-Journey=1 stale-Selected-external-edit=1 peer-counter-repeat-no-refresh=1 metadata-only-raw-CAS-true=1 every-published-state=true"
+        );
+    }
+}
+
+// Native game socket smoke using the actual source setup route and persisted
+// pre-C4 fixture. No runtime injection, prerecorded packet responses or mocked
+// store. Source draws are random; the native draw must belong to the freshly
+// exported source pool and the observed item/gold must reach physical MySQL.
+mod host_tcp {
+    use super::*;
+    use dof100_native_host::{
+        auth::{AuthService, PendingLogins},
+        auth_http::HostClock,
+        game::{NativeGameConfig, NativeGameServer},
+    };
+    use std::{
+        io::{self, Read, Write},
+        net::{Ipv4Addr, TcpListener, TcpStream},
+        sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        },
+        time::Duration,
+    };
+
+    struct Clock(AtomicU64);
+    impl HostClock for Clock {
+        fn unix_millis(&self) -> io::Result<u64> {
+            Ok(self.0.load(Ordering::SeqCst))
+        }
+        fn monotonic_millis(&self) -> io::Result<i64> {
+            Ok(self.0.load(Ordering::SeqCst) as i64)
+        }
+    }
+    fn packet_key(frame: &[u8]) -> (u8, u16) {
+        (
+            frame[0],
+            u16::from_le_bytes(frame[1..3].try_into().unwrap()),
+        )
+    }
+    struct Peer {
+        stream: TcpStream,
+        incoming: u16,
+        outgoing: u16,
+    }
+    impl Peer {
+        fn read(&mut self) -> Vec<u8> {
+            let mut header = [0u8; 16];
+            self.stream.read_exact(&mut header).unwrap();
+            let size = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
+            assert!((16..=1_048_576).contains(&size));
+            let mut frame = vec![0; size];
+            frame[..16].copy_from_slice(&header);
+            self.stream.read_exact(&mut frame[16..]).unwrap();
+            if frame[15] == 1 {
+                assert_eq!(&frame[7..16], &[1, 0, 0, 0, 0, 0, 0, 0, 1]);
+            } else {
+                assert_eq!(
+                    u16::from_le_bytes(frame[11..13].try_into().unwrap()),
+                    self.incoming
+                );
+                self.incoming = self.incoming.wrapping_add(1);
+                assert_eq!(
+                    u32::from_le_bytes(frame[7..11].try_into().unwrap()),
+                    dof100_wire::checksum(&frame[11..])
+                );
+            }
+            frame
+        }
+        fn send(&mut self, opcode: u16, body: &[u8]) {
+            let size = 13 + body.len();
+            let mut frame = vec![0; size];
+            frame[0] = 1;
+            frame[1..3].copy_from_slice(&opcode.to_le_bytes());
+            frame[3..7].copy_from_slice(&(size as u32).to_le_bytes());
+            frame[11..13].copy_from_slice(&self.outgoing.to_le_bytes());
+            frame[13..].copy_from_slice(body);
+            self.outgoing = self.outgoing.wrapping_add(1);
+            let checksum = dof100_wire::checksum(&frame[11..]);
+            frame[7..11].copy_from_slice(&checksum.to_le_bytes());
+            self.stream.write_all(&frame).unwrap();
+        }
+        fn command(&mut self, opcode: u16, body: &[u8]) -> Vec<Vec<u8>> {
+            self.send(opcode, body);
+            self.send(637, &[]);
+            self.send(637, &[]);
+            let mut fences = 0;
+            let mut frames = Vec::new();
+            while fences < 2 {
+                let frame = self.read();
+                if packet_key(&frame) == (1, 637) {
+                    assert!(matches!(&frame[16..], [1, 0] | [0, 1, 0]));
+                    fences += 1;
+                } else {
+                    frames.push(frame);
+                    assert!(frames.len() < 4096, "C{opcode}: bounded real TCP response");
+                }
+            }
+            frames
+        }
+    }
+    fn require(frames: &[Vec<u8>], class: u8, opcode: u16) -> &[u8] {
+        let mut found = frames.iter().filter(|p| packet_key(p) == (class, opcode));
+        let frame = found.next().unwrap_or_else(|| {
+            panic!(
+                "missing {class}:{opcode}; keys={:?}",
+                frames.iter().map(|f| packet_key(f)).collect::<Vec<_>>()
+            )
+        });
+        assert!(found.next().is_none(), "duplicate {class}:{opcode}");
+        &frame[16..]
+    }
+    fn item_count(row: &CharacterRecord, item: u32) -> i64 {
+        row.state().unwrap()["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry[1].as_u64() == Some(u64::from(item)))
+            .map(|entry| entry[2].as_i64().unwrap())
+            .sum()
+    }
+    fn gold(row: &CharacterRecord) -> i64 {
+        row.state().unwrap()["gold"].as_i64().unwrap()
+    }
+
+    #[test]
+    #[ignore = "real native TCP from original pre-C4 SQL fixture, actual source room commands and observed random reward; Actions only"]
+    fn actual_source_ordinary_three_cards_native_tcp_and_idle() {
+        let source = source();
+        let game = &source["Game"];
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let families = game["OrdinaryThreeCardNetwork"]["Cases"]
+            .as_array()
+            .unwrap();
+        let pools = game["OrdinaryThreeCardUi"]["Metadata"]["CardPools"]
+            .as_array()
+            .unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        let (mut kills, mut manual, mut idle) = (0, 0, 0);
+        for variant in 0..=1 {
+            let family = &families[variant];
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["Id"] == id)
+                .unwrap();
+            seed(
+                &mut db,
+                &account,
+                &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+            );
+            let now_ticks = family["Commands"][0]["NowTicks"].as_i64().unwrap();
+            let now = ((now_ticks - 621_355_968_000_000_000) / 10_000) as u64;
+            let clock = Arc::new(Clock(AtomicU64::new(now)));
+            let pending = Arc::new(PendingLogins::default());
+            let auth = AuthService::new(store.clone(), pending.clone());
+            assert_eq!(auth.login(&serde_json::to_vec(&json!({"account":account.id,"password":"tcp-test-only","mac":"aabbccddee77"})).unwrap(), now).unwrap().status, 200);
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let host = NativeGameServer::start_with_clock(
+                listener,
+                store.clone(),
+                pending,
+                NativeGameConfig {
+                    public_address: Ipv4Addr::LOCALHOST,
+                    relay_port: 20181,
+                    roster_slots: 50,
+                },
+                clock.clone(),
+            )
+            .unwrap();
+            let stream = TcpStream::connect(address).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(15)))
+                .unwrap();
+            stream.set_nodelay(true).unwrap();
+            let mut peer = Peer {
+                stream,
+                incoming: 0,
+                outgoing: 0,
+            };
+            assert_eq!(packet_key(&peer.read()), (1, 1));
+            let mut login = vec![0; 8];
+            login.extend(b"aabbccddee77");
+            peer.command(585, &login);
+            peer.command(8, &[]);
+            let setup = family["Setup"].as_array().unwrap();
+            assert_eq!(setup[0]["Opcode"], 4);
+            assert_eq!(
+                require(
+                    &peer.command(
+                        4,
+                        &STANDARD.decode(setup[0]["Body"].as_str().unwrap()).unwrap()
+                    ),
+                    1,
+                    4
+                )[0],
+                1
+            );
+            peer.command(1715, &[]);
+            // Reach the ordinary entrance using actual movement requests; the
+            // direct source component oracle sets this location explicitly.
+            peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
+            peer.command(35, &[194, 1, 74, 1, 2, 0, 0]);
+            peer.command(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
+            let mut frozen = None;
+            for step in setup.iter().skip(2) {
+                let op = step["Opcode"].as_u64().unwrap() as u16;
+                let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+                let before = read_row(&mut db, id);
+                let frames = peer.command(op, &body);
+                match op {
+                    16 => assert_eq!(require(&frames, 1, 16)[0], 1),
+                    39 => {
+                        require(&frames, 0, 38);
+                        require(&frames, 0, 37);
+                        kills += 1;
+                    }
+                    46 => {
+                        let reward = require(&frames, 0, 35);
+                        let keys: Vec<_> = frames.iter().map(|f| packet_key(f)).collect();
+                        let find = |key| keys.iter().position(|v| *v == key).unwrap();
+                        assert!(find((0, 34)) < find((0, 37)) && find((0, 37)) < find((0, 35)));
+                        let number = |offset: usize| {
+                            u32::from_le_bytes(reward[offset..offset + 4].try_into().unwrap())
+                        };
+                        let draw = (number(168), number(188), number(164));
+                        let pool =
+                            &pools.iter().find(|p| p["Level"] == before.level).unwrap()["Items"];
+                        assert!(pool.as_array().unwrap().contains(&json!(draw.0)));
+                        assert!(pool.as_array().unwrap().contains(&json!(draw.1)));
+                        assert!(
+                            (u32::from(before.level) * 170..=u32::from(before.level) * 230)
+                                .contains(&draw.2)
+                        );
+                        assert_eq!(number(199), 4000);
+                        frozen = Some(draw);
+                    }
+                    69 => assert_eq!(require(&frames, 1, 69)[0], 1),
+                    70 => assert_eq!(require(&frames, 1, 70)[0], 1),
+                    37 | 45 => {}
+                    _ => panic!("unknown real source setup C{op}"),
+                }
+            }
+            let (free, paid, amount) = frozen.unwrap();
+            let before = read_row(&mut db, id);
+            if variant == 0 {
+                let frames = peer.command(71, &[0]);
+                assert_eq!(require(&frames, 1, 71)[0], 1);
+                let after = read_row(&mut db, id);
+                assert_eq!(gold(&after), gold(&before) + i64::from(amount));
+                assert_eq!(item_count(&after, free), item_count(&before, free) + 1);
+                assert_eq!(require(&peer.command(71, &[0]), 1, 71)[0], 1);
+                assert_eq!(
+                    read_row(&mut db, id),
+                    after,
+                    "free replay never repeats assets"
+                );
+                assert_eq!(require(&peer.command(71, &[1, 1]), 1, 71)[0], 1);
+                let bought = read_row(&mut db, id);
+                assert_eq!(gold(&bought), gold(&after) - 4000);
+                assert_eq!(item_count(&bought, paid), item_count(&after, paid) + 1);
+                let returned = peer.command(72, &[1, 1]);
+                assert_eq!(require(&returned, 1, 72), &[1, 1, 1]);
+                assert_eq!(require(&returned, 1, 42)[0], 1);
+                assert!(
+                    returned
+                        .iter()
+                        .position(|f| packet_key(f) == (1, 72))
+                        .unwrap()
+                        < returned
+                            .iter()
+                            .position(|f| packet_key(f) == (1, 42))
+                            .unwrap()
+                );
+                manual += 1;
+            } else {
+                // No command is sent to trigger this grant. The same server
+                // socket's idle loop reads the trusted wall-clock advancement.
+                clock.0.fetch_add(9000, Ordering::SeqCst);
+                let mut frames = Vec::new();
+                loop {
+                    let frame = peer.read();
+                    let sent = packet_key(&frame) == (1, 71);
+                    assert!(
+                        !matches!(packet_key(&frame), (0, 1337) | (0, 1763) | (0, 1765)),
+                        "idle auto cannot run the common command suffix"
+                    );
+                    frames.push(frame);
+                    assert!(frames.len() < 32);
+                    if sent {
+                        break;
+                    }
+                }
+                assert_eq!(require(&frames, 1, 71)[0], 1);
+                let after = read_row(&mut db, id);
+                assert_eq!(gold(&after), gold(&before) + i64::from(amount));
+                assert_eq!(item_count(&after, free), item_count(&before, free) + 1);
+                assert_eq!(require(&peer.command(42, &[]), 1, 42)[0], 1);
+                idle += 1;
+            }
+            peer.command(1715, &[]);
+            drop(peer);
+            host.stop();
+        }
+        assert_eq!((kills, manual, idle), (64, 1, 1));
+        println!(
+            "NATIVE_ORDINARY3_CARD_HOST_TCP_PASS kills={kills} manual={manual} idle={idle} real-native-reader=true observed-random-source-pool=true actual-mysql=true no-synthetic-heartbeat=true"
         );
     }
 }

@@ -9,7 +9,8 @@ use crate::{
     ordinary3_session::{
         self, OrdinaryCommandContext, OrdinarySessionResult, OrdinarySessionState, OrdinaryStage,
     },
-    ordinary3_settlement::{self, CardUiContext},
+    ordinary3_settlement::{self, CardUiContext, ClearBoosts},
+    ordinary3_settlement_session::{self, SettlementClock, SettlementServiceContext},
     store::{NativeMysqlStore, StoreError, TownRestOperation},
     town_entry::EntryPacket,
     town_rest::{TownRestCache, TownRestClock, TownRestContext},
@@ -25,9 +26,22 @@ pub struct CardDispatchClock {
     pub card: CardClock,
     pub monotonic: i64,
 }
+/// Runtime predicates for the original C46 producer. Other card commands
+/// never infer or consume these values. The factory host has no active events.
+#[derive(Clone, Copy)]
+pub struct CardSettlementInputs {
+    pub boosts: ClearBoosts,
+    pub activities_master_enabled: bool,
+    pub guild_present: bool,
+    pub guild_solo: bool,
+    pub opal_active: bool,
+    pub remaining_fatigue: u16,
+    pub fatigue_limit: u16,
+}
 pub struct CardDispatchContext<'a> {
     pub command: OrdinaryCommandContext<'a>,
     pub free_fatigue: bool,
+    pub settlement: Option<CardSettlementInputs>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CardDispatchStage {
@@ -208,7 +222,7 @@ where
     R: LootRandom,
 {
     let ctx = &context.command;
-    if !matches!(ctx.opcode, 43 | 69 | 70 | 71 | 72 | 1715)
+    if !matches!(ctx.opcode, 39 | 42 | 43 | 46 | 69 | 70 | 71 | 72 | 1715)
         || ctx.opcode == 1715 && !ctx.body.is_empty()
         || ctx.battle_pass_open
     {
@@ -264,7 +278,63 @@ where
             ui(result, context, random, clock, publisher)?;
             false
         }
-        43 => {
+        42 => {
+            // This dispatcher covers only the ordinary base route, for which
+            // Source PendingClearOnExit is false. The independent free claim
+            // (including failed reserve) precedes the real C42 teardown.
+            cards(
+                store,
+                result,
+                &CardCommandContext {
+                    action: CardCommandAction::ExitFree,
+                    body: &[],
+                    current_owner: ctx.current_owner,
+                },
+                random,
+                clock,
+                publisher,
+            )?;
+            true
+        }
+        46 => {
+            let inputs = context
+                .settlement
+                .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
+            let next = ordinary3_settlement_session::execute_core_with_random(
+                store,
+                result.state.ordinary.clone(),
+                &SettlementServiceContext {
+                    command: ctx,
+                    boosts: inputs.boosts,
+                    activities_master_enabled: inputs.activities_master_enabled,
+                    guild_present: inputs.guild_present,
+                    guild_solo: inputs.guild_solo,
+                    opal_active: inputs.opal_active,
+                    remaining_fatigue: inputs.remaining_fatigue,
+                    fatigue_limit: inputs.fatigue_limit,
+                    free_fatigue: context.free_fatigue,
+                },
+                random,
+                || {
+                    let at = clock().card;
+                    SettlementClock {
+                        now: at.unix_seconds,
+                        ticks: at.ticks,
+                    }
+                },
+                |event| {
+                    result.state.ordinary = event.state;
+                    publisher(CardDispatchPublication {
+                        stage: CardDispatchStage::Common(event.stage),
+                        state: result.state.clone(),
+                        packets: event.packets,
+                    })
+                },
+            );
+            adopt_common(result, next)?;
+            false
+        }
+        39 | 43 => {
             let next = ordinary3_session::execute_core(
                 store,
                 result.state.ordinary.clone(),
@@ -290,7 +360,7 @@ where
     // Original wrapper: town rest, recovery, post-auto, then mail/205/Adventure.
     rest(store, result, context, clock, publisher)?;
     if result.state.ordinary.runtime.phase == "Town"
-        && (ctx.opcode == 72 || before != result.state.ordinary.character)
+        && (matches!(ctx.opcode, 42 | 72) || before != result.state.ordinary.character)
     {
         cards(
             store,
@@ -318,14 +388,14 @@ where
         clock,
         publisher,
     )?;
-    // These supported opcodes have no unconditional 39/46/42 challenge hook.
-    // Source skips SyncAdventureChallenges on an unchanged repeated card or
-    // empty heartbeat, even if another character changed the account ledger.
+    // Only 39/42/46 have the unconditional challenge hook. An unchanged
+    // repeated card or empty heartbeat must not refresh another role's ledger.
     let now = clock().card.unix_seconds;
     let service_day =
         i32::try_from(dof100_domain::FatigueDay::from_unix_seconds(now).ordinal() + 719_162)
             .map_err(|_| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
-    let needs_common = before.level != result.state.ordinary.character.level
+    let needs_common = matches!(ctx.opcode, 39 | 42 | 46)
+        || before.level != result.state.ordinary.character.level
         || before.state_json != result.state.ordinary.character.state_json
         || ctx.arad_refresh_at > 0 && now >= ctx.arad_refresh_at
         || result.state.ordinary.adventure.day < service_day;
