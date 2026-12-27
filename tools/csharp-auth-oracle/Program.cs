@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
+if(args.Length==2&&args[0]=="--quest-expanded"){await NativeQuestCompleteExpandedOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-complete"){await NativeQuestCompleteOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-accept"){await NativeQuestAcceptOracle.Run(args[1]);return;}
 if(args.Length>0&&args[0]=="--focused"){

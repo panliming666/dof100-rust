@@ -50,7 +50,7 @@ fn catalog() -> Result<&'static Rewards, StoreError> {
         ))
         .map_err(|_| invalid())?;
         if data.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
-            || data.quests.len() != 22
+            || data.quests.len() != 112
         {
             return Err(invalid());
         }
@@ -153,7 +153,7 @@ fn place(
     let cat = *data.item_cats.get(&item).ok_or_else(invalid)?;
     let (worn, rarity) = progress.reward_equipment(u32::try_from(item).map_err(|_| invalid())?);
     if rarity >= 7
-        || !matches!(cat, 1 | 2 | 4)
+        || !matches!(cat, 1 | 2 | 3 | 4)
         || count <= 0
         || count > i64::from(i32::MAX)
         || crate::period_inventory::classify(item) != 0
@@ -166,6 +166,7 @@ fn place(
     } else {
         match cat {
             2 => 65,
+            3 => 121,
             4 => 177,
             _ => return Ok(false),
         }

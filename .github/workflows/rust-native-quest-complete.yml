@@ -51,7 +51,7 @@ jobs:
           from pathlib import Path
           source = json.load(gzip.open(".csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot/quest-rewards.json.gz","rt"))
           actual = json.loads(Path("apps/native-host/resources/native-entry/quest-complete-rewards.json").read_text())
-          assert len(actual["Quests"]) == 22
+          assert {str(i) for i in (3145,3146,3147,3148,3150,3152,3153,3154,3155,3156,3157,3229,3233,3284,3291,3297,3426,4873,4875,5651,5652,5653)} <= actual["Quests"].keys()
           assert actual["Quests"] == {i:source["Quests"].get(i) for i in actual["Quests"]}
           assert actual["ExpTable"]==source["ExpTable"] and actual["GoldTable"]==source["GoldTable"]
           assert actual["ItemCats"]=={i:source["ItemCats"][i] for i in actual["ItemCats"]}
