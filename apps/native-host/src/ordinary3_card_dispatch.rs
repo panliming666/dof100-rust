@@ -781,25 +781,34 @@ where
     if !source_current || metadata_stale {
         return selected_rest(store, result, context, at, source_current, clock, publisher);
     }
+    let rest_context = TownRestContext {
+        phase: &state.runtime.phase,
+        current_owner: context.command.current_owner,
+        clock: TownRestClock {
+            current_tick: at.monotonic,
+            reset_tick: at.monotonic,
+        },
+        now: at.card.unix_seconds,
+        store_ok: true,
+    };
     let mut next = crate::town_rest_session::prepare_step(
         store,
         &state.snapshot,
         &row,
         result.state.rest.as_ref(),
         TownRestOperation::Update,
-        &TownRestContext {
-            phase: &state.runtime.phase,
-            current_owner: context.command.current_owner,
-            clock: TownRestClock {
-                current_tick: at.monotonic,
-                reset_tick: at.monotonic,
-            },
-            now: at.card.unix_seconds,
-            store_ok: true,
-        },
+        &rest_context,
     )
     .map_err(|e| fault(CardDispatchStage::TownRest, e))?;
     next.before_publish(clock().monotonic);
+    let publication_cache = next
+        .cache_at_send(
+            &row,
+            result.state.rest.as_ref(),
+            TownRestOperation::Update,
+            &rest_context,
+        )
+        .map_err(|e| fault(CardDispatchStage::TownRest, e))?;
     if let Some(snapshot) = next.snapshot.take() {
         result.state.ordinary.snapshot = snapshot;
         result.state.ordinary.character = crate::selection_switch::source_selected_runtime(
@@ -811,7 +820,7 @@ where
     if let Some(e) = next.failed_save {
         result.caught.push(fault(CardDispatchStage::TownRest, e));
     }
-    result.state.rest = next.cache.clone();
+    result.state.rest = publication_cache;
     publish(
         result,
         CardDispatchStage::TownRest,

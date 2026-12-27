@@ -503,12 +503,15 @@ fn run_town_rest(
     )
     .map_err(db)?;
     step.before_publish(services.clock.monotonic_millis()?);
+    let publication_cache = step
+        .cache_at_send(row, session.rest_cache.as_ref(), operation, &context)
+        .map_err(db)?;
     session.selected = Some(step.character.clone());
     if let Some(snapshot) = step.snapshot.take() {
         session.adopt_roster_snapshot(&snapshot);
         session.owner_snapshot = Some(snapshot);
     }
-    session.rest_cache = step.cache.clone();
+    session.rest_cache = publication_cache;
     for packet in std::mem::take(&mut step.packets) {
         writer.write_packet(
             MessageKey {
@@ -1058,11 +1061,7 @@ fn try_staged_selection(
                         .visibility()
                         .map_err(|_| StoreError::Unavailable)?;
                 }
-                if publication.stage != SelectionServiceStage::SelectBurst
-                    && packet.class == 0
-                    && packet.opcode == 2
-                    && packet.body.first() == Some(&1)
-                {
+                if crate::town_rest_session::selection_full_profile(publication.stage, &packet) {
                     session.rest_cache = crate::town_rest_session::profile(
                         session.selected.as_ref(),
                         &session.room_runtime.phase,
