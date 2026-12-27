@@ -49,6 +49,7 @@ var mails = new JsonArray(
 );
 for(ulong k=8;k<58;k++) mails.Add(Letter(k,role.Id,now-(long)k,now+100000));
 var state = new JsonObject {["NextId"]=100,["Mails"]=mails,["BotGoldPool"]=5000000000L};
+if (store.ReadNativeDocument("auction-mailbox") != null) throw new InvalidOperationException("Fresh source mailbox required");
 store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(state));
 var game = new GameServer(config,store,log,new AuthPending());
 using var stream=new MemoryStream();
