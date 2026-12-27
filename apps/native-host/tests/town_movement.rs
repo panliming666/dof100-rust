@@ -74,6 +74,18 @@ fn verify(case: &Value, account: &AccountRecord) -> usize {
         &context,
     )
     .unwrap();
+    if matches!(case["Opcode"].as_u64(), Some(35 | 36 | 623)) {
+        let local = dof100_native_host::town_movement::plan_movement(
+            selected.then_some(&row),
+            case["Opcode"].as_u64().unwrap() as u16,
+            &bytes(&case["Body"]),
+            &context,
+        )
+        .unwrap();
+        assert_eq!(local.runtime, actual.runtime);
+        assert_eq!(local.character, actual.character);
+        packets(&local.packets, &case["CommandFrames"], &case["Name"]);
+    }
     let mut shared: dof100_native_host::room_loading::RoomRuntime =
         serde_json::from_value(case["RoomBefore"].clone()).unwrap();
     assert_eq!(shared.movement_view(), runtime, "one source movement view");
@@ -139,7 +151,7 @@ fn actual_csharp_town_movement_portal_and_selector() {
         }
     }
     let probes = data["ProbeCases"].as_array().unwrap();
-    assert_eq!(probes.len(), 20);
+    assert_eq!(probes.len(), 24);
     for case in probes {
         verify(case, &account);
     }

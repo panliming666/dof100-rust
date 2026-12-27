@@ -490,7 +490,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     tick: services.clock.monotonic_millis()?,
                     runtime: &view,
                 };
-                let plan = if let Some(row) = session.selected.as_ref() {
+                let plan = if packet.key.opcode != 15 {
+                    crate::town_movement::plan_movement(
+                        session.selected.as_ref(),
+                        packet.key.opcode,
+                        &packet.body,
+                        &context,
+                    )
+                } else if let Some(row) = session.selected.as_ref() {
                     let snapshot = services
                         .store
                         .account_snapshot(&row.account_id)

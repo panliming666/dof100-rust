@@ -281,6 +281,19 @@ pub fn plan_unselected(
     plan_inner(None, None, opcode, body, context)
 }
 
+/// C35/C36/C623 need only the selected row and the volatile session location.
+pub fn plan_movement(
+    row: Option<&CharacterRecord>,
+    opcode: u16,
+    body: &[u8],
+    context: &TownMovementContext<'_>,
+) -> Result<TownMovementPlan, StoreError> {
+    if !matches!(opcode, 35 | 36 | 623) {
+        return Err(invalid());
+    }
+    plan_inner(None, row, opcode, body, context)
+}
+
 fn plan_inner(
     snapshot: Option<&NativeAccountSnapshot>,
     row: Option<&CharacterRecord>,

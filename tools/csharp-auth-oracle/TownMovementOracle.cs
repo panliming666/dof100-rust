@@ -46,7 +46,7 @@ internal static class NativeTownMovementOracle
                         long tick=Environment.TickCount64;s.SeriaMotion=new(seed.Id,450,probe==1?200:250,probe==1?1:110,tick-(probe==1?10:probe==2?5000:600));var before=View(s);var world=World(sql);var row=Physical(sql,seed);int wait=s.SeriaMotion.WaitMilliseconds(s,tick);stream.SetLength(0);stream.Position=0;await (Task)typeof(GameServer).GetMethod("CheckHeldSeriaDoorAsync",Private)!.Invoke(game,[stream,s])!;var frames=await Frames(stream);if(s.SeriaDoorSentUntil>0)tick=s.SeriaDoorSentUntil-2000;
                         heldCases.Add(new{Name=$"held-door-idle-{probe}",Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Tick=tick,Row=row,CurrentOwner=(bool)current.Invoke(game,[s])!,BeforeRuntime=before,AfterRuntime=View(s),BeforeWorld=world,AfterWorld=World(sql),PhysicalAfterRow=Physical(sql,seed),CommandFrames=frames,WaitMilliseconds=wait});
                     }
-                    for(int probe=0;probe<20;probe++){
+                    for(int probe=0;probe<24;probe++){
                         s.Selected=selected;s.Phase="Town";s.Town=38;s.Area=1;s.X=450;s.Y=234;s.Dir=7;s.BackpackInitSent=true;s.ChannelEntryAreaPending=probe is 2 or 10;s.InLoginRoom=true;s.SeriaEntryTown=777;s.SeriaDoorSentUntil=0;s.SeriaMotion=new(seed.Id,450,230,110,Environment.TickCount64-100);s.PendingStoryWalk=null;s.NeedTownAvatarResend=false;s.TownAvatarRefreshPending=false;
                         ushort op;byte[] body;
                         switch(probe){
@@ -57,7 +57,7 @@ internal static class NativeTownMovementOracle
                             case 14:op=36;body=lateDoor;s.Town=38;s.Area=0;s.X=622;s.Y=196;s.SeriaDoorSentUntil=Environment.TickCount64+10000;s.PendingStoryWalk=(seed.Id,3145,38,0,Environment.TickCount64);break;
                             case 15:op=36;body=lateDoor;s.SeriaDoorSentUntil=Environment.TickCount64-1;break;case 16:op=15;body=[];s.Area=2;break;case 17:op=15;body=[];s.Selected=null;s.Phase="Roster";break;
                             case 18:{var state=JsonNode.Parse(selected!.StateJson)!.AsObject();state["tutorial_finished"]=false;var changed=(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!.Invoke(fixture.Store,[fixture.Store.FindCharacter(seed.Id),state.ToJsonString()]);s.Selected=selected=changed??throw new InvalidDataException("Original preview setup rejected");s.Phase="Selected";op=15;body=[];break;}
-                            default:op=35;body=Move(1,2);unregister.Invoke(game,[s]);break;
+                            case 19:op=35;body=Move(1,2);unregister.Invoke(game,[s]);break; default:s.Selected=null;s.Phase="Roster";s.Town=0;s.Area=0;s.SeriaMotion=null;op=probe switch{20=>35,21=>623,22=>36,_=>15};body=probe switch{20=>Move(1,2),21=>held,22=>location,_=>Array.Empty<byte>()};break;
                         }
                         probes.Add(await Step($"town-movement-probe-{probe}",op,body));
                     }
