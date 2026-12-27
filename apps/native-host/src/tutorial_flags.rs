@@ -141,7 +141,7 @@ fn set_account_flag(globals: &Value, account: &str, key: u8) -> Result<Value, St
     book.insert(account.to_owned(), json!(flags));
     Ok(next)
 }
-fn expansion(state: &Value) -> i32 {
+pub(crate) fn expansion(state: &Value) -> i32 {
     state
         .get("inventory_expansion_stage")
         .and_then(Value::as_i64)
@@ -150,7 +150,7 @@ fn expansion(state: &Value) -> i32 {
         .clamp(0, 3)
         * 8
 }
-fn locked(state: &Value, slot: i32) -> bool {
+pub(crate) fn locked(state: &Value, slot: i32) -> bool {
     ["equipment_lock", "inventory_locks", "sort_lock"]
         .iter()
         .any(|name| {
@@ -162,7 +162,7 @@ fn locked(state: &Value, slot: i32) -> bool {
 }
 // GetInventory catches malformed numbers as a complete empty read, keeps the
 // source's partial-row rules, and merges only its six fixed cube templates.
-fn inventory(state: &Value, now: i64) -> Vec<(i32, i64, i64)> {
+pub(crate) fn inventory(state: &Value, now: i64) -> Vec<(i32, i64, i64)> {
     let Some(rows) = state.get("inventory").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -246,7 +246,13 @@ fn worn_at(state: &Value, slot: i32, now: i64) -> bool {
             })
         })
 }
-fn clear_position(root: &mut Value, original: &Value, slot: i32, now: i64) -> bool {
+fn clear_position(
+    root: &mut Value,
+    original: &Value,
+    slot: i32,
+    was_empty: bool,
+    now: i64,
+) -> bool {
     let key = slot.to_string();
     let canonical = (65536 + slot).to_string();
     for name in [
@@ -265,7 +271,8 @@ fn clear_position(root: &mut Value, original: &Value, slot: i32, now: i64) -> bo
             continue;
         }
         let saved = map.remove(&key).expect("existing field");
-        if matches!(name, "unsealed" | "durability")
+        if was_empty
+            && matches!(name, "unsealed" | "durability")
             && map.get(&canonical).is_none_or(Value::is_null)
             && worn_at(original, slot, now)
         {
@@ -330,9 +337,21 @@ fn lesson_tool(before: &Value, next: &mut Value, items: &[(i32, i64, i64)]) {
 }
 fn received_potion(
     row: &CharacterRecord,
+    next: Value,
+    items: &[(i32, i64, i64)],
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    write_received_untimed(row, next, items, now, |item| (item == 8474).then_some(0))
+}
+/// Source WriteReceivedItems for callers that prove every new copy is untimed
+/// and below mythology rarity. The callback rejects other item families and
+/// returns the original maximum durability; retained copies are unchanged.
+pub(crate) fn write_received_untimed(
+    row: &CharacterRecord,
     mut next: Value,
     items: &[(i32, i64, i64)],
     now: i64,
+    maximum: impl Fn(i64) -> Option<u16>,
 ) -> Result<Option<CharacterRecord>, StoreError> {
     let before = row.state()?;
     let existing = inventory(&before, now);
@@ -343,15 +362,28 @@ fn received_potion(
         if existing.iter().any(|i| i.0 == slot && i.1 == item) {
             continue;
         }
-        // ReceiveTutorialPotion adds only untimed 8474 into consumable cells.
-        // It is not repairable and cannot enter the rarity-7 gear branch.
-        if item != 8474 || !clear_position(&mut next, &before, slot, now) {
+        let Some(durability) = maximum(item) else {
             return Ok(None);
+        };
+        if !clear_position(
+            &mut next,
+            &before,
+            slot,
+            !existing.iter().any(|i| i.0 == slot),
+            now,
+        ) {
+            return Ok(None);
+        }
+        if durability > 0 {
+            if !next.get("durability").is_some_and(Value::is_object) {
+                next["durability"] = json!({});
+            }
+            next["durability"][slot.to_string()] = json!(durability);
         }
     }
     // All other rows are the same effective copies just read at `now`.
     // Thus the new-voucher/shared-stone deadline branches are ineligible;
-    // only this untimed potion is newly received. Do not use the removal writer.
+    // only callback-validated untimed copies are new. Do not use the removal writer.
     let prior = next.clone();
     lesson_tool(&prior, &mut next, items);
     let mut ordered = items.to_vec();
