@@ -8,6 +8,7 @@
 | 宿主位置 | 源位置 | 服务调用与状态 |
 |---|---|---|
 | C4 和城镇完整角色 profile builder | `GameServer.cs` 643、695 / `ApplyTownRest` | 在实际构建非空 profile 时调用 `town_rest_session::profile`；只改 Display 和必要的恢复缓存。选角完成后保留一次通用 Update，按剩余秒数发 N4。 |
+| C4 更换/重复选角的注册边界 | `GameServer.cs` 3128、3169–3170 | 先赋值新 Selected，再显式 UnregisterOnline，然后 RegisterOnline。逐旧 registered ID 调用 `leave_registered`：目标 Selected 与旧 ID 相同则用 Selected 保存；不同则从真实 owner 读取旧角色。保存 A 的结果只更新 roster[A]，保留新 Selected B。 |
 | C9 core | `GameServer.NativeStamina.cs` 56–100 | `prepare_step(..., Recover(body), ...)`；真实提交成功后先 `before_publish(tick)`，发布 core 帧，再执行下一行。失败包、反馈和成功余额均由原 source 对照。 |
 | 任一 core 的外层后置 | `GameServer.cs` 2358 | `prepare_step(..., Update, ...)`；位置在完整 core 后、Adventure 后置前，短 C1715 也执行。正秒 pause/resume 的 Reset 在提交后、N4 前；自然归零的 Reset 在 N4 后。 |
 | C7 / 断开注销 | `GameServer.cs` 120、3312 起 / `LeaveRest` | 先记录旧角色 ID。C7 已清 Selected 后调用 `leave_after_deselect`，传 owner 和旧 ID。函数先移除匹配缓存，再从真实 owner 的最新物理 roster 找旧角色。保存失败继续原有 C7 ACK/名单流程。 |
@@ -15,6 +16,10 @@
 
 `prepare_step` 只处理一个源步骤。C9 core 与 Update 使用两个事务和两个发布边界。
 自然到零的 C9 core 先发 Fail19、N4[100]，随后 Update 可能再发 N4[100]；第二次存档失败时保留已发布的 core 帧。
+
+同 session 正常 C4 不累积两个在线 ID：旧 ID 在源的显式 UnregisterOnline 中先保存并移除，再注册新 ID。重复选同一个角色也经过这个完整边界，将剩余秒数保存后恢复，保持整数向上取整的源语义。
+不同 session 重复选已经占用的角色会在 TryAdd 抛错，注册失败不等于双登录成功。六条真实源链记录了 OwnedBefore/After；直接断开探针另外记录实际 UnregisterOnline 返回数组，C4/C7 内部返回值不另造数据。
+其中一条 A→B 链先通过真实 Store 独立更新 A.gold=123456，保留 session 原旧 A；原 C4 的新 Selected 已是 B，因此旧 A 必须从 Store 取新档并保留这笔金币。
 
 ## 时钟与发布
 
@@ -60,6 +65,8 @@
 | 宿主服务事务、阶段与 fresh-row C7 | `NATIVE_TOWN_REST_SESSION_TRANSACTION_PASS` |
 | 世界表暂时不可读而缓存源路径仍精确响应 | `NATIVE_TOWN_REST_NO_SQL_CSHARP_PASS` |
 | Profile 与真实撤退 N4 只发布一次 | `NATIVE_TOWN_REST_PROFILE_RETREAT_CSHARP_PASS` |
+| 两角色直接/重复 C4、C7、断开、重复登录错误 | `NATIVE_TOWN_REST_SELECTION_SESSION_CSHARP_PASS` |
+| 两角色注销保存与 Selected/fresh 选择的真实 SQL | `NATIVE_TOWN_REST_REGISTERED_TRANSACTION_PASS` |
 
 两项真库专项串行使用隔离 `RUST_REST_TEST_DATABASE`（前缀 `dnf100_rest_rust_`）。第二项仅在 AlreadyInitialized 时打开已建 schema，每条 case 显式重置物理 owner、角色、world 和 document；其它初始化错误继续失败。
 本块仅做源码读写、格式化与静态核查，编译、运行和数据库验证由主代理统一在 GitHub Actions 执行。
