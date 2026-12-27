@@ -2,7 +2,7 @@ name: Native public town resume source parity
 
 on:
   push:
-    branches: ['ci/town-resume-*', 'integration/prd-town-candidate-*']
+    branches: ['ci/town-resume-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
