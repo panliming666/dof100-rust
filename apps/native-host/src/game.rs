@@ -659,7 +659,7 @@ fn run_career_preview(
     body: &[u8],
     now: u64,
 ) -> io::Result<bool> {
-    use crate::career_preview::{self as preview, Action, packet};
+    use crate::career_preview::{self as preview, Action};
     // Production exposes only ordinary solo sessions; no packet-supplied party
     // or special-run flags are accepted as admission authority.
     if !preview::in_scope(&session.room_runtime, opcode, body) {
@@ -690,7 +690,7 @@ fn run_career_preview(
             }
         }
         Action::Load => {
-            preview::publish_load(&mut session.room_runtime, |packet| {
+            preview::publish_load(&mut session.room_runtime, |_, packet| {
                 send_packet(writer, packet)
             })?;
         }
@@ -727,30 +727,15 @@ fn run_career_preview(
                 (session.scene_guild, session.scene_circle),
             )
             .map_err(db)?;
-            let profile = crate::dungeon_entry::profile(
+            preview::publish_entry_after_head(
+                &mut session.room_runtime,
                 &snapshot,
                 row,
                 &actor,
                 seconds,
-                preview::DUNGEON,
-                vec![1, 0, 0xcb, 0x1b, 0, 0, 1],
-            )
-            .map_err(db)?;
-            preview::publish_profile(&mut session.room_runtime, profile, |packet| {
-                send_packet(writer, packet)
-            })?;
-            send_packet(writer, preview::info())?;
-            send_packet(
-                writer,
-                preview::start_map(preview::random_seed().map_err(db)?),
+                preview::random_seed,
+                |_, packet| send_packet(writer, packet),
             )?;
-            send(
-                writer,
-                0,
-                36,
-                &crate::daily_session::fatigue_body(row, seconds),
-            )?;
-            send_packet(writer, preview::town_marker())?;
         }
         Action::Exit => {
             // Source permits a local return even after its selected owner was
@@ -770,7 +755,7 @@ fn run_career_preview(
                 .selected
                 .as_ref()
                 .ok_or_else(|| db(StoreError::InvalidRecord))?;
-            preview::publish_return_location(&mut session.room_runtime, row, |packet| {
+            preview::publish_return_location(&mut session.room_runtime, row, |_, packet| {
                 send_packet(writer, packet)
             })?;
             let snapshot = services
@@ -789,49 +774,23 @@ fn run_career_preview(
                 (session.scene_guild, session.scene_circle),
             )
             .map_err(db)?;
-            let scene = crate::entry_actor::scene_actor(row, &actor, seconds).map_err(db)?;
-            send(writer, 0, 2, &scene)?;
-            let detail =
-                crate::entry_actor::detailed_actor(row, &actor, true, seconds).map_err(db)?;
-            session.rest_cache = crate::town_rest_session::profile(
-                session.selected.as_ref(),
-                &session.room_runtime.phase,
-                session.rest_cache.as_ref(),
-                services.clock.monotonic_millis()?,
-                true,
-            )
-            .map_err(db)?;
-            send(writer, 0, 2, &detail)?;
-            for body in crate::medal_rune::worn_updates(row).map_err(db)? {
-                send(writer, 0, 14, &body)?;
-            }
-            send(
-                writer,
-                0,
-                19,
-                &crate::skills::skill19_body(
-                    row,
-                    crate::skills::NativeTpCatalog::pinned().map_err(db)?,
-                    actor.skill_contract,
-                )
-                .map_err(db)?,
-            )?;
-            let premium =
-                crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)
-                    .map_err(db)?;
-            let loadout = crate::skill_switch_projection::active_switch(
+            preview::publish_exit_profile(
+                &snapshot,
                 row,
+                &actor,
                 seconds,
-                premium.active(22, seconds),
-            )
-            .map_err(db)?;
-            send_packet(
-                writer,
-                packet(
-                    0,
-                    1361,
-                    crate::skill_switch_projection::inventory_body(&loadout).map_err(db)?,
-                ),
+                || {
+                    session.rest_cache = crate::town_rest_session::profile(
+                        session.selected.as_ref(),
+                        &session.room_runtime.phase,
+                        session.rest_cache.as_ref(),
+                        services.clock.monotonic_millis()?,
+                        true,
+                    )
+                    .map_err(db)?;
+                    Ok(())
+                },
+                |packet| send_packet(writer, packet),
             )?;
         }
     }

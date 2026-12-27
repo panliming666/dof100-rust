@@ -182,12 +182,12 @@ pub fn actor_state(id: u16, body: &[u8]) -> EntryPacket {
 /// while a failed N30 after the ACK leaves Dungeon.
 pub fn publish_load(
     runtime: &mut RoomRuntime,
-    mut send: impl FnMut(EntryPacket) -> std::io::Result<()>,
+    mut send: impl FnMut(&RoomRuntime, EntryPacket) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    send(packet(1, 37, [1]))?;
+    send(runtime, packet(1, 37, [1]))?;
     if runtime.phase != "Dungeon" {
         runtime.phase = "Dungeon".into();
-        send(packet(0, 30, [0; 5]))?;
+        send(runtime, packet(0, 30, [0; 5]))?;
     }
     Ok(())
 }
@@ -196,10 +196,10 @@ pub fn publish_load(
 pub fn publish_profile(
     runtime: &mut RoomRuntime,
     profile: impl IntoIterator<Item = EntryPacket>,
-    mut send: impl FnMut(EntryPacket) -> std::io::Result<()>,
+    mut send: impl FnMut(&RoomRuntime, EntryPacket) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     for (index, packet) in profile.into_iter().enumerate() {
-        send(packet)?;
+        send(runtime, packet)?;
         if index == 7 {
             runtime.backpack_init_sent = true;
         }
@@ -210,12 +210,85 @@ pub fn publish_profile(
 pub fn publish_return_location(
     runtime: &mut RoomRuntime,
     row: &crate::store::CharacterRecord,
-    mut send: impl FnMut(EntryPacket) -> std::io::Result<()>,
+    mut send: impl FnMut(&RoomRuntime, EntryPacket) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     for packet in crate::town_exit::location_packets(row, &runtime.exit_view()) {
-        send(packet)?;
+        send(runtime, packet)?;
     }
     runtime.need_town_avatar_resend = true;
     runtime.town_avatar_refresh_pending = true;
-    send(packet(1, 42, [1]))
+    send(runtime, packet(1, 42, [1]))
+}
+
+/// The original profile's first and last sends surround its selected-row
+/// projections. Runtime changes are published only at their source boundary.
+pub fn publish_entry_after_head(
+    runtime: &mut RoomRuntime,
+    snapshot: &crate::store::NativeAccountSnapshot,
+    row: &crate::store::CharacterRecord,
+    actor: &crate::entry_actor::ActorContext<'_>,
+    now: i64,
+    seed: impl FnOnce() -> Result<u32, StoreError>,
+    mut send: impl FnMut(&RoomRuntime, EntryPacket) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let profile = crate::dungeon_entry::profile(
+        snapshot,
+        row,
+        actor,
+        now,
+        DUNGEON,
+        vec![1, 0, 0xcb, 0x1b, 0, 0, 1],
+    )
+    .map_err(std::io::Error::other)?;
+    publish_profile(runtime, profile, &mut send)?;
+    send(runtime, info())?;
+    send(runtime, start_map(seed().map_err(std::io::Error::other)?))?;
+    send(
+        runtime,
+        packet(0, 36, crate::daily_session::fatigue_body(row, now)),
+    )?;
+    send(runtime, town_marker())
+}
+
+/// Mode1 cache observer is invoked at the original getter/send boundary,
+/// never before the preceding Mode0 write succeeds.
+pub fn publish_exit_profile(
+    snapshot: &crate::store::NativeAccountSnapshot,
+    row: &crate::store::CharacterRecord,
+    actor: &crate::entry_actor::ActorContext<'_>,
+    now: i64,
+    before_mode1: impl FnOnce() -> std::io::Result<()>,
+    mut send: impl FnMut(EntryPacket) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let err = std::io::Error::other;
+    send(packet(
+        0,
+        2,
+        crate::entry_actor::scene_actor(row, actor, now).map_err(err)?,
+    ))?;
+    let detail = crate::entry_actor::detailed_actor(row, actor, true, now).map_err(err)?;
+    before_mode1()?;
+    send(packet(0, 2, detail))?;
+    for body in crate::medal_rune::worn_updates(row).map_err(err)? {
+        send(packet(0, 14, body))?;
+    }
+    send(packet(
+        0,
+        19,
+        crate::skills::skill19_body(
+            row,
+            crate::skills::NativeTpCatalog::pinned().map_err(err)?,
+            actor.skill_contract,
+        )
+        .map_err(err)?,
+    ))?;
+    let premium =
+        crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id).map_err(err)?;
+    let loadout = crate::skill_switch_projection::active_switch(row, now, premium.active(22, now))
+        .map_err(err)?;
+    send(packet(
+        0,
+        1361,
+        crate::skill_switch_projection::inventory_body(&loadout).map_err(err)?,
+    ))
 }
