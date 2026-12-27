@@ -200,9 +200,9 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
     }
     private static async Task<object> ReadMasteryHost(string connection,FileLog log,string output,CharRow prototype){
         var cases=new List<object>();
-        for(int variant=0;variant<3;variant++){
-            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-mastery-host-{variant}"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeSettlementOracle.Seed(fixture.Store,prototype,5);
-            if(!AdventureMastery.Eligible(seed))throw new InvalidDataException("Actual full-level role must qualify for personal mastery");
+        for(int variant=0;variant<4;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-mastery-host-{variant}"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeSettlementOracle.Seed(fixture.Store,prototype,variant==3?4:5);
+            if(seed.Level!=100||AdventureMastery.Eligible(seed)!=(variant!=3))throw new InvalidDataException("Actual full-level role must match the intended branch eligibility");
             var read=typeof(CharStore).GetMethod("AdventureData",Private)!;
             var original=read.Invoke(fixture.Store,[seed.AccountId])!;
             if(variant==1){var account=JsonSerializer.SerializeToNode(original)!.AsObject();account["Extra"]=ulong.MaxValue-1;account["Capsule"]=(ulong)AdventureRules.CapsuleCapacity-1;account["MasteryByCharacter"]=new JsonObject{[seed.Id.ToString()]=AdventureMastery.Limit-1};typeof(CharStore).GetMethod("SaveAdventureData",Private)!.Invoke(fixture.Store,[seed.AccountId,account.Deserialize(original.GetType())]);}
@@ -225,6 +225,12 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 try{await(Task)typeof(GameServer).GetMethod("DispatchAsync",Private)!.Invoke(game,[stream,session,"ordinary-mastery-host",op,body])!;}catch(Exception e)when(fault||reject.HasValue||emotionFault){error=e.GetBaseException().GetType().Name;}finally{if(fault)BoundaryFault(sql,false);if(emotionFault)EmotionFault(false);}
                 var after=View();steps.Add(JsonSerializer.SerializeToElement(new{Name=name,Opcode=op,Body=body,Before=before,After=after,Frames=stream.Frames.ToArray(),Fault=fault,Rejected=stream.Rejected,Error=error}));
                 if((op==39||op==46)&&before.GetProperty("RoleExp").GetUInt64()!=after.GetProperty("RoleExp").GetUInt64())throw new InvalidDataException("Original full-level role EXP changed");
+                if(variant==3&&(op==39||op==46)){
+                    var data=JsonSerializer.SerializeToElement(read.Invoke(fixture.Store,[seed.AccountId]));
+                    if(after.GetProperty("Mastery").GetUInt64()!=0||after.GetProperty("LastMastery").GetUInt64()!=0||(data.TryGetProperty("MasteryByCharacter",out var totals)&&totals.ValueKind==JsonValueKind.Object&&totals.TryGetProperty(seed.Id.ToString(),out _)))throw new InvalidDataException("Original ineligible role must not receive a personal mastery ledger entry");
+                    if(name=="kill"||name=="settle"){if(after.GetProperty("Extra").GetUInt64()<=before.GetProperty("Extra").GetUInt64()||after.GetProperty("Capsule").GetUInt64()<=before.GetProperty("Capsule").GetUInt64())throw new InvalidDataException("Original ineligible role must still credit capped team EXP and capsule");}
+                    if(name.StartsWith("repeat-")&&(after.GetProperty("Extra").GetUInt64()!=before.GetProperty("Extra").GetUInt64()||after.GetProperty("Capsule").GetUInt64()!=before.GetProperty("Capsule").GetUInt64()||after.GetProperty("Revision").GetInt64()!=before.GetProperty("Revision").GetInt64()))throw new InvalidDataException("Original ineligible duplicate must not write");
+                }
                 if(fault&&(error==null||Attempts(sql)!=1||before.GetProperty("Mastery").GetUInt64()!=after.GetProperty("Mastery").GetUInt64()))throw new InvalidDataException("Original mastery world rejection did not preserve authority");
                 if(emotionFault&&(error==null||Attempts(sql)!=1||after.GetProperty("Emotions").EnumerateArray().Any(e=>e.GetInt32()==38)||stream.Frames.Any(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==1763)))throw new InvalidDataException("Original emotion57 save failure must stop before N1763 and not claim");
                 if(reject.HasValue&&(error==null||stream.Rejected!=1||after.GetProperty("Mastery").GetUInt64()<=before.GetProperty("Mastery").GetUInt64()||after.GetProperty("LastMastery").GetUInt64()!=after.GetProperty("Mastery").GetUInt64()))throw new InvalidDataException("Original mastery publication fault must leave authority and display cache at awarded amount");
@@ -254,7 +260,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 cases.Add(new{Variant=variant,EntrySeed=entrySeed,Steps=steps,KillerCommands=killed,Limit=AdventureMastery.Limit,CapsuleLimit=AdventureRules.CapsuleCapacity,FinalMastery=total,Now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()});
             }finally{EmotionFault(false);BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");Disconnect();stream.Dispose();}
         }
-        Console.WriteLine("CSHARP_ORDINARY_MASTERY_HOST_SOURCE_PASS families=3 actual-kills=96 eligible100=true saturated=true C39-world-fault=true C46-N37-send-fault=true source-cache-distinct=true emotion57-independent-reject-retry=true restart=true");return cases;
+        Console.WriteLine("CSHARP_ORDINARY_MASTERY_HOST_SOURCE_PASS families=4 actual-kills=128 eligible100=true ineligible100-team-only=true saturated=true C39-world-fault=true C46-N37-send-fault=true source-cache-distinct=true emotion57-independent-reject-retry=true restart=true");return cases;
     }
 
     private static CharRow Level(CharStore store,CharRow row,int level){

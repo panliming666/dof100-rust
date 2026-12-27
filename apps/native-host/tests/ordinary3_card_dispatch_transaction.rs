@@ -1771,6 +1771,7 @@ mod host_tcp {
         let mut kills = 0;
         let mut source_faults = 0;
         let mut emotion_failures = 0;
+        let mut ineligible_kills = 0;
         for family in families {
             let variant = family["Variant"].as_u64().unwrap();
             println!("mastery variant {variant} initial C4");
@@ -1818,6 +1819,11 @@ mod host_tcp {
                     data["Extra"].as_u64().unwrap_or(0),
                     data["Capsule"].as_u64().unwrap_or(0),
                 )
+            };
+            let no_personal_ledger_entry = || {
+                let snap = store.account_snapshot(&account.id).unwrap();
+                let data = &snap.globals["AdventureAccounts"][&account.id];
+                data["MasteryByCharacter"].get(id.to_string()).is_none()
             };
             let source_emotions = || {
                 let snap = store.account_snapshot(&account.id).unwrap();
@@ -2036,6 +2042,14 @@ mod host_tcp {
                         before.effective_experience().unwrap()
                     );
                     assert_eq!(read_row(&mut db, id).level, 100);
+                    if variant == 3 {
+                        assert_eq!(authority().0, 0);
+                        assert!(no_personal_ledger_entry());
+                        if matches!(name, "kill" | "settle") {
+                            assert!(authority().1 > before_authority.1);
+                            assert!(authority().2 > before_authority.2);
+                        }
+                    }
                     if matches!(name, "repeat-kill" | "repeat-settle") {
                         assert_eq!(authority(), before_authority);
                         assert_eq!(
@@ -2058,6 +2072,9 @@ mod host_tcp {
                         if name == "kill" {
                             require(&frames, 0, 38);
                             kills += 1;
+                            if variant == 3 {
+                                ineligible_kills += 1;
+                            }
                         }
                         if name == "settle" {
                             require(&frames, 0, 34);
@@ -2086,6 +2103,10 @@ mod host_tcp {
                 .unwrap();
             assert_eq!(authority(), expected_authority(last));
             assert_eq!(authority().0, family["FinalMastery"].as_u64().unwrap());
+            if variant == 3 {
+                assert_eq!(authority().0, 0);
+                assert!(no_personal_ledger_entry());
+            }
             if variant == 1 {
                 assert_eq!(
                     authority(),
@@ -2145,11 +2166,12 @@ mod host_tcp {
                 host.stop();
             }
         }
-        assert_eq!(kills, 96);
+        assert_eq!(kills, 128);
+        assert_eq!(ineligible_kills, 32);
         assert_eq!(source_faults, 2);
         assert_eq!(emotion_failures, 1);
         println!(
-            "NATIVE_ORDINARY_MASTERY_HOST_TCP_PASS families=3 kills=96 eligible100=true N37-authority-display=true saturation=true C39-world-close=true source-C46-N37-failure=true native-close-after-N34=true emotion57-independent-reject-retry=true fresh-relog=true"
+            "NATIVE_ORDINARY_MASTERY_HOST_TCP_PASS families=4 kills=128 eligible100=true ineligible100-team-only=true N37-authority-display=true saturation=true C39-world-close=true source-C46-N37-failure=true native-close-after-N34=true emotion57-independent-reject-retry=true fresh-relog=true"
         );
     }
 
