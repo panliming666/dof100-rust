@@ -3637,11 +3637,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         },
                     )
                     .map_err(db)?;
-                    let events = BTreeSet::new();
-                    let environment = crate::quests::QuestEnvironment {
-                        visible_events: &events,
-                        sanctuary_week: -1,
-                    };
+                    let activity = crate::quest_abandon::configured_quest_activity(
+                        services.activity_file.as_deref(),
+                    )
+                    .map_err(db)?;
+                    let environment = activity.view();
                     crate::quest_abandon::publish_session(
                         crate::quest_abandon::AbandonPublication {
                             before: &before,

@@ -30,6 +30,11 @@ if(args.Length==2&&args[0]=="--skill-edit"){
     return;
 }
 
+if(args.Length==2&&args[0]=="--quest-abandon-activity"){
+    await NativeQuestAbandonActivityOracle.Run(args[1]);
+    return;
+}
+
 if(args.Length==2&&args[0]=="--quest-abandon-proof"){
     await NativeQuestAbandonProofOracle.Run(args[1]);
     return;

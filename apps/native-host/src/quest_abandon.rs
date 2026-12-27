@@ -440,3 +440,87 @@ pub fn adopt_saved(
     *cache.owner_snapshot = Some(saved.snapshot);
     Ok(())
 }
+
+/// Only the pinned QuestCatalog's show-on-event IDs are relevant to C32 N21.
+/// This is not the general N108 activity HUD or permission to execute events.
+const OFFER_EVENT_IDS: [u16; 10] = [364, 368, 455, 2245, 2301, 2631, 2646, 4171, 9999, 10003];
+
+pub struct ConfiguredQuestActivity {
+    pub visible_events: BTreeSet<u16>,
+    pub sanctuary_week: i32,
+}
+impl ConfiguredQuestActivity {
+    pub fn view(&self) -> QuestEnvironment<'_> {
+        QuestEnvironment {
+            visible_events: &self.visible_events,
+            sanctuary_week: self.sanctuary_week,
+        }
+    }
+}
+
+/// Source ActivityControl constructor appends missing legacy entries in order
+/// while a slot remains. The present (even disabled) 2107 setting replaces
+/// standalone 368/851; the full-capacity old file can lack that setting.
+/// Sanctuary's original MayPeriod returns day 14 whenever explicitly enabled.
+pub fn configured_quest_activity(
+    file: Option<&std::path::Path>,
+) -> Result<ConfiguredQuestActivity, StoreError> {
+    let disabled = || ConfiguredQuestActivity {
+        visible_events: BTreeSet::new(),
+        sanctuary_week: -1,
+    };
+    let Some(file) = file else {
+        return Ok(disabled());
+    };
+    let raw = match std::fs::read(file) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(disabled()),
+        Err(_) => return Err(StoreError::Unavailable),
+    };
+    let value: Value = serde_json::from_slice(&raw).map_err(|_| invalid())?;
+    if value["Revision"].as_i64().is_none_or(|r| r < 0) {
+        return Err(invalid());
+    }
+    let master = value["MasterEnabled"].as_bool().ok_or_else(invalid)?;
+    let entries = value["Events"]
+        .as_array()
+        .filter(|entries| entries.len() <= 256)
+        .ok_or_else(invalid)?;
+    let mut present = BTreeSet::new();
+    let mut visible = BTreeSet::new();
+    for entry in entries {
+        let id = entry["Id"]
+            .as_u64()
+            .and_then(|id| u16::try_from(id).ok())
+            .filter(|id| *id > 0)
+            .ok_or_else(invalid)?;
+        if !present.insert(id)
+            || entry["Name"]
+                .as_str()
+                .is_none_or(|name| name.trim().is_empty() || name.encode_utf16().count() > 80)
+        {
+            return Err(invalid());
+        }
+        if entry["Enabled"].as_bool().ok_or_else(invalid)? && master {
+            visible.insert(id);
+        }
+    }
+    // Missing entries after 2107 never change whether the alias exists.
+    for id in [10003, 320, 313, 2107] {
+        if present.len() < 256 {
+            present.insert(id);
+        }
+    }
+    if present.contains(&2107) {
+        visible.remove(&368);
+        if visible.contains(&2107) {
+            visible.insert(368);
+        }
+    }
+    visible.retain(|id| OFFER_EVENT_IDS.contains(id));
+    let sanctuary_week = if visible.contains(&2646) { 2 } else { -1 };
+    Ok(ConfiguredQuestActivity {
+        visible_events: visible,
+        sanctuary_week,
+    })
+}
