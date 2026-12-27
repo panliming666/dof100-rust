@@ -304,3 +304,7 @@ artifact `17958537603`，ZIP SHA256 `a50d04f859145e3b76d7b6a57596602fc6e21928b96
 artifact `17962991268`，ZIP SHA256 `f7642bf02c599ce5b0872c1db5549c82dbd91ebf4305ad2e0ddcab43d35d0ce0`，Source JSON为226863982字节。完整客户端接线尚有后续工作：广泛C4逐次提交、普通3战斗/拾取的主机存储与发布、卡牌领取及共享文档缓存仍持续推进。
 
 主整合候选 `eeecd96ece754a4c33a1f3e69b80c9fdab471372` 扩展至105项，涵盖正休息值真实TCP、C4/C7保留运行态、逐阶段SQL及完整选角包、战斗与拾取独立保存服务、卡牌与Journey同revision缓存交接；[Actions 52078646996](https://github.com/panliming666/dof100-rust/actions/runs/52078646996) 验证中。候选不计作已验证dev。三个子agent继续开发，主代理并行接线、验证与合入；所有执行测试仍仅在Actions。
+
+该105项批次Rust构建、普通测试和严格Clippy通过，但C#工具因同步fragment observer被错误await而编译失败，已更正调用。新增10个实际C4保存失败族后，`7221b1064053645c82280f37523de80fb6d6da94` 的106项 [Actions 52078969107](https://github.com/panliming666/dof100-rust/actions/runs/52078969107) 同样通过Rust构建、普通测试和严格Clippy，C#工具编译通过；实际Source运行在双次清图卡牌fixture因漏走原C69、C70被拒而停止，尚未执行106项exact，未合入dev。附件17963424279，ZIP SHA256 `b2ba77e702341d0a4b82864ebf770ab5e89d05ce01a5afe96385e36c1494224f`。卡牌agent优先修复该真实fixture前置，完整C72返回与物理状态断言保留。
+
+后续主机候选已将普通3 C39/C43接入分段存储服务，共享命令锁和GameServer级auction缓存；阶段回调先采用存活状态再写包，失败保留较早提交。该独立host目前明确使用Source factory profile（date master关闭、GM百分比100、启动时核对空运营拾取规则），不声称支持活动/运营配置热更新；Arad刷新计划从真实共享campaign计算，到期刷新接线仍待验证/实现。C4/C7采用保留运行态helper；未选角的C71原35字节拒绝与C72静默已加入真实TCP fixture，等待下一批Actions。候选主机接线不计为已验证业务。
