@@ -100,6 +100,18 @@ fn actual_csharp_selection_independent_faults_native_tcp() {
         run(case);
     }
 }
+#[test]
+#[ignore = "additional native C4 migration, shared quest and account/guild world failures; GitHub Actions only"]
+fn actual_csharp_selection_additional_faults_native_tcp() {
+    let source = source();
+    let cases = source["Game"]["SelectionFailures"]["ExtraTcpCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 7);
+    for case in cases {
+        run(case);
+    }
+}
 fn run(case: &Value) {
     let stage = case["Stage"].as_str().unwrap();
     let id = case["TargetId"].as_u64().unwrap() as u16;
@@ -195,6 +207,11 @@ fn run(case: &Value) {
                     (
                         "cn100_documents",
                         "OLD.document_key='auction-mailbox'".to_owned(),
+                    )
+                } else if case["WorldFault"] == true {
+                    (
+                        "cn100_world",
+                        case["Predicate"].as_str().unwrap().to_owned(),
                     )
                 } else {
                     (

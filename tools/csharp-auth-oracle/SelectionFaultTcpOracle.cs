@@ -20,7 +20,7 @@ internal static class NativeSelectionFaultTcpOracle
     private static void Sql(string db,string query){using var c=new MySqlConnection(db);c.Open();using var cmd=new MySqlCommand(query,c);cmd.ExecuteNonQuery();}
     private static long Attempts(string db){using var c=new MySqlConnection(db);c.Open();using var cmd=new MySqlCommand("SELECT COUNT(*) FROM selection_native_fault_attempts",c);return Convert.ToInt64(cmd.ExecuteScalar());}
     private static object[] Saves(string db){using var c=new MySqlConnection(db);c.Open();using var cmd=new MySqlCommand("SELECT revision,globals_json,role_json FROM selection_native_fault_audit ORDER BY ordinal_value",c);using var r=cmd.ExecuteReader();var rows=new List<object>();while(r.Read())rows.Add(new{Revision=r.GetInt64(0),Globals=JsonSerializer.Deserialize<JsonElement>(r.GetString(1)),Row=JsonSerializer.Deserialize<CharRow>(r.GetString(2))});return rows.ToArray();}
-    internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype,string stage,int variant,string predicate,bool freshHighest=false,bool rejectDocument=false)
+    internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype,string stage,int variant,string predicate,bool freshHighest=false,bool rejectDocument=false,bool worldFault=false)
     {
         string dir=Path.Combine(output,"native-selection-fault-preview-"+stage.Replace(':','-'));var fixture=NativeGameOracle.PreviewStore(connection,log,dir);var store=fixture.Store;string db=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
         var target=NativeSelectionMutationsOracle.Seed(store,prototype,variant);int id=target.Id;string owner=target.AccountId;
@@ -37,6 +37,23 @@ internal static class NativeSelectionFaultTcpOracle
             session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(prime,[session]);
         }
         if(Rows(db).Single(r=>r.Id==id)!=initialTarget)throw new InvalidDataException("source prime mutated the independent fault target "+stage);
+        if(stage is "AdventureLogin" or "ChallengeRoster"){
+            // Restore only the legitimate account field that the next C4
+            // must reconcile. Keep the source-primed Arad random state.
+            var original=typeof(CharStore).GetMethod("AdventureData",Private)!.Invoke(store,[owner])!;
+            var accountState=JsonSerializer.SerializeToNode(original,original.GetType())!.AsObject();
+            if(stage=="AdventureLogin")accountState["LoginDay"]=accountState["LoginDay"]!.GetValue<int>()-1;
+            else accountState["ChallengeState"]="";
+            var updated=JsonSerializer.Deserialize(accountState.ToJsonString(),original.GetType())!;
+            typeof(CharStore).GetMethod("SaveAdventureData",Private)!.Invoke(store,[owner,updated]);
+        }
+        if(stage=="GuildSave"){
+            var period=GuildCN.Period(DateTimeOffset.UtcNow);
+            var member=new GuildMember(Guild:71,Login:-1,Week:period.Week,Month:period.Month,Points:17,Monthly:23,ScrollDay:period.Day);
+            var group=new GuildGroup(71,"选角故障公会",id,1700000000,Notice:"登录存储顺序",Xp:305250,Funds:876543,Crystals:37,Introduction:"实际公会故障验证",JoinMode:2,Tags:0x10204);
+            var book=new GuildBook(80,new(){{71,group}},new(){{id,member}},new());
+            var next=File(store).GetType().GetMethod("StageRoster")!.Invoke(File(store),null)!;next.GetType().GetProperty("Guilds")!.SetValue(next,book);typeof(CharStore).GetMethod("SaveFile",Private)!.Invoke(store,[next]);
+        }
         if(freshHighest){
             var bytes=store.ReadNativeDocument("auction-mailbox");var document=bytes==null?new JsonObject{["Mails"]=new JsonArray(),["Level100Deliveries"]=new JsonArray()}:JsonNode.Parse(bytes)!.AsObject();
             string receipt=$"{owner}/{id}";if(document["Level100Deliveries"] is JsonArray receipts)for(int i=receipts.Count-1;i>=0;i--)if(receipts[i]!.GetValue<string>()==receipt)receipts.RemoveAt(i);
@@ -58,7 +75,7 @@ internal static class NativeSelectionFaultTcpOracle
             operations.Add(new{Kind=closed?"close-exchange":"exchange",Request=request,Responses=frames,Now=now,Tick=tick});return closed;}
         async Task Exit(NetworkStream wire){await Exchange(wire,3,[0],1);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));if(await wire.ReadAsync(new byte[1],timeout.Token)!=0)throw new InvalidDataException("original fault C3 did not retire");}
         void Checkpoint(string label){var w=World(db);operations.Add(new{Kind="checkpoint",Label=label,w.Revision,w.Globals,Rows=Rows(db),Documents=Documents(db),Attempts=Attempts(db),WorldSaves=Saves(db),Now=Now(),Tick=Environment.TickCount64});}
-        void Fault(bool enabled){if(enabled){string table=rejectDocument?"cn100_documents":"cn100_characters";string where=rejectDocument?"OLD.document_key='auction-mailbox'":$"OLD.character_id={id} AND ({predicate})";Sql(db,$"CREATE TRIGGER selection_native_fault BEFORE UPDATE ON {table} FOR EACH ROW BEGIN IF {where} THEN INSERT INTO selection_native_fault_attempts VALUES('attempt'); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual native C4 independent save rejected'; END IF; END");}else Sql(db,"DROP TRIGGER IF EXISTS selection_native_fault");operations.Add(new{Kind=enabled?"fault-on":"fault-off",Now=Now(),Tick=Environment.TickCount64});}
+        void Fault(bool enabled){if(enabled){string table=rejectDocument?"cn100_documents":worldFault?"cn100_world":"cn100_characters";string where=rejectDocument?"OLD.document_key='auction-mailbox'":worldFault?predicate:$"OLD.character_id={id} AND ({predicate})";Sql(db,$"CREATE TRIGGER selection_native_fault BEFORE UPDATE ON {table} FOR EACH ROW BEGIN IF {where} THEN INSERT INTO selection_native_fault_attempts VALUES('attempt'); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual native C4 independent save rejected'; END IF; END");}else Sql(db,"DROP TRIGGER IF EXISTS selection_native_fault");operations.Add(new{Kind=enabled?"fault-on":"fault-off",Now=Now(),Tick=Environment.TickCount64});}
         async Task Restart(){auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();store=new CharStore(fixture.Config,log,dir);pending=new AuthPending();auth=new AuthHttpHost(store,log,pending);stop=new CancellationTokenSource();authLoop=auth.RunAsync(stop.Token);listener=new TcpListener(IPAddress.Loopback,0);listener.Start();game=new GameServer(fixture.Config,store,log,pending);gameLoop=game.RunAsync(listener,stop.Token);operations.Add(new{Kind="restart-host",Now=Now(),Tick=Environment.TickCount64});}
         bool firstClosed=false;
         try{
@@ -71,6 +88,6 @@ internal static class NativeSelectionFaultTcpOracle
             using(var tcp=await Connect()){await Select(tcp.GetStream(),false);Checkpoint("fresh-retry");await Exit(tcp.GetStream());}
         }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();Sql(db,"DROP TRIGGER IF EXISTS selection_native_fault");Sql(db,"DROP TRIGGER IF EXISTS selection_native_fault_world");Sql(db,"DROP TABLE IF EXISTS selection_native_fault_audit");Sql(db,"DROP TABLE IF EXISTS selection_native_fault_attempts");}
         Console.WriteLine($"CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage={stage} variant={variant} closed={firstClosed} actual-trigger=true fresh-host=true");
-        return new{Stage=stage,Variant=variant,Predicate=predicate,RejectDocument=rejectDocument,TargetId=id,FirstClosed=firstClosed,Account=account,AllAccounts=accounts,AllCharacters=all,Input=input,InputRevision=before.Revision,InputGlobals=before.Globals,InputRoster=all.Where(r=>r.AccountId==owner).OrderBy(r=>r.Slot).ToArray(),DocumentsBefore=docs,Operations=operations,Final=Rows(db).Single(r=>r.Id==id),AfterRows=Rows(db),AfterRevision=World(db).Revision,AfterGlobals=World(db).Globals,DocumentsAfter=Documents(db)};
+        return new{Stage=stage,Variant=variant,Predicate=predicate,RejectDocument=rejectDocument,WorldFault=worldFault,TargetId=id,FirstClosed=firstClosed,Account=account,AllAccounts=accounts,AllCharacters=all,Input=input,InputRevision=before.Revision,InputGlobals=before.Globals,InputRoster=all.Where(r=>r.AccountId==owner).OrderBy(r=>r.Slot).ToArray(),DocumentsBefore=docs,Operations=operations,Final=Rows(db).Single(r=>r.Id==id),AfterRows=Rows(db),AfterRevision=World(db).Revision,AfterGlobals=World(db).Globals,DocumentsAfter=Documents(db)};
     }
 }
