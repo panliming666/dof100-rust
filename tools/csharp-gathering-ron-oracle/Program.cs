@@ -161,7 +161,14 @@ await Case("wrong-length",Buy(1)[..^1],false);
 await Case("duplicate-unrelated",Buy(1),false,edit:s=>Add(s,66,returned,2));
 
 // Actual same-socket C4/C36 shop and re-entry, then different same-account role.
-Seed(sibling,94,40);Seed(role,94,39);
+void PriorPublic(JsonObject s){
+    s["completed_quests"]=new JsonArray(5936);
+    // Independent original exact-exit no-write fixture. The separate
+    // Area0-to-Area1 persistence gate remains frozen and unresolved.
+    s["last_public_town"]=new JsonObject{["Town"]=54,["Area"]=1,["X"]=1050,["Y"]=494,["Dir"]=5};
+}
+Seed(sibling,94,40,PriorPublic);var priorRole=Seed(role,94,39,PriorPublic);
+if(TownResume.RegionAccessAllowed(priorRole,62,0)||TownResume.Read(priorRole) is not {} savedTown||!savedTown.Allowed(priorRole))throw new InvalidOperationException("Original Stadium is transient, prior public town is valid");
 var warm=new GameServer(config,store,log,new AuthPending());
 for(byte i=0;i<2;i++)using(var w=new MemoryStream()){
     var actor=Session(w,null,true,"CharacterList");var f=await Dispatch(warm,actor,w,4,[i,0]);
@@ -176,36 +183,42 @@ void Clear(){stream.SetLength(0);stream.Position=0;}
 async Task Select(byte index){var f=await Dispatch(server,actorTcp,stream,4,[index,0]);if(actorTcp.Selected?.Id!=(index==0?role.Id:sibling.Id)||!f.Any(v=>v[0]==1&&Op(v)==4&&v[16]==1))throw new InvalidOperationException("Actual Ron C4");await Sync(4,[index,0]);Clear();}
 byte[] Area(uint town,byte area,ushort x,ushort y){var b=new byte[20];BitConverter.GetBytes(town).CopyTo(b,0);b[4]=area;BitConverter.GetBytes(x).CopyTo(b,5);BitConverter.GetBytes(y).CopyTo(b,7);b[9]=5;return b;}
 await Select(0);
-var tcp=new List<object>();int tcpCommits=0;
+byte[] Walk(ushort x,ushort y){var b=new byte[7];BitConverter.GetBytes(x).CopyTo(b,0);BitConverter.GetBytes(y).CopyTo(b,2);b[4]=5;return b;}
+var tcp=new List<object>();int tcpCommits=0,transientNoWrites=0,restores=0;
 async Task Step(ushort op,byte[] body,string kind){
     var pending=await Prefix(stream);Clear();var before=Snapshot();var raw=Physical();long rev=Revision();
     await Dispatch(server,actorTcp,stream,op,body);await Sync(op,body);var frames=await Prefix(stream);Clear();
-    if(kind is "move" or "relog-move"){if(actorTcp.Town!=BitConverter.ToUInt32(body)||actorTcp.Area!=body[4])throw new InvalidOperationException("Actual Ron C36");}
+    if(kind=="move"){if(actorTcp.Town!=62||actorTcp.Area!=0||actorTcp.X!=BitConverter.ToUInt16(body,5)||actorTcp.Y!=BitConverter.ToUInt16(body,7)||Physical()!=raw)throw new InvalidOperationException("Actual Stadium C36 transient, no saved town write");transientNoWrites++;}
+    else if(kind=="walk"){if(actorTcp.Town!=62||actorTcp.Area!=0||actorTcp.X!=BitConverter.ToUInt16(body,0)||actorTcp.Y!=BitConverter.ToUInt16(body,2)||Physical()!=raw)throw new InvalidOperationException("Actual Stadium C35 transient, no saved town write");transientNoWrites++;}
+    else if(kind is "restore" or "relog-restore"){if(actorTcp.Town!=54||actorTcp.Area!=1||actorTcp.X!=1050||actorTcp.Y!=494||Physical()!=raw)throw new InvalidOperationException("Actual original exact public exit restores without write, never Stadium");restores++;}
     else if(kind=="switch"){if(actorTcp.Selected?.Id!=sibling.Id||!frames.Any(v=>v[0]==1&&Op(v)==4&&v[16]==1))throw new InvalidOperationException("Actual sibling C4");}
     else if(kind=="commit"){if(!IsAck(frames[0],1)||Revision()!=rev+1)throw new InvalidOperationException("Actual Ron success");tcpCommits++;}
     else if(Physical()!=raw||frames.Length!=1||!IsAck(frames[0],0)||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,4,0}))throw new InvalidOperationException("Actual Ron denied");
     tcp.Add(new{Opcode=op,Body=body,Kind=kind,Pending=pending,Frames=frames,Before=before,After=Snapshot()});
 }
+await Step(36,Area(38,0,622,196),"restore");
 await Step(36,Area(62,0,418,97),"move");
 await Step(21,Buy(1),"commit");
 await Step(21,Buy(1),"deny");
 await Step(21,Buy(1,returned),"commit");
 await Step(21,Buy(1),"commit");
-await Step(36,Area(62,0,100,97),"move");
+await Step(35,Walk(100,97),"walk");
 await Step(21,Buy(1,returned),"deny");
-await Step(36,Area(62,0,418,97),"move");
+await Step(35,Walk(418,97),"walk");
 await Step(21,Buy(1),"deny");
 await Step(21,Buy(2,returned),"commit");
 await Dispatch(server,actorTcp,stream,7,[]);await Sync(7,[]);await Select(0);
-await Step(36,Area(62,0,418,97),"relog-move");
+await Step(36,Area(38,0,622,196),"relog-restore");
+await Step(36,Area(62,0,418,97),"move");
 await Step(21,Buy(2),"commit");
 await Step(4,[1,0],"switch");
+await Step(36,Area(38,0,622,196),"restore");
 await Step(36,Area(62,0,418,97),"move");
 await Step(21,Buy(1),"deny");
 await Step(21,Buy(1,returned),"commit");
 await Step(21,Buy(1),"commit");
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Hashes=hashes,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,TcpCommits=tcpCommits}));
-Console.WriteLine($"CSHARP_GATHERING_RON_PASS cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} tcpCommits={tcpCommits}");
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Hashes=hashes,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,TcpCommits=tcpCommits,TransientNoWrites=transientNoWrites,Restores=restores}));
+Console.WriteLine($"CSHARP_GATHERING_RON_PASS cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} tcpCommits={tcpCommits} transient={transientNoWrites} restores={restores} exactExitNoWrite=3");
 sealed class FaultStream(int failAfter):MemoryStream{
     public int Attempts;public int FailAfter=failAfter;
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){if(Attempts++==FailAfter)throw new IOException("Ron source send fault");return base.WriteAsync(buffer,token);}

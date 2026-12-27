@@ -373,6 +373,7 @@ fn actual_csharp_gathering_ron_tcp() {
         }
     }
     assert_eq!((commits, send_faults), (27, 4));
+    eprintln!("Ron direct source physical and frames complete");
     seed(&mut sql, &source["TcpInitial"]);
     let now = source["TcpNow"].as_u64().unwrap() * 1000;
     let pending = Arc::new(PendingLogins::default());
@@ -391,15 +392,22 @@ fn actual_csharp_gathering_ron_tcp() {
     )
     .unwrap();
     let (mut stream, mut seq) = join(addr, store.clone(), pending, "aabbccddee71", now, 0);
+    eprintln!("Ron actual C4 accepted");
+    assert!(!game.test_services.town_resume.contains_public_region(62, 0));
     let steps = source["Tcp"].as_array().unwrap();
-    assert_eq!(steps.len(), 17);
+    assert_eq!(steps.len(), 20);
+    assert_eq!(source["TransientNoWrites"], 5);
+    assert_eq!(source["Restores"], 3);
     let mut tcp_commits = 0;
+    let mut transient = 0;
+    let mut restores = 0;
     for (index, step) in steps.iter().enumerate() {
         let code = step["Opcode"].as_u64().unwrap() as u16;
         let body = decode(&step["Body"]);
         let kind = step["Kind"].as_str().unwrap();
         let label = format!("Ron TCP {index} C{code} {kind}");
-        if kind == "relog-move" {
+        eprintln!("{label}");
+        if kind == "relog-restore" {
             request(&mut stream, &mut seq, 7, &[]);
             barrier(&mut stream, &mut seq);
             request(&mut stream, &mut seq, 4, &[0, 0]);
@@ -416,7 +424,22 @@ fn actual_csharp_gathering_ron_tcp() {
         request(&mut stream, &mut seq, code, &body);
         let frames = barrier(&mut stream, &mut seq);
         match kind {
-            "move" | "relog-move" => {}
+            "move" | "walk" => {
+                actual_packets(&frames, &step["Frames"], &label);
+                assert_eq!(
+                    physical(&mut sql),
+                    prior,
+                    "{label}: transient town is not saved"
+                );
+                compare(&mut sql, &step["After"], &label);
+                transient += 1;
+            }
+            "restore" | "relog-restore" => {
+                actual_packets(&frames, &step["Frames"], &label);
+                assert_eq!(physical(&mut sql), prior, "{label}: exact public exit no write");
+                compare(&mut sql, &step["After"], &label);
+                restores += 1;
+            }
             "switch" => {
                 let actual: Vec<_> = frames
                     .iter()
@@ -450,7 +473,7 @@ fn actual_csharp_gathering_ron_tcp() {
         }
         assert_eq!(documents(&mut sql), docs, "{label}: documents");
     }
-    assert_eq!(tcp_commits, 7);
+    assert_eq!((tcp_commits, transient, restores), (7, 5, 3));
     let roles = rows(&mut sql);
     assert_eq!(
         (
@@ -470,7 +493,14 @@ fn actual_csharp_gathering_ron_tcp() {
         ),
         (40, 1000, 5, 3)
     );
+    for role in &roles {
+        let state = role.state().unwrap();
+        assert_eq!(state["last_public_town"]["Town"], 54);
+        assert_eq!(state["last_public_town"]["Area"], 1);
+    }
     drop(stream);
     game.stop();
-    println!("NATIVE_GATHERING_RON_PASS cases=55 commits=27 sendFaults=4 tcp=17 tcpCommits=7");
+    println!(
+        "NATIVE_GATHERING_RON_PASS cases=55 commits=27 sendFaults=4 tcp=20 tcpCommits=7 transient=5 restores=3 exactExitNoWrite=3"
+    );
 }

@@ -172,7 +172,9 @@ fn supported_with_resume(town: u32, area: u32, authority: Option<ResumeAuthority
         || authority.is_some_and(|a| {
             a.policy.channel_type == 22
                 && a.policy.special_run_kind == 0
-                && a.catalog.contains_public_region(town, area)
+                // Stadium 62/0 is an original ordinary transient scene for
+                // Gathering Ron, not an eligible public resume destination.
+                && ((town, area) == (62, 0) || a.catalog.contains_public_region(town, area))
         })
 }
 fn invalid() -> StoreError {
