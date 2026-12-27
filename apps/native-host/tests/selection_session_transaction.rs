@@ -1173,7 +1173,14 @@ fn actual_csharp_selection_cold_arad_clean_relogin_tcp() {
     run_native_selection_tcp("cold-clean");
 }
 
+#[test]
+#[ignore = "actual C8 timeout, duplicate requests and parallel authenticated roster; GitHub Actions only"]
+fn actual_csharp_selection_early_roster_wait_tcp() {
+    run_native_selection_tcp("login-wait");
+}
+
 fn run_native_selection_tcp(mode: &str) {
+    let login_wait = mode == "login-wait";
     let cold_clean = mode == "cold-clean";
     let cold = mode == "cold" || cold_clean;
     let landing = mode == "landing";
@@ -1239,6 +1246,7 @@ fn run_native_selection_tcp(mode: &str) {
     let case = &source["Game"]["SelectionWarm"][match mode {
         "cold" => "ColdTcpCase",
         "cold-clean" => "ColdCleanTcpCase",
+        "login-wait" => "LoginWaitTcpCase",
         "reconnect" => "ReconnectTcpCase",
         "landing" => "ReconnectLandingTcpCase",
         "opaque-raw" => "OpaqueRawTcpCase",
@@ -1257,7 +1265,7 @@ fn run_native_selection_tcp(mode: &str) {
             .unwrap(),
             AradAccountState::default()
         );
-    } else if !reconnect && !opaque {
+    } else if !reconnect && !opaque && !login_wait {
         assert!(case["RequestedFixedRevision"].as_i64().is_some());
         assert_ne!(case["RequestedFixedRevision"], case["CurrentFixedRevision"]);
     }
@@ -1353,6 +1361,11 @@ fn run_native_selection_tcp(mode: &str) {
                 for chunk in request.chunks(3) {
                     stream.write_all(chunk).unwrap();
                 }
+                if login_wait && operation["Kind"] == "send" {
+                    // Allow the dispatcher to consume C8 at the recorded
+                    // clock before moving time for the next source operation.
+                    std::thread::sleep(Duration::from_millis(30));
+                }
                 if request[..3] == [1, 4, 0] {
                     selections += 1;
                     if opaque_guard {
@@ -1419,6 +1432,11 @@ fn run_native_selection_tcp(mode: &str) {
                                 source_next,
                                 operation["Now"].as_i64().unwrap() / 1000,
                             );
+                        } else if login_wait {
+                            assert_eq!(
+                                actual, expected,
+                                "actual source C8 roster/retry frame step{index} frame{n}"
+                            );
                         } else {
                             packet_support::compare(
                                 actual,
@@ -1430,7 +1448,7 @@ fn run_native_selection_tcp(mode: &str) {
                     }
                 }
                 if operation["Kind"] == "close-exchange"
-                    || ((reconnect || opaque || cold) && request[..3] == [1, 3, 0])
+                    || ((reconnect || opaque || cold || login_wait) && request[..3] == [1, 3, 0])
                 {
                     if request[..3] == [1, 3, 0] {
                         exits += 1;
@@ -1443,6 +1461,77 @@ fn run_native_selection_tcp(mode: &str) {
                     );
                     connection = None;
                 }
+            }
+            "login-wait-silent" => {
+                assert!(login_wait);
+                // The source and native clocks have both reached a point at
+                // which this connection must still be silent. A real socket
+                // read timeout validates the absence of any roster/retry.
+                let stream = connection.as_mut().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_millis(100)))
+                    .unwrap();
+                let mut byte = [0];
+                let error = stream.peek(&mut byte).unwrap_err();
+                assert!(matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ));
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(30)))
+                    .unwrap();
+            }
+            "login-wait-receive" => {
+                assert!(login_wait);
+                assert!(operation["OriginalElapsed"].as_i64().unwrap() >= 1400);
+                assert!(operation["DuplicateElapsed"].as_i64().unwrap() < 1500);
+                let stream = connection.as_mut().unwrap();
+                let frames = operation["Responses"].as_array().unwrap();
+                assert_eq!(frames.len(), 3);
+                for expected in frames {
+                    let actual = frame(stream);
+                    assert_ne!(
+                        &actual[..3],
+                        &[0, 2, 0],
+                        "unauthenticated roster must not be disclosed"
+                    );
+                    assert_eq!(actual, STANDARD.decode(expected.as_str().unwrap()).unwrap());
+                    compared += 1;
+                }
+            }
+            "login-wait-checkpoint" => {
+                assert!(login_wait);
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                assert_eq!(snapshot.revision, initial_revision);
+                assert_eq!(snapshot.revision, operation["Revision"].as_i64().unwrap());
+                assert_eq!(snapshot.globals, initial_globals);
+                assert_eq!(snapshot.globals, operation["Globals"]);
+                let rows: Vec<String> = sql
+                    .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value")
+                    .unwrap();
+                let actual: Vec<CharacterRecord> = rows
+                    .iter()
+                    .map(|raw| serde_json::from_str(raw).unwrap())
+                    .collect();
+                let expected: Vec<CharacterRecord> =
+                    serde_json::from_value(operation["Rows"].clone()).unwrap();
+                assert_eq!(actual, expected);
+                let initial: Vec<CharacterRecord> =
+                    serde_json::from_value(case["AllCharacters"].clone()).unwrap();
+                assert_eq!(actual, initial);
+                let accounts: Vec<String> = sql
+                    .query("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value")
+                    .unwrap();
+                let accounts: Vec<Value> = accounts
+                    .iter()
+                    .map(|raw| serde_json::from_str(raw).unwrap())
+                    .collect();
+                assert_eq!(Value::Array(accounts), case["AllAccounts"]);
+                let docs: Vec<(String,i64,String)> = sql.query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key").unwrap();
+                let docs: Vec<Value> = docs.into_iter().map(|(key, revision, raw)| serde_json::json!({"Key":key,"Revision":revision,"Payload":serde_json::from_str::<Value>(&raw).unwrap()})).collect();
+                assert_eq!(Value::Array(docs), operation["Documents"]);
+                assert_eq!(operation["Documents"], case["DocumentsBefore"]);
+                checkpoints += 1;
             }
             "cold-audit-on" => {
                 assert!(cold);
@@ -1537,11 +1626,11 @@ fn run_native_selection_tcp(mode: &str) {
                 checkpoints += 1;
             }
             "suspend-connection" => {
-                assert!(landing && suspended_connection.is_none());
+                assert!((landing || login_wait) && suspended_connection.is_none());
                 suspended_connection = Some(connection.take().unwrap());
             }
             "resume-connection" => {
-                assert!(landing);
+                assert!(landing || login_wait);
                 connection = Some(suspended_connection.take().unwrap());
             }
             "opaque-fault-on" | "opaque-fault-off" => {
@@ -1668,6 +1757,16 @@ fn run_native_selection_tcp(mode: &str) {
             }
             kind => panic!("unknown stale-positive native operation {kind}"),
         }
+    }
+    if login_wait {
+        assert_eq!((selections, exits, checkpoints, mutations), (0, 3, 3, 0));
+        assert!(connection.is_none() && suspended_connection.is_none());
+        game.stop();
+        auth.stop();
+        println!(
+            "NATIVE_SELECTION_LOGIN_WAIT_TCP_CSHARP_PASS frames={compared} checkpoints={checkpoints} early=true duplicate-original-deadline=true parallel=true timeout-retry=true two-owner-relogin=true no-write=true"
+        );
+        return;
     }
     if opaque_guard {
         assert_eq!((selections, opaque_rejects), (1, 1));
