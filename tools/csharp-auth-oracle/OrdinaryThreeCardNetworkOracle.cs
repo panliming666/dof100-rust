@@ -1,0 +1,77 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FreshRoot;
+using MySqlConnector;
+
+// Invoke the actual socket-loop hooks around DispatchAsync, in their original
+// order. Nothing below substitutes a card, exit, Adventure or Journey plan.
+internal static class NativeOrdinaryThreeCardNetworkOracle
+{
+    private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+    internal const int Count=4;
+    private static JsonElement World(string sql){using var db=new MySqlConnection(sql);db.Open();using var cmd=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",db);return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);}
+    private static long Revision(string sql,bool document=false){using var db=new MySqlConnection(sql);db.Open();using var cmd=new MySqlCommand(document?"SELECT revision FROM cn100_documents WHERE document_key='auction-mailbox'":"SELECT revision FROM cn100_world WHERE singleton=1",db);var value=cmd.ExecuteScalar();return value==null?0:Convert.ToInt64(value);}
+    private static CharRow[] Roster(string sql,string owner){using var db=new MySqlConnection(sql);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE account_id=@owner ORDER BY ordinal_value,character_id",db);cmd.Parameters.AddWithValue("owner",owner);using var reader=cmd.ExecuteReader();var rows=new List<CharRow>();while(reader.Read())rows.Add(JsonSerializer.Deserialize<CharRow>(reader.GetString(0))!);return rows.ToArray();}
+    private static JsonElement? Document(CharStore store){var bytes=store.ReadNativeDocument("auction-mailbox");return bytes==null?null:JsonSerializer.Deserialize<JsonElement>(bytes);}
+    private static JsonElement? Cache(GameServer game){var value=typeof(GameServer).GetField("_auctionState",Private)!.GetValue(game);return value==null?null:JsonSerializer.SerializeToElement(value);}
+    private static object Adventure(GameSession s)=>new{s.AdventureOwner,s.AdventureDay,s.Adventure,s.LastMasteryExperience,s.ChallengeMasteryLevel,s.LastChallengeState,s.ChallengeRows,s.FeaturedChallenge,s.AradRefreshAt};
+    private static object? Rest(GameServer game,GameSession s){var table=typeof(GameServer).GetField("_townRests",Private)!.GetValue(game)!;object?[] args=[s,null];if(!(bool)table.GetType().GetMethod("TryGetValue")!.Invoke(table,args)!)return null;var value=args[1]!;object F(string key)=>value.GetType().GetField(key,Private|BindingFlags.Public)!.GetValue(value)!;return new{Character=F("Character"),LeftMs=F("LeftMs"),Tick=F("Tick"),Running=F("Running"),Display=F("Display")};}
+    private static void TitleFault(string sql,int id,bool enabled){using var db=new MySqlConnection(sql);db.Open();using var cmd=new MySqlCommand(enabled?$"CREATE TRIGGER card_network_title_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={id} AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.title_actions.\"6539\"')) AS SIGNED),0)=1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='card ACK72 then original title-save rejection'; END IF; END":"DROP TRIGGER IF EXISTS card_network_title_fault",db);cmd.ExecuteNonQuery();}
+    internal static CharRow Seed(CharStore store,CharRow prototype,int variant){if(variant is <0 or >=Count)throw new ArgumentOutOfRangeException(nameof(variant));return variant==2?NativeOrdinaryThreeExitOracle.Seed(store,prototype,20):NativeOrdinaryThreeCardClaimOracle.Seed(store,prototype,1);}
+    internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype)
+    {
+        var cases=new List<object>();
+        for(int variant=0;variant<Count;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-three-card-network-{variant}"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=Seed(fixture.Store,prototype,variant);var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
+            if(variant==3){var events=game.Activities.Read();game.Activities.Update(events.Revision,true,events.Events.Select(entry=>entry with{Enabled=entry.Id==389}).ToArray());}
+            using var stream=new NativeOrdinaryThreeCardFlowOracle.CheckpointStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            async Task Invoke(string method,params object?[] args){await(Task)typeof(GameServer).GetMethod(method,Private)!.Invoke(game,args)!;}
+            JsonElement View()=>JsonSerializer.SerializeToElement(new{Row=s.Selected,Rows=Roster(sql,seed.AccountId),Revision=Revision(sql),DocumentRevision=Revision(sql,true),World=World(sql),Runtime=NativeRoomLoadingOracle.View(s),Cards=NativeOrdinaryThreeSettlementOracle.Cards(s),Mailbox=Document(fixture.Store),Cache=Cache(game),Adventure=Adventure(s),Rest=Rest(game,s),JourneyShown=typeof(GameSession).GetField("JourneyShown",Private)!.GetValue(s)});
+            var setup=new List<object>();
+            async Task Setup(ushort op,byte[] body){stream.Reset();await Invoke("DispatchAsync",stream,s,"ordinary3-card-network-setup",op,body);setup.Add(new{Opcode=op,Body=body,Frames=stream.Seen.Select(f=>f.ToArray()).ToArray()});}
+            async Task<object> Step(string name,ushort op,byte[] body,bool fault=false){
+                var before=View();var published=new List<object>();var checkpoints=new List<object>();string stage="daily-fatigue";var now=DateTimeOffset.UtcNow;long tick=Environment.TickCount64;bool owner=(bool)typeof(GameServer).GetMethod("CurrentPlayer",Private)!.Invoke(game,[s])!;stream.Reset();
+                stream.Frame=frame=>{var state=View();published.Add(new{Stage=stage,Frame=frame,State=state});if(frame[0]==1&&BitConverter.ToUInt16(frame,1)==72&&frame.AsSpan(16).StartsWith(new byte[]{1,1}))checkpoints.Add(new{Stage="ACK72-before-real-goto42",State=state});};
+                void Check(string label){checkpoints.Add(new{Stage=label,State=View()});}
+                string? error=null;if(fault)TitleFault(sql,seed.Id,true);
+                try{
+                    await Invoke("RefreshDailyFatigueAsync",stream,s);typeof(GameServer).GetMethod("TracePlayerInteraction",Private)!.Invoke(game,[s,op,body]);
+                    stage="ticket-projection";await Invoke("ReconcileTicketProjectionAsync",stream,s,op);Check("before-DispatchAsync");
+                    stage="DispatchAsync";await Invoke("DispatchAsync",stream,s,"ordinary3-card-network",op,body);Check("after-DispatchAsync");
+                    stage="held-seria-door";await Invoke("CheckHeldSeriaDoorAsync",stream,s);Check(stage);
+                    stage="altar-result";await Invoke("PublishAltarResultAsync",stream,s,Environment.TickCount64);Check(stage);
+                    stage="login-wait";await Invoke("CheckLoginWaitAsync",stream,s);Check(stage);
+                    stage="town-presence";await Invoke("SyncTownPresenceAsync",s,op,body,false);Check(stage);
+                    stage="initial-town-appearance";await Invoke("CompleteInitialTownAppearanceAsync",stream,s,op,body);Check(stage);
+                }catch(Exception e){error=e.GetBaseException().GetType().FullName;}finally{if(fault)TitleFault(sql,seed.Id,false);}
+                var after=DateTimeOffset.UtcNow;return new{Name=name,Opcode=op,Body=body,CurrentOwner=owner,Before=before,After=View(),Frames=stream.Seen.Select(f=>f.ToArray()).ToArray(),Published=published,Checkpoints=checkpoints,Now=now.ToUnixTimeSeconds(),ClockAfter=after.ToUnixTimeSeconds(),NowTicks=now.UtcTicks,ClockAfterTicks=after.UtcTicks,TickBefore=tick,TickAfter=Environment.TickCount64,TitleFailure=fault,Exception=error};
+            }
+            try{
+                await Setup(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(r=>r.Id==seed.Id))));
+                await Invoke("ReconcileTicketProjectionAsync",stream,s,(ushort)1715);await Setup(1715,[]);await Invoke("CompleteInitialTownAppearanceAsync",stream,s,(ushort)1715,Array.Empty<byte>());
+                s.Phase="Town";s.Town=38;s.Area=2;s.X=300;s.Y=250;s.Dir=5;
+                await Setup(16,[3,0,0,0,0]);await Setup(37,[]);int killed=0;
+                foreach(int index in new[]{0,1,3,4,2,4,5}){uint map=Packets.DungeonRooms(3)[index];if(s.MapId!=map){Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);await Setup(45,[x,y]);await Setup(37,[]);if(s.MapId!=map||s.Phase!="Dungeon")throw new InvalidDataException("Original card network route rejected");}foreach(var actor in Packets.BaseRoomMonsters(map)){if(s.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor.Item1))continue;await Setup(39,BitConverter.GetBytes((uint)actor.Item1));killed++;}}
+                if(killed!=32||!s.SettlementStarted||s.SettlementPublished)throw new InvalidDataException("Original card network requires actual six-room boss clear");
+                await Setup(46,[]);await Setup(69,[]);await Setup(70,[]);if(!s.CardLayoutReady||s.CardRound==null)throw new InvalidDataException("Original card network UI initialization failed");
+                var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
+                if(variant is 2 or 3){var state=JsonNode.Parse(s.Selected!.StateJson)!.AsObject();if(variant==2){state["sp_spent"]=CharStore.TotalSpForLevel(s.Selected.Level);state.Remove("title_actions");state.Remove("gm_sp");}else state["inventory"]=new JsonArray(Enumerable.Range(9,32).Select(slot=>(JsonNode)new JsonArray(slot,s.CardEquipment,1)).ToArray());s.Selected=(CharRow?)commit.Invoke(fixture.Store,[fixture.Store.FindCharacter(seed.Id),state.ToJsonString()])??throw new InvalidDataException("Original card network persisted input rejected");s.AcceptedQuests=CharStore.GetAcceptedQuests(s.Selected);}
+                if(variant==1){s.CardRound.Deadline=DateTimeOffset.UtcNow.AddSeconds(-1);s.AutoCardDue=s.CardRound.Deadline;}
+                var initial=View();var commands=new List<object>();
+                if(variant==0){commands.Add(await Step("free-gold-Adventure",71,[0]));commands.Add(await Step("free-repeat",71,[0]));commands.Add(await Step("paid",71,[1,1]));commands.Add(await Step("choice-return",72,[1,1]));}
+                else if(variant==1){commands.Add(await Step("past-deadline-C70-runs-auto-first",70,[]));commands.Add(await Step("choice-return",72,[1,1]));}
+                else if(variant==2)commands.Add(await Step("ACK72-free-then-title-save-rejected",72,[1,1],true));
+                else{
+                    commands.Add(await Step("free-mail-runtime-only-confirm-cleanup",71,[0]));
+                    if(Document(fixture.Store)!.Value.GetRawText()==Cache(game)!.Value.GetRawText())throw new InvalidDataException("Original card confirmation must leave distinct runtime and stored mail payloads");
+                    const uint key=60000;s.GroundDrops[key]=new(key,60000,0,1,s.MapId);
+                    commands.Add(await Step("same-cache-original-C43-Journey",43,BitConverter.GetBytes(key)));commands.Add(await Step("picked-repeat-no-new-Journey",43,BitConverter.GetBytes(key)));commands.Add(await Step("choice-return",72,[1,1]));
+                }
+                if(s.Phase!="Town")throw new InvalidDataException("Original card network did not execute actual C42 continuation");commands.Add(await Step("town-readiness-complete-appearance",1715,[]));
+                cases.Add(new{Name=$"ordinary3-card-network-{variant}",Variant=variant,FixtureKind="actual-six-room-clear-46-69-70",KillerCommands=killed,JourneyVisible=variant==3,PickupRules=fixture.Store.OperatingRules().Pickup,Setup=setup,Initial=initial,Commands=commands,Final=View(),TrustedDeadlineAdvance=variant==1,InjectedGroundAuthority=variant==3?new{Key=60000,Scene=60000,Item=0,Count=1}:null});
+            }finally{TitleFault(sql,seed.Id,false);s.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[s]);}
+        }
+        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases};
+    }
+}
