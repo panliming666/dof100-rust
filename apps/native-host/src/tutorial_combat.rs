@@ -1,12 +1,507 @@
 //! Native tutorial completion and C39 combat plans. Every caller commits the
 //! returned character before publishing packets or replacing its room state.
 use crate::{
+    premium_reconcile::grant_growth_experience,
+    premium_state::PremiumView,
+    repair_catalog::max_durability,
     room_loading::RoomRuntime,
-    store::{CharacterRecord, StoreError},
+    skills::{NativeTpCatalog, skill19_body},
+    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
     town_entry::EntryPacket,
     tutorial_bootstrap::NativeTutorialCatalog,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_domain::native_level_progression::{level_for_experience, natural_points_for_level};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::OnceLock};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct CombatMonster {
+    actor: u32,
+    code: u32,
+    level: u8,
+    special: u8,
+    friend: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct CombatRoom {
+    map: u32,
+    monsters: Vec<CombatMonster>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct CombatRoute {
+    dungeon: u32,
+    story_drops: bool,
+    no_combat_exp: bool,
+    blade_basis: i32,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct CombatCatalog {
+    schema: u8,
+    source_commit: String,
+    routes: Vec<CombatRoute>,
+    rooms: Vec<CombatRoom>,
+    monster_experience: Vec<u32>,
+    difficulty_rates: Vec<f64>,
+    blade_bonus: Vec<f64>,
+    blade_penalty: Vec<f64>,
+    mod_coins: Option<Value>,
+    templates: BTreeMap<String, String>,
+}
+impl CombatCatalog {
+    fn pinned() -> Result<&'static Self, StoreError> {
+        static DATA: OnceLock<Result<CombatCatalog, StoreError>> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let data: Self = serde_json::from_slice(include_bytes!(
+                "../resources/native-entry/tutorial-combat-catalog.json"
+            ))
+            .map_err(|_| invalid())?;
+            if data.schema != 1
+                || data.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+                || data.routes.len() != 18
+                || data.rooms.len() != 85
+                || data.monster_experience.len() != 301
+                || data.difficulty_rates.len() != 5
+                || data.blade_bonus.len() != 100
+                || data.blade_penalty.len() != 124
+                || data
+                    .mod_coins
+                    .as_ref()
+                    .is_some_and(|coins| !coins.as_object().is_some_and(|coins| coins.is_empty()))
+                || data
+                    .routes
+                    .iter()
+                    .any(|route| route.story_drops || route.no_combat_exp)
+            {
+                return Err(invalid());
+            }
+            Ok(data)
+        })
+        .as_ref()
+        .map_err(|error| *error)
+    }
+    fn template(&self, key: &str) -> Result<Vec<u8>, StoreError> {
+        STANDARD
+            .decode(self.templates.get(key).ok_or_else(invalid)?)
+            .map_err(|_| invalid())
+    }
+}
+pub fn combat_metadata() -> Result<Value, StoreError> {
+    serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/tutorial-combat-catalog.json"
+    ))
+    .map_err(|_| invalid())
+}
+
+/// Original Random.Shared draw domains. A session owner supplies trusted RNG;
+/// client packet bytes must never select these outcomes.
+#[derive(Clone, Copy, Debug)]
+pub struct CombatEntropy {
+    pub weapon_roll: u8,
+    pub armor_roll: u8,
+    pub armor_part_roll: u8,
+}
+impl CombatEntropy {
+    pub const WEAPON_ROOMS: u8 = 12;
+    pub const ARMOR_ROOMS: u8 = 18;
+    /// The finite legal outcomes are useful when comparing actual unseeded
+    /// C# Random.Shared behavior without replaying captured response bytes.
+    pub fn legal_outcomes() -> impl Iterator<Item = Self> {
+        [false, true].into_iter().flat_map(|weapon| {
+            (0..6).map(move |armor| Self {
+                weapon_roll: u8::from(!weapon),
+                armor_roll: u8::from(armor == 5),
+                armor_part_roll: armor.min(4),
+            })
+        })
+    }
+}
+pub struct TutorialCombatPlan {
+    pub character: CharacterRecord,
+    pub runtime: RoomRuntime,
+    pub packets: Vec<EntryPacket>,
+}
+
+pub fn monster_experience(
+    monster_level: u8,
+    character_level: u8,
+    difficulty: u8,
+) -> Result<u32, StoreError> {
+    if monster_level == 0 {
+        return Ok(0);
+    }
+    let data = CombatCatalog::pinned()?;
+    let base = *data
+        .monster_experience
+        .get(usize::from(monster_level))
+        .ok_or_else(invalid)?;
+    let rate = data.difficulty_rates[usize::from(if difficulty > 4 { 0 } else { difficulty })];
+    let diff = i32::from(monster_level) - i32::from(character_level);
+    let penalty = match diff {
+        ..=-7 => 0.05,
+        -6 => 0.2,
+        -5 => 0.5,
+        -4 => 0.75,
+        -3..=0 => 1.0,
+        1..=3 => 1.12,
+        4..=5 => 1.0,
+        6 => 0.75,
+        7 => 0.7,
+        8 => 0.6,
+        9 => 0.5,
+        _ => 0.05,
+    };
+    Ok(((f64::from(base).trunc() * rate).trunc() * penalty).trunc() as u32)
+}
+fn blade_experience(basis: i32, level: u8, difficulty: u8) -> Result<u32, StoreError> {
+    if !(1..=300).contains(&basis) {
+        return Ok(0);
+    }
+    let data = CombatCatalog::pinned()?;
+    let bonus = if (1..=100).contains(&level) {
+        data.blade_bonus[usize::from(level - 1)]
+    } else {
+        1.0
+    };
+    let penalty = data.blade_penalty[((basis - i32::from(level)).clamp(-20, 103) + 20) as usize];
+    let multiplier = bonus * penalty;
+    let first = (f64::from(data.monster_experience[basis as usize]) * multiplier).trunc();
+    let experience = (first
+        * data.difficulty_rates[usize::from(if difficulty > 4 { 0 } else { difficulty })])
+    .trunc();
+    Ok(if experience < 0.0 || experience > f64::from(u32::MAX) {
+        0
+    } else {
+        experience as u32
+    })
+}
+fn available_sp(row: &CharacterRecord) -> Result<u16, StoreError> {
+    let state = row.state()?;
+    let bonus = state
+        .get("gm_sp")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .unwrap_or(0);
+    let panel = (i64::from(
+        natural_points_for_level(row.level)
+            .map_err(|_| invalid())?
+            .sp,
+    ) + i64::from(bonus))
+    .clamp(0, 65535);
+    let spent = state
+        .get("sp_spent")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    Ok(panel.saturating_sub(spent).max(0) as u16)
+}
+fn experience_packet(row: &CharacterRecord) -> Result<EntryPacket, StoreError> {
+    let mut body = CombatCatalog::pinned()?.template("Experience37")?;
+    if body.len() < 17 {
+        return Err(invalid());
+    }
+    body[0] = row.level;
+    body[1..9].copy_from_slice(&row.effective_experience()?.to_le_bytes());
+    let sp = available_sp(row)?.to_le_bytes();
+    body[13..15].copy_from_slice(&sp);
+    body[15..17].copy_from_slice(&sp);
+    Ok(packet(0, 37, body))
+}
+fn actor_slot(part: i32) -> i32 {
+    match part {
+        11 => 12,
+        12 => 15,
+        13 => 14,
+        14 => 18,
+        15 => 16,
+        16 => 17,
+        25 => 24,
+        _ => part,
+    }
+}
+fn durability(state: &Value, part: i32, maximum: u16) -> i32 {
+    state
+        .get("durability")
+        .and_then(|map| map.get((65536 + part).to_string()))
+        .and_then(Value::as_i64)
+        .filter(|value| (0..=i64::from(i32::MAX)).contains(value))
+        .unwrap_or(i64::from(maximum))
+        .min(i64::from(maximum)) as i32
+}
+fn worn_update(state: &Value, part: i32, item: u32) -> Result<Vec<u8>, StoreError> {
+    let mut row = dof100_wire::InventoryRow153 {
+        slot: actor_slot(part).clamp(0, 65535) as u16,
+        template: item,
+        quantity: 1,
+        attributes: [0; 143],
+    };
+    if !crate::inventory::apply_seal(&mut row.attributes, state, 65536 + part) {
+        crate::inventory::apply_seal(&mut row.attributes, state, part);
+    }
+    row.attributes[1..3]
+        .copy_from_slice(&(durability(state, part, max_durability(item)?) as u16).to_le_bytes());
+    let mut body = vec![3, 1, 0];
+    body.extend(row.encode());
+    Ok(body)
+}
+fn combat_wear(
+    row: &CharacterRecord,
+    entropy: CombatEntropy,
+) -> Result<(CharacterRecord, Vec<EntryPacket>), StoreError> {
+    if entropy.weapon_roll >= CombatEntropy::WEAPON_ROOMS
+        || entropy.armor_roll >= CombatEntropy::ARMOR_ROOMS
+        || entropy.armor_part_roll >= 5
+    {
+        return Err(invalid());
+    }
+    let state = row.state()?;
+    let weapon = entropy.weapon_roll == 0;
+    let armor = if entropy.armor_roll == 0 {
+        i32::from(entropy.armor_part_roll) + 12
+    } else {
+        -1
+    };
+    let mut changes = Vec::new();
+    if let Some(equipment) = state.get("equipment").and_then(Value::as_array) {
+        for entry in equipment {
+            let Some(entry) = entry.as_array().filter(|entry| entry.len() >= 2) else {
+                continue;
+            };
+            let Some(part) = entry[0].as_i64().and_then(|v| i32::try_from(v).ok()) else {
+                continue;
+            };
+            let Some(item) = entry[1]
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .filter(|&item| item > 0 && item <= i32::MAX as u32)
+            else {
+                continue;
+            };
+            if if matches!(part, 11 | 25) {
+                !weapon
+            } else {
+                part != armor || armor < 0
+            } {
+                continue;
+            }
+            let maximum = max_durability(item)?;
+            if maximum == 0 {
+                continue;
+            }
+            let current = durability(&state, part, maximum);
+            if current > 0 {
+                changes.push((part, item, current - 1));
+            }
+        }
+    }
+    if changes.is_empty()
+        || state
+            .get("durability")
+            .is_some_and(|value| !value.is_null() && !value.is_object())
+    {
+        return Ok((row.clone(), Vec::new()));
+    }
+    let mut next = state.clone();
+    if !next.get("durability").is_some_and(Value::is_object) {
+        next["durability"] = json!({});
+    }
+    for &(part, _, value) in &changes {
+        next["durability"][(65536 + part).to_string()] = json!(value);
+    }
+    let mut after = row.clone();
+    after.state_json = next.to_string();
+    let packets = changes
+        .into_iter()
+        .map(|(part, item, _)| Ok(packet(0, 14, worn_update(&next, part, item)?)))
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    Ok((after, packets))
+}
+
+/// First ordinary tutorial combat scope: current owner, original tutorial route,
+/// default activity configuration, no active quest objectives or devil service.
+/// The existing entry admission enforces the corresponding account boundary.
+pub fn plan39(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    current_owner: bool,
+    body: &[u8],
+    now: i64,
+    entropy: CombatEntropy,
+) -> Result<TutorialCombatPlan, StoreError> {
+    let mut result = TutorialCombatPlan {
+        character: row.clone(),
+        runtime: runtime.clone(),
+        packets: Vec::new(),
+    };
+    if !current_owner {
+        result.packets.push(packet(1, 39, vec![0, 20, 0]));
+        return Ok(result);
+    }
+    if runtime.phase != "Dungeon" || body.len() < 4 {
+        return Ok(result);
+    }
+    let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
+    if actor > u32::from(u16::MAX) {
+        return Ok(result);
+    }
+    if runtime
+        .killed_by_map
+        .get(&runtime.map_id)
+        .is_some_and(|dead| dead.contains(&actor))
+    {
+        let mut death = (actor as u16).to_le_bytes().to_vec();
+        death.extend([0, 0, 0, 0, 255, 0, 0]);
+        result.packets.push(packet(0, 38, death));
+        return Ok(result);
+    }
+    let catalog = CombatCatalog::pinned()?;
+    let route = catalog
+        .routes
+        .iter()
+        .find(|route| route.dungeon == runtime.dungeon_id)
+        .ok_or_else(invalid)?;
+    if snapshot.account.id != row.account_id {
+        return Err(invalid());
+    }
+    let room = catalog
+        .rooms
+        .iter()
+        .find(|room| room.map == runtime.map_id)
+        .ok_or_else(invalid)?;
+    let monster = room.monsters.iter().find(|monster| monster.actor == actor);
+    let sword_enemy = match runtime.room {
+        0 => (402..=404).contains(&actor),
+        1 => (405..=407).contains(&actor),
+        2 => (408..=412).contains(&actor),
+        3 => (416..=420).contains(&actor),
+        _ => false,
+    };
+    if if runtime.dungeon_id == 7115 {
+        !sword_enemy
+    } else {
+        monster.is_none()
+    } {
+        return Ok(result);
+    }
+    let state = row.state()?;
+    if row.level >= 17
+        || !crate::quests::accepted_ids(&state)?.is_empty()
+        || snapshot
+            .globals
+            .get("DevilServices")
+            .and_then(|owners| owners.get(&row.account_id))
+            .is_some_and(|value| !value.is_null())
+    {
+        return Err(invalid());
+    }
+    result.runtime.kills = result.runtime.kills.wrapping_add(1);
+    let mut amount = match monster {
+        Some(monster) if monster.special == 1 || monster.code == 56718 || monster.friend => 0,
+        Some(monster) => u64::from(monster_experience(
+            monster.level,
+            row.level,
+            runtime.dungeon_difficulty,
+        )?)
+        .saturating_mul(2)
+        .min(u64::from(u32::MAX)),
+        None => 46,
+    };
+    if route.blade_basis > 0
+        && monster
+            .is_some_and(|monster| monster.special != 1 && monster.code != 56718 && !monster.friend)
+    {
+        amount = u64::from(blade_experience(
+            route.blade_basis,
+            row.level,
+            runtime.dungeon_difficulty,
+        )?);
+    }
+    let premium = PremiumView::read(&snapshot.globals, &row.account_id)?;
+    if amount > 0 && monster.is_some_and(|monster| monster.code != 0) && premium.active(84, now) {
+        amount = (amount + amount * 20 / 100).min(u64::from(u32::MAX));
+    }
+    let total = row.effective_experience()?.saturating_add(amount);
+    let level = level_for_experience(total);
+    result.character = grant_growth_experience(row, total, level)?;
+    let mut death = if runtime.dungeon_id == 7115 && matches!(actor, 412 | 416) {
+        let mut body = catalog.template("Clear170")?;
+        if body.len() != 170 {
+            return Err(invalid());
+        }
+        let (echo, counter, gold) = if actor == 412 {
+            (415u16, 1, 18)
+        } else {
+            (421u16, 2, 17)
+        };
+        body[0..2].copy_from_slice(&(actor as u16).to_le_bytes());
+        body[4..6].copy_from_slice(&echo.to_le_bytes());
+        body[8] = counter;
+        body[14] = gold;
+        body[163] = row.id as u8;
+        body
+    } else {
+        let mut body = (actor as u16).to_le_bytes().to_vec();
+        body.extend([0, 0, 0, 0, 255, 0, 0]);
+        body
+    };
+    result
+        .packets
+        .push(packet(0, 38, std::mem::take(&mut death)));
+    result.packets.push(experience_packet(&result.character)?);
+    if level > row.level {
+        result.packets.push(packet(
+            0,
+            19,
+            skill19_body(
+                &result.character,
+                NativeTpCatalog::pinned()?,
+                premium.skill_contract(now),
+            )?,
+        ));
+    }
+    result.runtime.room_kills.insert(actor);
+    let dead = result
+        .runtime
+        .killed_by_map
+        .entry(runtime.map_id)
+        .or_default();
+    dead.insert(actor);
+    if dead.len() == 1
+        && runtime.dungeon_id != 7115
+        && !runtime.player_dead
+        && !runtime.settlement_started
+        && !runtime.settlement_published
+    {
+        let (after, packets) = combat_wear(&result.character, entropy)?;
+        result.character = after;
+        result.packets.extend(packets);
+    }
+    let completion = complete_native_room(&result.character, &result.runtime)?;
+    result.character = completion.character;
+    result.runtime = completion.runtime;
+    result.packets.extend(completion.packets);
+    if !result.runtime.op31_sent
+        && runtime.dungeon_id == 7115
+        && runtime.room == 3
+        && (416..=420).all(|actor| {
+            result
+                .runtime
+                .killed_by_map
+                .get(&runtime.map_id)
+                .is_some_and(|dead| dead.contains(&actor))
+        })
+    {
+        result.runtime.op31_sent = true;
+        result.packets.push(packet(0, 31, vec![0]));
+    }
+    Ok(result)
+}
 
 fn invalid() -> StoreError {
     StoreError::InvalidRecord

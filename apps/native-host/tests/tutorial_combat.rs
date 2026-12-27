@@ -1,6 +1,10 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{premium_reconcile::grant_growth_experience, store::CharacterRecord};
 use dof100_native_host::{room_loading::RoomRuntime, tutorial_combat::complete_native_room};
+use dof100_native_host::{
+    store::{AccountRecord, NativeAccountSnapshot},
+    tutorial_combat::{CombatEntropy, combat_metadata, plan39},
+};
 use serde_json::Value;
 
 #[test]
@@ -107,5 +111,101 @@ fn actual_csharp_tutorial_boss_completion_enemies_flags_and_duplicates() {
     assert!(completed > 0);
     println!(
         "NATIVE_TUTORIAL_COMPLETION_CSHARP_PASS cases=126 routes=18 completed={completed} source=actual enemy-set=original boss-set=original duplicate=preserved"
+    );
+}
+
+#[test]
+#[ignore = "actual C# tutorial C39 core with native C4/C120/C37/C45 setup; GitHub Actions only"]
+fn actual_csharp_tutorial_combat_kills_repeats_scene_drop_and_experience() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let combat = &source["Game"]["TutorialCombat"];
+    assert_eq!(combat_metadata().unwrap(), combat["Metadata"]);
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let cases = combat["Cases"].as_array().unwrap();
+    let chains = combat["Chains"].as_array().unwrap();
+    assert_eq!(chains.len(), 18);
+    for chain in chains {
+        for key in ["SelectionFrames", "EntryFrames", "LoadingFrames"] {
+            assert!(
+                !chain[key].as_array().unwrap().is_empty(),
+                "real prerequisite source command {key}"
+            );
+        }
+    }
+    assert!(cases.len() > 500);
+    let mut awarded = 0;
+    let mut repeats = 0;
+    let mut wear = 0;
+    for case in cases {
+        let row: CharacterRecord =
+            serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+        let expected: CharacterRecord =
+            serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+        let runtime: RoomRuntime = serde_json::from_value(case["RuntimeBefore"].clone()).unwrap();
+        let expected_runtime: RoomRuntime =
+            serde_json::from_value(case["RuntimeAfter"].clone()).unwrap();
+        let snapshot = NativeAccountSnapshot {
+            revision: 0,
+            globals: case["BeforeWorld"].clone(),
+            account: account.clone(),
+            characters: serde_json::from_value(case["SourceOwnerRoster"].clone()).unwrap(),
+        };
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let expected_packets = case["Frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|frame| {
+                let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+                (
+                    frame[0],
+                    u16::from_le_bytes(frame[1..3].try_into().unwrap()),
+                    frame[16..].to_vec(),
+                )
+            })
+            .collect::<Vec<_>>();
+        // Random.Shared is unseeded in the original. Compare every full legal
+        // wear result; no observed packet is supplied as a production input.
+        let mut candidates = Vec::new();
+        let matches = CombatEntropy::legal_outcomes().any(|entropy| {
+            let actual = plan39(&snapshot,&row,&runtime,case["CurrentOwner"].as_bool().unwrap(),&body,case["Now"].as_i64().unwrap(),entropy).unwrap();
+            let packets = actual.packets.iter().map(|packet| (packet.class,packet.opcode,packet.body.clone())).collect::<Vec<_>>();
+            let same = actual.character.state().unwrap() == expected.state().unwrap()
+                && actual.runtime == expected_runtime && packets == expected_packets;
+            if !same { candidates.push(serde_json::json!({"row":actual.character,"runtime":actual.runtime,"packets":packets})); }
+            same
+        });
+        assert!(
+            matches,
+            "source entire C39 result {} input={} expected-row={} runtime={} packets={:?} candidates={:?}",
+            case["Name"],
+            case["PhysicalBeforeRow"],
+            case["PhysicalAfterRow"],
+            case["RuntimeAfter"],
+            expected_packets,
+            candidates
+        );
+        assert_eq!(
+            case["BeforeWorld"], case["AfterWorld"],
+            "ordinary fresh tutorial does not alter unrelated owner ledgers {}",
+            case["Name"]
+        );
+        if row.state().unwrap()["exp"] != expected.state().unwrap()["exp"] {
+            awarded += 1;
+        }
+        if case["Kind"] == "repeat" {
+            repeats += 1;
+        }
+        if row.state().unwrap()["durability"] != expected.state().unwrap()["durability"] {
+            wear += 1;
+        }
+    }
+    assert!(awarded > 0 && repeats > 0);
+    println!(
+        "NATIVE_TUTORIAL_COMBAT_CORE_CSHARP_PASS cases={} routes=18 awarded={awarded} repeats={repeats} wear={wear} scene-drop=actual experience=actual core=complete entropy=finite-original",
+        cases.len()
     );
 }

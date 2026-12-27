@@ -13,6 +13,48 @@ internal static class NativeTutorialCombatOracle
     private static JsonElement World(string connection){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",db);return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);}
     private static CharRow Physical(string connection,int id){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=@id",db);cmd.Parameters.AddWithValue("@id",id);return JsonSerializer.Deserialize<CharRow>((string)cmd.ExecuteScalar()!)!;}
     private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
+    private static CharRow[] Roster(string connection,string owner){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE account_id=@owner ORDER BY ordinal_value,character_id",db);cmd.Parameters.AddWithValue("@owner",owner);using var r=cmd.ExecuteReader();var rows=new List<CharRow>();while(r.Read())rows.Add(JsonSerializer.Deserialize<CharRow>(r.GetString(0))!);return rows.ToArray();}
+    internal static async Task<object> ReadCombat(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();var chains=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
+        var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
+        for(int routeIndex=0;routeIndex<TutorialCatalog.Routes.Length;routeIndex++){
+            var route=TutorialCatalog.Routes[routeIndex];var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"tutorial-combat-preview"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var created=fixture.Store.CreateCharacter(prototype.AccountId,"战斗源角色",route.Job,1,(byte)route.Grow)??throw new InvalidDataException("Actual combat creation rejected");NativeGuildOracle.Seed(fixture.Store,created,0);created=NativeSocialStateOracle.Seed(fixture.Store,created,0);
+            {var state=JsonNode.Parse(created.StateJson)!.AsObject();state["tutorial_finished"]=false;created=(CharRow)commit.Invoke(fixture.Store,[created,state.ToJsonString()])!;}
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var session=new GameSession{Authed=true,Account=created.AccountId,Roster=fixture.Store.ListCharacters(created.AccountId),Stream=stream,Phase="Roster",GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};int command=0;
+            void Clear(){stream.SetLength(0);stream.Position=0;}
+            async Task Send(ushort op,byte[] body){Clear();await (Task)dispatch.Invoke(game,[stream,session,"tutorial-combat-setup",op,body])!;}
+            async Task Capture(byte[] body,string kind){
+                Clear();var before=NativeRoomLoadingOracle.View(session);var row=session.Selected!;var physical=Physical(sql,row.Id);var world=World(sql);var roster=Roster(sql,row.AccountId);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();bool current=(bool)typeof(GameServer).GetMethod("CurrentPlayer",Private)!.Invoke(game,[session])!;
+                await (Task)core.Invoke(game,[stream,session,"tutorial-combat-core",(ushort)39,body,null,null])!;
+                cases.Add(new{Name=$"tutorial-combat-{routeIndex}-{command++}-{kind}",Route=routeIndex,Kind=kind,Now=now,Body=body,Row=row,PhysicalBeforeRow=physical,PhysicalAfterRow=Physical(sql,row.Id),SourceOwnerRoster=roster,BeforeWorld=world,AfterWorld=World(sql),RuntimeBefore=before,RuntimeAfter=NativeRoomLoadingOracle.View(session),Frames=await Frames(stream),CurrentOwner=current});
+            }
+            try{
+                await Send(4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(row=>row.Id==created.Id))));var selection=await Frames(stream);
+                await Send(120,Array.Empty<byte>());var entry=await Frames(stream);
+                if(session.Phase!="DungeonSelect")throw new InvalidDataException("Actual combat C120 did not select tutorial");
+                await Capture(BitConverter.GetBytes(402u),"before-load");await Send(37,Array.Empty<byte>());var loaded=await Frames(stream);
+                foreach(var tile in TutorialCatalog.Find(route.Dungeon).Rooms){
+                    if(session.MapId!=tile.Id){await Send(45,new byte[]{tile.X,tile.Y});if(session.MapId!=tile.Id)throw new InvalidDataException("Actual tutorial C45 did not reach original map");await Send(37,Array.Empty<byte>());}
+                    await Capture(Array.Empty<byte>(),"short0");await Capture(new byte[]{1,2,3},"short3");await Capture(BitConverter.GetBytes(65536u),"wide-actor");await Capture(BitConverter.GetBytes(401u),"absent-actor");
+                    var monsters=Packets.BaseRoomMonsters(session.MapId);
+                    if(monsters.Length>0){var obj=new byte[70];BitConverter.GetBytes(monsters[0].Item2).CopyTo(obj,0);obj[4]=255;obj[5]=255;obj[37]=1;await Capture(obj,"object-code");await Capture(BitConverter.GetBytes((uint)monsters[0].Item1),"short-valid4");}
+                    foreach(var monster in monsters){
+                        var body=new byte[74];BitConverter.GetBytes((uint)monster.Item1).CopyTo(body,0);BitConverter.GetBytes((ushort)session.Selected!.Id).CopyTo(body,4);
+                        if(monster.Item1%3==0)body[68]=7;
+                        await Capture(body,body[68]==7?"scene-drop":"enemy");await Capture(body,"repeat");
+                    }
+                }
+                string priorPhase=session.Phase;session.Phase="Town";await Capture(BitConverter.GetBytes(402u),"wrong-phase");session.Phase=priorPhase;
+                session.Authed=false;await Capture(BitConverter.GetBytes(402u),"unauthed");session.Authed=true;
+                string owner=session.Account!;session.Account="tutorial_other_owner";await Capture(BitConverter.GetBytes(402u),"cross-owner");session.Account=owner;
+                unregister.Invoke(game,[session]);await Capture(BitConverter.GetBytes(402u),"retired");
+                chains.Add(new{Route=routeIndex,SelectionFrames=selection,EntryFrames=entry,LoadingFrames=loaded,Runtime=NativeRoomLoadingOracle.View(session),Final=Physical(sql,created.Id)});
+            }finally{session.Stream=null;unregister.Invoke(game,[session]);}
+        }
+        Console.WriteLine($"CSHARP_TUTORIAL_COMBAT_CORE_SOURCE_PASS cases={cases.Count} routes=18 core=actual-dispatch setup=C4,C120,C37,C45 entropy=original-shared quest=none-native-fresh");
+        return new{Metadata=ReadMetadata(),Cases=cases,Chains=chains};
+    }
     internal static async Task<object> ReadCompletion(string connection,FileLog log,string output,CharRow prototype){
         var cases=new List<object>();var complete=typeof(GameServer).GetMethod("CompleteNativeTutorialRoomAsync",Private)!;
         for(int routeIndex=0;routeIndex<TutorialCatalog.Routes.Length;routeIndex++)for(int variant=0;variant<7;variant++){
