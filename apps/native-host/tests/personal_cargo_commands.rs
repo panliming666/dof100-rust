@@ -193,6 +193,19 @@ fn actual_csharp_personal_cargo_moves_through_tcp() {
             assert_eq!(dof100_wire::checksum(&got[11..]).to_le_bytes(), got[7..11]);
             compared += 1;
         }
+        if case["Name"] == "gear-deposit-stale-count" {
+            stream
+                .set_read_timeout(Some(Duration::from_millis(300)))
+                .unwrap();
+            let e = frame(&mut stream).unwrap_err();
+            assert!(matches!(
+                e.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            ));
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+        }
         if case["Fault"].as_bool().unwrap() {
             sql.query_drop("DROP TRIGGER personal_cargo_fault").unwrap();
         }

@@ -187,8 +187,6 @@ pub fn personal_cargo_body(row: &CharacterRecord, now: i64) -> Result<Vec<u8>, S
     Ok(body)
 }
 
-/// Pinned ordinary non-instance stacks from the source ordinary3 catalog.
-/// Other item/attribute families are left to their own exact transfer path.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct GearKinds {
@@ -220,6 +218,7 @@ fn move_range(item: i64) -> Option<i32> {
     }
 }
 
+/// Pinned ordinary non-instance stacks from the source ordinary3 catalog.
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 => Some(65),
@@ -422,7 +421,7 @@ fn move_gear_attributes(state: &Value, next: &mut Value, from: i32, to: i32, now
     let from = from.to_string();
     let target = to.to_string();
     let worn_key = (65536 + to).to_string();
-    let worn = to < 131072
+    let worn = ((0..=25).contains(&to) || to == 32)
         && state
             .get("equipment")
             .and_then(Value::as_array)
@@ -679,6 +678,7 @@ pub fn execute_plain_move(
             && request.destination == 2
             && (3..=288).contains(&request.source_slot)
             && request.count > 0
+            && plain_range(i64::from(request.item)).is_some()
         {
             let state = row.state()?;
             let from = i32::from(request.source_slot);
