@@ -266,7 +266,7 @@ fn adopt(state: &mut OrdinarySessionState, saved: PreparedSessionCommand) {
 fn selected_authority(
     snapshot: &NativeAccountSnapshot,
     selected: &CharacterRecord,
-) -> Result<(CharacterRecord, bool), StoreError> {
+) -> Result<CharacterRecord, StoreError> {
     let physical = snapshot
         .characters
         .iter()
@@ -279,9 +279,6 @@ fn selected_authority(
         return Err(StoreError::InvalidRecord);
     }
     let (mut expected, mut actual) = (view.state()?, selected.state()?);
-    // FileDb CommitCharacterState uses the original StateJson string. Value
-    // equality is useful only for our narrow combat-input scope below.
-    let current = view.state_json == selected.state_json;
     expected
         .as_object_mut()
         .ok_or(StoreError::InvalidRecord)?
@@ -293,7 +290,7 @@ fn selected_authority(
     if expected != actual {
         return Err(StoreError::InvalidRecord);
     }
-    Ok((physical.clone(), current))
+    Ok(physical.clone())
 }
 fn publish<P>(
     result: &mut OrdinarySessionResult,
@@ -615,7 +612,7 @@ where
     // session still supplied the earlier kill formula and drop calculation.
     // Within the admitted wallet/fixed-view delta those formula inputs agree;
     // reusing the observed loot preserves both draw count and ground keys.
-    let (physical_before, _) = selected_authority(&result.state.snapshot, &before)
+    let physical_before = selected_authority(&result.state.snapshot, &before)
         .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
     if physical_before != before {
         let loot = planned
@@ -758,8 +755,12 @@ where
     let now = clock();
     let original_runtime = result.state.runtime.clone();
     let original_row = result.state.character.clone();
-    let (_, selected_current) = selected_authority(&result.state.snapshot, &original_row)
-        .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+    // Commit's byte-string CAS is separate from combat formula admission.
+    let selected_current = crate::ordinary3_card_session::selected_matches_current(
+        &result.state.snapshot,
+        &original_row,
+    )
+    .map_err(|error| failure(OrdinaryStage::Guard, error))?;
     let planning = OrdinaryPickupContext {
         runtime: &original_runtime,
         current_owner: context.current_owner,
