@@ -101,5 +101,8 @@ await Case("last-copy-cleared-attributes",490703887,65,change:s=>s["durability"]
 await Case("quickbar",490703887,3);
 await Case("expanded",490703887,120,change:s=>s["inventory_expansion_stage"]=3);
 await Case("locked-expansion",490703887,120);
+// Keep the unknown data preservation on the other source SQL cases, while
+// exercising native dev C4 on a separate normal source row (M1 admission).
+await Case("tcp-clean",490703887,65,count:2,change:s=>s.Remove("unknown_test"));
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,Ranges=ranges}));
 Console.WriteLine($"CSHARP_SKIN_SLOT_SOURCE_PASS cases={cases.Count}");

@@ -95,7 +95,7 @@ fn actual_csharp_skin_slot_source_sql_packets_and_event_guards() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 28);
+    assert_eq!(cases.len(), 29);
     let activity_path =
         std::env::temp_dir().join(format!("skin_slot_source_{}.json", std::process::id()));
     let mut success = 0;
@@ -188,7 +188,7 @@ fn actual_csharp_skin_slot_source_sql_packets_and_event_guards() {
         );
     }
     std::fs::remove_file(activity_path).unwrap();
-    assert_eq!(success, 9);
+    assert_eq!(success, 10);
     println!(
         "NATIVE_SKIN_SLOT_SOURCE_PASS cases={} commits={success} real-mysql=true source-frames=exact",
         cases.len()
@@ -260,8 +260,12 @@ fn real_native_host_skin_slot_and_repeated_request() {
     let source: Value =
         serde_json::from_slice(&std::fs::read(std::env::var("SKIN_SOURCE_JSON").unwrap()).unwrap())
             .unwrap();
-    let case = &source["Cases"][0];
-    assert_eq!(case["Name"], "paid-pet-first");
+    let case = source["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["Name"] == "tcp-clean-first")
+        .unwrap();
     let database = std::env::var("RUST_SKIN_TEST_DATABASE").unwrap();
     assert!(
         database
@@ -295,6 +299,20 @@ fn real_native_host_skin_slot_and_repeated_request() {
     .unwrap();
     setup(&mut sql, case);
     let initial = row(&case["Before"]);
+    dof100_native_host::town_entry::validate_ordinary_entry_character(&initial).unwrap_or_else(
+        |error| {
+            panic!(
+                "ordinary dev C4 cannot admit dedicated TCP fixture: {error}; keys={:?}",
+                initial
+                    .state()
+                    .unwrap()
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .collect::<Vec<_>>()
+            )
+        },
+    );
     let now = case["Now"].as_u64().unwrap() * 1000;
     let pending = Arc::new(PendingLogins::default());
     let auth = AuthService::new(store.clone(), pending.clone());
@@ -355,7 +373,14 @@ fn real_native_host_skin_slot_and_repeated_request() {
     assert!(roster.iter().any(|f| f[..3] == [0, 2, 0]));
     send(&mut stream, 4, &[0, 0], &mut sequence);
     let entry = through_barrier(&mut stream, &mut sequence);
-    assert!(entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
+    assert!(
+        entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1),
+        "C4 frames: {:?}",
+        entry
+            .iter()
+            .map(|f| (&f[..3], f.get(16).copied()))
+            .collect::<Vec<_>>()
+    );
     let before = sql_row(&mut sql, initial.id);
     assert_eq!(before.state().unwrap()["ex_equip_slot_stat"], 19);
     // Use C507 action 230 for the real successful operation; C857 repeats
