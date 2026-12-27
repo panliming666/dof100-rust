@@ -2,7 +2,7 @@ name: Native NPC favor appearance source parity
 
 on:
   push:
-    branches: ['ci/npc-favor-appearance-*', 'integration/prd-*-candidate-*']
+    branches: ['ci/npc-favor-appearance-*', 'ci/npc-favor-gift-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-npc-favor-appearance-oracle/**'

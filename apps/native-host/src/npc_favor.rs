@@ -877,3 +877,212 @@ pub fn appearance(
         Err(e) => Err(e),
     }
 }
+
+fn gift_refusal(
+    row: Option<&CharacterRecord>,
+    now: i64,
+    code: u8,
+    text: &str,
+    refresh: bool,
+) -> Result<AppearanceResult, StoreError> {
+    let mut packets = vec![packet(1, 806, vec![0, code, 0])];
+    crate::mailbox_commands::activity(&mut packets, &format!("{text} 未扣除礼物。"), code == 1)?;
+    if refresh && let Some(row) = row {
+        packets.push(packet(0, 733, body(row, now)?));
+    }
+    Ok(AppearanceResult {
+        saved: None,
+        packets,
+    })
+}
+
+/// Source universal quest gift 10157249 for the three supported ordinary
+/// owners with no favorability or use-favor-item account challenge. Only
+/// canonical untimed gift inventory is supported; other item/owner or
+/// account challenge producers stay undispatched, not a fabricated success.
+pub fn gift(
+    store: &NativeMysqlStore,
+    row: Option<&CharacterRecord>,
+    owner: bool,
+    phase: &str,
+    (town, area): (u32, u32),
+    request: &[u8],
+    now: i64,
+) -> Result<Option<AppearanceResult>, StoreError> {
+    let Some(row) = row.filter(|_| owner && phase == "Town") else {
+        return gift_refusal(row, now, 1, "请在城镇中赠礼。", false).map(Some);
+    };
+    if request.len() != 8 || request[0] != 2 || request[5] != 0 {
+        return gift_refusal(Some(row), now, 1, "赠礼栏位不正确。", false).map(Some);
+    }
+    let npc = i32::from_le_bytes(request[1..5].try_into().expect("checked request"));
+    if !matches!(npc, 1 | 2 | 308) {
+        return Ok(None);
+    }
+    let rule = leader(npc).ok_or(StoreError::InvalidRecord)?;
+    let fail = |code, text| gift_refusal(Some(row), now, code, text, true).map(Some);
+    if !rule.locations.contains(&(town, area)) {
+        return fail(1, "请在对应的城镇与收礼人交谈。");
+    }
+    if row.level < 20 {
+        return fail(1, "角色需达到 Lv.20，且符合这位 NPC 的职业条件。");
+    }
+    const STALE: &str = "角色或背包已更改，请重新打开赠礼窗口。";
+    let snapshot = match store.account_snapshot(&row.account_id) {
+        Ok(s) => s,
+        Err(StoreError::RevisionConflict | StoreError::Unavailable) => return fail(1, STALE),
+        Err(e) => return Err(e),
+    };
+    if !snapshot.characters.iter().any(|r| r == row) {
+        return fail(1, STALE);
+    }
+    let mut state = row.state()?;
+    let original = state.clone();
+    let today = crate::journey::service_day(now)?;
+    // Source's missing/null object and absent relationship default to zero.
+    if state.get("npc_favor_cn").is_none_or(Value::is_null) {
+        state["npc_favor_cn"] = json!({});
+    }
+    let Some(relations) = state["npc_favor_cn"].as_object_mut() else {
+        return fail(1, STALE);
+    };
+    let entry = relations.get(&npc.to_string()).unwrap_or(&Value::Null);
+    let Some(current) = relation(npc, entry, today) else {
+        return fail(1, STALE);
+    };
+    let points = i32::from_le_bytes(current[4..8].try_into().expect("points"));
+    let sent = current[8];
+    if sent >= 5 {
+        return fail(102, "今天已向这位 NPC 赠礼 5 次，早上 6 点恢复次数。");
+    }
+    let slot = i32::from(u16::from_le_bytes(request[6..8].try_into().expect("slot")));
+    let Ok(mut bag) = crate::inventory::rows(&original) else {
+        return fail(1, STALE);
+    };
+    if bag.iter().filter(|i| i.0 == slot).count() != 1 {
+        return fail(1, STALE);
+    }
+    let at = bag.iter().position(|i| i.0 == slot).expect("one slot");
+    let (_, item, held) = bag[at];
+    if item != 10157249 {
+        return Ok(None);
+    }
+    if !(177..=208 + crate::tutorial_flags::expansion(&original)).contains(&slot)
+        || crate::tutorial_flags::locked(&original, slot)
+    {
+        return fail(1, "请核对所选礼物的栏位和道具锁。");
+    }
+    if points == rule.ceiling {
+        return fail(1, "好感度已经达到上限。");
+    }
+    // No hidden expiry, lesson tool, period-stamping or shared-material
+    // rewrites may be lost in this deliberately ordinary quest-gift path.
+    // All existing rows must be the original untimed quest gift.
+    if bag.iter().any(|i| i.1 != 10157249)
+        || json!(bag) != original["inventory"]
+        || [
+            "expert_job",
+            "adventure_item_expiry",
+            "spirit_stone_inventory_week",
+            "raid_ticket_inventory_week",
+            "pc_room_inventory_day",
+            "special_item_inventory_week",
+            "monday_shop_inventory_week",
+            "cash_item_inventory_month",
+        ]
+        .iter()
+        .any(|k| original.get(*k).is_some_and(|v| !v.is_null()))
+    {
+        return Ok(None);
+    }
+    if crate::inventory::runtime_row(&snapshot, row, now)?.state()?["inventory"] != json!(bag) {
+        return Ok(None);
+    }
+    let Some(account) = snapshot
+        .globals
+        .get("AdventureAccounts")
+        .and_then(|v| v.get(&row.account_id))
+    else {
+        return Ok(None);
+    };
+    // Source CommitTeamAndCharacter stages AdventureData then compares
+    // character and account together. Restrict to an already-normalized
+    // admitted account (no period rollover or pending income fact).
+    if crate::adventure_account::normalized_account(Some(account), now)? != *account {
+        return Ok(None);
+    }
+    let delta = 100.min(rule.ceiling - points);
+    if held == 1 {
+        bag.remove(at);
+        if !crate::tutorial_flags::clear_position(&mut state, &original, slot, false, now) {
+            return fail(1, STALE);
+        }
+    } else {
+        bag[at].2 -= 1;
+    }
+    bag.sort_by_key(|i| i.0);
+    state["inventory"] = json!(bag);
+    let entry = state["npc_favor_cn"]
+        .as_object_mut()
+        .expect("validated object")
+        .entry(npc.to_string())
+        .or_insert(Value::Null);
+    if entry.is_null() {
+        *entry = json!({});
+    }
+    entry["points"] = json!(points + delta);
+    entry["day"] = json!(today);
+    entry["sent"] = json!(sent + 1);
+    if crate::inventory::rows_at(&state, now)? != bag {
+        return Ok(None);
+    }
+    let mut candidate = row.clone();
+    candidate.state_json = state.to_string();
+    let candidate = crate::selection_switch::commit_projection(&snapshot, row, &candidate, now)?;
+    let mut ack = vec![1, 2];
+    ack.extend_from_slice(&(npc as u32).to_le_bytes());
+    ack.extend_from_slice(&(delta as u16).to_le_bytes());
+    ack.extend_from_slice(&((points + delta) as u32).to_le_bytes());
+    ack.push(sent + 1);
+    let mut packets = vec![
+        packet(1, 806, ack),
+        packet(
+            0,
+            14,
+            crate::ordinary3_pickup::item_update(
+                &candidate.state()?,
+                slot,
+                if held == 1 { i64::from(u32::MAX) } else { item },
+                held - 1,
+                0,
+            )?,
+        ),
+    ];
+    if !crate::quests::accepted_ids(&candidate.state()?)?.is_empty() {
+        let view = crate::inventory::runtime_row(&snapshot, &candidate, now)?;
+        let progress = crate::quest_progress::NativeQuestProgressView::new(
+            &view,
+            crate::quests::NativeQuestCatalog::pinned()?,
+            crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
+            now,
+        )?;
+        packets.push(packet(0, 561, progress.active561()?));
+    }
+    crate::mailbox_commands::activity(
+        &mut packets,
+        &format!(
+            "已赠送 1 个物品，好感度 +{delta}，当前 {}。今日已送 {}/5 次。",
+            points + delta,
+            sent + 1
+        ),
+        false,
+    )?;
+    match store.save_native_character_no_cera_delta_stage(&snapshot, &candidate) {
+        Ok(saved) => Ok(Some(AppearanceResult {
+            saved: Some(saved),
+            packets,
+        })),
+        Err(StoreError::RevisionConflict | StoreError::Unavailable) => fail(1, STALE),
+        Err(e) => Err(e),
+    }
+}

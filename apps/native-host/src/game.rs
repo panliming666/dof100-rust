@@ -4352,18 +4352,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         })?;
                     }
                 }
-                806 if packet.body.first() == Some(&1) => {
+                806 if matches!(packet.body.first(), Some(1 | 2)) => {
                     let owner = current_town_owner(&session, services)?;
-                    let result = crate::npc_favor::appearance(
-                        &services.store,
-                        session.selected.as_ref(),
-                        owner,
-                        &session.room_runtime.phase,
-                        (session.room_runtime.town, session.room_runtime.area),
-                        &packet.body,
-                        (now / 1000) as i64,
-                    )
-                    .map_err(db)?;
+                    let result = if packet.body.first() == Some(&1) {
+                        Some(
+                            crate::npc_favor::appearance(
+                                &services.store,
+                                session.selected.as_ref(),
+                                owner,
+                                &session.room_runtime.phase,
+                                (session.room_runtime.town, session.room_runtime.area),
+                                &packet.body,
+                                (now / 1000) as i64,
+                            )
+                            .map_err(db)?,
+                        )
+                    } else {
+                        crate::npc_favor::gift(
+                            &services.store,
+                            session.selected.as_ref(),
+                            owner,
+                            &session.room_runtime.phase,
+                            (session.room_runtime.town, session.room_runtime.area),
+                            &packet.body,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                    };
+                    let Some(result) = result else { continue };
                     if let Some(saved) = result.saved {
                         session.room_runtime.accepted_quests =
                             crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
