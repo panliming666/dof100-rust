@@ -311,7 +311,10 @@ jobs:
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_six_complete_tcp ordinary-dungeon6-tcp NATIVE_ORDINARY_DUNGEON6_TCP_PASS CSHARP_ORDINARY_DUNGEON6_TCP_SOURCE_PASS
               grep -F NATIVE_ORDINARY_DUNGEON6_LOW_TCP_PASS "$evidence/ordinary-dungeon6-tcp.log"
               grep -F CSHARP_ORDINARY_DUNGEON6_LOW_SOURCE_PASS "$evidence/source.log"
-              test "$parity_count" = 23
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_seven_complete_tcp ordinary-dungeon7-tcp NATIVE_ORDINARY_DUNGEON7_TCP_PASS CSHARP_ORDINARY_DUNGEON7_TCP_SOURCE_PASS
+              grep -F NATIVE_ORDINARY_DUNGEON7_LOW_TCP_PASS "$evidence/ordinary-dungeon7-tcp.log"
+              grep -F CSHARP_ORDINARY_DUNGEON7_LOW_SOURCE_PASS "$evidence/source.log"
+              test "$parity_count" = 24
               ;;
             *) exit 2 ;;
           esac
