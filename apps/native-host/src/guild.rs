@@ -203,6 +203,76 @@ fn statistics(
     ]);
     Ok(())
 }
+struct RankingRow<'a> {
+    group: Value,
+    members: usize,
+    leader: &'a str,
+    score: u32,
+}
+
+fn ranking_rows<'a>(
+    book: &Value,
+    globals: &Value,
+    roster: &'a [CharacterRecord],
+    now: i64,
+    previous: bool,
+) -> Result<Vec<RankingRow<'a>>, StoreError> {
+    let mut rankings = Vec::new();
+    for original in map(&book["Groups"])?.values() {
+        let mut group = original.clone();
+        // Unlike GuildFor, GuildRankingRows does not advance facilities
+        // or the group's promotion before constructing its ranking row.
+        statistics(&mut group, book, roster, globals, now)?;
+        let score = ranking_score(&group, previous)?;
+        if previous && score == 0 {
+            continue;
+        }
+        let id = n(&group, "Id")?;
+        let count = map(&book["People"])?
+            .values()
+            .filter(|m| n(m, "Guild") == Ok(id))
+            .count();
+        let leader = roster
+            .iter()
+            .find(|r| i64::from(r.id) == n(&group, "Leader").unwrap_or(-1))
+            .map_or("", |r| r.name.as_str());
+        rankings.push(RankingRow {
+            group,
+            members: count,
+            leader,
+            score,
+        });
+    }
+    rankings.sort_by_key(|r| {
+        (
+            std::cmp::Reverse(r.score),
+            n(&r.group, "Id").unwrap_or_default(),
+        )
+    });
+    Ok(rankings)
+}
+
+fn ranking_values(group: &Value, previous: bool) -> Result<[u32; 6], StoreError> {
+    let values = list(&group["Extension"][if previous { "LastRank" } else { "MonthScores" }])?;
+    let mut result = [0; 6];
+    if values.len() < result.len() {
+        return Err(invalid());
+    }
+    for (i, v) in values.iter().take(result.len()).enumerate() {
+        result[i] = u32::try_from(v.as_i64().ok_or_else(invalid)?).map_err(|_| invalid())?;
+    }
+    Ok(result)
+}
+
+fn ranking_score(group: &Value, previous: bool) -> Result<u32, StoreError> {
+    list(&group["Extension"][if previous { "LastRank" } else { "MonthScores" }])?
+        .iter()
+        .try_fold(0u32, |sum, v| {
+            sum.checked_add(u32::try_from(v.as_i64().ok_or_else(invalid)?).map_err(|_| invalid())?)
+                .ok_or_else(invalid)
+        })
+}
+
 /// Actual source pre-dispatch TryExtendedGuildAsync intercepts C1499 before
 /// its obsolete empty-list switch arm. Previous-month scores use only the
 /// rolled settlement snapshot, never the current contributions.
@@ -218,60 +288,129 @@ pub fn ranking_search(
     }
     let page = usize::from(u16::from_le_bytes([body[2], body[3]])).max(1);
     let previous = body[1] == 1;
-    let mut rankings = Vec::new();
-    if let Some(raw) = globals.get("Guilds").filter(|v| !v.is_null()) {
-        let book = normalize_book(raw)?;
-        for original in map(&book["Groups"])?.values() {
-            let mut group = original.clone();
-            // Unlike GuildFor, GuildRankingRows does not advance facilities
-            // or the group's promotion before constructing its ranking row.
-            statistics(&mut group, &book, roster, globals, now)?;
-            let score =
-                list(&group["Extension"][if previous { "LastRank" } else { "MonthScores" }])?
-                    .iter()
-                    .try_fold(0u32, |sum, v| {
-                        sum.checked_add(
-                            u32::try_from(v.as_i64().ok_or_else(invalid)?)
-                                .map_err(|_| invalid())?,
-                        )
-                        .ok_or_else(invalid)
-                    })?;
-            if previous && score == 0 {
-                continue;
-            }
-            let id = n(&group, "Id")?;
-            let count = map(&book["People"])?
-                .values()
-                .filter(|m| n(m, "Guild") == Ok(id))
-                .count();
-            let leader = roster
-                .iter()
-                .find(|r| i64::from(r.id) == n(&group, "Leader").unwrap_or(-1))
-                .map_or("", |r| r.name.as_str());
-            rankings.push((group, count, leader, score));
-        }
-    }
-    rankings.sort_by_key(|(g, _, _, score)| {
-        (std::cmp::Reverse(*score), n(g, "Id").unwrap_or_default())
-    });
+    let rankings = if let Some(raw) = globals.get("Guilds").filter(|v| !v.is_null()) {
+        ranking_rows(&normalize_book(raw)?, globals, roster, now, previous)?
+    } else {
+        Vec::new()
+    };
     let rows: Vec<_> = rankings.iter().skip((page - 1) * 20).take(20).collect();
     let mut out = vec![1, body[0]];
     out.extend((rankings.len().div_ceil(20) as u16).to_le_bytes());
     out.extend((rows.len() as u16).to_le_bytes());
-    for (i, (g, members, leader, score)) in rows.into_iter().enumerate() {
-        out.extend((n(g, "Id")? as u32).to_le_bytes());
+    for (i, r) in rows.into_iter().enumerate() {
+        out.extend((n(&r.group, "Id")? as u32).to_le_bytes());
         out.extend((((page - 1) * 20 + i + 1) as u32).to_le_bytes());
-        out.extend((*score as f32).to_le_bytes());
+        out.extend((r.score as f32).to_le_bytes());
         out.extend(1u32.to_le_bytes());
         out.extend(0u32.to_le_bytes());
-        crate::guild_packets::fixed(&mut out, s(g, "Name")?, 23, true)?;
-        crate::guild_packets::fixed(&mut out, leader, 30, true)?;
+        crate::guild_packets::fixed(&mut out, s(&r.group, "Name")?, 23, true)?;
+        crate::guild_packets::fixed(&mut out, r.leader, 30, true)?;
         out.push(0);
-        out.extend((*members as u16).to_le_bytes());
-        out.push(n(g, "Tier")? as u8);
+        out.extend((r.members as u16).to_le_bytes());
+        out.push(n(&r.group, "Tier")? as u8);
         out.extend([0; 3]);
     }
     Ok(out)
+}
+
+/// C1498 requires the source GuildFor read view. No current member or no
+/// legal body is a rejection, not a fabricated zero-score detail packet.
+pub fn ranking_detail(
+    globals: &Value,
+    roster: &[CharacterRecord],
+    row: Option<&CharacterRecord>,
+    now: i64,
+    current_town_owner: bool,
+    body: &[u8],
+) -> Result<Vec<u8>, StoreError> {
+    let fail = || Ok(vec![0, 34, 0]);
+    if !current_town_owner || body.len() != 2 {
+        return fail();
+    }
+    let Some(row) = row else {
+        return fail();
+    };
+    let Some(raw) = globals.get("Guilds").filter(|v| !v.is_null()) else {
+        return fail();
+    };
+    let book = normalize_book(raw)?;
+    let Some(view) = view(&book, row, roster, globals, now)? else {
+        return fail();
+    };
+    let id = n(&view.group, "Id")?;
+    let rank = |previous| -> Result<u32, StoreError> {
+        let rows = ranking_rows(&book, globals, roster, now, previous)?;
+        Ok(rows
+            .iter()
+            .position(|r| n(&r.group, "Id") == Ok(id))
+            .map_or(0, |i| (i + 1) as u32))
+    };
+    let current = ranking_values(&view.group, false)?;
+    let previous = ranking_values(&view.group, true)?;
+    let current_score = ranking_score(&view.group, false)?;
+    let previous_score = ranking_score(&view.group, true)?;
+    let mut out = vec![1];
+    for field in [
+        (id as u32).to_le_bytes(),
+        rank(false)?.to_le_bytes(),
+        (current_score as f32).to_le_bytes(),
+        rank(true)?.to_le_bytes(),
+        (previous_score as f32).to_le_bytes(),
+        (n(&view.group["Extension"], "PreviousRank")? as u32).to_le_bytes(),
+        0f32.to_le_bytes(),
+    ] {
+        out.extend(field);
+    }
+    for scores in [current, previous] {
+        for index in [0, 1, 3] {
+            out.extend((scores[index] as f32).to_le_bytes());
+        }
+        out.extend([0; 12]);
+    }
+    for scores in [current, previous] {
+        for index in [4, 5] {
+            out.extend((scores[index] as f32).to_le_bytes());
+        }
+        out.extend([0; 8]);
+        out.extend((scores[2] as f32).to_le_bytes());
+    }
+    Ok(out)
+}
+
+/// Both ranking responses share one read-only publication boundary.
+pub struct RankingRequest<'a> {
+    pub globals: &'a Value,
+    pub roster: &'a [CharacterRecord],
+    pub row: Option<&'a CharacterRecord>,
+    pub now: i64,
+    pub current_town_owner: bool,
+    pub opcode: u16,
+    pub body: &'a [u8],
+}
+pub fn publish_ranking(
+    request: RankingRequest<'_>,
+    mut send: impl FnMut(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let body = match request.opcode {
+        1498 => ranking_detail(
+            request.globals,
+            request.roster,
+            request.row,
+            request.now,
+            request.current_town_owner,
+            request.body,
+        ),
+        1499 => ranking_search(
+            request.globals,
+            request.roster,
+            request.now,
+            request.current_town_owner,
+            request.body,
+        ),
+        _ => Err(invalid()),
+    }
+    .map_err(std::io::Error::other)?;
+    send(&body)
 }
 
 pub struct GuildView {

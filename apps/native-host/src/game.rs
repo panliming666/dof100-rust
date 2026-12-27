@@ -2431,36 +2431,38 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             match packet.key.opcode {
-                1499 => {
-                    let current_town_owner = session.selected.is_some()
-                        && session.account.is_some()
-                        && session.room_runtime.phase == "Town";
-                    let body = if current_town_owner {
-                        let (snapshot, roster) = services
-                            .store
-                            .account_snapshot_with_all_characters(
-                                session.account.as_deref().expect("selected account"),
-                            )
-                            .map_err(db)?;
-                        crate::guild::ranking_search(
-                            &snapshot.globals,
-                            &roster,
-                            (now / 1000) as i64,
-                            true,
-                            &packet.body,
+                1498 | 1499 => {
+                    let current = session.room_runtime.phase == "Town"
+                        && current_town_owner(&session, services)?;
+                    let snapshot = if current {
+                        Some(
+                            services
+                                .store
+                                .account_snapshot_with_all_characters(
+                                    session.account.as_deref().expect("current account"),
+                                )
+                                .map_err(db)?,
                         )
-                        .map_err(db)?
                     } else {
-                        crate::guild::ranking_search(
-                            &Value::Null,
-                            &[],
-                            (now / 1000) as i64,
-                            false,
-                            &packet.body,
-                        )
-                        .map_err(db)?
+                        None
                     };
-                    send(&mut writer, 1, packet.key.opcode, &body)?;
+                    let (globals, roster) = snapshot
+                        .as_ref()
+                        .map_or((&Value::Null, &[][..]), |(snapshot, roster)| {
+                            (&snapshot.globals, roster.as_slice())
+                        });
+                    crate::guild::publish_ranking(
+                        crate::guild::RankingRequest {
+                            globals,
+                            roster,
+                            row: session.selected.as_ref(),
+                            now: (now / 1000) as i64,
+                            current_town_owner: current,
+                            opcode: packet.key.opcode,
+                            body: &packet.body,
+                        },
+                        |body| send(&mut writer, 1, packet.key.opcode, body),
+                    )?;
                 }
                 680 if packet.body.get(..4).is_some_and(|v| {
                     matches!(
@@ -4649,3 +4651,7 @@ mod game_skill_owner_proof;
 #[cfg(test)]
 #[path = "game_guild_ranking_proof.rs"]
 mod game_guild_ranking_proof;
+
+#[cfg(test)]
+#[path = "game_guild_ranking_detail_proof.rs"]
+mod game_guild_ranking_detail_proof;

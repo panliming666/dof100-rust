@@ -21,6 +21,8 @@ All C1499 requests are intercepted there.
 * Ranking queries are read-only, including the source month rollover
   projection. A failed transport does not save any rank or send a fallback.
 
-This candidate aligns the actual C1499 entry only. Do not count the stale
-R-225 unreachable switch-arm wording as completed, and do not count F-081
-as a whole until its separate C1498 entry is implemented and verified.
+The C1499 source candidate uses this actual entry. Do not count the stale
+R-225 unreachable switch-arm wording as completed. The separate C1498
+detail implementation uses the same read model and the source GuildFor
+membership gate; F-081 can be accepted only after both entry points pass
+their respective source and real TCP gates.
