@@ -59,7 +59,20 @@ fn actual_csharp_ordinary_three_pickup_receipts_bag_title_and_rollback() {
                 let context=OrdinaryPickupContext{runtime:&before,current_owner:case["CurrentOwner"].as_bool().unwrap(),now,journey_visible:case["JourneyVisible"].as_bool().unwrap(),pickup_rules:&case["PickupRules"],store_ok};
                 let actual=plan43(&snapshot,&row,&body,&context).unwrap_or_else(|error|panic!("source C43 {} at {now} returned {error:?}",case["Name"]));
                 let grant=plan43_grant(&snapshot,&row,&body,&context).unwrap();assert_eq!(grant.character,actual.character);assert_eq!(grant.globals,actual.globals);assert_eq!(grant.runtime,actual.runtime);assert_eq!(grant.packets.iter().map(|p|(p.class,p.opcode,&p.body,p.compressed)).collect::<Vec<_>>(),actual.packets.iter().map(|p|(p.class,p.opcode,&p.body,p.compressed)).collect::<Vec<_>>());assert_eq!(grant.journey_item_trigger,actual.journey_item_trigger);
-                let expected_trigger=body.get(..4).and_then(|key|{let key=u32::from_le_bytes(key.try_into().unwrap());let old=before.ground_drops.get(&key)?;let new=after.ground_drops.get(&key)?;if old.picked||!new.picked{return None;}if old.item!=0{return Some(old.item);}let gold=|row:&CharacterRecord|row.state().unwrap()["gold"].as_i64().unwrap_or(0).max(0);(old.count>0&&gold(&expected)>gold(&row)).then_some(0)});assert_eq!(actual.journey_item_trigger,expected_trigger,"original exact post-grant hook point {}",case["Name"]);
+                let expected_trigger = body.get(..4).and_then(|key| {
+                    let key = u32::from_le_bytes(key.try_into().unwrap());
+                    let old = before.ground_drops.get(&key)?;
+                    let new = after.ground_drops.get(&key)?;
+                    if old.picked || !new.picked {
+                        return None;
+                    }
+                    if old.item != 0 {
+                        return Some(old.item);
+                    }
+                    let gold = |row: &CharacterRecord| row.state().unwrap()["gold"].as_i64().unwrap_or(0).max(0);
+                    (old.count > 0 && gold(&expected) > gold(&row)).then_some(0)
+                });
+                assert_eq!(actual.journey_item_trigger, expected_trigger, "original exact post-grant hook point {}", case["Name"]);
                 let packets=actual.packets.iter().zip(&frames).map(|(packet,frame)|encode_native_server_packet(MessageKey{class:packet.class,opcode:packet.opcode},u16::from_le_bytes(frame[11..13].try_into().unwrap()),&packet.body,packet.compressed).unwrap()).collect::<Vec<_>>();
                 let matched=actual.character.state().unwrap()==expected.state().unwrap()&&actual.runtime==after&&actual.globals==case["AfterWorld"]&&actual.packets.len()==frames.len()&&packets==frames;
                 if example.is_none(){example=Some((serde_json::json!({"role":actual.character,"world":actual.globals,"runtime":actual.runtime,"packets":packets}),actual.candidate.is_some()));}matched
