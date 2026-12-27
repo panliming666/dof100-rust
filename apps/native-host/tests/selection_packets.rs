@@ -151,12 +151,17 @@ fn publications(case: &Value) -> (Vec<EntryPacket>, bool, usize) {
     let (adventure_snapshot, adventure, adventure_context) = capture(case, "Adventure");
     let (details_snapshot, details, details_context) = capture(case, "Details");
     let (after_snapshot, after, after_context) = capture(case, "AfterMail");
-    let document = case["DocumentsBefore"]
+    let stored_document = case["DocumentsBefore"]
         .as_array()
         .unwrap()
         .iter()
         .find(|d| d["Key"] == "auction-mailbox")
         .map(|d| &d["Payload"]);
+    let document = if case["InputAuctionCache"].is_null() {
+        stored_document
+    } else {
+        Some(&case["InputAuctionCache"])
+    };
     let mut mail = prepare_mail(document, &details, details_context.now).unwrap();
     if case["RejectHighestDocument"] == true {
         mail.notifications.created = false;
@@ -569,6 +574,55 @@ fn actual_csharp_selection_packets_fixed_pool_runtime_and_foreign_serialization(
     }
     println!(
         "NATIVE_SELECTION_FIXED_PACKETS_CSHARP_PASS cases={} frames={} pool=own3,foreign5 selected=raw-runtime physical=independent peers=unpruned escaped-key=positive-canonical",
+        cases.len(),
+        frames
+    );
+}
+
+#[test]
+#[ignore = "actual C# shared auction cache differs from SQL at the same revision before C4; GitHub Actions only"]
+fn actual_csharp_selection_packets_preserve_newer_shared_auction_cache() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual pinned C# source");
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = source["Game"]["SelectionPackets"]["CachedCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 1);
+    let mut frames = 0;
+    for case in cases {
+        assert!(case["Error"].is_null());
+        let old = case["DocumentsBefore"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["Key"] == "auction-mailbox")
+            .unwrap();
+        let after = case["DocumentsAfter"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["Key"] == "auction-mailbox")
+            .unwrap();
+        assert_ne!(case["InputAuctionCache"], old["Payload"]);
+        assert_eq!(
+            case["InputAuctionCache"]["NextId"].as_u64().unwrap(),
+            old["Payload"]["NextId"].as_u64().unwrap() + 100
+        );
+        assert_eq!(
+            after["Revision"].as_i64().unwrap(),
+            old["Revision"].as_i64().unwrap() + 1
+        );
+        assert_eq!(
+            after["Payload"]["NextId"].as_u64().unwrap(),
+            case["InputAuctionCache"]["NextId"].as_u64().unwrap() + 1,
+            "C4 saves from actual cached NextId, not SQL's older payload"
+        );
+        let (packets, _, _) = publications(case);
+        frames += compare_stream(case, &packets);
+    }
+    println!(
+        "NATIVE_SELECTION_CACHED_PACKETS_CSHARP_PASS cases={} frames={} shared-cache=same-revision-newer-payload SQL-reload=none highest-doc=actual-CAS",
         cases.len(),
         frames
     );
