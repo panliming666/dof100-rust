@@ -669,6 +669,85 @@ fn write_skills(state: &mut Value, skills: &[LearnedSkill], spent: i64) {
     state["sp_spent"] = json!(spent.max(0));
 }
 
+/// Original WithExpAndLevel, after the caller has calculated the trusted EXP
+/// total and resulting level. This does not perform selection-time repricing.
+pub fn grant_growth_experience(
+    row: &CharacterRecord,
+    total_exp: u64,
+    level: u8,
+) -> Result<CharacterRecord, StoreError> {
+    if !(1..=100).contains(&level) {
+        return Err(invalid());
+    }
+    let mut state = row.state()?;
+    let old_level = state.get("level").map_or(Ok(1), |v| {
+        v.as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .ok_or_else(invalid)
+    })?;
+    if i32::from(level) > old_level {
+        let job = state.get("job").map_or(Ok(0), |v| {
+            v.as_u64()
+                .and_then(|v| u8::try_from(v).ok())
+                .ok_or_else(invalid)
+        })?;
+        let mut grow = state.get("grow_type").map_or(Ok(0), |v| {
+            v.as_u64()
+                .and_then(|v| u8::try_from(v).ok())
+                .ok_or_else(invalid)
+        })?;
+        if matches!(job, 9 | 10) && grow & 15 == 1 {
+            grow &= 0xf0;
+        }
+        let catalog = ReconcileCatalog::pinned()?;
+        if catalog.has_branch(job, grow & 15) {
+            let mut skills = stored(&state);
+            let mut balance = state
+                .get("sp_spent")
+                .map_or(Ok(0), |v| v.as_i64().ok_or_else(invalid))?;
+            if skills.is_empty() {
+                skills = catalog.initial(job, grow, i32::from(level))?;
+            } else {
+                let previous = catalog.initial(job, grow, old_level)?;
+                let floors = catalog.initial(job, grow, i32::from(level))?;
+                let discount = catalog.enabled(&state);
+                for floor in &floors {
+                    let Some(known) = skills.iter().find(|skill| skill.id == floor.id) else {
+                        continue;
+                    };
+                    let start = rank(&previous, floor.id);
+                    let end = known.rank.min(floor.rank);
+                    if start >= end {
+                        continue;
+                    }
+                    let Some(def) = catalog
+                        .definition(job, floor.id, grow)
+                        .filter(|d| !d.uses_tp)
+                    else {
+                        continue;
+                    };
+                    for learned in start + 1..=end {
+                        balance = balance.wrapping_sub(i64::from(
+                            catalog.discounted_cost(discount, job, floor.id, &def, learned),
+                        ));
+                    }
+                }
+                catalog.grant(&mut skills, job, grow, i32::from(level))?;
+            }
+            write_skills(&mut state, &skills, balance);
+        }
+        catalog.refresh_expert(&mut state, i32::from(level))?;
+    }
+    state["exp"] = json!(total_exp);
+    state["level"] = json!(level);
+    let mut result = row.clone();
+    result.level = level;
+    if state != row.state()? {
+        result.state_json = state.to_string();
+    }
+    Ok(result)
+}
+
 fn completion_slot_bits() -> Result<&'static BTreeMap<u32, i32>, StoreError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]

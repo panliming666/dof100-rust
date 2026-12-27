@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FreshRoot;
 
 // Only original rule inputs and constructor templates are exported here.
@@ -7,6 +8,31 @@ using FreshRoot;
 internal static class NativeTutorialCombatOracle
 {
     private const BindingFlags Static=BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
+    internal static object ReadGrowth(){
+        var method=typeof(CharStore).GetMethod("WithExpAndLevel",Static)!;var cases=new List<object>();
+        foreach(int job in Enumerable.Range(0,16))foreach(int branch in Enumerable.Range(0,6)){
+            if(!SkillBranches.HasBranch(job,branch))continue;
+            foreach(var (oldLevel,level) in new[]{(1,2),(4,5),(9,10),(14,15),(49,50),(74,75),(94,95),(99,100)})foreach(int variation in new[]{0,1,2}){
+                byte grow=(byte)(branch+(variation==2&&oldLevel>=49?16:0));
+                var state=JsonNode.Parse(CharStore.NewState(job,oldLevel,grow))!.AsObject();
+                if(variation==1){
+                    var previous=SkillBranches.Initial(grow,oldLevel,job).ToDictionary(r=>r[0],r=>r);
+                    var next=SkillBranches.Initial(grow,level,job);var skills=CharStore.GetSkills(new CharRow(1,"growth",0,"growth",oldLevel,job,state.ToJsonString()));
+                    foreach(var floor in next)if(floor[1]>(previous.TryGetValue(floor[0],out var prior)?prior[1]:0))skills[floor[0]]=(floor[1],skills.TryGetValue(floor[0],out var known)?known.Slot:floor[2]);
+                    state["skills"]=JsonSerializer.SerializeToNode(skills.OrderBy(p=>p.Key).Select(p=>new[]{p.Key,p.Value.Level,p.Value.Slot}).ToArray());state["sp_spent"]=9999;
+                    state["completed_quests"]=new JsonArray(6413);
+                }
+                if(variation==2){
+                    state["expert_job"]=new JsonObject{["id"]=1,["level"]=1,["exp"]=500,["machine_level"]=0,["recipes"]=new JsonArray()};
+                }
+                var row=new CharRow(1,"tutorial_growth",0,"growth",oldLevel,job,state.ToJsonString());ulong total=CharStore.TotalExpForLevel(level);
+                string expected=(string)method.Invoke(null,[row.StateJson,total,level])!;
+                cases.Add(new{Name=$"tutorial-growth-{job}-{grow}-{oldLevel}-{level}-{variation}",Input=row,TotalExperience=total,Level=level,Final=row with{Level=level,StateJson=expected}});
+            }
+        }
+        Console.WriteLine($"CSHARP_TUTORIAL_GROWTH_SOURCE_PASS cases={cases.Count} source=WithExpAndLevel free-skills=grant refund=overlap expert=refresh");
+        return new{Cases=cases};
+    }
     internal static object ReadMetadata(){
         var assembly=typeof(GameServer).Assembly;
         var mod=assembly.GetType("FreshRoot.ModCatalog")!.GetProperty("Data",Static)!.GetValue(null)!;
