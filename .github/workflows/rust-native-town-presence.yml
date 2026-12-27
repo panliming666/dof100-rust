@@ -183,7 +183,7 @@ jobs:
           owner,alien=src['Owner'],src['Foreign']
           for name,party,chars in [('create-single',1,[owner]),('accept-leader-invite',1,[owner,alien]),('leader-receives-member',1,[owner,alien]),('leader-remains',1,[owner]),('leader-accepts-application',1,[owner,alien]),('remaining-member-becomes-leader',1,[alien]),('accept-creates-new-party',2,[owner,alien]),('roster-cleanup-remaining-member',2,[alien])]:roster(name,party,chars)
           for name,party in [('member-leaves-self-not-raw-target',1),('leader-leaves-self',1),('last-member-leaves',1),('final-leave',2)]:
-              assert membership[name]==[(b'\x01\x0d\x00',b'\x01'),(b'\x00\x09\x00',b'\x01\x00\xff\xff'+party.to_bytes(2,'little')+bytes([99,14,0,3,0]))]
+              assert membership[name]==[(b'\x01\x0d\x00',b'\x01'),(b'\x00\x09\x00',b'\x01\x00'+(9999).to_bytes(2,'little')+party.to_bytes(2,'little')+bytes([99,14,0,3,0]))]
           proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':27,'party_cases':39,'membership_cases':26,'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
           rust_path.with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_TOWN_PRESENCE_INDEPENDENT_PASS',proof)

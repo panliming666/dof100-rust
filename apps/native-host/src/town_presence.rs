@@ -161,7 +161,8 @@ impl TownPresence {
         Ok(id)
     }
     fn party_removal(id: u16) -> Vec<u8> {
-        let mut body = vec![1, 0, 255, 255];
+        let mut body = vec![1, 0];
+        body.extend(9999u16.to_le_bytes());
         body.extend(id.to_le_bytes());
         body.extend([99, 14, 0, 3, 0]);
         body
@@ -547,7 +548,10 @@ impl TownPresence {
                 || self.udp_reported.contains(&applicant_peer)
                 || (leader_party != 0
                     && (self.parties[&leader_party].len() >= 4
-                        || self.parties[&leader_party][0].0 != leader_peer))
+                        || self.parties[&leader_party][0].0 != leader_peer
+                        || self.parties[&leader_party]
+                            .iter()
+                            .any(|(_, m)| m.binding.account == applicant.binding.account)))
             {
                 deny()?;
                 return Ok(0);
