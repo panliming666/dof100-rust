@@ -1,5 +1,42 @@
 # Focused source parity delivery
 
+## Latest increment: existing daily pre-command service
+
+Worktree `D:/dnf/rust-parity-audit/parallel-ci-daily`, branch
+`integration/parallel-ci-daily-20261227`, is based on coordinator commit
+`88412f79f029612b3aebfeb9c575228bbea8625f`. This next increment is independent of
+the frozen `e9094ed` 126/full and 60/focused acceptance boundary. It changes
+only the focused source entry point, the focused workflow, and this handoff.
+No business, original Source oracle, full-workflow or library-registration file
+is replaced, and no currently running workflow is cancelled.
+
+`NativeDailySessionOracle.Read(connection, log, directory, prototype)` is the
+actual four-argument asynchronous Source method from that baseline. The
+selection profile now emits its complete result as `Game.DailySession`, with
+the existing real account/role fixture and isolated PreviewStore. The two
+new exact calls are:
+
+- `daily_session::actual_csharp_daily_precommand_sql_frames_and_runtime_order`,
+  requiring `NATIVE_DAILY_SESSION_SQL_CSHARP_PASS`.
+- `daily_session::actual_csharp_daily_precommand_transport_failure_retains_saved_role`,
+  requiring `NATIVE_DAILY_SESSION_TRANSPORT_CSHARP_PASS`.
+
+Both also require `CSHARP_DAILY_SESSION_SOURCE_PASS` and the actual single-test
+success line. They reuse `RUST_REST_TEST_DATABASE` and its existing audit
+credentials. Counts become selection 31, combat 14, cards 17: **62 total**.
+Selection has 13 complete Source components; the other two profiles are
+unchanged. All earlier 60 tests and assertions remain intact.
+
+The coverage attachment binds `DailySession.SourceCommit` to the same original
+Source commit, records every actual top-level daily collection name and its
+size, and records the case-field union. It does not impose a fixed 16-case
+upper bound. The current original Oracle emits 16 Cases, but later period or
+name-only CAS evidence can add cases/collections without being dropped by the
+focused wrapper. The Rust consumers keep their own strong Source-case counts
+and per-frame/state/SQL/transport assertions. This increment has only static
+signature/key/marker review and Git whitespace checks; its runtime result must
+come from a new same-commit Actions run after coordinator integration.
+
 ## Latest incremental delivery: stale roster
 
 This follow-up is in `D:/dnf/rust-parity-audit/parallel-ci-stale`, branch
