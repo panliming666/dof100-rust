@@ -45,6 +45,35 @@ fn checked(view: SelectionPacketView<'_>) -> Result<(), StoreError> {
     }
     Ok(())
 }
+/// A failed legacy starter save leaves the physical equipment field missing;
+/// explicit null also suppresses the starter. GetEquipment reads both as an
+/// empty list. Canonicalize only this packet view, never the staged/save row.
+fn getter_view(
+    view: SelectionPacketView<'_>,
+) -> Result<(NativeAccountSnapshot, CharacterRecord), StoreError> {
+    checked(view)?;
+    let mut row = view.row.clone();
+    let mut snapshot = NativeAccountSnapshot {
+        revision: view.snapshot.revision,
+        globals: view.snapshot.globals.clone(),
+        account: view.snapshot.account.clone(),
+        characters: view.snapshot.characters.clone(),
+    };
+    let mut state = row.state()?;
+    if state
+        .get("equipment")
+        .is_none_or(serde_json::Value::is_null)
+    {
+        state["equipment"] = serde_json::json!([]);
+        row.state_json = state.to_string();
+        for stored in &mut snapshot.characters {
+            if stored.id == row.id && stored.account_id == row.account_id {
+                *stored = row.clone();
+            }
+        }
+    }
+    Ok((snapshot, row))
+}
 fn packet(opcode: u16, body: impl Into<Vec<u8>>) -> EntryPacket {
     EntryPacket {
         class: 0,
@@ -115,7 +144,11 @@ pub fn select_burst(
     context: SelectionPacketContext,
     mailbox: &TownMailbox,
 ) -> Result<Vec<EntryPacket>, StoreError> {
-    checked(view)?;
+    let (snapshot, row) = getter_view(view)?;
+    let view = SelectionPacketView {
+        snapshot: &snapshot,
+        row: &row,
+    };
     let row = view.row;
     let snapshot = view.snapshot;
     let (options, keys) = character_options(snapshot, row)?;
@@ -248,7 +281,11 @@ pub fn town_area(
     view: SelectionPacketView<'_>,
     context: SelectionPacketContext,
 ) -> Result<Vec<EntryPacket>, StoreError> {
-    checked(view)?;
+    let (snapshot, row) = getter_view(view)?;
+    let view = SelectionPacketView {
+        snapshot: &snapshot,
+        row: &row,
+    };
     let location = source_getter_selection_bodies(view.row, context.now, context.legacy_room)?;
     Ok(vec![
         packet(23, location.area23),
@@ -262,7 +299,11 @@ pub fn adventure_login(
     view: SelectionPacketView<'_>,
     context: SelectionPacketContext,
 ) -> Result<Vec<EntryPacket>, StoreError> {
-    checked(view)?;
+    let (snapshot, row) = getter_view(view)?;
+    let view = SelectionPacketView {
+        snapshot: &snapshot,
+        row: &row,
+    };
     let account = normalized_account(
         view.snapshot
             .globals
@@ -297,7 +338,11 @@ pub fn town_details(
     view: SelectionPacketView<'_>,
     context: SelectionPacketContext,
 ) -> Result<Vec<EntryPacket>, StoreError> {
-    checked(view)?;
+    let (snapshot, row) = getter_view(view)?;
+    let view = SelectionPacketView {
+        snapshot: &snapshot,
+        row: &row,
+    };
     let mut out = vec![
         packet(13, TownLiteral::ItemHead13.body()),
         packet(1437, TownLiteral::N1437.body()),
@@ -328,6 +373,11 @@ pub fn after_mail(
     context: SelectionPacketContext,
     mailbox: &TownMailbox,
 ) -> Result<Vec<EntryPacket>, StoreError> {
+    let (snapshot, row) = getter_view(view)?;
+    let view = SelectionPacketView {
+        snapshot: &snapshot,
+        row: &row,
+    };
     let entry = guild(view, context)?;
     let full = source_entry_packets_with_switch_guild(
         view.snapshot,

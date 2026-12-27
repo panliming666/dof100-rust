@@ -126,132 +126,10 @@ fn actual_csharp_selection_packets_all_frames_from_original_stage_rows() {
     let mut sync_changes = 0;
     for case in cases {
         assert!(case["Error"].is_null(), "source full C4 {}", case["Name"]);
-        let (ack_snapshot, ack, ack_context) = capture(case, "Ack");
-        let (select_snapshot, select, select_context) = capture(case, "Select");
-        let (pre_snapshot, pre, pre_context) = capture(case, "Prelude");
-        let (area_snapshot, area, area_context) = capture(case, "Area");
-        let (adventure_snapshot, adventure, adventure_context) = capture(case, "Adventure");
-        let (details_snapshot, details, details_context) = capture(case, "Details");
-        let (after_snapshot, after, after_context) = capture(case, "AfterMail");
-        let document = case["DocumentsBefore"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|d| d["Key"] == "auction-mailbox")
-            .map(|d| &d["Payload"]);
-        let mail = prepare_mail(document, &details, details_context.now).unwrap();
-        let mut packets = selection_packets::select_ack(&ack, ack_context).unwrap();
-        let state = ack.state().unwrap();
-        if normalize_fatigue(&state, select_context.now).unwrap() != state {
-            packets.push(EntryPacket {
-                class: 0,
-                opcode: 36,
-                body: ordinary_selection_bodies(&select, select_context.now, true)
-                    .unwrap()
-                    .fatigue36
-                    .to_vec(),
-                compressed: false,
-            });
-            reset_count += 1;
-        }
-        packets.extend(
-            selection_packets::select_burst(
-                SelectionPacketView {
-                    snapshot: &select_snapshot,
-                    row: &select,
-                },
-                select_context,
-                &mail.notifications,
-            )
-            .unwrap(),
-        );
-        packets.extend(selection_packets::town_prelude(&pre).unwrap());
-        packets.extend(
-            selection_packets::town_area(
-                SelectionPacketView {
-                    snapshot: &area_snapshot,
-                    row: &area,
-                },
-                area_context,
-            )
-            .unwrap(),
-        );
-        packets.extend(
-            selection_packets::adventure_login(
-                SelectionPacketView {
-                    snapshot: &adventure_snapshot,
-                    row: &adventure,
-                },
-                adventure_context,
-            )
-            .unwrap(),
-        );
-        packets.extend(
-            selection_packets::town_details(
-                SelectionPacketView {
-                    snapshot: &details_snapshot,
-                    row: &details,
-                },
-                details_context,
-            )
-            .unwrap(),
-        );
-        packets.extend(
-            selection_packets::after_mail(
-                SelectionPacketView {
-                    snapshot: &after_snapshot,
-                    row: &after,
-                },
-                after_context,
-                &mail.notifications,
-            )
-            .unwrap(),
-        );
-        let expected = case["Frames"].as_array().unwrap();
-        assert_eq!(
-            packets.len(),
-            expected.len(),
-            "complete C4 frame count {}",
-            case["Name"]
-        );
-        let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
-        for p in &packets {
-            writer
-                .write_packet(
-                    dof100_wire::MessageKey {
-                        class: p.class,
-                        opcode: p.opcode,
-                    },
-                    &p.body,
-                    p.compressed,
-                )
-                .unwrap();
-        }
-        let encoded = writer.into_inner();
-        let mut cursor = std::io::Cursor::new(encoded);
-        for (i, frame) in expected.iter().enumerate() {
-            let mut header = [0; 16];
-            cursor.read_exact(&mut header).unwrap();
-            let len = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
-            assert!((16..=1_048_576).contains(&len));
-            let mut actual = vec![0; len];
-            actual[..16].copy_from_slice(&header);
-            cursor.read_exact(&mut actual[16..]).unwrap();
-            compare(
-                actual,
-                &STANDARD.decode(frame.as_str().unwrap()).unwrap(),
-                &format!("{} frame{i}", case["Name"]),
-            );
-        }
-        assert_eq!(cursor.position() as usize, cursor.get_ref().len());
-        sync_changes += usize::from(
-            select.state().unwrap()["completed_quests"]
-                != area.state().unwrap()["completed_quests"],
-        );
-        assert_eq!(ack_snapshot.account.id, after_snapshot.account.id);
-        assert_eq!(pre_snapshot.account.id, after_snapshot.account.id);
-        assert!(pre_context.now <= after_context.now);
-        frames_count += expected.len();
+        let (packets, reset, changed) = publications(case);
+        reset_count += usize::from(reset);
+        sync_changes += changed;
+        frames_count += compare_stream(case, &packets);
     }
     assert!(reset_count >= 3);
     assert!(sync_changes >= 2);
@@ -261,5 +139,322 @@ fn actual_csharp_selection_packets_all_frames_from_original_stage_rows() {
         frames_count,
         reset_count,
         sync_changes
+    );
+}
+
+fn publications(case: &Value) -> (Vec<EntryPacket>, bool, usize) {
+    let mut reset = false;
+    let (ack_snapshot, ack, ack_context) = capture(case, "Ack");
+    let (select_snapshot, select, select_context) = capture(case, "Select");
+    let (pre_snapshot, pre, pre_context) = capture(case, "Prelude");
+    let (area_snapshot, area, area_context) = capture(case, "Area");
+    let (adventure_snapshot, adventure, adventure_context) = capture(case, "Adventure");
+    let (details_snapshot, details, details_context) = capture(case, "Details");
+    let (after_snapshot, after, after_context) = capture(case, "AfterMail");
+    let document = case["DocumentsBefore"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["Key"] == "auction-mailbox")
+        .map(|d| &d["Payload"]);
+    let mail = prepare_mail(document, &details, details_context.now).unwrap();
+    let mut packets = selection_packets::select_ack(&ack, ack_context).unwrap();
+    let state = ack.state().unwrap();
+    if normalize_fatigue(&state, select_context.now).unwrap() != state
+        && normalize_fatigue(&select.state().unwrap(), select_context.now).unwrap()
+            == select.state().unwrap()
+    {
+        packets.push(EntryPacket {
+            class: 0,
+            opcode: 36,
+            body: ordinary_selection_bodies(&select, select_context.now, true)
+                .unwrap()
+                .fatigue36
+                .to_vec(),
+            compressed: false,
+        });
+        reset = true;
+    }
+    packets.extend(
+        selection_packets::select_burst(
+            SelectionPacketView {
+                snapshot: &select_snapshot,
+                row: &select,
+            },
+            select_context,
+            &mail.notifications,
+        )
+        .unwrap(),
+    );
+    packets.extend(selection_packets::town_prelude(&pre).unwrap());
+    packets.extend(
+        selection_packets::town_area(
+            SelectionPacketView {
+                snapshot: &area_snapshot,
+                row: &area,
+            },
+            area_context,
+        )
+        .unwrap(),
+    );
+    packets.extend(
+        selection_packets::adventure_login(
+            SelectionPacketView {
+                snapshot: &adventure_snapshot,
+                row: &adventure,
+            },
+            adventure_context,
+        )
+        .unwrap(),
+    );
+    packets.extend(
+        selection_packets::town_details(
+            SelectionPacketView {
+                snapshot: &details_snapshot,
+                row: &details,
+            },
+            details_context,
+        )
+        .unwrap(),
+    );
+    packets.extend(
+        selection_packets::after_mail(
+            SelectionPacketView {
+                snapshot: &after_snapshot,
+                row: &after,
+            },
+            after_context,
+            &mail.notifications,
+        )
+        .unwrap(),
+    );
+    let changed = usize::from(
+        select.state().unwrap()["completed_quests"] != area.state().unwrap()["completed_quests"],
+    );
+    assert_eq!(ack_snapshot.account.id, after_snapshot.account.id);
+    assert_eq!(pre_snapshot.account.id, after_snapshot.account.id);
+    assert!(pre_context.now <= after_context.now);
+
+    (packets, reset, changed)
+}
+fn compare_stream(case: &Value, packets: &[EntryPacket]) -> usize {
+    let expected = case["Frames"].as_array().unwrap();
+    assert_eq!(
+        packets.len(),
+        expected.len(),
+        "complete C4 frame count {}",
+        case["Name"]
+    );
+    let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
+    for p in packets {
+        writer
+            .write_packet(
+                dof100_wire::MessageKey {
+                    class: p.class,
+                    opcode: p.opcode,
+                },
+                &p.body,
+                p.compressed,
+            )
+            .unwrap();
+    }
+    let encoded = writer.into_inner();
+    let mut cursor = std::io::Cursor::new(encoded);
+    for (i, frame) in expected.iter().enumerate() {
+        let mut header = [0; 16];
+        cursor.read_exact(&mut header).unwrap();
+        let len = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
+        assert!((16..=1_048_576).contains(&len));
+        let mut actual = vec![0; len];
+        actual[..16].copy_from_slice(&header);
+        cursor.read_exact(&mut actual[16..]).unwrap();
+        compare(
+            actual,
+            &STANDARD.decode(frame.as_str().unwrap()).unwrap(),
+            &format!("{} frame{i}", case["Name"]),
+        );
+    }
+    assert_eq!(cursor.position() as usize, cursor.get_ref().len());
+
+    expected.len()
+}
+
+#[test]
+#[ignore = "actual C# SQL-rejected C4 saves, original null policies and partial/full publications; GitHub Actions only"]
+fn actual_csharp_selection_failed_saves_preserve_source_ack_and_continue_boundaries() {
+    use dof100_native_host::selection_switch::{SelectionSaveFailure, SelectionStage, plan_stage};
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual pinned C# source");
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let family = &source["Game"]["SelectionFailures"];
+    assert_eq!(
+        family["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    let cases = family["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 10);
+    let baseline = source["Game"]["SelectionMutations"]["Stages"]
+        .as_array()
+        .unwrap();
+    let mut continued = 0;
+    let mut aborted = 0;
+    let mut frames = 0;
+    for target in cases {
+        let name = target["Stage"].as_str().unwrap();
+        let case = &target["Case"];
+        assert_eq!(case["FaultInjected"], true);
+        let original = baseline
+            .iter()
+            .find(|b| b["Variant"] == target["Variant"])
+            .unwrap();
+        let phase = original["Phases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["Name"] == name)
+            .unwrap();
+        assert_eq!(
+            phase["SqlCommits"], 1,
+            "baseline must prove attempted original save {name}"
+        );
+        let before: CharacterRecord = serde_json::from_value(phase["Before"].clone()).unwrap();
+        let snapshot = NativeAccountSnapshot {
+            revision: phase["RevisionBefore"].as_i64().unwrap(),
+            account: serde_json::from_value(original["Account"].clone()).unwrap(),
+            globals: phase["GlobalsBefore"].clone(),
+            characters: serde_json::from_value(phase["PhysicalRosterBefore"].clone()).unwrap(),
+        };
+        let (stage, policy) = match name {
+            "Starter" => (
+                SelectionStage::Starter,
+                SelectionSaveFailure::ReloadAndKeepSelected,
+            ),
+            "Level" => (SelectionStage::LevelDirect, SelectionSaveFailure::Propagate),
+            "Growth" => (SelectionStage::Growth, SelectionSaveFailure::KeepSelected),
+            "Guide" => (SelectionStage::Guide, SelectionSaveFailure::KeepSelected),
+            "AcceptedAppend" => (
+                SelectionStage::AcceptedAppend,
+                SelectionSaveFailure::RestoreAcceptedAndContinue,
+            ),
+            "AcceptedRetain" => (
+                SelectionStage::AcceptedRetain,
+                SelectionSaveFailure::AbortIo,
+            ),
+            "Hunt:3458" => (
+                SelectionStage::Hunt(3458),
+                SelectionSaveFailure::StopHuntAndContinue,
+            ),
+            "Avatar" => (SelectionStage::Avatar, SelectionSaveFailure::KeepSelected),
+            "DailyFatigue" => (
+                SelectionStage::DailyFatigue,
+                SelectionSaveFailure::KeepSelected,
+            ),
+            "Mail" => (
+                SelectionStage::MailMarker,
+                SelectionSaveFailure::ReloadAndKeepSelected,
+            ),
+            _ => panic!("actual failure stage {name}"),
+        };
+        let candidate =
+            plan_stage(&snapshot, &before, stage, original["Now"].as_i64().unwrap()).unwrap();
+        assert!(candidate.attempted);
+        assert_eq!(candidate.failure, policy);
+        let input: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+        let after: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
+        let old = input.state().unwrap();
+        let next = after.state().unwrap();
+        if matches!(
+            stage,
+            SelectionStage::LevelDirect | SelectionStage::AcceptedRetain
+        ) {
+            assert_eq!(
+                case["Error"],
+                if stage == SelectionStage::LevelDirect {
+                    "MySqlException"
+                } else {
+                    "IOException"
+                }
+            );
+            assert!(
+                case["Frames"].as_array().unwrap().is_empty(),
+                "abort precedes ACK {name}"
+            );
+            assert!(case["Captures"].as_object().unwrap().is_empty());
+            if stage == SelectionStage::LevelDirect {
+                assert_eq!(after.level, input.level);
+            } else {
+                assert_eq!(
+                    next["accepted_quests"],
+                    before.state().unwrap()["accepted_quests"]
+                );
+            }
+            aborted += 1;
+            continue;
+        }
+        assert!(
+            case["Error"].is_null(),
+            "source continuation {name}: {}",
+            case["Error"]
+        );
+        match stage {
+            SelectionStage::Starter => assert!(next.get("equipment").is_none()),
+            SelectionStage::Growth => assert_eq!(next["skills"], old["skills"]),
+            SelectionStage::Guide => assert_ne!(next["quest_reward_receipts"]["6404"], true),
+            SelectionStage::AcceptedAppend => {
+                let snapshot = NativeAccountSnapshot {
+                    revision: 0,
+                    account: serde_json::from_value(case["Account"].clone()).unwrap(),
+                    globals: case["InputGlobals"].clone(),
+                    characters: serde_json::from_value(case["InputRoster"].clone()).unwrap(),
+                };
+                let retained = plan_stage(
+                    &snapshot,
+                    &input,
+                    SelectionStage::AcceptedRetain,
+                    case["BeforeMillis"].as_i64().unwrap() / 1000,
+                )
+                .unwrap();
+                let (_, selected, _) = capture(case, "Select");
+                assert_eq!(
+                    selected.state().unwrap()["accepted_quests"],
+                    retained.next.state().unwrap()["accepted_quests"],
+                    "failed append restores source accepted before its independent retention"
+                );
+            }
+            SelectionStage::Hunt(_) => assert!(
+                !next["completed_quests"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|q| q == 3472)
+            ),
+            SelectionStage::Avatar => assert_eq!(next["avatar_inventory"], old["avatar_inventory"]),
+            SelectionStage::DailyFatigue => assert_eq!(next["fatigue_day"], "20000101"),
+            SelectionStage::MailMarker => {
+                assert_ne!(next["level100_highest_mail_sent"], true);
+                assert!(case["DocumentsAfter"].as_array().unwrap().iter().any(|d| {
+                    d["Key"] == "auction-mailbox"
+                        && d["Payload"]["Level100Deliveries"]
+                            .as_array()
+                            .is_some_and(|v| !v.is_empty())
+                }));
+            }
+            _ => unreachable!(),
+        }
+        let (packets, reset, _) = publications(case);
+        if stage == SelectionStage::DailyFatigue {
+            assert!(!reset, "failed save emits no daily reset notification");
+        }
+        frames += compare_stream(case, &packets);
+        continued += 1;
+    }
+    assert_eq!(aborted, 2);
+    assert_eq!(continued, 8);
+    println!(
+        "NATIVE_SELECTION_FAILURES_CSHARP_PASS cases={} aborted-before-ack={} continued={} full-frames={} SQL=rejected policies=actual daily-lazy-getter=preserved mail=document-before-marker",
+        cases.len(),
+        aborted,
+        continued,
+        frames
     );
 }
