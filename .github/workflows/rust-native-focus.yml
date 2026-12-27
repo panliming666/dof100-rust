@@ -384,7 +384,16 @@ jobs:
               grep -F CSHARP_ORDINARY_DUNGEON9_LOW_SOURCE_PASS "$evidence/source.log"
               grep -F CSHARP_ORDINARY_DUNGEON9_FATIGUE_SOURCE_PASS "$evidence/source.log"
               grep -F CSHARP_ORDINARY_DUNGEON9_LOOT_SOURCE_PASS "$evidence/source.log"
-              test "$parity_count" = 28
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_thousand_complete_tcp ordinary-dungeon1000-tcp NATIVE_ORDINARY_DUNGEON1000_TCP_PASS CSHARP_ORDINARY_DUNGEON1000_TCP_SOURCE_PASS
+              grep -F NATIVE_ORDINARY_DUNGEON1000_LOW_TCP_PASS "$evidence/ordinary-dungeon1000-tcp.log"
+              grep -F NATIVE_ORDINARY_DUNGEON1000_FATIGUE_TCP_PASS "$evidence/ordinary-dungeon1000-tcp.log"
+              grep -F NATIVE_ORDINARY_DUNGEON1000_LOOT_SOURCE_PASS "$evidence/ordinary-dungeon1000-tcp.log"
+              grep -F CSHARP_ORDINARY_DUNGEON1000_LOW_SOURCE_PASS "$evidence/source.log"
+              grep -F CSHARP_ORDINARY_DUNGEON1000_FATIGUE_SOURCE_PASS "$evidence/source.log"
+              grep -F CSHARP_ORDINARY_DUNGEON1000_LOOT_SOURCE_PASS "$evidence/source.log"
+              grep -F NATIVE_ORDINARY_DUNGEON1000_RELOG_TCP_PASS "$evidence/ordinary-dungeon1000-tcp.log"
+              grep -F CSHARP_ORDINARY_DUNGEON1000_RELOG_SOURCE_PASS "$evidence/source.log"
+              test "$parity_count" = 29
               ;;
             *) exit 2 ;;
           esac

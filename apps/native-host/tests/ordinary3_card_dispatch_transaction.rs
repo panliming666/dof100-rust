@@ -2565,6 +2565,20 @@ mod host_tcp {
         base_loot_tapes(9, "DungeonNine", 55);
         run_source_dungeon_base(9, 55, 7);
     }
+    #[test]
+    #[ignore = "source full-width dungeon1000 entry, selector, loading, loot, cards and physical TCP/MySQL; Actions only"]
+    fn actual_source_dungeon_thousand_complete_tcp() {
+        dungeon_entry_denial(1000, 14, "DungeonThousandLow", false);
+        dungeon_entry_denial(1000, 14, "DungeonThousandFatigue", true);
+        base_loot_tapes(1000, "DungeonThousand", 63);
+        run_source_dungeon_base(1000, 63, 7);
+    }
+    fn dungeon_request(dungeon: u32, difficulty: u8) -> [u8; 5] {
+        let mut body = [0; 5];
+        body[..4].copy_from_slice(&dungeon.to_le_bytes());
+        body[4] = difficulty;
+        body
+    }
     fn base_loot_tapes(dungeon: u32, source_key: &str, expected_actors: usize) {
         use dof100_native_host::ordinary3_combat::{LootContext, roll_loot};
         struct Tape<'a> {
@@ -2652,6 +2666,7 @@ mod host_tcp {
             7 => "DungeonSeven",
             8 => "DungeonEight",
             9 => "DungeonNine",
+            1000 => "DungeonThousand",
             _ => panic!("unexpected source base route"),
         }];
         assert_eq!(family["OnEntryCandidates"], json!([]));
@@ -2694,7 +2709,8 @@ mod host_tcp {
                     && row["Dungeon"] != 6
                     && row["Dungeon"] != 7
                     && row["Dungeon"] != 8
-                    && row["Dungeon"] != 9)
+                    && row["Dungeon"] != 9
+                    && row["Dungeon"] != 1000)
                 .all(
                     |row| !dof100_native_host::ordinary_catalog::native_ordinary(
                         row["Dungeon"].as_u64().unwrap() as u32
@@ -2742,7 +2758,7 @@ mod host_tcp {
         let (mut peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
         peer.command(1715, &[]);
         let before = read_row(&mut db, id);
-        let rejected = peer.command(16, &[dungeon as u8, 0, 0, 0, 0]);
+        let rejected = peer.command(16, &dungeon_request(dungeon, 0));
         assert_eq!(require(&rejected, 1, 16), &[0, 20, 0]);
         assert_eq!(read_row(&mut db, id), before);
         peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
@@ -2764,6 +2780,9 @@ mod host_tcp {
             let op = step["Opcode"].as_u64().unwrap() as u16;
             let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
             let name = step["Name"].as_str().unwrap();
+            if name == "restart-select" {
+                break;
+            }
             let before = read_row(&mut db, id);
             let rev_before = store.account_snapshot(&account.id).unwrap().revision;
             let frames = if matches!(
@@ -3097,11 +3116,54 @@ mod host_tcp {
             paid_fault_attempts,
             family["PaidFaultAttempts"].as_u64().unwrap()
         );
-        if dungeon == 9 {
+        if matches!(dungeon, 9 | 1000) {
             assert_eq!((selector_count, rejected_progress), (2, 4));
         }
         drop(peer);
         host.stop();
+        if dungeon == 1000 {
+            let before = read_row(&mut db, id);
+            let source_step = steps.last().unwrap();
+            assert_eq!(source_step["Name"], "restart-select");
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let pending = Arc::new(PendingLogins::default());
+            let auth = AuthService::new(store.clone(), pending.clone());
+            let host = NativeGameServer::start_with_clock(
+                listener,
+                store.clone(),
+                pending,
+                NativeGameConfig {
+                    public_address: Ipv4Addr::LOCALHOST,
+                    relay_port: 20181,
+                    roster_slots: 50,
+                },
+                Arc::new(Clock(AtomicU64::new(now))),
+            )
+            .unwrap();
+            let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+            let after = read_row(&mut db, id);
+            assert_eq!(gold(&after), gold(&before));
+            assert_eq!(
+                after.effective_experience().unwrap(),
+                before.effective_experience().unwrap()
+            );
+            assert_eq!(
+                after.state().unwrap()["fatigue"],
+                before.state().unwrap()["fatigue"]
+            );
+            assert_eq!(
+                after.state().unwrap()["inventory"],
+                before.state().unwrap()["inventory"]
+            );
+            assert_eq!(
+                after.state().unwrap()["dungeon_reward_receipts"],
+                before.state().unwrap()["dungeon_reward_receipts"]
+            );
+            drop(peer);
+            host.stop();
+            println!("NATIVE_ORDINARY_DUNGEON1000_RELOG_TCP_PASS assets-and-receipts=true");
+        }
         println!(
             "NATIVE_ORDINARY_DUNGEON{dungeon}_TCP_PASS directory={} kills={kills} rooms={} actual-pickup=true fixed-normal=true paid-fatigue=1 repeat-kill=true repeat-clear=true repeat-card=true exit-original-position=true entry-sql-fault-attempts={sql_fault_attempts} pickup-sql-fault-attempts={pickup_fault_attempts} card-sql-fault-attempts={card_fault_attempts} paid-sql-fault-attempts={paid_fault_attempts} selectors-no-run={selector_count} stale-or-phase-guards={rejected_progress}",
             entries.len(),
@@ -3162,7 +3224,7 @@ mod host_tcp {
             assert_eq!(before.state().unwrap()["fatigue"], 0);
         }
         let rev = store.account_snapshot(&account.id).unwrap().revision;
-        let frames = peer.command(16, &[dungeon as u8, 0, 0, 0, 0]);
+        let frames = peer.command(16, &dungeon_request(dungeon, 0));
         let source_frames = low["Frames"]
             .as_array()
             .unwrap()
