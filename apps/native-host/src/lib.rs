@@ -50,6 +50,7 @@ pub mod ordinary3_settlement;
 pub mod ordinary3_settlement_session;
 pub mod period_inventory;
 pub mod personal_cargo;
+pub mod pet_bead;
 pub mod pet_inventory;
 pub mod premium_reconcile;
 pub mod premium_state;

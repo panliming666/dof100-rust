@@ -2156,6 +2156,65 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     };
                     send(&mut writer, 1, 684, if allowed { &[1] } else { &[0, 1, 0] })?;
                 }
+                44 => {
+                    let owner = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    let context = crate::pet_bead::Context {
+                        current_owner: owner,
+                        phase: &session.room_runtime.phase,
+                        now_ms: now as i64,
+                        guild: (session.scene_guild, session.scene_circle),
+                    };
+                    if let Some(replies) = crate::pet_bead::open_dialog(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?
+                    {
+                        for reply in replies {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                    }
+                }
+                272 => {
+                    let owner = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    // Retired owners already take the original generic Fail20 above.
+                    let context = crate::pet_bead::Context {
+                        current_owner: owner,
+                        phase: &session.room_runtime.phase,
+                        now_ms: now as i64,
+                        guild: (session.scene_guild, session.scene_circle),
+                    };
+                    let outcome = crate::pet_bead::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?;
+                    if let Some(prepared) = outcome.prepared.as_ref() {
+                        session.selected = Some(prepared.character.clone());
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.roster = prepared.snapshot.characters.clone();
+                    }
+                    crate::pet_bead::publish(outcome, &context, |packet| {
+                        writer
+                            .write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                            .map_err(|_| StoreError::Unavailable)
+                    })
+                    .map_err(db)?;
+                }
                 637 => {
                     send(
                         &mut writer,
