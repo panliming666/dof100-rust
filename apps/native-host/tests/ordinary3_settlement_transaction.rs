@@ -456,19 +456,46 @@ fn actual_csharp_ordinary_three_settlement_staged_sql_revive_publish_and_failure
             ticks,
         },
         |event| {
-            assert_eq!(event.stage, OrdinaryStage::SettlementRevive32);
-            Err(StoreError::Unavailable)
+            if event.stage == OrdinaryStage::SettlementRevive32 {
+                assert_eq!(revision(&mut sql()), 1000);
+                return Err(StoreError::Unavailable);
+            }
+            assert!(
+                event.packets.is_empty(),
+                "failed transport cannot write result frames"
+            );
+            Ok(())
         },
     );
     assert!(result.close_transport);
     assert!(!result.state.runtime.player_dead);
-    assert!(!result.state.runtime.settlement_published);
-    assert_eq!(draw.at, 0);
-    assert_eq!(revision(&mut db), 1000);
+    assert!(result.state.runtime.settlement_published);
+    assert!(result.state.runtime.cards.round.is_some());
+    assert_eq!(draw.at, draw.calls.len());
+    assert!(draw.at > 0);
+    assert_eq!(result.caught.len(), 1);
+    assert_eq!(result.caught[0].stage, OrdinaryStage::SettlementRevive32);
+    assert_eq!(
+        result.failure.unwrap().stage,
+        OrdinaryStage::SettlementResult
+    );
+    assert_eq!(
+        physical(&mut db, result.state.character.id)
+            .state()
+            .unwrap(),
+        serde_json::from_value::<CharacterRecord>(case["PhysicalAfterRow"].clone())
+            .unwrap()
+            .state()
+            .unwrap()
+    );
+    assert_eq!(
+        revision(&mut db),
+        1000 + case["RevisionAfter"].as_i64().unwrap() - case["RevisionBefore"].as_i64().unwrap()
+    );
     assert_eq!((count, failed, early), (32, 1, 1));
     assert!(saved >= 10 && mixed >= 1);
     println!(
-        "NATIVE_ORDINARY3_SETTLEMENT_TRANSACTION_PASS cases={count} source-XP-failure={failed} early-revive={early} successful-saves={saved} stale-selected-preserved={mixed} N32-disconnect-no-RNG-no-SQL=true"
+        "NATIVE_ORDINARY3_SETTLEMENT_TRANSACTION_PASS cases={count} source-XP-failure={failed} early-revive={early} successful-saves={saved} stale-selected-preserved={mixed} N32-delivery-caught-freeze-and-EXP-before-direct-result-abort=true"
     );
 }
 
@@ -604,7 +631,7 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
     assert_eq!(cases.len(), 7);
     let store = store();
     let mut db = sql();
-    let (mut before_save, mut after_save) = (0, 0);
+    let (mut caught_revive, mut direct_failure) = (0, 0);
     for case in cases {
         assert_eq!(case["TransportException"], "System.IO.IOException");
         assert_eq!(case["FailedWriteAttempts"], 1);
@@ -612,7 +639,9 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
         let failed = case["FailedPublishOpcode"].as_u64().unwrap() as u16;
         let writes =
             case["RevisionAfter"].as_i64().unwrap() - case["RevisionBefore"].as_i64().unwrap();
-        assert_eq!(writes, i64::from(failed != 32));
+        assert_eq!(writes, 1);
+        assert_eq!(case["TransportFailedAfter"], true);
+        assert_eq!(case["StreamWritableAfter"], false);
         let expected: CharacterRecord =
             serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
         let expected_physical: CharacterRecord =
@@ -673,7 +702,10 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
                     {
                         assert_eq!(event.packets.len(), 1);
                         let mut db = sql();
-                        assert_eq!(revision(&mut db), 1000 + writes);
+                        assert_eq!(
+                            revision(&mut db),
+                            if failed == 32 { 1000 } else { 1000 + writes }
+                        );
                         rejected += 1;
                         return Err(StoreError::Unavailable);
                     }
@@ -687,6 +719,7 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
             let same = result.close_transport
                 && rejected == 1
                 && result.failure.is_some()
+                && result.caught.len() == usize::from(failed == 32)
                 && result.state.character.state().unwrap() == expected.state().unwrap()
                 && physical(&mut db, expected.id).state().unwrap()
                     == expected_physical.state().unwrap()
@@ -705,12 +738,17 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
             if same {
                 assert_eq!(draw.at, draw.calls.len());
                 if failed == 32 {
-                    assert_eq!(draw.at, 0);
-                    before_save += 1;
+                    assert!(draw.at > 0);
+                    assert_eq!(result.caught[0].stage, OrdinaryStage::SettlementRevive32);
+                    assert_eq!(
+                        result.failure.unwrap().stage,
+                        OrdinaryStage::SettlementResult
+                    );
+                    caught_revive += 1;
                 } else {
                     assert!(result.state.runtime.settlement_published);
                     assert!(result.state.runtime.cards.round.is_some());
-                    after_save += 1;
+                    direct_failure += 1;
                 }
                 matched = true;
                 break;
@@ -722,9 +760,9 @@ fn actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prio
             case["Name"], case["AfterRuntime"], case["Frames"]
         );
     }
-    assert_eq!((before_save, after_save), (1, 6));
+    assert_eq!((caught_revive, direct_failure), (1, 6));
     println!(
-        "NATIVE_ORDINARY3_SETTLEMENT_PUBLISH_TRANSACTION_PASS cases={} before-save={before_save} after-save={after_save} original-IOException=true no-rollback-of-prior-save=true",
+        "NATIVE_ORDINARY3_SETTLEMENT_PUBLISH_TRANSACTION_PASS cases={} caught-revive={caught_revive} direct-failure={direct_failure} all-EXP-saves=7 original-IOException=true no-rollback-of-prior-save=true",
         cases.len()
     );
 }

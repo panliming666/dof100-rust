@@ -1,5 +1,6 @@
-//! Original ordinary-three C46 boundaries. Revive is published before drawing
-//! cards or attempting EXP; published/frozen session state precedes the save.
+//! Original ordinary-three C46 boundaries. Revive delivery precedes drawing;
+//! its SendToSession failure is caught, so round freeze and EXP still commit
+//! before the next direct result send aborts on the failed transport.
 use crate::{
     ordinary3_combat::{LootRandom, TrustedLootRandom, combat_supported},
     ordinary3_session::{
@@ -238,12 +239,13 @@ where
     {
         return Err(fault(OrdinaryStage::Guard, StoreError::InvalidRecord));
     }
+    let mut failed_revive_transport = None;
     if base.player_dead {
         base.player_dead = false;
         result.state.runtime.player_dead = false;
         let mut life = before.id.to_le_bytes().to_vec();
         life.extend([1, 0]);
-        publish(
+        if let Err(delivery) = publish(
             result,
             OrdinaryStage::SettlementRevive32,
             vec![EntryPacket {
@@ -253,7 +255,14 @@ where
                 compressed: false,
             }],
             publisher,
-        )?;
+        ) {
+            // ReviveClearedParty uses SendToSessionAsync, which catches the
+            // failed self delivery after WriteNative marked/disposed transport.
+            // The source still freezes the round and saves EXP. Its next direct
+            // result send then aborts on that already failed transport.
+            failed_revive_transport = Some(delivery.error);
+            result.caught.push(delivery);
+        }
     }
     result.state.runtime.settlement_published = true;
     if base.cards.round.is_none() {
@@ -336,6 +345,9 @@ where
     };
     result.state.runtime = complete.runtime;
     for packet in complete.packets {
+        if let Some(error) = failed_revive_transport {
+            return Err(fault(OrdinaryStage::SettlementResult, error));
+        }
         if packet.class == 0 && packet.opcode == 37 && complete.last_mastery_experience.is_some() {
             result.state.adventure.last_mastery_experience =
                 character_mastery(&result.state.snapshot.globals, &result.state.character)
