@@ -183,6 +183,11 @@ impl HostClock for Clock {
     fn unix_millis(&self) -> io::Result<u64> {
         Ok(self.0)
     }
+    // All source operations in the fixture share one civil-clock sample.
+    // Socket silence probes must not create artificial activity duration.
+    fn monotonic_millis(&self) -> io::Result<i64> {
+        Ok(1000)
+    }
 }
 fn frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     let mut header = [0; 16];
@@ -300,6 +305,14 @@ fn invariant(before: &CharacterRecord, after: &CharacterRecord, location: bool) 
 #[test]
 #[ignore = "pinned source career preview and real native TCP/MySQL parity; Actions only"]
 fn actual_csharp_career_preview() {
+    run_preview(false);
+}
+#[test]
+#[ignore = "actual pinned source active Journey preview and fresh client session on same server; Actions only"]
+fn actual_csharp_career_preview_master_live() {
+    run_preview(true);
+}
+fn run_preview(active_live: bool) {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_CAREER_PREVIEW_JSON").unwrap()).unwrap(),
     )
@@ -470,22 +483,63 @@ fn actual_csharp_career_preview() {
             commands += 1;
         }
         let saved = store.account_snapshot(&account.id).unwrap();
+        let saved_docs = documents(&mut sql);
         drop(stream);
-        game.stop();
-        let pending = Arc::new(PendingLogins::default());
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let game = start_game(
-            listener,
-            store.clone(),
-            pending.clone(),
-            now,
-            schedule.as_ref(),
-        );
-        let (stream, _, roster) = join(addr, store.clone(), pending, &account, "aabbccddee78", now);
+        // Keep the original persisted-process-restart test. A distinct test
+        // path verifies the original client's normal same-live-world relogin.
+        let (stream, roster, game) = if schedule.is_some() && active_live {
+            std::thread::sleep(Duration::from_millis(600));
+            let (stream, _, roster) = join(
+                addr,
+                store.clone(),
+                pending.clone(),
+                &account,
+                "aabbccddee78",
+                now,
+            );
+            (stream, roster, game)
+        } else {
+            game.stop();
+            let pending = Arc::new(PendingLogins::default());
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let game = start_game(
+                listener,
+                store.clone(),
+                pending.clone(),
+                now,
+                schedule.as_ref(),
+            );
+            let (stream, _, roster) =
+                join(addr, store.clone(), pending, &account, "aabbccddee78", now);
+            (stream, roster, game)
+        };
         let after = store.account_snapshot(&account.id).unwrap();
         if schedule.is_some() {
-            check_active_visibility(&roster, &case["SelectionFrames"]);
+            let (frames, physical, docs) = if active_live {
+                (
+                    &case["RejoinFrames"],
+                    &case["RejoinPhysical"],
+                    &case["RejoinDocuments"],
+                )
+            } else {
+                (
+                    &case["RestartFrames"],
+                    &case["RestartPhysical"],
+                    &case["RestartDocuments"],
+                )
+            };
+            check_active_visibility(&roster, frames);
+            invariant(&row(&case["Final"]), &row(physical), true);
+            assert_eq!(
+                case["FinalDocuments"], *docs,
+                "source actual re-login document invariance"
+            );
+            assert_eq!(
+                saved_docs,
+                documents(&mut sql),
+                "native actual re-login document invariance"
+            );
         }
         invariant(
             saved
@@ -509,6 +563,6 @@ fn actual_csharp_career_preview() {
         "actual source/native master-open preview route"
     );
     println!(
-        "NATIVE_CAREER_PREVIEW_PASS commands={commands} master-open={open_commands} all-docs=unchanged C4/15/16/37/191/42=actual TCP SQL=actual relogin=actual"
+        "NATIVE_CAREER_PREVIEW_PASS commands={commands} master-open={open_commands} all-docs=unchanged C4/15/16/37/191/42=actual TCP SQL=actual relogin=actual active-live={active_live}"
     );
 }

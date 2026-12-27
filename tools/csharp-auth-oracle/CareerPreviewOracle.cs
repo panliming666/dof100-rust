@@ -169,7 +169,35 @@ internal static class NativeCareerPreviewOracle
                     if(await (Task<bool>)predispatch.Invoke(game,[stream,session,opcode,Array.Empty<byte>()])!)throw new InvalidDataException("Source whitelist mismatch");
                 await Step(42,[0xff,0,1]);
                 if(session.Phase!="Town"||session.DungeonId!=0||session.MapId!=0||!session.NeedTownAvatarResend||!session.TownAvatarRefreshPending)throw new InvalidDataException("Preview return runtime mismatch");
-                cases.Add(new{Variant=variant,Settings=settings,BeforeDocuments=beforeDocuments,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),PhysicalBefore=seed,Sibling=siblingSeed,BeforeGlobals=beforeWorld,BeforeRevision=beforeRevision,SelectionBody=selectionBody,SelectionFrames=selection,Steps=steps,Final=Physical(preview,row.Id),FinalWorld=World(preview),FinalRevision=Revision(preview)});
+                var final=Physical(preview,row.Id);var finalWorld=World(preview);var finalRevision=Revision(preview);var finalDocs=Documents(preview);
+                byte[][]? rejoinFrames=null,restartFrames=null;JsonElement? rejoinPhysical=null,restartPhysical=null;object[]? rejoinDocs=null,restartDocs=null;
+                if(variant==3)
+                {
+                    // Client relogin is a new session on the same live master-open
+                    // world. No activity window or reward operation is issued.
+                    session.Stream=null;unregister.Invoke(game,[session]);
+                    using var nextStream=new MemoryStream();
+                    var next=new GameSession{Authed=true,Account=row.AccountId,Roster=fixture.Store.ListCharacters(row.AccountId),Phase="Roster",Stream=nextStream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+                    try{
+                        await (Task)dispatch.Invoke(game,[nextStream,next,"career-preview-rejoin",(ushort)4,BitConverter.GetBytes(checked((ushort)next.Roster.FindIndex(role=>role.Id==row.Id)))])!;
+                        if(next.Phase!="Town"||next.Selected?.Id!=row.Id)throw new InvalidDataException("Actual source active relogin");
+                        rejoinFrames=await Frames(nextStream);rejoinPhysical=Physical(preview,row.Id);rejoinDocs=Documents(preview);
+                    }finally{next.Stream=null;unregister.Invoke(game,[next]);}
+                    // Reopen the authoritative SQL store and GameServer rather
+                    // than copying/reseeding the world. This is the source
+                    // persisted-server relogin counterpart.
+                    var reopened=new CharStore(fixture.Config,log,Path.Combine(Path.GetDirectoryName(output)!,"career-preview"));
+                    var restarted=new GameServer(fixture.Config,reopened,log,new AuthPending());
+                    if(!ActivityControl.VisibleEventIds(restarted.Activities.Read()).Contains((ushort)389))throw new InvalidDataException("Source master activity did not persist");
+                    using var restartStream=new MemoryStream();
+                    var reloaded=new GameSession{Authed=true,Account=row.AccountId,Roster=reopened.ListCharacters(row.AccountId),Phase="Roster",Stream=restartStream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+                    try{
+                        await (Task)dispatch.Invoke(restarted,[restartStream,reloaded,"career-preview-server-restart",(ushort)4,BitConverter.GetBytes(checked((ushort)reloaded.Roster.FindIndex(role=>role.Id==row.Id)))])!;
+                        if(reloaded.Phase!="Town"||reloaded.Selected?.Id!=row.Id)throw new InvalidDataException("Actual source persisted active restart");
+                        restartFrames=await Frames(restartStream);restartPhysical=Physical(preview,row.Id);restartDocs=Documents(preview);
+                    }finally{reloaded.Stream=null;unregister.Invoke(restarted,[reloaded]);}
+                }
+                cases.Add(new{Variant=variant,Settings=settings,BeforeDocuments=beforeDocuments,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),PhysicalBefore=seed,Sibling=siblingSeed,BeforeGlobals=beforeWorld,BeforeRevision=beforeRevision,SelectionBody=selectionBody,SelectionFrames=selection,Steps=steps,Final=final,FinalWorld=finalWorld,FinalRevision=finalRevision,FinalDocuments=finalDocs,RejoinFrames=rejoinFrames,RejoinPhysical=rejoinPhysical,RejoinDocuments=rejoinDocs,RestartFrames=restartFrames,RestartPhysical=restartPhysical,RestartDocuments=restartDocs});
             }
             finally{session.Stream=null;unregister.Invoke(game,[session]);}
         }
