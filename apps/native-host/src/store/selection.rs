@@ -48,9 +48,12 @@ fn physical_fixed_row(
         return Ok(row.clone());
     }
     let mut state = row.state()?;
-    if state.get("inventory").is_none_or(Value::is_null) {
-        state["inventory"] = serde_json::json!([]);
+    if !state.get("inventory").is_none_or(Value::is_null) {
+        // Already canonical physical arrays survive Source's transient insert
+        // and strip unchanged. Preserve their raw JSON to avoid extra UPDATEs.
+        return Ok(row.clone());
     }
+    state["inventory"] = serde_json::json!([]);
     let mut physical = row.clone();
     physical.state_json = state.to_string();
     Ok(physical)
