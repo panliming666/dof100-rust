@@ -1,0 +1,356 @@
+//! First-load elite binding and the trace-run deployment observation.
+use crate::{
+    adventure_account::{account_challenges, normalized_account},
+    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+};
+use dof100_domain::FatigueDay;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+#[derive(Clone, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct EliteMember {
+    pub character: i32,
+    pub skills: Option<Vec<i32>>,
+}
+#[derive(Clone, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct EliteParty {
+    pub group: i32,
+    pub members: Option<Vec<Option<EliteMember>>>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase")]
+pub struct DarkDeployment {
+    pub floor: i32,
+    pub source_dungeon: u32,
+    pub first_map: u32,
+    pub character: i32,
+    pub checked_deployment: bool,
+    pub deployed: Option<EliteParty>,
+}
+pub struct EliteDeploymentContext<'a> {
+    pub account: &'a str,
+    pub dungeon_id: u32,
+    pub map_id: u32,
+    pub elite_owner: i32,
+    pub party_id: u32,
+    /// The source SoloRaidSquad result, including real paid admission identity.
+    pub solo_raid_squad: bool,
+    pub loaded: Option<&'a EliteParty>,
+    pub dark: Option<&'a DarkDeployment>,
+}
+pub struct EliteDeploymentPlan {
+    pub globals: Value,
+    pub changed: bool,
+    pub dark: Option<DarkDeployment>,
+}
+pub fn group_of(dungeon: u32) -> i32 {
+    match dungeon {
+        9650 | 100000342 | 100000548 | 400000897..=400000916 => 1,
+        100000447..=100000476 | 100000527 | 400001556..=400001560 => 2,
+        _ => 0,
+    }
+}
+fn grow(row: &CharacterRecord) -> Result<u8, StoreError> {
+    let state = row.state()?;
+    let mut grow = state
+        .get("grow_type")
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|v| u8::try_from(v).ok())
+        .ok_or_else(invalid)?;
+    if matches!(row.job, 9 | 10) && grow & 15 == 1 {
+        grow &= 0xf0;
+    }
+    Ok(grow)
+}
+pub fn career_key(row: &CharacterRecord) -> Result<i32, StoreError> {
+    let branch = if matches!(row.job, 9 | 10) {
+        1
+    } else {
+        grow(row)? & 15
+    };
+    Ok(i32::from(row.job) * 16 + i32::from(branch))
+}
+pub fn eligible_key(row: &CharacterRecord) -> Result<Option<i32>, StoreError> {
+    const FLAGS: [u8; 16] = [62, 30, 62, 62, 30, 30, 30, 30, 62, 2, 2, 62, 30, 30, 30, 30];
+    if row.level != 100 || usize::from(row.job) >= FLAGS.len() {
+        return Ok(None);
+    }
+    let grow = grow(row)?;
+    let branch = if matches!(row.job, 9 | 10) {
+        1
+    } else {
+        grow & 15
+    };
+    Ok((matches!(grow >> 4 & 7, 2 | 3)
+        && i32::from(FLAGS[usize::from(row.job)]) & (1 << branch) != 0)
+        .then_some(i32::from(row.job) * 16 + i32::from(branch)))
+}
+fn decimal_key(key: &str) -> Result<i32, StoreError> {
+    let digits = key.strip_prefix('-').unwrap_or(key);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    key.parse().map_err(|_| invalid())
+}
+fn pairs<T: DeserializeOwned>(value: Option<&Value>) -> Result<Option<Vec<(i32, T)>>, StoreError> {
+    let Some(value) = value else {
+        return Ok(Some(Vec::new()));
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let mut rows: Vec<(i32, T)> = Vec::new();
+    for (key, value) in value.as_object().ok_or_else(invalid)? {
+        let key = decimal_key(key)?;
+        let value = serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+        if let Some(prior) = rows.iter_mut().find(|p| p.0 == key) {
+            prior.1 = value;
+        } else {
+            rows.push((key, value));
+        }
+    }
+    Ok(Some(rows))
+}
+struct Selections {
+    groups: Option<Vec<(i32, Option<EliteParty>)>>,
+    day: i32,
+    deployed: Option<Vec<(i32, i32)>>,
+}
+impl Selections {
+    fn read(raw: Option<&Value>, today: i32) -> Result<Self, StoreError> {
+        let text = raw
+            .filter(|v| !v.is_null())
+            .map_or(Ok(""), |v| v.as_str().ok_or_else(invalid))?;
+        let mut root = if text.is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(text).map_err(|_| invalid())?
+        };
+        if root.is_null() {
+            root = json!({});
+        }
+        root.as_object().ok_or_else(invalid)?;
+        let mut state = Self {
+            groups: pairs(root.get("Groups"))?,
+            day: root
+                .get("Day")
+                .map_or(Some(0), Value::as_i64)
+                .and_then(|v| i32::try_from(v).ok())
+                .ok_or_else(invalid)?,
+            deployed: pairs(root.get("Deployed"))?,
+        };
+        if state.day < today {
+            state.day = today;
+            state.deployed.as_mut().ok_or_else(invalid)?.clear();
+        }
+        Ok(state)
+    }
+    fn serialize(&self) -> Result<String, StoreError> {
+        fn map<T: Serialize>(rows: &Option<Vec<(i32, T)>>) -> Result<Value, StoreError> {
+            let Some(rows) = rows else {
+                return Ok(Value::Null);
+            };
+            let mut map = Map::new();
+            for (key, value) in rows {
+                map.insert(
+                    key.to_string(),
+                    serde_json::to_value(value).map_err(|_| invalid())?,
+                );
+            }
+            Ok(Value::Object(map))
+        }
+        Ok(
+            json!({"Groups":map(&self.groups)?,"Day":self.day,"Deployed":map(&self.deployed)?})
+                .to_string(),
+        )
+    }
+    fn visible(&self, candidates: &BTreeMap<i32, i32>) -> Result<Vec<EliteParty>, StoreError> {
+        let mut parties = Vec::new();
+        let mut used = BTreeSet::new();
+        let groups = self.groups.as_ref().ok_or_else(invalid)?;
+        for group in 1..=2 {
+            let mut members = vec![None; 3];
+            let mut jobs = BTreeSet::new();
+            if let Some((_, saved)) = groups.iter().find(|p| p.0 == group) {
+                let saved = saved.as_ref().ok_or_else(invalid)?;
+                let saved = saved.members.as_ref().ok_or_else(invalid)?;
+                for (index, member) in saved.iter().take(3).enumerate() {
+                    let Some(member) = member else {
+                        continue;
+                    };
+                    let Some(&job) = candidates.get(&member.character) else {
+                        continue;
+                    };
+                    let deployed = self
+                        .deployed
+                        .as_ref()
+                        .ok_or_else(invalid)?
+                        .iter()
+                        .find(|p| p.0 == member.character)
+                        .map_or(group, |p| p.1);
+                    if deployed != group || used.contains(&member.character) || !jobs.insert(job) {
+                        continue;
+                    }
+                    used.insert(member.character);
+                    members[index] = Some(member.clone());
+                }
+            }
+            parties.push(EliteParty {
+                group,
+                members: Some(members),
+            });
+        }
+        Ok(parties)
+    }
+}
+fn same_deployment(saved: Option<&EliteParty>, current: Option<&EliteParty>) -> bool {
+    let (Some(saved), Some(current)) = (saved, current) else {
+        return false;
+    };
+    let (Some(saved_members), Some(current_members)) = (&saved.members, &current.members) else {
+        return false;
+    };
+    saved.group == 1
+        && current.group == 1
+        && saved_members.len() == 3
+        && current_members.len() == 3
+        && saved_members.iter().all(Option::is_some)
+        && saved_members
+            .iter()
+            .map(|m| m.as_ref().map_or(0, |m| m.character))
+            .eq(current_members
+                .iter()
+                .map(|m| m.as_ref().map_or(0, |m| m.character)))
+}
+fn observe(
+    context: &EliteDeploymentContext<'_>,
+    owner: Option<&CharacterRecord>,
+    validated: Option<&EliteParty>,
+) -> Option<DarkDeployment> {
+    context.dark.map(|source| {
+        let mut next = source.clone();
+        if next.floor != 0 || next.source_dungeon != 9650 {
+            return next;
+        }
+        if !next.checked_deployment {
+            next.checked_deployment = true;
+            if context.map_id == next.first_map
+                && owner.is_some_and(|r| i32::from(r.id) == next.character)
+            {
+                next.deployed = validated.cloned();
+            }
+        }
+        if !same_deployment(next.deployed.as_ref(), validated) {
+            next.deployed = None;
+        }
+        next
+    })
+}
+/// Only the C37 first-load caller invokes this hook. A preset alone does not
+/// establish loading, and an old service day alone is not a persisted write.
+pub fn plan_elite_deployment(
+    snapshot: &NativeAccountSnapshot,
+    owner: Option<&CharacterRecord>,
+    context: &EliteDeploymentContext<'_>,
+    now: i64,
+) -> Result<EliteDeploymentPlan, StoreError> {
+    let group = group_of(context.dungeon_id);
+    let mut result = EliteDeploymentPlan {
+        globals: snapshot.globals.clone(),
+        changed: false,
+        dark: None,
+    };
+    let valid = group != 0
+        && context.loaded.is_some_and(|loaded| loaded.group == group)
+        && owner.is_some_and(|owner| {
+            owner.account_id == context.account
+                && owner.account_id == snapshot.account.id
+                && context.elite_owner == i32::from(owner.id)
+        })
+        && (context.party_id == 0 || context.solo_raid_squad);
+    if !valid {
+        result.dark = observe(context, owner, None);
+        return Ok(result);
+    }
+    let owner = owner.ok_or_else(invalid)?;
+    let loaded = context.loaded.ok_or_else(invalid)?;
+    let accounts = snapshot.globals.get("AdventureAccounts");
+    if accounts.is_some_and(|v| !v.is_object()) {
+        return Err(invalid());
+    }
+    let previous = accounts
+        .and_then(|accounts| accounts.get(&owner.account_id))
+        .filter(|v| !v.is_null());
+    let mut account = normalized_account(previous, now)?;
+    let today = i32::try_from(FatigueDay::from_unix_seconds(now).ordinal() + 719_162)
+        .map_err(|_| invalid())?;
+    let mut state = Selections::read(account.get("EliteState"), today)?;
+    let mut candidates = BTreeMap::new();
+    for row in snapshot
+        .characters
+        .iter()
+        .filter(|r| r.account_id == owner.account_id)
+    {
+        if let Some(key) = eligible_key(row)?
+            && candidates.insert(i32::from(row.id), key).is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    let visible = state.visible(&candidates)?;
+    let saved = &visible[group as usize - 1];
+    let mut present = 0;
+    for (index, member) in saved
+        .members
+        .as_ref()
+        .ok_or_else(invalid)?
+        .iter()
+        .enumerate()
+    {
+        let Some(member) = member else {
+            continue;
+        };
+        let loaded_member = loaded
+            .members
+            .as_ref()
+            .ok_or_else(invalid)?
+            .get(index)
+            .ok_or_else(invalid)?
+            .as_ref();
+        if loaded_member.is_none_or(|m| m.character != member.character)
+            || candidates[&member.character] == career_key(owner)?
+        {
+            continue;
+        }
+        if member.character != i32::from(owner.id) {
+            present += 1;
+        }
+        let deployed = state.deployed.as_mut().ok_or_else(invalid)?;
+        if !deployed.iter().any(|p| p.0 == member.character) {
+            deployed.push((member.character, group));
+            result.changed = true;
+        }
+    }
+    if result.changed {
+        account["EliteState"] = json!(state.serialize()?);
+        account = account_challenges(previous, &account, now)?;
+        let globals = result.globals.as_object_mut().ok_or_else(invalid)?;
+        let accounts = globals
+            .entry("AdventureAccounts")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(invalid)?;
+        accounts.insert(owner.account_id.clone(), account);
+    }
+    result.dark = observe(
+        context,
+        Some(owner),
+        (group == 1 && present == 3).then_some(loaded),
+    );
+    Ok(result)
+}
