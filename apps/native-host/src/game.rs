@@ -1220,6 +1220,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             match packet.key.opcode {
+                20 => {
+                    if let Some(order) = crate::personal_cargo_sort::request(&packet.body)
+                        && let Some(result) = crate::personal_cargo_sort::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &session.room_runtime.phase,
+                            order,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                    {
+                        if let Some(saved) = result.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.roster = saved.snapshot.characters;
+                        }
+                        for response in result.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: response.class,
+                                    opcode: response.opcode,
+                                },
+                                &response.body,
+                                response.compressed,
+                            )?;
+                        }
+                    }
+                }
                 71 | 72 if session.selected.is_none() => {
                     for packet in
                         crate::ordinary3_cards::unselected_packets(packet.key.opcode).map_err(db)?

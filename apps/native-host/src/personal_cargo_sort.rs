@@ -1,0 +1,470 @@
+//! C20 original personal-cargo ordering, with explicit scoped source-known
+//! material compaction and metadata/expiry movement over canonical cargo keys.
+use crate::{
+    personal_cargo::{cargo_capacity, personal_cargo_body, rows},
+    store::{
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
+    },
+    town_entry::EntryPacket,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    sync::OnceLock,
+};
+
+type ItemStack = (i32, i64, i64);
+type Mapping = Vec<(i32, i32)>;
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+fn redirect_material(item: i64) -> bool {
+    matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156)
+}
+fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
+    let name = if cargo {
+        "personal_cargo_items"
+    } else {
+        "inventory"
+    };
+    let Some(rows) = state[name].as_array() else {
+        return false;
+    };
+    let mut found = 0;
+    for r in rows {
+        let Some(a) = r.as_array() else {
+            continue;
+        };
+        if a.first().and_then(Value::as_i64) != Some(i64::from(stack.0)) {
+            continue;
+        }
+        if a.len() != 3 || a[1].as_i64() != Some(stack.1) || a[2].as_i64() != Some(stack.2) {
+            return false;
+        }
+        found += 1;
+    }
+    found == 1
+}
+fn slot_evidence(state: &Value, key: i32) -> bool {
+    fn same(text: &str, key: i32) -> bool {
+        !text.is_empty()
+            && text.bytes().all(|b| b.is_ascii_digit())
+            && text.parse::<i32>().ok() == Some(key)
+    }
+    fn nested(value: &Value, key: i32) -> bool {
+        match value {
+            Value::Object(map) => map.iter().any(|(k, v)| same(k, key) || nested(v, key)),
+            Value::Array(rows) => rows.iter().any(|r| nested(r, key)),
+            _ => {
+                value.as_i64() == Some(i64::from(key))
+                    || value.as_str().is_some_and(|s| same(s, key))
+            }
+        }
+    }
+    state.as_object().is_none_or(|root| {
+        root.iter().any(|(name, value)| {
+            !matches!(
+                name.as_str(),
+                "inventory"
+                    | "personal_cargo_items"
+                    | "skills"
+                    | "equipment"
+                    | "avatar_inventory"
+                    | "talisman_inventory"
+                    | "pet_inventory"
+                    | "accepted_quests"
+                    | "completed_quests"
+            ) && (same(name, key) || (value.is_array() || value.is_object()) && nested(value, key))
+        })
+    })
+}
+fn unmapped(state: &Value, cargo: bool) -> bool {
+    state.as_object().is_none_or(|root| {
+        root.keys().any(|name| {
+            if matches!(
+                name.as_str(),
+                "inventory"
+                    | "inventory_expansion_stage"
+                    | "inventory_locks"
+                    | "personal_cargo_items"
+                    | "personal_cargo_expansion_stage"
+                    | "avatar_inventory"
+                    | "talisman_inventory"
+                    | "pet_inventory"
+            ) || crate::account_cargo::stamp_fields().contains(&name.as_str())
+            {
+                return false;
+            }
+            let name = name.to_ascii_lowercase();
+            name.contains("unknown_slot")
+                || name.ends_with("_slot_metadata")
+                || (cargo && name.contains("personal_cargo"))
+                || (!cargo && (name.starts_with("inventory_") || name.starts_with("bag_")))
+        })
+    })
+}
+fn redirect_safe(state: &Value, cargo: bool, stack: ItemStack) -> bool {
+    let key = if cargo { 131072 + stack.0 } else { stack.0 };
+    redirect_material(stack.1)
+        && stack.2 > 0
+        && stack.2 <= i64::from(i32::MAX)
+        && cargo
+        && !unmapped(state, cargo)
+        && !crate::tutorial_flags::locked(state, key)
+        && exact_triple(state, cargo, stack)
+        && !slot_evidence(state, key)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Kinds {
+    equipment: BTreeSet<u32>,
+}
+fn supported(item: i64) -> bool {
+    // These are actual source categories or explicit dated/gear families
+    // excluded from PlainSortMaterial. Unknown ordinary IDs must not silently
+    // use a generic stack rule that could change merge semantics.
+    if redirect_material(item)
+        || matches!(item, 1065 | 3610 | 3619 | 6002 | 6004)
+        || crate::period_inventory::classify(item) != 0
+    {
+        return true;
+    }
+    static KINDS: OnceLock<Kinds> = OnceLock::new();
+    let catalog = KINDS.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../resources/native-entry/mailbox-item-kinds.json"
+        ))
+        .expect("pinned equipment catalog")
+    });
+    u32::try_from(item).ok().is_some_and(|item| {
+        catalog.equipment.contains(&item)
+            || matches!(item / 1_000_000, 100 | 101 | 102 | 104 | 106 | 108 | 109)
+    })
+}
+fn map_rows(state: &Value, items: &[ItemStack], capacity: i32) -> Result<Mapping, StoreError> {
+    let mut available = (0..capacity)
+        .filter(|slot| !crate::tutorial_flags::locked(state, 131072 + slot))
+        .collect::<VecDeque<_>>();
+    items
+        .iter()
+        .map(|r| {
+            let source = 131072 + r.0;
+            let dest = if crate::tutorial_flags::locked(state, source) {
+                source
+            } else {
+                131072 + available.pop_front().ok_or_else(invalid)?
+            };
+            Ok((source, dest))
+        })
+        .collect()
+}
+fn dest(mapping: &Mapping, key: i32) -> Result<i32, StoreError> {
+    mapping
+        .iter()
+        .find(|(from, _)| *from == key)
+        .map(|(_, to)| *to)
+        .ok_or_else(invalid)
+}
+fn compact_plain(state: &Value, ordered: &[ItemStack]) -> (Vec<ItemStack>, bool) {
+    if unmapped(state, true) {
+        return (ordered.to_vec(), false);
+    }
+    let safe = ordered
+        .iter()
+        .copied()
+        .filter(|r| redirect_safe(state, true, *r))
+        .map(|r| r.0)
+        .collect::<BTreeSet<_>>();
+    if safe.len() < 2 {
+        return (ordered.to_vec(), false);
+    }
+    let mut compact: Vec<ItemStack> = Vec::new();
+    let mut merged = false;
+    for &raw in ordered {
+        let mut item = raw;
+        if let Some(prev) = compact.last_mut()
+            && prev.1 == item.1
+            && safe.contains(&prev.0)
+            && safe.contains(&item.0)
+        {
+            let space = i64::from(i32::MAX) - prev.2;
+            if space > 0 {
+                let quantity = space.min(item.2);
+                prev.2 += quantity;
+                item.2 -= quantity;
+                merged = true;
+            }
+        }
+        if item.2 > 0 {
+            compact.push(item);
+        }
+    }
+    if merged {
+        (compact, true)
+    } else {
+        (ordered.to_vec(), false)
+    }
+}
+fn safe_compacted(
+    state: &Value,
+    ordered: &[ItemStack],
+    compact: &[ItemStack],
+    prior: &Mapping,
+    next: &Mapping,
+) -> Result<bool, StoreError> {
+    for item in compact {
+        let from = 131072 + item.0;
+        let to = dest(next, from)?;
+        let old = ordered.iter().find(|r| r.0 == item.0).ok_or_else(invalid)?;
+        if (old.2 != item.2 || to != dest(prior, from)?)
+            && (slot_evidence(state, from) || slot_evidence(state, to))
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+fn move_attributes(
+    original: &Value,
+    next: &mut Value,
+    mapping: &Mapping,
+) -> Result<(), StoreError> {
+    // Source ClearBagPosition only moves the four known craft maps. Cargo
+    // canonical slots are distinct from worn positions, so no worn rehome.
+    for &(_, target) in mapping {
+        if mapping.iter().any(|(source, _)| *source == target) {
+            continue;
+        }
+        for key in [
+            "unsealed",
+            "durability",
+            "equipment_craft",
+            "change_ability",
+        ] {
+            let Some(map) = next.get_mut(key).filter(|v| !v.is_null()) else {
+                continue;
+            };
+            let map = map.as_object_mut().ok_or_else(invalid)?;
+            let target = target.to_string();
+            if map.get(&target).is_some_and(|v| !v.is_null()) {
+                map.remove(&target);
+            }
+        }
+    }
+    for key in [
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+    ] {
+        let Some(map) = next.get_mut(key).filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let map = map.as_object_mut().ok_or_else(invalid)?;
+        let values = mapping
+            .iter()
+            .map(|(source, _)| {
+                map.get(&source.to_string())
+                    .filter(|v| !v.is_null())
+                    .cloned()
+            })
+            .collect::<Vec<_>>();
+        for (source, _) in mapping {
+            map.remove(&source.to_string());
+        }
+        for ((_, target), value) in mapping.iter().zip(values) {
+            if let Some(v) = value {
+                map.insert(target.to_string(), v);
+            }
+        }
+    }
+    if original.get("adventure_item_expiry").is_some()
+        || next.get("adventure_item_expiry").is_some()
+    {
+        if next.get("adventure_item_expiry").is_none_or(Value::is_null) {
+            next["adventure_item_expiry"] = json!({});
+        }
+        let map = next["adventure_item_expiry"]
+            .as_object_mut()
+            .ok_or_else(invalid)?;
+        for (source, _) in mapping {
+            map.remove(&source.to_string());
+        }
+        for (source, target) in mapping {
+            if let Some(value) = original["adventure_item_expiry"]
+                .get(source.to_string())
+                .filter(|v| !v.is_null())
+            {
+                map.insert(target.to_string(), value.clone());
+            } else {
+                map.remove(&target.to_string());
+            }
+        }
+        if map.is_empty() {
+            next.as_object_mut()
+                .ok_or_else(invalid)?
+                .remove("adventure_item_expiry");
+        }
+    }
+    Ok(())
+}
+pub enum Plan {
+    Unsupported,
+    Rejected,
+    NoChange,
+    Save(CharacterRecord),
+}
+pub fn plan(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    order: u32,
+    now: i64,
+) -> Result<Plan, StoreError> {
+    if order != 0 {
+        return Ok(Plan::Rejected);
+    }
+    let state = crate::selection_switch::commit_view(snapshot, row)?;
+    let mut ordered = rows(&state, now)?;
+    let capacity = i32::from(cargo_capacity(&state));
+    if ordered.len() > capacity as usize
+        || ordered.iter().any(|r| r.0 < 0 || r.0 >= capacity)
+        || ordered.iter().map(|r| r.0).collect::<BTreeSet<_>>().len() != ordered.len()
+    {
+        return Ok(Plan::Rejected);
+    }
+    if ordered.iter().any(|r| !supported(r.1)) {
+        return Ok(Plan::Unsupported);
+    }
+    ordered.sort_by_key(|r| (r.1, r.0));
+    let prior = map_rows(&state, &ordered, capacity)?;
+    let (mut compact, mut merged) = compact_plain(&state, &ordered);
+    let mut mapping = if merged {
+        map_rows(&state, &compact, capacity)?
+    } else {
+        prior.clone()
+    };
+    if merged && !safe_compacted(&state, &ordered, &compact, &prior, &mapping)? {
+        merged = false;
+        compact = ordered;
+        mapping = prior;
+    }
+    if !merged && mapping.iter().all(|(from, to)| from == to) {
+        return Ok(Plan::NoChange);
+    }
+    let mapped = compact
+        .iter()
+        .map(|r| Ok((dest(&mapping, 131072 + r.0)? - 131072, r.1, r.2)))
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    let mut next = state.clone();
+    next["personal_cargo_items"] = json!(mapped);
+    if move_attributes(&state, &mut next, &mapping).is_err() {
+        return Ok(Plan::Rejected);
+    }
+    Ok(Plan::Save(crate::ordinary3_pickup::commit_candidate(
+        snapshot, row, next, now,
+    )?))
+}
+fn sort_field(body: &[u8], at: &mut usize, tag: u8) -> Option<u32> {
+    if *body.get(*at)? != tag {
+        return None;
+    }
+    *at += 1;
+    let mut result = 0u32;
+    for shift in [0, 7, 14, 21, 28] {
+        let x = *body.get(*at)?;
+        *at += 1;
+        if shift == 28 && x > 15 {
+            return None;
+        }
+        result |= u32::from(x & 127) << shift;
+        if x < 128 {
+            return Some(result);
+        }
+    }
+    None
+}
+/// A recognized list-2 request can fail after its list field. Other sorting
+/// lists are outside this module; do not pretend they have been implemented.
+pub fn request(body: &[u8]) -> Option<Option<u32>> {
+    if !(10..=22).contains(&body.len())
+        || u32::from_le_bytes(body[..4].try_into().ok()?) as usize != body.len() - 4
+    {
+        return None;
+    }
+    let mut at = 4;
+    if sort_field(body, &mut at, 16) != Some(2) {
+        return None;
+    }
+    if sort_field(body, &mut at, 24).is_none() {
+        return Some(None);
+    }
+    let order = sort_field(body, &mut at, 32);
+    Some(order.filter(|_| at == body.len()))
+}
+pub struct SortResult {
+    pub prepared: Option<PreparedSessionCommand>,
+    pub packets: Vec<EntryPacket>,
+}
+fn ack(ok: bool) -> EntryPacket {
+    let mut body = vec![u8::from(ok)];
+    if !ok {
+        body.extend(0u16.to_le_bytes());
+    }
+    body.extend(4u32.to_le_bytes());
+    body.extend([8, 2, 16, 0]);
+    EntryPacket {
+        class: 1,
+        opcode: 20,
+        body,
+        compressed: false,
+    }
+}
+pub fn execute(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    phase: &str,
+    order: Option<u32>,
+    now: i64,
+) -> Result<Option<SortResult>, StoreError> {
+    let reject = || SortResult {
+        prepared: None,
+        packets: vec![ack(false)],
+    };
+    let (Some(row), Some(order)) = (selected, order) else {
+        return Ok(Some(reject()));
+    };
+    if phase != "Town" {
+        return Ok(Some(reject()));
+    }
+    let snapshot = store.account_snapshot(&row.account_id)?;
+    let Some(current) = snapshot.characters.iter().find(|r| *r == row) else {
+        return Ok(Some(reject()));
+    };
+    let prepared = match plan(&snapshot, current, order, now)? {
+        Plan::Unsupported => return Ok(None),
+        Plan::Rejected => return Ok(Some(reject())),
+        Plan::NoChange => None,
+        Plan::Save(candidate) => {
+            match store.save_native_world_stage(&snapshot, &candidate, &snapshot.globals, true) {
+                Ok(saved) => Some(saved),
+                Err(_) => return Ok(Some(reject())),
+            }
+        }
+    };
+    let row = prepared.as_ref().map_or(current, |r| &r.character);
+    let body = personal_cargo_body(row, now)?;
+    Ok(Some(SortResult {
+        prepared,
+        packets: vec![
+            EntryPacket {
+                class: 0,
+                opcode: 13,
+                body,
+                compressed: false,
+            },
+            ack(true),
+        ],
+    }))
+}
