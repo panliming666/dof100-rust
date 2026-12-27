@@ -73,3 +73,65 @@ pub(crate) fn receipt(
     }
     Ok(())
 }
+
+/// Construct the original post-commit response from the actual committed
+/// auction document, not from a client-supplied gift or a speculative plan.
+pub fn committed_notifications(
+    document: &serde_json::Value,
+    row: &CharacterRecord,
+    now: i64,
+    points: i32,
+    total: i32,
+    letters: &[(i64, i32)],
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let mut out = Vec::new();
+    let mailed = !letters.is_empty();
+    if mailed {
+        out.push(crate::ordinary3_cards::unread_mail(document, row, now)?);
+        receipt(&mut out, row, letters)?;
+    }
+    crate::mailbox_commands::activity(
+        &mut out,
+        &format!("阿拉德流浪之旅 · 探索度 +{points}，累计{total}。"),
+        !mailed,
+    )?;
+    Ok(out)
+}
+
+/// The original AlarmMailboxAsync catches its N99 failure. A failed transport
+/// stays failed; the very next direct receipt send is still attempted and
+/// terminates the dispatch. All other writes propagate the first failure.
+pub fn publish_claim_prefix(
+    notifications: Vec<EntryPacket>,
+    request: &[u8],
+    ok: bool,
+    mut send: impl FnMut(&EntryPacket) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if request.len() < 4 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "journey event id",
+        ));
+    }
+    for packet in notifications {
+        if packet.class == 0 && packet.opcode == 99 {
+            let _ = send(&packet);
+        } else {
+            send(&packet)?;
+        }
+    }
+    let mut reply = vec![0; if ok { 45 } else { 7 }];
+    if ok {
+        reply[0] = 1;
+        reply[1..5].copy_from_slice(&request[..4]);
+    } else {
+        reply[1..3].copy_from_slice(&19u16.to_le_bytes());
+        reply[3..7].copy_from_slice(&request[..4]);
+    }
+    send(&EntryPacket {
+        class: 1,
+        opcode: 680,
+        body: reply,
+        compressed: false,
+    })
+}

@@ -32,7 +32,7 @@ pub mod guild;
 pub mod guild_packets;
 pub mod inventory;
 pub mod journey;
-mod journey_rewards;
+pub mod journey_rewards;
 pub mod journey_schedule;
 pub mod mailbox;
 pub mod mailbox_commands;

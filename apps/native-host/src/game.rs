@@ -1892,35 +1892,18 @@ fn journey_claim(
                             // Commit and adopt before any alarm, receipt or ACK.
                             // Source leaves its previous view until the final window.
                             *cache = Some(saved);
-                            let mailed = !plan.letters.is_empty();
-                            if mailed {
-                                notifications.push(
-                                    crate::ordinary3_cards::unread_mail(
-                                        cache
-                                            .as_ref()
-                                            .and_then(|d| d.document.as_ref())
-                                            .ok_or_else(|| {
-                                                io::Error::other("committed auction document")
-                                            })?,
-                                        row,
-                                        (now / 1000) as i64,
-                                    )
-                                    .map_err(db)?,
-                                );
-                                crate::journey_rewards::receipt(
-                                    &mut notifications,
-                                    row,
-                                    &plan.letters,
-                                )
-                                .map_err(db)?;
-                            }
-                            crate::mailbox_commands::activity(
-                                &mut notifications,
-                                &format!(
-                                    "阿拉德流浪之旅 · 探索度 +{}，累计{}。",
-                                    plan.points, plan.total
-                                ),
-                                !mailed,
+                            notifications = crate::journey_rewards::committed_notifications(
+                                cache
+                                    .as_ref()
+                                    .and_then(|d| d.document.as_ref())
+                                    .ok_or_else(|| {
+                                        io::Error::other("committed auction document")
+                                    })?,
+                                row,
+                                (now / 1000) as i64,
+                                plan.points,
+                                plan.total,
+                                &plan.letters,
                             )
                             .map_err(db)?;
                             ok = true;
@@ -1954,7 +1937,7 @@ fn journey_claim(
         };
         crate::mailbox_commands::activity(&mut notifications, reason, true).map_err(db)?;
     }
-    for packet in notifications {
+    crate::journey_rewards::publish_claim_prefix(notifications, body, ok, |packet| {
         writer.write_packet(
             MessageKey {
                 class: packet.class,
@@ -1962,17 +1945,8 @@ fn journey_claim(
             },
             &packet.body,
             packet.compressed,
-        )?;
-    }
-    let mut reply = vec![0; if ok { 45 } else { 7 }];
-    if ok {
-        reply[0] = 1;
-        reply[1..5].copy_from_slice(&body[..4]);
-    } else {
-        reply[1..3].copy_from_slice(&19u16.to_le_bytes());
-        reply[3..7].copy_from_slice(&body[..4]);
-    }
-    send(writer, 1, 680, &reply)?;
+        )
+    })?;
     if open {
         journey_publish(writer, session, services, now)?;
     }
