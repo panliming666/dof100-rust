@@ -669,6 +669,93 @@ fn write_skills(state: &mut Value, skills: &[LearnedSkill], spent: i64) {
     state["sp_spent"] = json!(spent.max(0));
 }
 
+fn completion_slot_bits() -> Result<&'static BTreeMap<u32, i32>, StoreError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Catalog {
+        schema: u8,
+        commit: String,
+        rows: Vec<Slot>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Slot {
+        id: u32,
+        equip_slot_bit: i32,
+    }
+    static BITS: OnceLock<Result<BTreeMap<u32, i32>, StoreError>> = OnceLock::new();
+    BITS.get_or_init(|| {
+        let catalog: Catalog = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/quest-catalog.json"
+        ))
+        .map_err(|_| invalid())?;
+        if catalog.schema != 1 || catalog.commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f" {
+            return Err(invalid());
+        }
+        let bits = catalog
+            .rows
+            .into_iter()
+            .filter(|row| matches!(row.id, 649 | 650 | 2636))
+            .map(|row| (row.id, row.equip_slot_bit))
+            .collect::<BTreeMap<_, _>>();
+        if bits.len() != 3 {
+            return Err(invalid());
+        }
+        Ok(bits)
+    })
+    .as_ref()
+    .map_err(|error| *error)
+}
+
+/// Source ReconcileCompletionTickets: retain actual completion receipts and
+/// grant current-career floors without repeating selection-time skill refunds.
+pub fn reconcile_completion(row: &CharacterRecord) -> Result<CharacterRecord, StoreError> {
+    let mut state = row.state()?;
+    state.as_object().ok_or_else(invalid)?;
+    let complete = crate::quests::ids(&state, "completed_quests")?;
+    let mut excluded = complete.iter().copied().collect::<BTreeSet<_>>();
+    let accepted = crate::quests::accepted_ids(&state)?
+        .into_iter()
+        .filter(|id| excluded.insert(*id))
+        .collect::<Vec<_>>();
+    let before_slots = state
+        .get("ex_equip_slot_stat")
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .unwrap_or(0);
+    let mut slots = before_slots;
+    for (&terminal, &bit) in completion_slot_bits()? {
+        if complete.contains(&terminal) {
+            slots |= bit;
+        }
+    }
+    let mut grow = state.get("grow_type").map_or(Ok(0), |value| {
+        value
+            .as_u64()
+            .and_then(|value| u8::try_from(value).ok())
+            .ok_or_else(invalid)
+    })?;
+    if matches!(row.job, 9 | 10) && grow & 15 == 1 {
+        grow &= 0xf0;
+    }
+    let catalog = ReconcileCatalog::pinned()?;
+    let mut skills = stored(&state);
+    if skills.is_empty() {
+        skills = catalog.initial(row.job, grow, i32::from(row.level))?;
+    }
+    catalog.grant(&mut skills, row.job, grow, i32::from(row.level))?;
+    let balance = spent(&state);
+    state["accepted_quests"] = json!(accepted);
+    state["completed_quests"] = json!(complete);
+    write_skills(&mut state, &skills, balance);
+    if slots != before_slots {
+        state["ex_equip_slot_stat"] = json!(slots);
+    }
+    let mut planned = row.clone();
+    planned.state_json = state.to_string();
+    Ok(planned)
+}
+
 pub fn reconcile_growth(
     row: &CharacterRecord,
     premium: &PremiumView,
