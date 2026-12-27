@@ -22,6 +22,14 @@ internal static class NativeCareerPreviewOracle
     }
     private static JsonElement Physical(string connection,int id)=>SqlJson(connection,$"SELECT snapshot_json FROM cn100_characters WHERE character_id={id}");
     private static JsonElement World(string connection)=>SqlJson(connection,"SELECT globals_json FROM cn100_world WHERE singleton=1");
+    private static object[] Documents(string connection)
+    {
+        using var db=new MySqlConnection(connection);db.Open();
+        using var cmd=new MySqlCommand("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key",db);
+        using var reader=cmd.ExecuteReader();var docs=new List<object>();
+        while(reader.Read()){var raw=reader.GetString(2);docs.Add(new{Key=reader.GetString(0),Revision=reader.GetInt64(1),Raw=raw,Payload=JsonSerializer.Deserialize<JsonElement>(raw)});}
+        return docs.ToArray();
+    }
     private static async Task<byte[][]> Frames(MemoryStream stream)
     {
         stream.Position=0;var frames=new List<byte[]>();
@@ -49,12 +57,12 @@ internal static class NativeCareerPreviewOracle
         var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
         var predispatch=typeof(GameServer).GetMethod("HandleCareerPreviewAsync",Private)!;
         var cases=new List<object>();var gates=new List<object>();
-        foreach(int variant in new[]{-1,0,1})
+        foreach(int variant in new[]{-1,0,1,3})
         {
             var fixture=NativeGameOracle.PreviewStore(options.ConnectionString,log,Path.Combine(Path.GetDirectoryName(output)!,"career-preview"));
             var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
             CharRow row;
-            if(variant==-1)
+            if(variant is -1 or 3)
             {
                 row=fixture.Store.FindCharacter(prototype.Id)!;
                 var root=System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)!.AsObject();
@@ -74,8 +82,18 @@ internal static class NativeCareerPreviewOracle
                 row=(CharRow)(commit.Invoke(fixture.Store,[row,root.ToJsonString(),row.Level])??throw new InvalidDataException("Shared cube seed"));
             }
             var sibling=fixture.Store.CreateCharacter(row.AccountId,"PvSibling",1,1,0)??throw new InvalidDataException("Sibling fixture");
-            var seed=Physical(preview,row.Id);var siblingSeed=Physical(preview,sibling.Id);var beforeWorld=World(preview);var beforeRevision=Revision(preview);
+            var seed=Physical(preview,row.Id);var siblingSeed=Physical(preview,sibling.Id);var beforeWorld=World(preview);var beforeRevision=Revision(preview);var beforeDocuments=Documents(preview);
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
+            object? settings=null;
+            if(variant==3)
+            {
+                // Actual original operator configuration; no Journey window,
+                // reward claim or other recognized activity is opened.
+                var configNow=game.Activities.Read();
+                var active=game.Activities.Update(configNow.Revision,true,configNow.Events.Select(entry=>entry with{Enabled=entry.Id==389}).ToArray());
+                if(!ActivityControl.VisibleEventIds(active).Contains((ushort)389))throw new InvalidDataException("Actual Journey master-open fixture");
+                settings=active;
+            }
             using var stream=new MemoryStream();
             var session=new GameSession{Authed=true,Account=row.AccountId,Roster=fixture.Store.ListCharacters(row.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
             var selectionBody=BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(role=>role.Id==row.Id)));
@@ -100,9 +118,9 @@ internal static class NativeCareerPreviewOracle
                 byte[] selectionRequest=BitConverter.GetBytes(7142u), entry=[..selectionRequest,0,0x7f,0xff];
                 async Task Step(ushort opcode,byte[] body)
                 {
-                    var before=Runtime(session);var physical=Physical(preview,row.Id);var rev=Revision(preview);var globals=World(preview);
+                    var before=Runtime(session);var physical=Physical(preview,row.Id);var rev=Revision(preview);var globals=World(preview);var docs=Documents(preview);var shown=JsonSerializer.SerializeToElement(session.JourneyShown);
                     await (Task)dispatch.Invoke(game,[stream,session,"career-preview",opcode,body])!;
-                    steps.Add(new{Opcode=opcode,Body=body,BeforeRuntime=before,Runtime=Runtime(session),PhysicalBefore=physical,PhysicalAfter=Physical(preview,row.Id),RevisionBefore=rev,RevisionAfter=Revision(preview),GlobalsBefore=globals,GlobalsAfter=World(preview),Frames=await Frames(stream)});
+                    steps.Add(new{Opcode=opcode,Body=body,BeforeRuntime=before,Runtime=Runtime(session),PhysicalBefore=physical,PhysicalAfter=Physical(preview,row.Id),RevisionBefore=rev,RevisionAfter=Revision(preview),GlobalsBefore=globals,GlobalsAfter=World(preview),DocumentsBefore=docs,DocumentsAfter=Documents(preview),ShownBefore=shown,ShownAfter=JsonSerializer.SerializeToElement(session.JourneyShown),Frames=await Frames(stream)});
                 }
                 await Step(15,[..selectionRequest,1]);await Step(16,selectionRequest);await Step(16,[..selectionRequest,1]);await Step(15,selectionRequest);await Step(16,entry);
                 if(session.Phase!="DungeonSelect"||session.MapId!=76032)throw new InvalidDataException("Real preview entry did not select 76032");
@@ -141,13 +159,17 @@ internal static class NativeCareerPreviewOracle
                 await Step(44,[1,2,3,4,5,6,7,8]);
                 await Step(680,[..BitConverter.GetBytes(389u),..BitConverter.GetBytes(0u)]);
                 await Step(680,BitConverter.GetBytes(uint.MaxValue));
+                await Step(680,BitConverter.GetBytes(54321u));
+                await Step(680,[..BitConverter.GetBytes(389u),..BitConverter.GetBytes(2u)]);
                 await Step(681,BitConverter.GetBytes(312u));
                 await Step(681,BitConverter.GetBytes(uint.MaxValue));
+                await Step(681,BitConverter.GetBytes(54321u));
+                await Step(614,[..BitConverter.GetBytes(54321u),1,2,3,4,5,6,7,8,9]);
                 foreach(ushort opcode in new ushort[]{3,7,1715,1270,469,585,433,1959})
                     if(await (Task<bool>)predispatch.Invoke(game,[stream,session,opcode,Array.Empty<byte>()])!)throw new InvalidDataException("Source whitelist mismatch");
                 await Step(42,[0xff,0,1]);
                 if(session.Phase!="Town"||session.DungeonId!=0||session.MapId!=0||!session.NeedTownAvatarResend||!session.TownAvatarRefreshPending)throw new InvalidDataException("Preview return runtime mismatch");
-                cases.Add(new{Variant=variant,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),PhysicalBefore=seed,Sibling=siblingSeed,BeforeGlobals=beforeWorld,BeforeRevision=beforeRevision,SelectionBody=selectionBody,SelectionFrames=selection,Steps=steps,Final=Physical(preview,row.Id),FinalWorld=World(preview),FinalRevision=Revision(preview)});
+                cases.Add(new{Variant=variant,Settings=settings,BeforeDocuments=beforeDocuments,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),PhysicalBefore=seed,Sibling=siblingSeed,BeforeGlobals=beforeWorld,BeforeRevision=beforeRevision,SelectionBody=selectionBody,SelectionFrames=selection,Steps=steps,Final=Physical(preview,row.Id),FinalWorld=World(preview),FinalRevision=Revision(preview)});
             }
             finally{session.Stream=null;unregister.Invoke(game,[session]);}
         }
