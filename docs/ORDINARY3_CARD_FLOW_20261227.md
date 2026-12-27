@@ -10,6 +10,8 @@
 
 `plan_exit_free` 对应原私有退出补领：只要需要补领，先将 CardLayoutReady 设真，再尝试奖励。失败并不发送 C71 错误，也不阻止原 C42 后续执行。宿主仍需使用统一的 RoomRuntime 和独立卡牌状态，C4/C7 不应默认为卡牌重置点。
 
+`ordinary3_exit::plan_after_card_attempt` 是采用该补领阶段真实结果之后的退出入口，允许未领取状态继续回城，不要求调用者把 `unclaimed_free_card` 伪装为 false。旧 `plan` 仍对尚未处理的免费牌返回边界错误；两个入口都保留未处理结算 `pending_clear` 等原有范围检查。
+
 `NativeOrdinaryThreeCardFlowOracle.Read` 导出 `Game.OrdinaryThreeCardFlow`，24 个真实 Core72/AutomaticCardsCoreAsync/ClaimFreeCardOnExitAsync 调用：12 个选择、8 个自动、4 个退出补领。输入轮次由原 SettlementCardRound 构造，明确标记为冻结输入；完整六房战斗至结算由既有 SettlementOracle 单独覆盖。
 
 成功 C72 返回通过观察原输出流在 `[1,1,...]` 回执实际写出时捕获检查点，原 dispatcher 继续执行 C42。Frames 是该检查点的完整前缀，TailFrames 与 Final 保留后续全部回城输出和最终角色、世界、会话、卡牌及双文档视图。Source 行为未截断、未替换。

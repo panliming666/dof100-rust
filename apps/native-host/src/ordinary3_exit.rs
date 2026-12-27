@@ -138,6 +138,26 @@ pub fn plan(
     body: &[u8],
     context: &Ordinary3ExitContext<'_, '_>,
 ) -> Result<Ordinary3ExitPlan, StoreError> {
+    plan_stage(snapshot, row, body, context, false)
+}
+/// Continue the original C42 after ClaimFreeCardOnExitAsync has run and its
+/// actual partial outcomes have been adopted. A failed card save leaves the
+/// card unclaimed; the original dispatcher still restores the town afterwards.
+pub fn plan_after_card_attempt(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &Ordinary3ExitContext<'_, '_>,
+) -> Result<Ordinary3ExitPlan, StoreError> {
+    plan_stage(snapshot, row, body, context, true)
+}
+fn plan_stage(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &Ordinary3ExitContext<'_, '_>,
+    card_stage_complete: bool,
+) -> Result<Ordinary3ExitPlan, StoreError> {
     let mut runtime = context.runtime.clone();
     // DispatchAsync consumes room-load timing even when C42 is denied.
     runtime.room_load = false;
@@ -162,7 +182,10 @@ pub fn plan(
         });
         return Ok(result);
     }
-    if runtime.dungeon_id != 3 || context.pending_clear || context.unclaimed_free_card {
+    if runtime.dungeon_id != 3
+        || context.pending_clear
+        || context.unclaimed_free_card && !card_stage_complete
+    {
         return Err(invalid());
     }
     let was_dungeon = runtime.phase == "Dungeon";
