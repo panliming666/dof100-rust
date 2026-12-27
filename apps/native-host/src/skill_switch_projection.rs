@@ -85,6 +85,10 @@ impl SkillSwitchCatalog {
         ))
         .map_err(|_| invalid())
     }
+    /// Effective source bag range of an explicitly catalogued native equipment.
+    pub(crate) fn known_equipment_range(&self, item: i64) -> Option<(i32, i32)> {
+        self.equipment.get(&item).map(|rule| (rule[2], rule[3]))
+    }
     fn worn(&self, item: i64) -> i32 {
         if let Some(row) = self.equipment.get(&item) {
             return row[0];
