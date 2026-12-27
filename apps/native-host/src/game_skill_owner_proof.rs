@@ -8,6 +8,7 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_domain::native_skill_source_metadata::original_skill_source_metadata;
+use dof100_wire::encode_native_server_packet;
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::json;
 use std::io::{Read, Write};
