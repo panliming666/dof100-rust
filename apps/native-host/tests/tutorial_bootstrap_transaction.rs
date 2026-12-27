@@ -191,7 +191,8 @@ fn actual_csharp_tutorial_bootstrap_commit_and_rollback() {
     let mut guarded = Vec::new();
     let mut noops = 0;
     for (index, case) in cases.iter().enumerate() {
-        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let row: CharacterRecord =
+            serde_json::from_value(case["PhysicalInputRow"].clone()).unwrap();
         let foreign = import(
             &mut sql,
             &account,
@@ -206,14 +207,15 @@ fn actual_csharp_tutorial_bootstrap_commit_and_rollback() {
             // guards run in the game layer before the selected-character API.
             assert_eq!(case["InputWorld"], case["AfterWorld"]);
             let final_row: CharacterRecord =
-                serde_json::from_value(case["FinalRow"].clone()).unwrap();
+                serde_json::from_value(case["PhysicalFinalRow"].clone()).unwrap();
             same_row(&row, &final_row);
             assert!(plan_bootstrap(&row, &ctx).unwrap().is_none());
             assert_eq!(image(&mut sql), before);
             guarded.push(index);
             continue;
         }
-        let expected: CharacterRecord = serde_json::from_value(case["FinalRow"].clone()).unwrap();
+        let expected: CharacterRecord =
+            serde_json::from_value(case["PhysicalFinalRow"].clone()).unwrap();
         let changed = row.state().unwrap() != expected.state().unwrap()
             || case["InputWorld"] != case["AfterWorld"];
         if !changed {
@@ -266,7 +268,8 @@ fn actual_csharp_tutorial_bootstrap_commit_and_rollback() {
     assert_eq!(guarded, [19, 20, 21, 25]);
     assert!(noops >= 3);
     let case = &cases[0];
-    let mut stale: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+    let mut stale: CharacterRecord =
+        serde_json::from_value(case["PhysicalInputRow"].clone()).unwrap();
     let mut state = stale.state().unwrap();
     state["fatigue_day"] = json!("20000101");
     state["fatigue"] = json!(3);
