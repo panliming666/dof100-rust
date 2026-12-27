@@ -32,12 +32,14 @@ fn actual_csharp_ordinary_three_toby_object_pending_resume_and_retry() {
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
     let cases = data["Cases"].as_array().unwrap();
     assert_eq!(cases.len(), 16);
+    let guards = data["GuardCases"].as_array().unwrap();
+    assert_eq!(guards.len(), 8);
     let mut commands = 0;
     let mut commits = 0;
     let mut candidates = 0;
     let mut rejected = 0;
     let mut held = 0;
-    for family in cases {
+    for family in cases.iter().chain(guards.iter()) {
         for case in family["Commands"].as_array().unwrap() {
             let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
             let before: RoomRuntime =
@@ -74,8 +76,12 @@ fn actual_csharp_ordinary_three_toby_object_pending_resume_and_retry() {
                 "all original Toby session fields {}/{}",
                 family["Name"], case["Name"]
             );
-            let expected: CharacterRecord =
-                serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
+            let expected: CharacterRecord = serde_json::from_value(if context.selected {
+                case["SelectedAfter"].clone()
+            } else {
+                case["PhysicalAfterRow"].clone()
+            })
+            .unwrap();
             assert_eq!(
                 actual.character.state().unwrap(),
                 expected.state().unwrap(),
@@ -188,7 +194,7 @@ fn actual_csharp_ordinary_three_toby_object_pending_resume_and_retry() {
             commands += 1;
         }
     }
-    assert_eq!(commands, 46);
+    assert_eq!(commands, 54);
     assert_eq!(candidates, 11);
     assert_eq!(commits, 9);
     assert_eq!(rejected, 2);
