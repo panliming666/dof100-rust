@@ -128,6 +128,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "avatar_dyes",
         "avatar_expansion_stage",
         "pet_inventory",
+        "pet_supply_until",
         "unsealed",
         "durability",
         "equipment_craft",

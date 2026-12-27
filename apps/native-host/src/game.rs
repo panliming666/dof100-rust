@@ -1279,6 +1279,43 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 143, &[1, 0])?;
                     }
                 }
+                100 => {
+                    let owner = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    // Retired owners already take the original generic Fail20 above.
+                    let context = crate::pet_rename::Context {
+                        current_owner: owner,
+                        phase: &session.room_runtime.phase,
+                        now_ms: now as i64,
+                        guild: (session.scene_guild, session.scene_circle),
+                    };
+                    let outcome = crate::pet_rename::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?;
+                    if let Some(prepared) = outcome.prepared.as_ref() {
+                        session.selected = Some(prepared.character.clone());
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.roster = prepared.snapshot.characters.clone();
+                    }
+                    crate::pet_rename::publish(outcome, &context, |packet| {
+                        writer
+                            .write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                            .map_err(|_| StoreError::Unavailable)
+                    })
+                    .map_err(db)?;
+                }
                 120 if session.account.is_some() => {
                     if let Some(row) = session.selected.as_ref() {
                         let context = crate::tutorial_bootstrap::TutorialBootstrapContext {

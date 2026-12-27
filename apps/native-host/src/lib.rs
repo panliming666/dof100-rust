@@ -46,6 +46,7 @@ pub mod ordinary3_settlement;
 pub mod period_inventory;
 pub mod personal_cargo;
 pub mod pet_inventory;
+pub mod pet_rename;
 pub mod premium_reconcile;
 pub mod premium_state;
 pub mod quest_progress;
