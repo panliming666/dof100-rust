@@ -349,26 +349,58 @@ fn replay_external_delete(sql: &mut Conn, case: &Value) {
     let old_globals = globals(&case["Before"]);
     let new_globals = globals(&case["After"]);
     let mut actual_globals = globals(&before);
-    let keys = old_globals
-        .as_object()
-        .unwrap()
-        .keys()
-        .chain(new_globals.as_object().unwrap().keys())
-        .filter(|k| old_globals.get(*k) != new_globals.get(*k))
-        .cloned()
-        .collect::<std::collections::BTreeSet<_>>();
-    for key in &keys {
-        assert_eq!(
-            actual_globals.get(key),
-            old_globals.get(key),
-            "same external deletion prior domain {key}"
-        );
-        if let Some(value) = new_globals.get(key) {
-            actual_globals[key.as_str()] = value.clone();
+    // Replaying a separate source storage transaction must not replace
+    // unrelated native runtime fields. AradState daily random values differ
+    // between independently booted servers. Only source-changed leaves are
+    // replayed, each CAS-checking the exact source old value; every other
+    // native leaf is preserved. The mailbox command itself is still compared
+    // against exact raw native physical state before and after.
+    fn apply_external_delta(actual: &mut Value, old: &Value, new: &Value, path: &str) {
+        if old == new {
+            return;
+        }
+        if let (Some(old), Some(new), Some(actual)) =
+            (old.as_object(), new.as_object(), actual.as_object_mut())
+        {
+            let keys = old
+                .keys()
+                .chain(new.keys())
+                .collect::<std::collections::BTreeSet<_>>();
+            for key in keys {
+                let child = format!("{path}/{key}");
+                match (old.get(key), new.get(key)) {
+                    (Some(o), Some(n)) if o != n => {
+                        let value = actual.get_mut(key).unwrap_or_else(|| {
+                            panic!("missing external deletion prior domain {child}")
+                        });
+                        apply_external_delta(value, o, n, &child);
+                    }
+                    (Some(o), None) => {
+                        assert_eq!(
+                            actual.get(key),
+                            Some(o),
+                            "same external deletion prior domain {child}"
+                        );
+                        actual.shift_remove(key);
+                    }
+                    (None, Some(n)) => {
+                        assert_eq!(
+                            actual.get(key),
+                            None,
+                            "same external deletion prior domain {child}"
+                        );
+                        actual.insert(key.clone(), n.clone());
+                    }
+                    _ => {}
+                }
+            }
         } else {
-            actual_globals.as_object_mut().unwrap().shift_remove(key);
+            assert_eq!(&*actual, old, "same external deletion prior domain {path}");
+            println!("SOURCE_EXTERNAL_DELETION_LEAF {path} old={old} new={new}");
+            *actual = new.clone();
         }
     }
+    apply_external_delta(&mut actual_globals, &old_globals, &new_globals, "globals");
     sql.query_drop("START TRANSACTION").unwrap();
     sql.exec_drop(
         "DELETE FROM cn100_characters WHERE character_id=:id AND account_id=:owner",
