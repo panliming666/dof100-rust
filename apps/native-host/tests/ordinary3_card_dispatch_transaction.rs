@@ -890,7 +890,7 @@ mod host_tcp {
             self.send(637, &[]);
             self.send(637, &[]);
             let mut fences = 0;
-            let mut frames = Vec::new();
+            let mut frames: Vec<Vec<u8>> = Vec::new();
             while fences < 2 {
                 let frame = self.read();
                 if packet_key(&frame) == (1, 637) {
