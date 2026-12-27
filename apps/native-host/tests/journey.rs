@@ -323,3 +323,190 @@ fn actual_csharp_journey_windows_rollover_cache_and_two_document_boundaries() {
         "NATIVE_JOURNEY_PROJECTION_CSHARP_PASS cases=70 windows={windows} skipped={skipped} original1292=37B original1785=78B writes=8 two-independent-writes=1 first-write-preserved-on-second-failure=1 cache-skip=source unreadable=hidden master-max-edge=source"
     );
 }
+
+fn gold(row: &CharacterRecord) -> i64 {
+    row.state()
+        .unwrap()
+        .get("gold")
+        .and_then(Value::as_i64)
+        .and_then(|n| i32::try_from(n).ok())
+        .unwrap_or(0)
+        .max(0) as i64
+}
+fn held(row: &CharacterRecord, item: i64) -> i64 {
+    row.state().unwrap()["inventory"]
+        .as_array()
+        .map_or(0, |items| {
+            items
+                .iter()
+                .filter(|row| row[1].as_i64() == Some(item))
+                .map(|row| row[2].as_i64().unwrap())
+                .sum()
+        })
+}
+#[test]
+#[ignore = "actual C43 after ordinary/tutorial entry and independent Journey document failure; GitHub Actions only"]
+fn actual_csharp_journey_pickup_grant_first_failure_repeat_and_fixed_tutorial_paths() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let families = source["Game"]["JourneyPickup"]["Cases"].as_array().unwrap();
+    assert_eq!(families.len(), 10);
+    let catalog = NativeJourneyCatalog::pinned().unwrap();
+    let (mut commands, mut committed, mut failed, mut tutorial, mut repeats, mut receipts) =
+        (0, 0, 0, 0, 0, 0);
+    for family in families {
+        let variant = family["Variant"].as_u64().unwrap();
+        let is_tutorial = family["Tutorial"].as_bool().unwrap();
+        let calls = family["Commands"].as_array().unwrap();
+        assert_eq!(calls.len(), if matches!(variant, 3 | 4) { 3 } else { 2 });
+        let first_book = &calls[0]["BeforeDocument"]["Festivals"]
+            [calls[0]["Row"]["AccountId"].as_str().unwrap()]["Journey"];
+        if variant != 5 {
+            assert!(
+                first_book["Progress"][0].as_i64().unwrap() > 0,
+                "real active C4 performed the original Login fact"
+            );
+        }
+        for (index, case) in calls.iter().enumerate() {
+            commands += 1;
+            let before: CharacterRecord =
+                serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+            let after: CharacterRecord =
+                serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+            let key = case["Key"].as_u64().unwrap().to_string();
+            let drop = &case["BeforeRuntime"]["GroundDrops"][&key];
+            let item = if is_tutorial {
+                0
+            } else {
+                drop["Item"].as_i64().unwrap()
+            };
+            let was_picked = if is_tutorial {
+                case["BeforeRuntime"]["PickedDrops"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|key| key == case["Key"])
+            } else {
+                drop["Picked"].as_bool().unwrap()
+            };
+            let new_delta = if item == 0 {
+                gold(&after) > gold(&before)
+            } else {
+                held(&after, item) > held(&before, item)
+            };
+            let invoked = !is_tutorial && !was_picked && new_delta;
+            let old_view = shown(&case["ShownBefore"]);
+            let context = JourneyContext {
+                owner: &after.account_id,
+                selected: true,
+                current_owner: true,
+                visible389: case["Visible389"].as_bool().unwrap(),
+                entered: case["BeforeRuntime"]["DungeonEnteredAtTicks"]
+                    .as_i64()
+                    .unwrap()
+                    != 0,
+                forest: false,
+                count: 1,
+                shown: old_view.as_ref(),
+            };
+            let doc = &case["BeforeDocument"];
+            let plan = if invoked {
+                catalog
+                    .plan_fact(
+                        Some(doc),
+                        &after,
+                        &context,
+                        JourneyFact::Pickup(item),
+                        case["Now"].as_i64().unwrap(),
+                    )
+                    .unwrap()
+            } else {
+                None
+            };
+            match plan {
+                Some(change) if case["Fault"] == true => {
+                    assert_ne!(change.document, *doc);
+                    failed += 1;
+                    assert_eq!(case["AfterDocument"], *doc);
+                    assert_eq!(
+                        case["BeforeDocumentRevision"],
+                        case["AfterDocumentRevision"]
+                    );
+                    assert!(new_delta);
+                    assert_eq!(old_view, shown(&case["ShownAfter"]));
+                    assert_eq!(case["AfterRuntime"]["GroundDrops"][&key]["Picked"], true);
+                }
+                Some(change) => {
+                    committed += 1;
+                    assert_eq!(change.document, case["AfterDocument"]);
+                    assert_eq!(change.shown, shown(&case["ShownAfter"]));
+                    assert_eq!(
+                        case["AfterDocumentRevision"].as_i64().unwrap(),
+                        case["BeforeDocumentRevision"].as_i64().unwrap() + 1
+                    );
+                }
+                None => {
+                    assert_eq!(case["AfterDocument"], *doc);
+                    assert_eq!(
+                        case["BeforeDocumentRevision"],
+                        case["AfterDocumentRevision"]
+                    );
+                    assert_eq!(old_view, shown(&case["ShownAfter"]));
+                }
+            }
+            if is_tutorial {
+                tutorial += 1;
+                assert_eq!(case["BeforeRuntime"]["DungeonId"], 7115);
+                assert!(case["Visible389"].as_bool().unwrap());
+                if index == 0 {
+                    assert!(new_delta);
+                    assert!(
+                        catalog
+                            .plan_fact(
+                                Some(doc),
+                                &after,
+                                &context,
+                                JourneyFact::Pickup(0),
+                                case["Now"].as_i64().unwrap()
+                            )
+                            .unwrap()
+                            .is_some(),
+                        "Journey has no blanket tutorial exclusion; the original fixed-gold caller omits the hook"
+                    );
+                }
+            }
+            if index == 1 {
+                repeats += 1;
+                assert!(!new_delta);
+            }
+            if matches!(variant, 8 | 9) {
+                receipts += 1;
+                assert!(!invoked && !new_delta);
+            }
+            let frames = case["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|frame| STANDARD.decode(frame.as_str().unwrap()).unwrap())
+                .collect::<Vec<_>>();
+            assert!(
+                !frames.iter().any(|frame| frame[0] == 0
+                    && matches!(u16::from_le_bytes([frame[1], frame[2]]), 1292 | 1785)),
+                "C43 only marks JourneyShown.Refresh; it does not publish the panel"
+            );
+            if variant == 9 {
+                assert_eq!(&frames[0][16..], &[0, 22, 0]);
+            } else {
+                assert_eq!(&frames[0][16..], &[1]);
+            }
+        }
+    }
+    assert_eq!(
+        (commands, committed, failed, tutorial, repeats, receipts),
+        (22, 4, 2, 4, 10, 4)
+    );
+    println!(
+        "NATIVE_JOURNEY_PICKUP_BOUNDARY_CSHARP_PASS families=10 commands=22 source-active389=true default-closed=actual new-docs=4 role-first-doc-failures=2 repeat=10 no-compensating-retry=source receipt-no-delta=4 fixed7115=4 no-blanket-tutorial-exclusion=verified no-extra-panel-packets=exact"
+    );
+}
