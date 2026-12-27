@@ -177,7 +177,7 @@ pub fn validate_ordinary_entry_character_with_switch(
     view.state_json = state.to_string();
     validate_ordinary_entry_character(&view)
 }
-fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> {
+pub(crate) fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> {
     for key in [
         "DevilServices",
         "BattlePass",

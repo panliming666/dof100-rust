@@ -1,0 +1,265 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_native_host::{
+    daily_fatigue::normalize_fatigue,
+    entry_selection::ordinary_selection_bodies,
+    mailbox::prepare_mail,
+    selection_packets::{self, SelectionPacketContext, SelectionPacketView},
+    store::{CharacterRecord, NativeAccountSnapshot},
+    town_entry::EntryPacket,
+};
+use serde_json::Value;
+use std::io::Read;
+#[path = "support/appearance.rs"]
+mod appearance;
+
+fn compare(mut actual: Vec<u8>, expected: &[u8], label: &str) {
+    assert_eq!(&actual[..3], &expected[..3], "frame type {label}");
+    let opcode = u16::from_le_bytes(actual[1..3].try_into().unwrap());
+    if actual[15] == 1 {
+        assert_eq!(
+            &actual[7..16],
+            &expected[7..16],
+            "compressed header {label}"
+        );
+        let mut a = Vec::new();
+        let mut e = Vec::new();
+        flate2::read::ZlibDecoder::new(&actual[16..])
+            .read_to_end(&mut a)
+            .unwrap();
+        flate2::read::ZlibDecoder::new(&expected[16..])
+            .read_to_end(&mut e)
+            .unwrap();
+        assert_eq!(a, e, "complete decompressed body {label}");
+        return;
+    }
+    assert_eq!(actual.len(), expected.len(), "frame length {label}");
+    assert_eq!(
+        dof100_wire::checksum(&actual[11..]),
+        u32::from_le_bytes(actual[7..11].try_into().unwrap()),
+        "actual checksum {label}"
+    );
+    assert_eq!(
+        dof100_wire::checksum(&expected[11..]),
+        u32::from_le_bytes(expected[7..11].try_into().unwrap()),
+        "source checksum {label}"
+    );
+    if actual[0] == 0 && opcode == 1 {
+        let time = |frame: &[u8]| {
+            frame[29..34].iter().enumerate().fold(0u64, |n, (i, b)| {
+                n | (u64::from((b.rotate_right(2) ^ 0xb5) & 127) << (i * 7))
+            })
+        };
+        assert!(
+            time(&actual).abs_diff(time(expected)) <= 3,
+            "native clock {label}"
+        );
+        actual[29..34].copy_from_slice(&expected[29..34]);
+    }
+    if actual[0] == 0 && matches!(opcode, 2 | 13) && actual.get(16) == Some(&1) {
+        appearance::normalize(&mut actual[16..], &expected[16..], opcode == 2);
+    }
+    if actual[0] == 0 && matches!(opcode, 1755 | 66) {
+        let offsets = if opcode == 1755 {
+            assert_eq!(actual[16], expected[16]);
+            assert_eq!(actual.len(), 17 + usize::from(actual[16]) * 9);
+            (0..usize::from(actual[16]))
+                .map(|i| 18 + i * 9)
+                .collect::<Vec<_>>()
+        } else {
+            assert_eq!(actual.len(), 27);
+            assert_eq!(&actual[16..19], &expected[16..19]);
+            vec![19]
+        };
+        for at in offsets {
+            let a = u64::from_le_bytes(actual[at..at + 8].try_into().unwrap());
+            let e = u64::from_le_bytes(expected[at..at + 8].try_into().unwrap());
+            if e == u64::from(u32::MAX) {
+                assert_eq!(a, e, "solo sentinel {label}");
+            } else {
+                assert!(a.abs_diff(e) <= 3, "contract TTL {label}");
+            }
+            actual[at..at + 8].copy_from_slice(&expected[at..at + 8]);
+        }
+    }
+    let checksum = dof100_wire::checksum(&actual[11..]);
+    actual[7..11].copy_from_slice(&checksum.to_le_bytes());
+    assert_eq!(actual, expected, "all frame bytes {label}");
+}
+fn capture(
+    case: &Value,
+    key: &str,
+) -> (
+    NativeAccountSnapshot,
+    CharacterRecord,
+    SelectionPacketContext,
+) {
+    let input = &case["Captures"][key];
+    let row = serde_json::from_value(input["Row"].clone()).unwrap();
+    let snapshot = NativeAccountSnapshot {
+        revision: 0,
+        account: serde_json::from_value(case["Account"].clone()).unwrap(),
+        globals: input["Globals"].clone(),
+        characters: serde_json::from_value(input["Characters"].clone()).unwrap(),
+    };
+    let context = SelectionPacketContext {
+        now: input["Now"].as_i64().unwrap(),
+        legacy_room: true,
+        account_options_due: true,
+    };
+    (snapshot, row, context)
+}
+#[test]
+#[ignore = "actual C# sixteen full C4 streams and live publication-boundary snapshots; GitHub Actions only"]
+fn actual_csharp_selection_packets_all_frames_from_original_stage_rows() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual pinned C# source");
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let family = &source["Game"]["SelectionPackets"];
+    assert_eq!(
+        family["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    let cases = family["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 16);
+    let mut frames_count = 0;
+    let mut reset_count = 0;
+    let mut sync_changes = 0;
+    for case in cases {
+        assert!(case["Error"].is_null(), "source full C4 {}", case["Name"]);
+        let (ack_snapshot, ack, ack_context) = capture(case, "Ack");
+        let (select_snapshot, select, select_context) = capture(case, "Select");
+        let (pre_snapshot, pre, pre_context) = capture(case, "Prelude");
+        let (area_snapshot, area, area_context) = capture(case, "Area");
+        let (adventure_snapshot, adventure, adventure_context) = capture(case, "Adventure");
+        let (details_snapshot, details, details_context) = capture(case, "Details");
+        let (after_snapshot, after, after_context) = capture(case, "AfterMail");
+        let document = case["DocumentsBefore"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["Key"] == "auction-mailbox")
+            .map(|d| &d["Payload"]);
+        let mail = prepare_mail(document, &details, details_context.now).unwrap();
+        let mut packets = selection_packets::select_ack(&ack, ack_context).unwrap();
+        let state = ack.state().unwrap();
+        if normalize_fatigue(&state, select_context.now).unwrap() != state {
+            packets.push(EntryPacket {
+                class: 0,
+                opcode: 36,
+                body: ordinary_selection_bodies(&select, select_context.now, true)
+                    .unwrap()
+                    .fatigue36
+                    .to_vec(),
+                compressed: false,
+            });
+            reset_count += 1;
+        }
+        packets.extend(
+            selection_packets::select_burst(
+                SelectionPacketView {
+                    snapshot: &select_snapshot,
+                    row: &select,
+                },
+                select_context,
+                &mail.notifications,
+            )
+            .unwrap(),
+        );
+        packets.extend(selection_packets::town_prelude(&pre).unwrap());
+        packets.extend(
+            selection_packets::town_area(
+                SelectionPacketView {
+                    snapshot: &area_snapshot,
+                    row: &area,
+                },
+                area_context,
+            )
+            .unwrap(),
+        );
+        packets.extend(
+            selection_packets::adventure_login(
+                SelectionPacketView {
+                    snapshot: &adventure_snapshot,
+                    row: &adventure,
+                },
+                adventure_context,
+            )
+            .unwrap(),
+        );
+        packets.extend(
+            selection_packets::town_details(
+                SelectionPacketView {
+                    snapshot: &details_snapshot,
+                    row: &details,
+                },
+                details_context,
+            )
+            .unwrap(),
+        );
+        packets.extend(
+            selection_packets::after_mail(
+                SelectionPacketView {
+                    snapshot: &after_snapshot,
+                    row: &after,
+                },
+                after_context,
+                &mail.notifications,
+            )
+            .unwrap(),
+        );
+        let expected = case["Frames"].as_array().unwrap();
+        assert_eq!(
+            packets.len(),
+            expected.len(),
+            "complete C4 frame count {}",
+            case["Name"]
+        );
+        let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
+        for p in &packets {
+            writer
+                .write_packet(
+                    dof100_wire::MessageKey {
+                        class: p.class,
+                        opcode: p.opcode,
+                    },
+                    &p.body,
+                    p.compressed,
+                )
+                .unwrap();
+        }
+        let encoded = writer.into_inner();
+        let mut cursor = std::io::Cursor::new(encoded);
+        for (i, frame) in expected.iter().enumerate() {
+            let mut header = [0; 16];
+            cursor.read_exact(&mut header).unwrap();
+            let len = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
+            assert!((16..=1_048_576).contains(&len));
+            let mut actual = vec![0; len];
+            actual[..16].copy_from_slice(&header);
+            cursor.read_exact(&mut actual[16..]).unwrap();
+            compare(
+                actual,
+                &STANDARD.decode(frame.as_str().unwrap()).unwrap(),
+                &format!("{} frame{i}", case["Name"]),
+            );
+        }
+        assert_eq!(cursor.position() as usize, cursor.get_ref().len());
+        sync_changes += usize::from(
+            select.state().unwrap()["completed_quests"]
+                != area.state().unwrap()["completed_quests"],
+        );
+        assert_eq!(ack_snapshot.account.id, after_snapshot.account.id);
+        assert_eq!(pre_snapshot.account.id, after_snapshot.account.id);
+        assert!(pre_context.now <= after_context.now);
+        frames_count += expected.len();
+    }
+    assert!(reset_count >= 3);
+    assert!(sync_changes >= 2);
+    println!(
+        "NATIVE_SELECTION_PACKETS_CSHARP_PASS cases={} frames={} daily-resets={} later-quest-sync={} source-snapshots=seven-boundaries compression=full-content wire=exact",
+        cases.len(),
+        frames_count,
+        reset_count,
+        sync_changes
+    );
+}

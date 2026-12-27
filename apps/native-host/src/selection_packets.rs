@@ -1,0 +1,365 @@
+//! C4 publications from the row that existed at each source send boundary.
+use crate::{
+    adventure::NativeAdventureProfile,
+    adventure_account::normalized_account,
+    challenges::ChallengeCatalog,
+    character_options::character_options,
+    entry_actor::{ActorContext, detailed_actor, scene_actor},
+    entry_dungeons::ozma_draft_body,
+    entry_selection::ordinary_selection_bodies,
+    entry_static::{TownLiteral, channel1_body},
+    guild::{GuildRuntime, NativeGuildEntry},
+    inventory::arad_inventory_body,
+    mailbox::TownMailbox,
+    premium_state::PremiumView,
+    quest_progress::{NativeQuestProgressCatalog, NativeQuestProgressView},
+    quests::{NativeQuestCatalog, QuestEnvironment},
+    skills::{NativeTpCatalog, skill19_body},
+    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+    town_entry::{EntryPacket, ordinary_entry_packets_with_switch_guild},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_domain::FatigueDay;
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy)]
+pub struct SelectionPacketContext {
+    pub now: i64,
+    pub legacy_room: bool,
+    pub account_options_due: bool,
+}
+#[derive(Clone, Copy)]
+pub struct SelectionPacketView<'a> {
+    pub snapshot: &'a NativeAccountSnapshot,
+    pub row: &'a CharacterRecord,
+}
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+fn checked(view: SelectionPacketView<'_>) -> Result<(), StoreError> {
+    crate::town_entry::validate_ordinary_entry_character_with_switch(view.row)?;
+    crate::town_entry::pristine_account(view.snapshot)?;
+    if view.row.account_id != view.snapshot.account.id
+        || !view.snapshot.characters.iter().any(|row| row == view.row)
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+fn packet(opcode: u16, body: impl Into<Vec<u8>>) -> EntryPacket {
+    EntryPacket {
+        class: 0,
+        opcode,
+        body: body.into(),
+        compressed: false,
+    }
+}
+fn guild(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+) -> Result<NativeGuildEntry, StoreError> {
+    NativeGuildEntry::prepare(
+        &view.snapshot.globals,
+        view.row,
+        &view.snapshot.characters,
+        context.now,
+        &GuildRuntime::default(),
+    )
+}
+fn actor(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+    detail: Option<bool>,
+) -> Result<Vec<u8>, StoreError> {
+    let profile = NativeAdventureProfile::from_snapshot(view.snapshot, context.now)?;
+    let premium = PremiumView::read(&view.snapshot.globals, &view.row.account_id)?;
+    let guild = guild(view, context)?;
+    let facts = ActorContext {
+        region: 99,
+        channel: 14,
+        adventure_name: &profile.name,
+        adventure_level: profile.level,
+        has_room: context.legacy_room,
+        black_diamond: false,
+        skill_contract: premium.skill_contract(context.now),
+        speech_standing: crate::social_state::standing(
+            &view.snapshot.globals,
+            &view.row.account_id,
+            i32::from(view.row.id),
+        )?,
+        guild_id: guild.scene_guild,
+        guild_group: guild.scene_circle,
+    };
+    match detail {
+        Some(town) => detailed_actor(view.row, &facts, town, context.now),
+        None => scene_actor(view.row, &facts, context.now),
+    }
+}
+/// ACK precedes RefreshDailyFatigue. Only the temporary date gate is bypassed;
+/// the body continues to use the source's pre-reset remaining/limit values.
+pub fn select_ack(
+    row: &CharacterRecord,
+    context: SelectionPacketContext,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    crate::town_entry::validate_ordinary_entry_character_with_switch(row)?;
+    let mut view = row.clone();
+    let mut state = row.state()?;
+    state["fatigue_day"] =
+        crate::store::fatigue_day(FatigueDay::from_unix_seconds(context.now).ordinal()).into();
+    view.state_json = state.to_string();
+    Ok(vec![EntryPacket {
+        class: 1,
+        opcode: 4,
+        body: ordinary_selection_bodies(&view, context.now, context.legacy_room)?.reply4,
+        compressed: false,
+    }])
+}
+/// SelectBurst runs after its avatar/daily stores but before all TownBurst
+/// migrations. Its 561/342/21 must not see the later account quest sync.
+pub fn select_burst(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+    mailbox: &TownMailbox,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    checked(view)?;
+    let row = view.row;
+    let snapshot = view.snapshot;
+    let (options, keys) = character_options(snapshot, row)?;
+    let quests = NativeQuestCatalog::pinned()?;
+    let events = BTreeSet::new();
+    let environment = QuestEnvironment {
+        visible_events: &events,
+        sanctuary_week: -1,
+    };
+    let quest_row = crate::inventory::runtime_row(snapshot, row, context.now)?;
+    let quest_view = quests.entry_view(&quest_row, &environment)?;
+    let mut out = vec![EntryPacket {
+        class: 0,
+        opcode: 108,
+        body: STANDARD
+            .decode("eJxjYZjHyMiABM6hch+hcidyonAZAHHzAvQ=")
+            .map_err(|_| invalid())?,
+        compressed: true,
+    }];
+    if context.account_options_due {
+        out.push(packet(
+            173,
+            crate::game::account_options(
+                snapshot
+                    .globals
+                    .get("NativeOptions")
+                    .and_then(|v| v.get(&row.account_id)),
+            )
+            .map_err(|_| invalid())?,
+        ));
+    }
+    out.extend([
+        packet(376, options),
+        packet(440, keys),
+        packet(1141, vec![0; 6]),
+        packet(
+            402,
+            include_bytes!("../resources/native-entry/Select402.bin").to_vec(),
+        ),
+        packet(426, vec![0]),
+        packet(
+            397,
+            include_bytes!("../resources/native-entry/Select397.bin").to_vec(),
+        ),
+        packet(
+            1372,
+            include_bytes!("../resources/native-entry/Select1372.bin").to_vec(),
+        ),
+        packet(
+            715,
+            crate::tutorial_flags::initial_flags715(&snapshot.globals, &row.account_id)?,
+        ),
+        packet(2086, vec![0; 4]),
+    ]);
+    let mut service = vec![0; 77];
+    service[0] = 1;
+    service[1] = 1;
+    out.push(EntryPacket {
+        class: 1,
+        opcode: 897,
+        body: service,
+        compressed: false,
+    });
+    out.push(packet(99, mailbox.before.to_le_bytes().to_vec()));
+    out.push(packet(
+        36,
+        ordinary_selection_bodies(row, context.now, context.legacy_room)?
+            .fatigue36
+            .to_vec(),
+    ));
+    for body in [
+        include_bytes!("../resources/native-entry/Select344_0.bin"),
+        include_bytes!("../resources/native-entry/Select344_1.bin"),
+        include_bytes!("../resources/native-entry/Select344_2.bin"),
+        include_bytes!("../resources/native-entry/Select344_3.bin"),
+        include_bytes!("../resources/native-entry/Select344_4.bin"),
+    ] {
+        out.push(packet(344, body.to_vec()));
+    }
+    out.extend([
+        packet(
+            1585,
+            include_bytes!("../resources/native-entry/Select1585.bin").to_vec(),
+        ),
+        packet(
+            362,
+            include_bytes!("../resources/native-entry/Select362.bin").to_vec(),
+        ),
+        packet(1, channel1_body(99, 14, context.now)?),
+        packet(105, vec![0]),
+        packet(2, actor(view, context, None)?),
+        packet(2, actor(view, context, Some(false))?),
+        packet(345, vec![0; 20]),
+        packet(
+            561,
+            NativeQuestProgressView::new(
+                &quest_row,
+                quests,
+                NativeQuestProgressCatalog::pinned()?,
+                context.now,
+            )?
+            .active561()?,
+        ),
+    ]);
+    out.push(EntryPacket {
+        class: 0,
+        opcode: 342,
+        body: quests.completed342_body(row)?,
+        compressed: true,
+    });
+    out.extend([
+        packet(1370, u32::from(row.level).to_le_bytes().to_vec()),
+        packet(21, quest_view.available_quest21().to_vec()),
+        packet(124, u32::from(row.id).to_le_bytes().to_vec()),
+    ]);
+    let craft = crate::craft::NativeCraftView::read(&row.state()?)?;
+    for p in &mut out {
+        craft.project_packet(p.class, p.opcode, &mut p.body)?;
+    }
+    Ok(out)
+}
+pub fn town_prelude(row: &CharacterRecord) -> Result<Vec<EntryPacket>, StoreError> {
+    Ok(if row.level >= 100 {
+        vec![packet(2071, ozma_draft_body(row)?)]
+    } else {
+        Vec::new()
+    })
+}
+pub fn town_area(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    checked(view)?;
+    let location = ordinary_selection_bodies(view.row, context.now, context.legacy_room)?;
+    Ok(vec![
+        packet(23, location.area23),
+        packet(24, location.self24),
+        packet(9, vec![1, 0, 15, 39, 0, 0, 99, 14, 0, 3, 0]),
+        packet(105, TownLiteral::Party105.body()),
+        packet(2, actor(view, context, None)?),
+    ])
+}
+pub fn adventure_login(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    checked(view)?;
+    let account = normalized_account(
+        view.snapshot
+            .globals
+            .get("AdventureAccounts")
+            .and_then(|v| v.get(&view.row.account_id)),
+        context.now,
+    )?;
+    let profile = NativeAdventureProfile::from_snapshot(view.snapshot, context.now)?;
+    let mut out = vec![
+        packet(
+            1763,
+            ChallengeCatalog::pinned()?.notification1763(&account, false)?,
+        ),
+        packet(13, arad_inventory_body(&account["Materials"])?),
+        packet(1331, profile.info_body(view.row.id, false)?),
+        packet(
+            1762,
+            crate::elite::elite1762_body(view.snapshot, context.now)?,
+        ),
+    ];
+    if view.row.level >= 100
+        && crate::tutorial_combat::character_mastery(&view.snapshot.globals, view.row)? > 0
+    {
+        out.push(crate::tutorial_combat::experience_packet(
+            view.row,
+            &view.snapshot.globals,
+        )?);
+    }
+    Ok(out)
+}
+pub fn town_details(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    checked(view)?;
+    let mut out = vec![
+        packet(13, TownLiteral::ItemHead13.body()),
+        packet(1437, TownLiteral::N1437.body()),
+        packet(13, vec![47, 0, 0]),
+    ];
+    if crate::skill_switch_projection::wears_learned_light_sword(view.row, context.now)? {
+        let premium = PremiumView::read(&view.snapshot.globals, &view.row.account_id)?;
+        out.push(packet(
+            19,
+            skill19_body(
+                view.row,
+                NativeTpCatalog::pinned()?,
+                premium.skill_contract(context.now),
+            )?,
+        ));
+    }
+    out.push(packet(2, actor(view, context, Some(true))?));
+    let craft = crate::craft::NativeCraftView::read(&view.row.state()?)?;
+    for p in &mut out {
+        craft.project_packet(p.class, p.opcode, &mut p.body)?;
+    }
+    Ok(out)
+}
+/// Reuse the tested town encoders starting strictly after EnsureLevel100Mail.
+/// Its optional unread alarm immediately precedes the main bag publication.
+pub fn after_mail(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+    mailbox: &TownMailbox,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let entry = guild(view, context)?;
+    let full = ordinary_entry_packets_with_switch_guild(
+        view.snapshot,
+        view.row,
+        context.now,
+        context.legacy_room,
+        context.account_options_due,
+        mailbox,
+        entry,
+    )?;
+    let main = full
+        .iter()
+        .position(|p| p.class == 0 && p.opcode == 733)
+        .ok_or_else(invalid)?
+        .checked_sub(1)
+        .ok_or_else(invalid)?;
+    let start = if mailbox.created {
+        main.checked_sub(1).ok_or_else(invalid)?
+    } else {
+        main
+    };
+    if full[main].class != 0
+        || full[main].opcode != 13
+        || mailbox.created && (full[start].class != 0 || full[start].opcode != 99)
+    {
+        return Err(invalid());
+    }
+    Ok(full.into_iter().skip(start).collect())
+}
