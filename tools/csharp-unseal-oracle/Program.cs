@@ -105,6 +105,10 @@ await Case("tool-body",9,20195,500,body:Body(9,65));
 await Case("unowned",9,20195,500,owner:false);
 await Case("save-fail-then-retry",9,20195,500,fault:true,retry:true);
 await Case("stale-selected",9,20195,500,stale:true);
+// Native dev C4 still rejects unknown state keys (M1). Keep all 25 raw
+// preservation cases unchanged; independently seed an ordinary admissible
+// role for the real native-host C393 TCP entry, with no synthetic extension.
+await Case("tcp-clean",9,20195,150,s=>s.Remove("unknown_test"));
 var rolls=new List<object>();
 foreach(int item in new[]{20195,2201102,2200102,2260102,440345,102030243}){
     for(int variant=0;variant<3;variant++){

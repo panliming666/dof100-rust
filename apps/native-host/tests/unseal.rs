@@ -139,7 +139,7 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
         assert!(random.0.next().is_none(), "Rust omitted source RNG calls");
     }
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 25);
+    assert_eq!(cases.len(), 26);
     let mut success = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
@@ -246,7 +246,7 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
             "{name}: unrelated role"
         );
     }
-    assert_eq!(success, 7);
+    assert_eq!(success, 8);
     println!(
         "NATIVE_UNSEAL_SOURCE_PASS cases={} commits={success} source-frames=exact-except-observed-roll real-mysql=true",
         cases.len()
@@ -319,8 +319,12 @@ fn real_native_host_unseal_and_repeated_request() {
         &std::fs::read(std::env::var("ECONOMY_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    let case = &source["Cases"][0];
-    assert_eq!(case["Name"], "rare-low-first");
+    let case = source["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["Name"] == "tcp-clean-first")
+        .unwrap();
     let database = std::env::var("RUST_UNSEAL_TEST_DATABASE").unwrap();
     assert!(
         database
@@ -354,6 +358,20 @@ fn real_native_host_unseal_and_repeated_request() {
     .unwrap();
     setup(&mut sql, case);
     let initial = row(&case["Before"]);
+    dof100_native_host::town_entry::validate_ordinary_entry_character(&initial).unwrap_or_else(
+        |error| {
+            panic!(
+                "ordinary dev C4 cannot admit dedicated source TCP fixture: {error}; keys={:?}",
+                initial
+                    .state()
+                    .unwrap()
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .collect::<Vec<_>>()
+            )
+        },
+    );
     let now = case["Now"].as_u64().unwrap() * 1000;
     let pending = Arc::new(PendingLogins::default());
     let auth = AuthService::new(store.clone(), pending.clone());
@@ -411,7 +429,14 @@ fn real_native_host_unseal_and_repeated_request() {
     assert!(roster.iter().any(|f| f[..3] == [0, 2, 0]));
     send(&mut stream, 4, &[0, 0], &mut sequence);
     let entry = through_barrier(&mut stream, &mut sequence);
-    assert!(entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
+    assert!(
+        entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1),
+        "C4 frames: {:?}",
+        entry
+            .iter()
+            .map(|f| (&f[..3], f.get(16).copied()))
+            .collect::<Vec<_>>()
+    );
     let before = sql_row(&mut sql, initial.id);
     let gold = before.state().unwrap()["gold"].as_u64().unwrap();
     assert!(gold >= 150);
