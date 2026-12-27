@@ -24,7 +24,13 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
     {
         var cases=new List<object>();
         for(int variant=0;variant<Count;variant++){
-            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-three-card-network-{variant}"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=Seed(fixture.Store,prototype,variant);var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-three-card-network-{variant}"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=Seed(fixture.Store,prototype,variant);
+            // Seed clears the old roster. Create this fixture's independent
+            // same-account peer through the real store after that clear.
+            var seededRoster=fixture.Store.ListCharacters(seed.AccountId);
+            int peerSlot=Enumerable.Range(0,fixture.Config.RosterSlots).First(slot=>seededRoster.All(row=>row.Slot!=slot));
+            if(fixture.Store.CreateCharacter(seed.AccountId,$"翻牌旁源{variant}",0,peerSlot,0)==null)throw new InvalidDataException("Original card network peer creation rejected");
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
             if(variant==3){var events=game.Activities.Read();game.Activities.Update(events.Revision,true,events.Events.Select(entry=>entry with{Enabled=entry.Id==389}).ToArray());}
             using var stream=new NativeOrdinaryThreeCardFlowOracle.CheckpointStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
             async Task Invoke(string method,params object?[] args){await(Task)typeof(GameServer).GetMethod(method,Private)!.Invoke(game,args)!;}
