@@ -1,0 +1,447 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_native_host::{
+    adventure_session::AdventureSession,
+    ordinary3_combat::{DrawKind, LootRandom},
+    ordinary3_session::{OrdinaryCommandContext, OrdinarySessionState, OrdinaryStage},
+    ordinary3_settlement::{CardDraw, ClearBoosts, OrdinaryCardState},
+    ordinary3_settlement_session::{
+        SettlementClock, SettlementServiceContext, execute_core_with_random,
+    },
+    store::{AccountRecord, CharacterRecord, NativeMysqlConfig, NativeMysqlStore, StoreError},
+    town_entry::EntryPacket,
+};
+use dof100_wire::{MessageKey, encode_native_server_packet};
+use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+use serde_json::{Value, json};
+use std::io::Read;
+#[path = "support/native_world.rs"]
+mod native_world;
+static UNUSED_PICKUP_RULES: Value = Value::Null;
+fn database() -> String {
+    let name = std::env::var("RUST_ORDINARY_TEST_DATABASE").unwrap();
+    assert!(
+        name.strip_prefix("dnf100_ordinary_rust_")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    );
+    name
+}
+fn config() -> NativeMysqlConfig {
+    NativeMysqlConfig::local(
+        "127.0.0.1:33360".parse().unwrap(),
+        &database(),
+        "cn100_audit",
+        std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap(),
+    )
+    .unwrap()
+}
+fn sql() -> Conn {
+    Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(database()))
+            .user(Some("cn100_audit"))
+            .pass(Some(std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap())),
+    )
+    .unwrap()
+}
+fn store() -> NativeMysqlStore {
+    match NativeMysqlStore::initialize_empty(config()) {
+        Ok(s) => s,
+        Err(StoreError::AlreadyInitialized) => NativeMysqlStore::open(config()).unwrap(),
+        Err(e) => panic!("isolated ordinary settlement schema: {e}"),
+    }
+}
+fn source() -> Value {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+fn physical(db: &mut Conn, id: u16) -> CharacterRecord {
+    let raw: String = db
+        .exec_first(
+            "SELECT snapshot_json FROM cn100_characters WHERE character_id=:id",
+            params! {"id"=>id},
+        )
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(&raw).unwrap()
+}
+fn revision(db: &mut Conn) -> i64 {
+    db.query_first("SELECT revision FROM cn100_world WHERE singleton=1")
+        .unwrap()
+        .unwrap()
+}
+fn seed(db: &mut Conn, account: &AccountRecord, case: &Value) {
+    for name in ["ordinary_clear_world_fault", "ordinary_clear_role_fault"] {
+        db.query_drop(format!("DROP TRIGGER IF EXISTS {name}"))
+            .unwrap();
+    }
+    for table in ["cn100_documents", "cn100_characters", "cn100_accounts"] {
+        db.query_drop(format!("DELETE FROM {table}")).unwrap();
+    }
+    let row: CharacterRecord = serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+    db.exec_drop(
+        "INSERT INTO cn100_accounts VALUES(:id,0,:record)",
+        params! {"id"=>&account.id,"record"=>serde_json::to_string(account).unwrap()},
+    )
+    .unwrap();
+    db.exec_drop("INSERT INTO cn100_characters VALUES(:id,:owner,:slot,:name,0,:record)",params!{"id"=>row.id,"owner"=>&row.account_id,"slot"=>row.slot,"name"=>&row.name,"record"=>serde_json::to_string(&row).unwrap()}).unwrap();
+    db.exec_drop(
+        "UPDATE cn100_world SET revision=1000,globals_json=:world WHERE singleton=1",
+        params! {"world"=>case["BeforeWorld"].to_string()},
+    )
+    .unwrap();
+    if !case["MailboxBefore"].is_null() {
+        db.exec_drop(
+            "INSERT INTO cn100_documents VALUES('auction-mailbox',1,:doc)",
+            params! {"doc"=>case["MailboxBefore"].to_string()},
+        )
+        .unwrap();
+    }
+}
+fn state(store: &NativeMysqlStore, account: &AccountRecord, case: &Value) -> OrdinarySessionState {
+    let snapshot = store.account_snapshot(&account.id).unwrap();
+    let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+    let now = (case["NowTicks"].as_i64().unwrap() - 621_355_968_000_000_000) / 10_000_000;
+    let mut adventure = AdventureSession::from_snapshot(&snapshot, row.id, now).unwrap();
+    adventure.progress.level = case["Inputs"]["AdventureLevel"].as_u64().unwrap() as u8;
+    let mut runtime: dof100_native_host::room_loading::RoomRuntime =
+        serde_json::from_value(case["BeforeRuntime"].clone()).unwrap();
+    if let Some(cards) = case["BeforeRuntime"].get("Cards") {
+        assert_eq!(cards, &case["CardsBefore"]);
+    }
+    runtime.cards = serde_json::from_value(case["CardsBefore"].clone()).unwrap();
+    OrdinarySessionState {
+        snapshot,
+        character: row,
+        runtime,
+        adventure,
+        auction: None,
+        journey_shown: None,
+    }
+}
+struct Tape {
+    calls: Vec<(DrawKind, i64, i64, i64)>,
+    at: usize,
+}
+impl LootRandom for Tape {
+    fn draw(&mut self, kind: DrawKind, min: i64, max: i64) -> Result<i64, StoreError> {
+        let expected = self
+            .calls
+            .get(self.at)
+            .expect("only actual original card draws");
+        assert_eq!((kind, min, max), (expected.0, expected.1, expected.2));
+        self.at += 1;
+        Ok(expected.3)
+    }
+}
+fn tape(meta: &Value, case: &Value) -> Tape {
+    let before: OrdinaryCardState = serde_json::from_value(case["CardsBefore"].clone()).unwrap();
+    let after: OrdinaryCardState = serde_json::from_value(case["CardsAfter"].clone()).unwrap();
+    let mut calls = Vec::new();
+    if before.round.is_none() && after.round.is_some() {
+        let round = after.round.as_ref().unwrap();
+        let draw = CardDraw {
+            free: round.rewards[&0],
+            paid: round.paid_rewards[&0],
+            gold: round.gold[&0],
+        };
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let pool = meta["CardPools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["Level"] == row.level)
+            .unwrap()["Items"]
+            .as_array()
+            .unwrap();
+        if before.card_equipment == 0 {
+            calls.push((
+                DrawKind::NextMax,
+                0,
+                pool.len() as i64,
+                pool.iter()
+                    .position(|v| v.as_u64() == Some(u64::from(draw.free)))
+                    .unwrap() as i64,
+            ));
+        }
+        calls.push((
+            DrawKind::NextMax,
+            0,
+            pool.len() as i64,
+            pool.iter()
+                .position(|v| v.as_u64() == Some(u64::from(draw.paid)))
+                .unwrap() as i64,
+        ));
+        calls.push((
+            DrawKind::NextRange,
+            i64::from(row.level.max(1)) * 170,
+            i64::from(row.level.max(1)) * 230 + 1,
+            i64::from(draw.gold),
+        ));
+    }
+    Tape { calls, at: 0 }
+}
+fn ticks(case: &Value) -> Vec<i64> {
+    let begin = case["NowTicks"].as_i64().unwrap();
+    let end = case["ClockAfterTicks"].as_i64().unwrap();
+    assert!((begin..=begin + 600_000_000).contains(&end));
+    let mut points = (begin..=end).step_by(10_000).collect::<Vec<_>>();
+    if points.last() != Some(&end) {
+        points.push(end);
+    }
+    points
+}
+fn packets(actual: &[EntryPacket], source: &Value) -> bool {
+    let source = source.as_array().unwrap();
+    actual.len() == source.len()
+        && actual.iter().zip(source).all(|(packet, frame)| {
+            let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+            let encoded = encode_native_server_packet(
+                MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                u16::from_le_bytes(frame[11..13].try_into().unwrap()),
+                &packet.body,
+                packet.compressed,
+            )
+            .unwrap();
+            if packet.class == 0 && packet.opcode == 342 {
+                let (mut a, mut b) = (Vec::new(), Vec::new());
+                flate2::read::ZlibDecoder::new(&encoded[16..])
+                    .read_to_end(&mut a)
+                    .unwrap();
+                flate2::read::ZlibDecoder::new(&frame[16..])
+                    .read_to_end(&mut b)
+                    .unwrap();
+                encoded[..3] == frame[..3] && encoded[7..16] == frame[7..16] && a == b
+            } else {
+                encoded == frame
+            }
+        })
+}
+fn command<'a>(body: &'a [u8], case: &Value) -> OrdinaryCommandContext<'a> {
+    OrdinaryCommandContext::source_factory_default(
+        46,
+        body,
+        case["Inputs"]["CurrentOwner"].as_bool().unwrap(),
+        &UNUSED_PICKUP_RULES,
+        (0, 0),
+        0,
+    )
+}
+
+#[test]
+#[ignore = "actual original C46 revive-before-save frozen cards EXP and partial failure with real MySQL; Actions only"]
+fn actual_csharp_ordinary_three_settlement_staged_sql_revive_publish_and_failure() {
+    let source = source();
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let families = source["Game"]["OrdinaryThreeSettlementFlow"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(families.len(), 16);
+    let meta = &source["Game"]["OrdinaryThreeCardUi"]["Metadata"];
+    let store = store();
+    let mut db = sql();
+    let (mut count, mut failed, mut early, mut saved, mut mixed) = (0, 0, 0, 0, 0);
+    let mut dead_case = None;
+    for family in families {
+        for case in family["Commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["Opcode"] == 46)
+        {
+            let expected: CharacterRecord =
+                serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
+            let expected_physical: CharacterRecord =
+                serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+            let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+            let command = command(&body, case);
+            let input = &case["Inputs"];
+            let throws = !case["Exception"].is_null();
+            let active = case["BeforeRuntime"]["SettlementStarted"] == true
+                && case["BeforeRuntime"]["SettlementPublished"] == false;
+            let mut matched = false;
+            let mut example = None;
+            for tick in ticks(case) {
+                seed(&mut db, &account, case);
+                let initial = state(&store, &account, case);
+                if throws {
+                    db.query_drop("CREATE TRIGGER ordinary_clear_world_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='real C46 partial save failure'").unwrap();
+                }
+                let scope = SettlementServiceContext {
+                    command: &command,
+                    boosts: ClearBoosts {
+                        reward_grade: input["HasRewardGrade"].as_bool().unwrap(),
+                        black_diamond: input["BlackDiamond"].as_bool().unwrap(),
+                        fruit: input["Fruit"].as_bool().unwrap(),
+                        assault: input["Assault"].as_bool().unwrap(),
+                        joann: input["Joann"].as_bool().unwrap(),
+                    },
+                    activities_master_enabled: input["ActivitiesMasterEnabled"].as_bool().unwrap(),
+                    guild_present: input["GuildPresent"].as_bool().unwrap(),
+                    guild_solo: input["GuildSolo"].as_bool().unwrap(),
+                    opal_active: input["OpalActive"].as_bool().unwrap(),
+                    remaining_fatigue: input["RemainingFatigue"].as_u64().unwrap() as u16,
+                    fatigue_limit: input["FatigueLimit"].as_u64().unwrap() as u16,
+                    free_fatigue: false,
+                };
+                let mut draw = tape(meta, case);
+                let mut frames = Vec::new();
+                let mut revive = 0;
+                let result = execute_core_with_random(
+                    &store,
+                    initial,
+                    &scope,
+                    &mut draw,
+                    || SettlementClock {
+                        now: (tick - 621_355_968_000_000_000) / 10_000_000,
+                        ticks: tick,
+                    },
+                    |event| {
+                        if event.stage == OrdinaryStage::SettlementRevive32 {
+                            let mut db = sql();
+                            assert_eq!(revision(&mut db), 1000);
+                            assert_eq!(
+                                physical(&mut db, event.state.character.id).state().unwrap(),
+                                serde_json::from_value::<CharacterRecord>(
+                                    case["PhysicalBeforeRow"].clone()
+                                )
+                                .unwrap()
+                                .state()
+                                .unwrap()
+                            );
+                            assert!(!event.state.runtime.player_dead);
+                            assert!(!event.state.runtime.settlement_published);
+                            assert_eq!(
+                                serde_json::to_value(&event.state.runtime.cards).unwrap(),
+                                case["CardsBefore"]
+                            );
+                            revive += 1;
+                        }
+                        if event.stage == OrdinaryStage::SettlementAdopted {
+                            let mut db = sql();
+                            assert_eq!(revision(&mut db), 1000);
+                            assert!(event.state.runtime.settlement_published);
+                            assert!(event.state.runtime.cards.round.is_some());
+                        }
+                        frames.extend(event.packets);
+                        Ok(())
+                    },
+                );
+                db.query_drop("DROP TRIGGER IF EXISTS ordinary_clear_world_fault")
+                    .unwrap();
+                let expected_cards: OrdinaryCardState =
+                    serde_json::from_value(case["CardsAfter"].clone()).unwrap();
+                let mut expected_runtime: dof100_native_host::room_loading::RoomRuntime =
+                    serde_json::from_value(case["AfterRuntime"].clone()).unwrap();
+                expected_runtime.cards = expected_cards.clone();
+                let same = result.close_transport == throws
+                    && result.state.character.state().unwrap() == expected.state().unwrap()
+                    && physical(&mut db, expected_physical.id).state().unwrap()
+                        == expected_physical.state().unwrap()
+                    && result.state.runtime == expected_runtime
+                    && native_world::normalized(result.state.snapshot.globals.clone())
+                        == native_world::normalized(case["AfterWorld"].clone())
+                    && native_world::normalized(store.world_globals().unwrap())
+                        == native_world::normalized(case["AfterWorld"].clone())
+                    && packets(&frames, &case["Frames"])
+                    && revision(&mut db) == 1000 + i64::from(active && !throws)
+                    && result.state.adventure.last_mastery_experience
+                        == case["MasteryAfter"].as_u64().unwrap();
+                if example.is_none() {
+                    example = Some(
+                        json!({"selected":result.state.character,"world":result.state.snapshot.globals,"runtime":result.state.runtime,"revision":revision(&mut db),"failure":result.failure.map(|e|format!("{:?}/{:?}",e.stage,e.error)),"packets":frames.iter().map(|p|json!([p.class,p.opcode,p.body])).collect::<Vec<_>>()}),
+                    );
+                }
+                if same {
+                    assert_eq!(draw.at, draw.calls.len());
+                    if throws {
+                        failed += 1;
+                        assert!(result.failure.is_some());
+                    }
+                    if active && !throws {
+                        saved += 1;
+                    }
+                    if revive > 0 {
+                        early += 1;
+                        dead_case = Some(case);
+                    }
+                    if case["Row"] != case["PhysicalBeforeRow"] {
+                        mixed += 1;
+                    }
+                    matched = true;
+                    break;
+                }
+            }
+            assert!(
+                matched,
+                "actual C46 SQL service {} expected-selected={} expected-physical={} expected-runtime={} expected-cards={} expected-world={} frames={} candidate={example:?}",
+                case["Name"],
+                case["SelectedAfter"],
+                case["PhysicalAfterRow"],
+                case["AfterRuntime"],
+                case["CardsAfter"],
+                case["AfterWorld"],
+                case["Frames"]
+            );
+            count += 1;
+        }
+    }
+    // Source N32 comes before card RNG and published/frozen state. A failed
+    // revive publication must not attempt either the RNG tape or any save.
+    let case = dead_case.expect("real dead-at-clear source witness");
+    seed(&mut db, &account, case);
+    let initial = state(&store, &account, case);
+    let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+    let command = command(&body, case);
+    let input = &case["Inputs"];
+    let scope = SettlementServiceContext {
+        command: &command,
+        boosts: ClearBoosts {
+            reward_grade: input["HasRewardGrade"].as_bool().unwrap(),
+            black_diamond: input["BlackDiamond"].as_bool().unwrap(),
+            fruit: input["Fruit"].as_bool().unwrap(),
+            assault: false,
+            joann: false,
+        },
+        activities_master_enabled: false,
+        guild_present: false,
+        guild_solo: input["GuildSolo"].as_bool().unwrap(),
+        opal_active: false,
+        remaining_fatigue: input["RemainingFatigue"].as_u64().unwrap() as u16,
+        fatigue_limit: input["FatigueLimit"].as_u64().unwrap() as u16,
+        free_fatigue: false,
+    };
+    let mut draw = tape(meta, case);
+    let ticks = case["NowTicks"].as_i64().unwrap();
+    let result = execute_core_with_random(
+        &store,
+        initial,
+        &scope,
+        &mut draw,
+        || SettlementClock {
+            now: (ticks - 621_355_968_000_000_000) / 10_000_000,
+            ticks,
+        },
+        |event| {
+            assert_eq!(event.stage, OrdinaryStage::SettlementRevive32);
+            Err(StoreError::Unavailable)
+        },
+    );
+    assert!(result.close_transport);
+    assert!(!result.state.runtime.player_dead);
+    assert!(!result.state.runtime.settlement_published);
+    assert_eq!(draw.at, 0);
+    assert_eq!(revision(&mut db), 1000);
+    assert_eq!((count, failed, early), (32, 1, 1));
+    assert!(saved >= 10 && mixed >= 1);
+    println!(
+        "NATIVE_ORDINARY3_SETTLEMENT_TRANSACTION_PASS cases={count} source-XP-failure={failed} early-revive={early} successful-saves={saved} stale-selected-preserved={mixed} N32-disconnect-no-RNG-no-SQL=true"
+    );
+}
