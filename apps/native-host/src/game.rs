@@ -1309,6 +1309,104 @@ fn handle_pc_reward(
     Ok(())
 }
 
+/// The only currently implemented story passive-object route is the original
+/// dungeon3/3146 Toby gate. C39 before C37 records a session report, while C37
+/// must emit its ready prefix before the pending object may write authority.
+fn run_ordinary_toby_object(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: Option<&[u8]>,
+    now: i64,
+) -> io::Result<bool> {
+    if session.room_runtime.dungeon_id != 3
+        || match body {
+            Some(body) => body.get(..4) != Some(13099u32.to_le_bytes().as_slice()),
+            None => session.room_runtime.pending_story_object.is_none(),
+        }
+    {
+        return Ok(false);
+    }
+    let Some(selected) = session.selected.as_ref() else {
+        return Ok(false);
+    };
+    let selected = selected.clone();
+    let snapshot = services
+        .store
+        .account_snapshot(&selected.account_id)
+        .map_err(db)?;
+    let previous = session
+        .owner_snapshot
+        .as_ref()
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    // The selected physical SQL row deliberately omits the transient fixed
+    // material cells. Project only its retained previous authority, never a
+    // newer pool that could make the old raw Selected look current.
+    let logical =
+        crate::selection_switch::source_selected_runtime(previous, &selected).map_err(db)?;
+    let row = crate::selection_switch::source_selected_physical(previous, &logical).map_err(db)?;
+    let current_owner = ordinary_card_owner(session, services)?;
+    let fixed_revision =
+        crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)
+            .map_err(db)?;
+    let current = session
+        .roster_authority
+        .get(&selected.id)
+        .is_some_and(|view| view.fixed_revision == fixed_revision)
+        && crate::ordinary3_card_session::selected_matches_current(&snapshot, &logical)
+            .map_err(db)?;
+    let context = crate::ordinary3_object::Ordinary3ObjectContext {
+        selected: true,
+        current_owner,
+        now,
+        siroco_chain_quest: session.room_runtime.siroco_chain_quest,
+        store_ok: current,
+        runtime: &session.room_runtime,
+    };
+    let plan = |context: &crate::ordinary3_object::Ordinary3ObjectContext<'_>| match body {
+        Some(body) => crate::ordinary3_object::plan39(&snapshot, &row, body, context),
+        None => crate::ordinary3_object::resume(&snapshot, &row, context),
+    };
+    let mut result = plan(&context).map_err(db)?;
+    if !result.handled {
+        return Ok(false);
+    }
+    if current && let Some(candidate) = result.candidate.as_ref() {
+        match services
+            .store
+            .save_native_world_stage(&snapshot, candidate, &snapshot.globals, true)
+        {
+            Ok(saved) => {
+                session.selected = Some(saved.character);
+                session.adopt_roster_snapshot(&saved.snapshot);
+                session.owner_snapshot = Some(saved.snapshot);
+            }
+            Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                // Original failed CommitCharacterState reports neither object
+                // completion nor XP and leaves the explicit retry available.
+                result = plan(&crate::ordinary3_object::Ordinary3ObjectContext {
+                    store_ok: false,
+                    ..context
+                })
+                .map_err(db)?;
+            }
+            Err(error) => return Err(db(error)),
+        }
+    }
+    session.room_runtime = result.runtime;
+    for packet in result.packets {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    Ok(true)
+}
+
 /// Called only while command_gate is held. Refresh the shared world revision,
 /// retaining the source Selected row and the process-wide auction cache.
 fn run_ordinary_three(
@@ -3110,6 +3208,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 39 | 43 => {
+                    if packet.key.opcode == 39
+                        && run_ordinary_toby_object(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            Some(&packet.body),
+                            (now / 1000) as i64,
+                        )?
+                    {
+                        continue;
+                    }
                     if run_ordinary_three(
                         &mut writer,
                         &mut session,
@@ -3343,10 +3452,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         Err(error) => return Err(db(error)),
                     };
+                    // Source ordinary Toby loading publishes READY but does
+                    // not refresh Selected or its hidden fixed-material token
+                    // before the pending object resumes. A read-only C37
+                    // must not rebind this old session to a newer pool.
+                    let toby_read_only = packet.key.opcode == 37
+                        && session.room_runtime.dungeon_id == 3
+                        && session.room_runtime.siroco_chain_quest == 3146
+                        && prepared.character == *row;
                     session.room_runtime = runtime;
-                    session.selected = Some(prepared.character);
-                    session.owner_snapshot = Some(prepared.snapshot.clone());
-                    session.adopt_roster_snapshot(&prepared.snapshot);
+                    if !toby_read_only {
+                        session.selected = Some(prepared.character);
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.adopt_roster_snapshot(&prepared.snapshot);
+                    }
                     for packet in prepared.packets {
                         writer.write_packet(
                             MessageKey {
@@ -3355,6 +3474,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             },
                             &packet.body,
                             packet.compressed,
+                        )?;
+                    }
+                    if packet.key.opcode == 37 && session.room_runtime.phase == "Dungeon" {
+                        run_ordinary_toby_object(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            None,
+                            (now / 1000) as i64,
                         )?;
                     }
                 }
