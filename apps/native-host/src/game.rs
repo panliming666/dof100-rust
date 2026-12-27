@@ -1039,6 +1039,69 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                         continue;
                     };
+                    if packet.key.opcode == 42 && session.room_runtime.dungeon_id == 3 {
+                        let snapshot = session
+                            .owner_snapshot
+                            .as_ref()
+                            .ok_or_else(|| io::Error::other("missing ordinary exit snapshot"))?;
+                        let adventure = crate::adventure::NativeAdventureProfile::from_snapshot(
+                            snapshot,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        let actor = crate::ordinary3_exit_session::actor(
+                            snapshot,
+                            row,
+                            &adventure.name,
+                            adventure.level,
+                            (now / 1000) as i64,
+                            (session.scene_guild, session.scene_circle),
+                        )
+                        .map_err(db)?;
+                        let context = crate::ordinary3_exit::Ordinary3ExitContext {
+                            selected: true,
+                            current_owner: true,
+                            now: (now / 1000) as i64,
+                            now_millis: i64::try_from(now).map_err(io::Error::other)?,
+                            runtime: &session.room_runtime,
+                            actor: &actor,
+                            rest_store_ok: true,
+                            title_store_ok: true,
+                            pending_clear: false,
+                            unclaimed_free_card: false,
+                        };
+                        let step = crate::ordinary3_exit_session::prepare_exit(
+                            &services.store,
+                            snapshot,
+                            row,
+                            &packet.body,
+                            &context,
+                            session.rest_cache.as_ref(),
+                            || {
+                                services
+                                    .clock
+                                    .monotonic_millis()
+                                    .map_err(|_| StoreError::Unavailable)
+                            },
+                        )
+                        .map_err(db)?;
+                        session.room_runtime = step.runtime;
+                        session.selected = Some(step.character);
+                        session.roster = step.snapshot.characters.clone();
+                        session.owner_snapshot = Some(step.snapshot);
+                        session.rest_cache = step.rest_cache;
+                        for packet in step.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                        continue;
+                    }
                     let prepared = if packet.key.opcode == 37 {
                         services.store.prepare_room_loading(
                             row,

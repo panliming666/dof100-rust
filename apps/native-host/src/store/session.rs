@@ -29,6 +29,20 @@ struct SessionMutation {
 }
 
 impl NativeMysqlStore {
+    /// Exactly one already planned original CommitCharacterState boundary.
+    /// Callers keep separate original commits separate, including partial failure.
+    pub(crate) fn commit_exit_character(
+        &self,
+        expected: &CharacterRecord,
+        candidate: &CharacterRecord,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        self.prepare_session_command(expected, |snapshot, _| {
+            if candidate.id != expected.id || candidate.account_id != expected.account_id {
+                return Err(StoreError::InvalidRecord);
+            }
+            Ok((snapshot.globals.clone(), candidate.clone(), Vec::new()))
+        })
+    }
     /// One original source store boundary. Recover's outer Update is a second
     /// call, so its failure cannot retract the already published core reply.
     pub fn prepare_town_rest(

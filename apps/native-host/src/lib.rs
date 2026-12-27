@@ -35,6 +35,7 @@ pub mod medal_rune;
 pub mod ordinary3_combat;
 pub mod ordinary3_entry;
 pub mod ordinary3_exit;
+pub mod ordinary3_exit_session;
 pub mod ordinary3_object;
 pub mod ordinary3_pickup;
 pub mod ordinary3_room;

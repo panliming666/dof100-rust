@@ -165,6 +165,7 @@ jobs:
           parity tutorial_life_transaction actual_csharp_tutorial_life_atomic_payment_noop_failure_retry_and_scope tutorial-life-transaction NATIVE_TUTORIAL_LIFE_TRANSACTION_PASS
           parity town_movement actual_csharp_town_movement_portal_and_selector town-movement RUST_TOWN_MOVEMENT_SOURCE_PASS
           parity ordinary3_exit actual_csharp_ordinary_three_exit_rest_titles_and_store_rejection ordinary3-exit RUST_ORDINARY3_EXIT_SOURCE_PASS
+          parity ordinary3_exit_transaction actual_csharp_ordinary_three_exit_independent_commits_partial_failure_and_post_update ordinary3-exit-transaction NATIVE_ORDINARY3_EXIT_TRANSACTION_PASS
           parity ordinary3_entry actual_csharp_ordinary_three_entry_fatigue_maze_and_guards ordinary3-entry RUST_ORDINARY3_ENTRY_SOURCE_PASS
           parity ordinary3_room actual_csharp_ordinary_three_rooms_doors_kills_revisits_and_guards ordinary3-room RUST_ORDINARY3_ROOM_SOURCE_PASS
           parity ordinary3_object actual_csharp_ordinary_three_toby_object_pending_resume_and_retry ordinary3-object RUST_ORDINARY3_OBJECT_SOURCE_PASS
