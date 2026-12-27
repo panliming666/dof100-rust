@@ -28,7 +28,7 @@ impl LootRandom for Tape<'_> {
 #[ignore = "original C# StoryLoot/provider draw tapes; GitHub Actions only"]
 fn actual_csharp_ordinary_three_loot_draws_weights_cards_and_books() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 268_435_456);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["OrdinaryThreeCombat"];
     assert_eq!(combat_metadata().unwrap(), *data);
