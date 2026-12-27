@@ -1,0 +1,525 @@
+//! Saved buff-switch UI, validated against live source inventory references.
+use crate::{
+    avatar_inventory,
+    craft::growth_expired,
+    premium_reconcile::ReconcileCatalog,
+    store::{CharacterRecord, StoreError},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct SwitchPart {
+    pub target: u8,
+    pub list: u8,
+    pub slot: u16,
+    pub item: i64,
+    pub mark: i64,
+    pub period: i32,
+    pub ability: i32,
+}
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase")]
+pub struct SwitchLoadout {
+    pub skill: u16,
+    pub parts: Vec<SwitchPart>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct StoredLoadout {
+    #[serde(default)]
+    skill: u16,
+    #[serde(default)]
+    parts: Option<Vec<Option<SwitchPart>>>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct AvatarRule {
+    slot: i32,
+    jobs: i32,
+    options: Option<BTreeSet<i32>>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SkillSwitchCatalog {
+    schema: u8,
+    source_commit: String,
+    supports: BTreeMap<u8, BTreeMap<u8, BTreeSet<u16>>>,
+    equipment: BTreeMap<i64, [i32; 5]>,
+    avatars: BTreeMap<i64, AvatarRule>,
+    weapon_rules: Vec<[i32; 5]>,
+    pet_eggs: BTreeSet<u32>,
+    starter_weapons: Vec<i64>,
+}
+impl SkillSwitchCatalog {
+    pub fn pinned() -> Result<&'static Self, StoreError> {
+        static DATA: OnceLock<Result<SkillSwitchCatalog, StoreError>> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let data: Self = serde_json::from_slice(include_bytes!(
+                "../resources/native-entry/skill-switch-catalog.json"
+            ))
+            .map_err(|_| invalid())?;
+            if data.schema != 1
+                || data.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+                || data.supports.len() != 16
+                || data.starter_weapons.len() != 16
+                || data.weapon_rules.is_empty()
+            {
+                return Err(invalid());
+            }
+            Ok(data)
+        })
+        .as_ref()
+        .map_err(|error| *error)
+    }
+    pub fn metadata() -> Result<Value, StoreError> {
+        serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/skill-switch-catalog.json"
+        ))
+        .map_err(|_| invalid())
+    }
+    fn worn(&self, item: i64) -> i32 {
+        if let Some(row) = self.equipment.get(&item) {
+            return row[0];
+        }
+        if self.starter_weapons.contains(&item) {
+            return 11;
+        }
+        match item / 1_000_000 {
+            101 | 102 | 104 | 106 | 108 | 109 => 11,
+            100 => match item / 10000 % 100 {
+                5..=9 => 13,
+                10..=14 => 15,
+                15..=19 => 12,
+                20..=24 => 14,
+                25..=29 => 16,
+                30 => 21,
+                31 => 22,
+                32 => 23,
+                34 => 18,
+                35 => 19,
+                39 => 20,
+                _ => -1,
+            },
+            _ => -1,
+        }
+    }
+    fn can_wear(
+        &self,
+        row: &CharacterRecord,
+        state: &Value,
+        item: i64,
+        slot: i32,
+        contract: bool,
+    ) -> Result<bool, StoreError> {
+        let mut minimum = self.equipment.get(&item).map_or(0, |r| r[1]);
+        let bit = match slot {
+            18 => 1,
+            19 => 2,
+            20 => 16,
+            _ => 0,
+        };
+        if bit != 0 && int32(state.get("ex_equip_slot_stat"), 0) & bit == 0 {
+            return Ok(false);
+        }
+        if slot == 11
+            && let Some(rule) = self
+                .weapon_rules
+                .iter()
+                .find(|rule| item >= i64::from(rule[0]) && item <= i64::from(rule[1]))
+        {
+            if rule[4] != 0 {
+                minimum = rule[4];
+            }
+            if rule[2] != 0 && (row.job >= 16 || rule[2] & (1 << row.job) == 0) {
+                return Ok(false);
+            }
+            if rule[3] != 0 {
+                let required = match row.job {
+                    0 | 9 => 33,
+                    11 => 95,
+                    _ => 0,
+                };
+                if required == 0 || learned(row, state)?.get(&required).copied().unwrap_or(0) <= 0 {
+                    return Ok(false);
+                }
+            }
+            let required = self.equipment.get(&item).map_or(0, |r| r[4]);
+            if required != 0 && learned(row, state)?.get(&required).copied().unwrap_or(0) <= 0 {
+                return Ok(false);
+            }
+        }
+        Ok(minimum <= i32::from(row.level) || minimum <= i32::from(row.level) + 10 && contract)
+    }
+    fn allowed_bag(&self, state: &Value, item: i64, slot: i32) -> bool {
+        // Every known equipment's effective CategoryRange is exported. A new
+        // derivation-only ID uses the source's default consumable category.
+        let (start, mut end) = self
+            .equipment
+            .get(&item)
+            .map_or((65, 120), |r| (r[2], r[3]));
+        if matches!(start, 9 | 65 | 121 | 177 | 233) {
+            end = end
+                .min(start + 31 + int32(state.get("inventory_expansion_stage"), 0).clamp(0, 3) * 8);
+        }
+        if (3..=8).contains(&slot) {
+            matches!(start, 9 | 65)
+        } else {
+            slot >= start && slot <= end
+        }
+    }
+    fn avatar_allowed(&self, row: &CharacterRecord, item: i64, target: u8, ability: i32) -> bool {
+        self.avatars.get(&item).is_some_and(|rule| {
+            rule.slot == i32::from(target)
+                && row.job < 16
+                && rule.jobs & (1 << row.job) != 0
+                && rule
+                    .options
+                    .as_ref()
+                    .is_none_or(|options| options.contains(&ability))
+        })
+    }
+}
+fn int32(value: Option<&Value>, default: i32) -> i32 {
+    value
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .unwrap_or(default)
+}
+fn grow(row: &CharacterRecord, state: &Value) -> Result<u8, StoreError> {
+    let mut value = state
+        .get("grow_type")
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|v| u8::try_from(v).ok())
+        .ok_or_else(invalid)?;
+    if matches!(row.job, 9 | 10) && value & 15 == 1 {
+        value &= 0xf0;
+    }
+    Ok(value)
+}
+fn learned(row: &CharacterRecord, state: &Value) -> Result<BTreeMap<i32, i32>, StoreError> {
+    let mut skills = BTreeMap::new();
+    for raw in state
+        .get("skills")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(raw) = raw.as_array().filter(|r| r.len() == 3) else {
+            continue;
+        };
+        let Some(values) = raw
+            .iter()
+            .map(|v| v.as_i64().and_then(|n| i32::try_from(n).ok()))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        if values[0] > 0 && values[1] >= 0 && values[2] >= 0 {
+            skills.insert(values[0], values[1]);
+        }
+    }
+    if skills.is_empty() {
+        for skill in
+            ReconcileCatalog::pinned()?.initial(row.job, grow(row, state)?, i32::from(row.level))?
+        {
+            skills.insert(skill.id, skill.rank);
+        }
+    }
+    Ok(skills)
+}
+fn stored(row: &CharacterRecord, state: &Value) -> Option<SwitchLoadout> {
+    if !row.state_json.contains("\"skill_switch_cn\"") {
+        return Some(SwitchLoadout::default());
+    }
+    let Some(value) = state.get("skill_switch_cn") else {
+        return Some(SwitchLoadout::default());
+    };
+    let value: StoredLoadout = serde_json::from_value(value.clone()).ok()?;
+    let parts = value.parts?.into_iter().collect::<Option<Vec<_>>>()?;
+    if parts.len() > 25
+        || parts
+            .iter()
+            .any(|p| p.item <= 0 || p.item >= i64::from(u32::MAX))
+        || parts
+            .iter()
+            .map(|p| p.target)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != parts.len()
+    {
+        return None;
+    }
+    Some(SwitchLoadout {
+        skill: value.skill,
+        parts,
+    })
+}
+fn equipment(state: &Value, now: i64) -> Vec<(i32, i64)> {
+    state
+        .get("equipment")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|raw| {
+            let raw = raw.as_array()?;
+            let cells = raw.iter().filter_map(Value::as_i64).collect::<Vec<_>>();
+            if cells.len() != 2
+                || !((0..=25).contains(&cells[0]) || cells[0] == 32)
+                || cells[1] <= 0
+            {
+                return None;
+            }
+            let slot = cells[0] as i32;
+            (!growth_expired(state, 65536 + slot, cells[1], now))
+                .then_some((slot, i64::from(cells[1] as u32)))
+        })
+        .collect()
+}
+fn bag(state: &Value, now: i64) -> Vec<(i32, i64, i64)> {
+    fn read(state: &Value, now: i64) -> Option<Vec<(i32, i64, i64)>> {
+        let mut result: Vec<(i32, i64, i64)> = Vec::new();
+        for raw in state
+            .get("inventory")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(raw) = raw.as_array().filter(|r| r.len() >= 3) else {
+                continue;
+            };
+            let slot = if raw[0].is_number() {
+                i32::try_from(raw[0].as_i64()?).ok()?
+            } else {
+                -1
+            };
+            let item = if raw[1].is_number() {
+                raw[1].as_i64()?
+            } else {
+                0
+            };
+            let count = if raw[2].is_number() {
+                raw[2].as_i64()?
+            } else {
+                0
+            };
+            if (slot < 3 && !(slot == 1 && item == 1))
+                || item <= 0
+                || count <= 0
+                || !crate::period_inventory::visible(state, slot, item, false, now)
+                || item >= 100000000 && growth_expired(state, slot, item, now)
+            {
+                continue;
+            }
+            let slot = match item {
+                10100115 => 369,
+                10100116 => 370,
+                10099773 => 371,
+                10099774 => 372,
+                10099775 => 373,
+                10158124 => 374,
+                _ => slot,
+            };
+            if slot >= 369
+                && matches!(
+                    item,
+                    10100115 | 10100116 | 10099773 | 10099774 | 10099775 | 10158124
+                )
+                && let Some(prior) = result.iter_mut().find(|r| r.0 == slot && r.1 == item)
+            {
+                prior.2 = prior.2.wrapping_add(count).min(i64::from(i32::MAX));
+                continue;
+            }
+            result.push((slot, item, count));
+        }
+        Some(result)
+    }
+    read(state, now).unwrap_or_default()
+}
+fn expired_avatar(period: i32, started: i64, now: i64) -> bool {
+    if period == 3 {
+        return false;
+    }
+    let end = started.wrapping_add(if period == 1 { 7 * 86400 } else { 30 * 86400 });
+    let value = if end <= now {
+        u32::MAX
+    } else {
+        end.wrapping_sub(now).min(i64::from(i32::MAX)) as u32
+    };
+    value == u32::MAX
+}
+fn actual_part(
+    catalog: &SkillSwitchCatalog,
+    row: &CharacterRecord,
+    state: &Value,
+    saved: &SwitchPart,
+    now: i64,
+    contract: bool,
+) -> Result<Option<SwitchPart>, StoreError> {
+    let (target, list, slot) = (saved.target, saved.list, saved.slot);
+    if list == 3 && u16::from(target) != slot {
+        return Ok(None);
+    }
+    let part = if matches!(target, 12..=23 | 25) {
+        let equip = match target {
+            12 => 11,
+            13 => 17,
+            14 => 13,
+            15 => 12,
+            16 => 15,
+            17 => 16,
+            18 => 14,
+            19 => 21,
+            20 => 22,
+            21 => 23,
+            22 => 18,
+            23 => 19,
+            25 => 20,
+            _ => return Ok(None),
+        };
+        let item = if list == 0 {
+            let rows = bag(state, now);
+            let Some(&(_, item, count)) = rows.iter().find(|r| r.0 == i32::from(slot)) else {
+                return Ok(None);
+            };
+            if count != 1 || !catalog.allowed_bag(state, item, i32::from(slot)) {
+                return Ok(None);
+            }
+            item
+        } else if list == 3 {
+            equipment(state, now)
+                .iter()
+                .find(|r| r.0 == equip)
+                .map_or(0, |r| r.1)
+        } else {
+            return Ok(None);
+        };
+        if item <= 0
+            || catalog.worn(item) != equip
+            || !catalog.can_wear(row, state, item, equip, contract)?
+        {
+            return Ok(None);
+        }
+        SwitchPart {
+            target,
+            list,
+            slot,
+            item,
+            ..Default::default()
+        }
+    } else if target <= 10 {
+        let value = if list == 1 {
+            if slot > 119 + avatar_inventory::extra_slots(state) {
+                return Ok(None);
+            }
+            avatar_inventory::read_bag(state)
+                .into_iter()
+                .find(|a| a.slot == i32::from(slot))
+                .filter(|a| a.count == 1)
+        } else if list == 3 {
+            avatar_inventory::read_worn(state)
+                .into_iter()
+                .find(|a| a.slot == i32::from(target))
+                .filter(|a| {
+                    equipment(state, now)
+                        .iter()
+                        .any(|&(s, item)| s == i32::from(target) && item == a.item)
+                })
+        } else {
+            return Ok(None);
+        };
+        let Some(value) = value else {
+            return Ok(None);
+        };
+        if !catalog.avatar_allowed(row, value.item, target, value.ability)
+            || expired_avatar(value.period, value.started, now)
+        {
+            return Ok(None);
+        }
+        SwitchPart {
+            target,
+            list,
+            slot,
+            item: value.item,
+            mark: value.started,
+            period: value.period,
+            ability: value.ability,
+        }
+    } else if target == 26 && (list == 3 || list == 7 && slot < 160) {
+        let pets = crate::pet_inventory::read_pets(row)?;
+        let Some(pet) = pets
+            .iter()
+            .find(|pet| pet.slot == if list == 3 { 1000 } else { i32::from(slot) })
+        else {
+            return Ok(None);
+        };
+        if pet.serial == 0 || pet.item == 0 || catalog.pet_eggs.contains(&pet.item) {
+            return Ok(None);
+        }
+        SwitchPart {
+            target,
+            list,
+            slot,
+            item: i64::from(pet.item),
+            mark: i64::from(pet.serial),
+            ..Default::default()
+        }
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(part))
+}
+pub fn active_switch(
+    row: &CharacterRecord,
+    now: i64,
+    growth_contract: bool,
+) -> Result<SwitchLoadout, StoreError> {
+    let state = row.state()?;
+    let Some(saved) = stored(row, &state) else {
+        return Ok(SwitchLoadout::default());
+    };
+    if saved.skill == 0 && saved.parts.is_empty() {
+        return Ok(saved);
+    }
+    let catalog = SkillSwitchCatalog::pinned()?;
+    let known = if saved.skill == 0 {
+        true
+    } else {
+        let branch = grow(row, &state)? & 15;
+        catalog
+            .supports
+            .get(&row.job)
+            .and_then(|branches| branches.get(&branch))
+            .is_some_and(|ids| ids.contains(&saved.skill))
+            && learned(row, &state)?
+                .get(&i32::from(saved.skill))
+                .copied()
+                .unwrap_or(0)
+                > 0
+    };
+    let skill = if known { saved.skill } else { 0 };
+    let mut parts = Vec::new();
+    for part in saved.parts {
+        if actual_part(catalog, row, &state, &part, now, growth_contract)?.as_ref() == Some(&part) {
+            parts.push(part);
+        }
+    }
+    parts.sort_by_key(|part| part.target);
+    Ok(SwitchLoadout { skill, parts })
+}
+pub fn inventory_body(loadout: &SwitchLoadout) -> Result<Vec<u8>, StoreError> {
+    let mut body = loadout.skill.to_le_bytes().to_vec();
+    body.push(loadout.parts.len() as u8);
+    for part in &loadout.parts {
+        body.extend([1, part.target, part.list]);
+        body.extend(part.slot.to_le_bytes());
+    }
+    Ok(body)
+}
