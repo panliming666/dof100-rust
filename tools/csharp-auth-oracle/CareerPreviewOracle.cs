@@ -31,6 +31,26 @@ internal static class NativeCareerPreviewOracle
     private static byte[] MarketListing(){byte[] body=new byte[40];BitConverter.GetBytes((ushort)9).CopyTo(body,2);BitConverter.GetBytes(20195).CopyTo(body,4);BitConverter.GetBytes(1).CopyTo(body,8);BitConverter.GetBytes(1000).CopyTo(body,12);BitConverter.GetBytes(1234).CopyTo(body,16);BitConverter.GetBytes(1234).CopyTo(body,20);BitConverter.GetBytes(24).CopyTo(body,24);return body;}
     private static byte[] MarketSearch(){byte[] body=new byte[191];body[7]=1;BitConverter.GetBytes(20195).CopyTo(body,10);return body;}
     private static byte[] MarketBrowse(){byte[] body=new byte[185];BitConverter.GetBytes((ushort)50031).CopyTo(body,5);body[7]=8;body[9]=31;body[11]=100;return body;}
+    private static string TerraniumPhysical(string connection)
+    {
+        using var db=new MySqlConnection(connection);db.Open();
+        var result=new List<string[]>();
+        foreach(var query in new[]{"SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value","SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value","SELECT CONCAT(revision,':',globals_json) FROM cn100_world ORDER BY singleton","SELECT CONCAT(document_key,':',revision,':',payload) FROM cn100_documents ORDER BY document_key"})
+        {
+            using var cmd=new MySqlCommand(query,db);using var reader=cmd.ExecuteReader();var rows=new List<string>();
+            while(reader.Read())rows.Add(reader.GetString(0));result.Add(rows.ToArray());
+        }
+        return JsonSerializer.Serialize(result);
+    }
+    private static byte[] TerraniumBuy(uint item,byte mode)
+    {
+        var body=new List<byte>();Wire.PutU32(body,item);Wire.PutU32(body,1);Wire.PutU32(body,uint.MaxValue);Wire.PutU32(body,609);body.Add(mode);return body.ToArray();
+    }
+    private static (ushort Opcode,byte[] Body)[] TerraniumRequests()
+    {
+        var sale=new List<byte>();Wire.PutU32(sale,609);Wire.PutU32(sale,uint.MaxValue);sale.Add(1);sale.Add(0);Wire.PutU16(sale,121);Wire.PutU32(sale,1);Wire.PutU32(sale,244);
+        return [(21,TerraniumBuy(10158700,1)),(21,TerraniumBuy(10158700,2)),(21,TerraniumBuy(10158964,0)),(22,sale.ToArray()),(707,BitConverter.GetBytes(609u)),(885,BitConverter.GetBytes(609u))];
+    }
     private static object Runtime(GameSession s)=>new{s.Phase,s.Town,s.Area,s.X,s.Y,s.Dir,s.PreDungeonTown,s.PreDungeonArea,s.PreDungeonX,s.PreDungeonY,s.PreDungeonDir,s.DungeonId,s.DungeonDifficulty,s.MapId,s.Room,s.BackpackInitSent,s.PlayerDead,s.NeedTownAvatarResend,s.TownAvatarRefreshPending,s.MaterialRunPaid,s.PetFatiguePaid,s.SettlementStarted,s.SettlementPublished,s.Op31Sent,s.CardScrollReady,s.CardLayoutReady};
     internal static async Task Run(string outputFile)
     {
@@ -48,7 +68,7 @@ internal static class NativeCareerPreviewOracle
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
         var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
         var predispatch=typeof(GameServer).GetMethod("HandleCareerPreviewAsync",Private)!;
-        var cases=new List<object>();var gates=new List<object>();
+        var cases=new List<object>();var gates=new List<object>();int terraniumChecks=0;
         foreach(int variant in new[]{-1,0,1})
         {
             var fixture=NativeGameOracle.PreviewStore(options.ConnectionString,log,Path.Combine(Path.GetDirectoryName(output)!,"career-preview"));
@@ -61,6 +81,12 @@ internal static class NativeCareerPreviewOracle
                 root["level"]=100;root["grow_type"]=0x11;root["tutorial_finished"]=true;
                 root["exp"]=CharStore.TotalExpForLevel(100);
                 root["skills"]=JsonSerializer.SerializeToNode(SkillBranches.Initial(0x11,100,0));
+                // A genuinely funded, material-bearing role exercises the
+                // original preview guard, not an insufficient-asset fallback.
+                root["gold"]=50_000_000;
+                var bag=CharStore.GetInventory(row).Where(x=>x.Slot is not (121 or 122 or 123)).Select(x=>new long[]{x.Slot,x.ItemId,x.Count}).ToList();
+                bag.Add([121,10158700,80]);bag.Add([122,10312876,10]);bag.Add([123,10158964,5]);
+                root["inventory"]=JsonSerializer.SerializeToNode(bag.OrderBy(x=>x[0]));
                 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
                 row=(CharRow)(commit.Invoke(fixture.Store,[row,root.ToJsonString(),100])??throw new InvalidDataException("Ordinary successful role seed"));
             }
@@ -101,14 +127,24 @@ internal static class NativeCareerPreviewOracle
                 async Task Step(ushort opcode,byte[] body)
                 {
                     var before=Runtime(session);var physical=Physical(preview,row.Id);var rev=Revision(preview);var globals=World(preview);
+                    bool terranium=opcode is 21 or 22 or 707 or 885;
+                    string? physicalRaw=terranium?TerraniumPhysical(preview):null;
                     await (Task)dispatch.Invoke(game,[stream,session,"career-preview",opcode,body])!;
-                    steps.Add(new{Opcode=opcode,Body=body,BeforeRuntime=before,Runtime=Runtime(session),PhysicalBefore=physical,PhysicalAfter=Physical(preview,row.Id),RevisionBefore=rev,RevisionAfter=Revision(preview),GlobalsBefore=globals,GlobalsAfter=World(preview),Frames=await Frames(stream)});
+                    var frames=await Frames(stream);
+                    if(terranium)
+                    {
+                        if(session.Phase is not ("DungeonSelect" or "Dungeon")||frames.Length!=1||frames[0][0]!=1||BitConverter.ToUInt16(frames[0],1)!=opcode||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,20,0})||TerraniumPhysical(preview)!=physicalRaw)throw new InvalidDataException("Original Terranium preview Fail20 and no physical write C"+opcode);
+                        terraniumChecks++;
+                    }
+                    steps.Add(new{Opcode=opcode,Body=body,BeforeRuntime=before,Runtime=Runtime(session),PhysicalBefore=physical,PhysicalAfter=Physical(preview,row.Id),RevisionBefore=rev,RevisionAfter=Revision(preview),GlobalsBefore=globals,GlobalsAfter=World(preview),Frames=frames});
                 }
                 await Step(15,[..selectionRequest,1]);await Step(16,selectionRequest);await Step(16,[..selectionRequest,1]);await Step(15,selectionRequest);await Step(16,entry);
                 if(session.Phase!="DungeonSelect"||session.MapId!=76032)throw new InvalidDataException("Real preview entry did not select 76032");
+                foreach(var request in TerraniumRequests())await Step(request.Opcode,request.Body);
                 await Step(15,selectionRequest);await Step(16,entry);
                 await Step(191,[1]);await Step(191,[12,34,56]);
                 await Step(37,[0xff,1,2]);await Step(37,[]);
+                foreach(var request in TerraniumRequests())await Step(request.Opcode,request.Body);
                 foreach(ushort opcode in new ushort[]{38,39,41,46,682})await Step(opcode,[1,2,3,4]);
                 foreach(ushort opcode in new ushort[]{28,29,331,483,31,32,205,204,100,857,393,182,183,184,185,186,187,188,189,190,334,1498,1499,680,681,613,614,4,8,44,18,64})
                     await Step(opcode,opcode switch {
@@ -151,7 +187,8 @@ internal static class NativeCareerPreviewOracle
             }
             finally{session.Stream=null;unregister.Invoke(game,[session]);}
         }
-        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit,RustCommit=rustCommit,Account=account,Cases=cases,Gates=gates},new JsonSerializerOptions{WriteIndented=false}));
-        Console.WriteLine($"CSHARP_CAREER_PREVIEW_SOURCE_PASS cases={cases.Count} C4=real C15/16/37/191/42=dispatch SQL=actual");
+        if(terraniumChecks!=36)throw new InvalidDataException("Both preview phases and every Terranium entry not covered");
+        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit,RustCommit=rustCommit,Account=account,Cases=cases,Gates=gates,TerraniumChecks=terraniumChecks},new JsonSerializerOptions{WriteIndented=false}));
+        Console.WriteLine($"CSHARP_CAREER_PREVIEW_SOURCE_PASS cases={cases.Count} C4=real C15/16/37/191/42=dispatch SQL=actual terranium=36");
     }
 }

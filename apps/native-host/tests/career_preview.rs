@@ -34,6 +34,17 @@ fn connect(database: &str, password: &str) -> Conn {
     )
     .unwrap()
 }
+fn terranium_physical(sql: &mut Conn) -> Vec<Vec<String>> {
+    [
+        "SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value",
+        "SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value",
+        "SELECT CONCAT(revision,':',globals_json) FROM cn100_world ORDER BY singleton",
+        "SELECT CONCAT(document_key,':',revision,':',payload) FROM cn100_documents ORDER BY document_key",
+    ]
+    .into_iter()
+    .map(|query| sql.query(query).unwrap())
+    .collect()
+}
 fn seed(sql: &mut Conn, account: &AccountRecord, case: &Value) -> CharacterRecord {
     for table in ["cn100_documents", "cn100_characters", "cn100_accounts"] {
         sql.query_drop(format!("DELETE FROM {table}")).unwrap();
@@ -293,6 +304,8 @@ fn actual_csharp_career_preview() {
     }
     assert_eq!(gates, 10);
     let mut commands = 0;
+    let mut terranium_checks = [0; 2];
+    assert_eq!(source["TerraniumChecks"], 36);
     for case in source["Cases"].as_array().unwrap() {
         let character = seed(&mut sql, &account, case);
         let now = case["Now"].as_u64().unwrap() * 1000;
@@ -329,9 +342,28 @@ fn actual_csharp_career_preview() {
             let before = store.account_snapshot(&account.id).unwrap();
             let label = format!("variant {} command {} C{op}", case["Variant"], commands);
             eprintln!("{label}");
+            let terranium_before =
+                matches!(op, 21 | 22 | 707 | 885).then(|| terranium_physical(&mut sql));
             request(&mut stream, &mut seq, op, &body);
             let frames = drain_to_idle(&mut stream);
             compare(&frames, &step["Frames"], &label);
+            if let Some(physical) = terranium_before {
+                let phase = match step["BeforeRuntime"]["Phase"].as_str().unwrap() {
+                    "DungeonSelect" => 0,
+                    "Dungeon" => 1,
+                    other => panic!("Unexpected preview phase {other}"),
+                };
+                assert_eq!(frames.len(), 1, "{label}");
+                assert_eq!(frames[0][0], 1, "{label}");
+                assert_eq!(opcode(&frames[0]), op, "{label}");
+                assert_eq!(&frames[0][16..], &[0, 20, 0], "{label}");
+                assert_eq!(
+                    terranium_physical(&mut sql),
+                    physical,
+                    "{label}: raw account, bag, world and documents unchanged"
+                );
+                terranium_checks[phase] += 1;
+            }
             let after = store.account_snapshot(&account.id).unwrap();
             let location = op == 42
                 || op == 16
@@ -411,7 +443,8 @@ fn actual_csharp_career_preview() {
         game.stop();
     }
     assert!(commands >= 80);
+    assert_eq!(terranium_checks, [18, 18]);
     println!(
-        "NATIVE_CAREER_PREVIEW_PASS commands={commands} C4/15/16/37/191/42=actual TCP SQL=actual relogin=actual"
+        "NATIVE_CAREER_PREVIEW_PASS commands={commands} C4/15/16/37/191/42=actual TCP SQL=actual relogin=actual terranium=36"
     );
 }
