@@ -129,6 +129,14 @@ jobs:
             require_marker "$marker" "artifacts/auth/$output.log"
           }
           parity auth actual_csharp_http_mysql_and_one_use_login_contract rust NATIVE_AUTH_CSHARP_HTTP_MYSQL_PASS
+          parity journey actual_csharp_journey_login_fatigue_pickup_legacy_rollover_and_save_failure journey-facts NATIVE_JOURNEY_FACTS_CSHARP_PASS
+          parity journey actual_csharp_journey_windows_rollover_cache_and_two_document_boundaries journey-projection NATIVE_JOURNEY_PROJECTION_CSHARP_PASS
+          parity ordinary3_settlement actual_csharp_ordinary_three_settlement_card_pools_and_packet_components ordinary3-settlement-components RUST_ORDINARY3_SETTLEMENT_COMPONENT_SOURCE_PASS
+          parity ordinary3_settlement actual_csharp_ordinary_three_card_scroll_layout_deadline_and_owner_replay ordinary3-card-ui RUST_ORDINARY3_CARD_UI_SOURCE_PASS
+          parity selection_switch actual_csharp_selection_fixed_pool_commit_physical_bag_shape selection-fixed-shape NATIVE_SELECTION_FIXED_SHAPE_CSHARP_PASS
+          for marker in JOURNEY JOURNEY_PROJECTION ORDINARY3_SETTLEMENT ORDINARY3_CARD_UI SELECTION_FIXED_SHAPE; do
+            require_marker "CSHARP_${marker}_SOURCE_PASS" artifacts/auth/source.log
+          done
           parity cargo_period actual_csharp_inventory_period_and_expiration_readers cargo-period NATIVE_CARGO_PERIOD_CSHARP_PASS
           parity personal_cargo actual_csharp_personal_cargo_capacity_rows_and_attributes personal-cargo NATIVE_PERSONAL_CARGO_CSHARP_PASS
           parity account_cargo actual_csharp_account_cargo_snapshot_virtual_and_packets account-cargo NATIVE_ACCOUNT_CARGO_CSHARP_PASS

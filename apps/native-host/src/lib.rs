@@ -38,6 +38,7 @@ pub mod ordinary3_exit;
 pub mod ordinary3_object;
 pub mod ordinary3_pickup;
 pub mod ordinary3_room;
+pub mod ordinary3_settlement;
 pub mod period_inventory;
 pub mod personal_cargo;
 pub mod pet_inventory;
