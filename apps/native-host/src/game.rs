@@ -515,7 +515,7 @@ fn run_town_rest(
         session.owner_snapshot = Some(snapshot);
     }
     session.rest_cache = publication_cache;
-    for packet in std::mem::take(&mut step.packets) {
+    crate::town_rest_session::publish(std::mem::take(&mut step.packets), |packet| {
         writer.write_packet(
             MessageKey {
                 class: packet.class,
@@ -523,8 +523,8 @@ fn run_town_rest(
             },
             &packet.body,
             packet.compressed,
-        )?;
-    }
+        )
+    })?;
     step.after_publish(services.clock.monotonic_millis()?);
     session.rest_cache = step.cache;
     Ok(())

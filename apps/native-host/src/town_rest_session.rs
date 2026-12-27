@@ -208,6 +208,18 @@ pub fn prepare_step(
     }
 }
 
+/// Publish the original core in order, stopping at the first transport failure.
+/// The host adopts the saved character and pre-send timer before this boundary.
+pub fn publish(
+    packets: Vec<EntryPacket>,
+    mut send: impl FnMut(EntryPacket) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    for packet in packets {
+        send(packet)?;
+    }
+    Ok(())
+}
+
 /// SelectedUserInfo549For (SelectBurst) is an equipment-free mode1
 /// and does NOT call ApplyTownRest. The later Town full profile does.
 pub fn selection_full_profile(
