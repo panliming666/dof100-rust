@@ -510,11 +510,12 @@ fn actual_csharp_career_preview_return() {
         listener,
         store.clone(),
         pending.clone(),
-        config,
+        config.clone(),
         Arc::new(Clock(now)),
     )
     .unwrap();
-    let (stream, _, reselected) = join(addr, store.clone(), pending, &account, "aabbccddee78", now);
+    let (mut stream, mut seq, reselected) =
+        join(addr, store.clone(), pending, &account, "aabbccddee78", now);
     let source_reselected = case["RejoinFrames"]
         .as_array()
         .unwrap()
@@ -563,8 +564,115 @@ fn actual_csharp_career_preview_return() {
     );
     assert_eq!(documents(&mut sql), saved_docs);
     assert_eq!(case["FinalDocuments"], case["RejoinDocuments"]);
+    let interrupted = &case["Abrupt"];
+    // After ordinary real relogin, enter the client-only practice room a
+    // second time. Deliberately close this live TCP in Dungeon without C42.
+    let abrupt_steps = interrupted["Steps"].as_array().unwrap();
+    assert_eq!(abrupt_steps.len(), 6);
+    for step in abrupt_steps {
+        let op = step["Opcode"].as_u64().unwrap() as u16;
+        let label = format!("interrupted preview C{op}");
+        let before = store.account_snapshot(&account.id).unwrap();
+        let before_docs = documents(&mut sql);
+        request(&mut stream, &mut seq, op, &decode(&step["Body"]));
+        let frames = drain_to_idle(&mut stream);
+        compare(&frames, &step["Frames"], &label);
+        let after = store.account_snapshot(&account.id).unwrap();
+        assert_eq!(before.characters, after.characters, "{label} physical rows");
+        assert_eq!(before.globals, after.globals, "{label} world");
+        assert_eq!(before.revision, after.revision, "{label} no SQL revision");
+        assert_eq!(before_docs, documents(&mut sql), "{label} docs");
+        assert_eq!(step["BeforeRole"], step["AfterRole"]);
+        assert_eq!(step["BeforeSibling"], step["AfterSibling"]);
+        assert_eq!(step["BeforeGlobals"], step["AfterGlobals"]);
+        assert_eq!(step["BeforeRevision"], step["AfterRevision"]);
+        assert_eq!(step["BeforeDocuments"], step["AfterDocuments"]);
+        same_row(
+            after
+                .characters
+                .iter()
+                .find(|r| r.id == character.id)
+                .unwrap(),
+            row(&step["AfterRole"]),
+            &label,
+        );
+    }
+    let before_close = store.account_snapshot(&account.id).unwrap();
+    let before_close_docs = documents(&mut sql);
+    assert_eq!(interrupted["BeforeClose"], interrupted["AfterClose"]);
+    assert_eq!(
+        interrupted["BeforeCloseRevision"],
+        interrupted["AfterCloseRevision"]
+    );
+    assert_eq!(
+        interrupted["BeforeCloseWorld"],
+        interrupted["AfterCloseWorld"]
+    );
+    assert_eq!(
+        interrupted["BeforeCloseDocs"],
+        interrupted["AfterCloseDocs"]
+    );
     drop(stream);
     game.stop();
+    let after_close = store.account_snapshot(&account.id).unwrap();
+    assert_eq!(before_close.characters, after_close.characters);
+    assert_eq!(before_close.globals, after_close.globals);
+    assert_eq!(before_close.revision, after_close.revision);
+    assert_eq!(before_close_docs, documents(&mut sql));
+    let pending = Arc::new(PendingLogins::default());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let game = NativeGameServer::start_with_clock(
+        listener,
+        store.clone(),
+        pending.clone(),
+        config,
+        Arc::new(Clock(now)),
+    )
+    .unwrap();
+    let (stream, _, again) = join(addr, store.clone(), pending, &account, "aabbccddee79", now);
+    let original = interrupted["RestartFrames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(decode)
+        .collect::<Vec<_>>();
+    for op in [19, 1361] {
+        assert_eq!(
+            last_body(&again, op),
+            last_body(&reselected, op),
+            "skills/switch after actual interrupted preview"
+        );
+        assert_eq!(
+            last_body(&again, op),
+            last_body(&original, op),
+            "source interrupted restart"
+        );
+    }
+    let last = store.account_snapshot(&account.id).unwrap();
+    same_row(
+        last.characters
+            .iter()
+            .find(|r| r.id == character.id)
+            .unwrap(),
+        row(&interrupted["RestartPhysical"]),
+        "source interrupted restart row",
+    );
+    assert_eq!(documents(&mut sql), before_close_docs);
+    assert_eq!(interrupted["BeforeCloseDocs"], interrupted["RestartDocs"]);
+    assert_eq!(interrupted["BeforeCloseWorld"], interrupted["RestartWorld"]);
+    assert_eq!(last.characters, before_close.characters);
+    assert_eq!(last.globals, before_close.globals);
+    assert_eq!(
+        last.revision - before_close.revision,
+        interrupted["RestartRevision"].as_i64().unwrap()
+            - interrupted["BeforeCloseRevision"].as_i64().unwrap()
+    );
+    drop(stream);
+    game.stop();
+    println!(
+        "NATIVE_CAREER_PREVIEW_ABORT_PASS live=6 source-close=actual TCP-drop=actual restart=actual no-C42=actual"
+    );
     println!(
         "NATIVE_CAREER_PREVIEW_RETURN_PASS commands={steps} actual-public39=real nonempty-skill-switch=real source-wrongmap=2 SQL=real relogin=real"
     );

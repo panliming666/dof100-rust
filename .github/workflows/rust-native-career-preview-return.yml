@@ -103,6 +103,7 @@ jobs:
             actual_csharp_career_preview_return -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/preview-return/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/preview-return/rust.log
           grep -F 'NATIVE_CAREER_PREVIEW_RETURN_PASS commands=' artifacts/preview-return/rust.log
+          grep -F 'NATIVE_CAREER_PREVIEW_ABORT_PASS live=6' artifacts/preview-return/rust.log
           RUST_CAREER_PREVIEW_RETURN_DATABASE="$retired_db" cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game::game_career_preview_owner_proof::actual_csharp_career_preview_retired_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/preview-return/retired.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/preview-return/retired.log

@@ -134,10 +134,45 @@ internal static class NativeCareerPreviewReturnOracle
                 session.Stream=null;unregister.Invoke(game,[session]);
                 var reStore=new CharStore(fixture.Config,log,directory);var reGame=new GameServer(fixture.Config,reStore,log,new AuthPending());
                 using var rewire=new MemoryStream();var re=Session(reStore,row,rewire);
-                byte[][] reselected;
-                try{await Call(reGame,re,rewire,4,SelectBody(re,row.Id));reselected=await Frames(rewire);if(re.Phase!="Town"||reStore.ActiveSwitch(re.Selected).Parts.Length==0)throw new InvalidDataException("Actual persisted source nonempty switch relogin");}
+                byte[][] reselected;JsonElement rePhysical;object[] reDocs;object abrupt;
+                try
+                {
+                    await Call(reGame,re,rewire,4,SelectBody(re,row.Id));reselected=await Frames(rewire);if(re.Phase!="Town"||reStore.ActiveSwitch(re.Selected).Parts.Length==0)throw new InvalidDataException("Actual persisted source nonempty switch relogin");
+                    rePhysical=Physical(sql,row.Id);reDocs=Docs(sql);
+                    var abruptSteps=new List<object>();
+                    foreach(var pair in new (ushort Op,byte[] Body)[]{(16,entry),(37,[]),(191,[42,17,99]),(38,[1,2,3,4]),(39,[1,2,3,4]),(46,[1,2,3,4])})
+                    {
+                        var before=Physical(sql,row.Id);var siblingBefore=Physical(sql,sibling.Id);var rev=Revision(sql);var world=World(sql);var docs=Docs(sql);
+                        await Call(reGame,re,rewire,pair.Op,pair.Body);
+                        abruptSteps.Add(new{Opcode=pair.Op,Body=pair.Body,BeforeRole=before,AfterRole=Physical(sql,row.Id),BeforeSibling=siblingBefore,AfterSibling=Physical(sql,sibling.Id),BeforeGlobals=world,AfterGlobals=World(sql),BeforeRevision=rev,AfterRevision=Revision(sql),BeforeDocuments=docs,AfterDocuments=Docs(sql),Frames=await Frames(rewire)});
+                    }
+                    if(re.Phase!="Dungeon"||re.DungeonId!=7142||re.MapId!=76032)throw new InvalidDataException("Disconnect while in live source preview, not after C42");
+                    var beforeClose=Physical(sql,row.Id);var beforeCloseRevision=Revision(sql);var beforeCloseWorld=World(sql);var beforeCloseDocs=Docs(sql);
+                    // Run the original source socket finally path for this solo
+                    // interrupted preview, deliberately without C42/C7.
+                    typeof(GameServer).GetMethod("RememberPublicTown",Private)!.Invoke(reGame,[re]);
+                    await (Task)typeof(GameServer).GetMethod("RecordFestivalTimeAsync",Private)!.Invoke(reGame,[re,true,false])!;
+                    await (Task)typeof(GameServer).GetMethod("ClearPlayerTradeAsync",Private)!.Invoke(reGame,[re])!;
+                    await (Task)typeof(GameServer).GetMethod("LeaveFreeDuelAsync",Private)!.Invoke(reGame,[re])!;
+                    await (Task)typeof(GameServer).GetMethod("TryIssueDamagedCompassMailAsync",Private)!.Invoke(reGame,[re])!;
+                    re.Stream=null;
+                    await (Task)typeof(GameServer).GetMethod("ClearPartyOnDisconnectAsync",Private)!.Invoke(reGame,[re])!;
+                    var removed=(IEnumerable<int>)unregister.Invoke(reGame,[re])!;
+                    foreach(var id in removed)await (Task)typeof(GameServer).GetMethod("RefreshFriendPresenceAsync",Private)!.Invoke(reGame,[id])!;
+                    await (Task)typeof(GameServer).GetMethod("SyncTownPresenceAsync",Private)!.Invoke(reGame,[re,(ushort)0,Array.Empty<byte>(),true])!;
+                    var afterClose=Physical(sql,row.Id);var afterCloseRevision=Revision(sql);var afterCloseWorld=World(sql);var afterCloseDocs=Docs(sql);
+                    var restartStore=new CharStore(fixture.Config,log,directory);var restartGame=new GameServer(fixture.Config,restartStore,log,new AuthPending());
+                    using var restartWire=new MemoryStream();var restart=Session(restartStore,row,restartWire);
+                    try
+                    {
+                        await Call(restartGame,restart,restartWire,4,SelectBody(restart,row.Id));
+                        if(restart.Phase!="Town"||restart.DungeonId!=0||restartStore.ActiveSwitch(restart.Selected).Parts.Length==0)throw new InvalidDataException("Real source interrupted preview restart");
+                        abrupt=new{Steps=abruptSteps,BeforeClose=beforeClose,AfterClose=afterClose,BeforeCloseRevision=beforeCloseRevision,AfterCloseRevision=afterCloseRevision,BeforeCloseWorld=beforeCloseWorld,AfterCloseWorld=afterCloseWorld,BeforeCloseDocs=beforeCloseDocs,AfterCloseDocs=afterCloseDocs,RestartFrames=await Frames(restartWire),RestartPhysical=Physical(sql,row.Id),RestartDocs=Docs(sql),RestartRevision=Revision(sql),RestartWorld=World(sql)};
+                    }
+                    finally{restart.Stream=null;unregister.Invoke(restartGame,[restart]);}
+                }
                 finally{re.Stream=null;unregister.Invoke(reGame,[re]);}
-                publicCase=new{Now=now,PhysicalBefore=seed,Sibling=siblingSeed,BeforeGlobals=seedWorld,BeforeRevision=seedRevision,BeforeDocuments=seedDocs,SelectionFrames=selected,Steps=steps,Final=final,FinalWorld=finalWorld,FinalRevision=finalRevision,FinalDocuments=finalDocs,RejoinFrames=reselected,RejoinPhysical=Physical(sql,row.Id),RejoinDocuments=Docs(sql)};
+                publicCase=new{Now=now,PhysicalBefore=seed,Sibling=siblingSeed,BeforeGlobals=seedWorld,BeforeRevision=seedRevision,BeforeDocuments=seedDocs,SelectionFrames=selected,Steps=steps,Final=final,FinalWorld=finalWorld,FinalRevision=finalRevision,FinalDocuments=finalDocs,RejoinFrames=reselected,RejoinPhysical=rePhysical,RejoinDocuments=reDocs,Abrupt=abrupt};
             }
             finally{session.Stream=null;unregister.Invoke(game,[session]);}
         }
