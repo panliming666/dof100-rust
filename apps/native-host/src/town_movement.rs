@@ -330,6 +330,45 @@ fn finish(
         packets,
     }
 }
+/// Original C132 with a successfully initialized selected actor. Request
+/// length and previous phase are intentionally not gates: Source sends the
+/// current two area frames, and only then sets Phase=Town. No movement,
+/// RememberPublicTown, inventory burst, or dungeon admission is repeated.
+pub fn resend_area(
+    row: Option<&CharacterRecord>,
+    runtime: &mut crate::room_loading::RoomRuntime,
+    current_owner: bool,
+    mut send: impl FnMut(&EntryPacket) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let Some(row) = row else { return Ok(()) };
+    // Mirror the common selected-owner denial at this direct operation's
+    // boundary too; the production dispatcher invokes the same guard earlier.
+    if !current_owner {
+        send(&EntryPacket {
+            class: 1,
+            opcode: 132,
+            body: vec![0, 20, 0],
+            compressed: false,
+        })?;
+        return Ok(());
+    }
+    // A live selected actor cannot accept a subsequent command before its
+    // serialized C4 TownBurst has initialized the backpack. C7 clears both;
+    // a failed C4 send retires the entire connection. Do not fabricate the
+    // unreachable full-burst fallback with an area-only packet pair.
+    if !runtime.backpack_init_sent {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "C132 before serialized selection initialization",
+        ));
+    }
+    for packet in crate::town_exit::location_packets(row, &runtime.movement_view().location) {
+        send(&packet)?;
+    }
+    runtime.phase = "Town".to_owned();
+    Ok(())
+}
+
 fn scene(
     row: &CharacterRecord,
     runtime: &mut TownMovementRuntime,

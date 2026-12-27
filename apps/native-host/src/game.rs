@@ -2869,6 +2869,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                132 => {
+                    let owner = current_town_owner(&session, services)?;
+                    crate::town_movement::resend_area(
+                        session.selected.as_ref(),
+                        &mut session.room_runtime,
+                        owner,
+                        |response| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: response.class,
+                                    opcode: response.opcode,
+                                },
+                                &response.body,
+                                response.compressed,
+                            )
+                        },
+                    )?;
+                }
                 35 | 36 | 623 | 15 => {
                     let view = session.room_runtime.movement_view();
                     let current_owner = current_town_owner(&session, services)?;
