@@ -103,7 +103,7 @@ fn core_packets(
         ),
     ])
 }
-fn prospective_adventure(
+pub(crate) fn prospective_adventure(
     snapshot: &NativeAccountSnapshot,
     next: &CharacterRecord,
     cache: &AdventureSession,

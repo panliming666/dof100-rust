@@ -159,7 +159,7 @@ internal static class NativeLowCareerOracle
                     var frames=await Frames(outputWire);var ack=frames.Single(p=>p[0]==1&&Op(p)==777);
                     if((ack[16]==1)!=success)throw new InvalidDataException("Actual original C777 "+name);
                     if(success){
-                        var expected=(name=="first-free"?new ushort[]{2,2,19,777,1361,21,561}:new ushort[]{14,2,2,19,777,1361,21,561});
+                        var expected=(name=="first-free"?new ushort[]{2,2,19,777,1361,21,561,342,1880,1879,1331}:new ushort[]{14,2,2,19,777,1361,21,561,342,1880,1879,1331});
                         if(!frames.Select(Op).SequenceEqual(expected))throw new InvalidDataException("Original C777 exact successful publication "+name);
                     }
                     steps.Add(new{Name=name,Body=request,Frames=frames,Success=success,SqlFault=fault,BeforeRole=before,AfterRole=Physical(sql,role.Id),BeforeSibling=sib,AfterSibling=Physical(sql,sibling.Id),BeforeRevision=rev,AfterRevision=Revision(sql),BeforeGlobals=world,AfterGlobals=World(sql),BeforeDocuments=docs,AfterDocuments=Docs(sql)});

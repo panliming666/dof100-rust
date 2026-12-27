@@ -3930,6 +3930,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .selected
                         .as_ref()
                         .and_then(|row| session.roster_authority.get(&row.id));
+                    let mut adventure = session.endpoint.adventure().map_err(db)?;
+                    let (audience, _) =
+                        collect_branch_peers(&session, services, adventure.as_ref())?;
                     let activity = crate::quest_abandon::configured_quest_activity(
                         services.activity_file.as_deref(),
                     )
@@ -3946,9 +3949,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             now: (now / 1000) as i64,
                             guild: (session.scene_guild, session.scene_circle),
                             activity: &activity,
+                            audience,
+                            adventure: adventure.as_ref(),
                         },
                     )
                     .map_err(db)?;
+                    let changed = result.saved.is_some();
                     if let Some(saved) = result.saved {
                         session.room_runtime.accepted_quests =
                             crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
@@ -3980,6 +3986,37 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &response.body,
                             response.compressed,
                         )?;
+                    }
+
+                    if changed && let Some(cache) = adventure.as_mut() {
+                        let row = session
+                            .selected
+                            .clone()
+                            .expect("source low career selected");
+                        let snapshot = session
+                            .owner_snapshot
+                            .as_mut()
+                            .expect("source low career saved world");
+                        let publication = crate::branch_command::publish_adventure(
+                            &services.store,
+                            snapshot,
+                            cache,
+                            &row,
+                            (now / 1000) as i64,
+                            |response| {
+                                writer.write_packet(
+                                    MessageKey {
+                                        class: response.class,
+                                        opcode: response.opcode,
+                                    },
+                                    &response.body,
+                                    response.compressed,
+                                )
+                            },
+                            |_, _| Ok(()),
+                        );
+                        session.endpoint.set_adventure(adventure).map_err(db)?;
+                        publication?;
                     }
                 }
                 1880 => {

@@ -29,6 +29,8 @@ pub struct CareerScope<'a> {
     pub now: i64,
     pub guild: (u32, u32),
     pub activity: &'a ConfiguredQuestActivity,
+    pub audience: crate::branch_command::BranchAudience,
+    pub adventure: Option<&'a crate::adventure_session::AdventureSession>,
 }
 pub struct CareerResult {
     pub saved: Option<PreparedSessionCommand>,
@@ -276,17 +278,24 @@ fn packets(
             .available_quest21()
             .to_vec(),
     ));
-    out.push(packet(
-        0,
-        561,
-        NativeQuestProgressView::new(
-            row,
-            catalog,
-            NativeQuestProgressCatalog::pinned()?,
-            scope.now,
-        )?
-        .active561()?,
-    ));
+    let active = NativeQuestProgressView::new(
+        row,
+        catalog,
+        NativeQuestProgressCatalog::pinned()?,
+        scope.now,
+    )?
+    .active561()?;
+    let empty = active == [0, 0, 0, 0];
+    out.push(packet(0, 561, active));
+    // The source generic N561 sender expands an empty active list with N342.
+    if empty {
+        out.push(EntryPacket {
+            class: 0,
+            opcode: 342,
+            body: catalog.completed342_body(row)?,
+            compressed: true,
+        });
+    }
     Ok(out)
 }
 pub fn execute(
@@ -321,6 +330,12 @@ pub fn execute(
         Ok(p) => p,
         Err(reason) => return denied(&reason),
     };
+    if scope.audience != crate::branch_command::BranchAudience::Solo
+        || logical.state_json.contains("\"skill_switch_cn\"")
+        || scope.adventure.is_none()
+    {
+        return denied(STALE);
+    }
     let old_gold = crate::ordinary3_pickup::wallet(&state, "gold");
     let attempt = (|| {
         let before = snapshot
@@ -340,6 +355,13 @@ pub fn execute(
             before,
             &source_selected_physical(&snapshot, &planned)?,
             scope.now,
+        )?;
+        crate::branch_command::prospective_adventure(
+            &snapshot,
+            &next,
+            scope.adventure.ok_or(StoreError::RevisionConflict)?,
+            scope.now,
+            true,
         )?;
         let mut candidate = snapshot.clone();
         *candidate
