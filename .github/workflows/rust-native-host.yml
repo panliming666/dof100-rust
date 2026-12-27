@@ -225,6 +225,8 @@ jobs:
           parity selection_session_transaction actual_csharp_selection_session_sql_rejected_saves_and_transport_survivors selection-session-failure-transaction NATIVE_SELECTION_SESSION_FAILURE_SQL_CSHARP_PASS
           parity selection_session_transaction actual_csharp_selection_session_sql_warm_unregister_and_hud_cache selection-session-warm-transaction NATIVE_SELECTION_WARM_SQL_CSHARP_PASS
           parity selection_session_transaction actual_csharp_selection_stale_positive_roster_native_tcp selection-stale-positive-tcp NATIVE_SELECTION_STALE_TCP_CSHARP_PASS
+          parity selection_session_transaction actual_csharp_selection_cold_arad_native_tcp selection-arad-cold-tcp NATIVE_SELECTION_ARAD_COLD_TCP_CSHARP_PASS
+          require_marker CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_STALE_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS
           parity selection_packets actual_csharp_selection_stale_roster_refreshes_only_after_unregistration selection-stale-roster NATIVE_SELECTION_STALE_ROSTER_CSHARP_PASS

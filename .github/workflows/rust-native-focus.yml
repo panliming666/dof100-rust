@@ -167,6 +167,9 @@ jobs:
               assert any(op['Kind'] == 'http' for op in tcp['Operations'])
               coverage.update(warm_tcp_operations=len(tcp['Operations']), warm_tcp_frames=sum(len(op.get('Responses', [])) for op in tcp['Operations']))
               assert coverage['warm_tcp_frames'] > 200
+              cold = warm['ColdTcpCase']
+              coverage.update(cold_arad_tcp_operations=len(cold['Operations']), cold_arad_tcp_frames=sum(len(op.get('Responses', [])) for op in cold['Operations']))
+              assert coverage['cold_arad_tcp_frames'] > 200
               assert coverage['selection_transport_cases'] == 7
               daily = game['DailySession']
               assert daily['SourceCommit'] == os.environ['SOURCE_COMMIT']
@@ -248,6 +251,7 @@ jobs:
               parity selection_session_transaction actual_csharp_selection_session_sql_rejected_saves_and_transport_survivors selection-session-failure-transaction NATIVE_SELECTION_SESSION_FAILURE_SQL_CSHARP_PASS CSHARP_SELECTION_FAILURES_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_session_sql_warm_unregister_and_hud_cache selection-warm-transaction NATIVE_SELECTION_WARM_SQL_CSHARP_PASS CSHARP_SELECTION_WARM_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_stale_positive_roster_native_tcp selection-stale-positive-tcp NATIVE_SELECTION_STALE_TCP_CSHARP_PASS CSHARP_SELECTION_STALE_TCP_SOURCE_PASS
+              parity selection_session_transaction actual_csharp_selection_cold_arad_native_tcp selection-arad-cold-tcp NATIVE_SELECTION_ARAD_COLD_TCP_CSHARP_PASS CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS
               parity daily_session actual_csharp_daily_precommand_sql_frames_and_runtime_order daily-precommand-transaction NATIVE_DAILY_SESSION_SQL_CSHARP_PASS CSHARP_DAILY_SESSION_SOURCE_PASS
               parity daily_session actual_csharp_daily_precommand_transport_failure_retains_saved_role daily-transport-transaction NATIVE_DAILY_SESSION_TRANSPORT_CSHARP_PASS CSHARP_DAILY_SESSION_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_session_sql_transport_prefix_and_durable_cache selection-transport-transaction NATIVE_SELECTION_TRANSPORT_SQL_CSHARP_PASS CSHARP_SELECTION_TRANSPORT_SOURCE_PASS
@@ -262,7 +266,7 @@ jobs:
               parity selection_allowance actual_csharp_selection_room_and_diamond_allowance_ledgers selection-allowance NATIVE_SELECTION_ALLOWANCE_CSHARP_PASS CSHARP_SELECTION_ALLOWANCE_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_complete_catalogue selection-sync-catalogue NATIVE_SELECTION_SYNC_CATALOGUE_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_physical_plan_and_commit_boundary selection-sync NATIVE_SELECTION_SYNC_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
-              test "$parity_count" = 32
+              test "$parity_count" = 33
               ;;
             combat)
               parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS
