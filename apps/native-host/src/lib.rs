@@ -16,6 +16,7 @@ pub mod character_options;
 pub mod completion_projection;
 pub mod craft;
 pub mod daily_fatigue;
+pub mod daily_session;
 pub mod dungeon_entry;
 pub mod elite;
 pub mod elite_deployment;

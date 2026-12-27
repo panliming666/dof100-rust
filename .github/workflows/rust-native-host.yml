@@ -204,6 +204,9 @@ jobs:
           parity selection_packets actual_csharp_selection_stale_roster_refreshes_only_after_unregistration selection-stale-roster NATIVE_SELECTION_STALE_ROSTER_CSHARP_PASS
           parity selection_session_transaction actual_csharp_selection_session_sql_transport_prefix_and_durable_cache selection-transport-transaction NATIVE_SELECTION_TRANSPORT_SQL_CSHARP_PASS
           require_marker CSHARP_SELECTION_TRANSPORT_SOURCE_PASS artifacts/auth/source.log
+          parity daily_session actual_csharp_daily_precommand_sql_frames_and_runtime_order daily-session-transaction NATIVE_DAILY_SESSION_SQL_CSHARP_PASS
+          parity daily_session actual_csharp_daily_precommand_transport_failure_retains_saved_role daily-session-transport-transaction NATIVE_DAILY_SESSION_TRANSPORT_CSHARP_PASS
+          require_marker CSHARP_DAILY_SESSION_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_WARM_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_MUTATIONS_SOURCE_PASS artifacts/auth/source.log
           for marker in ORDINARY3_CARD_CLAIM ORDINARY3_NETWORK ORDINARY3_NETWORK_FAILURE; do
