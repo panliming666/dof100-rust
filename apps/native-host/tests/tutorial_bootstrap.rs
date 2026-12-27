@@ -3,7 +3,7 @@ use dof100_native_host::{
     dungeon_entry::profile,
     entry_actor::ActorContext,
     social_state::block_list_body,
-    store::CharacterRecord,
+    store::{AccountRecord, CharacterRecord, NativeAccountSnapshot},
     town_entry::EntryPacket,
     tutorial_bootstrap::{
         NativeTutorialCatalog, TutorialBootstrapContext, TutorialLocation, plan_bootstrap,
@@ -66,8 +66,10 @@ fn actual_csharp_tutorial_bootstrap_routes_guards_and_full_profile() {
     assert_eq!(cases.len(), 26);
     let mut started = 0;
     for case in cases {
-        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
-        let final_row: CharacterRecord = serde_json::from_value(case["FinalRow"].clone()).unwrap();
+        let row: CharacterRecord =
+            serde_json::from_value(case["PhysicalInputRow"].clone()).unwrap();
+        let final_row: CharacterRecord =
+            serde_json::from_value(case["PhysicalFinalRow"].clone()).unwrap();
         let now = case["Now"].as_i64().unwrap();
         let before = &case["BeforeSession"];
         let location = TutorialLocation {
@@ -134,8 +136,18 @@ fn actual_csharp_tutorial_bootstrap_routes_guards_and_full_profile() {
                 guild_group: 0,
             };
             actual.extend(plan.before_profile);
+            let snapshot = NativeAccountSnapshot {
+                revision: 0,
+                globals: case["InputWorld"].clone(),
+                account: serde_json::from_value::<AccountRecord>(
+                    source["Game"]["InitialAccount"].clone(),
+                )
+                .unwrap(),
+                characters: vec![plan.character.clone()],
+            };
             actual.extend(
                 profile(
+                    &snapshot,
                     &plan.character,
                     &actor,
                     now,
