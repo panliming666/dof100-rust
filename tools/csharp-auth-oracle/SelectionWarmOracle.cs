@@ -144,7 +144,7 @@ internal static class NativeSelectionWarmOracle
     internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype)
     {
         var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var appearance=typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",Private)!;var refresh=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",Private)!;var projection=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",Private)!;
-        for(int variant=0;variant<9;variant++){
+        for(int variant=0;variant<13;variant++){
             var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-warm-preview"));var store=fixture.Store;string preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var row=NativeSelectionMutationsOracle.Seed(store,prototype,0);
             {var clean=JsonNode.Parse(row.StateJson)!.AsObject();clean.Remove("town_rest_seconds");row=row with{StateJson=clean.ToJsonString()};Replace(store,row);}
             int oldId=row.Id;CharRow? nextRole=null;if(variant is 3 or 4){int slot=Enumerable.Range(0,16).First(value=>!store.ListCharacters(row.AccountId).Any(role=>role.Slot==value));var peer=store.CreateCharacter(row.AccountId,"重选新角色",0,slot,1)??throw new InvalidOperationException("Actual warm peer creation rejected");nextRole=row with{Id=peer.Id,Slot=peer.Slot,Name=peer.Name};Replace(store,nextRole);}
@@ -156,6 +156,16 @@ internal static class NativeSelectionWarmOracle
                 if(variant==5){var current=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);var changed=JsonNode.Parse(current.StateJson)!.AsObject();changed["gold"]=CharStore.GetGold(current)+1;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;if(commit.Invoke(store,[current,changed.ToJsonString()])==null)throw new InvalidOperationException("Actual second writer failed before stale roster C4");}
                 if(variant==6){ChangeFixed(store,row,true);ChangeFixed(store,row,false);}
                 if(variant==8)ChangeFixed(store,row,true);
+                if(variant is >=9 and <=12){
+                    var current=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);
+                    Replace(store,variant switch{
+                        9=>current with{Name="选角改名"},
+                        10=>current with{Level=99},
+                        11=>current with{Job=1},
+                        12=>current with{StateJson=JsonNode.Parse(current.StateJson)!.ToJsonString(new JsonSerializerOptions{WriteIndented=true})},
+                        _=>throw new InvalidDataException()
+                    });
+                }
                 if(nextRole!=null){row=nextRole;body=BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(role=>role.Id==row.Id)));}
                 if(variant==2)s.Adventure=s.Adventure with{Level=Math.Max(0,s.Adventure.Level-1)};
                 stream.SetLength(0);stream.Position=0;var captures=new Dictionary<string,object>();var frames=new List<byte[]>();var core=new List<byte[]>();var post=new List<byte[]>();bool detail=false,profile=false;long? postTick=null;
@@ -167,6 +177,6 @@ internal static class NativeSelectionWarmOracle
                 stream.Observe=null;var after=World(preview);var saves=Saves(preview);var item=new{Name=$"selection-warm-{variant}",Variant=variant,FaultInjected=variant==4,BeforeMillis=started,AfterMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),TickBefore=tick,TickAfter=Environment.TickCount64,PostTick=postTick,Account=owner,AllAccounts=accounts,AllCharacters=all,InputSequence=inputSequence,Input=input,InputRevision=world.Revision,InputGlobals=world.Globals,InputRoster=all.Where(role=>role.AccountId==row.AccountId).OrderBy(role=>role.Slot).ToArray(),InputRequestedFixedRevision=requestedFixed,InputCurrentFixedRevision=currentFixed,InputSelected=inputSelected,InputSessionRoster=inputSessionRoster,InputRuntime=inputRuntime,InputAdventure=inputAdventure,InputAuctionCache=inputAuction,InputOptionsDue=options,InputQuestPending=pending,InputRestCache=rest,DocumentsBefore=documents,DocumentsAfter=Documents(preview),Captures=captures,Frames=frames.ToArray(),CoreFrames=core.ToArray(),PostFrames=post.ToArray(),WorldSaves=saves,Final=Physical(preview,row.Id),AfterCharacters=Rows(preview,store),AfterRevision=after.Revision,AfterGlobals=after.Globals,Runtime=NativeRoomLoadingOracle.View(s),AdventureAfter=Adventure(s),RestAfter=Rest(game,s),EntryQuestSyncPending=s.EntryQuestSyncPending,Scene=Scene(store,s),Error=error};cases.Add(item);Audit(preview,row.Id,false);
             } finally {stream.Observe=null;LeaveFault(preview,oldId,false);Audit(preview,row.Id,false);s.Stream=null;unregister.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype)};
+        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).Take(2).ToArray(),HeaderCases=cases.Skip(9).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype)};
     }
 }

@@ -282,28 +282,75 @@ pub fn leave_registered_with_revision(
     let Some(row) = row else {
         return Ok(None);
     };
-    // The source CommitCharacterState returns null for a stale Selected row.
-    // Its matching timer was removed before that failed compare-and-save.
-    if (selected_row.is_some() && !selected_revision_current)
-        || !snapshot.characters.iter().any(|current| current == row)
-    {
-        return Ok(Some(TownRestStep {
-            character: row.clone(),
-            cache: None,
-            packets: Vec::new(),
-            snapshot: None,
-            failed_save: Some(StoreError::RevisionConflict),
-            reset_stage: ResetStage::None,
-        }));
+    // Source CommitCharacterState compares id, owner and exact raw state,
+    // not Name/Level/Job metadata. A stale hidden fixed revision still defeats
+    // this CAS. The old timer was already removed in either case.
+    let current = snapshot.characters.iter().find(|current| {
+        current.id == row.id
+            && current.account_id == row.account_id
+            && current.state_json == row.state_json
+            && current.slot == row.slot
+    });
+    let rejected = || TownRestStep {
+        character: row.clone(),
+        cache: None,
+        packets: Vec::new(),
+        snapshot: None,
+        failed_save: Some(StoreError::RevisionConflict),
+        reset_stage: ResetStage::None,
+    };
+    let Some(current) = current else {
+        return Ok(Some(rejected()));
+    };
+    if selected_row.is_some() && !selected_revision_current {
+        return Ok(Some(rejected()));
     }
-    let step = prepare_step(
-        store,
-        &snapshot,
-        row,
-        detached.as_ref(),
-        TownRestOperation::Leave,
-        context,
-    )?;
+    let step = if current == row {
+        prepare_step(
+            store,
+            &snapshot,
+            row,
+            detached.as_ref(),
+            TownRestOperation::Leave,
+            context,
+        )?
+    } else {
+        // For an equal raw row with stale metadata, the source candidate
+        // retains the old Selected header and persists that exact SaveFile.
+        // The world stage binds the *actual* current before row and revision.
+        let plan = town_rest::leave(
+            &snapshot,
+            Some(row),
+            owner,
+            old_character,
+            detached.as_ref(),
+            context,
+        )?;
+        if let Some(candidate) = plan.candidate {
+            match store.save_native_world_stage(&snapshot, &candidate, &snapshot.globals, true) {
+                Ok(saved) => TownRestStep {
+                    character: saved.character,
+                    cache: None,
+                    packets: Vec::new(),
+                    snapshot: Some(saved.snapshot),
+                    failed_save: None,
+                    reset_stage: ResetStage::None,
+                },
+                Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                    TownRestStep {
+                        failed_save: Some(error),
+                        ..rejected()
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            TownRestStep {
+                failed_save: None,
+                ..rejected()
+            }
+        }
+    };
     if selected.as_ref().is_some_and(|row| row.id == old_character) && step.failed_save.is_none() {
         *selected = Some(step.character.clone());
     }

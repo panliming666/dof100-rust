@@ -692,15 +692,14 @@ fn try_staged_selection(
             if publication.stage == SelectionServiceStage::Unregister {
                 let logical = session.selected.clone();
                 let physical = if authority_current {
-                    logical
-                        .as_ref()
-                        .map(|row| {
-                            crate::selection_switch::source_selected_physical(
-                                &current.snapshot,
-                                row,
-                            )
-                        })
-                        .transpose()?
+                    // The raw logical view and transient revision matched.
+                    // Reuse the actual physical bytes while preserving the
+                    // old requested Name/Level/Job used by source CAS.
+                    logical.as_ref().map(|cached| {
+                        let mut physical = cached.clone();
+                        physical.state_json = row.state_json.clone();
+                        physical
+                    })
                 } else {
                     // Stale logical rows only reach the null-save CAS path.
                     // Do not inverse-project them through the current pool.

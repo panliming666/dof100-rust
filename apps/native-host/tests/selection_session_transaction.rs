@@ -64,7 +64,7 @@ fn source_entropy(case: &Value) -> ObservedAradCampaignEntropy {
 // value to the actual observed dispatch window; UTC is never substituted.
 fn unregister_tick(case: &Value, cache: Option<&TownRestCache>) -> i64 {
     let before = case["TickBefore"].as_i64().unwrap();
-    if case["FaultInjected"] == true || matches!(case["Variant"].as_u64(), Some(5 | 6 | 8)) {
+    if case["FaultInjected"] == true || matches!(case["Variant"].as_u64(), Some(5 | 6 | 8 | 12)) {
         return before;
     }
     let Some(cache) = cache.filter(|c| c.left_ms > 0) else {
@@ -120,8 +120,9 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
         .chain(family["OtherCases"].as_array().unwrap())
         .chain(family["StaleCases"].as_array().unwrap())
         .chain(family["PositiveCases"].as_array().unwrap())
+        .chain(family["HeaderCases"].as_array().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(cases.len(), 9);
+    assert_eq!(cases.len(), 13);
     let (store, mut sql) = database();
     let mut rest_saves = 0;
     let mut rejected_rest = 0;
@@ -178,12 +179,26 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
             source_current_revision
         );
         let revision_matches = requested.fixed_revision == source_current_revision;
-        let stale = matches!(case["Variant"].as_u64(), Some(5 | 6 | 8));
+        let stale = matches!(case["Variant"].as_u64(), Some(5 | 6 | 8 | 12));
         if matches!(case["Variant"].as_u64(), Some(7 | 8)) {
             let pool = &initial.snapshot.globals["AccountFixedMaterials"][owner.as_str()];
             assert_eq!(pool["Counts"][0].as_i64(), Some(1));
             assert!(source_current_revision.is_some());
             assert_eq!(revision_matches, case["Variant"] == 7);
+        }
+        if matches!(case["Variant"].as_u64(), Some(9..=12)) {
+            let physical: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+            if stale {
+                assert_ne!(requested.row.state_json, physical.state_json);
+                assert_eq!(
+                    requested.row.state().unwrap(),
+                    physical.state().unwrap(),
+                    "equal JSON values are not equal raw CAS"
+                );
+            } else {
+                assert_eq!(requested.row.state_json, physical.state_json);
+                assert_ne!(requested.row, physical, "actual newer role header only");
+            }
         }
         let result = execute_observed_requested(
             &store,
@@ -403,8 +418,8 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
             expected["LastExperience"].as_u64().unwrap()
         );
     }
-    assert_eq!(rest_saves, 3);
-    assert_eq!(rejected_rest, 4);
+    assert_eq!(rest_saves, 6);
+    assert_eq!(rejected_rest, 5);
     println!(
         "NATIVE_SELECTION_WARM_SQL_CSHARP_PASS cases={} frames={total_frames} Unregister-saves={rest_saves} rejected-rest={rejected_rest} updated-world=callback-adopted HUD=identity-aware post=independent stale=raw+hidden-fixed",
         cases.len()
