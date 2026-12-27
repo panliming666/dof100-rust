@@ -421,6 +421,8 @@ jobs:
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_life_revival_tcp ordinary-life-revival-tcp NATIVE_ORDINARY_LIFE_TCP_PASS CSHARP_ORDINARY_LIFE_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_revival_refill_tcp revival-refill-tcp NATIVE_REVIVAL_REFILL_TCP_PASS CSHARP_REVIVAL_REFILL_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_pickup_capacity_tcp ordinary-pickup-capacity-tcp NATIVE_ORDINARY_PICKUP_CAPACITY_TCP_PASS CSHARP_ORDINARY_PICKUP_CAPACITY_SOURCE_PASS
+              if ! grep -F "NATIVE_ORDINARY_PICKUP_FIXED_TOKEN_TCP_PASS" "$evidence/ordinary-pickup-capacity-tcp.log"; then parity_failures=1; fi
+              if ! grep -F "CSHARP_ORDINARY_PICKUP_FIXED_TOKEN_SOURCE_PASS" "$evidence/source.log"; then parity_failures=1; fi
               test "$parity_count" = 33
               ;;
             *) exit 2 ;;

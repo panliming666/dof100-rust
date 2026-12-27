@@ -1723,7 +1723,7 @@ mod host_tcp {
         let data = &game["OrdinaryThreeCardNetwork"]["PickupCapacity"];
         let families = data["Cases"].as_array().unwrap();
         let rules = data["Items"].as_array().unwrap();
-        assert_eq!(families.len(), 2);
+        assert_eq!(families.len(), 4);
         let account: AccountRecord =
             serde_json::from_value(game["InitialAccount"].clone()).unwrap();
         let store = Arc::new(store());
@@ -1733,6 +1733,8 @@ mod host_tcp {
         let mut locked = 0;
         let mut stale = 0;
         let mut sql_failures = 0;
+        let mut stale_token_families = 0;
+        let mut stale_token_kills = 0;
         for family in families {
             let variant = family["Variant"].as_u64().unwrap();
             let origin = &family["EntrySeed"];
@@ -1778,7 +1780,7 @@ mod host_tcp {
                 (peer, host)
             };
             let (mut peer, host) = start();
-            let pool =
+            let mut pool =
                 store.account_snapshot(&account.id).unwrap().globals["AccountFixedMaterials"]
                     [&account.id]
                     .clone();
@@ -1878,7 +1880,11 @@ mod host_tcp {
                 if name != "kill" {
                     continue;
                 }
-                total_kills += 1;
+                if variant < 2 {
+                    total_kills += 1;
+                } else {
+                    stale_token_kills += 1;
+                }
                 let death = require(&frames, 0, 38);
                 let count = u16::from_le_bytes(death[2..4].try_into().unwrap()) as usize;
                 assert_eq!(death.len(), 4 + count * 161 + 5);
@@ -1899,6 +1905,113 @@ mod host_tcp {
                     .iter()
                     .find(|r| r["Item"] == item)
                     .expect("source catalog for actual published item");
+                if variant >= 2 {
+                    let before = read_row(&mut db, id);
+                    let rev = store.account_snapshot(&account.id).unwrap().revision;
+                    let doc = document(&mut db);
+                    if variant == 3 {
+                        let first = peer.command(43, &key.to_le_bytes());
+                        assert_eq!(require(&first, 1, 43), &[1]);
+                        assert_eq!(pickup_keys(&first), [(1, 43), (0, 39), (0, 14), (0, 53)]);
+                        let saved = read_row(&mut db, id);
+                        let state = saved.state().unwrap();
+                        assert!(
+                            state["dungeon_reward_receipts"]
+                                .as_object()
+                                .unwrap()
+                                .iter()
+                                .any(|(receipt, value)| receipt.ends_with(&format!(":{key}"))
+                                    && value == &json!(true))
+                        );
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().revision,
+                            rev + 1
+                        );
+                        assert_ne!(saved, before);
+                        assert_eq!(&document(&mut db), &doc);
+                    }
+                    let physical = read_row(&mut db, id);
+                    let snapshot = store.account_snapshot(&account.id).unwrap();
+                    let old =
+                        dof100_native_host::selection_session::RequestedRoster::from_physical(
+                            &snapshot, &physical,
+                        )
+                        .unwrap();
+                    for label in ["pool-debit", "pool-credit"] {
+                        let evidence = steps.iter().find(|s| s["Name"] == label).unwrap();
+                        let snap = store.account_snapshot(&account.id).unwrap();
+                        let mut globals = snap.globals.clone();
+                        let source_pool =
+                            &evidence["After"]["World"]["AccountFixedMaterials"][&account.id];
+                        assert_eq!(
+                            source_pool["Revision"].as_i64().unwrap(),
+                            globals["AccountFixedMaterials"][&account.id]["Revision"]
+                                .as_i64()
+                                .unwrap()
+                                + 1
+                        );
+                        globals["AccountFixedMaterials"][&account.id] = source_pool.clone();
+                        let saved = store
+                            .save_native_world_stage(&snap, &physical, &globals, true)
+                            .unwrap();
+                        assert_eq!(saved.snapshot.revision, snap.revision + 1);
+                        assert_eq!(read_row(&mut db, id), physical);
+                        assert_eq!(&document(&mut db), &doc);
+                    }
+                    let snap = store.account_snapshot(&account.id).unwrap();
+                    let fresh =
+                        dof100_native_host::selection_session::RequestedRoster::from_physical(
+                            &snap, &physical,
+                        )
+                        .unwrap();
+                    assert_eq!(old.row, fresh.row);
+                    assert_eq!(fresh.fixed_revision, old.fixed_revision.map(|n| n + 2));
+                    assert_eq!(snap.revision, snapshot.revision + 2);
+                    assert_eq!(
+                        old.fixed_revision,
+                        steps
+                            .iter()
+                            .find(|s| s["Name"] == "pool-credit")
+                            .unwrap()["After"]["SelectedFixed"]
+                            .as_i64()
+                    );
+                    pool = snap.globals["AccountFixedMaterials"][&account.id].clone();
+                    for number in 0..2 {
+                        let mut probe = IdleProbe::new();
+                        probe.enable();
+                        let repeated = peer.command(43, &key.to_le_bytes());
+                        assert_eq!(probe.attempts(), 0);
+                        drop(probe);
+                        let expected = steps
+                            .iter()
+                            .find(|s| s["Name"] == format!("stale-token-{number}"))
+                            .unwrap()["Frames"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                            .collect::<Vec<_>>();
+                        assert_eq!(pickup_keys(&repeated), pickup_keys(&expected));
+                        assert_eq!(require(&repeated, 1, 43), require(&expected, 1, 43));
+                        assert_eq!(
+                            require(&repeated, 1, 43),
+                            if variant == 2 {
+                                &[0, 22, 0][..]
+                            } else {
+                                &[1][..]
+                            }
+                        );
+                        assert!(!repeated.iter().any(|f| packet_key(f) == (0, 14)));
+                        check_no_write(&mut db, &physical, snap.revision, &doc);
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().globals,
+                            snap.globals
+                        );
+                    }
+                    chosen = Some(key);
+                    stale_token_families += 1;
+                    break;
+                }
                 let before = read_row(&mut db, id);
                 let rev = store.account_snapshot(&account.id).unwrap().revision;
                 let doc = document(&mut db);
@@ -2039,10 +2152,14 @@ mod host_tcp {
                 );
             }
             assert!(
-                chosen.is_some() && crossed,
+                chosen.is_some() && (variant >= 2 || crossed),
                 "actual item + old room must be reached, not injected"
             );
-            assert_eq!(family["Kills"], 32);
+            if variant < 2 {
+                assert_eq!(family["Kills"], 32);
+            } else {
+                assert!((1..=32).contains(&family["Kills"].as_u64().unwrap()));
+            }
             let saved = read_row(&mut db, id);
             drop(peer);
             host.stop();
@@ -2083,8 +2200,13 @@ mod host_tcp {
             (total_kills, full, locked, stale, sql_failures),
             (64, 1, 1, 2, 1)
         );
+        assert_eq!(stale_token_families, 2);
+        assert!((2..=64).contains(&stale_token_kills));
         println!(
             "NATIVE_ORDINARY_PICKUP_CAPACITY_TCP_PASS families=2 actual-kills=64 natural-ground=true TCP=actual full-no-SQL=true locked-new-slot=true SQL-rejected-retry=true stale-room-relog=true"
+        );
+        println!(
+            "NATIVE_ORDINARY_PICKUP_FIXED_TOKEN_TCP_PASS families={stale_token_families} natural-kills={stale_token_kills} old-token-same-value=true no-new-grant=true receipt-readonly=true fresh-select=true"
         );
     }
 

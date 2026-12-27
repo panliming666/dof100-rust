@@ -202,7 +202,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
         var cases=new List<object>();
         var metadata=JsonSerializer.SerializeToElement(NativeOrdinaryThreeCombatOracle.Metadata());
         var items=metadata.GetProperty("Items").EnumerateArray().ToArray();
-        for(int variant=0;variant<2;variant++){
+        for(int variant=0;variant<4;variant++){
             var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary3-pickup-capacity-{variant}"));
             string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
             var seed=NativeOrdinaryThreeCardClaimOracle.Seed(fixture.Store,prototype,1);
@@ -231,7 +231,8 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
             using var stop=new CancellationTokenSource();var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();var loop=game.RunAsync(listener,stop.Token);
             TcpClient? client=null;NetworkStream? stream=null;GameSession? session=null;ushort sequence=0;var steps=new List<JsonElement>();int killed=0;
             CharRow Row()=>Roster(sql,seed.AccountId).Single(r=>r.Id==seed.Id);
-            JsonElement View()=>JsonSerializer.SerializeToElement(new{Physical=Row(),Revision=Revision(sql),World=World(sql),DocumentRevision=Revision(sql,true),Mailbox=Document(fixture.Store),Runtime=session==null?null:NativeRoomLoadingOracle.View(session)});
+            long? FixedVersion(CharRow? row)=>row==null?null:(long?)typeof(CharRow).GetProperty("FixedMaterialRevision",Private)!.GetValue(row);
+            JsonElement View()=>JsonSerializer.SerializeToElement(new{Physical=Row(),Revision=Revision(sql),World=World(sql),DocumentRevision=Revision(sql,true),Mailbox=Document(fixture.Store),Runtime=session==null?null:NativeRoomLoadingOracle.View(session),SelectedFixed=FixedVersion(session?.Selected),CurrentFixed=FixedVersion(fixture.Store.ListCharacters(seed.AccountId).Single(r=>r.Id==seed.Id))});
             byte[] Request(ushort op,byte[] body){var packet=new byte[13+body.Length];packet[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(1),op);BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(3),packet.Length);BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(11),sequence++);body.CopyTo(packet,13);BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(7),Wire.Checksum(packet.AsSpan(11)));return packet;}
             async Task<JsonElement> Step(string name,ushort op,byte[] body,bool fault=false){
                 var before=View();var frames=new List<byte[]>();long now=DateTimeOffset.UtcNow.UtcTicks;int attempts=0;
@@ -260,6 +261,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 var unknown=await Step("unknown-key",43,BitConverter.GetBytes(uint.MaxValue));NoWrite(unknown);if(!Ack(unknown,[0,22,0]))throw new InvalidDataException("Unknown source ground key");
                 var shortPick=await Step("short-key",43,[1,2,3]);NoWrite(shortPick);if(PacketsOf(shortPick).Any(f=>BitConverter.ToUInt16(f,1) is 43 or 39 or 14))throw new InvalidDataException("Ordinary story-map short C43 must be silent");
                 foreach(int index in new[]{0,1,3,4,2,4,5}){
+                    if(variant>=2&&pickedKey.HasValue)break;
                     uint map=Packets.DungeonRooms(3)[index];
                     if(session.MapId!=map){Packets.TryOrdinaryRoomCoordinates(3,index,map,out var x,out var y);await Step("move",45,[x,y]);await Step("load",37,[]);if(session.MapId!=map||session.Phase!="Dungeon")throw new InvalidDataException("Actual source room move");
                         if(pickedKey.HasValue&&!stale&&map!=pickedMap){var retained=session.GroundDrops.ContainsKey(pickedKey.Value);var old=await Step("stale-room-key",43,BitConverter.GetBytes(pickedKey.Value));NoWrite(old);if(retained?PacketsOf(old).Any(f=>BitConverter.ToUInt16(f,1) is 43 or 39 or 14):!Ack(old,[0,22,0]))throw new InvalidDataException("Source wrong-room pickup boundary");stale=true;}}
@@ -270,6 +272,33 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                         if(drop==null)continue;
                         var ground=PacketsOf(kill).Single(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==38);
                         int count=BitConverter.ToUInt16(ground,18);if(!Enumerable.Range(0,count).Any(i=>BitConverter.ToUInt32(ground,20+161*i)==drop.Key&&BitConverter.ToUInt32(ground,26+161*i)==drop.Item&&BitConverter.ToUInt32(ground,30+161*i)==drop.Count))throw new InvalidDataException("Actual C39 did not publish picked item");
+                        if(variant>=2){
+                            var original=Row();var originalRevision=Revision(sql);
+                            if(variant==3){
+                                var first=await Step("token-first-grant",43,BitConverter.GetBytes(drop.Key));
+                                if(!Ack(first,[1])||!PickupKeys(first).SequenceEqual(new (byte,ushort)[]{(1,43),(0,39),(0,14),(0,53)})||!session.GroundDrops[drop.Key].Picked||Revision(sql)!=originalRevision+1)throw new InvalidDataException("Actual receipt not granted before stale token");
+                                if(JsonNode.Parse(Row().StateJson)?["dungeon_reward_receipts"]?[$"pickup:{session.DungeonEnteredAt.UtcTicks}:{drop.Key}"]?.GetValue<bool>()!=true)throw new InvalidDataException("Actual source receipt missing");
+                            }
+                            var physical=Row();var selected=session.Selected!;long? old=FixedVersion(selected);
+                            foreach(bool credit in new[]{false,true}){
+                                var b=View();var current=fixture.Store.ListCharacters(seed.AccountId).Single(r=>r.Id==seed.Id);
+                                var bag=CharStore.GetInventory(current);bag.RemoveAll(item=>item.ItemId==3033);if(credit)bag.Add((363,3033,23));
+                                var write=typeof(CharStore).GetMethod("WithInventory",BindingFlags.Static|BindingFlags.NonPublic,null,[typeof(string),typeof(List<(int,long,long)>)],null)!;
+                                var json=(string)write.Invoke(null,[current.StateJson,bag])!;
+                                if(typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!.Invoke(fixture.Store,[current,json])==null)throw new InvalidDataException("Actual source pool credit/debit rejected");
+                                var a=View();if(a.GetProperty("Revision").GetInt64()!=b.GetProperty("Revision").GetInt64()+1||a.GetProperty("Physical").GetRawText()!=b.GetProperty("Physical").GetRawText())throw new InvalidDataException("Pool change altered physical row");
+                                steps.Add(JsonSerializer.SerializeToElement(new{Name=credit?"pool-credit":"pool-debit",Opcode=0,Body=Array.Empty<byte>(),Before=b,After=a,Frames=Array.Empty<byte[]>(),Attempts=0}));
+                            }
+                            var nowCurrent=fixture.Store.ListCharacters(seed.AccountId).Single(r=>r.Id==seed.Id);
+                            if(old==null||FixedVersion(nowCurrent)!=old+2||FixedVersion(session.Selected)!=old||selected.StateJson!=nowCurrent.StateJson||!RawMatchesCurrent(fixture.Store,session.Selected))throw new InvalidDataException("Actual same-value stale source token missing");
+                            for(int repeat=0;repeat<2;repeat++){
+                                var deniedToken=await Step("stale-token-"+repeat,43,BitConverter.GetBytes(drop.Key),true);NoWrite(deniedToken);
+                                if(deniedToken.GetProperty("Attempts").GetInt32()!=0||!Ack(deniedToken,variant==2?[0,22,0]:[1])||!PickupKeys(deniedToken).SequenceEqual(variant==2?new (byte,ushort)[]{(1,43)}:new (byte,ushort)[]{(1,43),(0,39),(0,53)})||session.GroundDrops[drop.Key].Picked!=(variant==3))throw new InvalidDataException("Original stale token changed pickup or receipt");
+                                if(FixedVersion(session.Selected)!=old)throw new InvalidDataException("Original stale pickup refreshed token");
+                            }
+                            if(!Equals(physical,Row()))throw new InvalidDataException("Stale token changed physical");
+                            pickedKey=drop.Key;pickedMap=map;natural=new{drop.Key,drop.Item,drop.Count,Map=map,Kill=kill};break;
+                        }
                         var before=Row();var denied=await Step("item-probe-sql",43,BitConverter.GetBytes(drop.Key),true);NoWrite(denied);
                         if(!Ack(denied,[0,22,0])||!PickupKeys(denied).SequenceEqual(new (byte,ushort)[]{(1,43)})||denied.GetProperty("Attempts").GetInt32()!=(variant==0?0:1)||session.GroundDrops[drop.Key].Picked)throw new InvalidDataException("Source full/SQL pickup failure");
                         var claimed=await Step("natural-item-pick",43,BitConverter.GetBytes(drop.Key));
@@ -289,15 +318,18 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                         pickedKey=drop.Key;pickedMap=map;natural=new{drop.Key,drop.Item,drop.Count,Slot=slot,Map=map,Kill=kill,Denied=denied,Claimed=claimed,Repeat=repeat};
                     }
                 }
-                if(killed!=32||natural==null||!stale||!session.SettlementStarted)throw new InvalidDataException("Natural source item/old room evidence unavailable in actual 32 kills");
-                await Step("exit",42,[]);if(session.Phase!="Town")throw new InvalidDataException("Source actual return to town");
+                if(variant<2){
+                    if(killed!=32||natural==null||!stale||!session.SettlementStarted)throw new InvalidDataException("Natural source item/old room evidence unavailable in actual 32 kills");
+                    await Step("exit",42,[]);if(session.Phase!="Town")throw new InvalidDataException("Source actual return to town");
+                }else if(natural==null||killed<1||killed>32)throw new InvalidDataException("Actual natural stale-token ground missing");
                 var persist=Row();client!.Dispose();for(int i=0;i<100&&game.IsOnline(seed.Id);i++)await Task.Delay(20);if(game.IsOnline(seed.Id))throw new InvalidDataException("Source old socket still online");session=null;
                 await Open("fresh");UnchangedBag(persist,Row());var rejected=await Step("old-key-after-relog",43,BitConverter.GetBytes(pickedKey!.Value));NoWrite(rejected);if(!Ack(rejected,[0,22,0]))throw new InvalidDataException("Source old ground survived fresh selection");
-                if(CharStore.GetInventory(Row()).Any(i=>i.ItemId==3033)||selectedPool.GetRawText()!=World(sql).GetProperty("AccountFixedMaterials").GetProperty(seed.AccountId).GetRawText())throw new InvalidDataException("Source fixed pool leaked or changed");
+                var currentPool=World(sql).GetProperty("AccountFixedMaterials").GetProperty(seed.AccountId);
+                if(CharStore.GetInventory(Row()).Any(i=>i.ItemId==3033)||selectedPool.GetProperty("Counts").GetRawText()!=currentPool.GetProperty("Counts").GetRawText()||currentPool.GetProperty("Revision").GetInt64()!=selectedPool.GetProperty("Revision").GetInt64()+(variant>=2?2:0))throw new InvalidDataException("Source fixed pool leaked or changed");
                 cases.Add(new{Variant=variant,EntrySeed=origin,Steps=steps,Natural=natural,Kills=killed,Final=View()});
             }finally{client?.Dispose();stop.Cancel();listener.Stop();await loop;}
         }
-        Console.WriteLine("CSHARP_ORDINARY_PICKUP_CAPACITY_SOURCE_PASS families=2 actual-kills=64 natural-ground=true TCP=actual full-no-SQL=true locked-new-slot=true SQL-rejected-retry=true stale-room-relog=true");return new{Cases=cases,Items=items};
+        Console.WriteLine("CSHARP_ORDINARY_PICKUP_CAPACITY_SOURCE_PASS families=2 actual-kills=64 natural-ground=true TCP=actual full-no-SQL=true locked-new-slot=true SQL-rejected-retry=true stale-room-relog=true");Console.WriteLine("CSHARP_ORDINARY_PICKUP_FIXED_TOKEN_SOURCE_PASS families=2 actual-natural-ground=true old-token-same-value=true no-new-grant=true receipt-readonly=true fresh-select=true");return new{Cases=cases,Items=items};
     }
 
     private static async Task<object> ReadRevivalRefill(string connection,FileLog log,string output,CharRow prototype){
