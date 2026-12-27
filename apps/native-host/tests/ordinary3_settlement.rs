@@ -261,3 +261,134 @@ fn actual_csharp_ordinary_three_card_scroll_layout_deadline_and_owner_replay() {
         cases.len()
     );
 }
+
+#[test]
+#[ignore = "actual original six-room C46 progress, frozen cards and pre-publication SQL failure; GitHub Actions only"]
+fn actual_csharp_ordinary_three_settlement_experience_cards_and_partial_failure() {
+    use dof100_native_host::{
+        ordinary3_settlement::{ClearBoosts, OrdinarySettlementContext, plan46},
+        room_loading::RoomRuntime,
+        store::{AccountRecord, NativeAccountSnapshot},
+    };
+    let source = source();
+    let data = &source["Game"]["OrdinaryThreeSettlementFlow"];
+    let metadata = &source["Game"]["OrdinaryThreeCardUi"]["Metadata"];
+    let cases = data["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 16);
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let mut count = 0;
+    let mut published = 0;
+    let mut failed = 0;
+    let mut capped = 0;
+    let mut upgraded = 0;
+    for family in cases {
+        for case in family["Commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["Opcode"] == 46)
+        {
+            let selected: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+            let physical: CharacterRecord =
+                serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+            let expected: CharacterRecord =
+                serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
+            let after_physical: CharacterRecord =
+                serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+            let runtime: RoomRuntime =
+                serde_json::from_value(case["BeforeRuntime"].clone()).unwrap();
+            let after: RoomRuntime = serde_json::from_value(case["AfterRuntime"].clone()).unwrap();
+            let cards: OrdinaryCardState =
+                serde_json::from_value(case["CardsBefore"].clone()).unwrap();
+            let after_cards: OrdinaryCardState =
+                serde_json::from_value(case["CardsAfter"].clone()).unwrap();
+            let snapshot = NativeAccountSnapshot {
+                revision: 0,
+                account: account.clone(),
+                characters: vec![physical.clone()],
+                globals: case["BeforeWorld"].clone(),
+            };
+            let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+            let frames = case["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                .collect::<Vec<_>>();
+            let input = &case["Inputs"];
+            assert_eq!(input["ActivitiesMasterEnabled"], false);
+            assert_eq!(input["GuildPresent"], false);
+            assert_eq!(input["OpalActive"], false);
+            assert_eq!(input["Joann"], false);
+            assert_eq!(input["Assault"], false);
+            let mut ticks = case["NowTicks"].as_i64().unwrap();
+            if let Some(play) = frames
+                .iter()
+                .find(|f| f[0] == 0 && u16::from_le_bytes([f[1], f[2]]) == 34)
+            {
+                let elapsed = u32::from_le_bytes(play[17..21].try_into().unwrap());
+                ticks = runtime.dungeon_entered_at_ticks + i64::from(elapsed) * 10000;
+                assert!(
+                    (case["NowTicks"].as_i64().unwrap() - 10000
+                        ..=case["ClockAfterTicks"].as_i64().unwrap())
+                        .contains(&ticks),
+                    "original N34 elapsed belongs to this actual dispatch clock window"
+                );
+            }
+            let mut example = None;
+            let matched=(case["NowMilliseconds"].as_i64().unwrap().div_euclid(1000)..=case["ClockAfterMilliseconds"].as_i64().unwrap().div_euclid(1000)).any(|now|{
+            let mut tape=if cards.round.is_none()&&after_cards.round.is_some(){let r=after_cards.round.as_ref().unwrap();paid_tape(metadata,selected.level,cards.card_equipment,CardDraw{free:r.rewards[&0],paid:r.paid_rewards[&0],gold:r.gold[&0]})}else{Tape{calls:vec![],at:0}};
+            let plan=plan46(&snapshot,&selected,&body,&OrdinarySettlementContext{runtime:&runtime,cards:&cards,current_owner:input["CurrentOwner"].as_bool().unwrap(),now,now_ticks:ticks,adventure_level:input["AdventureLevel"].as_i64().unwrap()as i32,remaining_fatigue:input["RemainingFatigue"].as_u64().unwrap()as u16,fatigue_limit:input["FatigueLimit"].as_u64().unwrap()as u16,boosts:ClearBoosts{reward_grade:input["HasRewardGrade"].as_bool().unwrap(),black_diamond:input["BlackDiamond"].as_bool().unwrap(),fruit:input["Fruit"].as_bool().unwrap(),assault:input["Assault"].as_bool().unwrap(),joann:input["Joann"].as_bool().unwrap()},opal_active:input["OpalActive"].as_bool().unwrap(),activities_master_enabled:input["ActivitiesMasterEnabled"].as_bool().unwrap(),guild_present:input["GuildPresent"].as_bool().unwrap(),guild_solo:input["GuildSolo"].as_bool().unwrap(),store_ok:case["Exception"].is_null()},&mut tape).unwrap_or_else(|e|panic!("original C46 scope {}: {e:?}",case["Name"]));
+            let packets=plan.packets.iter().zip(&frames).map(|(p,f)|encode_native_server_packet(MessageKey{class:p.class,opcode:p.opcode},u16::from_le_bytes(f[11..13].try_into().unwrap()),&p.body,p.compressed).unwrap()).collect::<Vec<_>>();let expected_mastery=if plan.packets.iter().any(|p|p.class==0&&p.opcode==37&&p.body.len()==91&&p.body[0]==100){Some(case["MasteryAfter"].as_u64().unwrap())}else{None};
+            let saved=if plan.save_failed{&physical}else{plan.candidate.as_ref().unwrap_or(&physical)};
+            let same=plan.character.state().unwrap()==expected.state().unwrap()&&plan.globals==case["AfterWorld"]&&plan.runtime==after&&plan.cards==after_cards&&plan.packets.len()==frames.len()&&packets==frames&&plan.last_mastery_experience==expected_mastery&&plan.save_failed!=case["Exception"].is_null()&&saved.state().unwrap()==after_physical.state().unwrap();
+            assert_eq!(tape.at,tape.calls.len());if example.is_none(){example=Some(serde_json::json!({"row":plan.character,"world":plan.globals,"runtime":plan.runtime,"cards":plan.cards,"packets":packets,"save-failed":plan.save_failed,"physical":saved}));}same
+        });
+            assert!(
+                matched,
+                "original C46 {}/{} exception={} expected-selected={} expected-physical={} expected-world={} expected-runtime={} expected-cards={} expected-frames={:?} sample={:?}",
+                family["Name"],
+                case["Name"],
+                case["Exception"],
+                case["SelectedAfter"],
+                case["PhysicalAfterRow"],
+                case["AfterWorld"],
+                case["AfterRuntime"],
+                case["CardsAfter"],
+                frames,
+                example
+            );
+            assert_eq!(
+                case["MailboxBefore"], case["MailboxAfter"],
+                "C46 freezes a base round; actual card grant/mail belongs to C71"
+            );
+            if !runtime.settlement_published && after.settlement_published {
+                published += 1;
+            }
+            if !case["Exception"].is_null() {
+                failed += 1;
+                assert!(after.settlement_published);
+                assert!(after_cards.round.is_some());
+                assert_eq!(case["PhysicalBeforeRow"], case["PhysicalAfterRow"]);
+                assert_eq!(case["BeforeWorld"], case["AfterWorld"]);
+                assert!(frames.is_empty());
+            }
+            if case["BeforeWorld"] != case["AfterWorld"] {
+                capped += 1;
+            }
+            if selected.level < expected.level {
+                upgraded += 1;
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(count, 32);
+    assert_eq!(published, 14);
+    assert_eq!(failed, 1);
+    assert!(capped > 0 && upgraded > 0);
+    println!(
+        "RUST_ORDINARY3_SETTLEMENT_CORE_SOURCE_PASS families={} commands={count} published={published} failure={failed} capped={capped} upgraded={upgraded} physical-world-session=all original-no-ack46=true",
+        cases.len()
+    );
+}

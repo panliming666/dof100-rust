@@ -24,3 +24,13 @@
 免费牌保存失败时原有普通3 full-bag fallback：`ReserveStoryCardMail` 同回执记金币和pending_story_card_mail，再投递auction-mailbox并确认队列。C42及新C16在冻结旧局信息清除前补领；否则8秒自动翻只在Dungeon阶段运行会丢奖励。任何新实现须保留背包失败、mailbox失败、确认失败的实际分段与重试，不把原独立提交伪称一个原子保存。
 
 原基础3即使已杀首领但未收到C46，`PendingClearOnExit` 也为false（此谓词仅对IsOrdinaryStory等独立路线补结算）；C42不能凭“普通3已开始结算”擅自自动补C46。已Published但免费牌未领则仍按ClaimFreeCardOnExit路径。现有 ordinary3_exit 的 pending_clear/unclaimed_free_card 明示边界，待本块真实计划恢复后连接。
+
+## 当前纯计划与源专项
+
+`ordinary3_settlement` 已以实际326248B源元数据实现均匀牌池、非零N34/N35完整正文、基础clear经验、C69/C70及viewer翻牌发布缓存。`ReadUi` 的20例原Core轻量专项与整副本 `Read` 的16档真实512次左右击杀流程分开，前者不假称实际已结算，不增加完整副本Source开销。
+
+`plan46` 的首个范围是基础六房、无accepted目标/entry pet/guild、活动Master关闭、无opal与独立药剂剩余charge。`ClearBoosts.fruit`按原已消费效果保留；当前输入里reward-grade/diamond的百分数分别读取原perks。Source上下文会直接导出这些谓词，不从空world字典推断配置关闭。已有公会、活动、宠物、任务路线仍须各自原清场计划组合；本块未扩主机准入。
+
+基础C46先免费复活、置Published、冻结round，之后`AddExp`或满级账号经验写入。world-trigger拒绝时原SaveFile异常会留下已改的session/cards，保留此前N32；没有N34，也没有虚构Fail20 ACK46。`plan46.store_ok=false`显式表达这项失败结果，candidate/Globals单独交宿主持久化，`requires_save`保留满级饱和值仍调用原保存的语义。旧selected的stale金币不盖掉当前SQL角色：普通AddExp读取当前物理行再刷新Selected；满级独立账号credit不刷新旧Selected。
+
+整副本源专项逐步保存Before/After physical/selected/world/runtime/cards/mailbox、真实异常类型、缓存冒险等级、perks/药剂/活动/公会谓词及原帧。C46纯专项对32个首次/重复命令、等级提升/满级/评分99与255、未清/已发布、过期selected及真实trigger分支逐项对照；N34的实际elapsed须在同一原dispatch时钟窗口内。

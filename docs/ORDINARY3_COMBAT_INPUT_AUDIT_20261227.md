@@ -56,7 +56,7 @@
 
 ## C43 原地面回执与仓位
 
-`ordinary3_pickup::plan43` 接受可信宿主地面记录；客户端只提供 key，不提供物品/数量。新物品使用原 CategoryRange/StackCapacity/SeparateCopies、仓扩、锁与 first-fit 顺序，复用独立的未计时 received-item writer；不借移除 API 写入新增物品。新耐久采用原 MaxDurability，清理旧裸槽属性时仅空位重定位原穿戴 seal/durability，保留其他槽和角色字段。固定材料只作暂态视图，物理角色不写入共享槽。
+`ordinary3_pickup::plan43` 接受可信宿主地面记录；客户端只提供 key，不提供物品/数量。新物品使用原 CategoryRange/StackCapacity/SeparateCopies、仓扩、锁与 first-fit 顺序，复用独立的 received-item writer；不借移除 API 写入新增物品。EAF实测补齐首领任务书的14天 VoucherDays：按原 raw 库存和 expiry 保留旧复制、过期重收时重定日期，不把书籍当未计时。新耐久采用原 MaxDurability，清理旧裸槽属性时仅空位重定位原穿戴 seal/durability，保留其他槽和角色字段。固定材料只作暂态视图，物理角色不写入共享槽。
 
 receipt 按 key 存在判断，值为 false 也已记账。已记账而未标 picked 的物品没有新库存增量时按原 Fail22；金币 replay 仍发 ACK43/N39/N14 且不重复加币/挑战。普通物品首次成功按 ACK43→N39→实际增量 N14→N53 排序，picked 重复省去 N14。原金币分支不写 `PickedDrops`/`Op43Count`，与 7115 固定金币分支分别处理。
 

@@ -404,3 +404,247 @@ pub fn plan_ui(
     }
     Ok(out)
 }
+
+pub struct OrdinarySettlementContext<'a> {
+    pub runtime: &'a crate::room_loading::RoomRuntime,
+    pub cards: &'a OrdinaryCardState,
+    pub current_owner: bool,
+    pub now: i64,
+    pub now_ticks: i64,
+    /// Cached original session adventure level at the clear edge.
+    pub adventure_level: i32,
+    pub remaining_fatigue: u16,
+    pub fatigue_limit: u16,
+    pub boosts: ClearBoosts,
+    pub opal_active: bool,
+    pub activities_master_enabled: bool,
+    pub guild_present: bool,
+    pub guild_solo: bool,
+    pub store_ok: bool,
+}
+pub struct OrdinarySettlementPlan {
+    pub globals: Value,
+    pub character: CharacterRecord,
+    pub runtime: crate::room_loading::RoomRuntime,
+    pub cards: OrdinaryCardState,
+    pub packets: Vec<EntryPacket>,
+    pub candidate: Option<CharacterRecord>,
+    pub candidate_globals: Option<Value>,
+    /// Original AddExp/CreditMaxLevelAdventure may save even a capped value.
+    pub requires_save: bool,
+    /// Caller retains already changed session/cards and earlier N32 if saving
+    /// throws. There is no synthetic C46 failure ACK.
+    pub save_failed: bool,
+    pub last_mastery_experience: Option<u64>,
+}
+/// No-active-quest, no-pet, no-guild ordinary3 C46. Activity master and opal
+/// effects retain explicit boundaries until their independent clear planners
+/// are composed. This is distinct from the atomic quest-route StoryClear path.
+pub fn plan46(
+    snapshot: &crate::store::NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinarySettlementContext<'_>,
+    random: &mut impl LootRandom,
+) -> Result<OrdinarySettlementPlan, StoreError> {
+    let mut out = OrdinarySettlementPlan {
+        globals: snapshot.globals.clone(),
+        character: selected.clone(),
+        runtime: context.runtime.clone(),
+        cards: context.cards.clone(),
+        packets: vec![],
+        candidate: None,
+        candidate_globals: None,
+        requires_save: false,
+        save_failed: false,
+        last_mastery_experience: None,
+    };
+    if !context.current_owner {
+        out.packets.push(packet(1, 46, vec![0, 20, 0]));
+        return Ok(out);
+    }
+    if !out.runtime.settlement_started || out.runtime.settlement_published {
+        return Ok(out);
+    }
+    if out.runtime.phase != "Dungeon"
+        || out.runtime.map_id != 58553
+        || out.runtime.entry_pet_serial != 0
+        || context.activities_master_enabled
+        || context.guild_present
+        || context.opal_active
+        || context.boosts.assault
+        || context.boosts.joann
+        || !crate::ordinary3_combat::combat_supported(snapshot, selected, &out.runtime)?
+    {
+        return Err(invalid());
+    }
+    let persisted = snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == selected.id && row.account_id == selected.account_id)
+        .ok_or_else(invalid)?;
+    if !crate::quests::accepted_ids(&persisted.state()?)?.is_empty() {
+        return Err(invalid());
+    }
+    // Base3 has neither a matching specific-clear challenge nor a recommended
+    // dungeon counter. No weekly-special/quest/pet/guild clear is eligible in
+    // this explicit scope. The real source exports verify the whole world.
+    if out.runtime.player_dead {
+        out.runtime.player_dead = false;
+        let mut life = selected.id.to_le_bytes().to_vec();
+        life.extend([1, 0]);
+        out.packets.push(packet(0, 32, life));
+    }
+    out.runtime.settlement_published = true;
+    let award = clear_experience(
+        selected.level,
+        out.runtime.dungeon_difficulty,
+        context.adventure_level,
+        context.boosts,
+    )?;
+    if out.cards.round.is_none() {
+        let draw = draw_round(selected.level, out.cards.card_equipment, random)?;
+        out.cards.card_equipment = draw.free;
+        out.cards.round = Some(OrdinaryCardRound::solo(selected.id, draw));
+    }
+    let round = out.cards.round.as_mut().ok_or_else(invalid)?;
+    if round.members != [selected.id]
+        || !round.daybreak_counts.is_empty()
+        || !round.hope_counts.is_empty()
+        || !round.field_card_mail.is_empty()
+        || !round.published_raid_loot.is_empty()
+    {
+        return Err(invalid());
+    }
+    round.rewards.insert(0, out.cards.card_equipment);
+    let draw = CardDraw {
+        free: out.cards.card_equipment,
+        paid: *round.paid_rewards.get(&0).ok_or_else(invalid)?,
+        gold: *round.gold.get(&0).ok_or_else(invalid)?,
+    };
+    let now = context.now;
+    let mut candidate = persisted.clone();
+    let mut globals = snapshot.globals.clone();
+    if selected.level >= 100 {
+        globals = crate::tutorial_combat::credit_capped_experience(
+            snapshot,
+            persisted,
+            u64::from(award.basis),
+            now,
+        )?;
+    }
+    if award.experience > 0 {
+        let total = if persisted.level >= 100 {
+            persisted.effective_experience()?
+        } else {
+            persisted
+                .effective_experience()?
+                .saturating_add(u64::from(award.experience))
+        };
+        candidate = crate::premium_reconcile::grant_growth_experience(
+            persisted,
+            total,
+            dof100_domain::native_level_progression::level_for_experience(total),
+        )?;
+    }
+    out.requires_save = selected.level >= 100 || candidate != *persisted;
+    out.candidate = Some(candidate.clone());
+    out.candidate_globals = Some(globals.clone());
+    if out.requires_save && !context.store_ok {
+        out.save_failed = true;
+        return Ok(out);
+    }
+    out.character = if award.experience == 0 {
+        selected.clone()
+    } else {
+        candidate
+    };
+    out.globals = globals;
+    if context.guild_solo && selected.level < 10 && out.character.level >= 10 {
+        use dof100_domain::native_encoded_name::{
+            VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+        };
+        let text = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
+            .map_err(|_| invalid())?
+            .encode_text("已满 10 级，可回城输入“公会帮助”了解创建条件。")
+            .map_err(|_| invalid())?;
+        let mut notice = vec![2];
+        notice.extend((text.len() as u32).to_le_bytes());
+        notice.extend(text);
+        out.packets.push(packet(0, 488, notice));
+    }
+    let elapsed = if out.runtime.dungeon_entered_at_ticks == 0 {
+        0
+    } else {
+        context
+            .now_ticks
+            .saturating_sub(out.runtime.dungeon_entered_at_ticks)
+            .div_euclid(10_000)
+            .clamp(0, i64::from(i32::MAX)) as u32
+    };
+    out.packets.push(packet(
+        0,
+        34,
+        play_result(selected.id, elapsed, body.get(10).copied().unwrap_or(0)),
+    ));
+    out.packets.push(crate::tutorial_combat::experience_packet(
+        &out.character,
+        &out.globals,
+    )?);
+    if out.character.level >= 100 {
+        out.last_mastery_experience = Some(crate::tutorial_combat::character_mastery(
+            &out.globals,
+            &out.character,
+        )?);
+    }
+    out.packets
+        .push(packet(0, 35, clear_reward(award.experience, draw)?));
+    let quests = crate::quests::NativeQuestCatalog::pinned()?;
+    let source = crate::inventory::runtime_row(snapshot, &out.character, now)?;
+    out.packets.push(packet(
+        0,
+        561,
+        crate::quest_progress::NativeQuestProgressView::new(
+            &source,
+            quests,
+            crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
+            now,
+        )?
+        .active561()?,
+    ));
+    if out.character.level > selected.level {
+        let premium =
+            crate::premium_state::PremiumView::read(&snapshot.globals, &selected.account_id)?;
+        out.packets.push(packet(
+            0,
+            19,
+            crate::skills::skill19_body(
+                &out.character,
+                crate::skills::NativeTpCatalog::pinned()?,
+                premium.skill_contract(now),
+            )?,
+        ));
+        let events = BTreeSet::new();
+        let environment = crate::quests::QuestEnvironment {
+            visible_events: &events,
+            sanctuary_week: -1,
+        };
+        out.packets.push(packet(
+            0,
+            21,
+            quests
+                .entry_view(&source, &environment)?
+                .available_quest21()
+                .to_vec(),
+        ));
+    }
+    let mut fatigue = context
+        .fatigue_limit
+        .saturating_sub(context.remaining_fatigue)
+        .to_le_bytes()
+        .to_vec();
+    fatigue.extend(context.fatigue_limit.to_le_bytes());
+    fatigue.extend([0; 6]);
+    out.packets.push(packet(0, 36, fatigue));
+    Ok(out)
+}
