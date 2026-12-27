@@ -1163,7 +1163,15 @@ where
                 publisher(OrdinaryPublication {
                     stage: OrdinaryStage::AdventureDay(stage),
                     state: result.state.clone(),
-                    packets: packets.to_vec(),
+                    packets: packets
+                        .iter()
+                        .map(|p| EntryPacket {
+                            class: p.class,
+                            opcode: p.opcode,
+                            body: p.body.clone(),
+                            compressed: p.compressed,
+                        })
+                        .collect(),
                 })
             });
         result.state.snapshot = day.snapshot;
