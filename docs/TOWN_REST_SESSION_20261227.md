@@ -40,7 +40,8 @@
 `leave_after_deselect` 移除缓存发生在角色/owner 查询之前；角色消失或保存失败也保持已移除状态。外层继续原有注销/名单业务。
 匹配失败的其它角色缓存保持原样。
 
-当前零持久写入步骤仍进入通用 Store 的只读事务。专项证明没有 UPDATE；这一点不等于没有 SQL 读取。取得网络前置可信 snapshot 后的候选为空快路径留作后续独立优化。
+服务先对网络前置的可信 snapshot 生成纯候选。候选为空且角色原样时，直接返回 session/cache/响应，不进入 Store；此时 `snapshot=None` 且 `failed_save=None`，表示没有新 SQL 提交。相同值的 SaveTownRest 仍按源完成必要的 BeforePublish Reset。
+底层 `prepare_town_rest` 本身继续保留 SQL 事务门禁，供真实候选写入和独立 Store 验证使用。
 
 ## 真实源证据与 Actions 门禁
 
@@ -57,6 +58,7 @@
 | C7/C4/短长及重复 C1715 | `NATIVE_TOWN_REST_NETWORK_CSHARP_PASS` |
 | Store 实际原子事务及重复扣费 | `NATIVE_TOWN_REST_TRANSACTION_PASS` |
 | 宿主服务事务、阶段与 fresh-row C7 | `NATIVE_TOWN_REST_SESSION_TRANSACTION_PASS` |
+| 世界表暂时不可读而缓存源路径仍精确响应 | `NATIVE_TOWN_REST_NO_SQL_CSHARP_PASS` |
 | Profile 与真实撤退 N4 只发布一次 | `NATIVE_TOWN_REST_PROFILE_RETREAT_CSHARP_PASS` |
 
 两项真库专项串行使用隔离 `RUST_REST_TEST_DATABASE`（前缀 `dnf100_rest_rust_`）。第二项仅在 AlreadyInitialized 时打开已建 schema，每条 case 显式重置物理 owner、角色、world 和 document；其它初始化错误继续失败。

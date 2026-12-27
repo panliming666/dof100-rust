@@ -126,6 +126,28 @@ pub fn prepare_step(
     {
         return Err(StoreError::RevisionConflict);
     }
+    let planning_context = TownRestContext {
+        store_ok: true,
+        ..*context
+    };
+    let readonly = pure(snapshot, row, cache, operation, &planning_context)?;
+    if readonly.candidate.is_none() {
+        if readonly.character.as_ref() != Some(row) {
+            return Err(StoreError::InvalidRecord);
+        }
+        let stage = reset_stage(row, cache, operation, context, &readonly.packets, false)?;
+        // The original hook uses the selected role and in-memory timer only.
+        // In particular a displayed heartbeat, invalid C9, inactive free C9,
+        // and SaveTownRest's same-value shortcut do not open a SQL transaction.
+        return Ok(TownRestStep {
+            character: readonly.character.ok_or(StoreError::InvalidRecord)?,
+            cache: readonly.cache,
+            packets: readonly.packets,
+            snapshot: None,
+            failed_save: None,
+            reset_stage: stage,
+        });
+    }
     match store.prepare_town_rest(row, cache, operation, context) {
         Ok((prepared, next_cache)) => {
             let stage = reset_stage(row, cache, operation, context, &prepared.packets, false)?;

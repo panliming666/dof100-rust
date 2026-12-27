@@ -221,6 +221,8 @@ fn no_updates(sql: &mut Conn, enable: bool) {
 #[derive(Default)]
 struct Counts {
     service: bool,
+    fastpaths: usize,
+    no_read_proof: bool,
     steps: usize,
     noops: usize,
     source_failures: usize,
@@ -409,7 +411,24 @@ fn step(
     }
     let (prepared, after) = if counts.service {
         use dof100_native_host::town_rest_session::{ResetStage, prepare_step};
-        let mut service = prepare_step(store, &snapshot, row, before, operation, &context).unwrap();
+        let mut service = if success.candidate.is_none() && !counts.no_read_proof {
+            // Making the authority table absent proves that the cached source
+            // path performs no SQL, rather than merely avoiding UPDATE.
+            sql.query_drop("RENAME TABLE cn100_world TO rest_temporarily_hidden_world")
+                .unwrap();
+            let blocked = store.prepare_town_rest(row, before, operation, &context);
+            let actual = prepare_step(store, &snapshot, row, before, operation, &context);
+            sql.query_drop("RENAME TABLE rest_temporarily_hidden_world TO cn100_world")
+                .unwrap();
+            assert!(
+                blocked.is_err(),
+                "the actual Store SQL boundary must fail without its world table"
+            );
+            counts.no_read_proof = true;
+            actual.unwrap()
+        } else {
+            prepare_step(store, &snapshot, row, before, operation, &context).unwrap()
+        };
         assert!(service.failed_save.is_none());
         let stage = service.reset_stage;
         let original = service.cache.clone();
@@ -428,7 +447,17 @@ fn step(
         );
         (
             dof100_native_host::store::PreparedSessionCommand {
-                snapshot: service.snapshot.unwrap(),
+                // A read-only source hook intentionally returns no new SQL
+                // snapshot. Only the test's observation uses its prior view.
+                snapshot: service.snapshot.unwrap_or_else(|| {
+                    counts.fastpaths += 1;
+                    dof100_native_host::store::NativeAccountSnapshot {
+                        revision: snapshot.revision,
+                        account: snapshot.account.clone(),
+                        globals: snapshot.globals.clone(),
+                        characters: snapshot.characters.clone(),
+                    }
+                }),
                 character: service.character,
                 packets: service.packets,
             },
@@ -769,9 +798,14 @@ fn run(service: bool) {
         counts.steps, counts.noops, counts.source_failures, counts.paid, counts.repeat
     );
     if service {
+        assert!(counts.no_read_proof && counts.fastpaths > 70);
         println!(
             "NATIVE_TOWN_REST_SESSION_TRANSACTION_PASS steps={} source-failures={} reset=before-or-after-exact core-post=independent-tx packet-bytes=source timer-preservation=exact stage-replay=zero",
             counts.steps, counts.source_failures
+        );
+        println!(
+            "NATIVE_TOWN_REST_NO_SQL_CSHARP_PASS fastpaths={} real-world-table=temporarily-absent ordinary-store=failed source-cached-response=exact source-authority=unchanged",
+            counts.fastpaths
         );
     }
 }
