@@ -96,12 +96,12 @@ jobs:
           dotnet run --project tools/csharp-gathering-ron-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- "$GATHERING_RON_SOURCE_JSON" 2>&1 | tee artifacts/gathering-ron/source.log
-          grep -F 'CSHARP_GATHERING_RON_PASS cases=55 commits=27 sendFaults=4 tcp=17 tcpCommits=7' artifacts/gathering-ron/source.log
+          grep -F 'CSHARP_GATHERING_RON_PASS cases=55 commits=27 sendFaults=4 tcp=20 tcpCommits=7 transient=5 restores=3' artifacts/gathering-ron/source.log
           sha256sum artifacts/gathering-ron/source.json > artifacts/gathering-ron/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game::game_gathering_ron_proof::actual_csharp_gathering_ron_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/gathering-ron/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/gathering-ron/rust.log
-          grep -F 'NATIVE_GATHERING_RON_PASS cases=55 commits=27 sendFaults=4 tcp=17 tcpCommits=7' artifacts/gathering-ron/rust.log
+          grep -F 'NATIVE_GATHERING_RON_PASS cases=55 commits=27 sendFaults=4 tcp=20 tcpCommits=7 transient=5 restores=3' artifacts/gathering-ron/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
