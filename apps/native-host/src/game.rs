@@ -644,7 +644,7 @@ fn try_staged_selection(
                     .insert(target, session.peer);
             }
             for packet in publication.packets {
-                if packet.class == 0 && packet.opcode == 2 && !packet.body.is_empty() {
+                if packet.class == 0 && packet.opcode == 2 && packet.body.first() == Some(&1) {
                     session.rest_cache = crate::town_rest_session::profile(
                         session.selected.as_ref(),
                         &session.room_runtime.phase,
@@ -1252,7 +1252,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.rest_cache.as_ref(),
                         services.clock.monotonic_millis()?,
                         prepared.packets.iter().any(|packet| {
-                            packet.class == 0 && packet.opcode == 2 && !packet.body.is_empty()
+                            packet.class == 0
+                                && packet.opcode == 2
+                                && packet.body.first() == Some(&1)
                         }),
                     )
                     .map_err(db)?;
