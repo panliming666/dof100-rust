@@ -265,6 +265,12 @@ pub(crate) fn physical(
     snapshot: &NativeAccountSnapshot,
     owner: &str,
 ) -> Result<(), StoreError> {
+    // A proven isolated legacy alias already lives in physical storage.
+    // In contrast to a positive shared pool, never strip these real rows.
+    // The calling C4 preflight and every physical writer check preservation.
+    if crate::legacy_fixed::eligible(snapshot, owner)? {
+        return Ok(());
+    }
     let expected = snapshot
         .globals
         .get("AccountFixedMaterials")

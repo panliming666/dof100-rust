@@ -163,6 +163,9 @@ fn projected_inventory(
     }
     let state = row.state()?;
     let mut rows = rows_at(&state, now)?;
+    if crate::legacy_fixed::eligible_row(snapshot, row)? {
+        return Ok(rows);
+    }
     let pool = snapshot
         .globals
         .get("AccountFixedMaterials")

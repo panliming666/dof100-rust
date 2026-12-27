@@ -184,6 +184,7 @@ impl NativeMysqlStore {
         }
         let mut globals: Value =
             serde_json::from_str(&globals).map_err(|_| StoreError::InvalidRecord)?;
+        let prior_globals = globals.clone();
         let map = globals.as_object_mut().ok_or(StoreError::InvalidRecord)?;
         let highest = rows.iter().map(|r| i64::from(r.id)).max().unwrap_or(0);
         let next = map
@@ -264,6 +265,7 @@ impl NativeMysqlStore {
             other: BTreeMap::new(),
         };
         map.insert("NextCharId".to_owned(), json!(id + 1));
+        crate::legacy_fixed::preserve_globals(&prior_globals, &globals)?;
         let ordinal: Option<i32> = tx
             .query_first("SELECT COALESCE(MAX(ordinal_value),-1)+1 FROM cn100_characters")
             .map_err(|_| StoreError::Unavailable)?;

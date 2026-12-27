@@ -110,6 +110,11 @@ impl NativeMysqlStore {
         }
         let raw_character:String=tx.exec_first("SELECT snapshot_json FROM cn100_characters WHERE character_id=:id AND account_id=:account",params!{"id"=>expected.id,"account"=>&expected.account_id}).map_err(|_|StoreError::Unavailable)?.ok_or_else(invalid)?;
         let globals: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        // The isolated alias is admitted only by the real staged C4 contract.
+        // If that preflight cannot prove its stages, do not bypass them here.
+        if crate::legacy_fixed::blocked(&globals, &expected.account_id) {
+            return Err(invalid());
+        }
         let premium = crate::premium_state::PremiumView::read(&globals, &expected.account_id)?;
         let normalized =
             crate::avatar_inventory::AvatarOptionCatalog::pinned()?.normalize(expected)?;
@@ -227,6 +232,8 @@ impl NativeMysqlStore {
         if let Some(book) = guild_book {
             snapshot.globals["Guilds"] = book;
         }
+        crate::legacy_fixed::preserve_globals(&original_globals, &snapshot.globals)?;
+        crate::legacy_fixed::preserve_row(&original_globals, expected, &character)?;
         let mailbox_changed = mail.document != prior_mailbox;
         let changed =
             snapshot.globals != original_globals || character != *expected || mailbox_changed;

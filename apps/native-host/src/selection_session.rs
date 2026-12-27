@@ -1113,6 +1113,7 @@ fn simulated_role(
         .iter_mut()
         .find(|row| row.id == next.id && row.account_id == next.account_id)
         .ok_or(StoreError::InvalidRecord)?;
+    crate::legacy_fixed::preserve_row(&snapshot.globals, current, &next)?;
     *current = next;
     Ok(())
 }
@@ -1125,12 +1126,8 @@ pub fn validate_admission(
     context: &SelectionContext<'_>,
     now: i64,
 ) -> Result<(), StoreError> {
-    if state
-        .snapshot
-        .globals
-        .get("AccountFixedMaterialBlocks")
-        .and_then(|v| v.get(&target.account_id))
-        .is_some()
+    if crate::legacy_fixed::blocked(&state.snapshot.globals, &target.account_id)
+        && !crate::legacy_fixed::eligible_row(&state.snapshot, target)?
     {
         return Err(StoreError::InvalidRecord);
     }
@@ -1188,6 +1185,7 @@ pub fn validate_admission(
     }
     let fragments = crate::selection_fragments::collect_legacy_fragments(&snapshot, &row, now)?;
     row = fragments.character;
+    crate::legacy_fixed::preserve_globals(&snapshot.globals, &fragments.globals)?;
     snapshot.globals = fragments.globals;
     simulated_role(&mut snapshot, row.clone())?;
     for stage in [
