@@ -749,25 +749,40 @@ where
 {
     let phase = result.state.runtime.phase.clone();
     if result.state.runtime.pc_room_buff != 0 && matches!(phase.as_str(), "Town" | "Dungeon") {
-        result.state.runtime.pc_room_buff = if context.legacy_room { 1249 } else { 0 };
-        let packets = if context.legacy_room {
-            vec![EntryPacket {
-                class: 0,
-                opcode: 473,
-                body: crate::entry_static::pc_room_buff_body(1249, now)
-                    .map_err(|e| fault(SelectionServiceStage::DailyReset, e))?,
-                compressed: false,
-            }]
-        } else {
-            Vec::new()
-        };
-        publish(
-            result,
-            SelectionServiceStage::DailyReset,
-            packets,
-            false,
-            publisher,
-        )?;
+        let buff = if context.legacy_room { 1249u32 } else { 0 };
+        if result.state.runtime.pc_room_buff != buff {
+            let mut body = vec![1];
+            body.extend(result.state.runtime.pc_room_buff.to_le_bytes());
+            publish(
+                result,
+                SelectionServiceStage::DailyReset,
+                vec![EntryPacket {
+                    class: 0,
+                    opcode: 474,
+                    body,
+                    compressed: false,
+                }],
+                false,
+                publisher,
+            )?;
+            result.state.runtime.pc_room_buff = 0;
+        }
+        if buff != 0 {
+            publish(
+                result,
+                SelectionServiceStage::DailyReset,
+                vec![EntryPacket {
+                    class: 0,
+                    opcode: 473,
+                    body: crate::entry_static::pc_room_buff_body(buff, now)
+                        .map_err(|e| fault(SelectionServiceStage::DailyReset, e))?,
+                    compressed: false,
+                }],
+                false,
+                publisher,
+            )?;
+            result.state.runtime.pc_room_buff = buff;
+        }
     }
     if phase != "Town" {
         return Ok(());
@@ -803,8 +818,27 @@ where
         false,
         publisher,
     )?;
-    let row = selected(result)?;
-    if row.state_json.contains("\"pc_room_inventory_day\"")
+    let row = selected(result)?.clone();
+    let refresh_rentals = crate::daily_session::rental_refresh_required(&row, now)
+        .map_err(|e| fault(SelectionServiceStage::DailyReset, e))?;
+    if refresh_rentals {
+        let (worn, _) = crate::worn_inventory::ordinary_worn13_and_weapon14(&row, now)
+            .map_err(|e| fault(SelectionServiceStage::DailyReset, e))?;
+        publish(
+            result,
+            SelectionServiceStage::DailyReset,
+            vec![EntryPacket {
+                class: 0,
+                opcode: 13,
+                body: worn,
+                compressed: false,
+            }],
+            false,
+            publisher,
+        )?;
+    }
+    if refresh_rentals
+        || row.state_json.contains("\"pc_room_inventory_day\"")
         || row.state_json.contains("\"special_item_inventory_week\"")
     {
         let body = crate::inventory::main_bag_body(&result.state.snapshot, cached(result)?, now)
@@ -956,24 +990,6 @@ pub fn validate_admission(
             context.legacy_room,
             context.black_diamond,
         )?;
-        if stage == SelectionStage::DailyFatigue
-            && plan.attempted
-            && matches!(state.runtime.phase.as_str(), "Town" | "Dungeon")
-            && row
-                .state()?
-                .get("equipment_craft")
-                .and_then(Value::as_object)
-                .is_some_and(|records| {
-                    records.values().any(|craft| {
-                        craft
-                            .get("GrowthUntil")
-                            .and_then(Value::as_i64)
-                            .is_some_and(|until| until > 0 && until <= now)
-                    })
-                })
-        {
-            return Err(StoreError::InvalidRecord);
-        }
         row = plan.next;
         simulated_role(&mut snapshot, row.clone())?;
     }
