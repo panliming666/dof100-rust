@@ -79,12 +79,12 @@ async Task Case(string name,byte list,int slot,string requested,int count=2,Acti
     }
     if(staleFixed) {
         var beforeRevision=selected.FixedMaterialRevision;
-        foreach(long count in new[]{4L,3L}) {
+        foreach(long fixedCount in new[]{4L,3L}) {
             var peer=store.FindCharacter(sibling.Id)!;
             var peerRoot=JsonNode.Parse(peer.StateJson)!.AsObject();
             var bag=(JsonArray)peerRoot["inventory"]!;
             var cube=bag.Select(x=>x!.AsArray()).Single(x=>x[0]!.GetValue<int>()==363);
-            cube[2]=count;
+            cube[2]=fixedCount;
             if(commitState.Invoke(store,[peer,peerRoot.ToJsonString()])==null)throw new InvalidDataException("Source fixed balance credit/debit rejected");
         }
         var current=store.FindCharacter(seeded.Id)!;
