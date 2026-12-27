@@ -96,7 +96,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 cases.Add(new{Name=$"ordinary3-card-network-{variant}",Variant=variant,FixtureKind="actual-six-room-clear-46-69-70",KillerCommands=killed,JourneyVisible=variant==3,PickupRules=fixture.Store.OperatingRules().Pickup,EntrySeed=entrySeed,Setup=setup,Initial=initial,Commands=commands,Final=View(),TrustedDeadlineAdvance=variant==1,InjectedGroundAuthority=variant==3?new{Key=60000,Scene=60000,Item=0,Count=1}:null});
             }finally{TitleFault(sql,seed.Id,false);s.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype),MailCases=await ReadMail(connection,log,output,prototype),DungeonFive=await ReadDungeonFive(connection,log,output,prototype)};
+        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype),MailCases=await ReadMail(connection,log,output,prototype),DungeonFive=await ReadDungeonBase(connection,log,output,prototype,5,[0,1,2,3,4,1,6,5,7],50),DungeonSix=await ReadDungeonBase(connection,log,output,prototype,6,[0,1,3,4,2,4,5,6],63),DungeonSixLow=await ReadDungeonSixLow(connection,log,output,prototype)};
     }
 
     // Test-only observation: a nontransactional counter retains proof that the
@@ -191,29 +191,53 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
         Console.WriteLine("CSHARP_ORDINARY3_CARD_MAIL_RELOG_SOURCE_PASS families=2 actual-kills=64 document-failure=true confirm-failure=true repeated-card=true fresh-server-relog=true");return cases;
     }
 
-    private static async Task<object> ReadDungeonFive(string connection,FileLog log,string output,CharRow prototype){
-        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"ordinary-dungeon-five-native"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeCardClaimOracle.Seed(fixture.Store,prototype,1);
+    private static CharRow Level(CharStore store,CharRow row,int level){
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();root["level"]=level;root["exp"]=CharStore.TotalExpForLevel(level);
+        return (CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!.Invoke(store,[row,root.ToJsonString(),level])??throw new InvalidDataException("Original source level fixture rejected");
+    }
+    private static async Task<object> ReadDungeonSixLow(string connection,FileLog log,string output,CharRow prototype){
+        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"ordinary-dungeon-six-low"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=Level(fixture.Store,NativeOrdinaryThreeCardClaimOracle.Seed(fixture.Store,prototype,1),4);
+        var entrySeed=new{SelectedId=seed.Id,Rows=Roster(sql,seed.AccountId),World=World(sql),Revision=Revision(sql),Mailbox=Document(fixture.Store),DocumentRevision=Revision(sql,true)};
+        var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new NativeOrdinaryThreeCardFlowOracle.CheckpointStream();var session=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+        async Task Invoke(ushort op,byte[] body){stream.Reset();await(Task)typeof(GameServer).GetMethod("DispatchAsync",Private)!.Invoke(game,[stream,session,"ordinary-dungeon-six-low",op,body])!;}
+        byte[] select=BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==seed.Id)));
+        try{await Invoke(4,select);await Invoke(1715,[]);session.Phase="Town";session.Town=38;session.Area=2;session.X=300;session.Y=250;session.Dir=5;
+            var before=Roster(sql,seed.AccountId).Single(r=>r.Id==seed.Id);long rev=Revision(sql);long now=DateTimeOffset.UtcNow.UtcTicks;
+            await Invoke(16,[6,0,0,0,0]);var after=Roster(sql,seed.AccountId).Single(r=>r.Id==seed.Id);
+            if(before.Level!=4||before!=after||Revision(sql)!=rev||session.Phase!="Town"||!stream.Seen.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==16&&f.AsSpan(16).SequenceEqual(new byte[]{0,20,0})))throw new InvalidDataException("Original dungeon6 minimum-level rejection changed authority");
+            Console.WriteLine("CSHARP_ORDINARY_DUNGEON6_LOW_SOURCE_PASS level=4 source-min=5 no-write=true");
+            return new{EntrySeed=entrySeed,Select=select,Before=before,After=after,Frames=stream.Seen.Select(f=>f.ToArray()).ToArray(),NowTicks=now};
+        }finally{session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);}
+    }
+    private static async Task<object> ReadDungeonBase(string connection,FileLog log,string output,CharRow prototype,uint dungeon,int[] path,int expectedKills){
+        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-dungeon-{dungeon}-native"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeCardClaimOracle.Seed(fixture.Store,prototype,1);if(dungeon==6)seed=Level(fixture.Store,seed,5);
         var origin=new{SelectedId=seed.Id,Rows=Roster(sql,seed.AccountId),World=World(sql),Revision=Revision(sql),Mailbox=Document(fixture.Store),DocumentRevision=Revision(sql,true)};
         var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new NativeOrdinaryThreeCardFlowOracle.CheckpointStream();
         var session=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
         async Task Invoke(string method,params object?[] args)=>await(Task)typeof(GameServer).GetMethod(method,Private)!.Invoke(game,args)!;
         JsonElement View()=>JsonSerializer.SerializeToElement(new{Physical=Roster(sql,seed.AccountId).Single(row=>row.Id==seed.Id),World=World(sql),Revision=Revision(sql),DocumentRevision=Revision(sql,true),Mailbox=Document(fixture.Store),Runtime=NativeRoomLoadingOracle.View(session),Cards=NativeOrdinaryThreeSettlementOracle.Cards(session)});
-        async Task<JsonElement> Step(ushort op,byte[] body,string name){var before=View();stream.Reset();long now=DateTimeOffset.UtcNow.UtcTicks;await Invoke("DispatchAsync",stream,session,"ordinary-dungeon-five",op,body);return JsonSerializer.SerializeToElement(new{Name=name,Opcode=op,Body=body,Before=before,After=View(),Frames=stream.Seen.Select(f=>f.ToArray()).ToArray(),NowTicks=now});}
-        var steps=new List<JsonElement>();var pickups=new List<object>();int killed=0;bool picked=false;var rooms=Packets.DungeonRooms(5);
+        async Task<JsonElement> Step(ushort op,byte[] body,string name){var before=View();stream.Reset();long now=DateTimeOffset.UtcNow.UtcTicks;await Invoke("DispatchAsync",stream,session,$"ordinary-dungeon-{dungeon}",op,body);return JsonSerializer.SerializeToElement(new{Name=name,Opcode=op,Body=body,Before=before,After=View(),Frames=stream.Seen.Select(f=>f.ToArray()).ToArray(),NowTicks=now});}
+        var steps=new List<JsonElement>();var pickups=new List<object>();int killed=0;bool picked=false;var rooms=Packets.DungeonRooms(dungeon);
         var objectives=JsonSerializer.SerializeToElement(typeof(EpicQuests).GetProperty("Objectives",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!);var clears=objectives.GetProperty("DungeonClears").Deserialize<EpicQuests.ClearDef[]>()!;
-        var entryCandidates=clears.Where(clear=>Enumerable.Range(0,5).Any(difficulty=>clear.AppliesTo(5,difficulty))&&QuestCatalog.IsAutoMission(clear.Quest)).Select(clear=>clear.Quest).Concat(objectives.GetProperty("AutoAccept").EnumerateArray().Where(auto=>auto.GetProperty("Dungeons").EnumerateArray().Any(d=>d.GetUInt32()==5)).Select(auto=>auto.GetProperty("Quest").GetUInt32())).Distinct().ToArray();
-        if(entryCandidates.Length!=0)throw new InvalidDataException("Native dungeon5 scope requires no independent auto-entry missions");
+        var entryCandidates=clears.Where(clear=>Enumerable.Range(0,5).Any(difficulty=>clear.AppliesTo(dungeon,difficulty))&&QuestCatalog.IsAutoMission(clear.Quest)).Select(clear=>clear.Quest).Concat(objectives.GetProperty("AutoAccept").EnumerateArray().Where(auto=>auto.GetProperty("Dungeons").EnumerateArray().Any(d=>d.GetUInt32()==dungeon)).Select(auto=>auto.GetProperty("Quest").GetUInt32())).Distinct().ToArray();
+        if(entryCandidates.Length!=0)throw new InvalidDataException("Native ordinary scope requires no independent auto-entry missions");
         try{
             steps.Add(await Step(4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==seed.Id))),"select"));steps.Add(await Step(1715,[],"ready"));
             session.Phase="Town";session.Town=38;session.Area=1;session.X=450;session.Y=234;session.Dir=5;
-            var denied=await Step(16,[5,0,0,0,0],"wrong-entrance");steps.Add(denied);if(session.Phase!="Town"||denied.GetProperty("Before").GetProperty("Revision").GetInt64()!=denied.GetProperty("After").GetProperty("Revision").GetInt64())throw new InvalidDataException("Original dungeon5 wrong entrance changed authority");
+            var denied=await Step(16,[(byte)dungeon,0,0,0,0],"wrong-entrance");steps.Add(denied);if(session.Phase!="Town"||denied.GetProperty("Before").GetProperty("Revision").GetInt64()!=denied.GetProperty("After").GetProperty("Revision").GetInt64())throw new InvalidDataException("Original dungeon5 wrong entrance changed authority");
             session.Area=2;session.X=300;session.Y=250;
-            steps.Add(await Step(16,[5,0,0,0,4],"entry-fixed-normal"));steps.Add(await Step(37,[],"load"));
-            if(session.DungeonId!=5||session.ActiveDungeonRoute!=null||session.AcceptedQuests.Count!=0||session.Phase!="Dungeon"||session.DungeonDifficulty!=0)throw new InvalidDataException("Original dungeon5 base admission rejected");
-            Packets.TryOrdinaryRoomCoordinates(5,1,rooms[1],out var x1,out var y1);
+            int faultAttempts=0;
+            if(dungeon==6){
+                BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");BoundarySql(sql,"CREATE TABLE card_boundary_attempts(marker INT NOT NULL) ENGINE=MyISAM");
+                try{BoundaryFault(sql,true);var failed=await Step(16,[(byte)dungeon,0,0,0,4],"entry-sql-rejected");steps.Add(failed);faultAttempts=Attempts(sql);if(faultAttempts!=1||session.Phase!="Town"||failed.GetProperty("Before").GetProperty("Revision").GetInt64()!=failed.GetProperty("After").GetProperty("Revision").GetInt64())throw new InvalidDataException("Original dungeon6 failed entry did not preserve SQL assets");}
+                finally{BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");}
+            }
+            steps.Add(await Step(16,[(byte)dungeon,0,0,0,4],"entry-fixed-normal"));steps.Add(await Step(37,[],"load"));
+            if(session.DungeonId!=dungeon||session.ActiveDungeonRoute!=null||session.AcceptedQuests.Count!=0||session.Phase!="Dungeon"||session.DungeonDifficulty!=0)throw new InvalidDataException("Original dungeon5 base admission rejected");
+            Packets.TryOrdinaryRoomCoordinates(dungeon,1,rooms[1],out var x1,out var y1);
             var early=await Step(45,[x1,y1],"uncleared-door-denied");steps.Add(early);if(session.MapId!=rooms[0])throw new InvalidDataException("Original dungeon5 admitted uncleared exit");
-            foreach(int index in new[]{0,1,2,3,4,1,6,5,7}){
-                uint map=rooms[index];if(session.MapId!=map){Packets.TryOrdinaryRoomCoordinates(5,index,map,out var x,out var y);steps.Add(await Step(45,[x,y],"move"));steps.Add(await Step(37,[],"load"));if(session.MapId!=map||session.Phase!="Dungeon")throw new InvalidDataException("Original dungeon5 move rejected");}
+            foreach(int index in path){
+                uint map=rooms[index];if(session.MapId!=map){Packets.TryOrdinaryRoomCoordinates(dungeon,index,map,out var x,out var y);steps.Add(await Step(45,[x,y],"move"));steps.Add(await Step(37,[],"load"));if(session.MapId!=map||session.Phase!="Dungeon")throw new InvalidDataException("Original dungeon5 move rejected");}
                 foreach(var actor in Packets.BaseRoomMonsters(map)){
                     if(session.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor.Item1))continue;
                     var prior=session.GroundDrops.Keys.ToHashSet();steps.Add(await Step(39,BitConverter.GetBytes((uint)actor.Item1),"kill"));killed++;
@@ -221,12 +245,12 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                     if(!picked && session.GroundDrops.Values.FirstOrDefault(d=>!prior.Contains(d.Key)) is {} drop){var first=await Step(43,BitConverter.GetBytes(drop.Key),"actual-pickup");var replay=await Step(43,BitConverter.GetBytes(drop.Key),"repeat-pickup");pickups.Add(new{drop.Key,drop.Item,drop.Count,First=first,Replay=replay});picked=true;}
                 }
             }
-            if(killed!=50||!session.SettlementStarted||session.SettlementPublished||!picked)throw new InvalidDataException("Original dungeon5 requires full eight-room clear and observed pickup");
+            if(killed!=expectedKills||!session.SettlementStarted||session.SettlementPublished||!picked)throw new InvalidDataException("Original dungeon5 requires full eight-room clear and observed pickup");
             steps.Add(await Step(46,[],"clear"));steps.Add(await Step(46,[],"repeat-clear"));steps.Add(await Step(69,[],"scroll"));steps.Add(await Step(70,[],"card-layout"));
             var reward=new{FreeItem=session.CardEquipment,FreeGold=session.CardRound!.Gold[0]};steps.Add(await Step(71,[0],"free-card"));steps.Add(await Step(71,[0],"repeat-card"));steps.Add(await Step(42,[],"exit"));
             if(session.Phase!="Town"||session.Town!=38||session.Area!=2||session.X!=300||session.Y!=250)throw new InvalidDataException("Original dungeon5 did not restore entry position");
-            Console.WriteLine($"CSHARP_ORDINARY_DUNGEON5_TCP_SOURCE_PASS kills={killed} rooms={rooms.Length} actual-pickups={pickups.Count} clear=true repeated=true exit-original-position=true");
-            return new{EntrySeed=origin,Commands=steps,Pickups=pickups,Rewards=reward,KillerCommands=killed,OnEntryCandidates=entryCandidates,Directory=NativeOrdinaryCatalogOracle.Directory(),Metadata=NativeOrdinaryCatalogOracle.MapFive()};
+            Console.WriteLine($"CSHARP_ORDINARY_DUNGEON{dungeon}_TCP_SOURCE_PASS kills={killed} rooms={rooms.Length} actual-pickups={pickups.Count} clear=true repeated=true exit-original-position=true entry-sql-fault-attempts={faultAttempts}");
+            return new{EntrySeed=origin,Commands=steps,Pickups=pickups,Rewards=reward,KillerCommands=killed,EntryFaultAttempts=faultAttempts,OnEntryCandidates=entryCandidates,Directory=NativeOrdinaryCatalogOracle.Directory(),Metadata=dungeon==5?NativeOrdinaryCatalogOracle.MapFive():NativeOrdinaryCatalogOracle.MapSix()};
         }finally{session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);}
     }
 }

@@ -7,9 +7,50 @@ use std::sync::OnceLock;
 pub const SOURCE_COMMIT: &str = "68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 pub const DUNGEON5: &[u8] =
     include_bytes!("../resources/native-entry/ordinary5-source-catalog.json");
+pub const DUNGEON6: &[u8] =
+    include_bytes!("../resources/native-entry/ordinary6-source-catalog.json");
 pub const DIRECTORY: &[u8] =
     include_bytes!("../resources/native-entry/ordinary-source-directory.json");
 
+/// One independently validated source base route per registration. Catalog
+/// directory presence never activates a gameplay route by itself.
+pub struct AdditionalBase {
+    pub dungeon: u32,
+    pub monster_level: u8,
+    pub metadata: &'static [u8],
+}
+pub const ADDITIONAL_COUNT: usize = 2;
+const ADDITIONAL: [AdditionalBase; ADDITIONAL_COUNT] = [
+    AdditionalBase {
+        dungeon: 5,
+        monster_level: 6,
+        metadata: DUNGEON5,
+    },
+    AdditionalBase {
+        dungeon: 6,
+        monster_level: 8,
+        metadata: DUNGEON6,
+    },
+];
+pub fn additional(dungeon: u32) -> Option<(usize, &'static AdditionalBase)> {
+    ADDITIONAL
+        .iter()
+        .enumerate()
+        .find(|(_, route)| route.dungeon == dungeon)
+}
+pub fn additional_for_level(level: i32) -> Option<(usize, &'static AdditionalBase)> {
+    ADDITIONAL
+        .iter()
+        .enumerate()
+        .find(|(_, route)| i32::from(route.monster_level) == level)
+}
+pub fn monster_level(dungeon: u32) -> Option<u8> {
+    if dungeon == 3 {
+        Some(5)
+    } else {
+        additional(dungeon).map(|(_, route)| route.monster_level)
+    }
+}
 pub fn source_directory() -> Result<&'static Value, StoreError> {
     static DATA: OnceLock<Result<Value, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -26,13 +67,13 @@ pub fn source_directory() -> Result<&'static Value, StoreError> {
 /// Product support is explicitly narrower than directory membership. These
 /// IDs each have their own checked source metadata and real network coverage.
 pub fn native_ordinary(dungeon: u32) -> bool {
-    matches!(dungeon, 3 | 5)
+    dungeon == 3 || additional(dungeon).is_some()
 }
 pub fn base_map(dungeon: u32, map: u32) -> Result<bool, StoreError> {
     if dungeon == 3 {
         return Ok((58548..=58553).contains(&map));
     }
-    if dungeon != 5 {
+    if additional(dungeon).is_none() {
         return Ok(false);
     }
     let entry = source_directory()?["Entries"]
@@ -47,7 +88,7 @@ pub fn base_boss(dungeon: u32, map: u32) -> Result<bool, StoreError> {
     if dungeon == 3 {
         return Ok(map == 58553);
     }
-    if dungeon != 5 {
+    if additional(dungeon).is_none() {
         return Ok(false);
     }
     let entry = source_directory()?["Entries"]

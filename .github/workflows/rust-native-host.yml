@@ -204,6 +204,10 @@ jobs:
           require_marker CSHARP_ORDINARY3_CARD_MAIL_RELOG_SOURCE_PASS artifacts/auth/source.log
           parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_five_complete_tcp ordinary-dungeon5-tcp NATIVE_ORDINARY_DUNGEON5_TCP_PASS
           require_marker CSHARP_ORDINARY_DUNGEON5_TCP_SOURCE_PASS artifacts/auth/source.log
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_six_complete_tcp ordinary-dungeon6-tcp NATIVE_ORDINARY_DUNGEON6_TCP_PASS
+          require_marker NATIVE_ORDINARY_DUNGEON6_LOW_TCP_PASS artifacts/auth/ordinary-dungeon6-tcp.log
+          require_marker CSHARP_ORDINARY_DUNGEON6_TCP_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_ORDINARY_DUNGEON6_LOW_SOURCE_PASS artifacts/auth/source.log
           parity ordinary3_session_transaction actual_csharp_ordinary_three_original_transport_failures_keep_each_prior_save ordinary3-publish-transaction NATIVE_ORDINARY3_PUBLISH_TRANSACTION_PASS
           parity ordinary3_session_transaction actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_new_grant ordinary3-receipt-transaction NATIVE_ORDINARY3_RECEIPT_TRANSACTION_PASS
           require_marker CSHARP_ORDINARY3_PUBLISH_SOURCE_PASS artifacts/auth/source.log

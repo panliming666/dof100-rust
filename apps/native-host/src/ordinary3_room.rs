@@ -78,14 +78,12 @@ fn base_catalog(dungeon: u32) -> Result<(&'static [Ordinary3Cell], &'static [Map
         let data = catalog()?;
         return Ok((&data.ordinary, &data.maps));
     }
-    if dungeon != 5 {
-        return Err(invalid());
-    }
-    static DATA: OnceLock<Result<BaseCatalog, StoreError>> = OnceLock::new();
-    let data = DATA
-        .get_or_init(|| {
-            serde_json::from_slice(crate::ordinary_catalog::DUNGEON5).map_err(|_| invalid())
-        })
+    let (index, route) = crate::ordinary_catalog::additional(dungeon).ok_or_else(invalid)?;
+    static DATA: [OnceLock<Result<BaseCatalog, StoreError>>;
+        crate::ordinary_catalog::ADDITIONAL_COUNT] =
+        [const { OnceLock::new() }; crate::ordinary_catalog::ADDITIONAL_COUNT];
+    let data = DATA[index]
+        .get_or_init(|| serde_json::from_slice(route.metadata).map_err(|_| invalid()))
         .as_ref()
         .map_err(|error| *error)?;
     Ok((&data.ordinary, &data.maps))
