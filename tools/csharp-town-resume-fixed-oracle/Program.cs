@@ -218,9 +218,9 @@ try{
         long? selected=s.Selected!.FixedMaterialRevision;bool fault=owner=="offfault",saved=owner=="offline";
         if(fault)Trigger(id,false);
         try{
-            c.Client.Client.Shutdown(SocketShutdown.Send);
+            var network=c.Client.GetStream();c.Client.Client.Shutdown(SocketShutdown.Send);
             using var cancellation=new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            var eof=new byte[1];if(await c.Client.GetStream().ReadAsync(eof,cancellation.Token)!=0)throw new InvalidDataException("Unexpected traffic at source disconnect");
+            var eof=new byte[1];if(await network.ReadAsync(eof,cancellation.Token)!=0)throw new InvalidDataException("Unexpected traffic at source disconnect");
             await WaitOffline(id);
         }finally{if(fault)Sql("DROP TRIGGER fixed_resume_fault");}
         var after=Capture();
