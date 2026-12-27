@@ -214,8 +214,8 @@ fn actual_csharp_town_rest_two_role_reselection_repeats_and_online_ids() {
                     .unwrap();
                     plan.cache.is_none()
                         && plan.packets.is_empty()
-                && rest_seconds(plan.character.as_ref().unwrap()).unwrap()
-                    == rest_seconds(saved).unwrap()
+                        && rest_seconds(plan.character.as_ref().unwrap()).unwrap()
+                            == rest_seconds(saved).unwrap()
                 }),
                 "source unregister/rest target {} {action}",
                 chain["Name"]
