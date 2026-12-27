@@ -156,6 +156,7 @@ struct Session {
     scene_circle: u32,
     completion_projection_character: Option<u16>,
     adventure_cache: Option<crate::adventure_session::AdventureSession>,
+    owner_snapshot: Option<crate::store::NativeAccountSnapshot>,
 }
 
 fn refresh_completion_projection(
@@ -202,6 +203,7 @@ fn refresh_completion_projection(
                 crate::quests::accepted_ids(&prepared.character.state().map_err(db)?)
                     .map_err(db)?;
             session.selected = Some(prepared.character);
+            session.owner_snapshot = Some(prepared.snapshot.clone());
             session.roster = prepared.snapshot.characters;
             for packet in prepared.packets {
                 writer.write_packet(
@@ -293,6 +295,7 @@ fn finish_town_appearance(
         )
         .map_err(db)?;
     session.room_runtime = runtime;
+    session.owner_snapshot = Some(prepared.snapshot.clone());
     for packet in prepared.packets {
         writer.write_packet(
             MessageKey {
@@ -376,6 +379,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         scene_circle: 0,
         completion_projection_character: None,
         adventure_cache: None,
+        owner_snapshot: None,
     };
     while !services.stop.load(Ordering::Acquire) {
         let now = services.clock.unix_millis()?;
@@ -459,6 +463,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     Ok((prepared, runtime)) => {
                         session.room_runtime = runtime;
                         session.selected = Some(prepared.character);
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
                         session.roster = prepared.snapshot.characters;
                         prepared.packets
                     }
@@ -676,6 +681,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?,
                 );
                 session.selected = Some(prepared.character);
+                session.owner_snapshot = Some(prepared.snapshot.clone());
                 session.roster = prepared.snapshot.characters;
                 session.options_sent = true;
                 session.entry_quest_pending = true;
@@ -743,6 +749,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 };
                 let prepared = result.prepared;
                 session.selected = Some(prepared.character);
+                session.owner_snapshot = Some(prepared.snapshot.clone());
                 session.roster = prepared.snapshot.characters;
                 session.room_runtime = result.runtime;
                 session.adventure_cache = Some(result.adventure);
@@ -785,6 +792,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     Err(error) => return Err(db(error)),
                 };
                 session.selected = Some(prepared.character);
+                session.owner_snapshot = Some(prepared.snapshot.clone());
                 session.roster = prepared.snapshot.characters;
                 session.room_runtime = runtime;
                 for packet in prepared.packets {
@@ -819,6 +827,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )
                     .map_err(db)?;
                 session.selected = Some(prepared.character);
+                session.owner_snapshot = Some(prepared.snapshot.clone());
                 session.roster = prepared.snapshot.characters;
                 session.room_runtime = runtime;
                 for packet in prepared.packets {
@@ -870,6 +879,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 };
                 session.room_runtime = runtime;
                 session.selected = Some(prepared.character);
+                session.owner_snapshot = Some(prepared.snapshot.clone());
                 session.roster = prepared.snapshot.characters;
                 for packet in prepared.packets {
                     writer.write_packet(
@@ -1022,6 +1032,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         Err(error) => return Err(db(error)),
                     };
                     session.selected = Some(prepared.character);
+                    session.owner_snapshot = Some(prepared.snapshot.clone());
                     session.roster = prepared.snapshot.characters;
                     for packet in prepared.packets {
                         writer.write_packet(
@@ -1063,6 +1074,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )
                         .map_err(db)?;
                     session.selected = Some(prepared.character);
+                    session.owner_snapshot = Some(prepared.snapshot.clone());
                     session.roster = prepared.snapshot.characters;
                     if let Some(runtime) = runtime {
                         session
@@ -1242,6 +1254,14 @@ fn publish_roster(
         send(writer, 0, 1363, &adventure.name_body().map_err(db)?)?;
         send(writer, 0, 1331, &adventure.info_body(0, false).map_err(db)?)?;
         session.adventure_sent = true;
+    }
+    if session.selected.is_none()
+        || session
+            .owner_snapshot
+            .as_ref()
+            .is_none_or(|cached| cached.account.id != account)
+    {
+        session.owner_snapshot = Some(snapshot.clone());
     }
     let rows = snapshot.characters;
     let globals = snapshot.globals;

@@ -39,6 +39,7 @@ pub struct AccountRecord {
     pub other: BTreeMap<String, Value>,
 }
 
+#[derive(Clone)]
 pub struct NativeAccountSnapshot {
     pub revision: i64,
     pub globals: Value,
