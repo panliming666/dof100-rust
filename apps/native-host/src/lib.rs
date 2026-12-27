@@ -48,6 +48,7 @@ pub mod personal_cargo;
 pub mod pet_inventory;
 pub mod premium_reconcile;
 pub mod premium_state;
+pub mod quest_abandon;
 pub mod quest_progress;
 pub mod quests;
 mod repair_catalog;

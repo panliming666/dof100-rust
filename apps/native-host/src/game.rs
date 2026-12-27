@@ -1153,6 +1153,57 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                32 => {
+                    let result = crate::quest_abandon::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        session.account.as_deref(),
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?;
+                    if let Some(error) = result.failure {
+                        send(&mut writer, 1, 32, &[0, error, 0])?;
+                        continue;
+                    }
+                    let before = session.selected.clone().expect("selected C32");
+                    let saved = result.saved.expect("saved C32");
+                    let quest = result.quest.expect("accepted C32");
+                    session.room_runtime.accepted_quests =
+                        crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                            .map_err(db)?;
+                    session.selected = Some(saved.character);
+                    session.owner_snapshot = Some(saved.snapshot.clone());
+                    session.roster = saved.snapshot.characters;
+                    let events = BTreeSet::new();
+                    let environment = crate::quests::QuestEnvironment {
+                        visible_events: &events,
+                        sanctuary_week: -1,
+                    };
+                    crate::quest_abandon::publish(
+                        &before,
+                        session.owner_snapshot.as_ref().expect("C32 owner snapshot"),
+                        session.selected.as_ref().expect("C32 saved row"),
+                        quest,
+                        (now / 1000) as i64,
+                        &environment,
+                        |packet| {
+                            if packet.class == 1 && packet.opcode == 32 {
+                                // Source clears only after any chalice inventory
+                                // publication succeeds, but before ACK.
+                                session.room_runtime.pending_story_walk = None;
+                            }
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                        },
+                    )?;
+                }
                 143 => {
                     let valid_flag = packet.body.len() == 6 && packet.body[5] == 1 && {
                         let flag = u32::from_le_bytes(

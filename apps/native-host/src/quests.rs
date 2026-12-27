@@ -225,6 +225,18 @@ impl NativeQuestCatalog {
         }
         Ok(result)
     }
+    pub(crate) fn parent_id(&self, id: u32) -> Option<u32> {
+        self.parent(id).map(|parent| parent.quest)
+    }
+    pub(crate) fn all_step_parent(&self, id: u32) -> bool {
+        self.parent(id).is_some_and(|parent| parent.sub_type == 2)
+    }
+    pub(crate) fn all_steps(&self, id: u32) -> &[u32] {
+        self.clears
+            .iter()
+            .find(|clear| clear.quest == id && clear.sub_type == 2)
+            .map_or(&[], |clear| clear.required.as_slice())
+    }
     fn parent(&self, id: u32) -> Option<&QuestClear> {
         // Original dictionary assignments keep the last parent for a shared child.
         self.clears.iter().rev().find(|p| p.required.contains(&id))
