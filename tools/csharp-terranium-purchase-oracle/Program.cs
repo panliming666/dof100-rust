@@ -124,6 +124,7 @@ await Case("maximum-day-buy",Purchase(2800),true);
 await Case("over-maximum",Purchase(2801),false);
 await Case("account-shared-cap",Purchase(1),true,ownerBought:2000,siblingBought:799,ownerSold:20,siblingSold:10,date:today);
 await Case("account-over-cap",Purchase(2),false,ownerBought:2000,siblingBought:799,date:today);
+await Case("account-legacy-sold-over-cap-rejects-buy",Purchase(1),false,ownerSold:80,siblingSold:1,date:today);
 await Case("new-day-resets-bought",Purchase(2800),true,ownerBought:2800,siblingBought:2800,ownerSold:80,siblingSold:80,date:yesterday);
 await Case("same-day-preserves-sold",Purchase(5),true,ownerBought:6,siblingBought:7,ownerSold:40,siblingSold:30,date:today);
 await Case("zero-qty",Purchase(0),false);

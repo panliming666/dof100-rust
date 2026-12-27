@@ -2,7 +2,7 @@ name: Native Terranium sale source parity
 
 on:
   push:
-    branches: ['ci/m4-native-sale-terranium-*', 'ci/m4-terranium-sale-source-*']
+    branches: ['ci/m4-native-sale-terranium-*', 'ci/m4-terranium-sale-source-*', 'ci/m4-terranium-gold-buy-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-terranium-sale-oracle/**'
@@ -96,12 +96,12 @@ jobs:
           dotnet run --project tools/csharp-terranium-sale-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- "$TERRANIUM_SALE_SOURCE_JSON" 2>&1 | tee artifacts/terranium-sale/source.log
-          grep -F 'CSHARP_TERRANIUM_SALE_PASS cases=42 commits=14 sendFaults=2 tcp=14 raceWins=1' artifacts/terranium-sale/source.log
+          grep -F 'CSHARP_TERRANIUM_SALE_PASS cases=43 commits=14 sendFaults=2 tcp=14 raceWins=1' artifacts/terranium-sale/source.log
           sha256sum artifacts/terranium-sale/source.json > artifacts/terranium-sale/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game::game_terranium_sale_proof::actual_csharp_terranium_sale_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/terranium-sale/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/terranium-sale/rust.log
-          grep -F 'NATIVE_TERRANIUM_SALE_TCP_PASS cases=42 commits=14 sendFaults=2 tcp=14 raceWins=1 crossDay=1' artifacts/terranium-sale/rust.log
+          grep -F 'NATIVE_TERRANIUM_SALE_TCP_PASS cases=43 commits=14 sendFaults=2 tcp=14 raceWins=1 crossDay=1' artifacts/terranium-sale/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

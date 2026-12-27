@@ -150,7 +150,7 @@ pub(crate) fn reserve_buy(
     }
     let today = day(now);
     let used = usage(snapshot, &today)?;
-    if used.bought + qty > DAILY_BUY {
+    if used.bought + qty > DAILY_BUY || used.sold > DAILY_SELL {
         return Ok(false);
     }
     let own = read(state, &today)?;
@@ -348,6 +348,7 @@ pub(crate) fn execute(
     }
     if qty <= 0
         || used.sold + qty > DAILY_SELL
+        || used.bought > DAILY_BUY
         || bag.iter().map(|i| i.0).collect::<BTreeSet<_>>().len() != bag.len()
     {
         return Ok(None);

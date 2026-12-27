@@ -96,12 +96,12 @@ jobs:
           dotnet run --project tools/csharp-terranium-purchase-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- "$TERRANIUM_GOLD_BUY_SOURCE_JSON" 2>&1 | tee artifacts/terranium-gold-buy/source.log
-          grep -F 'CSHARP_TERRANIUM_GOLD_BUY_PASS cases=37 commits=16 sendFaults=2 tcp=14 raceWins=1' artifacts/terranium-gold-buy/source.log
+          grep -F 'CSHARP_TERRANIUM_GOLD_BUY_PASS cases=38 commits=16 sendFaults=2 tcp=14 raceWins=1' artifacts/terranium-gold-buy/source.log
           sha256sum artifacts/terranium-gold-buy/source.json > artifacts/terranium-gold-buy/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game::game_terranium_purchase_proof::actual_csharp_terranium_gold_buy_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/terranium-gold-buy/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/terranium-gold-buy/rust.log
-          grep -F 'NATIVE_TERRANIUM_GOLD_BUY_TCP_PASS cases=37 commits=16 sendFaults=2 tcp=14 raceWins=1 crossDay=1' artifacts/terranium-gold-buy/rust.log
+          grep -F 'NATIVE_TERRANIUM_GOLD_BUY_TCP_PASS cases=38 commits=16 sendFaults=2 tcp=14 raceWins=1 crossDay=1' artifacts/terranium-gold-buy/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

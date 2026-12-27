@@ -7,7 +7,7 @@ use crate::{
     town_entry::EntryPacket,
 };
 use dof100_wire::InventoryRow153;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::BTreeSet;
 fn invalid() -> StoreError {
     StoreError::InvalidRecord

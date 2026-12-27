@@ -132,6 +132,7 @@ await Case("valid-query-then-unknown-invalidates",Sale(121),false,invalidateWind
 await Case("fresh-owned-row-special-cache",Sale(121),true,staleFresh:true);
 await Case("account-combined-cap",Sale(121,5),true,ownerSold:30,siblingSold:45,ownerBought:5,siblingBought:7,date:today);
 await Case("account-cap-over",Sale(121,6),false,ownerSold:30,siblingSold:45,date:today);
+await Case("account-legacy-bought-over-cap-rejects-sale",Sale(121,1),false,ownerBought:2800,siblingBought:1,date:today);
 await Case("cross-day-budget-reset",Sale(121,80),true,ownerSold:79,siblingSold:80,ownerBought:2000,siblingBought:800,date:yesterday);
 await Case("negative-prior-clamped",Sale(121,5),true,ownerSold:-10,siblingSold:-1,ownerBought:-2,siblingBought:-1,date:today);
 await Case("max-prior-clamped",Sale(121),false,siblingSold:100,date:today);

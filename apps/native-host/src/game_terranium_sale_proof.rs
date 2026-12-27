@@ -305,7 +305,7 @@ fn actual_csharp_terranium_sale_tcp() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 42);
+    assert_eq!(cases.len(), 43);
     let mut commits = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
@@ -621,6 +621,6 @@ fn actual_csharp_terranium_sale_tcp() {
     drop(second);
     game.stop();
     println!(
-        "NATIVE_TERRANIUM_SALE_TCP_PASS cases=42 commits=14 sendFaults=2 tcp=14 raceWins=1 crossDay=1"
+        "NATIVE_TERRANIUM_SALE_TCP_PASS cases=43 commits=14 sendFaults=2 tcp=14 raceWins=1 crossDay=1"
     );
 }
