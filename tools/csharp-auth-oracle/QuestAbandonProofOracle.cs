@@ -61,7 +61,7 @@ internal static class NativeQuestAbandonProofOracle
         var initial = new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"quest-abandon-proof-source"));
         if(initial.Counts()!=(0,0)||!initial.CreateAccount("quest_account","quest-test-only"))throw new InvalidOperationException("Source fixture seed");
         var seed=initial.CreateCharacter("quest_account","QuestTest",0,0,0)!;
-        var sibling=initial.CreateCharacter("quest_account","QuestSibling",1,0,0)!;
+        var sibling=initial.CreateCharacter("quest_account","QuestSibling",1,1,0)??throw new InvalidDataException("Source sibling seed");
         var account=ReadJson(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='quest_account'");
         var cases=new List<object>();
         var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;
@@ -116,12 +116,18 @@ internal static class NativeQuestAbandonProofOracle
         definitions.Add(("stale-pool-zero",3145,Request(3145),23,false));
         definitions.Add(("empty",3145,[],0,false));
         definitions.Add(("retired",3145,Request(3145),24,false));
+        definitions.Add(("chalice-extra-cell",5654,Request(5654),25,false));
+        definitions.Add(("chalice-with-inventory-catch",5654,Request(5654),26,false));
+        definitions.Add(("chalice-numeric-reader-catch",5654,Request(5654),27,false));
+        definitions.Add(("default-accepted",3145,Request(3145),28,false));
+        definitions.Add(("fallback-accepted",3145,Request(3145),29,false));
         var tasks=definitions.Select(s=>(Spec:s,FailAt:0)).ToList();
         foreach(var spec in definitions.Where(s=>s.Name is "regular" or "chalice-remove" or "chalice-reduce" or "not-accepted" or "fault" or "positive-pool" or "positive-pool-chalice" or "stale-pool-same"))
             for(int n=1;n<=(spec.Name is "chalice-remove" or "chalice-reduce" or "positive-pool-chalice"?6:spec.Name is "not-accepted" or "fault" or "stale-pool-same"?1:5);n++)tasks.Add((spec,n));
         foreach (var task in tasks)
         {
             var spec=task.Spec;int failAt=task.FailAt;
+            Console.WriteLine($"C32 source fixture {spec.Name} failed-send={failAt}");
             var fixture=NativeGameOracle.PreviewStore(options.ConnectionString,log,Path.Combine(Path.GetDirectoryName(output)!,"quest-abandon-proof-preview"));
             string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
             var row=fixture.Store.FindCharacter(seed.Id)!;
@@ -143,10 +149,16 @@ internal static class NativeQuestAbandonProofOracle
                     break;
                 case 14:state["faction_choice"]=spec.Quest;state["completed_quests"]=new JsonArray((int)spec.Quest);break;
                 case 15:state["faction_choice"]=3871;break;
+                case 25:state["inventory"]=JsonNode.Parse("[[177,4365,1,99],{},[178,1065,2,7]]");break;
+                case 26:state["inventory"]=new JsonArray(new JsonArray(177,4365,1),new JsonArray(178,1065,2));state["adventure_item_expiry"]=JsonNode.Parse("{\"178\":[]}");break;
+                case 27:state["inventory"]=JsonNode.Parse("[[177,4365,1],[178,1065,0.5]]");break;
+                case 28:case 29:state["tutorial_finished"]=true;break;
                 case 16:state["inventory"]=new JsonArray(new JsonArray(177,4365,3),new JsonArray(178,4365,2),new JsonArray(179,4365,1));state["inventory_locks"]=JsonNode.Parse("{\"179\":true}");break;
             }
             if(spec.Variant is not (5 or 14))state["completed_quests"]=new JsonArray();
             state["accepted_quests"]=JsonSerializer.SerializeToNode(active);
+            if(spec.Variant==28)state.Remove("accepted_quests");
+            if(spec.Variant==29)state["accepted_quests"]="legacy";
             foreach(string f in new[]{"npc_quest_ready","epic_hunt_counts","wisdom_map_ready","quest_hunt_ready","quest_clear_counts","story_map_ready","faction_question_answers"})
             {
                 var progress=new JsonObject();

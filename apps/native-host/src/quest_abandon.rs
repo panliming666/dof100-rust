@@ -160,7 +160,7 @@ pub fn plan(
         remove_object_key(&mut state, "pet_quest_serial", &id.to_string());
     }
     if id == 5654 {
-        let mut bag = crate::inventory::rows_at(&row.state()?, now)?;
+        let mut bag = crate::period_inventory::effective_inventory(&row.state()?, now);
         if bag.iter().any(|i| i.1 == 4365) {
             let Some(index) = bag
                 .iter()
@@ -173,7 +173,7 @@ pub fn plan(
             } else {
                 bag[index].2 -= 1;
             }
-            state = crate::period_inventory::write_remaining_inventory(&state, &bag, now)?;
+            state = crate::period_inventory::write_effective_inventory(&state, &bag, now)?;
         }
     }
     let mut next = row.clone();
@@ -272,10 +272,7 @@ pub fn execute_scoped(
             saved: Some(saved),
             failure: None,
         }),
-        Ok(None)
-        | Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
-            fail(7)
-        }
+        Ok(None) | Err(StoreError::Unavailable | StoreError::RevisionConflict) => fail(7),
         Err(error) => Err(error),
     }
 }
@@ -292,10 +289,18 @@ pub fn publish(
     mut send: impl FnMut(EntryPacket) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     if quest == 5654 {
-        let old = crate::inventory::rows_at(&before.state().map_err(std::io::Error::other)?, now)
+        let old = crate::selection_switch::source_selected_runtime(snapshot, before)
             .map_err(std::io::Error::other)?;
-        let new = crate::inventory::rows_at(&row.state().map_err(std::io::Error::other)?, now)
+        let new = crate::selection_switch::source_selected_runtime(snapshot, row)
             .map_err(std::io::Error::other)?;
+        let old = crate::period_inventory::effective_inventory(
+            &old.state().map_err(std::io::Error::other)?,
+            now,
+        );
+        let new = crate::period_inventory::effective_inventory(
+            &new.state().map_err(std::io::Error::other)?,
+            now,
+        );
         let slots = old
             .iter()
             .chain(new.iter())
@@ -324,8 +329,8 @@ pub fn publish(
     send(packet(1, 32, ack, false))?;
     send(packet(0, 345, vec![0; 20], false))?;
     let catalog = NativeQuestCatalog::pinned().map_err(std::io::Error::other)?;
-    let runtime =
-        crate::inventory::runtime_row(snapshot, row, now).map_err(std::io::Error::other)?;
+    let runtime = crate::selection_switch::source_selected_runtime(snapshot, row)
+        .map_err(std::io::Error::other)?;
     let progress = NativeQuestProgressView::new(
         &runtime,
         catalog,
