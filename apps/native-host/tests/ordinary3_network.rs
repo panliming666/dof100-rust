@@ -4,7 +4,8 @@ use dof100_native_host::{
     journey::{JourneyContext, JourneyFact, JourneyView, NativeJourneyCatalog},
     ordinary3_combat::{LootItem, OrdinaryCombatContext, plan39_with_outcome},
     ordinary3_network::{
-        CombatSaveBoundary, OrdinaryNetworkContext, after_core, combat_save_boundary,
+        CombatSaveBoundary, OrdinaryNetworkContext, abort_pickup_document_load, after_core,
+        combat_save_boundary,
     },
     ordinary3_pickup::{OrdinaryPickupContext, plan43_grant},
     room_loading::RoomRuntime,
@@ -46,6 +47,91 @@ fn frames_match(packets: &[EntryPacket], frames: &[Value]) -> bool {
                 encoded == frame
             }
         })
+}
+
+#[test]
+#[ignore = "actual original C43 assets precede malformed Journey mailbox load/type failure and socket close; Actions only"]
+fn actual_csharp_ordinary_three_pickup_document_load_failure_retains_assets_before_close() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = source["Game"]["OrdinaryThreePickupLoadFailures"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 6);
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let mut gold = 0;
+    let mut equipment = 0;
+    for case in cases {
+        assert!(case["Failure"].as_str().is_some());
+        assert_eq!(case["ForcedCacheMiss"], true);
+        assert_eq!(case["DocumentPresent"], true);
+        assert_eq!(case["JourneyVisible"], true);
+        assert!(case["Frames"].as_array().unwrap().is_empty());
+        assert!(case["PublishTrace"].as_array().unwrap().is_empty());
+        let row: CharacterRecord =
+            serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+        let expected: CharacterRecord =
+            serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+        let runtime: RoomRuntime = serde_json::from_value(case["RuntimeBefore"].clone()).unwrap();
+        let expected_runtime: RoomRuntime =
+            serde_json::from_value(case["RuntimeAfter"].clone()).unwrap();
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let snapshot = NativeAccountSnapshot {
+            revision: 0,
+            globals: case["BeforeWorld"].clone(),
+            account: account.clone(),
+            characters: serde_json::from_value(case["SourceOwnerRoster"].clone()).unwrap(),
+        };
+        let start = case["Now"].as_i64().unwrap();
+        let end = case["ClockAfter"].as_i64().unwrap();
+        assert!((start..=start + 60).contains(&end));
+        let mut sample = None;
+        let matched=(start..=end).any(|now|{
+            let grant=plan43_grant(&snapshot,&row,&body,&OrdinaryPickupContext{runtime:&runtime,current_owner:true,now,journey_visible:true,pickup_rules:&case["PickupRules"],store_ok:true}).unwrap();let item=grant.journey_item_trigger.expect("original UpdateJourney call occurs after real grant and Picked assignment");
+            // Explicit JSON null is a present but invalid document, not a
+            // missing row eligible for a brand-new default auction state.
+            assert!(NativeJourneyCatalog::pinned().unwrap().plan_fact(Some(&case["MailboxBefore"]),&grant.character,&JourneyContext{owner:&row.account_id,selected:true,current_owner:true,visible389:true,entered:grant.runtime.dungeon_entered_at_ticks!=0,forest:false,count:1,shown:None},JourneyFact::Pickup(item),now).is_err());
+            let aborted=abort_pickup_document_load(grant).unwrap();assert!(aborted.close_transport);assert!(aborted.packets.is_empty());
+            let same=aborted.character.state().unwrap()==expected.state().unwrap()&&aborted.runtime==expected_runtime&&native_world::normalized(aborted.globals.clone())==native_world::normalized(case["AfterWorld"].clone());if sample.is_none(){sample=Some(serde_json::json!({"row":aborted.character,"world":aborted.globals,"runtime":aborted.runtime}));}same
+        });
+        assert!(
+            matched,
+            "original C43 document load abort {} retained-row={} retained-world={} retained-runtime={} candidate={sample:?}",
+            case["Name"], case["PhysicalAfterRow"], case["AfterWorld"], case["RuntimeAfter"]
+        );
+        assert_eq!(
+            case["MailboxBefore"], case["MailboxAfter"],
+            "bad source document is preserved, not silently replaced"
+        );
+        assert_eq!(
+            case["AdventureBefore"], case["AdventureAfter"],
+            "unhandled load failure skips full-dispatch post-hooks"
+        );
+        assert_eq!(case["ShownBefore"], case["ShownAfter"]);
+        assert!(case["AfterRevision"].as_i64().unwrap() > case["BeforeRevision"].as_i64().unwrap());
+        let key = u32::from_le_bytes(body[..4].try_into().unwrap());
+        assert!(!runtime.ground_drops[&key].picked);
+        assert!(expected_runtime.ground_drops[&key].picked);
+        if runtime.ground_drops[&key].item == 0 {
+            assert!(
+                expected.state().unwrap()["gold"].as_i64().unwrap()
+                    > row.state().unwrap()["gold"].as_i64().unwrap()
+            );
+            gold += 1;
+        } else {
+            assert_ne!(
+                expected.state().unwrap()["inventory"],
+                row.state().unwrap()["inventory"]
+            );
+            equipment += 1;
+        }
+    }
+    assert_eq!((gold, equipment), (3, 3));
+    println!(
+        "NATIVE_ORDINARY3_PICKUP_LOAD_FAILURE_CSHARP_PASS cases=6 gold={gold} equipment={equipment} retained-role=true no-ACK=true post-hooks-skipped=true close-transport=true"
+    );
 }
 
 #[test]

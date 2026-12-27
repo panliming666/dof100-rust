@@ -37,3 +37,11 @@ Actions专项 `actual_csharp_ordinary_three_full_dispatch_mail_expert_adventure_
 `ReadPickupFailures(...)→Game.OrdinaryThreePickupNetworkFailures` 再记录6个family/12条实际完整C43命令：金币/装备各角色写失败、world写失败及Journey文档失败。资产失败保留未拾取地面项并发Fail22，关闭故障后同key再次领取才写资产；文档失败保留已写资产和Picked标记并发成功ACK，随后同key不会重试丢失的Journey事实。正活动组通过实际 `Activities.Update` 仅启用389并导出前后调度；角色/世界失败组保持源默认值。完整派发的1765/冒险团缓存按原顺序比较，不把Journey失败吞成整条C43失败，也不遗漏成功金币增加之后的挑战HUD。
 
 对应专项 `actual_csharp_ordinary_three_full_pickup_asset_and_journey_save_failures`，标记 `NATIVE_ORDINARY3_PICKUP_NETWORK_FAILURE_CSHARP_PASS`；强断言12命令、4资产拒绝、2文档拒绝但角色成功、6次实际资产增加、2次已拾取重报，并要求真实后置挑战1765证据。
+
+## 文档读取/类型错误的另一条中断路径
+
+`ReadPickupLoadFailures(...)→Game.OrdinaryThreePickupLoadFailures` 增6条真实SQL文档、真实C43完整派发案例。原C4/C16/C37成功后，将实际auction-mailbox原记录保存为JSON null、Mails=null、NextId错误类型、Journey=null或Journey.Power错误类型，并清掉该GameServer的缓存以要求原 `EnsureAuctionStateAsync` 真正读SQL。正389调度、地面项及两种已授予资产均为明确输入。原资产Grant和Picked赋值已经完成，文档载入/访问抛异常，ACK43前无帧、完整派发后置未执行、坏文档保留。
+
+这与 `SaveAuctionState` 捕获写异常后返回false并继续成功ACK不同。`abort_pickup_document_load(grant)` 只在已成功角色/世界Grant且确有Journey调用意图时，保留已提交资产和Picked运行态，返回空前缀与 `close_transport=true`，不退还资产、不改写坏文档、不执行后置。服务应把文档load/纯计划错误与实际CAS保存错误分开捕获。显式保存JSON null是 `Some(Value::Null)`，与缺省文档行 `None` 有不同语义，后者才可默认新建。
+
+专项 `actual_csharp_ordinary_three_pickup_document_load_failure_retains_assets_before_close`，标记 `NATIVE_ORDINARY3_PICKUP_LOAD_FAILURE_CSHARP_PASS`，强比较6条已保存角色/世界与Picked、全部空帧、未更新Adventure/Shown和原错误文档；Source组件捕获异常以留证，原HandleAsync真实处理该未捕获异常后关闭连接。
