@@ -1960,7 +1960,11 @@ fn weekly_publish_locked(
         }
         return Ok(());
     }
-    clock.town_day = day;
+    // Source TownBurst samples before publishing, but heartbeat rollover
+    // advances TownDay only after its publication returns normally.
+    if entering {
+        clock.town_day = day;
+    }
     let snapshot = services
         .store
         .account_snapshot(&row.account_id)
@@ -1980,11 +1984,13 @@ fn weekly_publish_locked(
     )
     .map_err(db)?
     else {
+        clock.town_day = day;
         return Ok(());
     };
     let Ok(projection) =
         crate::weekly_attendance::commit_projection(&services.store, saved, projection)
     else {
+        clock.town_day = day;
         return Ok(());
     };
     crate::weekly_attendance::publish(projection, clock, |packet| {
@@ -1996,7 +2002,9 @@ fn weekly_publish_locked(
             &packet.body,
             packet.compressed,
         )
-    })
+    })?;
+    clock.town_day = day;
+    Ok(())
 }
 fn weekly_claim(
     opcode: u16,
