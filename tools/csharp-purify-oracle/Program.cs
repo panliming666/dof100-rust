@@ -179,7 +179,6 @@ void SecondTarget(JsonObject s){
     s["equipment_craft"]!["10"]=new JsonObject{{"Item",10136},{"Type",130},{"Value",44},{"Upgrade",4},{"Forge",1},{"Quality",0}};
 }
 await Case("tcp-event-clean",item:10135,code:490710301,eventEnabled:true,clean:true,edit:SecondTarget,retry:true,retryBody:Body(10,10136,65,490710301),resetRetry:true);
-await Case("tcp-event-same-role",item:10135,code:490710301,eventEnabled:true,clean:true,edit:SecondTarget,retry:true,retryBody:Body(10,10136,65,490710301),reselectRetry:true);
 await Case("raw-space-stale",rawCase:"space-stale",expected:false);
 await Case("raw-escaped-stale",rawCase:"escaped-stale",expected:false);
 await Case("raw-escaped-success",rawCase:"escaped-success");
@@ -190,6 +189,7 @@ await Case("long-body",body:[..Body(9,10000,65,1183),0],expected:false);
 await Case("shared-fixed-positive-tcp",clean:true,edit:s=>{SecondTarget(s);((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3));},retry:true,retryBody:Body(10,10136,65,1183),successRetry:true);
 await Case("shared-fixed-stale-same-count",edit:s=>((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3)),staleFixed:true,expected:false);
 
+await Case("tcp-event-same-role",item:10135,code:490710301,eventEnabled:true,clean:true,edit:SecondTarget,retry:true,retryBody:Body(10,10136,65,490710301),reselectRetry:true);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,OpenCases=openCases,Rules=rules,Categories=categories,EligibleTargets=eligibleTargets}));
 Console.WriteLine($"CSHARP_PURIFY_SOURCE_PASS cases={cases.Count} rules={rules.Count} open={openCases.Count} eligible={eligibleTargets.Length}");
 
