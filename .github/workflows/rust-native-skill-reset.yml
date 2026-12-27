@@ -102,6 +102,7 @@ jobs:
             actual_csharp_skill_reset_sql_and_native_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/reset/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/reset/rust.log
           grep -F 'NATIVE_SKILL_RESET_SOURCE_PASS cases=38' artifacts/reset/rust.log
+          grep -F 'relogin=true' artifacts/reset/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

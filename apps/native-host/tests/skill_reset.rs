@@ -341,8 +341,98 @@ fn actual_csharp_skill_reset_sql_and_native_tcp() {
     assert_eq!(store.characters(&account.id).unwrap().remove(0), after);
     drop(stream);
     game.stop();
+    // A reset can first materialize title_actions. A fresh native host and
+    // actual re-login must admit this saved row, rather than rejecting the
+    // previously unknown field or applying the reset a second time.
+    let reopened = Arc::new(
+        NativeMysqlStore::open(
+            NativeMysqlConfig::local(
+                "127.0.0.1:33360".parse().unwrap(),
+                &database,
+                "cn100_audit",
+                password.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap(),
+    );
+    let pending = Arc::new(PendingLogins::default());
+    let auth = AuthService::new(reopened.clone(), pending.clone());
+    let later = now + 1000;
+    assert_eq!(
+        auth.login(
+            &serde_json::to_vec(
+                &json!({"account":account.id,"password":"training-test-only","mac":"aabbccddee78"})
+            )
+            .unwrap(),
+            later
+        )
+        .unwrap()
+        .status,
+        200
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let game = NativeGameServer::start_with_clock(
+        listener,
+        reopened.clone(),
+        pending,
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        Arc::new(Clock(later)),
+    )
+    .unwrap();
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let _welcome = frame(&mut stream).unwrap();
+    let mut seq = 0;
+    request(
+        &mut stream,
+        &mut seq,
+        585,
+        &[&[0u8; 8][..], b"aabbccddee78"].concat(),
+    );
+    request(&mut stream, &mut seq, 8, &[]);
+    assert!(
+        drain_to_idle(&mut stream)
+            .iter()
+            .any(|f| f[0] == 0 && opcode(f) == 2)
+    );
+    request(&mut stream, &mut seq, 4, &[0, 0]);
+    let frames = drain_to_idle(&mut stream);
+    assert!(
+        frames
+            .iter()
+            .any(|f| opcode(f) == 4 && f[0] == 1 && f[16] == 1)
+    );
+    let reloaded = reopened.characters(&account.id).unwrap().remove(0);
+    let before = after.state().unwrap();
+    let state = reloaded.state().unwrap();
+    for field in ["skills", "sp_spent", "title_actions", "skill_commands"] {
+        assert_eq!(state[field], before[field], "relogin {field}");
+    }
+    let panel = frames
+        .iter()
+        .find(|f| f[0] == 0 && opcode(f) == 19)
+        .expect("real C4 N19 panel");
+    let globals = reopened.world_globals().unwrap();
+    let contract = PremiumView::read(&globals, &account.id)
+        .unwrap()
+        .skill_contract((later / 1000) as i64);
+    assert_eq!(
+        &panel[16..],
+        skill19_body(&reloaded, NativeTpCatalog::pinned().unwrap(), contract).unwrap()
+    );
+    drop(stream);
+    game.stop();
+
     println!(
-        "NATIVE_SKILL_RESET_SOURCE_PASS cases={} saves={changes} careers={careers} handler=C483 native-tcp=true",
+        "NATIVE_SKILL_RESET_SOURCE_PASS cases={} saves={changes} careers={careers} handler=C483 native-tcp=true relogin=true",
         cases.len()
     );
 }
