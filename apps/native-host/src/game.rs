@@ -337,6 +337,7 @@ struct Session {
     owner_snapshot: Option<crate::store::NativeAccountSnapshot>,
     rest_cache: Option<crate::town_rest::TownRestCache>,
     purify_ready_at: BTreeMap<i64, i64>,
+    terranium_window: Option<crate::terranium_sale::Window>,
 }
 impl Session {
     /// Retain the source's logical fixed-material view alongside the physical
@@ -2251,6 +2252,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         owner_snapshot: None,
         rest_cache: None,
         purify_ready_at: BTreeMap::new(),
+        terranium_window: None,
     };
     let mut command_guard = None;
     let result = (|| -> io::Result<()> {
@@ -2381,6 +2383,43 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         vec![0, 20, 0]
                     };
                     send(&mut writer, 1, packet.key.opcode, &denial)?;
+                }
+                continue;
+            }
+            // Source clears the trading window before C4/C36/C37. This is
+            // connection-local authority, never reconstructed from client IDs.
+            if matches!(packet.key.opcode, 4 | 36 | 37) {
+                session.terranium_window = None;
+            }
+            if matches!(packet.key.opcode, 707 | 885) {
+                let owner = current_town_owner(&session, services)?;
+                let context = crate::terranium_sale::Context {
+                    selected: session.selected.as_ref(),
+                    owner,
+                    runtime: &session.room_runtime,
+                    window: None,
+                    now: (now / 1000) as i64,
+                };
+                if let Some(reply) = crate::terranium_sale::query(
+                    &services.store,
+                    &context,
+                    &mut session.terranium_window,
+                    packet.key.opcode,
+                    &packet.body,
+                )
+                .map_err(db)?
+                {
+                    send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                }
+                continue;
+            }
+            // Do not pass a deferred special exchange to general C21 logic.
+            if packet.key.opcode == 21 && crate::terranium_sale::purchase_request(&packet.body) {
+                for reply in
+                    crate::terranium_sale::purchase_denied(current_town_owner(&session, services)?)
+                        .map_err(db)?
+                {
+                    send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                 }
                 continue;
             }
@@ -4407,19 +4446,43 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let owner = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
                     });
-                    let outcome = crate::sale::execute(
+                    let context = crate::terranium_sale::Context {
+                        selected: session.selected.as_ref(),
+                        owner,
+                        runtime: &session.room_runtime,
+                        window: session.terranium_window.as_ref(),
+                        now: (now / 1000) as i64,
+                    };
+                    let outcome = crate::sale::execute_with_terranium(
                         &services.store,
                         session.selected.as_ref(),
                         owner,
                         &packet.body,
                         (now / 1000) as i64,
+                        Some(&context),
                     )
                     .map_err(db)?;
                     if let Some(saved) = outcome.saved.as_ref() {
                         session.selected = Some(saved.character.clone());
                         session.owner_snapshot = Some(saved.snapshot.clone());
-                        // Source ordinary C22 updates Selected only, not the cached roster.
-                        // No fixed-material balance changes on this ordinary route.
+                        // Source special sale uses ApplyTicketRow (selected roster
+                        // slot), while ordinary C22 updates Selected only.
+                        if outcome.update_roster
+                            && let Some(row) = session
+                                .roster
+                                .iter_mut()
+                                .find(|r| r.id == saved.character.id)
+                        {
+                            *row = saved.character.clone();
+                            session.roster_authority.insert(
+                                row.id,
+                                crate::selection_session::RequestedRoster::from_physical(
+                                    &saved.snapshot,
+                                    row,
+                                )
+                                .map_err(db)?,
+                            );
+                        }
                     }
                     crate::sale::publish(outcome, (now / 1000) as i64, |packet| {
                         writer
@@ -4694,3 +4757,7 @@ mod game_skill_owner_proof;
 #[cfg(test)]
 #[path = "game_native_sale_proof.rs"]
 mod game_native_sale_proof;
+
+#[cfg(test)]
+#[path = "game_terranium_sale_proof.rs"]
+mod game_terranium_sale_proof;

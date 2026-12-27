@@ -195,6 +195,9 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         // an object can restore a public location after ordinary C4 admission.
         "last_public_town",
         "pending_story_card_mail",
+        "earring_trade_day",
+        "earring_trade_count",
+        "terranium_sale_count",
     ];
     if !(1..=100).contains(&row.level) || row.job > 15 {
         return Err(invalid());
