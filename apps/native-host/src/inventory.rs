@@ -3,7 +3,7 @@ use crate::{
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
 };
 use dof100_domain::native_shared_materials::SharedMaterialKind;
-use dof100_wire::{InventoryNotification, InventoryRow153, MainBag13};
+use dof100_wire::{InventoryRow153, MAX_FRAME_LENGTH, SERVER_HEADER_LENGTH};
 use serde_json::{Value, json};
 
 fn invalid() -> StoreError {
@@ -326,10 +326,23 @@ pub fn main_bag_body(
         .and_then(|v| i32::try_from(v).ok())
         .unwrap_or(0)
         .clamp(0, 3) as u16;
-    let mut body =
-        InventoryNotification::MainBag(MainBag13::new(stage * 8, result).map_err(|_| invalid())?)
-            .encode()
-            .map_err(|_| invalid())?;
+    // The source's existing-state snapshot preserves stable same-slot rows.
+    // MainBag13 is intentionally stricter for transactional wire contracts;
+    // do not collapse legacy rows merely to satisfy its unique-slot model.
+    let count = u16::try_from(result.len()).map_err(|_| invalid())?;
+    let size = result
+        .len()
+        .checked_mul(153)
+        .and_then(|n| n.checked_add(5))
+        .filter(|n| *n <= MAX_FRAME_LENGTH - SERVER_HEADER_LENGTH)
+        .ok_or_else(invalid)?;
+    let mut body = Vec::with_capacity(size);
+    body.push(0);
+    body.extend((stage * 8).to_le_bytes());
+    body.extend(count.to_le_bytes());
+    for row in result {
+        body.extend(row.encode());
+    }
     crate::craft::NativeCraftView::read(&state)?.project_packet(0, 13, &mut body)?;
     Ok(body)
 }
