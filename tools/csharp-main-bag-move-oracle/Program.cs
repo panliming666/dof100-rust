@@ -1,0 +1,175 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FreshRoot;
+using MySqlConnector;
+
+const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+if(args.Length!=1)throw new ArgumentException("Explicit output");
+Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+var output=Path.GetFullPath(args[0]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
+var options=new MySqlConnectionStringBuilder(connection);
+if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
+    !options.Database.StartsWith("dnf100_bagmove_source_")||options.Database.Length<="dnf100_bagmove_source_".Length||
+    !options.Database["dnf100_bagmove_source_".Length..].All(char.IsAsciiDigit))
+    throw new InvalidOperationException("Isolated bag move source schema required");
+var config=new AppConfig();CharStore.InitializeMySql(config);
+var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"source-log"));
+var dir=Path.Combine(Path.GetDirectoryName(output)!,"source-world");
+var seedStore=new CharStore(config,log,dir);
+const string owner="bagmove_test";const int prototype=10302653;
+if(seedStore.Counts()!=(0,0)||!seedStore.CreateAccount(owner,"test-bag-move"))throw new InvalidOperationException("Fresh source schema required");
+var role=seedStore.CreateCharacter(owner,"普通背包",0,0,0)!;
+var sibling=seedStore.CreateCharacter(owner,"其他角色",0,1,0)!;
+var capacity=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!;
+foreach(long item in new long[]{1065,6002,6004,3027,3028,3030,3142,3151,3156,3610,3619}){
+    if((long)capacity.Invoke(null,[item])! !=int.MaxValue||
+        CharStore.IsPlainMoveMaterial(item)!=(item is 3027 or 3028 or 3030 or 3142 or 3151 or 3156))
+        throw new InvalidOperationException("Source ordinary stack/merge contract changed "+item);
+}
+if((long)capacity.Invoke(null,[(long)prototype])! !=1||CharStore.SeparateCopies(prototype))
+    throw new InvalidOperationException("Source prototype split contract changed");
+using var sql=new MySqlConnection(connection);sql.Open();
+JsonNode Read(string command){using var q=new MySqlCommand(command,sql);return JsonNode.Parse((string)q.ExecuteScalar()!)!;}
+JsonNode Physical(int id)=>Read("SELECT snapshot_json FROM cn100_characters WHERE character_id="+id);
+long Rev(){using var cmd=new MySqlCommand("SELECT revision FROM cn100_world WHERE singleton=1",sql);return Convert.ToInt64(cmd.ExecuteScalar());}
+JsonNode World()=>Read("SELECT globals_json FROM cn100_world WHERE singleton=1");
+void Exec(string command){using var q=new MySqlCommand(command,sql);q.ExecuteNonQuery();}
+void WriteRole(int id,JsonNode data){using var q=new MySqlCommand("UPDATE cn100_characters SET snapshot_json=@row WHERE character_id=@id",sql);q.Parameters.AddWithValue("row",data.ToJsonString());q.Parameters.AddWithValue("id",id);q.ExecuteNonQuery();}
+JsonObject State(JsonNode row)=>JsonNode.Parse(row["StateJson"]!.GetValue<string>())!.AsObject();
+long deadlineA=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000,deadlineB=deadlineA+3600,expired=deadlineA-72000;
+var row=Physical(role.Id);var state=State(row);
+var inv=state["inventory"]!.AsArray();
+for(int i=inv.Count-1;i>=0;i--){
+    int slot=inv[i]![0]!.GetValue<int>();
+    if(slot is 3 or 4 or >=65 and <=75 or >=121 and <=136 or 153 or 161 or 233 or 234)inv.RemoveAt(i);
+}
+void Add(int slot,long item,long count)=>inv.Add(new JsonArray(slot,item,count));
+Add(121,3027,10);Add(122,3027,5);Add(123,3030,8);Add(124,3028,6);
+Add(125,3027,4);Add(126,3027,6);Add(127,3151,int.MaxValue-2);Add(128,3151,5);
+Add(130,3027,2);Add(131,3027,1);Add(134,3156,1);
+Add(65,6002,6);Add(66,6004,2);Add(233,3610,4);Add(234,3610,2);
+Add(68,prototype,2);Add(70,prototype,1);Add(71,prototype,1);Add(73,prototype,1);
+state["inventory_expansion_stage"]=1;
+state["inventory_locks"]=new JsonObject{["132"]=true};
+state["equipment_lock"]=new JsonObject{["130"]=false};
+state["sort_lock"]=new JsonObject{["131"]=true};
+state["unsealed"]=new JsonObject{["125"]=new JsonObject{["count"]=1,["ids"]=new JsonArray(1),["w1"]=new JsonArray(2),["w2"]=new JsonArray(3)}};
+state["custom_slot_flags"]=new JsonObject{["125"]="opaque"};
+state["adventure_item_expiry"]=new JsonObject{["68"]=new JsonArray(prototype,deadlineA),
+    ["70"]=new JsonArray(prototype,deadlineB),["71"]=new JsonArray(prototype,expired),["125"]=new JsonArray(3027,deadlineB)};
+state["personal_cargo_items"]=new JsonArray(new JsonArray(0,3027,1));
+row["StateJson"]=state.ToJsonString();WriteRole(role.Id,row);
+var source=new CharStore(config,log,dir);
+var initialAccount=Read("SELECT snapshot_json FROM cn100_accounts WHERE account_id='bagmove_test'");
+var initial=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
+var game=new GameServer(config,source,log,new AuthPending());
+using var stream=new MemoryStream();
+var session=new GameSession{Authed=true,Account=owner,Roster=source.ListCharacters(owner),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
+var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
+var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
+var cases=new List<object>();
+async Task<byte[][]> Call(ushort op,byte[] body){
+    stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,session,"main-bag-move-source",op,body])!;
+    stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();
+}
+byte[] Move(ushort first,uint item,ushort second,uint target,uint count=0){
+    var b=new byte[28];BitConverter.GetBytes(first).CopyTo(b,1);BitConverter.GetBytes(item).CopyTo(b,3);
+    BitConverter.GetBytes(count).CopyTo(b,7);BitConverter.GetBytes(second).CopyTo(b,12);BitConverter.GetBytes(target).CopyTo(b,14);return b;
+}
+bool Frame(byte[] frame,byte cls,ushort op)=>frame[0]==cls&&BitConverter.ToUInt16(frame,1)==op;
+(long Item,long Count)[] Totals(JsonNode physical)=>CharStore.GetInventory(physical.Deserialize<CharRow>()!).GroupBy(r=>r.ItemId)
+    .Select(g=>(g.Key,g.Sum(r=>r.Count))).OrderBy(r=>r.Key).ToArray();
+async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool fault=false,bool resync=false,bool silent=false){
+    byte[][] selection=[];
+    if(select){
+        if(session.Selected!=null)await Call(7,[]);
+        selection=(await Call(4,[0,0])).Where(f=>Frame(f,0,13)&&f.Length>16&&f[16]==0).ToArray();
+        if(!(bool)current.Invoke(game,[session])!||session.Phase!="Town"||selection.Length!=1)throw new InvalidOperationException("Source C4 bag projection failed");
+    }
+    long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    var before=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
+    if(fault)Exec("CREATE TRIGGER bag_move_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='main bag rollback fixture'");
+    byte[][] frames;
+    try{frames=await Call(19,body);}finally{if(fault)Exec("DROP TRIGGER bag_move_fault");}
+    var after=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
+    bool success=moved.HasValue;
+    if(after.Revision!=before.Revision+(success?1:0)||!JsonNode.DeepEquals(before.Sibling,after.Sibling)||
+        !JsonNode.DeepEquals(before.Globals,after.Globals)||(!success&&!JsonNode.DeepEquals(before.Role,after.Role)))
+        throw new InvalidOperationException("Source world/role commit contract "+name);
+    if(silent){if(frames.Length!=0)throw new InvalidOperationException("Source silent C19 "+name);}
+    else{
+        ushort from=BitConverter.ToUInt16(body,1),to=BitConverter.ToUInt16(body,12);
+        uint item=BitConverter.ToUInt32(body,3);
+        var expected=success?Packets.MoveItemspaceAck(0,from,moved!.Value,0,to):Packets.MoveItemspaceFail(2,0,0,item);
+        if(frames.Length!=(success?2:resync?3:1)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
+            ((success||resync)&&(!Frame(frames[1],0,13)||frames[1][16]!=0))||
+            (resync&&(!Frame(frames[2],0,13)||frames[2][16]!=3)))
+            throw new InvalidOperationException("Source C19/N13 contract "+name);
+    }
+    if(success){
+        if(!Totals(before.Role).SequenceEqual(Totals(after.Role)))throw new InvalidOperationException("Source total items not conserved "+name);
+        var a=State(before.Role);var b=State(after.Role);
+        a.Remove("inventory");b.Remove("inventory");a.Remove("adventure_item_expiry");b.Remove("adventure_item_expiry");
+        if(!JsonNode.DeepEquals(a,b))throw new InvalidOperationException("Source unrelated slot metadata changed "+name);
+    }
+    cases.Add(new{Name=name,Body=body,Fault=fault,Select=select,Now=now,Before=before,After=after,Frames=frames,SelectedFrames=selection});
+}
+long Count(int slot,long item)=>CharStore.GetInventory(source.FindCharacter(role.Id)).Where(r=>r.Slot==slot&&r.ItemId==item).Sum(r=>r.Count);
+void DateAt(int slot,long? expected){
+    var actual=State(Physical(role.Id))["adventure_item_expiry"]?[slot.ToString()];
+    if(!JsonNode.DeepEquals(actual,expected.HasValue?new JsonArray(prototype,expected.Value):null))
+        throw new InvalidOperationException("Source deadline mismatch slot="+slot);
+}
+await Check("unselected",Move(121,3027,122,3027));
+await Check("expired-hidden",Move(71,prototype,72,0),select:true);
+await Check("locked-false-key-source",Move(130,3027,135,0));
+await Check("locked-target",Move(121,3027,132,0));
+await Check("sort-locked-source",Move(131,3027,135,0));
+await Check("same-slot",Move(121,3027,121,3027));
+await Check("reserved-wallet-position",Move(0,0,121,3027));
+await Check("wrong-tab-material-quickbar",Move(121,3027,4,0));
+await Check("stale-src-code",Move(121,3030,122,3027),resync:true);
+await Check("stale-dst-code",Move(121,3027,122,0),resync:true);
+await Check("both-empty",Move(135,0,136,0));
+await Check("drag-merge",Move(121,3027,122,3027),moved:10);
+await Check("duplicate-stale-drag",Move(121,3027,122,3027),resync:true);
+await Check("empty-first-reverse",Move(121,uint.MaxValue,122,3027),moved:0);
+await Check("different-item-swap",Move(123,3030,124,3028),moved:0);
+await Check("repeat-stale-swap",Move(123,3030,124,3028),resync:true);
+await Check("opaque-metadata-prevents-merge",Move(125,3027,126,3027),moved:0);
+if(Count(125,3027)!=6||Count(126,3027)!=4||State(Physical(role.Id))["unsealed"]?["125"]==null||
+    !JsonNode.DeepEquals(State(Physical(role.Id))["adventure_item_expiry"]?["126"],new JsonArray(3027,deadlineB)))
+    throw new InvalidOperationException("Source metadata-preserving swap contract");
+await Check("bounded-cap-merge",Move(128,3151,127,3151),moved:2);
+if(Count(128,3151)!=3||Count(127,3151)!=int.MaxValue)throw new InvalidOperationException("Source capped merge conservation");
+await Check("full-cap-fallback-swap",Move(128,3151,127,3151),moved:0);
+if(Count(128,3151)!=int.MaxValue||Count(127,3151)!=3)throw new InvalidOperationException("Source no-room original swap");
+await Check("explicit-split",Move(121,3027,129,0,4),moved:4);
+await Check("explicit-merge",Move(129,3027,121,3027,2),moved:2);
+await Check("insufficient-split",Move(129,3027,121,3027,9));
+await Check("explicit-incompatible",Move(121,3027,123,3028,1));
+await Check("split-empty-source",Move(122,0,129,3027,1));
+await Check("outside-expanded-range",Move(134,3156,161,0));
+await Check("within-expanded-range",Move(134,3156,153,0),moved:0);
+await Check("consumable-quickbar",Move(65,6002,3,0),moved:0);
+await Check("quickbar-split",Move(3,6002,67,0,2),moved:2);
+await Check("nonplain-binding-swap",Move(233,3610,234,3610),moved:0);
+await Check("prototype-overlimit-drag",Move(68,prototype,69,0));
+await Check("prototype-legacy-split",Move(68,prototype,69,0,1),moved:1);
+DateAt(68,deadlineA);DateAt(69,deadlineA);
+await Check("prototype-no-stack",Move(68,prototype,69,prototype,1));
+await Check("prototype-date-swap",Move(69,prototype,70,prototype),moved:0);
+DateAt(69,deadlineB);DateAt(70,deadlineA);
+await Check("prototype-unstamped-move",Move(73,prototype,74,0),moved:0);
+DateAt(73,null);DateAt(74,null);
+await Check("save-failure",Move(153,3156,135,0),fault:true);
+await Check("save-retry",Move(153,3156,135,0),moved:0);
+await Check("locked-after-reselect",Move(130,3027,136,0),select:true);
+await Check("silent-short-body",[0,0],silent:true);
+session.Stream=null;unregister.Invoke(game,[session]);
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Initial=initial,Cases=cases}));
+Console.WriteLine($"CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases={cases.Count}");
