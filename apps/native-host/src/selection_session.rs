@@ -104,6 +104,29 @@ fn selected(result: &SelectionSessionResult) -> Result<&CharacterRecord, Selecti
         .ok_or_else(|| fault(SelectionServiceStage::Guard, StoreError::InvalidRecord))
 }
 pub use crate::selection_switch::{source_selected_physical, source_selected_runtime};
+/// C4 initially selects the actual session Roster row before Unregister can
+/// save town rest. This service currently starts from its physical snapshot;
+/// admit that substitution only when it is the exact source runtime row.
+/// Compare literal StateJson as well: source CAS uses record/string equality.
+/// A physical cached row must not be projected with a newer pool to make an
+/// older session appear current. The host retains its legacy path on failure.
+pub fn validate_requested_roster(
+    snapshot: &NativeAccountSnapshot,
+    requested: &CharacterRecord,
+) -> Result<(), StoreError> {
+    if requested.account_id != snapshot.account.id {
+        return Err(StoreError::RevisionConflict);
+    }
+    let physical = snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == requested.id && row.account_id == requested.account_id)
+        .ok_or(StoreError::RevisionConflict)?;
+    if source_selected_runtime(snapshot, physical)? != *requested {
+        return Err(StoreError::RevisionConflict);
+    }
+    Ok(())
+}
 fn cached(result: &SelectionSessionResult) -> Result<&CharacterRecord, SelectionFault> {
     let row = selected(result)?;
     result

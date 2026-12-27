@@ -795,3 +795,95 @@ fn actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries() {
         cases.len()
     );
 }
+
+#[test]
+#[ignore = "actual stale session roster at C4's Unregister then original Starter cache refresh; GitHub Actions only"]
+fn actual_csharp_selection_stale_roster_refreshes_only_after_unregistration() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = source["Game"]["SelectionWarm"]["StaleCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 1);
+    let mut frames = 0;
+    for case in cases {
+        assert!(case["Error"].is_null());
+        assert_eq!(
+            case["FaultInjected"], false,
+            "real stale-row comparison, no SQL rejection trigger"
+        );
+        let old: CharacterRecord = serde_json::from_value(case["InputSelected"].clone()).unwrap();
+        let physical: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+        assert_eq!(old.id, physical.id);
+        assert_eq!(
+            old.state().unwrap()["gold"].as_i64().unwrap() + 1,
+            physical.state().unwrap()["gold"].as_i64().unwrap()
+        );
+        let roster = case["InputSessionRoster"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["Id"].as_u64() == Some(u64::from(old.id)))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_value::<CharacterRecord>(roster.clone()).unwrap(),
+            old,
+            "requested cached roster stays stale until source chooses it"
+        );
+        let snapshot = NativeAccountSnapshot {
+            revision: case["InputRevision"].as_i64().unwrap(),
+            account: serde_json::from_value(case["Account"].clone()).unwrap(),
+            characters: serde_json::from_value(case["InputRoster"].clone()).unwrap(),
+            globals: case["InputGlobals"].clone(),
+        };
+        assert_eq!(
+            dof100_native_host::selection_session::validate_requested_roster(&snapshot, &old),
+            Err(dof100_native_host::store::StoreError::RevisionConflict),
+            "staged admission must preserve the older initial Unregister CAS"
+        );
+        let current =
+            dof100_native_host::selection_switch::source_selected_runtime(&snapshot, &physical)
+                .unwrap();
+        dof100_native_host::selection_session::validate_requested_roster(&snapshot, &current)
+            .unwrap();
+        let mut same_values = current.clone();
+        same_values.state_json =
+            serde_json::to_string_pretty(&same_values.state().unwrap()).unwrap();
+        assert_eq!(same_values.state().unwrap(), current.state().unwrap());
+        assert_eq!(
+            dof100_native_host::selection_session::validate_requested_roster(
+                &snapshot,
+                &same_values
+            ),
+            Err(dof100_native_host::store::StoreError::RevisionConflict),
+            "literal old roster JSON remains an original record CAS boundary"
+        );
+        assert_eq!(old.state().unwrap()["town_rest_seconds"], 600);
+        let cache = &case["InputRestCache"];
+        assert!(case["TickBefore"].as_i64().unwrap() - cache["Tick"].as_i64().unwrap() >= 12001);
+        assert!(
+            case["WorldSaves"].as_array().unwrap().is_empty(),
+            "stale Unregister commit returns null; subsequent stable C4 creates no world write"
+        );
+        assert_eq!(case["InputRevision"], case["AfterRevision"]);
+        let ack: CharacterRecord =
+            serde_json::from_value(case["Captures"]["Ack"]["Selected"].clone()).unwrap();
+        assert_eq!(
+            ack, physical,
+            "EnsureStarterEquipment returns current cached row after failed old Selected save"
+        );
+        assert_eq!(
+            case["RestAfter"]["LeftMs"], 600000,
+            "failed leave removes the old elapsed timer and new selected profile restores physical 600 seconds"
+        );
+        let (packets, _, _) = publications(case);
+        let mut core = case.clone();
+        core["Frames"] = case["CoreFrames"].clone();
+        frames += compare_stream(&core, &packets);
+    }
+    println!(
+        "NATIVE_SELECTION_STALE_ROSTER_CSHARP_PASS cases={} frames={frames} requested=old-Roster Unregister=null-CAS Starter=fresh-cache rest=physical-retained",
+        cases.len()
+    );
+}
