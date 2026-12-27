@@ -593,6 +593,55 @@ fn source_town_presence() {
     println!(
         "NATIVE_PARTY_ENDPOINT_PASS cases=47 actual-loopback-reports=true SQL=actual TCP=actual"
     );
+    let scene_cases = source["ScenePartyCases"].as_array().unwrap();
+    assert_eq!(scene_cases.len(), 32);
+    let mut scene_evidence = Vec::new();
+    for case in scene_cases {
+        let name = case["Name"].as_str().unwrap();
+        let label = case["Label"].as_str().unwrap();
+        let opcode = case["Opcode"].as_u64().unwrap() as u16;
+        let now = case["Now"].as_u64().unwrap();
+        clock.0.store(now, Ordering::SeqCst);
+        clock
+            .1
+            .store(1_000_000 + now - first_time, Ordering::SeqCst);
+        let before = snapshot(&mut sql);
+        let frames = if opcode == 637 {
+            clients.get_mut(label).unwrap().probe()
+        } else {
+            clients
+                .get_mut(label)
+                .unwrap()
+                .exchange(opcode, &decode(&case["Body"]))
+        };
+        let scoped = frames
+            .iter()
+            .filter(|f| {
+                (f[0] == 0 && matches!(op(f), 2 | 6 | 7 | 9 | 11 | 22..=24 | 26 | 153))
+                    || (f[0] == 1 && matches!(op(f), 10 | 11 | 13))
+            })
+            .collect::<Vec<_>>();
+        let expected = case["Frames"].as_array().unwrap();
+        assert_eq!(
+            scoped.len(),
+            expected.len(),
+            "{name}: actual keys {:?}",
+            scoped.iter().map(|f| (f[0], op(f))).collect::<Vec<_>>()
+        );
+        for (frame, want) in scoped.iter().zip(expected) {
+            compare_frame(frame, want);
+        }
+        let after = snapshot(&mut sql);
+        if opcode != 36 {
+            assert_eq!(
+                case["Before"], case["After"],
+                "{name}: original durable state"
+            );
+            assert_eq!(before, after, "{name}: native durable state");
+        }
+        scene_evidence.push(json!({"Name":name,"Label":label,"Frames":scoped.iter().map(|f|STANDARD.encode(f)).collect::<Vec<_>>(),"Before":before,"After":after}));
+    }
+    println!("NATIVE_PARTY_SCENE_REALTIME_PASS cases=32 SQL=actual TCP=actual");
     // A documentation-only non-loopback address is packet data, not a
     // network destination. The unverified route may not open a new party.
     let before = snapshot(&mut sql);
@@ -639,7 +688,7 @@ fn source_town_presence() {
     std::fs::write(
         std::env::var("RUST_TOWN_PRESENCE_EVIDENCE").unwrap(),
         serde_json::to_vec(
-            &json!({"Cases":evidence,"PartyCases":party_evidence,"MembershipCases":membership_evidence,"EndpointCases":endpoint_evidence,"PeerDeliveryFailures":0}),
+            &json!({"Cases":evidence,"PartyCases":party_evidence,"MembershipCases":membership_evidence,"EndpointCases":endpoint_evidence,"ScenePartyCases":scene_evidence,"PeerDeliveryFailures":0}),
         )
         .unwrap(),
     )

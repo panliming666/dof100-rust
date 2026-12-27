@@ -2405,7 +2405,7 @@ fn sync_town_presence(
         member,
         opcode,
         body,
-        (now / 1000) as i64,
+        ((now / 1000) as i64, services.clock.monotonic_millis()?),
     )?;
     services
         .peer_delivery_failures
@@ -2779,6 +2779,30 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     crate::closed_market::publish(packet.key.opcode, &packet.body, |body| {
                         send(&mut writer, 1, packet.key.opcode, body)
                     })?;
+                }
+                166 => {
+                    let online = services
+                        .online
+                        .lock()
+                        .map_err(|_| io::Error::other("online session lock"))?;
+                    let mut presence = services
+                        .town_presence
+                        .lock()
+                        .map_err(|_| io::Error::other("town-view lock"))?;
+                    presence.retain_online(&online);
+                    let failed =
+                        presence.cleanup_parties(&services.store, &online, (now / 1000) as i64)?;
+                    let body = presence.party_realtime(
+                        session.peer,
+                        session.room_runtime.x,
+                        session.room_runtime.y,
+                    );
+                    drop(online);
+                    drop(presence);
+                    services
+                        .peer_delivery_failures
+                        .fetch_add(failed, Ordering::AcqRel);
+                    send(&mut writer, 0, 153, &body)?;
                 }
                 433 => {
                     // Native host's authenticated Connected/Roster marker

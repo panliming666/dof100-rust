@@ -181,6 +181,43 @@ impl TownPresence {
             .find(|(_, members)| members.iter().any(|(id, m)| *id == peer && m.current()))
             .map_or(0, |(id, _)| *id)
     }
+    fn party_for_member(&self, member: &Member) -> u16 {
+        self.parties
+            .iter()
+            .find(|(_, members)| {
+                members.iter().any(|(_, m)| {
+                    m.binding == member.binding
+                        && Arc::ptr_eq(&m.endpoint, &member.endpoint)
+                        && m.current()
+                })
+            })
+            .map_or(0, |(id, _)| *id)
+    }
+    fn same_party(&self, a: &Member, b: &Member) -> u16 {
+        let party = self.party_for_member(a);
+        if party != 0 && party == self.party_for_member(b) {
+            party
+        } else {
+            0
+        }
+    }
+    /// Source C166 ignores its request body. Every member position is the
+    /// requesting session's current position, not a guessed peer position.
+    pub(crate) fn party_realtime(&self, peer: u32, x: i32, y: i32) -> Vec<u8> {
+        let party = self.party_id(peer);
+        let members = self.parties.get(&party);
+        let mut body = u32::from(party).to_le_bytes().to_vec();
+        let count = members.map_or(0, Vec::len) as u32;
+        body.extend(count.to_le_bytes());
+        if let Some(members) = members {
+            for (_, member) in members {
+                body.extend(u32::from(member.binding.character).to_le_bytes());
+                body.extend(x.to_le_bytes());
+                body.extend(y.to_le_bytes());
+            }
+        }
+        body
+    }
     /// Valid C2 report changes only the presenting socket's address. The
     /// source resends the complete non-empty member endpoint list before ACK2.
     pub(crate) fn note_udp_report(
@@ -495,7 +532,7 @@ impl TownPresence {
             let Some((&mut_to_peer, to)) = self
                 .members
                 .iter()
-                .find(|(_, m)| m.binding.character == target && m.current() && from.shares(m))
+                .find(|(_, m)| m.binding.character == target && m.current())
             else {
                 deny()?;
                 return Ok(0);
@@ -504,6 +541,20 @@ impl TownPresence {
             let mut to = to.clone();
             let target_party = self.party_id(to_peer);
             if kind == 15 {
+                let same = self.same_party(&from, &to);
+                if !from.shares(&to) && same == 0 {
+                    deny()?;
+                    return Ok(0);
+                }
+                let mut failures = 0;
+                if same != 0 {
+                    failures += self.publish_endpoints(same, tick)?;
+                    let body =
+                        Self::party_body(store, same, &self.parties[&same], now / 1000, true)?;
+                    from.send(9, &body)?;
+                    self.host_sent.insert(peer);
+                    from.send(26, &[0])?;
+                }
                 let mut packet = target.to_le_bytes().to_vec();
                 packet.extend([15, 0, 0, 0, 0]);
                 packet.extend(
@@ -516,6 +567,10 @@ impl TownPresence {
                 );
                 from.send(7, &packet)?;
                 ack(&[1])?;
+                return Ok(failures);
+            }
+            if !from.shares(&to) {
+                deny()?;
                 return Ok(0);
             }
             if from.binding.account == to.binding.account {
@@ -747,8 +802,9 @@ impl TownPresence {
         member: Option<Member>,
         opcode: u16,
         body: &[u8],
-        now: i64,
+        clock: (i64, i64),
     ) -> io::Result<u32> {
+        let (now, tick) = clock;
         if let Some(member) = member {
             self.members.insert(source, member);
         } else {
@@ -790,11 +846,33 @@ impl TownPresence {
             let deliver = (|| -> io::Result<()> {
                 for id in known.difference(&ids) {
                     target.send(6, &id.to_le_bytes())?;
+                    if let Some(departed) = self
+                        .members
+                        .values()
+                        .find(|m| m.binding.character == *id && m.current())
+                    {
+                        let party = self.same_party(target, departed);
+                        if party != 0 {
+                            for packet in actors(store, departed, now).map_err(io::Error::other)? {
+                                target.send(2, &packet)?;
+                            }
+                            failures += self.publish_endpoints(party, tick)?;
+                            target.send(
+                                9,
+                                &Self::party_body(store, party, &self.parties[&party], now, true)?,
+                            )?;
+                            target.send(26, &[0])?;
+                        }
+                    }
                 }
                 for peer in peers
                     .iter()
                     .filter(|p| reload || !known.contains(&p.binding.character))
                 {
+                    if known.contains(&peer.binding.character) && self.same_party(target, peer) != 0
+                    {
+                        continue;
+                    }
                     let packets = actors_cache[&peer.binding.character]
                         .as_ref()
                         .map_err(|error| io::Error::other(*error))?;

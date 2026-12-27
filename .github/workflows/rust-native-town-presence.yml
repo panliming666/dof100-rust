@@ -96,11 +96,13 @@ jobs:
           export CSHARP_TOWN_PRESENCE_JSON="$evidence/source.json"
           export RUST_TOWN_PRESENCE_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-town-presence-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_TOWN_PRESENCE_JSON" 2>&1 | tee "$evidence/source.log"
+          grep -F 'CSHARP_PARTY_SCENE_REALTIME_SOURCE_PASS cases=32 SQL=actual TCP=actual' "$evidence/source.log"
           grep -F 'CSHARP_PARTY_ENDPOINT_SOURCE_PASS cases=47 actual-loopback-reports=true SQL=actual TCP=actual' "$evidence/source.log"
           grep -F 'CSHARP_PARTY_MEMBERSHIP_SOURCE_PASS cases=26 SQL=actual TCP=actual no-udp-reports=true' "$evidence/source.log"
           grep -F 'CSHARP_PARTY_INVITATION_SOURCE_PASS cases=39 actual-expiry=true SQL=actual TCP=actual' "$evidence/source.log"
           grep -F 'CSHARP_TOWN_PRESENCE_SOURCE_PASS cases=27 SQL=actual TCP=actual' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test town_presence --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
+          grep -F 'NATIVE_PARTY_SCENE_REALTIME_PASS cases=32 SQL=actual TCP=actual' "$evidence/rust.log"
           grep -F 'NATIVE_PARTY_ENDPOINT_PASS cases=47 actual-loopback-reports=true SQL=actual TCP=actual' "$evidence/rust.log"
           grep -F 'NATIVE_PARTY_NON_LOOPBACK_REPORT_CLOSED_PASS' "$evidence/rust.log"
           grep -F 'NATIVE_PARTY_SOLO_ADMISSION_CLOSED_PASS' "$evidence/rust.log"
@@ -216,7 +218,31 @@ jobs:
               assert endpoint[name][1]==[(b'\x00\x09\x00',b'\x01\x00'+(9999).to_bytes(2,'little')+bytes([0,0,99,14,0,3,0]))]
           assert [k for k,p in endpoint['accept-with-endpoints'][1]]==[b'\x01\x0b\x00',b'\x00\x0b\x00',b'\x00\x09\x00']
           assert [k for k,p in endpoint['fresh-accept-only-leader-endpoint'][1]]==[b'\x01\x0b\x00',b'\x00\x0b\x00',b'\x00\x09\x00',b'\x00\x1a\x00']
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':27,'party_cases':39,'membership_cases':26,'endpoint_cases':47,'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
+          assert len(src['ScenePartyCases'])==len(rust['ScenePartyCases'])==32
+          scene={}
+          for a,b in zip(src['ScenePartyCases'],rust['ScenePartyCases']):
+              assert a['Name']==b['Name'] and a['Label']==b['Label']
+              assert [body(f) for f in a['Frames']]==[body(f) for f in b['Frames']]
+              frames=[body(f) for f in b['Frames']]
+              if a['Opcode']!=36:assert a['Before']==a['After'] and b['Before']==b['After']
+              scene[a['Name']]=frames
+          def realtime(name,party,ids,x,y):
+              data=party.to_bytes(4,'little')+len(ids).to_bytes(4,'little')+b''.join(i.to_bytes(4,'little')+x.to_bytes(4,'little',signed=True)+y.to_bytes(4,'little',signed=True) for i in ids)
+              assert scene[name]==[(b'\x00\x99\x00',data)],(name,scene[name])
+          for name in ('ungrouped-realtime','ungrouped-realtime-body-ignored','old-leader-realtime-empty','scene-last-realtime-empty'):
+              realtime(name,0,[],0,0)
+          for name,x,y in [('leader-current-position',622,196),('member-current-position',630,200),('leader-position-after-walk',650,210),('member-position-not-leader',630,200),('private-room-member-realtime',450,234),('other-room-leader-realtime',650,210),('member-realtime-after-return',632,206)]:
+              realtime(name,4,[owner,alien],x,y)
+          realtime('remaining-leader-realtime-single',4,[alien],632,206)
+          for name in ('same-room-party-menu','cross-room-party-menu'):
+              frames=scene[name]
+              assert [k for k,p in frames]==[b'\x00\x0b\x00',b'\x00\x09\x00',b'\x00\x1a\x00',b'\x00\x07\x00',b'\x01\x0a\x00']
+              assert frames[1][1][9]==1 and frames[2][1]==b'\x00' and frames[3][1]==owner.to_bytes(2,'little')+b'\x0f'+bytes(4)+(4).to_bytes(2,'little')
+          for name,actor in [('member-enters-private-room',owner),('leader-keeps-departed-party-actor',alien),('member-returns-shared-room',owner),('leader-sees-rejoined-actor',alien)]:
+              rows=[p for k,p in scene[name] if k==b'\x00\x02\x00']
+              assert len(rows)==2 and int.from_bytes(rows[0][145:147],'little')==int.from_bytes(rows[1][26:28],'little')==actor
+          assert not any(k==b'\x00\x02\x00' for k,p in scene['same-room-reload-no-actor-duplicate'])
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':27,'party_cases':39,'membership_cases':26,'endpoint_cases':47,'scene_party_cases':32,'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
           rust_path.with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_TOWN_PRESENCE_INDEPENDENT_PASS',proof)
           PY

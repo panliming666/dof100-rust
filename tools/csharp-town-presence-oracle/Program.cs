@@ -44,7 +44,7 @@ var game=new GameServer(cfg,store,log,pending);
 var defaults=game.Activities.Read();
 var settings=game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
 var gameLoop=game.RunAsync(listener,stop.Token);
-var sessions=new List<object>();var cases=new List<object>();var partyCases=new List<object>();var membershipCases=new List<object>();var endpointCases=new List<object>();
+var sessions=new List<object>();var cases=new List<object>();var partyCases=new List<object>();var membershipCases=new List<object>();var endpointCases=new List<object>();var scenePartyCases=new List<object>();
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 async Task<NativeClient> Open(string account,string label)
 {
@@ -122,6 +122,16 @@ async Task EndpointCase(NativeClient client,string label,string name,ushort opco
     if(!scoped.Select(f=>(f[0],Opcode(f))).SequenceEqual(expected))throw new InvalidDataException($"Endpoint source {name}: {string.Join(",",scoped.Select(f=>$"{f[0]}:{Opcode(f)}:{Convert.ToHexString(f.AsSpan(16))}"))}");
     if(opcode is 2 or 10 or 11 or 12 or 13 or 637 && JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidDataException($"Endpoint source {name}: unexpected SQL commit");
     endpointCases.Add(new{Name=name,Label=label,Opcode=opcode,Body=body,Now=now,Frames=scoped,Before=before,After=after});
+}
+async Task ScenePartyCase(NativeClient client,string label,string name,ushort opcode,byte[] body,params (byte Class,ushort Op)[] expected)
+{
+    var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
+    var frames=opcode==637?await client.Probe():await client.Exchange(opcode,body);
+    var after=Capture();
+    var scoped=frames.Where(f=>f[0]==0&&Opcode(f) is 2 or 6 or 7 or 9 or 11 or 22 or 23 or 24 or 26 or 153 || f[0]==1&&Opcode(f) is 10 or 11 or 13).ToArray();
+    if(!scoped.Select(f=>(f[0],Opcode(f))).SequenceEqual(expected))throw new InvalidDataException($"Scene party source {name}: {string.Join(",",scoped.Select(f=>$"{f[0]}:{Opcode(f)}:{Convert.ToHexString(f.AsSpan(16,Math.Min(64,f.Length-16)))}"))}");
+    if(opcode!=36 && JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidDataException($"Scene party source {name}: unexpected SQL commit");
+    scenePartyCases.Add(new{Name=name,Label=label,Opcode=opcode,Body=body,Now=now,Frames=scoped,Before=before,After=after});
 }
 try
 {
@@ -285,12 +295,47 @@ try
     await EndpointCase(reconnect,"reconnect","leader-after-fresh-leave",637,[],(0,9));
     await EndpointCase(reconnect,"reconnect","endpoint-final-leave",13,new byte[4],(1,13),(0,9));
 
+    await ScenePartyCase(reconnect,"reconnect","ungrouped-realtime",166,[],(0,153));
+    await ScenePartyCase(freshAlien,"fresh-alien","ungrouped-realtime-body-ignored",166,[1,2,3,4],(0,153));
+    await ScenePartyCase(reconnect,"reconnect","scene-invite",10,PartyRequest(foreign.Id),(1,10));
+    await ScenePartyCase(freshAlien,"fresh-alien","scene-invite-delivery",637,[],(0,7));
+    await ScenePartyCase(freshAlien,"fresh-alien","scene-accept",11,PartyRefuse(row.Id,0),(1,11),(0,11),(0,9));
+    await ScenePartyCase(reconnect,"reconnect","scene-accept-leader",637,[],(0,11),(0,9));
+    await ScenePartyCase(reconnect,"reconnect","leader-current-position",166,[],(0,153));
+    await ScenePartyCase(freshAlien,"fresh-alien","member-current-position",166,[255,0,3],(0,153));
+    await ScenePartyCase(reconnect,"reconnect","leader-walks",35,Move(650,210,2));
+    await ScenePartyCase(freshAlien,"fresh-alien","member-sees-leader-walk",637,[],(0,22));
+    await ScenePartyCase(reconnect,"reconnect","leader-position-after-walk",166,[],(0,153));
+    await ScenePartyCase(freshAlien,"fresh-alien","member-position-not-leader",166,[],(0,153));
+    await ScenePartyCase(freshAlien,"fresh-alien","same-room-party-menu",10,PartyRequest(row.Id,15),(0,11),(0,9),(0,26),(0,7),(1,10));
+    await ScenePartyCase(reconnect,"reconnect","same-room-menu-endpoint-refresh",637,[],(0,11));
+    await ScenePartyCase(freshAlien,"fresh-alien","member-enters-private-room",36,Area(38,1,450,234),(0,23),(0,24),(0,11),(0,6),(0,2),(0,2),(0,11),(0,9),(0,26),(0,24));
+    await ScenePartyCase(reconnect,"reconnect","leader-keeps-departed-party-actor",637,[],(0,6),(0,2),(0,2),(0,11),(0,9),(0,26),(0,24),(0,11));
+    await ScenePartyCase(freshAlien,"fresh-alien","private-room-member-realtime",166,[],(0,153));
+    await ScenePartyCase(reconnect,"reconnect","other-room-leader-realtime",166,[],(0,153));
+    await ScenePartyCase(freshAlien,"fresh-alien","cross-room-party-menu",10,PartyRequest(row.Id,15),(0,11),(0,9),(0,26),(0,7),(1,10));
+    await ScenePartyCase(reconnect,"reconnect","cross-room-menu-refresh",637,[],(0,11));
+    await ScenePartyCase(freshAlien,"fresh-alien","existing-party-not-reinvitable",10,PartyRequest(row.Id),(1,10));
+    await ScenePartyCase(freshAlien,"fresh-alien","member-returns-shared-room",36,Area(38,0,631,205),(0,23),(0,24),(0,2),(0,2),(0,24));
+    await ScenePartyCase(reconnect,"reconnect","leader-sees-rejoined-actor",637,[],(0,2),(0,2),(0,24));
+    await ScenePartyCase(freshAlien,"fresh-alien","same-room-reload-no-actor-duplicate",36,Area(38,0,632,206),(0,23),(0,24),(0,24));
+    await ScenePartyCase(reconnect,"reconnect","same-room-reload-peer-stable",637,[]);
+    await ScenePartyCase(freshAlien,"fresh-alien","member-realtime-after-return",166,[],(0,153));
+    await ScenePartyCase(reconnect,"reconnect","leader-self-leave-scene",13,BitConverter.GetBytes((uint)foreign.Id),(1,13),(0,9));
+    await ScenePartyCase(freshAlien,"fresh-alien","remaining-leader-scene",637,[],(0,9));
+    await ScenePartyCase(reconnect,"reconnect","old-leader-realtime-empty",166,[],(0,153));
+    await ScenePartyCase(freshAlien,"fresh-alien","remaining-leader-realtime-single",166,[],(0,153));
+    await ScenePartyCase(freshAlien,"fresh-alien","scene-last-leave",13,new byte[4],(1,13),(0,9));
+    await ScenePartyCase(freshAlien,"fresh-alien","scene-last-realtime-empty",166,[],(0,153));
+
+
 
 
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=27||partyCases.Count!=39||membershipCases.Count!=26||endpointCases.Count!=47||sessions.Count!=5)throw new InvalidDataException("Source town fixture incomplete");
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Sessions=sessions,Cases=cases,PartyCases=partyCases,MembershipCases=membershipCases,EndpointCases=endpointCases,Owner=row.Id,Sibling=sibling.Id,Foreign=foreign.Id,Complete=true}));
+if(cases.Count!=27||partyCases.Count!=39||membershipCases.Count!=26||endpointCases.Count!=47||scenePartyCases.Count!=32||sessions.Count!=5)throw new InvalidDataException("Source town fixture incomplete");
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Sessions=sessions,Cases=cases,PartyCases=partyCases,MembershipCases=membershipCases,EndpointCases=endpointCases,ScenePartyCases=scenePartyCases,Owner=row.Id,Sibling=sibling.Id,Foreign=foreign.Id,Complete=true}));
+Console.WriteLine($"CSHARP_PARTY_SCENE_REALTIME_SOURCE_PASS cases={scenePartyCases.Count} SQL=actual TCP=actual");
 Console.WriteLine($"CSHARP_PARTY_ENDPOINT_SOURCE_PASS cases={endpointCases.Count} actual-loopback-reports=true SQL=actual TCP=actual");
 Console.WriteLine($"CSHARP_PARTY_MEMBERSHIP_SOURCE_PASS cases={membershipCases.Count} SQL=actual TCP=actual no-udp-reports=true");
 Console.WriteLine($"CSHARP_PARTY_INVITATION_SOURCE_PASS cases={partyCases.Count} actual-expiry=true SQL=actual TCP=actual");
