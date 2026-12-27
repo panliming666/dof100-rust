@@ -66,7 +66,7 @@ internal static class NativeTutorialFlagsOracle
         await Command("watched-unfinished-no-gift",7,"Dungeon",10001,0,true,[Body(0,38)],state=>state["tutorial_finished"]=false);
         await Command("wrong-7115-room-falls-through",8,"Dungeon",7115,1,true,[Body(0,38)]);
         await Command("non-tutorial-falls-through",8,"Dungeon",99999,2,true,[Body(0,38)]);
-        await Command("not-current-falls-through",8,"Dungeon",10001,0,false,[Body(0,38)]);
+        await Command("retired-current-fails-before-flags",8,"Dungeon",10001,0,false,[Body(0,38)]);
         await Command("finished-tutorial-no-gift",0,"Dungeon",10001,0,true,[Body(0,38)]);
         await Command("locked-first-stack",8,"Dungeon",10001,0,true,[Body(0,38)],state=>state["inventory_locks"]=new JsonObject{["66"]=false});
         await Command("received-slot-damaged-attributes",8,"Dungeon",10001,0,true,[Body(0,38)],state=>{state["inventory"]=new JsonArray();state["unsealed"]=new JsonArray();});

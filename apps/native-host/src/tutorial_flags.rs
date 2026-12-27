@@ -547,6 +547,12 @@ pub fn plan143(
         packets: Vec::new(),
         changed: false,
     };
+    // DispatchCoreAsync applies the live selected-character boundary before
+    // inspecting any C143 body, including malformed or empty requests.
+    if selected.is_some() && !context.current_player {
+        plan.packets.push(packet(1, 143, vec![0, 20, 0]));
+        return Ok(plan);
+    }
     let flag = if body.len() == 6 {
         u32::from_le_bytes(body[1..5].try_into().map_err(|_| invalid())?)
     } else {
