@@ -96,11 +96,14 @@ async Task<NativeClient> Open(string account,string label){
 async Task Select(NativeClient c,int slot,string label,string account){
     var before=Capture();var body=BitConverter.GetBytes((ushort)slot);long call=Now();var frames=await c.Exchange(4,body);var after=Capture();
     if(!frames.Any(f=>f[0]==1&&Opcode(f)==4&&f[16]==1))throw new InvalidDataException("Source actual C4 "+label);
+    int selected=roles[account][slot].Id;
+    var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",Hidden)!.GetValue(game)!;
+    if(!online.TryGetValue(selected,out var live)||live.Selected?.Id!=selected||live.Account!=account)throw new InvalidDataException("Source actual selected owner "+account);
     if(recording){
         var wallet=frames.Where(f=>f[0]==0&&Opcode(f)==53).ToArray();
         if(wallet.Length!=1)throw new InvalidDataException("Source actual C4 wallet display");
         if(!SameRaw(before,after))throw new InvalidDataException("Source warmed C4 must not reconcile wallet before real asset write "+label);
-        operations.Add(new{Kind="select",Peer=label,Now=call,Opcode=(ushort)4,Body=body,Frames=wallet,Before=before,After=after,Account=account});
+        operations.Add(new{Kind="select",Peer=label,Now=call,Opcode=(ushort)4,Body=body,Frames=wallet,Before=before,After=after,Account=account,Selected=selected});
     }
 }
 async Task Release(NativeClient c,string label){
@@ -152,6 +155,8 @@ foreach(var spec in specs){
     operations=[];recording=true;peerIndex=0;
     int expectedOwner=spec.OwnerWallet??spec.First+spec.Second,expectedForeign=spec.ForeignWallet??spec.Third+spec.Fourth;
     async Task Package(NativeClient c,string label,string name,bool success,bool fault=false){
+        var live=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",Hidden)!.GetValue(game)!;
+        if(!live.TryGetValue(id,out var current)||current.Selected?.Id!=id||current.Account!=owner)throw new InvalidDataException("Actual source C510 owner");
         var before=Capture();long call=Now();
         if(fault)Sql("CREATE TRIGGER package_wallet_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual C510 wallet CAS failure'");
         byte[][] frames;try{frames=await c.Exchange(510,Body());}finally{if(fault)Sql("DROP TRIGGER package_wallet_fault");}

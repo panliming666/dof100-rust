@@ -426,6 +426,13 @@ fn actual_csharp_package_wallet_through_native_tcp() {
                     let before = snapshot(&mut sql);
                     let peer = peers.get_mut(label).unwrap();
                     let opcode = op["Opcode"].as_u64().unwrap() as u16;
+                    let id = op["Selected"].as_u64().unwrap() as u16;
+                    if opcode == 510 {
+                        assert_eq!(
+                            game.test_services.online.lock().unwrap().get(&id),
+                            Some(&peer.number)
+                        );
+                    }
                     if op["Fault"] == true {
                         sql.query_drop("CREATE TRIGGER package_wallet_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual native C510 wallet CAS failure'").unwrap();
                     }
@@ -454,6 +461,10 @@ fn actual_csharp_package_wallet_through_native_tcp() {
                     };
                     let frames = if opcode == 4 {
                         assert!(frames.iter().any(|f| key(f) == (1, 4) && f[16] == 1));
+                        assert_eq!(
+                            game.test_services.online.lock().unwrap().get(&id),
+                            Some(&peer.number)
+                        );
                         frames
                             .into_iter()
                             .filter(|f| key(f) == (0, 53))
