@@ -91,7 +91,10 @@ internal static class NativeSelectionWarmOracle
             // initial unread message before starting the live host.
             var field=typeof(GameServer).GetField("_auctionState",Private)!;var book=field.GetValue(prime)!;
             typeof(GameServer).GetMethod("AppendAuctionMail",Private)!.Invoke(prime,[book,row.Id,row.AccountId,"赛丽亚",onlineOwner?"在线唯一领取见证":peerRow!=null?"跨角甲信":"选角缓存见证",onlineOwner?"仅当前角色持有者领取":peerRow!=null?"跨角共享邮箱":"同角色重选保留共享邮箱",onlineOwner?1234L:0L,0L,null,null,false]);
-            if(peerRow!=null)for(int n=0;n<2;n++)typeof(GameServer).GetMethod("AppendAuctionMail",Private)!.Invoke(prime,[book,peerRow.Id,row.AccountId,"赛丽亚",$"跨角乙信{n}","不同角色的未读计数",0L,0L,null,null,false]);
+            // Keep the two roles' unread counts distinguishable in both the
+            // focused fixture and full source suite (which can retain an
+            // earlier legitimate mail for A).
+            if(peerRow!=null)for(int n=0;n<3;n++)typeof(GameServer).GetMethod("AppendAuctionMail",Private)!.Invoke(prime,[book,peerRow.Id,row.AccountId,"赛丽亚",$"跨角乙信{n}","不同角色的未读计数",0L,0L,null,null,false]);
         }
         var reset=JsonNode.Parse(row.StateJson)!.AsObject();reset["town_rest_seconds"]=reconnect||onlineOwner||(opaque>=0&&opaque!=3)?0:600;
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;

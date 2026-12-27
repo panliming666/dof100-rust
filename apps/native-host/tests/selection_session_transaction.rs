@@ -1573,19 +1573,64 @@ fn run_native_selection_tcp(mode: &str) {
                                 "cross-role A physical rest save/rejection is resolved before B ACK"
                             );
                         }
-                        if cross_role && actual[0] == 0 && opcode == 99 {
-                            let unread = if selections % 2 == 0 { 2u16 } else { 1u16 };
+                        if (cross_role || same_role_warm) && actual[0] == 0 && opcode == 99 {
+                            // The full source run may have legitimate earlier
+                            // mail for this role. Derive the independent count
+                            // from the actual original live cache, not a fixed
+                            // total or the current physical (possibly changed)
+                            // mailbox document. The exact source frame is still
+                            // compared below.
+                            let kind = if cross_role {
+                                "cross-checkpoint"
+                            } else {
+                                "warm-checkpoint"
+                            };
+                            let next = operations[index + 1..]
+                                .iter()
+                                .find(|op| op["Kind"] == kind)
+                                .unwrap();
+                            let now = operation["Now"].as_i64().unwrap() / 1000;
+                            let mails = next["Cache"]["Mails"].as_array().unwrap();
+                            let unread_for = |role: u32| {
+                                let count = mails
+                                    .iter()
+                                    .filter(|mail| {
+                                        let recipient = mail["ToAccount"].as_str().unwrap();
+                                        mail["ToCharId"].as_u64() == Some(u64::from(role))
+                                            && (recipient.is_empty() || recipient == owner)
+                                            && mail["ExpiresAt"].as_i64().unwrap() > now
+                                            && !mail["Read"].as_bool().unwrap()
+                                    })
+                                    .count();
+                                count.min(usize::from(u16::MAX)) as u16
+                            };
+                            let unread = if cross_role {
+                                let roles = store.account_snapshot(&owner).unwrap().characters;
+                                assert_eq!(roles.len(), 2);
+                                let active = usize::from(selections % 2 == 0);
+                                assert_eq!(
+                                    next["Active"].as_u64(),
+                                    Some(u64::from(roles[active].id))
+                                );
+                                let count = unread_for(roles[active].id);
+                                assert_ne!(
+                                    count,
+                                    unread_for(roles[1 - active].id),
+                                    "cross-role fixture must distinguish the two unread counts"
+                                );
+                                count
+                            } else {
+                                unread_for(initial_row.id)
+                            };
+                            assert_eq!(
+                                &expected[16..],
+                                &unread.to_le_bytes(),
+                                "original N99 agrees with its live cache and selected recipient"
+                            );
                             assert_eq!(
                                 &actual[16..],
                                 &unread.to_le_bytes(),
-                                "shared mailbox presents current role's independent unread count"
-                            );
-                        }
-                        if same_role_warm && actual[0] == 0 && opcode == 99 {
-                            assert_eq!(
-                                &actual[16..],
-                                &1u16.to_le_bytes(),
-                                "live shared mailbox still reports cached unread count"
+                                "native N99 retains the original live cache and recipient count"
                             );
                         }
                         if cold && actual[0] == 0 && opcode == 707 {
