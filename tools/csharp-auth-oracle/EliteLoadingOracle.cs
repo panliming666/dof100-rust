@@ -14,7 +14,7 @@ internal static class NativeEliteLoadingOracle
     private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
     private static CharRow Career(CharRow prototype,int job){var row=NativeAppearanceOracle.Row(prototype with{Job=job,Level=100},0);var state=JsonNode.Parse(row.StateJson)!.AsObject();state["job"]=job;state["level"]=100;state["exp"]=CharStore.TotalExpForLevel(100);state["grow_type"]=0x21;state["completed_quests"]=new JsonArray(12217);state["skills"]=new JsonArray(new JsonArray(174,1,0),new JsonArray(101,999,254),new JsonArray(202,3,255),new JsonArray(512,8,1));return row with{StateJson=state.ToJsonString()};}
     internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype){
-        var cases=new List<object>();var commandCases=new List<object>();var save=typeof(GameServer).GetMethod("SaveElitePartyAsync",Private)!;var invoke=typeof(GameServer).GetMethod("LoadElitePartyAsync",Private)!;var register=typeof(GameServer).GetMethod("RegisterOnline",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;var dark=typeof(GameServer).GetMethod("DarkShip",Private)!;
+        var cases=new List<object>();var commandCases=new List<object>();var refreshCases=new List<object>();var refresh=typeof(GameServer).GetMethod("SendElitePartiesAsync",Private)!;var save=typeof(GameServer).GetMethod("SaveElitePartyAsync",Private)!;var invoke=typeof(GameServer).GetMethod("LoadElitePartyAsync",Private)!;var register=typeof(GameServer).GetMethod("RegisterOnline",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;var dark=typeof(GameServer).GetMethod("DarkShip",Private)!;
         for(int variant=0;variant<48;variant++){
             var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"elite-loading-preview"));var store=fixture.Store;var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
             var rows=((List<CharRow>)Property(store,"Characters")).ToList();var owner=Career(rows.Single(row=>row.Id==prototype.Id),0);var friends=new List<CharRow>();
@@ -66,10 +66,13 @@ internal static class NativeEliteLoadingOracle
                     await (Task)save.Invoke(game,[stream,session,editBody])!;
                     var sharedFrames=await Frames(peerStream);var afterCommand=World(preview);
                     commandCases.Add(new{Name=$"elite-save-command-{variant}",Now=now,Owner=commandOwner,Account=account,Characters=rows.Where(row=>row.AccountId==owner.AccountId).ToArray(),Globals=commandWorld,AfterGlobals=afterCommand,Context=new{session.Account,CurrentPlayer=commandCurrent,LoginChannelType=type,DarkShip=ship,EliteOwner=commandEliteOwner,Loaded=commandLoaded,session.Phase},Body=editBody,EliteOwner=session.EliteOwner,Loaded=session.LoadedEliteParty,Frames=await Frames(stream),SharedFrames=sharedFrames,DungeonPeerFrames=await Frames(dungeonPeerStream),Saved=sharedFrames.Length>0,Changed=commandWorld.GetRawText()!=afterCommand.GetRawText()});
+                    stream.SetLength(0);stream.Position=0;var refreshWorld=World(preview);var refreshOwner=session.Selected;var oldLoaded=session.LoadedEliteParty;int oldEliteOwner=session.EliteOwner;
+                    await (Task)refresh.Invoke(game,[stream,session])!;
+                    refreshCases.Add(new{Name=$"elite-refresh-{variant}",Now=now,Owner=refreshOwner,Account=account,Characters=rows.Where(row=>row.AccountId==owner.AccountId).ToArray(),Globals=refreshWorld,AfterGlobals=World(preview),Context=new{session.Account,EliteOwner=oldEliteOwner,Loaded=oldLoaded,session.Phase,CurrentPlayer=(bool)current.Invoke(game,[session])!},EliteOwner=session.EliteOwner,Loaded=session.LoadedEliteParty,Frames=await Frames(stream)});
                 }finally{peer.Stream=null;dungeonPeer.Stream=null;unregister.Invoke(game,[peer]);unregister.Invoke(game,[dungeonPeer]);}
             }finally{session.Stream=null;unregister.Invoke(game,[session]);}
         }
         Console.WriteLine($"CSHARP_ELITE_LOADING_SOURCE_PASS cases={cases.Count} handler=LoadElitePartyAsync actors=actual details=actual nonempty=actual");
-        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,CommandCases=commandCases};
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,CommandCases=commandCases,RefreshCases=refreshCases};
     }
 }

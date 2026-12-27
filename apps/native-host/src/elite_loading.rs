@@ -503,3 +503,33 @@ pub fn plan_elite_save_command(
     plan.shared_notification = Some(notification);
     Ok(plan)
 }
+
+/// Selection/town refresh uses only the source ownership guard. It intentionally
+/// accepts an otherwise offline or non-Town session, then clears its old APC load.
+pub fn plan_elite_refresh(
+    snapshot: &NativeAccountSnapshot,
+    owner: Option<&CharacterRecord>,
+    account: &str,
+    elite_owner: i32,
+    loaded: Option<&EliteParty>,
+    now: i64,
+) -> Result<EliteLoadPlan, StoreError> {
+    let mut plan = EliteLoadPlan {
+        elite_owner,
+        loaded: loaded.cloned(),
+        packets: Vec::new(),
+    };
+    let Some(owner) = owner
+        .filter(|owner| owner.account_id == account && owner.account_id == snapshot.account.id)
+    else {
+        return Ok(plan);
+    };
+    plan.elite_owner = i32::from(owner.id);
+    plan.loaded = None;
+    plan.packets.push(packet(
+        0,
+        1762,
+        crate::elite_deployment::elite1762_body(snapshot, now)?,
+    ));
+    Ok(plan)
+}

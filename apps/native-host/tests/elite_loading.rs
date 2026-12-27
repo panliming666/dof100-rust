@@ -243,3 +243,83 @@ fn actual_csharp_elite_save_command_refresh_and_peer_broadcasts() {
         ignored
     );
 }
+
+#[test]
+#[ignore = "actual pinned C# SendElitePartiesAsync ownership and reset behavior; GitHub Actions only"]
+fn actual_csharp_elite_refresh_reset_and_selection_guards() {
+    use dof100_native_host::{elite_deployment::EliteParty, elite_loading::plan_elite_refresh};
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source fixture");
+    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let data = &source["Game"]["EliteLoading"];
+    let cases = data["RefreshCases"].as_array().unwrap();
+    assert_eq!(cases.len(), 48);
+    let mut sent = 0;
+    let mut offline_sent = 0;
+    for case in cases {
+        let snapshot = NativeAccountSnapshot {
+            revision: 0,
+            account: serde_json::from_value(case["Account"].clone()).unwrap(),
+            globals: case["Globals"].clone(),
+            characters: serde_json::from_value(case["Characters"].clone()).unwrap(),
+        };
+        let owner: Option<CharacterRecord> = serde_json::from_value(case["Owner"].clone()).unwrap();
+        let raw = &case["Context"];
+        let loaded: Option<EliteParty> = serde_json::from_value(raw["Loaded"].clone()).unwrap();
+        let plan = plan_elite_refresh(
+            &snapshot,
+            owner.as_ref(),
+            raw["Account"].as_str().unwrap(),
+            raw["EliteOwner"].as_i64().unwrap() as i32,
+            loaded.as_ref(),
+            case["Now"].as_i64().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            plan.elite_owner,
+            case["EliteOwner"].as_i64().unwrap() as i32,
+            "source refresh owner {}",
+            case["Name"]
+        );
+        assert_eq!(
+            serde_json::to_value(&plan.loaded).unwrap(),
+            case["Loaded"],
+            "source refresh clears valid owner's old load {}",
+            case["Name"]
+        );
+        assert_eq!(
+            snapshot.globals, case["AfterGlobals"],
+            "source refresh has no durable write {}",
+            case["Name"]
+        );
+        let frames = case["Frames"].as_array().unwrap();
+        assert_eq!(plan.packets.len(), frames.len());
+        for (actual, expected) in plan.packets.iter().zip(frames) {
+            let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
+            assert!(expected.len() >= 16);
+            assert_eq!(actual.class, expected[0]);
+            assert_eq!(
+                actual.opcode,
+                u16::from_le_bytes(expected[1..3].try_into().unwrap())
+            );
+            assert_eq!(
+                actual.body,
+                expected[16..],
+                "source refresh N1762 {}",
+                case["Name"]
+            );
+        }
+        if !plan.packets.is_empty() {
+            sent += 1;
+            offline_sent += usize::from(!raw["CurrentPlayer"].as_bool().unwrap());
+        }
+    }
+    assert_eq!(sent, 46);
+    assert_eq!(offline_sent, 2);
+    println!(
+        "NATIVE_ELITE_REFRESH_CSHARP_PASS cases={} sent={} offline-sent={} oldload=reset ownership=actual CurrentPlayer=not-a-guard",
+        cases.len(),
+        sent,
+        offline_sent
+    );
+}
