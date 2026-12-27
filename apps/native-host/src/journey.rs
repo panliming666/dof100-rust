@@ -260,7 +260,7 @@ impl NativeJourneyCatalog {
             .get(&item)
             .map_or((-1, -1), |row| (row[0], row[1]))
     }
-    fn document(&self, saved: Option<&Value>) -> Result<Value, StoreError> {
+    pub(crate) fn document(&self, saved: Option<&Value>) -> Result<Value, StoreError> {
         let mut value = match saved {
             None => self.auction.clone(),
             Some(saved) => {
