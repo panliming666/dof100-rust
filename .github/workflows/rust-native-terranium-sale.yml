@@ -2,7 +2,7 @@ name: Native Terranium sale source parity
 
 on:
   push:
-    branches: ['ci/m4-native-sale-terranium-*']
+    branches: ['ci/m4-native-sale-terranium-*', 'ci/m4-terranium-sale-source-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-terranium-sale-oracle/**'

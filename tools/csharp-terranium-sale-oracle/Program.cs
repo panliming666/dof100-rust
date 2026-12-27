@@ -93,10 +93,10 @@ async Task Case(string name,byte[] sale,bool ok,uint npc=609,int level=90,uint q
         // Original production window is first obtained by C707. An injected
         // prior-day window models the elapsed boundary without waiting a day.
         var table=typeof(GameServer).GetField("_terraniumWindows",Private)!.GetValue(host)!;
-        var ty=table.GetType();ty.GetMethod("Remove")!.Invoke(table,[actor]);
+        var ty=table.GetType();ty.GetMethod("Remove",[typeof(GameSession)])!.Invoke(table,[actor]);
         var windowType=ty.GetGenericArguments()[1];
         var window=Activator.CreateInstance(windowType,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,[seed.Id,seed.AccountId,npc,yesterday],null)!;
-        ty.GetMethod("Add")!.Invoke(table,[actor,window]);
+        ty.GetMethod("Add",[typeof(GameSession),windowType])!.Invoke(table,[actor,window]);
     }
     if(failAfter>=0)stream.FailAfter=stream.Attempts+failAfter;
     if(saveFault)Sql("CREATE TRIGGER terranium_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated terranium save failure'");
