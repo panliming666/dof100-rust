@@ -73,6 +73,10 @@ impl Client {
         self.send(637, &[]);
         self.until_barrier()
     }
+    fn probe(&mut self) -> Vec<Vec<u8>> {
+        self.send(637, &[]);
+        self.until_barrier()
+    }
     fn until_barrier(&mut self) -> Vec<Vec<u8>> {
         let mut frames = Vec::new();
         for _ in 0..512 {
@@ -594,13 +598,118 @@ fn source_town_resume_fixed() {
     }
     assert_eq!(offline_cases.len(), 3);
     assert_eq!(entry_cases.len(), 5);
+    let mut watcher = connect(auth_addr, game_addr, session(&source, "doorwatch"));
+    select(&mut watcher, 0);
+    watcher.exchange(36, &decode(&source["Cases"][0]["Body"]));
+    let mut door_cases = Vec::new();
+    let mut door_mutation = None;
+    for e in source["DoorCases"].as_array().unwrap() {
+        let owner = e["Account"].as_str().unwrap();
+        let id = e["Role"].as_u64().unwrap() as u16;
+        let mut c = connect(auth_addr, game_addr, session(&source, owner));
+        select(&mut c, 0);
+        if owner == "dooraba" {
+            door_mutation = Some(external_mutation(&mut c, &mut sql, &source, owner));
+        }
+        watcher.probe();
+        let before = snapshot(&mut sql);
+        let body = decode(&e["Body"]);
+        let delay = e["Delay"] == true;
+        let fault = e["Fault"] == true;
+        let held = e["Held"] == true;
+        if delay || fault {
+            trigger(&mut sql, id, delay);
+        }
+        let start = if held {
+            let f = c.exchange(623, &body);
+            assert!(
+                scope(&f).is_empty(),
+                "actual C623 waits for motion; no final C35"
+            );
+            f
+        } else {
+            c.send(35, &body);
+            Vec::new()
+        };
+        compare(&start, &e["Start"], owner);
+        let frames = vec![c.frame(), c.frame()];
+        compare(&frames, &e["Frames"], owner);
+        let mut blocked = false;
+        let mut during = Value::Null;
+        if delay {
+            for _ in 0..150 {
+                let count:Option<u64>=sql.query_first("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE STATE='User sleep' AND DB=DATABASE()").unwrap();
+                if count.unwrap_or(0) > 0 {
+                    blocked = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                blocked,
+                "actual source parity SQL is blocked after both scene frames"
+            );
+            during = snapshot(&mut sql);
+            assert_eq!(during, before);
+        }
+        let post = c.probe();
+        if delay || fault {
+            sql.query_drop("DROP TRIGGER fixed_resume_fault").unwrap();
+        }
+        let after = snapshot(&mut sql);
+        assert_eq!(
+            character(&after, id).state().unwrap(),
+            character(&e["After"], id).state().unwrap()
+        );
+        let observer = watcher.probe();
+        compare(&post, &e["Post"], owner);
+        compare(&observer, &e["Observer"], owner);
+        let mut late = Value::Null;
+        if owner == "held" {
+            let le = &e["Late"];
+            let old = snapshot(&mut sql);
+            let first = c.exchange(35, &decode(&le["Body35"]));
+            let second = c.exchange(36, &decode(&le["Body36"]));
+            let peer = watcher.probe();
+            compare(&first, &le["Frames35"], "late C35");
+            compare(&second, &le["Frames36"], "late C36");
+            compare(&peer, &le["Peer"], "late peer");
+            let unchanged = snapshot(&mut sql);
+            assert_eq!(old, unchanged);
+            let valid = c.exchange(35, &decode(&le["Valid"]));
+            let valid_peer: Vec<_> = watcher
+                .probe()
+                .into_iter()
+                .filter(|f| op(f) == 22)
+                .collect();
+            compare(&valid, &le["ValidOrigin"], "valid C35");
+            compare(&valid_peer, &le["ValidPeer"], "valid peer");
+            late = json!({"Before":old,"After":unchanged,"Body35":le["Body35"],"Body36":le["Body36"],"Frames35":enc(&first),"Frames36":enc(&second),"Peer":enc(&peer),"Valid":le["Valid"],"ValidOrigin":enc(&valid),"ValidPeer":enc(&valid_peer)});
+        }
+        let leave_before = snapshot(&mut sql);
+        c.exchange(7, &[]);
+        let leave_after = snapshot(&mut sql);
+        watcher.probe();
+        select(&mut c, 0);
+        watcher.probe();
+        let retry_before = snapshot(&mut sql);
+        let retry = scope(&c.exchange(35, &decode(&source["DoorCases"][0]["Body"])));
+        let retry_after = snapshot(&mut sql);
+        watcher.probe();
+        compare(&retry, &e["RetryFrames"], owner);
+        door_cases.push(json!({"Account":owner,"Role":id,"Opcode":e["Opcode"],"Body":e["Body"],"Start":enc(&start),"Frames":enc(&frames),"Post":enc(&post),"Observer":enc(&observer),"Held":held,"Delay":delay,"Fault":fault,"Saved":e["Saved"],"Blocked":blocked,"Before":before,"During":during,"After":after,"Late":late,"LeaveBefore":leave_before,"LeaveAfter":leave_after,"LeaveSaved":e["LeaveSaved"],"RetryBefore":retry_before,"RetryAfter":retry_after,"RetryFrames":enc(&retry),"RetrySaved":e["RetrySaved"]}));
+        c.exchange(7, &[]);
+        watcher.probe();
+    }
+    watcher.exchange(7, &[]);
+    assert_eq!(door_cases.len(), 5);
     drop(back);
     drop(game);
     drop(auth);
     assert_eq!(cases.len(), 18);
     assert_eq!(mutations.len(), 13);
     assert_eq!(cargo_cases.len(), 5);
-    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Mutations":mutations,"CargoCases":cargo_cases,"Reset":reset,"OfflineCases":offline_cases,"OfflineMutation":offline_mutation,"EntryCases":entry_cases});
+    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Mutations":mutations,"CargoCases":cargo_cases,"Reset":reset,"OfflineCases":offline_cases,"OfflineMutation":offline_mutation,"EntryCases":entry_cases,"DoorCases":door_cases,"DoorMutation":door_mutation});
     std::fs::write(
         std::env::var("RUST_TOWN_RESUME_FIXED_EVIDENCE").unwrap(),
         serde_json::to_vec(&evidence).unwrap(),
@@ -608,10 +717,13 @@ fn source_town_resume_fixed() {
     .unwrap();
     println!("NATIVE_TOWN_RESUME_FIXED_PASS cases=18 mutations=13 cargo=5 reset=1");
     println!("NATIVE_TOWN_RESUME_EXIT_PASS offline=3 entry=3 return=2");
+    println!("NATIVE_TOWN_RESUME_DOOR_PASS cases=5 delayed=2 held=2 late=1");
 }
 
 fn external_mutation(c: &mut Client, sql: &mut Conn, source: &Value, owner: &str) -> Value {
-    let e = if owner == "offaba" {
+    let e = if owner == "dooraba" {
+        &source["DoorMutation"]
+    } else if owner == "offaba" {
         &source["OfflineMutation"]
     } else {
         source["Mutations"]

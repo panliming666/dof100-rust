@@ -99,14 +99,16 @@ jobs:
           dotnet run --project tools/csharp-town-resume-fixed-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_TOWN_RESUME_FIXED_JSON" 2>&1 | tee "$evidence/source.log"
           grep -F 'CSHARP_TOWN_RESUME_FIXED_PASS cases=18 mutations=13 cargo=5 reset=1' "$evidence/source.log"
           grep -F 'CSHARP_TOWN_RESUME_EXIT_PASS offline=3 entry=3 return=2' "$evidence/source.log"
+          grep -F 'CSHARP_TOWN_RESUME_DOOR_PASS cases=5 delayed=2 held=2 late=1' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test town_resume_fixed --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
           grep -F 'NATIVE_TOWN_RESUME_FIXED_PASS cases=18 mutations=13 cargo=5 reset=1' "$evidence/rust.log"
           grep -F 'NATIVE_TOWN_RESUME_EXIT_PASS offline=3 entry=3 return=2' "$evidence/rust.log"
+          grep -F 'NATIVE_TOWN_RESUME_DOOR_PASS cases=5 delayed=2 held=2 late=1' "$evidence/rust.log"
 
 
 
           python3 - <<'PY'
-          import base64,hashlib,json,os,zlib
+          import base64,hashlib,json,os,zlib,struct
           from pathlib import Path
           paths=[Path(os.environ[x]) for x in ('CSHARP_TOWN_RESUME_FIXED_JSON','RUST_TOWN_RESUME_FIXED_EVIDENCE')]
           src,rust=[json.loads(p.read_bytes()) for p in paths]
@@ -229,7 +231,45 @@ jobs:
               assert a['Account']==b['Account'] and a.get('Return')==b.get('Return') and a.get('Fault')==b.get('Fault')
               assert payloads(a['Frames'])==payloads(b['Frames'])
               assert state(a['After'],a['Role'])==state(b['After'],b['Role'])
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':18,'mutations':13,'cargo':5,'reset':1,'offline':3,'entry':3,'return':2,'scope':'original 54/0 to 54/1 C36 with positive fixed pool; independent selected revision, C8 and ABA rejection; original successful C306 own-save only','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          for d in (src,rust):
+              assert [e['Account'] for e in d['DoorCases']]==['door','helddelay','held','doorfault','dooraba']
+              e=d['DoorMutation'];a,b=e['Before'],e['After'];x,y=pool(a,'dooraba'),pool(b,'dooraba')
+              assert e['Aba'] and x['Revision']==3 and y['Revision']==5 and x['Counts']==y['Counts'] and a['Characters']==b['Characters'] and b['Revision']-a['Revision']==2
+              if d is src:assert e['RawEqual'] and e['SelectedRevision']==3 and e['CurrentRevision']==5
+              def door_save(a,b,id,saved,pos):
+                  assert b['Revision']-a['Revision']==int(saved)
+                  if not saved:assert a==b
+                  else:
+                      x,y=state(a,id),state(b,id);x['last_public_town']=pos;assert x==y
+                      assert a['Globals']==b['Globals'] and a['Accounts']==b['Accounts'] and a['Documents']==b['Documents']
+                      assert all(r==rows(b)[i] for i,r in rows(a).items() if i!=id)
+              for e in d['DoorCases']:
+                  id=e['Role'];owner=e['Account']
+                  assert e['Held']==owner.startswith('held') and e['Delay']==(owner in ('door','helddelay')) and e['Blocked']==e['Delay']
+                  assert e['Saved']==(owner not in ('doorfault','dooraba')) and e['Fault']==(owner=='doorfault')
+                  if e['Delay']:assert e['During']==e['Before']
+                  else:assert e['During'] is None
+                  door_save(e['Before'],e['After'],id,e['Saved'],home)
+                  assert [op(f) for f in payloads(e['Frames'])]==[23,24] and not any(op(f) in (23,24) for f in payloads(e['Start']))
+                  assert any(op(f)==2 for f in payloads(e['Observer']))
+                  if owner=='held':
+                      x=e['Late'];assert x['Before']==x['After'] and not x['Frames35'] and not x['Frames36'] and not any(op(f)==22 for f in payloads(x['Peer']))
+                      assert [op(f) for f in payloads(x['ValidPeer'])]==[22]
+                      assert payloads(x['ValidPeer'])[0][1][:2]==struct.pack('<H',id)
+                  else:assert e['Late'] is None
+                  assert e['LeaveSaved']==(owner in ('doorfault','held'))
+                  door_save(e['LeaveBefore'],e['LeaveAfter'],id,e['LeaveSaved'],dict(home,X=1060) if owner=='held' else home)
+                  assert e['RetrySaved']==(owner in ('held','dooraba'))
+                  door_save(e['RetryBefore'],e['RetryAfter'],id,e['RetrySaved'],home)
+                  assert [op(f) for f in payloads(e['RetryFrames'])]==[23,24]
+          for a,b in zip(src['DoorCases'],rust['DoorCases']):
+              assert (a['Account'],a['Opcode'],a['Body'])==(b['Account'],b['Opcode'],b['Body'])
+              for key in ('Start','Frames','Post','Observer','RetryFrames'):assert payloads(a[key])==payloads(b[key])
+              for key in ('Before','During','After','LeaveBefore','LeaveAfter','RetryBefore','RetryAfter'):
+                  if a[key] is not None:assert state(a[key],a['Role'])==state(b[key],b['Role'])
+              if a['Late']:
+                  for key in ('Frames35','Frames36','Peer','ValidOrigin','ValidPeer'):assert payloads(a['Late'][key])==payloads(b['Late'][key])
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':18,'mutations':13,'cargo':5,'reset':1,'offline':3,'entry':3,'return':2,'doors':5,'held':2,'door_delayed':2,'door_late':1,'scope':'original 54/0 to 54/1 C36 with positive fixed pool; independent selected revision, C8 and ABA rejection; original successful C306 own-save only','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
           paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_TOWN_RESUME_FIXED_INDEPENDENT_PASS',proof)
           PY

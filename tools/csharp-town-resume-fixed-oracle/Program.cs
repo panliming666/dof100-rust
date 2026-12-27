@@ -31,7 +31,7 @@ int day=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|Bind
 
 
 var roles=new Dictionary<string,List<CharRow>>();
-foreach(string owner in new[]{"current","changed","aba","fault","reset","own","ownzero","ownfault","ownstale","ownaba","offline","offfault","offaba"})
+foreach(string owner in new[]{"current","changed","aba","fault","reset","own","ownzero","ownfault","ownstale","ownaba","offline","offfault","offaba","doorwatch","door","helddelay","held","doorfault","dooraba"})
 {
     if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("Source account");
     var list=roles[owner]=new List<CharRow>();
@@ -84,7 +84,7 @@ var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
-var sessions=new List<object>();var cases=new List<object>();var mutations=new List<object>();var cargoCases=new List<object>();object? reset=null;var offlineCases=new List<object>();var entryCases=new List<object>();object? offlineMutation=null;
+var sessions=new List<object>();var cases=new List<object>();var mutations=new List<object>();var cargoCases=new List<object>();object? reset=null;var offlineCases=new List<object>();var entryCases=new List<object>();object? offlineMutation=null;object? doorMutation=null;var doorCases=new List<object>();
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 void Sql(string statement){using var conn=new MySqlConnection(connection);conn.Open();using var cmd=new MySqlCommand(statement,conn);cmd.ExecuteNonQuery();}
 async Task<NativeClient> Open(string account,string label)
@@ -127,7 +127,7 @@ async Task Select(NativeClient c,string owner){
     var sess=online[roles[owner][0].Id];if(sess.Selected is null||sess.Phase!="Town"||!sess.InLoginRoom)throw new InvalidDataException("Source physical selected "+owner);
     if(!frames.Any(x=>Opcode(x)==13&&x[16]==0))throw new InvalidDataException("Source no bag projection "+owner);
 }
-async Task Mutate(NativeClient c,string owner,bool aba,bool offline=false){
+async Task Mutate(NativeClient c,string owner,bool aba,bool offline=false,bool door=false){
     int id=roles[owner][0].Id,sibling=roles[owner][1].Id;
     var before=Capture();var s=online[id];var cached=s.Selected!;
     await gate.WaitAsync();
@@ -140,7 +140,7 @@ async Task Mutate(NativeClient c,string owner,bool aba,bool offline=false){
         throw new InvalidDataException("Source exact hidden revision/raw witness "+owner);
     var roster=await c.Exchange(8,[]);if(!roster.Any(f=>Opcode(f)==2)||s.Selected!.FixedMaterialRevision!=cached.FixedMaterialRevision||s.Roster.Single(r=>r.Id==id).FixedMaterialRevision!=current.FixedMaterialRevision)
         throw new InvalidDataException("Source C8 promoted Selected authority "+owner);
-    var witness=new{Account=owner,Aba=aba,Before=before,After=after,SelectedRevision=cached.FixedMaterialRevision,CurrentRevision=current.FixedMaterialRevision,RawEqual=cached.StateJson==current.StateJson,RosterFrames=roster.Where(f=>Opcode(f)==2).ToArray()};if(offline)offlineMutation=witness;else mutations.Add(witness);
+    var witness=new{Account=owner,Aba=aba,Before=before,After=after,SelectedRevision=cached.FixedMaterialRevision,CurrentRevision=current.FixedMaterialRevision,RawEqual=cached.StateJson==current.StateJson,RosterFrames=roster.Where(f=>Opcode(f)==2).ToArray()};if(offline)offlineMutation=witness;else if(door)doorMutation=witness;else mutations.Add(witness);
 }
 void Trigger(int id,bool delay){
     string F(string side)=>$"JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT({side}.snapshot_json,'$.StateJson')),'$.last_public_town')";
@@ -249,12 +249,60 @@ try{
         await c.Exchange(7,[]);
     }
 
+    using var watcher=await Open("doorwatch","doorwatch");await Select(watcher,"doorwatch");
+    await watcher.Exchange(36,req);
+    byte[] direct=Walk(450,330);byte[] heldBody=new byte[13];BitConverter.GetBytes((ushort)450).CopyTo(heldBody,0);BitConverter.GetBytes((ushort)250).CopyTo(heldBody,2);heldBody[4]=2;BitConverter.GetBytes((ushort)110).CopyTo(heldBody,5);heldBody[7]=3;
+    byte[] late=Walk(450,360);byte[] lateArea=new byte[21];req.CopyTo(lateArea,0);BitConverter.GetBytes(38u).CopyTo(lateArea,10);lateArea[14]=1;
+    foreach(string owner in new[]{"door","helddelay","held","doorfault","dooraba"}){
+        using var c=await Open(owner,owner);await Select(c,owner);int id=roles[owner][0].Id;
+        if(owner=="dooraba")await Mutate(c,owner,true,door:true);
+        await watcher.Probe();
+        bool heldExit=owner.StartsWith("held"),delay=owner is "door" or "helddelay",fault=owner=="doorfault",saved=owner!="doorfault"&&owner!="dooraba";
+        var before=Capture();var body=heldExit?heldBody:direct;ushort opcode=heldExit?(ushort)623:(ushort)35;
+        byte[][] start=[],frames;Physical? during=null;bool blocked=false;
+        if(delay||fault)Trigger(id,delay);
+        using(var token=new CancellationTokenSource(TimeSpan.FromSeconds(20))){
+            if(heldExit){
+                start=await c.Exchange(623,body);
+                if(Scene(start).Length!=0||online[id].Town!=38||online[id].SeriaMotion==null)throw new InvalidDataException("Source actual C623 timer armed without scene");
+            }else await c.Send(35,body,token.Token);
+            frames=[await c.Read(token.Token),await c.Read(token.Token)];
+            if(!frames.Select(Opcode).SequenceEqual(new ushort[]{23,24}))throw new InvalidDataException("Original door scene prefix");
+            if(delay){await WaitBlocked();blocked=true;during=Capture();if(during.Revision!=before.Revision||!JsonNode.DeepEquals(State(during,id),State(before,id)))throw new InvalidDataException("Source door committed before both frames");}
+        }
+        var post=await c.Probe();if(delay||fault)Sql("DROP TRIGGER fixed_resume_fault");var after=Capture();
+        var s=online[id];if(s.Town!=54||s.Area!=1||s.X!=1050||s.Y!=494||s.InLoginRoom||after.Revision-before.Revision!=(saved?1:0))throw new InvalidDataException("Source direct/held physical outcome "+owner);
+        var observer=await watcher.Probe();
+        if(!online[roles["doorwatch"][0].Id].KnownTownActors.ContainsKey(id))throw new InvalidDataException("Original watcher does not know new public actor");
+        object? lateProof=null;
+        if(owner=="held"){
+            var old=Capture();var first=await c.Exchange(35,late);var second=await c.Exchange(36,lateArea);var peer=await watcher.Probe();var unchanged=Capture();
+            if(first.Length!=0||second.Length!=0||peer.Any(f=>Opcode(f)==22)||old.Revision!=unchanged.Revision||s.X!=1050||s.Y!=494||s.Town!=54||s.Area!=1)throw new InvalidDataException("Original late room movement was not suppressed");
+            var valid=Walk(1060,494);var validOrigin=await c.Exchange(35,valid);var validPeer=(await watcher.Probe()).Where(f=>Opcode(f)==22).ToArray();
+            if(validPeer.Length!=1||s.X!=1060||s.Y!=494||Capture().Revision!=unchanged.Revision)throw new InvalidDataException("Original legal public movement control");
+            lateProof=new{Before=old,After=unchanged,Body35=late,Body36=lateArea,Frames35=first,Frames36=second,Peer=peer,Valid=valid,ValidOrigin=validOrigin,ValidPeer=validPeer};
+        }
+        var leaveBefore=Capture();await c.Exchange(7,[]);var leaveAfter=Capture();await watcher.Probe();
+        bool leaveSaved=owner is "doorfault" or "held";
+        if(leaveAfter.Revision-leaveBefore.Revision!=(leaveSaved?1:0))throw new InvalidDataException("Original C7 subsequent door save "+owner);
+        await Select(c,owner);
+        // Independent fresh selection restores the source entrance; a new
+        // authorized C35 may save the previously refused stale position.
+        await watcher.Probe();var retryBefore=Capture();var retry=Scene(await c.Exchange(35,direct));var retryAfter=Capture();await watcher.Probe();
+        bool retrySaved=owner=="held"||owner=="dooraba";
+        if(retry.Length!=2||retryAfter.Revision-retryBefore.Revision!=(retrySaved?1:0)||online[id].Town!=54||online[id].Area!=1)throw new InvalidDataException("Source door fresh selected retry "+owner);
+        doorCases.Add(new{Account=owner,Role=id,Opcode=opcode,Body=body,Start=start,Frames=frames,Post=post,Observer=observer,Held=heldExit,Delay=delay,Fault=fault,Saved=saved,Blocked=blocked,Before=before,During=during,After=after,Late=lateProof,LeaveBefore=leaveBefore,LeaveAfter=leaveAfter,LeaveSaved=leaveSaved,RetryBefore=retryBefore,RetryAfter=retryAfter,RetryFrames=retry,RetrySaved=retrySaved});
+        await c.Exchange(7,[]);await watcher.Probe();
+    }
+    await watcher.Exchange(7,[]);
+
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=18||mutations.Count!=13||cargoCases.Count!=5||reset==null||offlineCases.Count!=3||entryCases.Count!=5||offlineMutation==null)throw new InvalidDataException("Incomplete fixed resume fixture");
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Mutations=mutations,CargoCases=cargoCases,Reset=reset,OfflineCases=offlineCases,OfflineMutation=offlineMutation,EntryCases=entryCases,Complete=true}));
+if(cases.Count!=18||mutations.Count!=13||cargoCases.Count!=5||reset==null||offlineCases.Count!=3||entryCases.Count!=5||offlineMutation==null||doorCases.Count!=5||doorMutation==null)throw new InvalidDataException("Incomplete fixed resume fixture");
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Mutations=mutations,CargoCases=cargoCases,Reset=reset,OfflineCases=offlineCases,OfflineMutation=offlineMutation,EntryCases=entryCases,DoorCases=doorCases,DoorMutation=doorMutation,Complete=true}));
 Console.WriteLine("CSHARP_TOWN_RESUME_FIXED_PASS cases=18 mutations=13 cargo=5 reset=1");
 Console.WriteLine("CSHARP_TOWN_RESUME_EXIT_PASS offline=3 entry=3 return=2");
+Console.WriteLine("CSHARP_TOWN_RESUME_DOOR_PASS cases=5 delayed=2 held=2 late=1");
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);
 sealed class NativeClient:IDisposable
