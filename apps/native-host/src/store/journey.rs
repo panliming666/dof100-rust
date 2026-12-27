@@ -25,6 +25,26 @@ pub struct PreparedJourneyProjection {
     pub shown: Option<JourneyView>,
     pub wrote: bool,
 }
+impl PreparedJourneyProjection {
+    /// The committed auction image is visible before either UI notification;
+    /// the displayed receipt is valid only after both notifications succeed.
+    /// Production TCP and the precise source failure-boundary test use this
+    /// same publisher. The caller clears the old view before projecting.
+    pub fn publish(
+        self,
+        cache: &mut Option<JourneyDocument>,
+        shown: &mut Option<JourneyView>,
+        mut send: impl FnMut(&EntryPacket) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        *cache = Some(self.document);
+        *shown = None;
+        for packet in self.packets {
+            send(&packet)?;
+        }
+        *shown = self.shown;
+        Ok(())
+    }
+}
 impl NativeMysqlStore {
     /// Load once under the caller's auction-cache gate. Preserve this version
     /// for CAS; silently loading a newer document at save changes source stale

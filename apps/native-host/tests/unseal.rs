@@ -159,7 +159,7 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
         assert!(random.0.next().is_none(), "Rust omitted source RNG calls");
     }
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 28);
+    assert_eq!(cases.len(), 39);
     let mut success = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
@@ -172,11 +172,22 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
         let now = case["Now"].as_i64().unwrap();
         let fault = case["Fault"].as_bool().unwrap();
         let owner = case["CurrentOwner"].as_bool().unwrap();
+        if name == "shared-fixed-stale-same-count-first" {
+            assert_eq!(before.state().unwrap()["inventory"][0][1], 20195);
+            assert_ne!(case["SelectedFixedRevision"].as_i64(),case["BeforeWorld"]["Globals"]["AccountFixedMaterials"]["unseal_account"]["Revision"].as_i64());
+        }
         if fault {
             sql.query_drop("CREATE TRIGGER unseal_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual Rust unseal failure'").unwrap();
         }
         let actual = if owner {
-            unseal::execute(&store, &selected, &request, now).unwrap()
+            unseal::execute(
+                &store,
+                &selected,
+                &request,
+                now,
+                case["SelectedFixedRevision"].as_i64(),
+            )
+            .unwrap()
         } else {
             None
         };
@@ -203,6 +214,17 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
                 physical.state().unwrap(),
                 view(expected_after.state().unwrap(), slot, &rust_seal),
                 "{name}: full source physical JSON except observed random values"
+            );
+            let mut source_physical = expected_after.clone();
+            source_physical.state_json = physical.state_json.clone();
+            assert_eq!(
+                physical, source_physical,
+                "{name}: full physical role header and hidden revision"
+            );
+            assert_eq!(
+                physical.state().unwrap().to_string(),
+                view(expected_after.state().unwrap(), slot, &rust_seal).to_string(),
+                "{name}: raw JSON property order after source mutation"
             );
             assert_eq!(actual.character, physical);
             assert_eq!(actual.packets.len(), 2, "{name}");
@@ -304,13 +326,24 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
             case["AfterWorld"]["Globals"],
             "{name}: world unchanged except revision"
         );
+        let account: String = sql
+            .query_first(
+                "SELECT snapshot_json FROM cn100_accounts WHERE account_id='unseal_account'",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&account).unwrap(),
+            case["Account"],
+            "{name}: independent account row is unchanged"
+        );
         assert_eq!(
             sql_row(&mut sql, sibling.id),
             row(&case["AfterSibling"]),
             "{name}: unrelated role"
         );
     }
-    assert_eq!(success, 10);
+    assert_eq!(success, 15);
     println!(
         "NATIVE_UNSEAL_SOURCE_PASS cases={} commits={success} source-frames=exact-except-observed-roll real-mysql=true",
         cases.len()
@@ -320,6 +353,11 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
 #[test]
 #[ignore = "actual native-host TCP C393 with real MySQL source fixture; GitHub Actions only"]
 fn real_native_host_unseal_and_repeated_request() {
+    for fixture_name in ["tcp-clean-first", "shared-fixed-positive-first"] {
+        real_native_host_variant(fixture_name);
+    }
+}
+fn real_native_host_variant(fixture_name: &str) {
     use dof100_native_host::{
         auth::{AuthService, PendingLogins},
         auth_http::HostClock,
@@ -337,7 +375,12 @@ fn real_native_host_unseal_and_repeated_request() {
             Ok(self.0)
         }
     }
-    fn send(stream: &mut TcpStream, opcode: u16, body: &[u8], sequence: &mut u16) {
+    fn try_send(
+        stream: &mut TcpStream,
+        opcode: u16,
+        body: &[u8],
+        sequence: &mut u16,
+    ) -> io::Result<()> {
         let mut frame = vec![0; 13];
         frame[0] = 1;
         frame[1..3].copy_from_slice(&opcode.to_le_bytes());
@@ -347,23 +390,29 @@ fn real_native_host_unseal_and_repeated_request() {
         frame.extend(body);
         let checksum = dof100_wire::checksum(&frame[11..]);
         frame[7..11].copy_from_slice(&checksum.to_le_bytes());
-        stream.write_all(&frame).unwrap();
+        stream.write_all(&frame)
     }
-    fn frame(stream: &mut TcpStream) -> Vec<u8> {
+    fn send(stream: &mut TcpStream, opcode: u16, body: &[u8], sequence: &mut u16) {
+        try_send(stream, opcode, body, sequence).unwrap();
+    }
+    fn try_frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
         let mut header = [0; 16];
-        stream.read_exact(&mut header).unwrap();
+        stream.read_exact(&mut header)?;
         let size = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
         assert!((16..=1_048_576).contains(&size));
         let mut full = header.to_vec();
         full.resize(size, 0);
-        stream.read_exact(&mut full[16..]).unwrap();
+        stream.read_exact(&mut full[16..])?;
         if full[15] == 0 {
             assert_eq!(
                 dof100_wire::checksum(&full[11..]),
                 u32::from_le_bytes(full[7..11].try_into().unwrap())
             );
         }
-        full
+        Ok(full)
+    }
+    fn frame(stream: &mut TcpStream) -> Vec<u8> {
+        try_frame(stream).unwrap()
     }
     // A known C637 response marks the end of the preceding command stream:
     // read every frame before it, not merely the first success frame.
@@ -379,6 +428,7 @@ fn real_native_host_unseal_and_repeated_request() {
         }
         panic!("no C637 barrier");
     }
+    println!("UNSEAL_TCP_VARIANT {fixture_name}");
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("ECONOMY_SOURCE_JSON").unwrap()).unwrap(),
     )
@@ -387,7 +437,7 @@ fn real_native_host_unseal_and_repeated_request() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|case| case["Name"] == "tcp-clean-first")
+        .find(|case| case["Name"] == fixture_name)
         .unwrap();
     let database = std::env::var("RUST_UNSEAL_TEST_DATABASE").unwrap();
     assert!(
@@ -505,6 +555,13 @@ fn real_native_host_unseal_and_repeated_request() {
     let gold = before.state().unwrap()["gold"].as_u64().unwrap();
     assert!(gold >= 150);
     let request = [9, 0, 255, 255];
+    let rev_before = revision(&mut sql);
+    for malformed in [&request[..3], &[9, 0, 255, 255, 0][..], &[9, 0, 65, 0][..]] {
+        send(&mut stream, 393, malformed, &mut sequence);
+        assert!(through_barrier(&mut stream, &mut sequence).is_empty());
+        assert_eq!(sql_row(&mut sql, initial.id), before);
+        assert_eq!(revision(&mut sql), rev_before);
+    }
     send(&mut stream, 393, &request, &mut sequence);
     let frames = through_barrier(&mut stream, &mut sequence);
     assert_eq!(frames.len(), 2);
@@ -520,14 +577,82 @@ fn real_native_host_unseal_and_repeated_request() {
     assert!(through_barrier(&mut stream, &mut sequence).is_empty());
     assert_eq!(sql_row(&mut sql, initial.id), after);
     assert_eq!(revision(&mut sql), revision_after);
-    send(&mut stream, 3, &[0], &mut sequence);
-    assert_eq!(frame(&mut stream)[..3], [1, 3, 0]);
+    // Re-select on a second independently authenticated peer while the
+    // first is still connected. The untouched second target is a legal
+    // charge, so a duplicate-on-already-sealed test cannot mask ownership.
+    let mut retired_stream = stream;
+    let mut retired_sequence = sequence;
+    if fixture_name == "shared-fixed-positive-first" {
+        let mut world = store.world_globals().unwrap();
+        let rev = world["AccountFixedMaterials"]["unseal_account"]["Revision"]
+            .as_i64()
+            .unwrap();
+        world["AccountFixedMaterials"]["unseal_account"]["Revision"] = serde_json::json!(rev + 2);
+        // A separately committed sibling credit/debit leaves identical counts
+        // and role JSON. The source oracle performs both actual commits.
+        sql.exec_drop(
+            "UPDATE cn100_world SET revision=revision+2,globals_json=:world WHERE singleton=1",
+            params! {"world"=>world.to_string()},
+        )
+        .unwrap();
+        let before = sql_row(&mut sql, initial.id);
+        let rev = revision(&mut sql);
+        send(
+            &mut retired_stream,
+            393,
+            &[10, 0, 255, 255],
+            &mut retired_sequence,
+        );
+        assert!(through_barrier(&mut retired_stream, &mut retired_sequence).is_empty());
+        assert_eq!(sql_row(&mut sql, initial.id), before);
+        assert_eq!(revision(&mut sql), rev);
+    }
+    // An already-online C4 is rejected by the original RegisterOnline.
+    // First prove that the real server does not let another peer select.
     assert_eq!(
-        stream.read(&mut [0]).unwrap(),
-        0,
-        "old native connection closed"
+        auth.login(
+            br#"{"account":"unseal_account","password":"unseal-test-only","mac":"aabbccddee10"}"#,
+            now
+        )
+        .unwrap()
+        .status,
+        200
     );
-    drop(stream);
+    let mut duplicate = TcpStream::connect(address).unwrap();
+    duplicate
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    frame(&mut duplicate);
+    let mut duplicate_seq = 0;
+    send(&mut duplicate, 585, &report, &mut duplicate_seq);
+    send(&mut duplicate, 1, &login, &mut duplicate_seq);
+    send(&mut duplicate, 8, &[], &mut duplicate_seq);
+    let roster = through_barrier(&mut duplicate, &mut duplicate_seq);
+    assert!(roster.iter().any(|f| f[..3] == [1, 1, 0] && f[16] == 1));
+    send(&mut duplicate, 4, &[0, 0], &mut duplicate_seq);
+    let mut closed = false;
+    for _ in 0..12 {
+        match try_frame(&mut duplicate) {
+            Ok(f) => assert_ne!(f[..3], [1, 4, 0], "duplicate peer got C4 ACK"),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::BrokenPipe
+                ) =>
+            {
+                closed = true;
+                break;
+            }
+            Err(e) => panic!("duplicate selection must close the socket, not hang: {e}"),
+        }
+    }
+    assert!(closed);
+    drop(duplicate);
+    // The original owner can return to roster without closing its TCP peer.
+    send(&mut retired_stream, 7, &[], &mut retired_sequence);
+    let _ = through_barrier(&mut retired_stream, &mut retired_sequence);
     assert_eq!(
         auth.login(
             br#"{"account":"unseal_account","password":"unseal-test-only","mac":"aabbccddee10"}"#,
@@ -542,7 +667,7 @@ fn real_native_host_unseal_and_repeated_request() {
         .set_read_timeout(Some(Duration::from_secs(20)))
         .unwrap();
     stream.set_nodelay(true).unwrap();
-    let _ = frame(&mut stream);
+    frame(&mut stream);
     let mut sequence = 0;
     send(&mut stream, 585, &report, &mut sequence);
     send(&mut stream, 1, &login, &mut sequence);
@@ -553,16 +678,76 @@ fn real_native_host_unseal_and_repeated_request() {
     let entry = through_barrier(&mut stream, &mut sequence);
     assert!(
         entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1),
-        "relogin C4"
+        "relogin C4 {fixture_name}"
     );
     let reopened = sql_row(&mut sql, initial.id);
     let state = reopened.state().unwrap();
     assert_eq!(state["gold"], gold - 150);
     assert_eq!(seal(&state, 9), actual);
+    // The actual reconnect N13 bag includes the full persisted instance,
+    // not merely an ACK and a raw SQL row the client cannot see.
+    let bag = entry
+        .iter()
+        .find(|f| {
+            f[..3] == [0, 13, 0]
+                && f.get(16) == Some(&0)
+                && f.len() >= 21
+                && (f.len() - 21) % 153 == 0
+        })
+        .expect("main inventory N13");
+    let found = bag[21..]
+        .chunks_exact(153)
+        .find(|r| r[..2] == 9u16.to_le_bytes())
+        .expect("retained sorted bag slot9");
+    assert_eq!(found, &frames[0][19..]);
     send(&mut stream, 393, &request, &mut sequence);
     assert!(through_barrier(&mut stream, &mut sequence).is_empty());
     assert_eq!(sql_row(&mut sql, initial.id), reopened);
+    let retired_revision = revision(&mut sql);
+    retired_stream
+        .set_read_timeout(Some(Duration::from_millis(800)))
+        .unwrap();
+    let second = [10, 0, 255, 255];
+    if try_send(&mut retired_stream, 393, &second, &mut retired_sequence).is_ok()
+        && try_send(&mut retired_stream, 637, &[], &mut retired_sequence).is_ok()
+    {
+        // A source-retired socket may already be closed. If it is still
+        // readable, no item or wallet mutation packet can precede its barrier.
+        loop {
+            match try_frame(&mut retired_stream) {
+                Ok(f) if f[..3] == [1, 125, 2] => break,
+                Ok(f) => assert_ne!(f[..3], [0, 14, 0], "retired peer published unseal"),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::UnexpectedEof
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::BrokenPipe
+                            | io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    break;
+                }
+                Err(e) => panic!("retired peer transport {e}"),
+            }
+        }
+    }
+    assert_eq!(sql_row(&mut sql, initial.id), reopened);
+    assert_eq!(revision(&mut sql), retired_revision);
+    drop(retired_stream);
+    send(&mut stream, 393, &second, &mut sequence);
+    let second_frames = through_barrier(&mut stream, &mut sequence);
+    assert_eq!(second_frames.len(), 2);
+    let after_second = sql_row(&mut sql, initial.id);
+    assert_eq!(after_second.state().unwrap()["gold"], gold - 300);
+    assert!(unseal::valid_roll(20195, &seal(&after_second.state().unwrap(), 10)).unwrap());
+    send(&mut stream, 393, &second, &mut sequence);
+    assert!(through_barrier(&mut stream, &mut sequence).is_empty());
+    assert_eq!(sql_row(&mut sql, initial.id), after_second);
     drop(stream);
     game.stop();
-    println!("NATIVE_UNSEAL_TCP_PASS commits=1 repeated-silent=true relogin=true");
+    println!(
+        "NATIVE_UNSEAL_TCP_PASS variant={fixture_name} commits=2 repeated-silent=true relogin=true retired-peer=true raw-bag=true malformed-silent=true"
+    );
 }

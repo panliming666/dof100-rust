@@ -213,6 +213,20 @@ jobs:
           require_marker NATIVE_ORDINARY_DUNGEON7_LOW_TCP_PASS artifacts/auth/ordinary-dungeon7-tcp.log
           require_marker CSHARP_ORDINARY_DUNGEON7_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_ORDINARY_DUNGEON7_LOW_SOURCE_PASS artifacts/auth/source.log
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_eight_complete_tcp ordinary-dungeon8-tcp NATIVE_ORDINARY_DUNGEON8_TCP_PASS
+          require_marker NATIVE_ORDINARY_DUNGEON8_LOW_TCP_PASS artifacts/auth/ordinary-dungeon8-tcp.log
+          require_marker CSHARP_ORDINARY_DUNGEON8_TCP_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_ORDINARY_DUNGEON8_LOW_SOURCE_PASS artifacts/auth/source.log
+          require_marker NATIVE_ORDINARY_DUNGEON8_LOOT_SOURCE_PASS artifacts/auth/ordinary-dungeon8-tcp.log
+          require_marker CSHARP_ORDINARY_DUNGEON8_LOOT_SOURCE_PASS artifacts/auth/source.log
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_nine_complete_tcp ordinary-dungeon9-tcp NATIVE_ORDINARY_DUNGEON9_TCP_PASS
+          require_marker NATIVE_ORDINARY_DUNGEON9_LOW_TCP_PASS artifacts/auth/ordinary-dungeon9-tcp.log
+          require_marker NATIVE_ORDINARY_DUNGEON9_FATIGUE_TCP_PASS artifacts/auth/ordinary-dungeon9-tcp.log
+          require_marker NATIVE_ORDINARY_DUNGEON9_LOOT_SOURCE_PASS artifacts/auth/ordinary-dungeon9-tcp.log
+          require_marker CSHARP_ORDINARY_DUNGEON9_TCP_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_ORDINARY_DUNGEON9_LOW_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_ORDINARY_DUNGEON9_FATIGUE_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_ORDINARY_DUNGEON9_LOOT_SOURCE_PASS artifacts/auth/source.log
           parity ordinary3_session_transaction actual_csharp_ordinary_three_original_transport_failures_keep_each_prior_save ordinary3-publish-transaction NATIVE_ORDINARY3_PUBLISH_TRANSACTION_PASS
           parity ordinary3_session_transaction actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_new_grant ordinary3-receipt-transaction NATIVE_ORDINARY3_RECEIPT_TRANSACTION_PASS
           require_marker CSHARP_ORDINARY3_PUBLISH_SOURCE_PASS artifacts/auth/source.log
@@ -246,6 +260,10 @@ jobs:
           parity selection_session_transaction actual_csharp_selection_reconnect_landing_native_tcp selection-reconnect-landing-tcp NATIVE_SELECTION_RECONNECT_LANDING_TCP_CSHARP_PASS
           parity selection_session_transaction actual_csharp_selection_opaque_extension_native_tcp selection-opaque-tcp NATIVE_SELECTION_OPAQUE_TCP_CSHARP_PASS
           parity selection_session_transaction actual_csharp_selection_opaque_positive_fixed_native_tcp selection-opaque-positive-tcp NATIVE_SELECTION_OPAQUE_POSITIVE_TCP_CSHARP_PASS
+          parity selection_session_transaction actual_csharp_pc_reward_native_tcp pc-reward-tcp NATIVE_PC_REWARD_CSHARP_TCP_PASS
+          parity selection_session_transaction actual_csharp_pc_reward_grades_sql pc-reward-grades-sql NATIVE_PC_REWARD_GRADES_SQL_CSHARP_PASS
+          require_marker CSHARP_PC_REWARD_NATIVE_TCP_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_PC_REWARD_GRADES_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_OPAQUE_POSITIVE_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker NATIVE_SELECTION_OPAQUE_RESERVED_GUARD_PASS artifacts/auth/selection-opaque-tcp.log
           require_marker 'NATIVE_SELECTION_OPAQUE_TCP_CSHARP_PASS mode=opaque-raw' artifacts/auth/selection-opaque-tcp.log

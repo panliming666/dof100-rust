@@ -1709,14 +1709,107 @@ mod host_tcp {
     #[test]
     #[ignore = "actual min-level and rejected SQL entry then complete dungeon6 real TCP/MySQL; Actions only"]
     fn actual_source_dungeon_six_complete_tcp() {
-        dungeon_minimum_level(6, 5, "DungeonSixLow");
+        dungeon_entry_denial(6, 5, "DungeonSixLow", false);
         run_source_dungeon_base(6, 63, 7);
     }
     #[test]
     #[ignore = "actual min-level, rejected SQL entry and pickup retry then complete dungeon7 real TCP/MySQL; Actions only"]
     fn actual_source_dungeon_seven_complete_tcp() {
-        dungeon_minimum_level(7, 11, "DungeonSevenLow");
+        dungeon_entry_denial(7, 11, "DungeonSevenLow", false);
         run_source_dungeon_base(7, 52, 7);
+    }
+    #[test]
+    #[ignore = "actual min-level, rejected SQL entry and card retry then complete dungeon8 real TCP/MySQL; Actions only"]
+    fn actual_source_dungeon_eight_complete_tcp() {
+        dungeon_entry_denial(8, 13, "DungeonEightLow", false);
+        base_loot_tapes(8, "DungeonEight", 61);
+        run_source_dungeon_base(8, 61, 7);
+    }
+    #[test]
+    #[ignore = "source selection-page/no-run, low/zero-fatigue admission, stale room, paid card SQL retry and dungeon9 real TCP/MySQL; Actions only"]
+    fn actual_source_dungeon_nine_complete_tcp() {
+        dungeon_entry_denial(9, 8, "DungeonNineLow", false);
+        dungeon_entry_denial(9, 8, "DungeonNineFatigue", true);
+        base_loot_tapes(9, "DungeonNine", 55);
+        run_source_dungeon_base(9, 55, 7);
+    }
+    fn base_loot_tapes(dungeon: u32, source_key: &str, expected_actors: usize) {
+        use dof100_native_host::ordinary3_combat::{LootContext, roll_loot};
+        struct Tape<'a> {
+            calls: &'a [Value],
+            at: usize,
+        }
+        impl LootRandom for Tape<'_> {
+            fn draw(&mut self, kind: DrawKind, min: i64, max: i64) -> Result<i64, StoreError> {
+                let row = &self.calls[self.at];
+                self.at += 1;
+                assert_eq!(row["Method"], kind.name());
+                assert_eq!(row["Min"], min);
+                assert_eq!(row["Max"], max);
+                Ok(row["Value"].as_i64().unwrap())
+            }
+        }
+        let source = source();
+        let tapes = &source["Game"]["OrdinaryThreeCardNetwork"][source_key]["LootTapes"];
+        let metadata: Value = serde_json::from_slice(
+            dof100_native_host::ordinary_catalog::additional(dungeon)
+                .unwrap()
+                .1
+                .metadata,
+        )
+        .unwrap();
+        let cases = tapes["Cases"].as_array().unwrap();
+        assert_eq!(cases.len(), expected_actors * 3);
+        let mut witnessed = std::collections::BTreeSet::new();
+        let mut draws = 0;
+        for case in cases {
+            let map = case["Map"].as_u64().unwrap();
+            let actor = case["Actor"].as_u64().unwrap();
+            assert!(witnessed.insert((map, actor, case["Mode"].as_u64().unwrap())));
+            let actual_actor = metadata["Maps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["Map"] == map)
+                .unwrap()["Actors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["Id"] == actor)
+                .unwrap();
+            assert_eq!(actual_actor["Level"], case["Level"]);
+            assert_eq!(actual_actor["Kind"], case["Kind"]);
+            assert_eq!(actual_actor["Code"], case["Monster"]);
+            let mut tape = Tape {
+                calls: case["Calls"].as_array().unwrap(),
+                at: 0,
+            };
+            let result = roll_loot(
+                &LootContext {
+                    level: case["Level"].as_i64().unwrap() as i32,
+                    kind: case["Kind"].as_i64().unwrap() as i32,
+                    difficulty: 0,
+                    members: 1,
+                    monster: case["Monster"].as_u64().unwrap() as u32,
+                    allow_items: true,
+                    equipment_percent: tapes["Equipment"].as_i64().unwrap() as i32,
+                    world_percent: tapes["World"].as_i64().unwrap() as i32,
+                },
+                &mut tape,
+            )
+            .unwrap();
+            assert_eq!(
+                serde_json::to_value(result).unwrap(),
+                case["Loot"],
+                "source map={map} actor={actor}"
+            );
+            assert_eq!(tape.at, tape.calls.len());
+            draws += tape.at;
+        }
+        println!(
+            "NATIVE_ORDINARY_DUNGEON{dungeon}_LOOT_SOURCE_PASS cases={} exact-draws={draws}",
+            cases.len()
+        );
     }
     fn run_source_dungeon_base(dungeon: u32, expected_kills: i64, expected_rooms: usize) {
         let source = source();
@@ -1725,6 +1818,8 @@ mod host_tcp {
             5 => "DungeonFive",
             6 => "DungeonSix",
             7 => "DungeonSeven",
+            8 => "DungeonEight",
+            9 => "DungeonNine",
             _ => panic!("unexpected source base route"),
         }];
         assert_eq!(family["OnEntryCandidates"], json!([]));
@@ -1765,7 +1860,9 @@ mod host_tcp {
                 .filter(|row| row["Dungeon"] != 3
                     && row["Dungeon"] != 5
                     && row["Dungeon"] != 6
-                    && row["Dungeon"] != 7)
+                    && row["Dungeon"] != 7
+                    && row["Dungeon"] != 8
+                    && row["Dungeon"] != 9)
                 .all(
                     |row| !dof100_native_host::ordinary_catalog::native_ordinary(
                         row["Dungeon"].as_u64().unwrap() as u32
@@ -1826,19 +1923,36 @@ mod host_tcp {
         let mut current_map = 0;
         let mut sql_fault_attempts = 0;
         let mut pickup_fault_attempts = 0;
+        let mut card_fault_attempts = 0;
+        let mut paid_fault_attempts = 0;
+        let mut paid_reward = None;
+        let mut selector_count = 0;
+        let mut rejected_progress = 0;
         for step in steps.iter().skip(3) {
             let op = step["Opcode"].as_u64().unwrap() as u16;
             let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
             let name = step["Name"].as_str().unwrap();
             let before = read_row(&mut db, id);
             let rev_before = store.account_snapshot(&account.id).unwrap().revision;
-            let frames = if name == "entry-sql-rejected" {
+            let frames = if matches!(
+                name,
+                "entry-sql-rejected" | "free-card-sql-rejected" | "paid-card-sql-rejected"
+            ) {
+                let before_document = document(&mut db);
                 let mut probe = IdleProbe::new();
                 probe.enable();
                 let frames = peer.command(op, &body);
-                sql_fault_attempts = probe.attempts();
-                assert_eq!(sql_fault_attempts, 1);
+                let attempts = probe.attempts();
+                assert_eq!(attempts, 1);
+                if name == "entry-sql-rejected" {
+                    sql_fault_attempts = attempts;
+                } else if name == "free-card-sql-rejected" {
+                    card_fault_attempts = attempts;
+                } else {
+                    paid_fault_attempts = attempts;
+                }
                 drop(probe);
+                assert_eq!(document(&mut db), before_document);
                 frames
             } else {
                 peer.command(op, &body)
@@ -1858,6 +1972,27 @@ mod host_tcp {
                 b.effective_experience().unwrap() - a.effective_experience().unwrap()
             };
             match (op, name) {
+                (15, "selector-no-run") => {
+                    assert_eq!(require(&frames, 1, 15), require(&source_frames, 1, 15));
+                    assert_eq!(require(&frames, 0, 27), require(&source_frames, 0, 27));
+                    assert_eq!(before, after);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev_before
+                    );
+                    selector_count += 1;
+                }
+                (16, "repeat-entry-loading" | "repeat-entry-dungeon")
+                | (39, "kill-before-ready" | "stale-old-room-kill") => {
+                    assert!(source_frames.is_empty());
+                    assert!(frames.is_empty());
+                    assert_eq!(before, after);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev_before
+                    );
+                    rejected_progress += 1;
+                }
                 (16, "entry-sql-rejected") => {
                     assert_eq!(require(&frames, 1, 16), require(&source_frames, 1, 16));
                     assert_eq!(before, after);
@@ -2022,6 +2157,7 @@ mod host_tcp {
                     );
                     assert_eq!(require(&frames, 0, 37), require(&source_frames, 0, 37));
                     frozen = Some((number(168), number(164)));
+                    paid_reward = Some((number(188), number(199)));
                     let order = frames.iter().map(|f| packet_key(f)).collect::<Vec<_>>();
                     assert!(
                         order.iter().position(|v| *v == (0, 34)).unwrap()
@@ -2033,10 +2169,48 @@ mod host_tcp {
                     assert_eq!(before, after);
                 }
                 (69, "scroll") | (70, "card-layout") => assert_eq!(require(&frames, 1, op)[0], 1),
+                (71, "free-card-sql-rejected") => {
+                    assert_eq!(require(&frames, 1, 71), require(&source_frames, 1, 71));
+                    assert_eq!(before, after);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev_before
+                    );
+                }
                 (71, "free-card") => {
                     let (free, amount) = frozen.unwrap();
                     assert_eq!(require(&frames, 1, 71)[0], 1);
                     require_asset_delta(&before, &after, free, amount);
+                }
+                (71, "paid-card-sql-rejected") => {
+                    assert_eq!(require(&frames, 1, 71), require(&source_frames, 1, 71));
+                    assert_eq!(before, after);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev_before
+                    );
+                }
+                (71, "paid-card") => {
+                    let (item, cost) = paid_reward.unwrap();
+                    assert_eq!(cost, 4000);
+                    assert_eq!(require(&frames, 1, 71)[0], 1);
+                    assert_eq!(gold(&before) - gold(&after), i64::from(cost));
+                    assert_eq!(item_count(&after, item) - item_count(&before, item), 1);
+                    assert!(
+                        after.state().unwrap()["dungeon_reward_receipts"]
+                            .as_object()
+                            .unwrap()
+                            .iter()
+                            .any(|(k, v)| k.starts_with("paid-card:") && *v == true)
+                    );
+                }
+                (71, "repeat-paid-card") => {
+                    assert_eq!(require(&frames, 1, 71)[0], 1);
+                    assert_eq!(before, after);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev_before
+                    );
                 }
                 (71, "repeat-card") => {
                     assert_eq!(require(&frames, 1, 71)[0], 1);
@@ -2047,7 +2221,7 @@ mod host_tcp {
                     assert_eq!(require(&frames, 0, 23), require(&source_frames, 0, 23));
                     assert_eq!(gold(&after), gold(&before));
                 }
-                _ => panic!("unhandled dungeon5 Source command C{op}:{name}"),
+                _ => panic!("unhandled ordinary Source command C{op}:{name}"),
             }
         }
         let pickup = &family["Pickups"][0];
@@ -2083,20 +2257,32 @@ mod host_tcp {
             pickup_fault_attempts,
             family["PickupFaultAttempts"].as_u64().unwrap()
         );
+        assert_eq!(
+            card_fault_attempts,
+            family["CardFaultAttempts"].as_u64().unwrap()
+        );
+        assert_eq!(
+            paid_fault_attempts,
+            family["PaidFaultAttempts"].as_u64().unwrap()
+        );
+        if dungeon == 9 {
+            assert_eq!((selector_count, rejected_progress), (2, 4));
+        }
         drop(peer);
         host.stop();
         println!(
-            "NATIVE_ORDINARY_DUNGEON{dungeon}_TCP_PASS directory={} kills={kills} rooms={} actual-pickup=true fixed-normal=true paid-fatigue=1 repeat-kill=true repeat-clear=true repeat-card=true exit-original-position=true entry-sql-fault-attempts={sql_fault_attempts} pickup-sql-fault-attempts={pickup_fault_attempts}",
+            "NATIVE_ORDINARY_DUNGEON{dungeon}_TCP_PASS directory={} kills={kills} rooms={} actual-pickup=true fixed-normal=true paid-fatigue=1 repeat-kill=true repeat-clear=true repeat-card=true exit-original-position=true entry-sql-fault-attempts={sql_fault_attempts} pickup-sql-fault-attempts={pickup_fault_attempts} card-sql-fault-attempts={card_fault_attempts} paid-sql-fault-attempts={paid_fault_attempts} selectors-no-run={selector_count} stale-or-phase-guards={rejected_progress}",
             entries.len(),
             visited.len()
         );
     }
 
-    fn dungeon_minimum_level(dungeon: u32, minimum: u8, source_key: &str) {
+    fn dungeon_entry_denial(dungeon: u32, minimum: u8, source_key: &str, exhausted: bool) {
         let source = source();
         let game = &source["Game"];
         let low = &game["OrdinaryThreeCardNetwork"][source_key];
         assert_eq!(low["Minimum"], minimum);
+        assert_eq!(low["Exhausted"], exhausted);
         let account: AccountRecord =
             serde_json::from_value(game["InitialAccount"].clone()).unwrap();
         let origin = &low["EntrySeed"];
@@ -2139,7 +2325,10 @@ mod host_tcp {
         peer.command(35, &[194, 1, 74, 1, 2, 0, 0]);
         peer.command(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
         let before = read_row(&mut db, id);
-        assert_eq!(before.level, minimum - 1);
+        assert_eq!(before.level, if exhausted { minimum } else { minimum - 1 });
+        if exhausted {
+            assert_eq!(before.state().unwrap()["fatigue"], 0);
+        }
         let rev = store.account_snapshot(&account.id).unwrap().revision;
         let frames = peer.command(16, &[dungeon as u8, 0, 0, 0, 0]);
         let source_frames = low["Frames"]
@@ -2165,8 +2354,9 @@ mod host_tcp {
         drop(peer);
         host.stop();
         println!(
-            "NATIVE_ORDINARY_DUNGEON{dungeon}_LOW_TCP_PASS level={} min={minimum} source-feedback=true no-write=true",
-            minimum - 1
+            "NATIVE_ORDINARY_DUNGEON{dungeon}_{}_TCP_PASS level={} min={minimum} source-feedback=true no-write=true",
+            if exhausted { "FATIGUE" } else { "LOW" },
+            before.level
         );
     }
 }

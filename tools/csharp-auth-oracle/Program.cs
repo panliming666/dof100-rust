@@ -6,6 +6,7 @@ using FreshRoot;
 using MySqlConnector;
 
 if(args.Length==2&&args[0]=="--quest-midline"){await NativeQuestCompleteMidlineOracle.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--quest-late"){await NativeQuestCompleteLateOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-shared-cubes"){await NativeQuestSharedCubeOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-expanded"){await NativeQuestCompleteExpandedOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--quest-complete"){await NativeQuestCompleteOracle.Run(args[1]);return;}
@@ -20,6 +21,9 @@ if(args.Length==2&&args[0]=="--tutorial-level"){
     await NativeTutorialLevelOracle.Run(args[1]);
     return;
 }
+if(args.Length==2&&args[0]=="--skill-edit-matrix"){await NativeSkillEditMatrixOracle.Run(args[1]);return;}
+
+if(args.Length==2&&args[0]=="--skill-edit-proof"){await NativeSkillEditProofOracle.Run(args[1]);return;}
 
 if(args.Length==2&&args[0]=="--skill-edit"){
     await NativeSkillEditOracle.Run(args[1]);

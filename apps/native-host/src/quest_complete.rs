@@ -77,6 +77,23 @@ fn midline_catalog() -> Result<&'static Rewards, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
+fn late_catalog() -> Result<&'static Rewards, StoreError> {
+    static DATA: OnceLock<Result<Rewards, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let data: Rewards = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/quest-complete-late-rewards.json"
+        ))
+        .map_err(|_| invalid())?;
+        if data.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+            || data.quests.len() != 145
+        {
+            return Err(invalid());
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
 fn shared_catalog() -> Result<&'static Rewards, StoreError> {
     static DATA: OnceLock<Result<Rewards, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -259,8 +276,10 @@ fn plan(
         shared_catalog()?
     } else if catalog()?.quests.contains_key(&id) {
         catalog()?
-    } else {
+    } else if midline_catalog()?.quests.contains_key(&id) {
         midline_catalog()?
+    } else {
+        late_catalog()?
     };
     let globals = if is_shared {
         let Some(globals) = shared::updated_globals(snapshot, &row.account_id, id)? else {

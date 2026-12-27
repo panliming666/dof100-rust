@@ -47,6 +47,8 @@ pub struct NativeGameServer {
     activity_file: Option<PathBuf>,
     journey_schedule_override: Option<crate::journey_schedule::JourneySchedule>,
     peer_delivery_failures: Arc<AtomicU32>,
+    #[cfg(test)]
+    test_services: Arc<Services>,
 }
 struct Services {
     store: Arc<NativeMysqlStore>,
@@ -58,6 +60,7 @@ struct Services {
     stop: Arc<AtomicBool>,
     online: Mutex<BTreeMap<u16, u32>>,
     peer_endpoints: Mutex<BTreeMap<u32, Arc<PeerEndpoint>>>,
+    town_presence: Mutex<crate::town_presence::TownPresence>,
     peer_delivery_failures: Arc<AtomicU32>,
     /// The original dispatcher serializes commands across all game sessions.
     command_gate: Mutex<()>,
@@ -244,6 +247,7 @@ impl NativeGameServer {
             stop: Arc::clone(&stop),
             online: Mutex::new(BTreeMap::new()),
             peer_endpoints: Mutex::new(BTreeMap::new()),
+            town_presence: Mutex::new(crate::town_presence::TownPresence::default()),
             peer_delivery_failures: Arc::clone(&peer_delivery_failures),
             command_gate: Mutex::new(()),
             auction: Mutex::new(None),
@@ -252,6 +256,8 @@ impl NativeGameServer {
             journey_schedule,
             town_resume,
         });
+        #[cfg(test)]
+        let test_services = Arc::clone(&services);
         let peers = Arc::clone(&peer_counter);
         let handle = thread::spawn(move || {
             let mut clients = Vec::new();
@@ -286,6 +292,8 @@ impl NativeGameServer {
             activity_file,
             journey_schedule_override,
             peer_delivery_failures,
+            #[cfg(test)]
+            test_services,
         })
     }
     pub fn stop(mut self) {
@@ -1209,6 +1217,98 @@ fn refresh_daily_before_command(
     Ok(())
 }
 
+/// The existing native ordinary listener models only the source Legacy Epic
+/// room identity. Reward claims do not grant or switch entitlement tiers.
+fn handle_pc_reward(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    now: u64,
+) -> io::Result<()> {
+    use crate::pc_rewards::{self, PcRewardGrade};
+    let grade = PcRewardGrade::Epic;
+    let packets = if !current_town_owner(session, services)? {
+        pc_rewards::rejected_unowned(opcode)
+    } else {
+        let selected = session
+            .selected
+            .as_ref()
+            .ok_or_else(|| db(StoreError::InvalidRecord))?
+            .clone();
+        let owner = selected.account_id.clone();
+        let snapshot = services.store.account_snapshot(&owner).map_err(db)?;
+        let previous = session
+            .owner_snapshot
+            .as_ref()
+            .ok_or_else(|| db(StoreError::InvalidRecord))?;
+        let requested = crate::selection_session::RequestedRoster {
+            row: crate::selection_switch::source_selected_runtime(previous, &selected)
+                .map_err(db)?,
+            fixed_revision: session
+                .roster_authority
+                .get(&selected.id)
+                .and_then(|view| view.fixed_revision),
+        };
+        let request_now = (now / 1000) as i64;
+        let stamp_now = (services.clock.unix_millis()? / 1000) as i64;
+        let candidate =
+            pc_rewards::plan(&snapshot, &requested, grade, opcode, request_now, stamp_now)
+                .map_err(db)?;
+        let mut committed = None;
+        if let Some(grant) = candidate
+            && crate::period_inventory::calendar(request_now).day
+                == crate::period_inventory::calendar((services.clock.unix_millis()? / 1000) as i64)
+                    .day
+        {
+            match services.store.save_native_world_stage(
+                &snapshot,
+                &grant.character,
+                &grant.globals,
+                true,
+            ) {
+                Ok(prepared) => {
+                    let packets = pc_rewards::accepted(
+                        &prepared.snapshot,
+                        &grant,
+                        grade,
+                        opcode,
+                        request_now,
+                    )
+                    .map_err(db)?;
+                    session.selected = Some(prepared.character);
+                    session.adopt_roster_snapshot(&prepared.snapshot);
+                    session.owner_snapshot = Some(prepared.snapshot);
+                    committed = Some(packets);
+                }
+                Err(
+                    StoreError::Unavailable
+                    | StoreError::RevisionConflict
+                    | StoreError::InvalidRecord,
+                ) => {}
+                Err(error) => return Err(db(error)),
+            }
+        }
+        if let Some(packets) = committed {
+            packets
+        } else {
+            let latest = services.store.account_snapshot(&owner).map_err(db)?;
+            pc_rewards::rejected(&latest, selected.id, grade, opcode, request_now).map_err(db)?
+        }
+    };
+    for packet in packets {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    Ok(())
+}
+
 /// Called only while command_gate is held. Refresh the shared world revision,
 /// retaining the source Selected row and the process-wide auction cache.
 fn run_ordinary_three(
@@ -1735,8 +1835,7 @@ fn journey_publish(
         )
         .map_err(db)?;
     if let Ok(saved) = services.store.commit_journey_projection(cached, projection) {
-        *cache = Some(saved.document);
-        for packet in saved.packets {
+        saved.publish(&mut cache, &mut session.journey_shown, |packet| {
             writer.write_packet(
                 MessageKey {
                     class: packet.class,
@@ -1744,9 +1843,8 @@ fn journey_publish(
                 },
                 &packet.body,
                 packet.compressed,
-            )?;
-        }
-        session.journey_shown = saved.shown;
+            )
+        })?;
     }
     Ok(())
 }
@@ -2016,6 +2114,58 @@ fn sync_peer_binding(session: &Session, services: &Services) -> io::Result<()> {
     session.endpoint.bind(binding).map_err(db)
 }
 
+fn sync_town_presence(
+    session: &Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now: u64,
+    disconnected: bool,
+) -> io::Result<()> {
+    let runtime = &session.room_runtime;
+    let member = if !disconnected && runtime.phase == "Town" {
+        session
+            .endpoint
+            .binding()
+            .map_err(db)?
+            .map(|binding| crate::town_presence::Member {
+                binding,
+                endpoint: Arc::clone(&session.endpoint),
+                town: runtime.town,
+                area: runtime.area,
+                x: runtime.x,
+                y: runtime.y,
+                dir: runtime.dir,
+                guild: (session.scene_guild, session.scene_circle),
+                door_sent: runtime.seria_door_sent_until,
+            })
+    } else {
+        None
+    };
+    let online = services
+        .online
+        .lock()
+        .map_err(|_| io::Error::other("online session lock"))?;
+    let mut presence = services
+        .town_presence
+        .lock()
+        .map_err(|_| io::Error::other("town-view lock"))?;
+    presence.retain_online(&online);
+    drop(online);
+    let failed = presence.sync(
+        &services.store,
+        session.peer,
+        member,
+        opcode,
+        body,
+        (now / 1000) as i64,
+    )?;
+    services
+        .peer_delivery_failures
+        .fetch_add(failed, Ordering::AcqRel);
+    Ok(())
+}
+
 /// Source OtherAdventureMembers and ShareAdventureProfile for unchanged-level
 /// entry and coin material publication only. Command serialization makes validation and
 /// delivery atomic with respect to online selection/retirement.
@@ -2151,6 +2301,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     post.now,
                 )?;
                 sync_peer_binding(&session, services)?;
+                sync_town_presence(&session, services, post.opcode, &post.body, post.now, false)?;
                 drop(command_guard.take());
             }
             if services.stop.load(Ordering::Acquire) {
@@ -2164,6 +2315,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .lock()
                     .map_err(|_| io::Error::other("native command gate"))?;
                 poll_town_door(&mut writer, &mut session, services, now)?;
+                sync_peer_binding(&session, services)?;
+                sync_town_presence(&session, services, 0, &[], now, false)?;
             }
             let wait = crate::town_movement::held_wait_millis(
                 session.selected.as_ref(),
@@ -2231,7 +2384,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 (now / 1000) as i64,
             )?;
             if let Some(row) = session.selected.as_ref()
-                && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1715)
+                && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1542 | 1629 | 1715)
                 && !crate::skin_slot_unlock::matches(packet.key.opcode, &packet.body)
                 && services
                     .online
@@ -2344,6 +2497,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                     send(&mut writer, 1, 3, &[1, 0, 0, 0, 0])?;
                     break;
+                }
+                1542 | 1629 => {
+                    handle_pc_reward(&mut writer, &mut session, services, packet.key.opcode, now)?
                 }
                 469 => send(&mut writer, 0, 402, &[0])?,
                 20 => {
@@ -3421,12 +3577,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         (now / 1000) as i64,
                     )
                     .map_err(db)?;
-                    if let Some(saved) = result.saved {
-                        session.selected = Some(saved.character);
-                        session.owner_snapshot = Some(saved.snapshot.clone());
+                    if let Some(saved) = result.saved.as_ref() {
                         session.adopt_roster_snapshot(&saved.snapshot);
                     }
-                    send(&mut writer, 1, packet.key.opcode, &result.ack)?;
+                    result.publish(
+                        &mut session.selected,
+                        &mut session.owner_snapshot,
+                        &mut session.roster,
+                        |ack| send(&mut writer, 1, packet.key.opcode, ack),
+                    )?;
                 }
                 485 if packet.body.first() != Some(&1) && session.selected.is_some() => {
                     let row = session.selected.as_ref().expect("selected skill panel");
@@ -3685,6 +3844,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             row,
                             &packet.body,
                             (now / 1000) as i64,
+                            session
+                                .roster_authority
+                                .get(&row.id)
+                                .and_then(|view| view.fixed_revision),
                         )
                         .map_err(db)?
                     {
@@ -4271,7 +4434,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
     let cleanup = registered_rest_ids(&session, services)
         .and_then(|ids| leave_rest_ids(&mut session, services, &ids));
     ownership.retire();
-    result.and(remembered).and(cleanup)
+    let presence = services
+        .clock
+        .unix_millis()
+        .and_then(|now| sync_town_presence(&session, services, 0, &[], now, true));
+    result.and(remembered).and(cleanup).and(presence)
 }
 
 fn publish_roster(
@@ -4443,3 +4610,7 @@ pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
     body.extend(flags.to_le_bytes());
     Ok(body)
 }
+
+#[cfg(test)]
+#[path = "game_skill_owner_proof.rs"]
+mod game_skill_owner_proof;

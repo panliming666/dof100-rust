@@ -376,19 +376,43 @@ pub fn execute(
     selected: &CharacterRecord,
     body: &[u8],
     now: i64,
+    selected_fixed_revision: Option<i64>,
 ) -> Result<Option<PreparedSessionCommand>, StoreError> {
-    let Some(mut next) = plan(selected, body, now, &mut TrustedLootRandom)? else {
+    if request_slot(body).is_none() {
         return Ok(None);
-    };
+    }
     let snapshot = store.account_snapshot(&selected.account_id)?;
     let Some(physical) = snapshot.characters.iter().find(|r| r.id == selected.id) else {
         return Ok(None);
     };
-    // Source CommitCharacterState compares the exact old state JSON, not just
-    // semantic JSON equality. The store's world/row CAS closes a concurrent race.
-    if physical.state_json != selected.state_json {
+    // Hosted sessions maintain the physical row and the separate source
+    // logical fixed-material authority. Direct C# oracle rows may already be
+    // projected. Never synthesize a fresh hidden revision for an old peer.
+    let runtime = if selected.state_json == physical.state_json {
+        crate::selection_switch::source_selected_runtime(&snapshot, selected)?
+    } else {
+        selected.clone()
+    };
+    let Some(mut next) = plan(&runtime, body, now, &mut TrustedLootRandom)? else {
+        return Ok(None);
+    };
+    if crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?
+        != selected_fixed_revision
+    {
         return Ok(None);
     }
+    // The original CommitCharacterState compares exact old bytes, not merely
+    // JSON equality. The authority view strips only verified fixed rows.
+    let selected_physical =
+        match crate::selection_switch::source_selected_physical(&snapshot, &runtime) {
+            Ok(row) => row,
+            Err(StoreError::InvalidRecord) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+    if physical.state_json != selected_physical.state_json {
+        return Ok(None);
+    }
+    next = crate::selection_switch::source_selected_physical(&snapshot, &next)?;
     next = crate::selection_switch::commit_projection(&snapshot, physical, &next, now)?;
     let mut prepared =
         match store.save_native_world_stage(&snapshot, &next, &snapshot.globals, true) {
