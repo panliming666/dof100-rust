@@ -153,6 +153,9 @@ jobs:
           if os.environ['PROFILE'] == 'selection':
               warm = game['SelectionWarm']
               assert warm['SourceCommit'] == os.environ['SOURCE_COMMIT']
+              names = warm['NameAvailabilityTcpCase']
+              coverage.update(name_availability_frames=sum(len(op.get('Responses', [])) for op in names['Operations']), name_availability_probes=sum('Probe' in op for op in names['Operations']), name_availability_checkpoints=sum(op['Kind']=='checkpoint' for op in names['Operations']))
+              assert coverage['name_availability_frames'] > 200 and coverage['name_availability_probes']==13 and coverage['name_availability_checkpoints']>=30
               transport = game['SelectionTransport']
               assert transport['SourceCommit'] == os.environ['SOURCE_COMMIT']
               coverage.update(warm_source_commit=warm['SourceCommit'], warm_main_cases=len(warm['Cases']), warm_other_cases=len(warm['OtherCases']), warm_stale_cases=len(warm['StaleCases']), warm_positive_cases=len(warm['PositiveCases']), warm_header_cases=len(warm['HeaderCases']), warm_total_cases=len(warm['Cases']) + len(warm['OtherCases']) + len(warm['StaleCases']) + len(warm['PositiveCases']) + len(warm['HeaderCases']), selection_transport_cases=len(transport['Cases']))
@@ -342,6 +345,7 @@ jobs:
               parity selection_session_transaction actual_csharp_selection_cold_arad_native_tcp selection-arad-cold-tcp NATIVE_SELECTION_ARAD_COLD_TCP_CSHARP_PASS CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_cold_arad_clean_relogin_tcp selection-arad-cold-clean-relogin-tcp NATIVE_SELECTION_ARAD_COLD_CLEAN_RELOGIN_TCP_CSHARP_PASS CSHARP_SELECTION_ARAD_COLD_CLEAN_RELOGIN_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_early_roster_wait_tcp selection-login-wait-tcp NATIVE_SELECTION_LOGIN_WAIT_TCP_CSHARP_PASS CSHARP_SELECTION_LOGIN_WAIT_TCP_SOURCE_PASS
+              parity selection_session_transaction name_availability_tcp::actual_csharp_name_availability_native_tcp selection-name-availability-tcp NATIVE_NAME_AVAILABILITY_CSHARP_TCP_PASS CSHARP_NAME_AVAILABILITY_TCP_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_login_replay_race_tcp selection-login-race-tcp NATIVE_SELECTION_LOGIN_REPLAY_RACE_TCP_CSHARP_PASS CSHARP_SELECTION_LOGIN_REPLAY_RACE_TCP_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_unique_online_owner_tcp selection-online-owner-tcp NATIVE_SELECTION_ONLINE_OWNER_TCP_CSHARP_PASS CSHARP_SELECTION_ONLINE_OWNER_TCP_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_cross_role_native_tcp selection-cross-role-tcp NATIVE_SELECTION_CROSS_ROLE_TCP_CSHARP_PASS CSHARP_SELECTION_CROSS_ROLE_TCP_SOURCE_PASS

@@ -18,6 +18,8 @@ use dof100_native_host::{
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::Value;
 use std::{cell::Cell, io::Read};
+#[path = "support/name_availability_tcp.rs"]
+mod name_availability_tcp;
 #[path = "selection_packets.rs"]
 mod packet_support;
 #[path = "support/selection_fault_tcp.rs"]
