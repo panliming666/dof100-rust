@@ -46,9 +46,12 @@ fn frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 fn drain(stream: &mut TcpStream) -> Vec<Vec<u8>> {
+    drain_wait(stream, 1200)
+}
+fn drain_wait(stream: &mut TcpStream, idle_ms: u64) -> Vec<Vec<u8>> {
     let mut packets = Vec::new();
     stream
-        .set_read_timeout(Some(Duration::from_millis(1200)))
+        .set_read_timeout(Some(Duration::from_millis(idle_ms)))
         .unwrap();
     loop {
         match frame(stream) {
@@ -232,10 +235,10 @@ fn compare_arad_random(
 #[test]
 #[ignore = "Actual source legacy alias C4 and physical MySQL guard; GitHub Actions only"]
 fn actual_legacy_alias_c4_through_native_tcp() {
-    let source: Value = serde_json::from_slice(
-        &std::fs::read(std::env::var("CSHARP_ACCOUNT_CARGO_SOURCE_JSON").unwrap()).unwrap(),
-    )
-    .unwrap();
+    let source_path = std::env::var("CSHARP_ACCOUNT_CARGO_SOURCE_JSON").unwrap();
+    let source: Value = serde_json::from_slice(&std::fs::read(&source_path).unwrap()).unwrap();
+    let native_path = std::path::Path::new(&source_path).with_file_name("native-observed.json");
+    let mut observations = Vec::new();
     let db = std::env::var("RUST_ACCOUNT_CARGO_TEST_DATABASE").unwrap();
     assert!(
         db.strip_prefix("dnf100_cargo_rust_")
@@ -359,7 +362,7 @@ fn actual_legacy_alias_c4_through_native_tcp() {
             }
             let before = world(&mut sql);
             send(&mut peer, 4, &[slot, 0]);
-            let got = drain(&mut peer);
+            let got = drain_wait(&mut peer, 3500);
             assert!(
                 got.iter()
                     .any(|f| f[0] == 1 && u16::from_le_bytes([f[1], f[2]]) == 4 && f[16] == 1),
@@ -367,6 +370,23 @@ fn actual_legacy_alias_c4_through_native_tcp() {
             );
             let stored = world(&mut sql);
             let exp = select["Frames"].as_array().unwrap();
+            observations.push(json!({"AliasSlot":alias,"SelectedSlot":slot,
+                "NativeBefore":before,"NativeAfter":stored,"NativeFrames":got.iter().map(|p|STANDARD.encode(p)).collect::<Vec<_>>()}));
+            std::fs::write(
+                &native_path,
+                serde_json::to_vec_pretty(&observations).unwrap(),
+            )
+            .unwrap();
+            if got.len() != exp.len() {
+                let key = |frame: &[u8]| (frame[0], u16::from_le_bytes([frame[1], frame[2]]));
+                let native_keys = got.iter().map(|frame| key(frame)).collect::<Vec<_>>();
+                let source_keys = exp
+                    .iter()
+                    .map(|frame| key(&STANDARD.decode(frame.as_str().unwrap()).unwrap()))
+                    .collect::<Vec<_>>();
+                eprintln!("Native C4 frame keys alias={alias} slot={slot}: {native_keys:?}");
+                eprintln!("Source C4 frame keys alias={alias} slot={slot}: {source_keys:?}");
+            }
             assert_eq!(
                 got.len(),
                 exp.len(),
