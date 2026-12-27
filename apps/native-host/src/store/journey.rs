@@ -2,8 +2,10 @@
 //! world revision or compare/save the already committed pickup character.
 use super::{CharacterRecord, NativeMysqlStore, StoreError};
 use crate::journey::{
-    JourneyChange, JourneyContext, JourneyFact, JourneyView, NativeJourneyCatalog,
+    JourneyChange, JourneyContext, JourneyFact, JourneyProjection, JourneyView,
+    NativeJourneyCatalog,
 };
+use crate::town_entry::EntryPacket;
 use mysql::{TxOpts, params, prelude::Queryable};
 use serde_json::Value;
 
@@ -16,6 +18,12 @@ pub struct JourneyDocument {
 pub struct PreparedJourney {
     pub document: JourneyDocument,
     pub shown: Option<JourneyView>,
+}
+pub struct PreparedJourneyProjection {
+    pub document: JourneyDocument,
+    pub packets: Vec<EntryPacket>,
+    pub shown: Option<JourneyView>,
+    pub wrote: bool,
 }
 impl NativeMysqlStore {
     /// Load once under the caller's auction-cache gate. Preserve this version
@@ -49,7 +57,37 @@ impl NativeMysqlStore {
         expected: &JourneyDocument,
         change: JourneyChange,
     ) -> Result<PreparedJourney, StoreError> {
-        if !change.document.is_object() {
+        let document = self.commit_journey_payload(expected, change.document)?;
+        Ok(PreparedJourney {
+            document,
+            shown: change.shown,
+        })
+    }
+    /// A publisher must clear Shown before this boundary. On Err, suppress
+    /// its pending UI batch; an earlier rollover-login commit stays durable.
+    pub fn commit_journey_projection(
+        &self,
+        expected: &JourneyDocument,
+        projection: JourneyProjection,
+    ) -> Result<PreparedJourneyProjection, StoreError> {
+        let wrote = projection.change.is_some();
+        let document = match projection.change {
+            Some(document) => self.commit_journey_payload(expected, document)?,
+            None => expected.clone(),
+        };
+        Ok(PreparedJourneyProjection {
+            document,
+            packets: projection.packets,
+            shown: projection.shown,
+            wrote,
+        })
+    }
+    fn commit_journey_payload(
+        &self,
+        expected: &JourneyDocument,
+        document: Value,
+    ) -> Result<JourneyDocument, StoreError> {
+        if !document.is_object() {
             return Err(StoreError::InvalidRecord);
         }
         // Source signed-BIGINT addition fails its SQL update at this boundary.
@@ -61,7 +99,7 @@ impl NativeMysqlStore {
         let mut tx = sql
             .start_transaction(TxOpts::default())
             .map_err(|_| StoreError::Unavailable)?;
-        let payload = change.document.to_string();
+        let payload = document.to_string();
         if expected.revision == 0 {
             tx.exec_drop("INSERT INTO cn100_documents(document_key,revision,payload) VALUES('auction-mailbox',1,:payload)",params!{"payload"=>&payload}).map_err(|error|match error{mysql::Error::MySqlError(error)if error.code==1062=>StoreError::RevisionConflict,_=>StoreError::Unavailable})?;
         } else {
@@ -71,12 +109,9 @@ impl NativeMysqlStore {
             }
         }
         tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
-        Ok(PreparedJourney {
-            document: JourneyDocument {
-                revision: next,
-                document: Some(change.document),
-            },
-            shown: change.shown,
+        Ok(JourneyDocument {
+            revision: next,
+            document: Some(document),
         })
     }
     /// Convenience for a caller whose typed document was already loaded. For
