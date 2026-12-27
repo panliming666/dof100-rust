@@ -166,12 +166,21 @@ var initial=Snapshot();long tcpNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 var server=new GameServer(config,store,log,new AuthPending());using var wire1=new MemoryStream();using var wire2=new MemoryStream();var first=Session(wire1,null,true,"CharacterList");var second=Session(wire2,null,true,"CharacterList");
 byte[] Area(uint town,byte area,ushort x,ushort y){var b=new byte[20];BitConverter.GetBytes(town).CopyTo(b,0);b[4]=area;BitConverter.GetBytes(x).CopyTo(b,5);BitConverter.GetBytes(y).CopyTo(b,7);b[9]=5;return b;}
 async Task Select(GameSession actor,MemoryStream wire,byte index){var f=await Dispatch(server,actor,wire,4,[index,0]);if(actor.Selected?.Id!=(index==0?role.Id:sibling.Id)||!f.Any(v=>v[0]==1&&BitConverter.ToUInt16(v,1)==4&&v[16]==1))throw new InvalidOperationException("Actual original C4");}
-await Select(first,wire1,0);await Select(second,wire2,1);
+var syncTown=typeof(GameServer).GetMethod("SyncTownPresenceAsync",Private)!;
+async Task Sync(GameSession actor,ushort op,byte[] body)=>await(Task)syncTown.Invoke(server,[actor,op,body,false])!;
+void Clear(MemoryStream wire){wire.SetLength(0);wire.Position=0;}
+await Select(first,wire1,0);await Sync(first,4,[0,0]);Clear(wire1);
+await Select(second,wire2,1);await Sync(second,4,[1,0]);Clear(wire2);
 var tcp=new List<object>();
 async Task Step(string peer,GameSession actor,MemoryStream wire,ushort op,byte[] body,bool compare=true){
-    var before=Snapshot();var frames=await Dispatch(server,actor,wire,op,body);
+    // The original network loop completes scene synchronization separately.
+    // Preserve any earlier cross-session frames as their own receipt, not
+    // as if they were caused by the next sale.
+    var pending=await Prefix(wire);Clear(wire);
+    var before=Snapshot();await Dispatch(server,actor,wire,op,body);await Sync(actor,op,body);
+    var frames=await Prefix(wire);Clear(wire);
     if(op==36){if(actor.Town!=BitConverter.ToUInt32(body)||actor.Area!=body[4])throw new InvalidOperationException("Original C36 location");frames=[];}
-    tcp.Add(new{Peer=peer,Opcode=op,Body=body,Frames=frames,Before=before,After=Snapshot(),Compare=compare});
+    tcp.Add(new{Peer=peer,Opcode=op,Body=body,Pending=pending,Frames=frames,Before=before,After=Snapshot(),Compare=compare});
 }
 await Step("First",first,wire1,22,Sale(121));
 await Step("First",first,wire1,36,Area(54,0,863,82),false);
@@ -189,10 +198,10 @@ await Step("First",first,wire1,707,Npc(609));
 var beforeConcurrent=Snapshot();
 var race=await Task.WhenAll(Task.Run(()=>Dispatch(server,first,wire1,22,Sale(121,40))),Task.Run(()=>Dispatch(server,second,wire2,22,Sale(121,40))));
 int wins=race.Count(f=>f.Length==2&&f[0][16]==1);if(wins!=1||race.Count(f=>f.Length==3&&f[0][16]==0)!=1||store.TerraniumUsage(store.FindCharacter(role.Id)!).Sold!=70)throw new InvalidOperationException("Original concurrent daily cap");
-var afterConcurrent=Snapshot();
+var afterConcurrent=Snapshot();Clear(wire1);Clear(wire2);
 await Step("First",first,wire1,707,Npc(609),false);
 await Step("First",first,wire1,22,Sale(121,11),false);
-await Dispatch(server,first,wire1,7,[]);await Select(first,wire1,0);
+await Dispatch(server,first,wire1,7,[]);await Sync(first,7,[]);await Select(first,wire1,0);await Sync(first,4,[0,0]);Clear(wire1);
 await Step("Relog",first,wire1,22,Sale(121,1),false);
 File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,BeforeConcurrent=beforeConcurrent,AfterConcurrent=afterConcurrent,Race=race,Today=today}));
 Console.WriteLine($"CSHARP_TERRANIUM_SALE_PASS cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} raceWins={wins}");

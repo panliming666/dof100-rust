@@ -194,7 +194,22 @@ fn compare_packets(actual: &[crate::town_entry::EntryPacket], expected: &Value, 
 
 fn actual_packets(actual: &[Vec<u8>], expected: &Value, name: &str) {
     let expected = expected.as_array().unwrap();
-    assert_eq!(actual.len(), expected.len(), "{name}: number of frames");
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "{name}: number of frames actual={:?} source={:?}",
+        actual
+            .iter()
+            .map(|f| (f[0], u16::from_le_bytes([f[1], f[2]])))
+            .collect::<Vec<_>>(),
+        expected
+            .iter()
+            .map(|v| {
+                let f = decode(v);
+                (f[0], u16::from_le_bytes([f[1], f[2]]))
+            })
+            .collect::<Vec<_>>()
+    );
     for (got, exp) in actual.iter().zip(expected) {
         let exp = decode(exp);
         assert_eq!(&got[..7], &exp[..7], "{name}: header");
@@ -523,11 +538,24 @@ fn actual_csharp_terranium_sale_tcp() {
                     .any(|f| f[..3] == [1, 4, 0] && f[16] == 1)
             );
         }
+        // Source captured any earlier cross-session frames independently.
+        // Drain at the existing barrier and compare, never hide an extra
+        // sale response or unsolicited activity packet.
+        let pending = barrier(wire, seq);
+        actual_packets(
+            &pending,
+            &step["Pending"],
+            &format!("step {index} {peer} pre-command"),
+        );
         let before = physical(&mut sql);
         request(wire, seq, code, &decode(&step["Body"]));
         let frames = barrier(wire, seq);
         if code != 36 {
-            actual_packets(&frames, &step["Frames"], peer);
+            actual_packets(
+                &frames,
+                &step["Frames"],
+                &format!("step {index} {peer} C{code}"),
+            );
         }
         if index < 11 && step["Compare"].as_bool().unwrap() {
             compare(&mut sql, &step["After"], peer);
