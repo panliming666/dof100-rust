@@ -1,7 +1,7 @@
 name: Native account cargo source parity
 on:
   push:
-    branches: ['feat/prd-m2-account-cargo', 'integration/prd-wave2-candidate-*', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-m2-account-cargo', 'feat/prd-r101-r102-capacity-authority', 'integration/prd-wave2-candidate-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-account-cargo-oracle/**'
@@ -69,9 +69,11 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_ACCOUNT_CARGO_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/account-cargo/source.json"
           dotnet run --project tools/csharp-account-cargo-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ACCOUNT_CARGO_SOURCE_JSON" 2>&1 | tee artifacts/account-cargo/source.log
-          grep -q 'CSHARP_ACCOUNT_CARGO_SOURCE_PASS cases=15' artifacts/account-cargo/source.log
+          grep -q 'CSHARP_ACCOUNT_CARGO_SOURCE_PASS cases=26 transport=8 concurrent=2' artifacts/account-cargo/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo_commands actual_csharp_account_cargo_capacity_through_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/account-cargo/rust.log
           grep -q 'NATIVE_ACCOUNT_CARGO_TCP_CSHARP_PASS' artifacts/account-cargo/rust.log
+          grep -q 'NATIVE_ACCOUNT_CARGO_SOURCE_TRANSPORT_PASS cases=8' artifacts/account-cargo/rust.log
+          grep -q 'NATIVE_ACCOUNT_CARGO_CONCURRENT_CSHARP_PASS cases=2' artifacts/account-cargo/rust.log
           grep -q 'test result: ok. 1 passed' artifacts/account-cargo/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

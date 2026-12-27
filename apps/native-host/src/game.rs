@@ -2487,28 +2487,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let result = crate::account_cargo::execute_capacity(
                         &services.store,
                         session.selected.as_ref(),
-                        session.owner_snapshot.as_ref(),
+                        session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id)),
                         &session.room_runtime.phase,
                         packet.key.opcode,
                         &packet.body,
                         (now / 1000) as i64,
                     )
                     .map_err(db)?;
-                    if let Some(saved) = result.prepared {
-                        session.selected = Some(saved.character);
-                        session.owner_snapshot = Some(saved.snapshot.clone());
-                        session.adopt_roster_snapshot(&saved.snapshot);
-                    }
-                    for response in result.packets {
-                        writer.write_packet(
-                            MessageKey {
-                                class: response.class,
-                                opcode: response.opcode,
-                            },
-                            &response.body,
-                            response.compressed,
-                        )?;
-                    }
+                    crate::account_cargo::publish_capacity(
+                        result,
+                        |saved| {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        },
+                        |response| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: response.class,
+                                    opcode: response.opcode,
+                                },
+                                &response.body,
+                                response.compressed,
+                            )
+                        },
+                    )?;
                 }
                 64 => {
                     if let Some(result) = crate::personal_cargo_expansion::execute(

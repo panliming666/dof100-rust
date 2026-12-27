@@ -290,7 +290,7 @@ pub struct CapacityResult {
 pub fn execute_capacity(
     store: &crate::store::NativeMysqlStore,
     selected: Option<&CharacterRecord>,
-    cached: Option<&NativeAccountSnapshot>,
+    requested: Option<&crate::selection_session::RequestedRoster>,
     phase: &str,
     opcode: u16,
     body: &[u8],
@@ -317,18 +317,13 @@ pub fn execute_capacity(
     let Some(row) = snapshot.characters.iter().find(|r| *r == selected) else {
         return Ok(reject());
     };
-    // A stale role must not authorize another character's newly changed fixed
-    // material balance. The world CAS still independently guards the actual save.
-    let capacity = account_snapshot(&snapshot.globals, &row.account_id)?["Capacity"].as_i64();
-    if opcode == 306 && matches!(capacity, Some(16 | 24)) {
-        let Some(cached) = cached.filter(|c| c.account.id == row.account_id) else {
-            return Ok(reject());
-        };
-        if cached.globals["AccountFixedMaterials"][&row.account_id]
-            != snapshot.globals["AccountFixedMaterials"][&row.account_id]
-        {
-            return Ok(reject());
-        }
+    // C# Selected includes a hidden fixed-material version, even for
+    // gold-only capacity changes. Never re-authorize from fresh SQL alone.
+    let current = crate::selection_session::RequestedRoster::from_physical(&snapshot, row)?;
+    if !requested
+        .is_some_and(|old| old.fixed_revision == current.fixed_revision && old.row == current.row)
+    {
+        return Ok(reject());
     }
     let plan = match plan_capacity(&snapshot, row, opcode, now) {
         Ok(Some(plan)) => plan,
@@ -350,4 +345,18 @@ pub fn execute_capacity(
             packet(0, 13, cargo),
         ],
     })
+}
+
+pub fn publish_capacity<E>(
+    result: CapacityResult,
+    adopt: impl FnOnce(crate::store::PreparedSessionCommand),
+    mut send: impl FnMut(crate::town_entry::EntryPacket) -> Result<(), E>,
+) -> Result<(), E> {
+    if let Some(saved) = result.prepared {
+        adopt(saved);
+    }
+    for packet in result.packets {
+        send(packet)?;
+    }
+    Ok(())
 }
