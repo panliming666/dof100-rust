@@ -242,6 +242,13 @@ jobs:
               assert [case['Stage'] for case in native_transport]==['Ack','Select','Area','Adventure','Details','AfterMail','Ready']
               assert all(sum(op['Kind']=='transport-close' for op in case['Operations'])==1 and sum(op['Kind']=='restart-host' for op in case['Operations'])==1 and sum(op['Kind']=='checkpoint' for op in case['Operations'])==5 for case in native_transport)
               coverage['native_selection_transport_host_cases']=len(native_transport)
+              shop = game['SelectionTransport']['ShopCloseCases']
+              assert [case['Stage'] for case in shop]==['ShopCloseNormal','Wallet','AfterQuest']
+              assert [sum(op['Kind']=='checkpoint' for op in case['Operations']) for case in shop]==[23,12,12]
+              assert [sum(op['Kind']=='transport-close' for op in case['Operations']) for case in shop]==[0,1,1]
+              assert all(sum(op['Kind']=='restart-host' for op in case['Operations'])==1 for case in shop)
+              coverage['shop_close_native_cases']=len(shop)
+
               daily = game['DailySession']
               assert daily['SourceCommit'] == os.environ['SOURCE_COMMIT']
               assert isinstance(daily['Cases'], list) and daily['Cases']
@@ -309,7 +316,7 @@ jobs:
             printf '%s\t%s\t%s\t%s\n' "$target" "$case_name" "$marker" "$source_marker" >> "$evidence/targets.tsv"
             if ! grep -F "$source_marker" "$evidence/source.log"; then parity_failures=1; fi
             local cargo_test_target=(--test "$target")
-            if [[ "$target" == selection_session_transaction && "$case_name" == selection_native_transport_test::actual_csharp_selection_transport_host_tcp ]]; then
+            if [[ "$target" == selection_session_transaction && ( "$case_name" == selection_native_transport_test::actual_csharp_selection_transport_host_tcp || "$case_name" == selection_native_transport_test::actual_csharp_shop_close_native_tcp ) ]]; then
               cargo_test_target=(--lib)
             fi
             if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline "${cargo_test_target[@]}" \
@@ -407,7 +414,12 @@ jobs:
               parity selection_allowance actual_csharp_selection_room_and_diamond_allowance_ledgers selection-allowance NATIVE_SELECTION_ALLOWANCE_CSHARP_PASS CSHARP_SELECTION_ALLOWANCE_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_complete_catalogue selection-sync-catalogue NATIVE_SELECTION_SYNC_CATALOGUE_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_physical_plan_and_commit_boundary selection-sync NATIVE_SELECTION_SYNC_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
-              test "$parity_count" = 51
+              parity selection_session_transaction selection_native_transport_test::actual_csharp_shop_close_native_tcp shop-close-host-tcp NATIVE_SHOP_CLOSE_CSHARP_PASS CSHARP_SHOP_CLOSE_SOURCE_PASS
+              for stage in normal Wallet AfterQuest; do
+                if ! grep -F "NATIVE_SHOP_CLOSE_CSHARP_PASS mode=$stage frames=" "$evidence/shop-close-host-tcp.log"; then parity_failures=1; fi
+                if ! grep -F "CSHARP_SHOP_CLOSE_SOURCE_PASS mode=$stage positive-wallet=" "$evidence/source.log"; then parity_failures=1; fi
+              done
+              test "$parity_count" = 52
               ;;
             combat)
               parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS

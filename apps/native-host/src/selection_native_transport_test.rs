@@ -586,3 +586,311 @@ fn equal(actual: &CharacterRecord, expected: &CharacterRecord, label: &str) {
     metadata.state_json = actual.state_json.clone();
     assert_eq!(actual, &metadata, "complete role metadata {label}");
 }
+
+struct ShopFixtureCleanup {
+    sql: Conn,
+    done: bool,
+}
+impl ShopFixtureCleanup {
+    fn clean(&mut self) -> Result<(), mysql::Error> {
+        for statement in [
+            "DROP TRIGGER IF EXISTS shop_close_world",
+            "DROP TABLE IF EXISTS shop_close_audit",
+        ] {
+            self.sql.query_drop(statement)?;
+        }
+        self.done = true;
+        Ok(())
+    }
+}
+impl Drop for ShopFixtureCleanup {
+    fn drop(&mut self) {
+        fault_injector::reset();
+        if !self.done
+            && let Err(error) = self.clean()
+        {
+            eprintln!("shop close fixture cleanup: {error}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "original C63 positive wallet, actual non-Town/owner/length/ready and socket write faults; Actions only"]
+fn actual_csharp_shop_close_native_tcp() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let family = &source["Game"]["SelectionTransport"];
+    assert_eq!(
+        family["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    let cases = family["ShopCloseCases"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    for case in cases {
+        run_shop_close(case);
+    }
+}
+fn run_shop_close(case: &Value) {
+    let stage = case["Stage"].as_str().unwrap();
+    let normal = stage == "ShopCloseNormal";
+    let id = case["TargetId"].as_u64().unwrap() as u16;
+    let (store, mut sql) = database();
+    let mut cleanup = ShopFixtureCleanup {
+        sql: database().1,
+        done: false,
+    };
+    let (initial, initial_rows) = seed(&mut sql, case);
+    let owner = initial.account.id;
+    let mut store = Arc::new(store);
+    let clock = Arc::new(Clock {
+        now: AtomicU64::new(0),
+        tick: AtomicI64::new(0),
+    });
+    let start = |store: Arc<NativeMysqlStore>| {
+        let pending = Arc::new(PendingLogins::default());
+        let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let auth_address = auth_listener.local_addr().unwrap();
+        let auth = AuthHttpServer::start_with_clock(
+            auth_listener,
+            Arc::new(AuthService::new(Arc::clone(&store), Arc::clone(&pending))),
+            clock.clone(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let game = NativeGameServer::start_with_clock(
+            listener,
+            store,
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock.clone(),
+        )
+        .unwrap();
+        (auth, auth_address, game, address)
+    };
+    let (mut auth, mut auth_address, mut game, mut address) = start(Arc::clone(&store));
+    let mut connection: Option<TcpStream> = None;
+    let mut suspended: Option<TcpStream> = None;
+    let mut owner_swaps = 0;
+    let mut compared = 0usize;
+    let mut selections = 0;
+    let mut exits = 0;
+    let mut checkpoints = 0;
+    let mut restarts = 0;
+    let mut closed_faults = 0;
+    let mut attempted: Option<Vec<u8>> = None;
+    let mut observed_error = None;
+    let mut published_prefix = 0;
+    let operations = case["Operations"].as_array().unwrap();
+    for (index, op) in operations.iter().enumerate() {
+        clock.now.store(
+            original_mail_clock(operations, index, stage, &owner, id),
+            Ordering::SeqCst,
+        );
+        clock
+            .tick
+            .store(op["Tick"].as_i64().unwrap(), Ordering::SeqCst);
+        match op["Kind"].as_str().unwrap() {
+            "http" => assert_eq!(
+                http(auth_address, &bytes(&op["Body"])),
+                bytes(&op["Response"])
+            ),
+            "connect" => {
+                let mut stream = connect(address);
+                compared += compare(&mut stream, &op["Responses"], stage, index);
+                connection = Some(stream);
+            }
+            "send" | "exchange" | "transport-close" => {
+                let stream = connection.as_mut().unwrap();
+                let request = bytes(&op["Request"]);
+                if op["Kind"] == "transport-close" {
+                    assert!(attempted.is_none());
+                    assert_eq!(op["EntryQuestSyncPending"], stage == "Wallet");
+                    let expected = bytes(&op["AttemptedFrame"]);
+                    let prefix = op["Responses"].as_array().unwrap().len();
+                    fault_injector::arm(
+                        stream.local_addr().unwrap(),
+                        prefix,
+                        dof100_wire::MessageKey {
+                            class: expected[0],
+                            opcode: u16::from_le_bytes(expected[1..3].try_into().unwrap()),
+                        },
+                        expected[15] == 1,
+                    );
+                    published_prefix = prefix;
+                    attempted = Some(expected);
+                }
+                for part in request.chunks(3) {
+                    stream.write_all(part).unwrap();
+                }
+                if request[..3] == [1, 4, 0] {
+                    selections += 1;
+                }
+                if op["Responses"].is_array() {
+                    compared += compare(stream, &op["Responses"], stage, index);
+                }
+                if op["Kind"] == "transport-close" {
+                    closed(stream, stage);
+                    connection = None;
+                    closed_faults += 1;
+                } else if request[..3] == [1, 3, 0] {
+                    closed(stream, stage);
+                    connection = None;
+                    exits += 1;
+                }
+            }
+            "suspend-connection" => {
+                assert!(connection.is_some() && suspended.is_none());
+                suspended = connection.take();
+            }
+            "owner-swap" => {
+                assert!(connection.is_some() && suspended.is_some());
+                std::mem::swap(&mut connection, &mut suspended);
+                owner_swaps += 1;
+            }
+            "resume-connection" => {
+                assert!(connection.is_none() && suspended.is_some());
+                connection = suspended.take();
+            }
+            "audit-on" => {
+                sql.query_drop("CREATE TABLE shop_close_audit (ordinal_value BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,revision BIGINT NOT NULL,globals_json LONGTEXT NOT NULL,role_json LONGTEXT NOT NULL) ENGINE=InnoDB").unwrap();
+                sql.query_drop(format!("CREATE TRIGGER shop_close_world AFTER UPDATE ON cn100_world FOR EACH ROW INSERT INTO shop_close_audit(revision,globals_json,role_json) SELECT NEW.revision,NEW.globals_json,snapshot_json FROM cn100_characters WHERE character_id={id}")).unwrap();
+            }
+            "restart-host" => {
+                assert!(connection.is_none());
+                auth.stop();
+                game.stop();
+                if let Some(expected) = attempted.as_ref() {
+                    let (error, actual) = fault_injector::finish();
+                    assert!(matches!(
+                        error,
+                        io::ErrorKind::BrokenPipe
+                            | io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::ConnectionReset
+                    ));
+                    compare_frame(
+                        actual,
+                        expected,
+                        &format!("actual rejected C63 attempted frame {stage}"),
+                    );
+                    observed_error = Some(error);
+                } else {
+                    assert!(normal);
+                }
+                store = Arc::new(database().0);
+                (auth, auth_address, game, address) = start(Arc::clone(&store));
+                restarts += 1;
+            }
+            "checkpoint" => {
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                let label = op["Label"].as_str().unwrap();
+                assert_eq!(
+                    snapshot.revision,
+                    op["Revision"].as_i64().unwrap(),
+                    "{stage} {label} actual revision"
+                );
+                assert_eq!(
+                    snapshot.globals, op["Globals"],
+                    "{stage} {label} actual globals"
+                );
+                let raw: Vec<String> = sql
+                    .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value")
+                    .unwrap();
+                let rows: Vec<CharacterRecord> = raw
+                    .iter()
+                    .map(|r| serde_json::from_str(r).unwrap())
+                    .collect();
+                let expected: Vec<CharacterRecord> =
+                    serde_json::from_value(op["Rows"].clone()).unwrap();
+                assert_eq!(rows.len(), expected.len());
+                for (row, expected) in rows.iter().zip(&expected) {
+                    equal(row, expected, &format!("{stage} {label} physical row"));
+                }
+                if snapshot.revision == initial.revision {
+                    assert_eq!(
+                        rows, initial_rows,
+                        "{stage} zero-write raw physical source state"
+                    );
+                }
+                let docs:Vec<(String,i64,String)>=sql.query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key").unwrap();
+                let docs:Vec<Value>=docs.into_iter().map(|(key, revision, raw)|serde_json::json!({"Key":key,"Revision":revision,"Payload":serde_json::from_str::<Value>(&raw).unwrap()})).collect();
+                assert_eq!(
+                    Value::Array(docs),
+                    op["Documents"],
+                    "{stage} {label} actual document boundary"
+                );
+                let saves:Vec<(i64,String,String)>=sql.query("SELECT revision,globals_json,role_json FROM shop_close_audit ORDER BY ordinal_value").unwrap();
+                let source_saves = op["WorldSaves"].as_array().unwrap();
+                assert_eq!(
+                    saves.len(),
+                    source_saves.len(),
+                    "{stage} {label} actual independent committed stages"
+                );
+                for ((revision, globals, row), source) in saves.into_iter().zip(source_saves) {
+                    assert_eq!(revision, source["Revision"].as_i64().unwrap());
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&globals).unwrap(),
+                        source["Globals"]
+                    );
+                    equal(
+                        &serde_json::from_str::<CharacterRecord>(&row).unwrap(),
+                        &serde_json::from_value::<CharacterRecord>(source["Row"].clone()).unwrap(),
+                        &format!("{stage} {label} source independent save"),
+                    );
+                }
+                checkpoints += 1;
+            }
+            kind => panic!("unexpected actual native C4 fault stage operation {kind}"),
+        }
+    }
+    assert_eq!(selections, if normal { 3 } else { 2 });
+    assert_eq!(checkpoints, if normal { 23 } else { 12 });
+    assert_eq!(restarts, 1);
+    assert_eq!(owner_swaps, if normal { 2 } else { 0 });
+    assert_eq!(closed_faults, usize::from(!normal));
+    assert_eq!(exits, if normal { 3 } else { 1 });
+    assert!(connection.is_none() && suspended.is_none());
+    assert_eq!(attempted.is_some(), !normal);
+    assert_eq!(observed_error.is_some(), !normal);
+    assert_eq!(
+        published_prefix,
+        if normal {
+            0
+        } else if stage == "Wallet" {
+            1
+        } else {
+            6
+        }
+    );
+    let snapshot = store.account_snapshot(&owner).unwrap();
+    assert_eq!(snapshot.revision, case["AfterRevision"].as_i64().unwrap());
+    assert_eq!(snapshot.globals, case["AfterGlobals"]);
+    let raw: Vec<String> = sql
+        .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value")
+        .unwrap();
+    let rows: Vec<CharacterRecord> = raw
+        .iter()
+        .map(|r| serde_json::from_str(r).unwrap())
+        .collect();
+    let expected: Vec<CharacterRecord> = serde_json::from_value(case["AfterRows"].clone()).unwrap();
+    assert_eq!(rows.len(), expected.len());
+    for (row, expected) in rows.iter().zip(&expected) {
+        equal(
+            row,
+            expected,
+            "actual native C4 final recovered physical row",
+        );
+    }
+    game.stop();
+    auth.stop();
+    cleanup.clean().unwrap();
+    println!(
+        "NATIVE_SHOP_CLOSE_CSHARP_PASS mode={} frames={compared} checkpoints={checkpoints} prefix={published_prefix} actual-write-error={observed_error:?} positive-wallet=true actual-sql=true fresh-host=true",
+        if normal { "normal" } else { stage }
+    );
+}
