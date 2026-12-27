@@ -374,6 +374,7 @@ pub fn plan(
     let changed = accepted != runtime.accepted_quests;
     runtime.accepted_quests = accepted.clone();
     let route = choose(&character, &accepted)?;
+    runtime.siroco_chain_quest = route.as_ref().map_or(0, |route| route.quest);
     runtime.active_dungeon_route = route
         .as_ref()
         .map(serde_json::to_value)

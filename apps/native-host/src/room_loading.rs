@@ -118,6 +118,8 @@ pub struct RoomRuntime {
     pub seria_motion: Option<crate::town_movement::SeriaMotion>,
     pub pending_story_walk: Option<Value>,
     pub active_dungeon_route: Option<Value>,
+    /// Original independent session chain; a route may survive after it changes.
+    pub siroco_chain_quest: u32,
     pub entry_pet_serial: u32,
     pub material_run_paid: bool,
     pub pet_fatigue_paid: i32,
