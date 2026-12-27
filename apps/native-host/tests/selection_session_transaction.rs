@@ -1161,10 +1161,17 @@ fn actual_csharp_selection_opaque_extension_native_tcp() {
     run_native_selection_tcp("opaque-guard");
 }
 
+#[test]
+#[ignore = "positive fixed pool and opaque character fields under real stale roster native TCP; GitHub Actions only"]
+fn actual_csharp_selection_opaque_positive_fixed_native_tcp() {
+    run_native_selection_tcp("opaque-positive");
+}
+
 fn run_native_selection_tcp(mode: &str) {
     let cold = mode == "cold";
     let landing = mode == "landing";
-    let opaque = mode.starts_with("opaque-");
+    let opaque_positive = mode == "opaque-positive";
+    let opaque = mode.starts_with("opaque-") && !opaque_positive;
     let opaque_guard = mode == "opaque-guard";
     let reconnect = mode == "reconnect" || landing;
     use dof100_native_host::{
@@ -1229,6 +1236,7 @@ fn run_native_selection_tcp(mode: &str) {
         "opaque-raw" => "OpaqueRawTcpCase",
         "opaque-fault" => "OpaqueFaultTcpCase",
         "opaque-guard" => "OpaqueReservedTcpCase",
+        "opaque-positive" => "OpaquePositiveTcpCase",
         _ => "TcpCase",
     }];
     if cold {
@@ -1567,6 +1575,12 @@ fn run_native_selection_tcp(mode: &str) {
                     .find(|row| row.id == expected.id)
                     .unwrap();
                 equal(physical, &expected, "old raw-equal fixture physical role");
+                if opaque_positive {
+                    assert_eq!(
+                        physical.state_json, expected.state_json,
+                        "opaque positive pool retains exact physical raw across external pool change"
+                    );
+                }
                 let mut globals = snapshot.globals;
                 let revision = operation["Revision"].as_i64().unwrap();
                 assert_eq!(
@@ -1643,6 +1657,33 @@ fn run_native_selection_tcp(mode: &str) {
         .find(|row| row.id == final_row.id)
         .unwrap();
     equal(physical, &final_row, "stale-positive native final role");
+    if opaque_positive {
+        assert_eq!(
+            physical.state_json, final_row.state_json,
+            "opaque positive physical raw remains source-exact"
+        );
+        let state = physical.state().unwrap();
+        let original = initial_row.state().unwrap();
+        for key in [
+            "unknown_test",
+            "unknown_escaped",
+            "unknown_bad_type",
+            "last_public_town",
+        ] {
+            assert_eq!(
+                state[key], original[key],
+                "stale fixed pool cannot change opaque data"
+            );
+        }
+        assert!(
+            !state["inventory"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item[1] == 3033),
+            "fixed pool never materialized in physical row"
+        );
+    }
     assert_eq!(
         physical.state().unwrap()["town_rest_seconds"],
         if reconnect { 0 } else { 600 }
@@ -1652,6 +1693,12 @@ fn run_native_selection_tcp(mode: &str) {
     drop(connection);
     game.stop();
     auth.stop();
+    if opaque_positive {
+        println!(
+            "NATIVE_SELECTION_OPAQUE_POSITIVE_TCP_CSHARP_PASS selections={selections} mutations={mutations} frames={compared} raw-equal-hidden-stale=true opaque-preserved=true physical-pool-separated=true"
+        );
+        return;
+    }
     if landing {
         println!(
             "NATIVE_SELECTION_RECONNECT_LANDING_TCP_CSHARP_PASS selections={selections} frames={compared} checkpoints={checkpoints} c585=authorized c35=clears-replay c36=area-corrected c16=ordinary3-entry no-write-mismatch-used-expired=true"
