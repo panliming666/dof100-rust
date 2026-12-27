@@ -17,6 +17,7 @@ pub mod avatar_inventory;
 pub mod cera_package;
 pub mod challenges;
 pub mod character_options;
+pub mod closed_market;
 pub mod completion_projection;
 pub mod craft;
 pub mod daily_fatigue;

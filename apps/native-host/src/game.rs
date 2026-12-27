@@ -2431,6 +2431,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             match packet.key.opcode {
+                182..=190 | 334 if !crate::closed_market::MARKET_ENABLED => {
+                    // The standalone host has no active auction-query session
+                    // cache to invalidate. Do not load, edit or save the shared
+                    // mailbox when the market is closed.
+                    crate::closed_market::publish(packet.key.opcode, &packet.body, |body| {
+                        send(&mut writer, 1, packet.key.opcode, body)
+                    })?;
+                }
                 680 if packet.body.get(..4).is_some_and(|v| {
                     matches!(
                         u32::from_le_bytes(v.try_into().expect("four bytes")),
@@ -4614,3 +4622,7 @@ pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 #[path = "game_skill_owner_proof.rs"]
 mod game_skill_owner_proof;
+
+#[cfg(test)]
+#[path = "game_closed_market_proof.rs"]
+mod game_closed_market_proof;
