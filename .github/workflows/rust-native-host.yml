@@ -55,6 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C .csharp-reference rev-parse HEAD)" = 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          python3 tools/generate-character-reserved-keys.py .csharp-reference --check
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
           label="native-auth-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           root_password="$(openssl rand -hex 24)"
@@ -227,6 +228,11 @@ jobs:
           parity selection_session_transaction actual_csharp_selection_stale_positive_roster_native_tcp selection-stale-positive-tcp NATIVE_SELECTION_STALE_TCP_CSHARP_PASS
           parity selection_session_transaction actual_csharp_selection_ordinary_reconnect_native_tcp selection-reconnect-tcp NATIVE_SELECTION_RECONNECT_TCP_CSHARP_PASS
           parity selection_session_transaction actual_csharp_selection_reconnect_landing_native_tcp selection-reconnect-landing-tcp NATIVE_SELECTION_RECONNECT_LANDING_TCP_CSHARP_PASS
+          parity selection_session_transaction actual_csharp_selection_opaque_extension_native_tcp selection-opaque-tcp NATIVE_SELECTION_OPAQUE_TCP_CSHARP_PASS
+          require_marker NATIVE_SELECTION_OPAQUE_RESERVED_GUARD_PASS artifacts/auth/selection-opaque-tcp.log
+          require_marker 'NATIVE_SELECTION_OPAQUE_TCP_CSHARP_PASS mode=opaque-raw' artifacts/auth/selection-opaque-tcp.log
+          require_marker 'NATIVE_SELECTION_OPAQUE_TCP_CSHARP_PASS mode=opaque-fault' artifacts/auth/selection-opaque-tcp.log
+          require_marker CSHARP_SELECTION_OPAQUE_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_RECONNECT_LANDING_TCP_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_RECONNECT_TCP_SOURCE_PASS artifacts/auth/source.log
           parity selection_session_transaction actual_csharp_selection_cold_arad_native_tcp selection-arad-cold-tcp NATIVE_SELECTION_ARAD_COLD_TCP_CSHARP_PASS
