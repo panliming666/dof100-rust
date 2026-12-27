@@ -202,7 +202,13 @@ fn durability(state: &Value) -> BTreeMap<i32, i32> {
 }
 fn equipment_rows(state: &Value, rows: &[(i32, u32)], now: i64) -> Result<Vec<u8>, StoreError> {
     let avatars = avatar_inventory::read_worn(state);
-    let craft = NativeCraftView::read(state)?;
+    // This source encoder never reads MedalInventory; keep unrelated legacy
+    // inventory data outside the shared craft helper's eager inventory parse.
+    let mut craft_state = state.clone();
+    if let Some(object) = craft_state.as_object_mut() {
+        object.remove("medal_inventory");
+    }
+    let craft = NativeCraftView::read(&craft_state)?;
     let durability = durability(state);
     let mut body = vec![rows.len() as u8];
     for &(slot, item) in rows {
