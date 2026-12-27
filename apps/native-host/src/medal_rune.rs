@@ -1,0 +1,348 @@
+//! Dedicated medal / rune inventories and the original town-entry migration.
+use crate::{
+    craft::{CraftState, NativeCraftView},
+    inventory::rows_at,
+    store::{CharacterRecord, StoreError},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, sync::OnceLock};
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct MedalRuneCatalog {
+    schema: u32,
+    source_commit: String,
+    flags: BTreeSet<i64>,
+    gems: BTreeSet<i64>,
+    hidden_flags: BTreeSet<i64>,
+    modern_talismans: BTreeSet<i64>,
+}
+impl MedalRuneCatalog {
+    pub fn pinned() -> Result<&'static Self, StoreError> {
+        static DATA: OnceLock<Result<MedalRuneCatalog, StoreError>> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let c: Self = serde_json::from_slice(include_bytes!(
+                "../resources/native-entry/medal-rune-catalog.json"
+            ))
+            .map_err(|_| invalid())?;
+            if c.schema != 1
+                || c.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+                || c.flags.len() != 48
+                || c.gems.len() != 1468
+                || c.hidden_flags.len() != 317
+                || c.modern_talismans.len() != 48
+            {
+                return Err(invalid());
+            }
+            Ok(c)
+        })
+        .as_ref()
+        .map_err(|e| *e)
+    }
+    pub fn metadata() -> Result<Value, StoreError> {
+        serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/medal-rune-catalog.json"
+        ))
+        .map_err(|_| invalid())
+    }
+    pub fn hidden(&self, item: i64) -> bool {
+        self.hidden_flags.contains(&item)
+    }
+    pub(crate) fn dedicated(&self, item: i64) -> bool {
+        self.flags.contains(&item) || self.gems.contains(&item)
+    }
+    fn talisman(&self, item: u32) -> bool {
+        matches!(item,100400000|100400002..=100400611|100400617..=100401470)
+            || self.modern_talismans.contains(&i64::from(item))
+    }
+}
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "PascalCase")]
+struct Medal {
+    slot: i32,
+    item: i64,
+    count: i64,
+    gems: String,
+    upgrade: i32,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Stone {
+    slot: i32,
+    item: u32,
+    sockets: Option<String>,
+}
+fn medals(state: &Value) -> Result<Vec<Medal>, StoreError> {
+    read(state, "medal_inventory")
+}
+fn read<T: serde::de::DeserializeOwned>(state: &Value, key: &str) -> Result<Vec<T>, StoreError> {
+    state.get(key).filter(|v| !v.is_null()).map_or_else(
+        || Ok(Vec::new()),
+        |v| serde_json::from_value(v.clone()).map_err(|_| invalid()),
+    )
+}
+fn sockets(stone: &Stone) -> Result<Vec<u8>, StoreError> {
+    stone.sockets.as_ref().map_or_else(
+        || Ok(Vec::new()),
+        |s| STANDARD.decode(s).map_err(|_| invalid()),
+    )
+}
+pub(crate) fn hex8(text: &str) -> Option<[u8; 8]> {
+    if text.len() != 16 {
+        return None;
+    }
+    let mut out = [0; 8];
+    for (i, chunk) in text.as_bytes().chunks_exact(2).enumerate() {
+        out[i] = u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
+    }
+    Some(out)
+}
+pub fn medal_inventory(row: &CharacterRecord) -> Result<Vec<u8>, StoreError> {
+    medal_inventory_state(&row.state()?)
+}
+pub(crate) fn medal_inventory_state(state: &Value) -> Result<Vec<u8>, StoreError> {
+    let catalog = MedalRuneCatalog::pinned()?;
+    let mut items = medals(state)?;
+    items.retain(|i| !catalog.hidden(i.item));
+    items.sort_by_key(|i| i.slot);
+    let mut out = vec![38];
+    out.extend((items.len() as u16).to_le_bytes());
+    for i in items {
+        let mut r = [0; 153];
+        r[..2].copy_from_slice(&(i.slot as u16).to_le_bytes());
+        r[2..6].copy_from_slice(&(i.item as u32).to_le_bytes());
+        let flag = catalog.flags.contains(&i.item);
+        r[6..10].copy_from_slice(&(if flag { 999999998 } else { i.count as u32 }).to_le_bytes());
+        if flag {
+            r[10] = i.upgrade.clamp(0, 255) as u8;
+        }
+        if let Some(gems) = hex8(&i.gems) {
+            r[101..109].copy_from_slice(&gems);
+        }
+        out.extend(r);
+    }
+    Ok(out)
+}
+fn stone_row(stone: &Stone, snapshot: bool) -> Result<[u8; 153], StoreError> {
+    let mut r = [0; 153];
+    r[..2].copy_from_slice(&(stone.slot as u16).to_le_bytes());
+    r[2..6].copy_from_slice(&stone.item.to_le_bytes());
+    r[6..10].copy_from_slice(
+        &(if !snapshot && MedalRuneCatalog::pinned()?.talisman(stone.item) {
+            999999998u32
+        } else {
+            1u32
+        })
+        .to_le_bytes(),
+    );
+    let gems = sockets(stone)?;
+    let n = if snapshot {
+        gems.len()
+    } else {
+        gems.len().min(5)
+    };
+    if n > 39 {
+        return Err(invalid());
+    }
+    r[114..114 + n].copy_from_slice(&gems[..n]);
+    Ok(r)
+}
+pub fn talisman_inventory(row: &CharacterRecord) -> Result<Vec<u8>, StoreError> {
+    let mut items: Vec<Stone> = read(&row.state()?, "talisman_inventory")?;
+    items.sort_by_key(|i| i.slot);
+    let mut out = vec![46];
+    out.extend((items.len() as u16).to_le_bytes());
+    for i in items {
+        out.extend(stone_row(&i, false)?);
+    }
+    Ok(out)
+}
+pub fn worn_rows(state: &Value) -> Result<Vec<[u8; 153]>, StoreError> {
+    let mut items: Vec<Stone> = read(state, "worn_talisman")?;
+    items.sort_by_key(|i| i.slot);
+    items.iter().map(|i| stone_row(i, true)).collect()
+}
+pub fn worn_updates(row: &CharacterRecord) -> Result<Vec<Vec<u8>>, StoreError> {
+    let items: Vec<Stone> = read(&row.state()?, "worn_talisman")?;
+    items
+        .iter()
+        .map(|i| {
+            let mut r = vec![3, 1, 0];
+            r.extend(stone_row(i, false)?);
+            Ok(r)
+        })
+        .collect()
+}
+type ActorStones = (Vec<[u8; 115]>, Vec<u8>);
+pub fn actor_rows_and_runes(state: &Value) -> Result<ActorStones, StoreError> {
+    let mut worn: Vec<Stone> = read(state, "worn_talisman")?;
+    worn.retain(|i| (34..=36).contains(&i.slot) && i.item > 0);
+    worn.sort_by_key(|i| i.slot);
+    let mut rows = Vec::new();
+    for i in worn {
+        let mut r = [0; 115];
+        r[0] = i.slot as u8;
+        r[1..5].copy_from_slice(&i.item.to_le_bytes());
+        for (at, n) in [
+            (5, 999999998u32),
+            (49, 4),
+            (57, 8),
+            (70, 5),
+            (79, 1),
+            (84, 1),
+            (89, 1),
+            (98, 4),
+            (106, 5),
+        ] {
+            r[at..at + 4].copy_from_slice(&n.to_le_bytes());
+        }
+        let s = sockets(&i)?;
+        let n = s.len().min(5);
+        r[74..74 + n].copy_from_slice(&s[..n]);
+        rows.push(r);
+    }
+    let items: Vec<Stone> = read(state, "talisman_inventory")?;
+    let runes = items
+        .iter()
+        .filter(|i| (320..=328).contains(&i.slot) && i.item > 0)
+        .collect::<Vec<_>>();
+    let mut out = Vec::new();
+    if let Some(max) = runes.iter().map(|i| i.slot).max() {
+        out.push((max - 319) as u8);
+        for slot in 320..=max {
+            out.extend(
+                runes
+                    .iter()
+                    .find(|i| i.slot == slot)
+                    .map_or(0, |i| i.item)
+                    .to_le_bytes(),
+            );
+        }
+    } else {
+        out.push(0);
+    }
+    Ok((rows, out))
+}
+fn reserved(state: &Value, key: &str, names: &[&str]) -> bool {
+    names.iter().any(|name| {
+        state
+            .get(*name)
+            .filter(|v| !v.is_null())
+            .is_some_and(|v| v.as_object().is_none_or(|map| map.contains_key(key)))
+    })
+}
+pub fn migrate_medals(row: &CharacterRecord, now: i64) -> Result<CharacterRecord, StoreError> {
+    let catalog = MedalRuneCatalog::pinned()?;
+    let state = row.state()?;
+    let inventory = rows_at(&state, now)?;
+    if !inventory.iter().any(|i| catalog.dedicated(i.1)) {
+        return Ok(row.clone());
+    }
+    let mut bag = medals(&state)?;
+    if bag.iter().map(|i| i.slot).collect::<BTreeSet<_>>().len() != bag.len()
+        || inventory.iter().map(|i| i.0).collect::<BTreeSet<_>>().len() != inventory.len()
+    {
+        return Ok(row.clone());
+    }
+    let craft = NativeCraftView::read(&state)?;
+    let mut moved = BTreeSet::new();
+    for &(slot, item, count) in &inventory {
+        if !catalog.dedicated(item) {
+            continue;
+        }
+        let flag = catalog.flags.contains(&item);
+        let key = slot.to_string();
+        if !(3..=65535).contains(&slot)
+            || !(1..=i64::from(i32::MAX)).contains(&count)
+            || flag && count > 56
+            || reserved(
+                &state,
+                &key,
+                &[
+                    "equipment_lock",
+                    "inventory_locks",
+                    "sort_lock",
+                    "unsealed",
+                    "durability",
+                    "change_ability",
+                ],
+            )
+        {
+            continue;
+        }
+        let mut level = 0;
+        let mut gems = String::new();
+        if let Some(saved) = craft.states.get(&slot) {
+            let expected = CraftState {
+                item,
+                upgrade: saved.upgrade,
+                gems: saved.gems.clone(),
+                ..Default::default()
+            };
+            if !flag
+                || count != 1
+                || !(0..=20).contains(&saved.upgrade)
+                || !saved.gems.is_empty() && hex8(&saved.gems).is_none()
+                || *saved != expected
+            {
+                continue;
+            }
+            level = saved.upgrade;
+            gems = saved.gems.clone();
+        }
+        let need = if flag { count as usize } else { 1 };
+        let start = if flag { 0 } else { 56 };
+        let slots = (start..start + 56)
+            .filter(|slot| bag.iter().all(|i| i.slot != *slot))
+            .take(need)
+            .collect::<Vec<_>>();
+        if slots.len() != need {
+            continue;
+        }
+        for slot in slots {
+            bag.push(Medal {
+                slot,
+                item,
+                count: if flag { 1 } else { count },
+                gems: gems.clone(),
+                upgrade: level,
+            });
+        }
+        moved.insert(slot);
+    }
+    if moved.is_empty() {
+        return Ok(row.clone());
+    }
+    // Source PrepareBagRemoval removes attributes only after all slots were reserved.
+    let mut next = state.clone();
+    for name in [
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+    ] {
+        if let Some(value) = next.get_mut(name).filter(|v| !v.is_null()) {
+            let Some(map) = value.as_object_mut() else {
+                return Ok(row.clone());
+            };
+            for slot in &moved {
+                map.remove(&slot.to_string());
+            }
+        }
+    }
+    let mut remaining = inventory
+        .iter()
+        .filter(|i| !moved.contains(&i.0))
+        .map(|i| [i.0 as i64, i.1, i.2])
+        .collect::<Vec<_>>();
+    remaining.sort_by_key(|i| i[0]);
+    next["inventory"] = json!(remaining);
+    next["medal_inventory"] = serde_json::to_value(bag).map_err(|_| invalid())?;
+    let mut after = row.clone();
+    after.state_json = next.to_string();
+    Ok(after)
+}

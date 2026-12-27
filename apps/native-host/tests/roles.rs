@@ -104,7 +104,7 @@ fn assert_row(actual: &CharacterRecord, expected: &CharacterRecord) {
 #[ignore = "real original C# creation and disposable native MySQL; GitHub Actions only"]
 fn actual_csharp_creation_roster_and_atomic_native_records() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 33_554_432);
+    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let worn_cases = source["WornCases"].as_array().unwrap();
     assert!(worn_cases.len() >= 94);
@@ -906,6 +906,86 @@ fn actual_csharp_creation_roster_and_atomic_native_records() {
     }
     println!(
         "NATIVE_CRAFT_DISPLAY_CSHARP_PASS profiles=33 groups=122 cards=actual actor=exact cache=exact growth=visible-only metadata=preserved"
+    );
+    use dof100_native_host::medal_rune::{
+        MedalRuneCatalog, medal_inventory, migrate_medals, talisman_inventory, worn_updates,
+    };
+    let source_medal = &source["Game"]["MedalRune"];
+    assert_eq!(
+        MedalRuneCatalog::metadata().unwrap(),
+        source_medal["Metadata"]
+    );
+    let cases = source_medal["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 16);
+    for case in cases {
+        let input: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let now = case["Now"].as_i64().unwrap();
+        assert_eq!(
+            migrate_medals(&input, now).unwrap().state().unwrap(),
+            row.state().unwrap(),
+            "original medal migration {}",
+            case["Name"]
+        );
+        let context = ActorContext {
+            region: 99,
+            channel: 14,
+            adventure_name: "",
+            adventure_level: case["AdventureLevel"].as_u64().unwrap() as u8,
+            has_room: true,
+            black_diamond: false,
+            skill_contract: false,
+            speech_standing: 0,
+            guild_id: 0,
+            guild_group: 0,
+        };
+        for (key, actual) in [
+            ("Scene", scene_actor(&row, &context, now).unwrap()),
+            ("Town", detailed_actor(&row, &context, true, now).unwrap()),
+            (
+                "Selected",
+                detailed_actor(&row, &context, false, now).unwrap(),
+            ),
+            (
+                "Roster",
+                roster_body(std::slice::from_ref(&row), 50, now).unwrap(),
+            ),
+            ("Medals", medal_inventory(&row).unwrap()),
+            ("Talismans", talisman_inventory(&row).unwrap()),
+            ("Worn", ordinary_worn13_and_weapon14(&row, now).unwrap().0),
+        ] {
+            assert_eq!(
+                actual,
+                STANDARD.decode(case[key].as_str().unwrap()).unwrap(),
+                "actual original dedicated inventory {} {key}",
+                case["Name"]
+            );
+        }
+        let mut delta = STANDARD
+            .decode(case["RawMedalUpdate"].as_str().unwrap())
+            .unwrap();
+        NativeCraftView::read(&row.state().unwrap())
+            .unwrap()
+            .project_packet(0, 14, &mut delta)
+            .unwrap();
+        assert_eq!(
+            delta,
+            STANDARD
+                .decode(case["MedalUpdate"].as_str().unwrap())
+                .unwrap(),
+            "actual dedicated N14 projection {}",
+            case["Name"]
+        );
+        let expected = case["WornUpdates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| STANDARD.decode(v.as_str().unwrap()).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(worn_updates(&row).unwrap(), expected);
+    }
+    println!(
+        "NATIVE_MEDAL_RUNE_CSHARP_PASS profiles=16 migration=exact bags=38,46 actor=exact hidden=preserved"
     );
     assert!(quest_cases.len() >= 93);
     for case in quest_cases {

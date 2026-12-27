@@ -91,6 +91,9 @@ fn equipment(state: &Value, now: i64) -> Result<Vec<(u8, u32)>, StoreError> {
         if growth_expired(state, 65536 + i32::from(slot), i64::from(item), now) {
             continue;
         }
+        if slot == 32 && crate::medal_rune::MedalRuneCatalog::pinned()?.hidden(i64::from(item)) {
+            continue;
+        }
         if rows.iter().any(|&(old, _)| old == slot) {
             return Err(StoreError::InvalidRecord);
         }
@@ -242,8 +245,16 @@ pub fn detailed_actor(
     } else {
         Vec::new()
     };
+    let (talismans, runes) = if town {
+        crate::medal_rune::actor_rows_and_runes(&state)?
+    } else {
+        (Vec::new(), vec![0])
+    };
     let mut body = template[..133].to_vec();
-    body.push(u8::try_from(worn.len() + pets.len()).map_err(|_| StoreError::InvalidRecord)?);
+    body.push(
+        u8::try_from(worn.len() + pets.len() + talismans.len())
+            .map_err(|_| StoreError::InvalidRecord)?,
+    );
     let avatars = avatar_inventory::read_worn(&state);
     let colors = avatar_inventory::tints(&state)?;
     let craft = NativeCraftView::read(&state)?;
@@ -262,7 +273,7 @@ pub fn detailed_actor(
             body.extend(record);
             continue;
         }
-        if slot > 25 {
+        if slot > 25 && slot != 32 {
             return Err(StoreError::InvalidRecord);
         }
         let maximum = max_durability(item)?;
@@ -285,10 +296,23 @@ pub fn detailed_actor(
             .unwrap_or(i64::from(maximum));
         record[10..12]
             .copy_from_slice(&(current.clamp(0, i64::from(maximum)) as u16).to_le_bytes());
+        if slot == 32 {
+            record[61..69].fill(0);
+            if let Some(c) = craft
+                .states
+                .get(&65568)
+                .filter(|c| c.item == i64::from(item))
+            {
+                if let Some(bytes) = crate::medal_rune::hex8(&c.gems) {
+                    record[61..69].copy_from_slice(&bytes);
+                }
+            }
+        }
         craft.apply_actor(&mut record, 65536 + i32::from(slot), item)?;
         let mut attributes = [0; 143];
-        let sealed = apply_seal(&mut attributes, &state, 65536 + i32::from(slot))
-            || apply_seal(&mut attributes, &state, i32::from(slot));
+        let sealed = slot != 32
+            && (apply_seal(&mut attributes, &state, 65536 + i32::from(slot))
+                || apply_seal(&mut attributes, &state, i32::from(slot)));
         if sealed {
             let count = attributes[61] as usize;
             let mut expanded = record[..38].to_vec();
@@ -308,7 +332,12 @@ pub fn detailed_actor(
     for pet in pets {
         body.extend(pet);
     }
-    body.extend(&template[479..505]);
+    for talisman in talismans {
+        body.extend(talisman);
+    }
+    body.extend(&template[479..483]);
+    body.extend(runes);
+    body.extend(&template[484..505]);
     let mut skills = BTreeMap::new();
     for raw in state
         .get("skills")

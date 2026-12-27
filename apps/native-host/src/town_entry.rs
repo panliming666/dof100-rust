@@ -131,6 +131,9 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "durability",
         "equipment_craft",
         "change_ability",
+        "medal_inventory",
+        "talisman_inventory",
+        "worn_talisman",
     ];
     if !(1..=100).contains(&row.level)
         || row.job > 15
@@ -423,7 +426,12 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     for notification in overview {
         out.push(packet(notification.opcode, notification.body));
     }
-    for container in [38, 46, 47, 48] {
+    out.push(packet(13, crate::medal_rune::medal_inventory(row)?));
+    out.push(packet(13, crate::medal_rune::talisman_inventory(row)?));
+    for update in crate::medal_rune::worn_updates(row)? {
+        out.push(packet(14, update));
+    }
+    for container in [47, 48] {
         out.push(packet(13, vec![container, 0, 0]));
     }
     out.push(packet(13, vec![2, 8, 0, 0, 0, 0]));

@@ -24,6 +24,7 @@ pub mod guild;
 pub mod guild_packets;
 pub mod inventory;
 pub mod mailbox;
+pub mod medal_rune;
 pub mod pet_inventory;
 pub mod quest_progress;
 pub mod quests;

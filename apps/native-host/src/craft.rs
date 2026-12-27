@@ -171,6 +171,7 @@ pub struct NativeCraftView {
     pub states: BTreeMap<i32, CraftState>,
     pub abilities: BTreeMap<i32, ChangeAbility>,
     catalog: &'static NativeCraftCatalog,
+    medals: Vec<u8>,
 }
 impl NativeCraftView {
     pub fn reparsed_differs(&self, key: i32) -> bool {
@@ -212,6 +213,7 @@ impl NativeCraftView {
             states,
             abilities,
             catalog: NativeCraftCatalog::pinned()?,
+            medals: crate::medal_rune::medal_inventory_state(state)?,
         })
     }
     pub fn apply_core(&self, row: &mut [u8], key: i32) -> Result<(), StoreError> {
@@ -315,6 +317,23 @@ impl NativeCraftView {
             return Ok(());
         }
         let list = body[0];
+        if opcode == 14
+            && list == 0
+            && body.len() == 156
+            && body[1..3] == [1, 0]
+            && crate::medal_rune::MedalRuneCatalog::pinned()?.dedicated(i64::from(
+                u32::from_le_bytes(body[5..9].try_into().map_err(|_| invalid())?),
+            ))
+        {
+            if let Some(row) = self.medals[3..]
+                .chunks_exact(153)
+                .find(|r| r[..2] == body[3..5])
+            {
+                body[0] = 38;
+                body[3..].copy_from_slice(row);
+                return Ok(());
+            }
+        }
         let (start, count, trailer) = if opcode == 13 && list == 0 && body.len() >= 5 {
             (
                 5,

@@ -99,10 +99,8 @@ pub(crate) fn equipment_for_client(state: &Value, now: i64) -> Result<Vec<(u8, u
             if expired {
                 continue;
             }
-            // Hidden-mod flag metadata needs the actual mod catalog before
-            // rendering slot32; do not guess whether an imported medal is visible.
-            if slot == 32 {
-                return Err(StoreError::InvalidRecord);
+            if slot == 32 && crate::medal_rune::MedalRuneCatalog::pinned()?.hidden(item) {
+                continue;
             }
             let actor = match slot {
                 11 => 12,

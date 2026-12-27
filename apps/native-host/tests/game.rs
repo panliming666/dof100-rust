@@ -166,7 +166,7 @@ fn http(address: SocketAddr, body: &[u8]) -> Vec<u8> {
 #[ignore = "actual C# TCP server, HTTP authentication and separate fresh native schema; GitHub Actions only"]
 fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 33_554_432);
+    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let source = &source["Game"];
     let account: AccountRecord = serde_json::from_value(source["InitialAccount"].clone()).unwrap();
@@ -590,6 +590,8 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let mut appearance_checks = 0;
     let mut craft_checks = 0;
     let mut craft_rollback_checked = false;
+    let mut medal_rune_checks = 0;
+    let mut medal_rollback_checked = false;
     for (step, operation) in town["Operations"].as_array().unwrap().iter().enumerate() {
         clock
             .0
@@ -772,6 +774,26 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     craft_rollback_checked = true;
                 }
                 history_cases += 1;
+                if operation["MedalRuneVariant"].as_i64() == Some(9) {
+                    let before = store.world_globals().unwrap();
+                    let mailbox = store.native_document("auction-mailbox").unwrap();
+                    sql.query_drop("CREATE TRIGGER reject_medal_admission BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='expected medal migration rollback'").unwrap();
+                    assert!(matches!(
+                        store.prepare_ordinary_town_entry(
+                            &row,
+                            (clock.0.load(Ordering::SeqCst) / 1000) as i64,
+                            true,
+                            false
+                        ),
+                        Err(StoreError::Unavailable)
+                    ));
+                    sql.query_drop("DROP TRIGGER reject_medal_admission")
+                        .unwrap();
+                    assert_eq!(store.characters("tcp_account").unwrap()[0], row);
+                    assert_eq!(store.world_globals().unwrap(), before);
+                    assert_eq!(store.native_document("auction-mailbox").unwrap(), mailbox);
+                    medal_rollback_checked = true;
+                }
             }
             "native-check" => {
                 let expected: CharacterRecord =
@@ -785,6 +807,12 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     expected.level
                 );
                 history_checks += 1;
+                if operation["MedalRuneVariant"]
+                    .as_i64()
+                    .is_some_and(|v| v >= 0)
+                {
+                    medal_rune_checks += 1;
+                }
                 if operation["CraftVariant"].as_i64().is_some_and(|v| v >= 0) {
                     craft_checks += 1;
                 }
@@ -915,11 +943,11 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "actual source competing-character case executed"
     );
     assert_eq!(
-        history_cases, 82,
+        history_cases, 98,
         "old native records actually selected over TCP"
     );
     assert_eq!(
-        history_checks, 82,
+        history_checks, 98,
         "each existing character state was committed before exit"
     );
     assert!(
@@ -931,7 +959,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "actual grave debt and mail rollback executed"
     );
     assert_eq!(
-        festival_checks, 74,
+        festival_checks, 90,
         "all shared activity entry checkpoints executed"
     );
     println!(
@@ -950,6 +978,11 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "NATIVE_APPEARANCE_TRANSACTION_PASS cases=20 repair=atomic rollback=actual preserved=expiry,dye,pet,seal checkpoints=durable"
     );
     assert_eq!(craft_checks, 33);
+    assert_eq!(medal_rune_checks, 16);
+    assert!(medal_rollback_checked);
+    println!(
+        "NATIVE_MEDAL_RUNE_TRANSACTION_PASS cases=16 migration=atomic rollback=actual hidden=preserved reentry=durable"
+    );
     assert!(craft_rollback_checked);
     println!(
         "NATIVE_CRAFT_ENTRY_TRANSACTION_PASS cases=33 rollback=actual growth=hidden-not-deleted fusion=preserved legacy=preserved checkpoints=durable"
@@ -981,7 +1014,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "reconciled existing character state"
     );
     println!(
-        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=90 history=2,50,99,100 guild=14 appearance=20 craft=33 upgrade,amplify,enchant,emblem,fusion,growth,legacy readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
+        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=108 history=2,50,99,100 guild=14 appearance=20 craft=33 medal-rune=16 upgrade,amplify,enchant,emblem,fusion,growth,legacy readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
     );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"

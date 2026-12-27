@@ -36,12 +36,16 @@ fn row153(state: &Value, actor: u8, internal: u8, item: u32) -> Result<[u8; 153]
     let mut row = InventoryRow153 {
         slot: u16::from(actor),
         template: if item == 0 { u32::MAX } else { item },
-        quantity: u32::from(item > 0),
+        quantity: if item > 0 && internal == 32 {
+            999999998
+        } else {
+            u32::from(item > 0)
+        },
         attributes: [0; 143],
     };
     if item > 0 {
         let canonical = 65536 + i32::from(internal);
-        if !apply_seal(&mut row.attributes, state, canonical) {
+        if internal != 32 && !apply_seal(&mut row.attributes, state, canonical) {
             apply_seal(&mut row.attributes, state, i32::from(internal));
         }
         let maximum = max_durability(item)?;
@@ -61,15 +65,6 @@ pub fn ordinary_worn13_and_weapon14(
     now: i64,
 ) -> Result<(Vec<u8>, Vec<u8>), StoreError> {
     let state = row.state()?;
-    for key in ["worn_talismans", "talismans"] {
-        if state.get(key).is_some_and(|v| {
-            !v.is_null()
-                && !v.as_array().is_some_and(|v| v.is_empty())
-                && !v.as_object().is_some_and(|v| v.is_empty())
-        }) {
-            return Err(invalid());
-        }
-    }
     let mut equipment = equipment_for_client(&state, now)?
         .into_iter()
         .filter(|&(slot, _)| internal_slot(slot) >= 11 && internal_slot(slot) != 24)
@@ -81,14 +76,18 @@ pub fn ordinary_worn13_and_weapon14(
         .map_or(Some(0), Value::as_i64)
         .ok_or_else(invalid)?;
     let pet_rows = pet_worn_rows(&pets, flags & 32 != 0)?;
+    let talismans = crate::medal_rune::worn_rows(&state)?;
     let mut out = vec![3];
     out.extend(
-        u16::try_from(equipment.len() + pet_rows.len())
+        u16::try_from(equipment.len() + pet_rows.len() + talismans.len())
             .map_err(|_| invalid())?
             .to_le_bytes(),
     );
     for &(actor, item) in &equipment {
         out.extend(row153(&state, actor, internal_slot(actor), item)?);
+    }
+    for talisman in talismans {
+        out.extend(talisman);
     }
     for pet in pet_rows {
         out.extend(pet);

@@ -118,6 +118,7 @@ impl NativeMysqlStore {
         if state != expected.state()? {
             character.state_json = state.to_string();
         }
+        character = crate::medal_rune::migrate_medals(&character, now)?;
         let mail = prepare_mail(prior_mailbox.as_ref(), &character, now)?;
         character = mail.character;
         characters[index] = character.clone();
