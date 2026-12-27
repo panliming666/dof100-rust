@@ -107,6 +107,7 @@ pub struct RoomRuntime {
     pub town_avatar_refresh_pending: bool,
     pub potion_ready_at: BTreeMap<i32, i64>,
     pub pending_story_object: Option<Value>,
+    pub accepted_quests: Vec<u32>,
 }
 impl From<&TutorialRuntime> for RoomRuntime {
     fn from(source: &TutorialRuntime) -> Self {
