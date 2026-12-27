@@ -55,11 +55,17 @@ internal static class NativeCareerPreviewReturnOracle
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
         var pre=typeof(GameServer).GetMethod("HandleCareerPreviewAsync",Private)!;
         var appearance=typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",Private)!;
+        var daily=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",Private)!;
+        var reconcile=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",Private)!;
         var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
         var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
         GameSession Session(CharStore store,CharRow row,MemoryStream wire)=>new(){Authed=true,Account=row.AccountId,Roster=store.ListCharacters(row.AccountId),Phase="Roster",Stream=wire,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
         async Task Call(GameServer game,GameSession session,MemoryStream wire,ushort opcode,byte[] body)
         {
+            // Source socket runs the completion ticket projection before dispatch
+            // even on a zero-body C1715. Include the real original pre-hook.
+            await (Task)daily.Invoke(game,[wire,session])!;
+            await (Task)reconcile.Invoke(game,[wire,session,opcode])!;
             await (Task)dispatch.Invoke(game,[wire,session,"career-preview-return",opcode,body])!;
             // This is the original socket's post-dispatch avatar readiness.
             // No peers are present for its source town-presence fanout.
@@ -94,6 +100,7 @@ internal static class NativeCareerPreviewReturnOracle
                     await Call(game,session,wire,op,body);
                     steps.Add(new{Opcode=op,Body=body,Setup=setup,BeforeRuntime=runtime,Runtime=Runtime(session),BeforeRole=before,AfterRole=Physical(sql,row.Id),BeforeSibling=sib,AfterSibling=Physical(sql,sibling.Id),BeforeGlobals=world,AfterGlobals=World(sql),BeforeRevision=revision,AfterRevision=Revision(sql),BeforeDocuments=docs,AfterDocuments=Docs(sql),Frames=await Frames(wire)});
                 }
+                await Step(1715,[],true);
                 await Step(1715,[0,0,0,0,0,0,0,0,0,0,0,0,0,12,34,56],true);
                 if(session.Town==38&&session.Area==1)
                 {
