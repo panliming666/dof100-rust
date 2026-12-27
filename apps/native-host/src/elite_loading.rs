@@ -259,8 +259,9 @@ fn equipment_rows(state: &Value, rows: &[(i32, u32)], now: i64) -> Result<Vec<u8
         }
         craft.apply_actor(&mut record, 65536 + slot, item)?;
         let mut attributes = [0; 143];
-        let sealed = apply_seal(&mut attributes, state, 65536 + slot)
-            || apply_seal(&mut attributes, state, slot);
+        let sealed = slot != 32
+            && (apply_seal(&mut attributes, state, 65536 + slot)
+                || apply_seal(&mut attributes, state, slot));
         if sealed {
             let count = attributes[61] as usize;
             let mut expanded = record[..38].to_vec();

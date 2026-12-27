@@ -28,7 +28,7 @@ internal static class NativeEliteLoadingOracle
             if(variant==9)state["equipment"]=new JsonArray(new JsonArray(11,101011020),new JsonArray(11,101011020));
             if(variant==10)state["equipment"]=new JsonArray(new JsonArray(11,"ignored",101011020),new JsonArray(12,4294967297L),new JsonArray(99,1));
             if(variant==11)state["equipment"]=new JsonArray();
-            if(variant==12){state["ex_equip_slot_stat"]=int.MaxValue;state["durability"]=JsonNode.Parse("{\" +65547 \":1}");}if(variant==13){state["ex_equip_slot_stat"]="broken";state["durability"]=JsonNode.Parse("{\"65547\":1,\"65548\":1.5,\"65551\":0}");}
+            if(variant==12){state["equipment"]!.AsArray().Add(new JsonArray(32,MedalDaphne.Data.Value.Flags.Keys.Where(id=>!ModCatalog.HiddenFlag(id)).Order().First()));state["unsealed"]=JsonNode.Parse("{\"32\":{\"count\":1,\"ids\":[1],\"w1\":[2],\"w2\":[3]},\"65568\":{\"count\":1,\"ids\":[4],\"w1\":[5],\"w2\":[6]}}");state["ex_equip_slot_stat"]=int.MaxValue;state["durability"]=JsonNode.Parse("{\" +65547 \":1}");}if(variant==13){state["ex_equip_slot_stat"]="broken";state["durability"]=JsonNode.Parse("{\"65547\":1,\"65548\":1.5,\"65551\":0}");}
             if(variant==14){state["skills"]=new JsonArray(new JsonArray(174,5,0));var awakening=FixedSkillLevels.Awakening(first.Job,CharStore.GetGrowType(first));if(awakening>0)state["skills"]!.AsArray().Add(new JsonArray(awakening,1,2));}
             if(variant==15){state["grow_type"]=0x11;state["skills"]=null;}
             first=first with{StateJson=state.ToJsonString()};friends[0]=first;
