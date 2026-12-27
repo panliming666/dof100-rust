@@ -9,6 +9,8 @@ use dof100_native_host::{
     tutorial_combat::{CombatEntropy, expert_level_packet, plan39},
 };
 use serde_json::Value;
+#[path = "support/native_world.rs"]
+mod native_world;
 
 #[test]
 #[ignore = "real original DispatchAsync includes cross-100 mailbox, expert205 and adventure hooks; GitHub Actions only"]
@@ -113,7 +115,7 @@ fn actual_csharp_advanced_tutorial_full_dispatch_mail_expert_and_replays() {
                     let mut all = packets.clone();
                     all.extend(post.packets.iter().map(|p|(p.class,p.opcode,p.body.clone())));
                     let same = after.state().unwrap()==expected.state().unwrap() && core.runtime==expected_runtime
-                        && document==case["MailboxAfter"] && post.globals==case["AfterWorld"] && all==expected_packets
+                        && document==case["MailboxAfter"] && native_world::normalized(post.globals.clone())==native_world::normalized(case["AfterWorld"].clone()) && all==expected_packets
                         && post.cache.progress==expected_progress
                         && post.cache.last_mastery_experience==case["AdventureAfter"]["LastMasteryExperience"].as_u64().unwrap()
                         && u64::from(post.cache.mastery_level)==case["AdventureAfter"]["ChallengeMasteryLevel"].as_u64().unwrap();

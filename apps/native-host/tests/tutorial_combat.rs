@@ -318,9 +318,28 @@ fn actual_csharp_tutorial_retained_quests_match_original_targets_and_preserve_pr
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let proof = &source["Game"]["TutorialAccepted"]["QuestTargetProof"];
     assert_eq!(proof["Routes"], 18);
-    assert!(proof["Placements"].as_u64().unwrap() > 200);
-    assert!(proof["HuntChecks"].as_u64().unwrap() > 100_000);
-    assert!(proof["CollectionChecks"].as_u64().unwrap() > 100_000);
+    let original = combat_metadata().unwrap();
+    let hostile = original["Rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|room| {
+            room["Monsters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|monster| monster["Friend"] == false)
+                .count()
+        })
+        .sum::<usize>();
+    // The original table has 244 placements, including 52 friends. The source
+    // quest hooks explicitly skip friends; compare the exact exported input.
+    assert_eq!(hostile, 192);
+    assert_eq!(proof["Placements"].as_u64().unwrap(), hostile as u64);
+    assert_eq!(proof["HuntDefinitions"], 188);
+    assert_eq!(proof["CollectionDefinitions"], 397);
+    assert_eq!(proof["HuntChecks"], 219840);
+    assert_eq!(proof["CollectionChecks"], 355200);
     for field in ["HuntMatches", "CollectionMatches", "StoryLayouts"] {
         assert!(proof[field].as_array().unwrap().is_empty(), "{field}");
     }
