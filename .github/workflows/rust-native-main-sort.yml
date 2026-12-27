@@ -1,7 +1,7 @@
 name: Native main sort source parity
 on:
   push:
-    branches: ['ci/m4-main-sort-20261227']
+    branches: ['ci/m4-main-sort-20261227', 'ci/m4-main-sort-order-20261227']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-main-sort-oracle/**'

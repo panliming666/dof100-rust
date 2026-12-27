@@ -43,9 +43,9 @@ void Seed(int variant){
     else if(variant==2){
         Add(70,10401,1);Add(69,10302653,1);Add(74,8474,1);Add(71,8301,1);
         state["inventory_locks"]=new JsonObject{["74"]=true};
-        state["durability"]=new JsonObject{["70"]=10};
+        state["durability"]=new JsonObject{["70"]=10,["9"]=12,["71"]=13,["10"]=14};
         state["unsealed"]=new JsonObject{["70"]=new JsonObject{["count"]=1,["ids"]=new JsonArray(1),["w1"]=new JsonArray(2),["w2"]=new JsonArray(3)}};
-        state["adventure_item_expiry"]=new JsonObject{["69"]=new JsonArray(10302653,DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000)};
+        state["adventure_item_expiry"]=new JsonObject{["69"]=new JsonArray(10302653,DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000),["131080"]=new JsonArray(10302653,DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000),["131081"]=new JsonArray(10302653,DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000)};
     }
     else if(variant==3){Add(102,8301,1);Add(75,8474,1);}
     else if(variant==4){Add(360,2500000,1);Add(341,2500001,1);}
@@ -64,6 +64,11 @@ var capacity=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|Bin
 foreach(long item in new long[]{3027,3028,3030,3142,3151,3156})
     if(!(bool)plain.Invoke(null,[item])!||CharStore.CategoryRange(item).Start!=121||Convert.ToInt64(capacity.Invoke(null,[item]))!=int.MaxValue)
         throw new InvalidOperationException("source plain material mismatch "+item);
+var attach=(Lazy<Dictionary<long,string>>)typeof(AccountCargoPolicy).GetField("Attach",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
+var ids=attach.Value.Keys.Concat(ModCatalog.Data.Binding.Keys).Distinct().Order().ToArray();
+var catalog=ids.Where(i=>(bool)plain.Invoke(null,[i])!).Select(i=>i+":"+CharStore.CategoryRange(i).Start+":"+Convert.ToInt64(capacity.Invoke(null,[i]))).ToArray();
+Console.WriteLine("MAIN_SORT_CATALOG_COUNT "+catalog.Length);
+foreach(var chunk in catalog.Chunk(100))Console.WriteLine("MAIN_SORT_CATALOG "+string.Join(",",chunk));
 var cases=new List<object>();
 for(int variant=0;variant<9;variant++){
     Seed(variant);

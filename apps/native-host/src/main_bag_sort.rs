@@ -5,9 +5,15 @@ use crate::{
     town_entry::EntryPacket,
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 type Row = (i32, i64, i64);
-type Map = BTreeMap<i32, i32>;
+type Map = Vec<(i32, i32)>;
+fn destination(map: &Map, key: i32) -> i32 {
+    map.iter()
+        .find(|(from, _)| *from == key)
+        .expect("source mapping")
+        .1
+}
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
@@ -70,9 +76,21 @@ fn mapping(ordered: &[Row], positions: &[i32]) -> Map {
         .map(|(r, &slot)| (r.0, slot))
         .collect()
 }
+fn reorder_map(before: &Value, after: &mut serde_json::Map<String, Value>) {
+    if let Some(old) = before.as_object() {
+        let mut ordered = serde_json::Map::new();
+        for key in old.keys() {
+            if let Some(value) = after.shift_remove(key) {
+                ordered.insert(key.clone(), value);
+            }
+        }
+        ordered.append(after);
+        *after = ordered;
+    }
+}
 fn move_attrs(state: &Value, next: &mut Value, map: &Map, now: i64) -> Result<(), StoreError> {
-    for &target in map.values() {
-        if !map.contains_key(&target)
+    for &(_, target) in map {
+        if !map.iter().any(|(source, _)| *source == target)
             && !crate::tutorial_flags::clear_position(next, state, target, true, now)
         {
             return Err(invalid());
@@ -88,9 +106,16 @@ fn move_attrs(state: &Value, next: &mut Value, map: &Map, now: i64) -> Result<()
             continue;
         };
         let attrs = raw.as_object_mut().ok_or_else(invalid)?;
+        // ClearBagPosition may have moved a legacy worn attribute.
+        // Restore unaffected C# insertion order before applying this map.
+        reorder_map(&state[name], attrs);
         let orig = map
-            .keys()
-            .map(|key| attrs.remove(&key.to_string()).filter(|v| !v.is_null()))
+            .iter()
+            .map(|(key, _)| {
+                attrs
+                    .shift_remove(&key.to_string())
+                    .filter(|v| !v.is_null())
+            })
             .collect::<Vec<_>>();
         for ((_, target), value) in map.iter().zip(orig) {
             if let Some(v) = value {
@@ -110,8 +135,9 @@ fn move_expiry(state: &Value, next: &mut Value, map: &Map) -> Result<(), StoreEr
     let attrs = next["adventure_item_expiry"]
         .as_object_mut()
         .ok_or_else(invalid)?;
-    for key in map.keys() {
-        attrs.remove(&key.to_string());
+    reorder_map(&state["adventure_item_expiry"], attrs);
+    for (key, _) in map {
+        attrs.shift_remove(&key.to_string());
     }
     for (key, target) in map {
         if let Some(entry) = state["adventure_item_expiry"]
@@ -120,13 +146,13 @@ fn move_expiry(state: &Value, next: &mut Value, map: &Map) -> Result<(), StoreEr
         {
             attrs.insert(target.to_string(), entry.clone());
         } else {
-            attrs.remove(&target.to_string());
+            attrs.shift_remove(&target.to_string());
         }
     }
     if attrs.is_empty() {
         next.as_object_mut()
             .ok_or_else(invalid)?
-            .remove("adventure_item_expiry");
+            .shift_remove("adventure_item_expiry");
     }
     Ok(())
 }
@@ -220,8 +246,9 @@ fn plan(state: &Value, cat: u32, order: u32, now: i64) -> Result<Plan, StoreErro
                     .iter()
                     .find(|o| o.0 == r.0)
                     .expect("selected source");
-                (old.2 != r.2 || new_map[&r.0] != old_map[&r.0])
-                    && (slot_evidence(state, r.0) || slot_evidence(state, new_map[&r.0]))
+                (old.2 != r.2 || destination(&new_map, r.0) != destination(&old_map, r.0))
+                    && (slot_evidence(state, r.0)
+                        || slot_evidence(state, destination(&new_map, r.0)))
             }) {
                 merged = false;
             } else {
@@ -237,7 +264,11 @@ fn plan(state: &Value, cat: u32, order: u32, now: i64) -> Result<Plan, StoreErro
     let next_rows = rows
         .into_iter()
         .filter(|r| !chosen.contains(&r.0))
-        .chain(compact.into_iter().map(|r| (map[&r.0], r.1, r.2)))
+        .chain(
+            compact
+                .into_iter()
+                .map(|r| (destination(&map, r.0), r.1, r.2)),
+        )
         .collect::<Vec<_>>();
     let mut next = state.clone();
     if move_attrs(state, &mut next, &map, now).is_err() {
