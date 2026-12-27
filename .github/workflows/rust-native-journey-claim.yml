@@ -96,9 +96,9 @@ jobs:
           export CSHARP_JOURNEY_CLAIM_JSON="$evidence/source.json"
           export RUST_JOURNEY_CLAIM_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-journey-claim-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_JOURNEY_CLAIM_JSON" 2>&1 | tee "$evidence/source.log"
-          grep -F 'CSHARP_JOURNEY_CLAIM_SOURCE_PASS cases=32 sessions=2 SQL=actual TCP=actual claim=actual' "$evidence/source.log"
+          grep -F 'CSHARP_JOURNEY_CLAIM_SOURCE_PASS cases=36 sessions=2 SQL=actual TCP=actual claim=actual' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test journey_claim --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F 'NATIVE_JOURNEY_CLAIM_PASS cases=32' "$evidence/rust.log"
+          grep -F 'NATIVE_JOURNEY_CLAIM_PASS cases=36' "$evidence/rust.log"
           python3 - <<'PY'
           import base64, hashlib, json, os, zlib
           from pathlib import Path
@@ -106,7 +106,7 @@ jobs:
           rust_path=Path(os.environ['RUST_JOURNEY_CLAIM_EVIDENCE'])
           src, rust=json.loads(src_path.read_bytes()),json.loads(rust_path.read_bytes())
           assert src['SourceCommit']==os.environ['SOURCE_COMMIT'] and src['RustCommit']==os.environ['RUST_COMMIT']
-          assert src['Complete'] is True and len(src['Cases'])==len(rust)==32
+          assert src['Complete'] is True and len(src['Cases'])==len(rust['Cases'])==36
           def checksum(data):
               state=0xffffffff
               for byte in data:
@@ -127,13 +127,13 @@ jobs:
                   if doc['Key']=='auction-mailbox':
                       return json.loads(doc['Raw'])['Festivals'].get('tcp_account',{})
               return {}
-          for expected, actual in zip(src['Cases'],rust):
-              assert expected['Master']==actual['Master'] and expected['Name']==actual['Name']
+          for expected, actual in zip(src['Cases'],rust['Cases']):
+              assert expected['Master']==actual['Master'] and expected['Name']==actual['Name'] and expected['Peer']==actual['Peer']
               assert [body(f) for f in expected['Frames']]==[body(f) for f in actual['Frames']]
               def auction(snap):
                   return next(((d['Revision'],json.loads(d['Raw'])) for d in snap['Documents'] if d['Key']=='auction-mailbox'),(0,None))
               assert auction(expected['After'])==auction(actual['After'])
-              if expected['Opcode']==680:
+              if expected['Opcode'] in (680,681):
                   for side in (expected,actual):
                       assert all(side['Before'][key]==side['After'][key] for key in ('Revision','Globals','Accounts','Characters'))
                   if expected['Master'] and expected['Phase']=='Town':
@@ -141,7 +141,24 @@ jobs:
                       assert a['Journey']==b['Journey'] and a['ExploreTime']==b['ExploreTime']
                   else:
                       assert actual['Before']==actual['After'] and expected['Before']==expected['After']
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':32,
+          def sans_time(snap):
+              _,doc=auction(snap)
+              doc['Festivals']['tcp_account'].pop('ExploreTime')
+              return doc
+          x,y=src['Disconnect'],rust['Disconnect']
+          assert x['Blocked'] is y['Blocked'] is True
+          for stage in ('Before','Committed','RetryBefore','RetryAfter'):
+              assert sans_time(x[stage])==sans_time(y[stage])
+          assert sans_time(y['Committed'])==sans_time(y['RetryAfter'])
+          p=lambda snap:festival(snap)['Journey']['Power']
+          assert p(y['Committed'])==p(y['Before'])+20 and p(y['RetryAfter'])==p(y['Committed'])
+          for a,b in zip(x['RetryFrames'],y['RetryFrames']):
+              ka,ba=body(a);kb,bb=body(b);assert ka==kb
+              if int.from_bytes(ka[1:3],'little')==1785:
+                  assert ba[:42]==bb[:42] and ba[46:]==bb[46:]
+              else:assert ba==bb
+          print('JOURNEY_CLAIM_RST_SQL_PASS actual-delay-before-reset both-source-native durable-tier-replay-rejected')
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':36,
                  'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
           rust_path.with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_JOURNEY_CLAIM_INDEPENDENT_PASS',proof)

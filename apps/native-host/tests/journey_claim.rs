@@ -250,6 +250,34 @@ fn time(snapshot: &Value) -> (u64, u64) {
         value["ExploreTime"]["TotalMs"].as_u64().unwrap_or(0),
     )
 }
+fn without_clock(snapshot: &Value) -> Value {
+    let (_, mut doc) = auction(snapshot);
+    if let Some(owner) = doc["Festivals"]["tcp_account"].as_object_mut() {
+        owner.remove("ExploreTime");
+    }
+    doc
+}
+fn power(snapshot: &Value) -> i64 {
+    festival(snapshot)["Journey"]["Power"].as_i64().unwrap()
+}
+fn claim_body(event: u32, slot: i32) -> Vec<u8> {
+    [event.to_le_bytes(), slot.to_le_bytes()].concat()
+}
+fn compare_retry_frame(actual: &[u8], source: &Value, native_after: &Value, source_after: &Value) {
+    if op(actual) != 1785 {
+        compare_frame(actual, source);
+        return;
+    }
+    let expected = decode(source);
+    let offset = 16 + 6 + 6 * 6;
+    let native_time = (time(native_after).1 / 1000).min(i32::MAX as u64) as u32;
+    let source_time = (time(source_after).1 / 1000).min(i32::MAX as u64) as u32;
+    assert_eq!(&actual[offset..offset + 4], &native_time.to_le_bytes());
+    assert_eq!(&expected[offset..offset + 4], &source_time.to_le_bytes());
+    assert_eq!(&actual[..7], &expected[..7]);
+    assert_eq!(&actual[13..offset], &expected[13..offset]);
+    assert_eq!(&actual[offset + 4..], &expected[offset + 4..]);
+}
 #[test]
 #[ignore = "actual pinned C# TCP, Rust TCP, physical SQL; Actions only"]
 fn source_journey_claim_tcp_sql() {
@@ -263,7 +291,7 @@ fn source_journey_claim_tcp_sql() {
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     assert_eq!(source["Complete"], true);
-    assert_eq!(source["Cases"].as_array().unwrap().len(), 32);
+    assert_eq!(source["Cases"].as_array().unwrap().len(), 36);
     let database = std::env::var("RUST_JOURNEY_CLAIM_DATABASE").unwrap();
     assert!(
         database
@@ -295,6 +323,7 @@ fn source_journey_claim_tcp_sql() {
     .unwrap();
     seed(&mut sql, &source);
     let mut evidence = Vec::new();
+    let mut disconnect_evidence = Value::Null;
     for session in source["Sessions"].as_array().unwrap() {
         let master = session["Master"].as_bool().unwrap();
         let cases: Vec<_> = source["Cases"]
@@ -303,7 +332,7 @@ fn source_journey_claim_tcp_sql() {
             .iter()
             .filter(|c| c["Master"] == master)
             .collect();
-        assert_eq!(cases.len(), 16);
+        assert_eq!(cases.len(), if master { 20 } else { 16 });
         let first_time = cases[0]["Now"].as_u64().unwrap();
         let schedule = JourneySchedule::from_json(&session["Settings"].to_string()).unwrap();
         assert_eq!(schedule.enabled, master);
@@ -333,15 +362,21 @@ fn source_journey_claim_tcp_sql() {
         )
         .unwrap();
         let mut client = connect(auth_address, address, session);
+        let mut secondary: Option<Client> = None;
         let mut last_at = first_time;
         let mut last_tick = 1_000_000;
         for (index, case) in cases.iter().enumerate() {
             let opcode = case["Opcode"].as_u64().unwrap() as u16;
+            let peer = case["Peer"].as_bool().unwrap();
             let before = snapshot(&mut sql);
             let (before_through, before_total) = time(&case["Before"]);
             let (through, total) = time(&case["After"]);
-            let now = if master && opcode == 4 {
-                let (future_through, future_total) = time(&cases[index + 1]["After"]);
+            let now = if master && opcode == 4 && !peer {
+                let future = cases[index + 1..]
+                    .iter()
+                    .find(|c| time(&c["After"]).1 > total)
+                    .expect("source first actual playtime credit");
+                let (future_through, future_total) = time(&future["After"]);
                 future_through - (future_total - total)
             } else if master && total > before_total {
                 through
@@ -361,11 +396,22 @@ fn source_journey_claim_tcp_sql() {
             clock.0.store(now, Ordering::SeqCst);
             clock.1.store(last_tick, Ordering::SeqCst);
             last_at = now;
+            if case["Name"] == "peer-entry" {
+                let mut peer_session = (*session).clone();
+                peer_session["LoginReply"] = session["PeerLoginReply"].clone();
+                peer_session["RosterFrames"] = session["PeerRosterFrames"].clone();
+                secondary = Some(connect(auth_address, address, &peer_session));
+            }
             let fault = case["Fault"].as_bool().unwrap();
             if fault {
                 sql.query_drop("CREATE TRIGGER journey_claim_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_EXTRACT(NEW.payload,'$.Festivals.tcp_account.Journey.Power')<>JSON_EXTRACT(OLD.payload,'$.Festivals.tcp_account.Journey.Power') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='real journey reward commit failure'; END IF; END").unwrap();
             }
-            let frames = client.exchange(opcode, &decode(&case["Body"]));
+            let transport = if peer {
+                secondary.as_mut().expect("actual opened peer")
+            } else {
+                &mut client
+            };
+            let frames = transport.exchange(opcode, &decode(&case["Body"]));
             if fault {
                 sql.query_drop("DROP TRIGGER journey_claim_fault").unwrap();
             }
@@ -383,7 +429,7 @@ fn source_journey_claim_tcp_sql() {
                 compare_frame(frame, want);
             }
             let after = snapshot(&mut sql);
-            if opcode == 4 && master {
+            if opcode == 4 && master && !peer {
                 let old = festival(&case["Before"]);
                 let new = festival(&case["After"]);
                 assert_eq!(old["Journey"]["Version"], 11);
@@ -415,6 +461,20 @@ fn source_journey_claim_tcp_sql() {
                     assert_eq!(before, after, "closed/unselected request mutated SQL");
                 }
             }
+            if case["Name"] == "peer-stale" || case["Name"] == "peer-retry" {
+                let ack = actual.iter().find(|f| op(f) == 680).unwrap();
+                assert_eq!(ack[16], u8::from(case["Name"] == "peer-retry"));
+                let old = festival(&case["Before"]);
+                let updated = festival(&case["After"]);
+                if case["Name"] == "peer-stale" {
+                    assert_eq!(old["Journey"], updated["Journey"]);
+                } else {
+                    assert_eq!(
+                        updated["Journey"]["Version"].as_i64().unwrap(),
+                        old["Journey"]["Version"].as_i64().unwrap() + 1
+                    );
+                }
+            }
             let source_doc = auction(&case["After"]);
             let rust_doc = auction(&after);
             assert_eq!(
@@ -422,17 +482,99 @@ fn source_journey_claim_tcp_sql() {
                 "entire auction document/revision {}",
                 case["Name"]
             );
-            evidence.push(json!({"Master":master,"Name":case["Name"],"Frames":actual.iter().map(|f|STANDARD.encode(f)).collect::<Vec<_>>(),"Before":before,"After":after}));
+            evidence.push(json!({"Master":master,"Peer":peer,"Name":case["Name"],"Frames":actual.iter().map(|f|STANDARD.encode(f)).collect::<Vec<_>>(),"Before":before,"After":after}));
         }
+        if master {
+            drop(secondary.take());
+            let reset = &source["Disconnect"];
+            assert_eq!(reset["Blocked"], true);
+            let mut fixture = (*session).clone();
+            fixture["LoginReply"] = reset["LoginReply"].clone();
+            fixture["RosterFrames"] = reset["RosterFrames"].clone();
+            let reset_now = reset["Requested"].as_u64().unwrap().max(last_at);
+            clock.0.store(reset_now, Ordering::SeqCst);
+            clock
+                .1
+                .store(last_tick + (reset_now - last_at), Ordering::SeqCst);
+            let mut transport = connect(auth_address, address, &fixture);
+            let entry = transport.exchange(4, &[1, 0]);
+            assert!(entry.iter().any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1));
+            let before = snapshot(&mut sql);
+            assert_eq!(without_clock(&before), without_clock(&reset["Before"]));
+            sql.query_drop("CREATE TRIGGER journey_claim_delay BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_EXTRACT(NEW.payload,'$.Festivals.tcp_account.Journey.Power')<>JSON_EXTRACT(OLD.payload,'$.Festivals.tcp_account.Journey.Power') THEN DO SLEEP(2); END IF; END").unwrap();
+            transport.send(680, &claim_body(389, 1));
+            let mut blocked = false;
+            for _ in 0..150 {
+                let count:Option<u64>=sql.query_first("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE STATE='User sleep' AND DB=DATABASE()").unwrap();
+                if count.unwrap_or(0) > 0 {
+                    blocked = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(blocked, "actual native reward SQL delay observed");
+            let socket = socket2::Socket::from(transport.stream);
+            socket.set_linger(Some(Duration::ZERO)).unwrap();
+            drop(socket);
+            for _ in 0..300 {
+                if power(&snapshot(&mut sql)) != power(&before) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(
+                power(&snapshot(&mut sql)),
+                power(&before) + 20,
+                "reward remains committed after real TCP reset"
+            );
+            std::thread::sleep(Duration::from_millis(300));
+            sql.query_drop("DROP TRIGGER journey_claim_delay").unwrap();
+            let committed = snapshot(&mut sql);
+            assert_eq!(
+                without_clock(&committed),
+                without_clock(&reset["Committed"])
+            );
+            fixture["LoginReply"] = reset["RetryLoginReply"].clone();
+            fixture["RosterFrames"] = reset["RetryRosterFrames"].clone();
+            let mut retry = connect(auth_address, address, &fixture);
+            assert!(
+                retry
+                    .exchange(4, &[1, 0])
+                    .iter()
+                    .any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1)
+            );
+            let retry_before = snapshot(&mut sql);
+            let frames = retry.exchange(680, &claim_body(389, 1));
+            let actual: Vec<_> = frames
+                .iter()
+                .filter(|f| matches!(op(f), 680 | 488 | 1292 | 1785))
+                .collect();
+            let expected = reset["RetryFrames"].as_array().unwrap();
+            assert_eq!(actual.len(), expected.len());
+            let retry_after = snapshot(&mut sql);
+            for (frame, want) in actual.iter().zip(expected) {
+                compare_retry_frame(frame, want, &retry_after, &reset["RetryAfter"]);
+            }
+            assert_eq!(power(&retry_after), power(&committed));
+            assert_eq!(
+                without_clock(&retry_after),
+                without_clock(&reset["RetryAfter"])
+            );
+            assert_eq!(without_clock(&retry_before), without_clock(&retry_after));
+            disconnect_evidence = json!({"Blocked":blocked,"Before":before,"Committed":committed,"RetryBefore":retry_before,"RetryAfter":retry_after,"RetryFrames":actual.iter().map(|f|STANDARD.encode(f)).collect::<Vec<_>>()});
+            let _ = retry.exchange(7, &[]);
+            drop(retry);
+        }
+        drop(secondary);
         drop(client);
         drop(game);
         drop(auth);
     }
-    assert_eq!(evidence.len(), 32);
+    assert_eq!(evidence.len(), 36);
     std::fs::write(
         std::env::var("RUST_JOURNEY_CLAIM_EVIDENCE").unwrap(),
-        serde_json::to_vec(&evidence).unwrap(),
+        serde_json::to_vec(&json!({"Cases":evidence,"Disconnect":disconnect_evidence})).unwrap(),
     )
     .unwrap();
-    println!("NATIVE_JOURNEY_CLAIM_PASS cases=32 source=actual-TCP native=actual-TCP SQL=actual");
+    println!("NATIVE_JOURNEY_CLAIM_PASS cases=36 source=actual-TCP native=actual-TCP SQL=actual");
 }

@@ -26,6 +26,7 @@ var store=new CharStore(cfg,log,Path.Combine(dir,"journey-claim-source-world"));
 if(store.Counts()!=(0,0)||!store.CreateAccount("tcp_account","tcp-test-only"))
     throw new InvalidDataException("Original source fixture account unavailable");
 var row=store.CreateCharacter("tcp_account","旅程窗口",9,0,CharStore.NormalizeCareer(9,1))??throw new InvalidDataException("Original source fixture role unavailable");
+var peerRow=store.CreateCharacter("tcp_account","旅程二号",9,1,CharStore.NormalizeCareer(9,1))??throw new InvalidDataException("Original peer role unavailable");
 
 Physical Capture()
 {
@@ -62,7 +63,7 @@ int day=(int)typeof(GameServer).GetMethod("FestivalDay",Hidden)!.Invoke(null,[Da
 var oldBook=oldFestival["Journey"]!.AsObject();
 oldBook["Day"]=day-8;oldBook["LoginDay"]=day-8;oldBook["Week"]=(day-11)/7;
 oldBook["WeekLogins"]=4;oldBook["TodayProper"]=7;oldBook["TodayMonsters"]=81;oldBook["WeekProper"]=29;oldBook["WeekGrowth"]=11;oldBook["WeekRaids"]=3;
-oldBook["Version"]=11;oldBook["Power"]=390;oldBook["Gifts"]=1;oldBook["Progress"]![0]=9;oldBook["PeriodClaims"]=new JsonArray($"D{day-8}/0",$"W{(day-11)/7}/8");
+oldBook["Version"]=11;oldBook["Power"]=390;oldBook["Gifts"]=1;oldBook["Progress"]![0]=9;oldBook["Progress"]![1]=500;oldBook["PeriodClaims"]=new JsonArray($"D{day-8}/0",$"W{(day-11)/7}/8");
 oldAuction["Festivals"]!["tcp_account"]=oldFestival;
 oldAuction["Festivals"]!["journey_foreign_owner"]=JsonSerializer.SerializeToNode(Activator.CreateInstance(festivalType,true),festivalType);
 store.ReadNativeDocument("auction-mailbox");
@@ -77,6 +78,7 @@ var game=new GameServer(cfg,store,log,pending);
 var gameLoop=game.RunAsync(listener,stop.Token);
 var cases=new List<object>();
 var sessions=new List<object>();
+object? disconnect=null;
 try
 {
     // Original real TCP path: same unsupported ID while master is off and
@@ -130,6 +132,58 @@ try
             }
             throw new InvalidDataException("Source C637 dispatch barrier missing");
         }
+        TcpClient? peerClient=null;
+        NetworkStream? peerWire=null;
+        ushort peerSequence=0;
+        byte[]? peerLoginReply=null;
+        byte[][]? peerRoster=null;
+        async Task PeerSend(ushort opcode,byte[] body,CancellationToken token)
+        {
+            byte[] frame=new byte[13+body.Length];frame[0]=1;
+            BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(1),opcode);
+            BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(3),frame.Length);
+            BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(11),peerSequence++);
+            body.CopyTo(frame,13);BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(7),Wire.Checksum(frame.AsSpan(11)));
+            await peerWire!.WriteAsync(frame,token);
+        }
+        async Task<byte[][]> PeerExchange(ushort opcode,byte[] body)
+        {
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await PeerSend(opcode,body,timeout.Token);await PeerSend(637,[],timeout.Token);
+            var frames=new List<byte[]>();
+            for(int i=0;i<512;i++)
+            {
+                var frame=await Read(peerWire!,timeout.Token);
+                if(frame[0]==1&&Opcode(frame)==637)return frames.ToArray();
+                frames.Add(frame);
+            }
+            throw new InvalidDataException("Source peer barrier missing");
+        }
+        async Task OpenPeer()
+        {
+            using(var http=new TcpClient())
+            {
+                await http.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);
+                using var stream=http.GetStream();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                byte[] head=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {loginBody.Length}\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(head,timeout.Token);await stream.WriteAsync(loginBody,timeout.Token);
+                using var memory=new MemoryStream();await stream.CopyToAsync(memory,timeout.Token);peerLoginReply=memory.ToArray();
+                if(!Encoding.UTF8.GetString(peerLoginReply).StartsWith("HTTP/1.1 200 "))throw new InvalidDataException("Source peer HTTP rejected");
+            }
+            peerSequence=0;
+            peerClient=new TcpClient();
+            await peerClient.ConnectAsync((IPEndPoint)listener.LocalEndpoint);
+            peerWire=peerClient.GetStream();
+            using var welcomeTimeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var welcome=await Read(peerWire,welcomeTimeout.Token);
+            if(welcome[0]!=1||Opcode(welcome)!=1)throw new InvalidDataException("Source peer welcome missing");
+            await PeerSend(585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),welcomeTimeout.Token);
+            var peerMid=new List<byte>();Wire.PutU32(peerMid,11);peerMid.AddRange("tcp_account"u8.ToArray());peerMid.Add(0);Wire.PutU32(peerMid,0);peerMid.Add(0);Wire.PutU32(peerMid,0);Wire.PutU32(peerMid,512);peerMid.AddRange(new byte[512+12+2]);
+            var peerLogin=await PeerExchange(1,peerMid.ToArray());
+            if(!peerLogin.Any(f=>f[0]==1&&Opcode(f)==1&&f[16]==1))throw new InvalidDataException("Source peer TCP login rejected");
+            peerRoster=await PeerExchange(8,[]);
+            if(!peerRoster.Any(f=>Opcode(f)==2))throw new InvalidDataException("Source peer roster missing");
+        }
         // Reproduce the original TCP login and actual role-list interaction.
         using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20)))
             await Send(585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),timeout.Token);
@@ -146,7 +200,7 @@ try
                 "CREATE TRIGGER journey_claim_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_EXTRACT(NEW.payload,'$.Festivals.tcp_account.Journey.Power')<>JSON_EXTRACT(OLD.payload,'$.Festivals.tcp_account.Journey.Power') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='real journey reward commit failure'; END IF; END":
                 "DROP TRIGGER IF EXISTS journey_claim_fault",db);cmd.ExecuteNonQuery();
         }
-        async Task Case(string phase,ushort op,byte[] body,string title,bool fault=false)
+        async Task Case(string phase,ushort op,byte[] body,string title,bool fault=false,bool peer=false)
         {
             // Keep wall timestamps within the same whole second whenever possible.
             if(op==680 && master && phase=="Town")
@@ -157,20 +211,33 @@ try
             var before=Capture();long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             if(fault)Fault(true);
             byte[][] frames;
-            try{frames=await Exchange(op,body);}finally{if(fault)Fault(false);}
+            try{frames=peer?await PeerExchange(op,body):await Exchange(op,body);}finally{if(fault)Fault(false);}
             var after=Capture();
             var selected=frames.Where(f=>(Opcode(f) is 680 or 681 or 1292 or 1785 or 108) || (op==680 && (Opcode(f) is 99 or 488))).ToArray();
             if(op==680 && (!selected.Any(f=>f[0]==1&&Opcode(f)==680)|| selected.Count(f=>Opcode(f)==1292)!=(master&&phase=="Town"?1:0)|| selected.Count(f=>Opcode(f)==1785)!=(master&&phase=="Town"?1:0)))
                 throw new InvalidDataException("Original Journey response missing: "+title);
-            cases.Add(new{Name=title,Master=master,Phase=phase,Opcode=op,Body=body,Now=now,ClockAfter=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),Fault=fault,Frames=selected,Before=before,After=after});
+            cases.Add(new{Name=title,Master=master,Peer=peer,Phase=phase,Opcode=op,Body=body,Now=now,ClockAfter=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),Fault=fault,Frames=selected,Before=before,After=after});
         }
         await Case("Roster",680,Claim(312,0),"roster-claim");
         await Case("Roster",4,[0,0],"entry");
+        if(master)
+        {
+            await OpenPeer();
+            await Case("Roster",4,[1,0],"peer-entry",peer:true);
+        }
         await Task.Delay(80);
         await Case("Town",680,Claim(312,0),"daily-commit-fault",master);
         await Case("Town",680,Claim(312,0),"daily-cross-threshold");
+        if(master)
+        {
+            await Case("Town",680,Claim(389,0),"peer-stale",peer:true);
+            await Case("Town",680,Claim(389,0),"peer-retry",peer:true);
+            await Case("Town",7,[],"peer-exit",peer:true);
+            await Case("Town",681,Body(389,4),"primary-refresh");
+            peerClient!.Dispose();
+        }
         await Case("Town",680,Claim(312,0),"daily-duplicate");
-        await Case("Town",680,Claim(389,0),"challenge-tier1");
+        if(!master)await Case("Town",680,Claim(389,0),"challenge-tier1");
         await Case("Town",680,Claim(389,0),"challenge-tier2");
         await Case("Town",680,Claim(389,0),"challenge-tier3");
         await Case("Town",680,Claim(389,0),"challenge-tier4-cross");
@@ -181,7 +248,54 @@ try
         await Case("Town",680,Body(312,4),"malformed");
         await Case("Town",7,[],"exit");
         await Case("Roster",680,Claim(389,0),"after-exit");
-        sessions.Add(new{Master=master,Settings=settings,Visible=visible,LoginBody=loginBody,LoginReply=loginReply,RosterFrames=roster.Where(f=>Opcode(f)==108).ToArray(),RoleId=row.Id});
+        sessions.Add(new{Master=master,Settings=settings,Visible=visible,LoginBody=loginBody,LoginReply=loginReply,RosterFrames=roster.Where(f=>Opcode(f)==108).ToArray(),RoleId=row.Id,PeerLoginReply=peerLoginReply,PeerRosterFrames=peerRoster?.Where(f=>Opcode(f)==108).ToArray(),PeerRoleId=peerRow.Id});
+        if(master)
+        {
+            await OpenPeer();
+            var disconnectLogin=peerLoginReply!;
+            var disconnectRoster=peerRoster!.Where(f=>Opcode(f)==108).ToArray();
+            var entryFrames=await PeerExchange(4,[1,0]);
+            if(!entryFrames.Any(f=>f[0]==1&&Opcode(f)==4&&f[16]==1))throw new InvalidDataException("Source disconnect fixture selection failed");
+            var before=Capture();
+            int BookPower(Physical p)=>JsonNode.Parse(p.Documents.Single(d=>d.Key=="auction-mailbox").Raw)!["Festivals"]!["tcp_account"]!["Journey"]!["Power"]!.GetValue<int>();
+            using var db=new MySqlConnection(connection);db.Open();
+            using(var cmd=new MySqlCommand("CREATE TRIGGER journey_claim_delay BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_EXTRACT(NEW.payload,'$.Festivals.tcp_account.Journey.Power')<>JSON_EXTRACT(OLD.payload,'$.Festivals.tcp_account.Journey.Power') THEN DO SLEEP(2); END IF; END",db))cmd.ExecuteNonQuery();
+            bool blocked=false;
+            long requested=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            try
+            {
+                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                await PeerSend(680,Claim(389,1),timeout.Token);
+                for(int i=0;i<150;i++)
+                {
+                    using var cmd=new MySqlCommand("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE STATE='User sleep' AND DB=DATABASE()",db);
+                    if(Convert.ToInt64(cmd.ExecuteScalar())>0){blocked=true;break;}
+                    await Task.Delay(10);
+                }
+                if(!blocked)throw new InvalidDataException("Source reward SQL delay not observed");
+                // Force real TCP RST before SQL save completes, not a synthetic
+                // publisher failure or an acknowledgement intentionally ignored.
+                peerClient!.Client.LingerState=new LingerOption(true,0);
+                peerClient.Dispose();
+                for(int i=0;i<300 && BookPower(Capture())==BookPower(before);i++)await Task.Delay(10);
+                if(BookPower(Capture())!=BookPower(before)+20)throw new InvalidDataException("Source committed reward missing after reset");
+                await Task.Delay(300);
+            }
+            finally{using var cmd=new MySqlCommand("DROP TRIGGER IF EXISTS journey_claim_delay",db);cmd.ExecuteNonQuery();}
+            var committed=Capture();
+            await OpenPeer();
+            var retryLogin=peerLoginReply!;
+            var retryRoster=peerRoster!.Where(f=>Opcode(f)==108).ToArray();
+            var reentry=await PeerExchange(4,[1,0]);
+            if(!reentry.Any(f=>f[0]==1&&Opcode(f)==4&&f[16]==1))throw new InvalidDataException("Source reconnect fixture selection failed");
+            var retryBefore=Capture();
+            var retry=await PeerExchange(680,Claim(389,1));
+            if(!retry.Any(f=>f[0]==1&&Opcode(f)==680&&f[16]==0)||BookPower(Capture())!=BookPower(committed))throw new InvalidDataException("Source committed tier replay unexpectedly granted");
+            var retryAfter=Capture();
+            await PeerExchange(7,[]);
+            peerClient!.Dispose();
+            disconnect=new{Blocked=blocked,Requested=requested,Before=before,Committed=committed,RetryBefore=retryBefore,RetryAfter=retryAfter,RetryFrames=retry.Where(f=>Opcode(f) is 680 or 488 or 1292 or 1785).ToArray(),LoginReply=disconnectLogin,RosterFrames=disconnectRoster,RetryLoginReply=retryLogin,RetryRosterFrames=retryRoster};
+        }
         using(var finish=new CancellationTokenSource(TimeSpan.FromSeconds(10)))
         {
             await Send(3,[0],finish.Token);
@@ -195,8 +309,8 @@ finally
 {
     auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;
 }
-if(cases.Count!=32||sessions.Count!=2)throw new InvalidDataException($"Incomplete original journey window: {cases.Count}");
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Complete=true,Initial=initial,Sessions=sessions,Cases=cases}));
+if(cases.Count!=36||sessions.Count!=2||disconnect==null)throw new InvalidDataException($"Incomplete original journey window: {cases.Count}");
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Complete=true,Initial=initial,Sessions=sessions,Cases=cases,Disconnect=disconnect}));
 Console.WriteLine($"CSHARP_JOURNEY_CLAIM_SOURCE_PASS cases={cases.Count} sessions={sessions.Count} SQL=actual TCP=actual claim=actual source={Pin} rust={rust}");
 
 record PhysicalDocument(string Key,long Revision,string Raw);
