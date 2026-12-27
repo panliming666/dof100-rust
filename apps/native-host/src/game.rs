@@ -530,18 +530,14 @@ fn run_ordinary_three(
         == Some(&session.peer);
     // This independent host currently exposes the original factory-default
     // activity/rate profile: date activity master off and GM rates at 100.
-    let context = crate::ordinary3_session::OrdinaryCommandContext {
+    let context = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
         opcode,
         body,
         current_owner,
-        battle_pass_open: false,
-        journey_visible: false,
-        pickup_rules: &services.pickup_rules,
-        guild: (session.scene_guild, session.scene_circle),
-        equipment_percent: 100,
-        world_percent: 100,
-        arad_refresh_at: session.arad_refresh_at,
-    };
+        &services.pickup_rules,
+        (session.scene_guild, session.scene_circle),
+        session.arad_refresh_at,
+    );
     if session.room_runtime.phase != "Dungeon" {
         let snapshot = session
             .owner_snapshot
