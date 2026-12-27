@@ -441,9 +441,7 @@ fn state(snapshot: NativeAccountSnapshot, case: &Value) -> SelectionSessionState
                 .unwrap()
                 .iter()
                 .find(|d| d["Key"] == "auction-mailbox")
-                .unwrap()["Revision"]
-                .as_i64()
-                .unwrap(),
+                .map_or(0, |document| document["Revision"].as_i64().unwrap()),
             document: Some(case["InputAuctionCache"].clone()),
         })
     };
