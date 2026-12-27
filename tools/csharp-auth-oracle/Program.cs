@@ -7,7 +7,7 @@ using MySqlConnector;
 
 if(args.Length==2&&args[0]=="--entry-metadata"){
     string path=Path.GetFullPath(args[1]);Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-    File.WriteAllBytes(path,JsonSerializer.SerializeToUtf8Bytes(new{Tutorial=NativeTutorialMetadata.Read(),Premium=NativePremiumMetadata.Read(),RoomLoading=NativeRoomLoadingMetadata.Read(),RoomTransition=NativeRoomTransitionOracle.Metadata(),Combat=NativeTutorialCombatOracle.ReadMetadata(),TownExit=NativeTownExitOracle.Metadata(),SkillSwitch=NativeSkillSwitchMetadata.Read()}));
+    File.WriteAllBytes(path,JsonSerializer.SerializeToUtf8Bytes(new{Tutorial=NativeTutorialMetadata.Read(),Premium=NativePremiumMetadata.Read(),RoomLoading=NativeRoomLoadingMetadata.Read(),RoomTransition=NativeRoomTransitionOracle.Metadata(),Combat=NativeTutorialCombatOracle.ReadMetadata(),TownExit=NativeTownExitOracle.Metadata(),SkillSwitch=NativeSkillSwitchMetadata.Read(),TownMovement=NativeTownMovementOracle.Metadata()}));
     return;
 }
 
