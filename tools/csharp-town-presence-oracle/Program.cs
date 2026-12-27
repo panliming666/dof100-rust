@@ -234,7 +234,7 @@ try
     await MembershipCase(alien,"alien","roster-cleanup-remaining-member",637,[],(0,9));
     await MembershipCase(alien,"alien","final-leave",13,new byte[4],(1,13),(0,9));
 
-    await EndpointCase(reconnect,"reconnect","owner-reselect-no-party",4,[0,0]);
+    await EndpointCase(reconnect,"reconnect","owner-reselect-no-party",4,[0,0],(0,9));
     await EndpointCase(reconnect,"reconnect","owner-town-public",36,Area(38,0,622,196));
     await EndpointCase(alien,"alien","other-peer-no-early-endpoint",637,[]);
     await EndpointCase(reconnect,"reconnect","owner-first-report",2,UdpReport(1,1,2,21001,1200),(1,2));
@@ -272,7 +272,7 @@ try
     if(game.IsOnline(foreign.Id))throw new InvalidDataException("Disconnected endpoint peer still online");
     await EndpointCase(reconnect,"reconnect","endpoint-disconnect-remaining",637,[],(0,9));
     using var freshAlien=await Open("foreign_account","fresh-alien");
-    await EndpointCase(freshAlien,"fresh-alien","fresh-peer-same-character",4,[0,0]);
+    await EndpointCase(freshAlien,"fresh-alien","fresh-peer-same-character",4,[0,0],(0,9));
     await EndpointCase(freshAlien,"fresh-alien","fresh-peer-public",36,Area(38,0,630,200));
     await EndpointCase(reconnect,"reconnect","fresh-peer-no-stale-endpoint",637,[]);
     await EndpointCase(reconnect,"reconnect","invite-fresh-peer-without-report",10,PartyRequest(foreign.Id),(1,10));

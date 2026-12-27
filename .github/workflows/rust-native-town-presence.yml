@@ -212,6 +212,8 @@ jobs:
           check_endpoint('leader-receives-new-peer-identity','fresh-valid-report',alien,peers['fresh-alien'])
           for name in ('no-peer-map-before-membership','no-cross-peer-report','invalid-tail-no-notification','short-report-not-published','zero-port-no-n11','no-former-member-broadcast','endpoint-disconnect-remaining','fresh-peer-no-stale-endpoint','leader-no-replay-old-endpoint'):
               assert not any(k==b'\x00\x0b\x00' for k,p in endpoint[name][1])
+          for name in ('owner-reselect-no-party','fresh-peer-same-character'):
+              assert endpoint[name][1]==[(b'\x00\x09\x00',b'\x01\x00'+(9999).to_bytes(2,'little')+bytes([0,0,99,14,0,3,0]))]
           assert [k for k,p in endpoint['accept-with-endpoints'][1]]==[b'\x01\x0b\x00',b'\x00\x0b\x00',b'\x00\x09\x00']
           assert [k for k,p in endpoint['fresh-accept-only-leader-endpoint'][1]]==[b'\x01\x0b\x00',b'\x00\x0b\x00',b'\x00\x09\x00',b'\x00\x1a\x00']
           proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':27,'party_cases':39,'membership_cases':26,'endpoint_cases':47,'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
