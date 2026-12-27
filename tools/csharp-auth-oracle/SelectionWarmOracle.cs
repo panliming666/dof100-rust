@@ -79,7 +79,12 @@ internal static class NativeSelectionWarmOracle
             string extension="{\n  \"unknown_test\" : {\"inner\":[1,null,{\"inventory\":\"opaque\",\"hope_ticket_123\":true}],\"text\":\"value\"},\n  \"\\u0075nknown_escaped\" : [null,\"string-not-number\",{\"n\":3}],\n  \"unknown_bad_type\" : false,\n  "+updated.ToJsonString()[1..];
             row=row with{StateJson=extension};Replace(store,row);
             if(opaque!=3&&Physical(preview,row.Id).StateJson!=extension)throw new InvalidDataException("Original raw opaque setup lost its physical bytes");
-            if(opaque==3){var physical=Physical(preview,row.Id);var inside=JsonNode.Parse(physical.StateJson)!.AsObject();var logical=store.ListCharacters(row.AccountId).Single(r=>r.Id==row.Id);if(FixedVersion(logical)==null||CharStore.GetInventory(physical).Any(item=>item.ItemId==3033)||!CharStore.GetInventory(logical).Any(item=>item.ItemId==3033)||!JsonNode.DeepEquals(inside["unknown_test"],JsonNode.Parse(extension)!["unknown_test"]))throw new InvalidDataException("Original positive pool must keep unknown values physical and fixed material logical");row=logical;}
+            if(opaque==3){var physical=Physical(preview,row.Id);var inside=JsonNode.Parse(physical.StateJson)!.AsObject();var logical=store.ListCharacters(row.AccountId).Single(r=>r.Id==row.Id);if(FixedVersion(logical)==null||CharStore.GetInventory(physical).Any(item=>item.ItemId==3033)||!CharStore.GetInventory(logical).Any(item=>item.ItemId==3033)||!JsonNode.DeepEquals(inside["unknown_test"],JsonNode.Parse(extension)!["unknown_test"]))throw new InvalidDataException("Original positive pool must keep unknown values physical and fixed material logical");// Establish the original canonical source view after a real
+                // debit/credit cycle; user extension spelling may normalize at
+                // that legitimate save, while all opaque values must survive.
+                ChangeFixed(store,logical,false);ChangeFixed(store,logical,true);row=store.ListCharacters(logical.AccountId).Single(r=>r.Id==logical.Id);
+                var normalized=JsonNode.Parse(Physical(preview,row.Id).StateJson)!.AsObject();foreach(string key in new[]{"unknown_test","unknown_escaped","unknown_bad_type","last_public_town"})if(!JsonNode.DeepEquals(inside[key],normalized[key]))throw new InvalidDataException("Original canonical pool cycle lost opaque field "+key);
+            }
         }
         var before=World(preview);var all=Rows(preview,store);var accounts=JsonSerializer.SerializeToElement(Property(store,"Accounts"));
         var account=accounts.EnumerateArray().Single(a=>a.GetProperty("Id").GetString()==row.AccountId);
@@ -204,7 +209,7 @@ internal static class NativeSelectionWarmOracle
             ChangeFixed(store,row,false);ChangeFixed(store,row,true);
             var current=store.ListCharacters(row.AccountId).Single(r=>r.Id==row.Id);
             currentFixed=FixedVersion(current);
-            if(requestedFixed==currentFixed||selected.StateJson!=current.StateJson)throw new InvalidOperationException("Expected real raw-equal stale positive roster");
+            if(requestedFixed==currentFixed||selected.StateJson!=current.StateJson){if(opaque==3)Console.WriteLine($"OPAQUE_POSITIVE_SOURCE_DIAG oldRevision={requestedFixed} currentRevision={currentFixed} old={selected.StateJson} current={current.StateJson}");throw new InvalidOperationException("Expected real raw-equal stale positive roster");}
             var mutation=World(preview);operations.Add(new{Kind="mutation",Row=Physical(preview,row.Id),mutation.Revision,mutation.Globals,Now=Now(),Tick=Environment.TickCount64});
             await Task.Delay(2200); // old rest save would attempt a changed value
             await Select(tcp,index);
