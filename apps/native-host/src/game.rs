@@ -3803,6 +3803,109 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                1880 => {
+                    let authority = session
+                        .selected
+                        .as_ref()
+                        .and_then(|row| session.roster_authority.get(&row.id));
+                    let mut adventure = session.endpoint.adventure().map_err(db)?;
+                    let other_online = {
+                        let online = services
+                            .online
+                            .lock()
+                            .map_err(|_| io::Error::other("online session lock"))?;
+                        session.roster.iter().any(|row| {
+                            online
+                                .get(&row.id)
+                                .is_some_and(|peer| *peer != session.peer)
+                        })
+                    };
+                    let activity = crate::quest_abandon::configured_quest_activity(
+                        services.activity_file.as_deref(),
+                    )
+                    .map_err(db)?;
+                    let blade_song_open = crate::skin_slot_unlock::visible_configured_events(
+                        services.activity_file.as_deref(),
+                    )
+                    .map_err(db)?
+                    .contains(&2107);
+                    let result = crate::branch_command::execute(
+                        &services.store,
+                        crate::branch_command::BranchScope {
+                            selected: session.selected.as_ref(),
+                            authority,
+                            account: session.account.as_deref(),
+                            phase: &session.room_runtime.phase,
+                            current_owner: current_town_owner(&session, services)?,
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                            blade_song_open,
+                            solo_stable: !other_online
+                                && session.arad_refresh_at == 0
+                                && adventure.is_some(),
+                            adventure: adventure.as_ref(),
+                            guild: (session.scene_guild, session.scene_circle),
+                            activity: &activity,
+                        },
+                    )
+                    .map_err(db)?;
+                    let changed = result.saved.is_some();
+                    if let Some(saved) = result.saved {
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                        session.selected = Some(saved.character);
+                        session.roster = saved.snapshot.characters.clone();
+                        session.owner_snapshot = Some(saved.snapshot);
+                    }
+                    for response in result.packets {
+                        if response.class == 0
+                            && response.opcode == 2
+                            && response.body.first() == Some(&1)
+                        {
+                            session.rest_cache = crate::town_rest_session::profile(
+                                session.selected.as_ref(),
+                                &session.room_runtime.phase,
+                                session.rest_cache.as_ref(),
+                                services.clock.monotonic_millis()?,
+                                true,
+                            )
+                            .map_err(db)?;
+                        }
+                        writer.write_packet(
+                            MessageKey {
+                                class: response.class,
+                                opcode: response.opcode,
+                            },
+                            &response.body,
+                            response.compressed,
+                        )?;
+                    }
+                    if changed && let Some(cache) = adventure.as_mut() {
+                        let row = session.selected.clone().expect("source branch selected");
+                        let snapshot = session
+                            .owner_snapshot
+                            .as_mut()
+                            .expect("source branch saved world");
+                        let publication = crate::branch_command::publish_adventure(
+                            &services.store,
+                            snapshot,
+                            cache,
+                            &row,
+                            (now / 1000) as i64,
+                            |response| {
+                                writer.write_packet(
+                                    MessageKey {
+                                        class: response.class,
+                                        opcode: response.opcode,
+                                    },
+                                    &response.body,
+                                    response.compressed,
+                                )
+                            },
+                        );
+                        session.endpoint.set_adventure(adventure).map_err(db)?;
+                        publication?;
+                    }
+                }
                 483 => {
                     let authority = session
                         .selected
