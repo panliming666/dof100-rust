@@ -81,7 +81,11 @@ fn profile() -> Result<VerifiedNativeNameProfile, StoreError> {
     VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
         .map_err(|_| StoreError::InvalidRecord)
 }
-fn name_taken(rows: &[CharacterRecord], name: &str, now: i64) -> Result<bool, StoreError> {
+pub(super) fn name_taken(
+    rows: &[CharacterRecord],
+    name: &str,
+    now: i64,
+) -> Result<bool, StoreError> {
     let codec = profile()?;
     for row in rows {
         if codec

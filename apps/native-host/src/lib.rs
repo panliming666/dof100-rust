@@ -20,6 +20,7 @@ pub mod career_preview;
 pub mod cera_package;
 pub mod challenges;
 pub mod character_options;
+pub(crate) mod character_rename;
 pub mod closed_market;
 pub mod completion_projection;
 pub mod craft;
@@ -134,3 +135,5 @@ pub(crate) mod terranium_purchase;
 mod selection_native_transport_test;
 
 pub(crate) mod level_gold_shop;
+
+pub(crate) mod seria_gold_shop;

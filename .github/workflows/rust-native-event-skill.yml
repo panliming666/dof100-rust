@@ -2,7 +2,7 @@ name: Native paid skill receipt source parity
 
 on:
   push:
-    branches: ['ci/m4-bag-delete-paid-*', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-switch-delete-*', 'ci/m4-bag-delete-paid-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-event-skill-oracle/**'

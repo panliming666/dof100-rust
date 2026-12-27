@@ -2,7 +2,7 @@ name: Native bag deletion source parity
 
 on:
   push:
-    branches: ['ci/m4-bag-delete-*', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-switch-delete-*', 'ci/m4-bag-delete-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-bag-delete-oracle/**'

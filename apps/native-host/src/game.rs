@@ -324,6 +324,7 @@ struct Session {
     roster: Vec<CharacterRecord>,
     roster_authority: BTreeMap<u16, crate::selection_session::RequestedRoster>,
     selected: Option<CharacterRecord>,
+    selected_resume_view: Option<crate::town_movement::resume::SelectedResumeView>,
     journey_shown: Option<crate::journey::JourneyView>,
     weekly_clock: Option<crate::weekly_attendance::WeekClock>,
     journey_sample: Option<(u16, i64, i64)>,
@@ -342,6 +343,7 @@ struct Session {
     paid_skill_cubes: Option<crate::event_skill::Receipt>,
     previous_event_skill: Option<crate::event_skill::Previous>,
     recent_emotes: Vec<i32>,
+    rename_replay: Option<crate::character_rename::Replay>,
     terranium_window: Option<crate::terranium_sale::Window>,
 }
 impl Session {
@@ -936,10 +938,30 @@ fn town_resume_authority(services: &Services) -> crate::town_movement::ResumeAut
     }
 }
 
+fn cache_selected_resume_view(
+    session: &mut Session,
+    snapshot: &crate::store::NativeAccountSnapshot,
+) {
+    session.selected_resume_view = session.selected.as_ref().and_then(|row| {
+        crate::town_movement::resume::SelectedResumeView::capture(snapshot, row)
+            .ok()
+            .flatten()
+    });
+}
 fn adopt_town_resume(session: &mut Session, state: &crate::town_movement::resume::State) {
     session.room_runtime.in_login_room = state.runtime.in_login_room;
     session.room_runtime.seria_entry_town = state.runtime.seria_entry_town;
-    if session.selected != state.selected {
+    let unchanged_logical = session
+        .selected
+        .as_ref()
+        .zip(state.selected.as_ref())
+        .is_some_and(|(selected, logical)| {
+            session
+                .selected_resume_view
+                .as_ref()
+                .is_some_and(|view| view.unchanged_logical(selected, logical))
+        });
+    if session.selected != state.selected && !unchanged_logical {
         session.selected = state.selected.clone();
         if let Some(row) = state.selected.as_ref()
             && let Some(roster) = session
@@ -966,6 +988,7 @@ fn adopt_town_resume(session: &mut Session, state: &crate::town_movement::resume
             }
         }
         session.owner_snapshot = Some(state.snapshot.clone());
+        cache_selected_resume_view(session, &state.snapshot);
     }
 }
 
@@ -995,9 +1018,17 @@ fn remember_public_town(session: &mut Session, services: &Services, now: u64) ->
         // Never replace Selected with a different character just to retry it.
         Err(_) => return Ok(()),
     };
+    let logical = crate::town_movement::resume::host_selected(
+        &snapshot,
+        row,
+        session.selected_resume_view.as_ref(),
+    )
+    .ok()
+    .flatten();
+    let current_owner = logical.is_some();
     let mut state = crate::town_movement::resume::State {
         snapshot,
-        selected: session.selected.clone(),
+        selected: logical.or_else(|| session.selected.clone()),
         runtime: crate::town_movement::resume_view(&session.room_runtime.movement_view()),
     };
     let outcome = crate::town_movement::resume::remember(
@@ -1005,7 +1036,7 @@ fn remember_public_town(session: &mut Session, services: &Services, now: u64) ->
         authority.catalog,
         &mut state,
         authority.policy,
-        true,
+        current_owner,
         (now / 1000) as i64,
     )
     .map_err(db)?;
@@ -1056,9 +1087,17 @@ fn publish_town_movement(
             false,
         ),
     };
+    let logical = crate::town_movement::resume::host_selected(
+        &snapshot,
+        row,
+        session.selected_resume_view.as_ref(),
+    )
+    .ok()
+    .flatten();
+    let current_owner = current_owner && logical.is_some();
     let state = crate::town_movement::resume::State {
         snapshot,
-        selected: session.selected.clone(),
+        selected: logical.or_else(|| session.selected.clone()),
         runtime: crate::town_movement::resume_view(&session.room_runtime.movement_view()),
     };
     let execution = crate::town_movement::execute_with_resume(
@@ -1244,6 +1283,7 @@ fn try_staged_selection(
             adopt_selection(session, &publication.state)?;
             *auction = publication.state.auction;
             if publication.stage == SelectionServiceStage::Unregister {
+                session.rename_replay = None;
                 // Source UnregisterOnline clears PotionReadyAt even for a same-ID C4.
                 session.purify_ready_at.clear();
                 session.endpoint.bind(None)?;
@@ -1368,6 +1408,7 @@ fn try_staged_selection(
             })
             .transpose()
             .map_err(db)?;
+        cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
         session.completion_projection_character = None;
         if services.journey_schedule.enabled {
@@ -3285,6 +3326,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         roster: Vec::new(),
         roster_authority: BTreeMap::new(),
         selected: None,
+        selected_resume_view: None,
         journey_shown: None,
         weekly_clock: None,
         journey_sample: None,
@@ -3306,6 +3348,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         paid_skill_cubes: None,
         previous_event_skill: None,
         recent_emotes: Vec::new(),
+        rename_replay: None,
         terranium_window: None,
     };
     let mut command_guard = None;
@@ -3611,6 +3654,60 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 send(&mut writer, 1, 21, &[0, 4, 0])?;
                 continue;
             }
+            if packet.key.opcode == 21 && crate::seria_gold_shop::request(&packet.body) {
+                let owner = current_town_owner(&session, services)?;
+                let context = crate::terranium_sale::Context {
+                    selected: session.selected.as_ref(),
+                    owner,
+                    runtime: &session.room_runtime,
+                    window: None,
+                    now: (now / 1000) as i64,
+                };
+                let fixed = session
+                    .selected
+                    .as_ref()
+                    .and_then(|row| session.roster_authority.get(&row.id))
+                    .and_then(|view| view.fixed_revision);
+                let outcome =
+                    crate::seria_gold_shop::execute(&services.store, &context, &packet.body, fixed)
+                        .map_err(db)?;
+                if let Some(saved) = outcome.saved.as_ref() {
+                    session.selected = Some(saved.character.clone());
+                    session.owner_snapshot = Some(saved.snapshot.clone());
+                    session.room_runtime.accepted_quests =
+                        crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                            .map_err(db)?;
+                    if let Some(row) = session
+                        .roster
+                        .iter_mut()
+                        .find(|r| r.id == saved.character.id)
+                    {
+                        *row = saved.character.clone();
+                        session.roster_authority.insert(
+                            row.id,
+                            crate::selection_session::RequestedRoster::from_physical(
+                                &saved.snapshot,
+                                row,
+                            )
+                            .map_err(db)?,
+                        );
+                    }
+                }
+                crate::seria_gold_shop::publish(outcome, (now / 1000) as i64, |p| {
+                    writer
+                        .write_packet(
+                            MessageKey {
+                                class: p.class,
+                                opcode: p.opcode,
+                            },
+                            &p.body,
+                            p.compressed,
+                        )
+                        .map_err(|_| StoreError::Unavailable)
+                })
+                .map_err(db)?;
+                continue;
+            }
             if packet.key.opcode == 21 && crate::level_gold_shop::request(&packet.body) {
                 let owner = current_town_owner(&session, services)?;
                 let context = crate::terranium_sale::Context {
@@ -3790,6 +3887,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     weekly_claim(681, &mut writer, &mut session, services, &packet.body, now)?;
                 }
                 18 => {
+                    let switch_before = session
+                        .selected
+                        .as_ref()
+                        .map(|row| {
+                            session
+                                .roster_authority
+                                .get(&row.id)
+                                .map_or(row, |view| &view.row)
+                        })
+                        .filter(|row| row.state_json.contains("\"skill_switch_cn\""))
+                        .cloned();
                     session.paid_skill_cubes = None;
                     let context = crate::bag_delete::Context {
                         current_owner: current_town_owner(&session, services)?,
@@ -3831,6 +3939,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             packet.compressed,
                         )
                     })?;
+                    let switch_after = session.selected.as_ref().map(|row| {
+                        session
+                            .roster_authority
+                            .get(&row.id)
+                            .map_or(row, |view| &view.row)
+                    });
+                    crate::switch_commands::publish_skill_change(
+                        &services.store,
+                        switch_before.as_ref(),
+                        switch_after,
+                        &session.room_runtime.phase,
+                        (now / 1000) as i64,
+                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                    )?;
                 }
                 38 => {
                     let context = crate::event_skill::Context {
@@ -3928,6 +4050,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .map_err(|_| io::Error::other("online session lock"))?
                             .retain(|_, owner| *owner != peer);
                         session.selected = None;
+                        session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
                         services
                             .handoff
@@ -4526,6 +4649,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .selection_changed(previous_selected, Some(selected.id))
                         .map_err(db)?;
                     session.recent_emotes.clear();
+                    session.rename_replay = None;
                     session.selected = Some(selected);
                     session.purify_ready_at.clear();
                     leave_rest_ids(&mut session, services, &old_ids)?;
@@ -4585,6 +4709,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.selected = Some(prepared.character);
                     session.owner_snapshot = Some(prepared.snapshot.clone());
                     session.adopt_roster_snapshot(&prepared.snapshot);
+                    cache_selected_resume_view(&mut session, &prepared.snapshot);
                     session.options_sent = true;
                     session.entry_quest_pending = true;
                     session.guild_circles = prepared.guild_circles;
@@ -5853,8 +5978,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     journey_time(&mut session, services, now, true, true)?;
                     let old_ids = registered_rest_ids(&session, services)?;
                     let previous_selected = session.selected.as_ref().map(|row| row.id);
+                    session.rename_replay = None;
                     session.purify_ready_at.clear();
                     session.selected = None;
+                    session.selected_resume_view = None;
                     session
                         .room_runtime
                         .apply_ordinary_deselection(previous_selected)
@@ -5875,6 +6002,66 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.entry_quest_pending = false;
                     send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
                     publish_roster(&mut writer, &mut session, services, now)?;
+                }
+                135 => {
+                    let mut success = false;
+                    if session.selected.is_none()
+                        && session.options_sent
+                        && matches!(
+                            session.room_runtime.phase.as_str(),
+                            "Connected" | "CharacterList"
+                        )
+                        && let Some(owner) = session.account.clone()
+                        && let Some(request) =
+                            crate::character_rename::RenameRequest::read(&packet.body)
+                        && let Some(row) = session.roster.get(usize::from(request.index))
+                    {
+                        let inactive = !services
+                            .online
+                            .lock()
+                            .map_err(|_| io::Error::other("online session lock"))?
+                            .contains_key(&row.id);
+                        if inactive {
+                            if session.rename_replay.as_ref().is_some_and(|previous| {
+                                previous.owner == owner
+                                    && previous.request == request
+                                    && row.name == request.new.decoded()
+                            }) {
+                                success = true;
+                            } else {
+                                match services.store.rename_character(
+                                    &owner,
+                                    &session.roster,
+                                    &request,
+                                    (now / 1000) as i64,
+                                ) {
+                                    Ok(Some(snapshot)) => {
+                                        session.adopt_roster_snapshot(&snapshot);
+                                        session.owner_snapshot = Some(snapshot);
+                                        session.rename_replay =
+                                            Some(crate::character_rename::Replay {
+                                                owner,
+                                                request,
+                                            });
+                                        success = true;
+                                    }
+                                    Ok(None)
+                                    | Err(
+                                        StoreError::Unavailable
+                                        | StoreError::RevisionConflict
+                                        | StoreError::InvalidRecord,
+                                    ) => {}
+                                    Err(error) => return Err(db(error)),
+                                }
+                            }
+                        }
+                    }
+                    send(
+                        &mut writer,
+                        1,
+                        135,
+                        if success { &[1] } else { &[0, 19, 0] },
+                    )?;
                 }
                 684 => {
                     let name = packet
@@ -6612,3 +6799,7 @@ pub(crate) mod game_career_preview_owner_proof;
 #[cfg(test)]
 #[path = "game_level_gold_shop_proof.rs"]
 mod game_level_gold_shop_proof;
+
+#[cfg(test)]
+#[path = "game_seria_gold_proof.rs"]
+mod game_seria_gold_proof;
