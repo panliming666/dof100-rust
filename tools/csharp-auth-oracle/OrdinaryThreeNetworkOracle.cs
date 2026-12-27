@@ -20,7 +20,7 @@ internal static class NativeOrdinaryThreeNetworkOracle
     {
         internal Func<object>? Observe;
         internal readonly List<object> Published=new();
-        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){base.Write(buffer.Span);if(Observe!=null)Published.Add(new{Class=buffer.Span[0],Opcode=BitConverter.ToUInt16(buffer.Span[1..3]),Frame=buffer.ToArray(),State=Observe()});return ValueTask.CompletedTask;}
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){token.ThrowIfCancellationRequested();base.Write(buffer.Span);if(Observe!=null)Published.Add(new{Class=buffer.Span[0],Opcode=BitConverter.ToUInt16(buffer.Span[1..3]),Frame=buffer.ToArray(),State=Observe()});return ValueTask.CompletedTask;}
         internal void Clear(){SetLength(0);Position=0;Published.Clear();}
     }
     private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
