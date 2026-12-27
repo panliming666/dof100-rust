@@ -510,6 +510,37 @@ pub fn tail_part(
         snapshot: &snapshot,
         row: &row,
     };
+    if let SelectionTailPart::BeforeArad = part {
+        // These sends precede InitializeArad's save. Do not build future Arad
+        // notifications from the still-empty account state merely to slice them.
+        let mut out = vec![
+            packet(
+                13,
+                crate::inventory::main_bag_body(&snapshot, &row, context.now)?,
+            ),
+            packet(733, vec![0]),
+        ];
+        for body in crate::inventory::quickbar_updates(&snapshot, &row, context.now)? {
+            out.push(packet(14, body));
+        }
+        out.push(packet(
+            13,
+            crate::avatar_inventory::bag_body(&row, context.now)?,
+        ));
+        let pets = crate::pet_inventory::read_pets(&row)?;
+        out.push(packet(105, crate::pet_inventory::pet_details_body(&pets)?));
+        out.push(packet(13, crate::pet_inventory::pet_bag_body(&pets)?));
+        let (worn, weapon) =
+            crate::worn_inventory::ordinary_worn13_and_weapon14(&row, context.now)?;
+        out.push(packet(13, worn));
+        out.push(packet(14, weapon));
+        out.push(packet(13, vec![31, 0, 0]));
+        let craft = crate::craft::NativeCraftView::read(&row.state()?)?;
+        for packet in &mut out {
+            craft.project_packet(packet.class, packet.opcode, &mut packet.body)?;
+        }
+        return Ok(out);
+    }
     let scene = guild(view, context)?;
     let empty = NativeGuildEntry {
         scene_guild: scene.scene_guild,
