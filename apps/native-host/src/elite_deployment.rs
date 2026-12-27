@@ -208,6 +208,66 @@ impl Selections {
         Ok(parties)
     }
 }
+pub fn visible_parties(
+    snapshot: &NativeAccountSnapshot,
+    now: i64,
+) -> Result<Vec<EliteParty>, StoreError> {
+    let accounts = snapshot.globals.get("AdventureAccounts");
+    if accounts.is_some_and(|v| !v.is_object()) {
+        return Err(invalid());
+    }
+    let previous = accounts
+        .and_then(|a| a.get(&snapshot.account.id))
+        .filter(|v| !v.is_null());
+    let account = normalized_account(previous, now)?;
+    let today = i32::try_from(FatigueDay::from_unix_seconds(now).ordinal() + 719_162)
+        .map_err(|_| invalid())?;
+    let state = Selections::read(account.get("EliteState"), today)?;
+    let mut candidates = BTreeMap::new();
+    for row in snapshot
+        .characters
+        .iter()
+        .filter(|r| r.account_id == snapshot.account.id)
+    {
+        if let Some(key) = eligible_key(row)?
+            && candidates.insert(i32::from(row.id), key).is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    state.visible(&candidates)
+}
+/// Original N1762, including holes and dictionary-only legacy records that do
+/// not belong to either visible group. The source does not compact APC slots.
+pub fn elite1762_body(snapshot: &NativeAccountSnapshot, now: i64) -> Result<Vec<u8>, StoreError> {
+    let parties = visible_parties(snapshot, now)?;
+    let mut out = vec![0; 1 + parties.len() * 0x213];
+    out[0] = parties.len() as u8;
+    for (index, party) in parties.iter().enumerate() {
+        let block = &mut out[1 + index * 0x213..1 + (index + 1) * 0x213];
+        block[13..15].copy_from_slice(&(party.group as u16).to_le_bytes());
+        block[35..51].fill(255);
+        let members = party.members.as_ref().ok_or_else(invalid)?;
+        for slot in 1..=3usize {
+            let Some(member) = members.get(slot - 1).ok_or_else(invalid)?.as_ref() else {
+                continue;
+            };
+            block[35 + slot * 4..39 + slot * 4].copy_from_slice(&member.character.to_le_bytes());
+            for (index, skill) in member
+                .skills
+                .as_ref()
+                .ok_or_else(invalid)?
+                .iter()
+                .take(30)
+                .enumerate()
+            {
+                let at = 51 + 4 * (slot * 30 + index);
+                block[at..at + 4].copy_from_slice(&skill.to_le_bytes());
+            }
+        }
+    }
+    Ok(out)
+}
 fn same_deployment(saved: Option<&EliteParty>, current: Option<&EliteParty>) -> bool {
     let (Some(saved), Some(current)) = (saved, current) else {
         return false;

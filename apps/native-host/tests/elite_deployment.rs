@@ -1,7 +1,8 @@
+use base64::Engine;
 use dof100_native_host::{
     elite_deployment::{
-        DarkDeployment, EliteDeploymentContext, EliteParty, eligible_key, group_of,
-        plan_elite_deployment,
+        DarkDeployment, EliteDeploymentContext, EliteParty, eligible_key, elite1762_body, group_of,
+        plan_elite_deployment, visible_parties,
     },
     store::{AccountRecord, CharacterRecord, NativeAccountSnapshot},
 };
@@ -19,7 +20,7 @@ fn actual_csharp_elite_deployment_bindings_days_and_trace_observation() {
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
     let cases = data["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 36);
+    assert_eq!(cases.len(), 39);
     let mut changed = 0;
     let mut rejected = 0;
     let mut observed = 0;
@@ -30,6 +31,38 @@ fn actual_csharp_elite_deployment_bindings_days_and_trace_observation() {
             globals: case["Globals"].clone(),
             characters: serde_json::from_value(case["Characters"].clone()).unwrap(),
         };
+        let notification = &case["Notification"];
+        let now = case["Now"].as_i64().unwrap();
+        let visible = visible_parties(&snapshot, now);
+        assert_eq!(
+            visible.is_err(),
+            notification["Parties"].is_null(),
+            "source visible groups {}",
+            case["Name"]
+        );
+        if let Ok(parties) = visible {
+            assert_eq!(
+                serde_json::to_value(parties).unwrap(),
+                notification["Parties"],
+                "source retained APC holes {}",
+                case["Name"]
+            );
+        }
+        let body = elite1762_body(&snapshot, now);
+        assert_eq!(
+            body.is_err(),
+            notification["Rejected"].as_bool().unwrap(),
+            "source N1762 encoding error {}",
+            case["Name"]
+        );
+        if let Ok(body) = body {
+            assert_eq!(
+                base64::engine::general_purpose::STANDARD.encode(body),
+                notification["Body"].as_str().unwrap(),
+                "source exact N1762 bytes {}",
+                case["Name"]
+            );
+        }
         let owner: Option<CharacterRecord> = serde_json::from_value(case["Owner"].clone()).unwrap();
         let source_context = &case["Context"];
         let loaded: Option<EliteParty> =
@@ -120,6 +153,6 @@ fn actual_csharp_elite_deployment_bindings_days_and_trace_observation() {
         );
     }
     println!(
-        "NATIVE_ELITE_DEPLOYMENT_CSHARP_PASS cases=36 eligibility=8192 writes={changed} rejected={rejected} loaded=required days=source trace=one-time foreign=preserved"
+        "NATIVE_ELITE_DEPLOYMENT_CSHARP_PASS cases=39 eligibility=8192 writes={changed} rejected={rejected} loaded=required days=source trace=one-time foreign=preserved"
     );
 }
