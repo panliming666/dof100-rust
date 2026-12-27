@@ -145,6 +145,32 @@ jobs:
           assert focused['MetadataFile'] == metadata_path.name
           assert focused['MetadataSha256'] == hashlib.sha256(metadata_bytes).hexdigest()
           assert source['Game']['InitialAccount']
+          # Record which current source families reached this profile. The exact
+          # Rust targets below retain their full packet/state/SQL assertions.
+          game = source['Game']
+          coverage = {'profile': os.environ['PROFILE'], 'source_commit': os.environ['SOURCE_COMMIT'], 'rust_commit': os.environ['RUST_COMMIT']}
+          if os.environ['PROFILE'] == 'selection':
+              warm = game['SelectionWarm']
+              assert warm['SourceCommit'] == os.environ['SOURCE_COMMIT']
+              coverage['warm_cases'] = len(warm['Cases'])
+              assert coverage['warm_cases'] == 3
+          elif os.environ['PROFILE'] == 'combat':
+              families = game['OrdinaryThreePickupSelectedBoundaries']['Cases']
+              commands = [command for family in families for command in family['Commands']]
+              coverage.update(pickup_selected_families=len(families), pickup_selected_commands=len(commands), raw_selected_rejections=sum(command['RawMatchesCurrent'] is False for command in commands))
+              assert coverage['pickup_selected_families'] == 7
+              assert coverage['pickup_selected_commands'] == 14
+              assert coverage['raw_selected_rejections'] == 14
+          else:
+              claim = game['OrdinaryThreeCardClaim']
+              publish = game['OrdinaryThreeSettlementPublishFailures']['Cases']
+              coverage.update(card_claim_families=len(claim['Cases']), card_service_families=len(claim['ServiceCases']), settlement_publish_cases=len(publish), failed_publish_opcodes=sorted(case['FailedPublishOpcode'] for case in publish))
+              assert coverage['card_claim_families'] == 32
+              assert coverage['card_service_families'] == 7
+              assert coverage['settlement_publish_cases'] == 4
+              assert coverage['failed_publish_opcodes'] == [32, 34, 35, 37]
+          source_path.with_name('source-coverage.json').write_text(json.dumps(coverage, indent=2) + '\n', encoding='utf-8')
+          print('FOCUSED_SOURCE_COVERAGE', json.dumps(coverage, separators=(',', ':')))
           sizes = {'profile': os.environ['PROFILE'], 'source_bytes': len(source_bytes), 'metadata_bytes': len(metadata_bytes)}
           source_path.with_name('source-sizes.json').write_text(json.dumps(sizes, indent=2) + '\n', encoding='utf-8')
           print('FOCUSED_SOURCE_SIZE', json.dumps(sizes, separators=(',', ':')))
@@ -180,6 +206,7 @@ jobs:
               parity selection_packets actual_csharp_selection_packets_all_frames_from_original_stage_rows selection-packets NATIVE_SELECTION_PACKETS_CSHARP_PASS CSHARP_SELECTION_PACKETS_SOURCE_PASS
               parity selection_packets actual_csharp_selection_packets_fixed_pool_runtime_and_foreign_serialization selection-fixed-packets NATIVE_SELECTION_FIXED_PACKETS_CSHARP_PASS CSHARP_SELECTION_PACKETS_SOURCE_PASS
               parity selection_packets actual_csharp_selection_packets_preserve_newer_shared_auction_cache selection-cached-packets NATIVE_SELECTION_CACHED_PACKETS_CSHARP_PASS CSHARP_SELECTION_PACKETS_SOURCE_PASS
+              parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS CSHARP_SELECTION_WARM_SOURCE_PASS
               parity selection_packets actual_csharp_selection_failed_saves_preserve_source_ack_and_continue_boundaries selection-failures NATIVE_SELECTION_FAILURES_CSHARP_PASS CSHARP_SELECTION_FAILURES_SOURCE_PASS
               parity selection_mutations actual_csharp_selection_mutations_stage_candidates_and_ack_boundary selection-mutator-stages NATIVE_SELECTION_MUTATIONS_STAGES_CSHARP_PASS CSHARP_SELECTION_MUTATIONS_SOURCE_PASS
               parity selection_mutations actual_csharp_selection_mutations_full_c4_rows_and_switch_packets selection-mutator-c4 NATIVE_SELECTION_MUTATIONS_C4_CSHARP_PASS CSHARP_SELECTION_MUTATIONS_SOURCE_PASS
@@ -197,7 +224,7 @@ jobs:
               parity selection_allowance actual_csharp_selection_room_and_diamond_allowance_ledgers selection-allowance NATIVE_SELECTION_ALLOWANCE_CSHARP_PASS CSHARP_SELECTION_ALLOWANCE_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_complete_catalogue selection-sync-catalogue NATIVE_SELECTION_SYNC_CATALOGUE_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_physical_plan_and_commit_boundary selection-sync NATIVE_SELECTION_SYNC_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
-              test "$parity_count" = 25
+              test "$parity_count" = 26
               ;;
             combat)
               parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS

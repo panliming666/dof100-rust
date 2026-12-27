@@ -1,11 +1,14 @@
 # Focused source parity delivery
 
-The initial A branch starts at `f210df7`. This service follow-up worktree is
-`D:/dnf/rust-parity-audit/parallel-ci-services`, branch
-`integration/parallel-ci-services-20261227`, based on coordinator mainline
-`4aa95bb79d4af001af4cb2fee97a73b8e7e9cad7`. It includes the coordinator's initial A
-cherry-pick, the 119-gate source registrations, and a copy of A's payload
-reduction (`1645d47` here; original delivery `1890910e1ba29d8a65db7e98e4f366848fe90c75`).
+The initial A branch starts at `f210df7`. The latest warm-selection follow-up is
+in `D:/dnf/rust-parity-audit/parallel-ci-warm`, branch
+`integration/parallel-ci-warm-20261227`, based on coordinator mainline `e53943e`.
+That baseline includes `cfea672` host C4 integration and `1123123` actual warm
+source/test methods. It then applies copies of the previous two deliveries:
+`0fdc37d` is original `1890910e1ba29d8a65db7e98e4f366848fe90c75`, and `7045124`
+is original `8ccb100d3f769615e143552d92379d1614aa4c3f`. Do not apply both copies
+of the same patch. Existing business/source/test implementations are unchanged
+by this follow-up.
 The C# reference remains pinned to
 `68d38fbd5e2a26e6cbef6a500325a27299ddac1f` in `panliming666/dof100`.
 The delivery is for the original coordinator to review, cherry-pick, and run in
@@ -48,7 +51,7 @@ collection, not complete-host parity.
 
 | Profile | Exact ignored test invocations | `Game` component keys (besides `InitialAccount`) | Sidecar metadata |
 | --- | ---: | --- | --- |
-| `selection` | 25 | `SelectionSwitch`, `SelectionMutations`, `SelectionFragments`, `SelectionPackets`, `SelectionFailures`, `SelectionFixedShape`, `SelectionStoryHunt`, `SelectionAccepted`, `SelectionSync`, `SelectionAllowance` | `StoryHunt` |
+| `selection` | 26 | `SelectionSwitch`, `SelectionMutations`, `SelectionFragments`, `SelectionPackets`, `SelectionWarm`, `SelectionFailures`, `SelectionFixedShape`, `SelectionStoryHunt`, `SelectionAccepted`, `SelectionSync`, `SelectionAllowance` | `StoryHunt` |
 | `combat` | 12 | `OrdinaryThreeCombat`, `OrdinaryThreeCombatFlow`, `OrdinaryThreePickup`, `OrdinaryThreeNetwork`, `OrdinaryThreeSelectedBoundaries`, `OrdinaryThreePickupSelectedBoundaries`, `OrdinaryThreeNetworkFailures`, `OrdinaryThreePickupNetworkFailures`, `OrdinaryThreePickupLoadFailures`, `OrdinaryThreeNetworkGuards` | `{}` |
 | `cards` | 16 | `OrdinaryThreeSettlementFlow`, `OrdinaryThreeSettlementPublishFailures`, `OrdinaryThreeCardUi`, `OrdinaryThreeCardClaim`, `OrdinaryThreeCardFlow`, `OrdinaryThreeCardCycle`, `OrdinaryThreeCardSelection`, `JourneyCardHandoff` | `{}` |
 
@@ -131,9 +134,48 @@ six-room setup would add unasserted payload and repeated parse cost. Add it
 together with its real dedicated Rust consumer when one is registered,
 preserving the original full-gate registration meanwhile.
 
+## Warm selection and current source coverage follow-up
+
+After applying the payload reduction and 53-target service commits above, apply
+this warm-selection follow-up on the current coordinator mainline. It depends
+on the actual `NativeSelectionWarmOracle.Read` and Rust warm test introduced by
+`1123123`. The latest focused set has 54 exact targets: selection 26, combat 12,
+cards 16. It adds only the real
+`selection_packets::actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries`
+test with `CSHARP_SELECTION_WARM_SOURCE_PASS` and
+`NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS`. The focused entry point invokes the
+original warm Oracle directly and emits `Game.SelectionWarm` with all three
+actual repeated-C4 cases, complete frames, runtime, SQL save audit, HUD and rest
+evidence. There is no historical archive replay or source/test reimplementation.
+
+The two selection-session SQL targets, pickup-selected and card raw-CAS tests,
+and C46 transport test remain registered from the prior 53-target delivery.
+Updated source and test implementations are supplied by the current mainline,
+not copied from this worktree into the coordinator's older files. Their existing
+exact targets already execute the newer receipt, source publication and card
+publisher/transport helpers; this patch does not create duplicate test targets
+for private helper functions.
+
+`source-coverage.json` is computed from this invocation's actual source JSON and
+records the exact Rust/C# revisions and profile coverage. The workflow requires
+three warm cases, seven pickup-selected families with fourteen commands and
+fourteen original raw-CAS rejections, thirty-two ordinary card-claim families
+plus seven service families, and four C46 publish-failure cases with opcodes
+32/34/35/37. These checks establish that the intended current source families
+were generated; all existing per-packet, per-state and SQL assertions still run
+unchanged. Source bytes and metadata bytes continue to be saved separately in
+`source-sizes.json` so payload and repeated parsing costs are observable.
+
+The root coordinator reported run `52086165232` selection job `161054001111`
+passing the original 23 targets in about four minutes with a 1.49 MB ZIP. That
+observation applies to the original fast lane. The later slimming, service and
+warm follow-ups still require their own same-commit GitHub Actions runs. This
+group did not run compilation, .NET, database or test execution locally and did
+not modify the separate acceptance group's combat/card failure fixes.
+
 ## Outstanding verification
 
-- Static review located all 53 referenced test functions, Rust markers, and
+- Static review located all 54 referenced test functions, Rust markers, and
   source markers in the current tree. `git diff --cached --check` passed.
 - Run all three focused matrix legs in GitHub Actions; no execution result is
   available from this local-only editing session.

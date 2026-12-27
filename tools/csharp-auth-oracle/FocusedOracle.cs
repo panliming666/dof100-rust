@@ -64,6 +64,7 @@ internal static class NativeFocusedOracle
                 Add("SelectionMutations",await NativeSelectionMutationsOracle.Read(connection,log,directory,prototype));
                 Add("SelectionFragments",NativeSelectionFragmentsOracle.Read(connection,log,directory,prototype));
                 Add("SelectionPackets",await NativeSelectionPacketsOracle.Read(connection,log,directory,prototype));
+                Add("SelectionWarm",await NativeSelectionWarmOracle.Read(connection,log,directory,prototype));
                 Add("SelectionFailures",await NativeSelectionFailuresOracle.Read(connection,log,directory,prototype));
                 Add("SelectionFixedShape",NativeSelectionFixedShapeOracle.Read(connection,log,directory,prototype));
                 Add("SelectionStoryHunt",NativeSelectionStoryHuntOracle.Read(connection,log,directory,prototype));
