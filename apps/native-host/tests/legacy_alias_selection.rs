@@ -126,7 +126,11 @@ fn assert_legacy(before: &Value, after: &Value, alias: i64) {
         assert_eq!(amount(alias, 3262), legacy);
     }
 }
-fn connect(address: std::net::SocketAddr, auth: &AuthService, now: u64) -> TcpStream {
+fn connect(
+    address: std::net::SocketAddr,
+    auth: &AuthService<NativeMysqlStore>,
+    now: u64,
+) -> TcpStream {
     assert_eq!(auth.login(br#"{"account":"cargo_legacy_test","password":"cargo-legacy-password","mac":"aabbccddee10"}"#,now).unwrap().status,200);
     let mut stream = TcpStream::connect(address).unwrap();
     stream
