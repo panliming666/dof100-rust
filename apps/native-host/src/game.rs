@@ -749,6 +749,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             match packet.key.opcode {
+                71 | 72 if session.selected.is_none() => {
+                    for packet in
+                        crate::ordinary3_cards::unselected_packets(packet.key.opcode).map_err(db)?
+                    {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                }
                 9 => {
                     if session.selected.is_none() {
                         send(&mut writer, 1, 9, &[0, 18, 0])?;

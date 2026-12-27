@@ -292,7 +292,8 @@ fn actual_csharp_town_rest_host_tcp_selection_payment_zero_and_failed_roster_lea
         game.stop();
     }
     assert_eq!((paid, zero, failed), (1, 1, 1));
-    assert!(commands >= 36 && compared > 900);
+    assert_eq!(commands, 46);
+    assert!(compared > 900);
     println!(
         "NATIVE_TOWN_REST_HOST_TCP_PASS families=4 commands={commands} frames={compared} c4=real-TCP c9-paid=1 natural-zero=1 failed-C7=1 full-physical-world-docs=source fences=retained selected-rest-admission=enabled"
     );

@@ -47,7 +47,7 @@ internal static class NativeTownRestHostOracle
             try{
                 await Step(585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee77")).ToArray());await Step(8,[]);await Step(4,BitConverter.GetBytes(checked((ushort)Array.FindIndex(initialRows,row=>row.Id==seed.Id))));
                 if(variant==1)await Step(9,[0,0],12001);else if(variant==2)await Step(1715,[],600001);
-                await Step(7,[],variant is 0 or 3?12001:0,variant==3);await Step(4,BitConverter.GetBytes(checked((ushort)Array.FindIndex(initialRows,row=>row.Id==seed.Id))));
+                await Step(7,[],variant is 0 or 3?12001:0,variant==3);await Step(71,[0]);await Step(72,[2,1,1]);await Step(4,BitConverter.GetBytes(checked((ushort)Array.FindIndex(initialRows,row=>row.Id==seed.Id))));
                 await Step(1715,[]);var heartbeat=new byte[16];heartbeat[13]=7;heartbeat[14]=8;heartbeat[15]=9;await Step(1715,heartbeat);await Step(1715,heartbeat);await Step(9,[1,0]);
                 families.Add(new{Name=$"town-rest-real-tcp-{variant}",Variant=variant,Account=seed.AccountId,InitialRows=initialRows,InitialWorld=initialWorld,InitialDocuments=initialDocuments,Welcome=welcome,Steps=steps});
             }finally{client.Close();stop.Cancel();listener.Stop();await loop;}
