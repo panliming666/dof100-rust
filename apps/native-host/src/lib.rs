@@ -33,6 +33,7 @@ pub mod mailbox;
 pub mod medal_rune;
 pub mod ordinary3_entry;
 pub mod ordinary3_exit;
+pub mod ordinary3_object;
 pub mod ordinary3_room;
 pub mod period_inventory;
 pub mod personal_cargo;
