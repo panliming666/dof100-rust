@@ -17,6 +17,24 @@ use std::io::Read;
 #[path = "support/native_world.rs"]
 mod native_world;
 static UNUSED_PICKUP_RULES: Value = Value::Null;
+
+// Hide every authority table while executing the UI core: this proves absence
+// of reads as well as writes, after the caller already obtained its snapshot.
+fn hide_authority(db: &mut Conn, hide: bool) {
+    let tables = ["world", "accounts", "characters", "documents"];
+    let renames = tables
+        .iter()
+        .map(|name| {
+            if hide {
+                format!("cn100_{name} TO ordinary_ui_hidden_{name}")
+            } else {
+                format!("ordinary_ui_hidden_{name} TO cn100_{name}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    db.query_drop(format!("RENAME TABLE {renames}")).unwrap();
+}
 fn database() -> String {
     let name = std::env::var("RUST_ORDINARY_TEST_DATABASE").unwrap();
     assert!(
@@ -106,7 +124,9 @@ fn state(store: &NativeMysqlStore, account: &AccountRecord, case: &Value) -> Ord
     let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
     let now = (case["NowTicks"].as_i64().unwrap() - 621_355_968_000_000_000) / 10_000_000;
     let mut adventure = AdventureSession::from_snapshot(&snapshot, row.id, now).unwrap();
-    adventure.progress.level = case["Inputs"]["AdventureLevel"].as_u64().unwrap() as u8;
+    if let Some(level) = case["Inputs"]["AdventureLevel"].as_u64() {
+        adventure.progress.level = level as u8;
+    }
     let mut runtime: dof100_native_host::room_loading::RoomRuntime =
         serde_json::from_value(case["BeforeRuntime"].clone()).unwrap();
     if let Some(cards) = case["BeforeRuntime"].get("Cards") {
@@ -446,5 +466,124 @@ fn actual_csharp_ordinary_three_settlement_staged_sql_revive_publish_and_failure
     assert!(saved >= 10 && mixed >= 1);
     println!(
         "NATIVE_ORDINARY3_SETTLEMENT_TRANSACTION_PASS cases={count} source-XP-failure={failed} early-revive={early} successful-saves={saved} stale-selected-preserved={mixed} N32-disconnect-no-RNG-no-SQL=true"
+    );
+}
+
+#[test]
+#[ignore = "actual original C69/C70 UI core with every SQL authority table hidden; Actions only"]
+fn actual_csharp_ordinary_three_card_ui_service_requires_no_sql_authority() {
+    let source = source();
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let data = &source["Game"]["OrdinaryThreeCardUi"];
+    let cases = data["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 20);
+    let store = store();
+    let mut db = sql();
+    let (mut deadlines, mut fresh, mut rejected) = (0, 0, 0);
+    for case in cases {
+        assert_eq!(case["RevisionBefore"], case["RevisionAfter"]);
+        assert_eq!(case["PhysicalBeforeRow"], case["PhysicalAfterRow"]);
+        assert_eq!(case["BeforeWorld"], case["AfterWorld"]);
+        seed(&mut db, &account, case);
+        let initial = state(&store, &account, case);
+        let original_selected = initial.character.clone();
+        let before = &initial.runtime.cards;
+        let expected: OrdinaryCardState =
+            serde_json::from_value(case["CardsAfter"].clone()).unwrap();
+        let mut tick = case["NowTicks"].as_i64().unwrap();
+        if before.round.as_ref().is_none_or(|r| r.deadline_ticks == 0)
+            && expected
+                .round
+                .as_ref()
+                .is_some_and(|r| r.deadline_ticks != 0)
+        {
+            tick = expected.round.as_ref().unwrap().deadline_ticks - 80_000_000;
+            assert!(
+                (case["NowTicks"].as_i64().unwrap()..=case["ClockAfterTicks"].as_i64().unwrap())
+                    .contains(&tick),
+                "source deadline installation belongs to the actual command clock window"
+            );
+            deadlines += 1;
+        }
+        if before.round.is_none() && expected.round.is_some() {
+            fresh += 1;
+        }
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let command = OrdinaryCommandContext::source_factory_default(
+            case["Opcode"].as_u64().unwrap() as u16,
+            &body,
+            case["CurrentOwner"].as_bool().unwrap(),
+            &UNUSED_PICKUP_RULES,
+            (0, 0),
+            0,
+        );
+        let context = SettlementServiceContext {
+            command: &command,
+            boosts: ClearBoosts {
+                reward_grade: false,
+                black_diamond: false,
+                fruit: false,
+                assault: false,
+                joann: false,
+            },
+            activities_master_enabled: false,
+            guild_present: false,
+            guild_solo: false,
+            opal_active: false,
+            remaining_fatigue: case["RemainingFatigue"].as_u64().unwrap() as u16,
+            fatigue_limit: 0,
+            free_fatigue: case["FreeFatigue"].as_bool().unwrap(),
+        };
+        let mut draw = tape(&data["Metadata"], case);
+        let mut frames = Vec::new();
+        hide_authority(&mut db, true);
+        let result = execute_core_with_random(
+            &store,
+            initial,
+            &context,
+            &mut draw,
+            || SettlementClock {
+                now: (tick - 621_355_968_000_000_000) / 10_000_000,
+                ticks: tick,
+            },
+            |event| {
+                assert_eq!(event.stage, OrdinaryStage::CardUi);
+                frames.extend(event.packets);
+                Ok(())
+            },
+        );
+        // Restore before any assertion so a failing case cannot poison a
+        // later exact test sharing this deliberately isolated schema.
+        hide_authority(&mut db, false);
+        assert!(
+            !result.close_transport,
+            "{}: {:?}",
+            case["Name"], result.failure
+        );
+        assert_eq!(draw.at, draw.calls.len());
+        assert_eq!(result.state.character, original_selected);
+        assert_eq!(result.state.runtime.cards, expected, "{}", case["Name"]);
+        let mut expected_runtime: dof100_native_host::room_loading::RoomRuntime =
+            serde_json::from_value(case["AfterRuntime"].clone()).unwrap();
+        expected_runtime.cards = expected;
+        assert_eq!(result.state.runtime, expected_runtime, "{}", case["Name"]);
+        assert!(packets(&frames, &case["Frames"]), "{}", case["Name"]);
+        assert_eq!(revision(&mut db), 1000);
+        assert_eq!(
+            physical(&mut db, original_selected.id),
+            serde_json::from_value::<CharacterRecord>(case["PhysicalAfterRow"].clone()).unwrap()
+        );
+        assert_eq!(store.world_globals().unwrap(), case["AfterWorld"]);
+        rejected += frames
+            .iter()
+            .filter(|p| p.class == 1 && p.body == [0, 20, 0])
+            .count();
+    }
+    assert!(deadlines >= 5 && rejected >= 8);
+    assert_eq!(fresh, 1);
+    println!(
+        "NATIVE_ORDINARY3_CARD_UI_SERVICE_TRANSACTION_PASS cases={} deadlines={deadlines} rejected={rejected} fresh-round={fresh} SQL-all-authorities-hidden=true core-only=true",
+        cases.len()
     );
 }
