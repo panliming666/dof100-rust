@@ -120,7 +120,7 @@ fn actual_csharp_pet_rename_sql_cooldown_and_native_frames() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 40);
+    assert_eq!(cases.len(), 51);
     let mut success = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
@@ -137,10 +137,20 @@ fn actual_csharp_pet_rename_sql_cooldown_and_native_frames() {
             guild: (0, 0),
         };
         let fault = case["Fault"].as_bool().unwrap();
+        if name == "shared-fixed-stale-same-count-first" {
+            assert_ne!(case["SelectedFixedRevision"].as_i64(),case["BeforeWorld"]["Globals"]["AccountFixedMaterials"]["pet_rename_account"]["Revision"].as_i64());
+        }
         if fault {
             sql.query_drop("CREATE TRIGGER pet_rename_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual Rust pet rename failure'").unwrap();
         }
-        let outcome = pet_rename::execute(&store, Some(&selected), &request, &context).unwrap();
+        let outcome = pet_rename::execute(
+            &store,
+            Some(&selected),
+            &request,
+            &context,
+            case["SelectedFixedRevision"].as_i64(),
+        )
+        .unwrap();
         if fault {
             sql.query_drop("DROP TRIGGER pet_rename_fault").unwrap();
         }
@@ -148,6 +158,9 @@ fn actual_csharp_pet_rename_sql_cooldown_and_native_frames() {
         if let Some(prepared) = outcome.prepared.as_ref() {
             success += 1;
             assert_eq!(prepared.character, physical);
+            let mut source_header = expected_after.clone();
+            source_header.state_json = physical.state_json.clone();
+            assert_eq!(physical, source_header, "{name}: full physical row header");
             let actual = physical.state().unwrap();
             let mut expected = expected_after.state().unwrap();
             let source_until = expected["pet_supply_until"]["25"].as_i64().unwrap();
@@ -165,6 +178,11 @@ fn actual_csharp_pet_rename_sql_cooldown_and_native_frames() {
             assert_eq!(
                 actual, expected,
                 "{name}: complete persisted character state except observed source clock"
+            );
+            assert_eq!(
+                actual.to_string(),
+                expected.to_string(),
+                "{name}: source physical property order except observed clock"
             );
         } else {
             assert_eq!(physical, before, "{name}: no raw state change");
@@ -258,6 +276,17 @@ fn actual_csharp_pet_rename_sql_cooldown_and_native_frames() {
             case["AfterWorld"]["Globals"],
             "{name}: source world globals"
         );
+        let account: String = sql
+            .query_first(
+                "SELECT snapshot_json FROM cn100_accounts WHERE account_id='pet_rename_account'",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&account).unwrap(),
+            case["Account"],
+            "{name}: independent account row"
+        );
         assert_eq!(
             sql_row(&mut sql, sibling.id),
             row(&case["AfterSibling"]),
@@ -318,7 +347,7 @@ fn actual_csharp_pet_rename_sql_cooldown_and_native_frames() {
         "NATIVE_PET_RENAME_OPEN_PASS cases={} commits=0",
         open_cases.len()
     );
-    assert_eq!(success, 18);
+    assert_eq!(success, 23);
     println!(
         "NATIVE_PET_RENAME_SOURCE_PASS cases={} commits={success} real-mysql=true source-frames=exact",
         cases.len()
@@ -328,6 +357,11 @@ fn actual_csharp_pet_rename_sql_cooldown_and_native_frames() {
 #[test]
 #[ignore = "actual native-host TCP C100 with real MySQL source fixture; GitHub Actions only"]
 fn real_native_host_pet_rename_and_relogin() {
+    for fixture_name in ["tcp-clean-first", "shared-fixed-positive-tcp-first"] {
+        real_native_host_variant(fixture_name);
+    }
+}
+fn real_native_host_variant(fixture_name: &str) {
     use dof100_native_host::{
         auth::{AuthService, PendingLogins},
         auth_http::HostClock,
@@ -336,13 +370,16 @@ fn real_native_host_pet_rename_and_relogin() {
     use std::{
         io::{self, Read, Write},
         net::{Ipv4Addr, TcpListener, TcpStream},
-        sync::Arc,
+        sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        },
         time::Duration,
     };
-    struct Clock(u64);
+    struct Clock(AtomicU64);
     impl HostClock for Clock {
         fn unix_millis(&self) -> io::Result<u64> {
-            Ok(self.0)
+            Ok(self.0.load(Ordering::SeqCst))
         }
     }
     fn send(stream: &mut TcpStream, opcode: u16, body: &[u8], sequence: &mut u16) {
@@ -394,7 +431,7 @@ fn real_native_host_pet_rename_and_relogin() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|case| case["Name"] == "tcp-clean-first")
+        .find(|case| case["Name"] == fixture_name)
         .unwrap();
     let database = std::env::var("RUST_PET_RENAME_TEST_DATABASE").unwrap();
     assert!(
@@ -457,6 +494,7 @@ fn real_native_host_pet_rename_and_relogin() {
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
+    let clock = Arc::new(Clock(AtomicU64::new(now)));
     let game = NativeGameServer::start_with_clock(
         listener,
         store.clone(),
@@ -466,7 +504,7 @@ fn real_native_host_pet_rename_and_relogin() {
             relay_port: 20181,
             roster_slots: 50,
         },
-        Arc::new(Clock(now)),
+        clock.clone(),
     )
     .unwrap();
     let mut stream = TcpStream::connect(address).unwrap();
@@ -534,6 +572,17 @@ fn real_native_host_pet_rename_and_relogin() {
         initial,
         "opening native dialog spends nothing"
     );
+    let invalid_before = sql_row(&mut sql, initial.id);
+    let invalid_revision = revision(&mut sql);
+    for malformed in [&request[..6], &[216, 0, 7, 255, 255, 255, 255][..]] {
+        send(&mut stream, 100, malformed, &mut sequence);
+        let frames = through_barrier(&mut stream, &mut sequence);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0][..3], [1, 100, 0]);
+        assert_eq!(frames[0][16..], [0, 20, 0]);
+        assert_eq!(sql_row(&mut sql, initial.id), invalid_before);
+        assert_eq!(revision(&mut sql), invalid_revision);
+    }
     send(&mut stream, 100, &request, &mut sequence);
     let frames = through_barrier(&mut stream, &mut sequence);
     assert_eq!(frames.len(), 7);
@@ -555,11 +604,43 @@ fn real_native_host_pet_rename_and_relogin() {
     assert_eq!(repeated[0][16..], [0, 20, 0]);
     assert_eq!(sql_row(&mut sql, initial.id), after);
     assert_eq!(revision(&mut sql), revision_after);
-    send(&mut stream, 3, &[0], &mut sequence);
-    assert_eq!(frame(&mut stream)[..3], [1, 3, 0]);
-    assert_eq!(stream.read(&mut [0]).unwrap(), 0);
-    drop(stream);
-    assert_eq!(auth.login(br#"{"account":"pet_rename_account","password":"pet_rename-test-only","mac":"aabbccddee10"}"#,now).unwrap().status,200);
+    let later = now + 10001;
+    clock.0.store(later, Ordering::SeqCst);
+    let second = [
+        vec![216, 0, 7],
+        6u32.to_le_bytes().to_vec(),
+        b"Second".to_vec(),
+    ]
+    .concat();
+    if fixture_name == "shared-fixed-positive-tcp-first" {
+        let mut world = store.world_globals().unwrap();
+        let rev = world["AccountFixedMaterials"]["pet_rename_account"]["Revision"]
+            .as_i64()
+            .unwrap();
+        world["AccountFixedMaterials"]["pet_rename_account"]["Revision"] =
+            serde_json::json!(rev + 2);
+        // The C# oracle produces this exact same-count revision transition
+        // through two sibling commits; the TCP fixture changes only the
+        // account authority token while preserving character raw bytes.
+        sql.exec_drop(
+            "UPDATE cn100_world SET revision=revision+2,globals_json=:world WHERE singleton=1",
+            params! {"world"=>world.to_string()},
+        )
+        .unwrap();
+        let old = sql_row(&mut sql, initial.id);
+        let rev = revision(&mut sql);
+        send(&mut stream, 100, &second, &mut sequence);
+        let denied = through_barrier(&mut stream, &mut sequence);
+        assert_eq!(denied.len(), 1);
+        assert_eq!(denied[0][16..], [0, 20, 0]);
+        assert_eq!(sql_row(&mut sql, initial.id), old);
+        assert_eq!(revision(&mut sql), rev);
+    }
+    let mut retired_stream = stream;
+    let mut retired_sequence = sequence;
+    send(&mut retired_stream, 7, &[], &mut retired_sequence);
+    let _ = through_barrier(&mut retired_stream, &mut retired_sequence);
+    assert_eq!(auth.login(br#"{"account":"pet_rename_account","password":"pet_rename-test-only","mac":"aabbccddee10"}"#,later).unwrap().status,200);
     let mut stream = TcpStream::connect(address).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(20)))
@@ -578,10 +659,59 @@ fn real_native_host_pet_rename_and_relogin() {
         entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1),
         "pet rename re-login C4"
     );
-    let reopened = sql_row(&mut sql, initial.id).state().unwrap();
-    assert_eq!(reopened["pet_inventory"][0]["Name"], "abcdefghijklmnopqrst");
-    assert_eq!(reopened["pet_inventory"][2]["Serial"], 1);
+    let reopened = sql_row(&mut sql, initial.id);
+    assert_eq!(
+        reopened.state().unwrap()["pet_inventory"][0]["Name"],
+        "abcdefghijklmnopqrst"
+    );
+    assert_eq!(reopened.state().unwrap()["pet_inventory"][2]["Serial"], 1);
+    let detail = frames
+        .iter()
+        .find(|f| f[..3] == [0, 105, 0])
+        .expect("rename detail N105");
+    assert!(
+        entry
+            .iter()
+            .any(|f| f[..3] == [0, 105, 0] && f[16..] == detail[16..]),
+        "actual reconnect shows same persisted pet details"
+    );
+    let old_revision = revision(&mut sql);
+    send(&mut retired_stream, 100, &second, &mut retired_sequence);
+    let late = through_barrier(&mut retired_stream, &mut retired_sequence);
+    assert_eq!(late.len(), 1);
+    assert_eq!(late[0][..3], [1, 100, 0]);
+    assert_eq!(late[0][16..], [0, 20, 0]);
+    assert_eq!(sql_row(&mut sql, initial.id), reopened);
+    assert_eq!(revision(&mut sql), old_revision);
+    drop(retired_stream);
+    send(&mut stream, 100, &second, &mut sequence);
+    let fresh = through_barrier(&mut stream, &mut sequence);
+    assert_eq!(fresh.len(), 7);
+    assert_eq!(fresh[0][16..], [1, 216, 0, 7]);
+    let committed = sql_row(&mut sql, initial.id);
+    assert_eq!(
+        committed.state().unwrap()["pet_inventory"][0]["Name"],
+        "Second"
+    );
+    assert_eq!(
+        committed.state().unwrap()["pet_inventory"][1]["Name"],
+        "旁宠"
+    );
+    assert!(
+        committed.state().unwrap()["pet_inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["Slot"] != 216)
+    );
+    send(&mut stream, 100, &second, &mut sequence);
+    let deny = through_barrier(&mut stream, &mut sequence);
+    assert_eq!(deny.len(), 1);
+    assert_eq!(deny[0][16..], [0, 20, 0]);
+    assert_eq!(sql_row(&mut sql, initial.id), committed);
     drop(stream);
     game.stop();
-    println!("NATIVE_PET_RENAME_TCP_PASS commits=1 repeated-rejected=true relogin=true");
+    println!(
+        "NATIVE_PET_RENAME_TCP_PASS variant={fixture_name} commits=2 repeated-rejected=true relogin=true retired-peer=true raw-details=true"
+    );
 }

@@ -107,7 +107,7 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_ACCOUNT_MOVE_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 42);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 45);
     let name = std::env::var("RUST_ACCOUNT_MOVE_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_acmove_rust_")
@@ -201,7 +201,11 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
             .0
             .store(case["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
         let account = case["Account"].as_str().unwrap();
-        if account != active_account {
+        if account != active_account || case["Reconnect"].as_bool().unwrap() {
+            if case["Reconnect"].as_bool().unwrap() && selected {
+                client(&mut stream, 7, &[]);
+                let _ = drain(&mut stream);
+            }
             stream = connect(account);
             active_account = account;
             selected = false;
@@ -232,7 +236,29 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
             }
             selected = true;
         }
+        if case["Aba"].as_bool().unwrap() {
+            // Replay only the source's committed independent sibling pool ABA.
+            // Native TCP must still reject against its older C4 token.
+            let mut globals = world(&mut sql);
+            let prior = &globals["AccountFixedMaterials"]["acmove_test"];
+            let next = &case["Before"]["Globals"]["AccountFixedMaterials"]["acmove_test"];
+            assert_eq!(prior["Counts"], next["Counts"]);
+            assert_eq!(
+                next["Revision"].as_i64().unwrap(),
+                prior["Revision"].as_i64().unwrap() + 2
+            );
+            globals["AccountFixedMaterials"]["acmove_test"] = next.clone();
+            sql.exec_drop(
+                "UPDATE cn100_world SET revision=revision+2,globals_json=:root WHERE singleton=1",
+                params! {"root"=>globals.to_string()},
+            )
+            .unwrap();
+        }
         let before_world = world(&mut sql);
+        assert_eq!(
+            before_world["AccountFixedMaterials"],
+            case["Before"]["Globals"]["AccountFixedMaterials"]
+        );
         for owner in ["acmove_test", "acmove_other"] {
             assert_eq!(
                 cargo(&before_world, owner),
@@ -334,8 +360,8 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
     }
     drop(stream);
     server.stop();
-    assert_eq!(compared, 75);
-    assert_eq!(selected_frames, 4);
+    assert_eq!(compared, 82);
+    assert_eq!(selected_frames, 6);
     println!(
         "NATIVE_ACCOUNT_CARGO_MOVE_TCP_CSHARP_PASS frames={compared} reselect={selected_frames}"
     );

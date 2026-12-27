@@ -583,6 +583,43 @@ pub fn execute_reset(
     body: &[u8],
     now: i64,
 ) -> Result<TrainingResult, StoreError> {
+    execute_reset_scoped(
+        store,
+        ResetScope {
+            row,
+            account,
+            phase,
+            body,
+            now,
+            authority: None,
+        },
+    )
+}
+
+pub struct ResetScope<'a> {
+    pub row: Option<&'a CharacterRecord>,
+    pub account: Option<&'a str>,
+    pub phase: &'a str,
+    pub body: &'a [u8],
+    pub now: i64,
+    /// Source logical Selected and its cached hidden fixed material revision.
+    /// A fresh snapshot must never substitute its revision for this authority.
+    pub authority: Option<&'a crate::selection_session::RequestedRoster>,
+}
+
+pub fn execute_reset_scoped(
+    store: &NativeMysqlStore,
+    scope: ResetScope<'_>,
+) -> Result<TrainingResult, StoreError> {
+    use crate::selection_switch::source_selected_physical;
+    let ResetScope {
+        row,
+        account,
+        phase,
+        body,
+        now,
+        authority,
+    } = scope;
     let fail = || TrainingResult {
         ack: vec![0, 19, 0],
         saved: None,
@@ -596,13 +633,30 @@ pub fn execute_reset(
     }
     let attempt = (|| {
         let snapshot = store.account_snapshot(&row.account_id)?;
-        if !snapshot.characters.iter().any(|r| r == row) {
+        if crate::selection_session::fixed_view_revision(&snapshot, &row.account_id)?
+            != authority.and_then(|a| a.fixed_revision)
+        {
             return Err(StoreError::RevisionConflict);
         }
-        let Some(next) = plan_reset(row)? else {
+        let before = snapshot
+            .characters
+            .iter()
+            .find(|p| p.id == row.id)
+            .ok_or(StoreError::RevisionConflict)?;
+        let logical = authority.map_or(row, |a| &a.row);
+        // Hosted sessions store physical rows, direct source fixtures may
+        // already carry the logical projection. Both must match the same
+        // authoritative physical row before allowing the always-writing reset.
+        if source_selected_physical(&snapshot, logical)? != *before
+            || (row != before && source_selected_physical(&snapshot, row)? != *before)
+        {
+            return Err(StoreError::RevisionConflict);
+        }
+        let Some(next) = plan_reset(logical)? else {
             return Ok(None);
         };
-        let next = crate::selection_switch::commit_projection(&snapshot, row, &next, now)?;
+        let next = source_selected_physical(&snapshot, &next)?;
+        let next = crate::selection_switch::commit_projection(&snapshot, before, &next, now)?;
         let saved = store.save_native_character_no_cera_delta_stage(&snapshot, &next)?;
         Ok(Some(TrainingResult {
             ack: vec![1, body[0], body[1]],
@@ -611,7 +665,47 @@ pub fn execute_reset(
     })();
     match attempt {
         Ok(Some(result)) => Ok(result),
-        Ok(None) | Err(StoreError::Unavailable | StoreError::RevisionConflict) => Ok(fail()),
+        Ok(None)
+        | Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            Ok(fail())
+        }
         Err(e) => Err(e),
+    }
+}
+
+impl TrainingResult {
+    /// Source C483 commits and publishes the selected row first, then N19,
+    /// then its ACK. A transport failure truncates that send prefix without
+    /// undoing the durable edit or any title count already granted.
+    pub fn publish_reset(
+        self,
+        store: &NativeMysqlStore,
+        selected: &mut Option<CharacterRecord>,
+        owner_snapshot: &mut Option<crate::store::NativeAccountSnapshot>,
+        roster: &mut Vec<CharacterRecord>,
+        now: i64,
+        mut send: impl FnMut(u8, u16, &[u8]) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        if let Some(saved) = self.saved {
+            *selected = Some(saved.character);
+            *roster = saved.snapshot.characters.clone();
+            *owner_snapshot = Some(saved.snapshot);
+        }
+        if let Some(row) = selected.as_ref() {
+            let snapshot = store
+                .account_snapshot(&row.account_id)
+                .map_err(std::io::Error::other)?;
+            let premium =
+                crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)
+                    .map_err(std::io::Error::other)?;
+            let panel = crate::skills::skill19_body(
+                row,
+                NativeTpCatalog::pinned().map_err(std::io::Error::other)?,
+                premium.skill_contract(now),
+            )
+            .map_err(std::io::Error::other)?;
+            send(0, 19, &panel)?;
+        }
+        send(1, 483, &self.ack)
     }
 }

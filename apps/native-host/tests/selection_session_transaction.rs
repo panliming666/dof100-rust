@@ -1253,8 +1253,29 @@ fn actual_csharp_pc_reward_grades_sql() {
     );
 }
 
+#[test]
+#[ignore = "first-ever cold Arad successful C4 and fresh-host re-login; GitHub Actions only"]
+fn actual_csharp_selection_cold_arad_clean_relogin_tcp() {
+    run_native_selection_tcp("cold-clean");
+}
+
+#[test]
+#[ignore = "actual C8 timeout, duplicate requests and parallel authenticated roster; GitHub Actions only"]
+fn actual_csharp_selection_early_roster_wait_tcp() {
+    run_native_selection_tcp("login-wait");
+}
+
+#[test]
+#[ignore = "actual simultaneous C585 single use, disconnected replay and fresh approval; GitHub Actions only"]
+fn actual_csharp_selection_login_replay_race_tcp() {
+    run_native_selection_tcp("login-race");
+}
+
 fn run_native_selection_tcp(mode: &str) {
-    let cold = mode == "cold";
+    let login_race = mode == "login-race";
+    let login_wait = mode == "login-wait" || login_race;
+    let cold_clean = mode == "cold-clean";
+    let cold = mode == "cold" || cold_clean;
     let landing = mode == "landing";
     let pc_reward = mode == "pc-reward";
     let opaque_positive = mode == "opaque-positive";
@@ -1318,6 +1339,9 @@ fn run_native_selection_tcp(mode: &str) {
     let source = source();
     let case = &source["Game"]["SelectionWarm"][match mode {
         "cold" => "ColdTcpCase",
+        "cold-clean" => "ColdCleanTcpCase",
+        "login-wait" => "LoginWaitTcpCase",
+        "login-race" => "LoginReplayRaceTcpCase",
         "reconnect" => "ReconnectTcpCase",
         "landing" => "ReconnectLandingTcpCase",
         "opaque-raw" => "OpaqueRawTcpCase",
@@ -1329,7 +1353,15 @@ fn run_native_selection_tcp(mode: &str) {
     }];
     if cold {
         assert_eq!(case["InputRoster"].as_array().unwrap().len(), 2);
-    } else if !reconnect && !opaque && !pc_reward {
+        let owner = case["Account"]["Id"].as_str().unwrap();
+        assert_eq!(
+            AradAccountState::read_native(
+                case["InputGlobals"]["AdventureAccounts"][owner]["AradState"].as_str()
+            )
+            .unwrap(),
+            AradAccountState::default()
+        );
+    } else if !reconnect && !opaque && !login_wait && !pc_reward {
         assert!(case["RequestedFixedRevision"].as_i64().is_some());
         assert_ne!(case["RequestedFixedRevision"], case["CurrentFixedRevision"]);
     }
@@ -1340,36 +1372,40 @@ fn run_native_selection_tcp(mode: &str) {
     let initial_globals = initial.globals.clone();
     let initial_rows = initial.characters.clone();
     let owner = initial.account.id;
-    let store = Arc::new(store);
+    let mut store = Arc::new(store);
     let clock = Arc::new(Clock {
         now: AtomicU64::new(0),
         tick: AtomicI64::new(0),
     });
-    let pending = Arc::new(PendingLogins::default());
-    let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let auth_address = auth_listener.local_addr().unwrap();
-    let auth = AuthHttpServer::start_with_clock(
-        auth_listener,
-        Arc::new(AuthService::new(Arc::clone(&store), Arc::clone(&pending))),
-        clock.clone(),
-    )
-    .unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let game = NativeGameServer::start_with_clock(
-        listener,
-        Arc::clone(&store),
-        pending,
-        NativeGameConfig {
-            public_address: Ipv4Addr::LOCALHOST,
-            relay_port: 20181,
-            roster_slots: 50,
-        },
-        clock.clone(),
-    )
-    .unwrap();
+    let start_hosts = |store: Arc<NativeMysqlStore>| {
+        let pending = Arc::new(PendingLogins::default());
+        let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let auth_address = auth_listener.local_addr().unwrap();
+        let auth = AuthHttpServer::start_with_clock(
+            auth_listener,
+            Arc::new(AuthService::new(Arc::clone(&store), Arc::clone(&pending))),
+            clock.clone(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let game = NativeGameServer::start_with_clock(
+            listener,
+            store,
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock.clone(),
+        )
+        .unwrap();
+        (auth, auth_address, game, address)
+    };
+    let (mut auth, mut auth_address, mut game, mut address) = start_hosts(Arc::clone(&store));
     let mut connection = None;
-    let mut suspended_connection = None;
+    let mut suspended_connection: Option<TcpStream> = None;
     let mut compared = 0;
     let mut selections = 0;
     let mut mutations = 0;
@@ -1379,6 +1415,9 @@ fn run_native_selection_tcp(mode: &str) {
     let mut pc_checkpoint = (initial_revision, initial_globals.clone(), initial_rows);
     let mut exits = 0;
     let mut first_arad = None;
+    let mut first_source_raw: Option<String> = None;
+    let mut first_actual_raw: Option<String> = None;
+    let mut host_restarts = 0;
     let operations = case["Operations"].as_array().unwrap();
     for (index, operation) in operations.iter().enumerate() {
         clock
@@ -1420,6 +1459,11 @@ fn run_native_selection_tcp(mode: &str) {
                 for chunk in request.chunks(3) {
                     stream.write_all(chunk).unwrap();
                 }
+                if login_wait && operation["Kind"] == "send" {
+                    // Allow the dispatcher to consume C8 at the recorded
+                    // clock before moving time for the next source operation.
+                    std::thread::sleep(Duration::from_millis(30));
+                }
                 if request[..3] == [1, 4, 0] {
                     selections += 1;
                     if opaque_guard {
@@ -1458,6 +1502,20 @@ fn run_native_selection_tcp(mode: &str) {
                         let actual = frame(stream);
                         let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
                         let opcode = u16::from_le_bytes(actual[1..3].try_into().unwrap());
+                        if cold && actual[0] == 0 && opcode == 707 {
+                            let durable = store.account_snapshot(&owner).unwrap();
+                            assert!(
+                                durable.globals["AdventureAccounts"][&owner]["AradState"]
+                                    .as_str()
+                                    .is_some_and(|raw| !raw.is_empty()),
+                                "Arad initial notifications follow actual committed state"
+                            );
+                            let writes: u64 = sql
+                                .query_first("SELECT COUNT(*) FROM selection_arad_cold_audit")
+                                .unwrap()
+                                .unwrap();
+                            assert_eq!(writes, 1);
+                        }
                         if cold && actual[0] == 0 && matches!(opcode, 1881 | 1969) {
                             let source_next = operations[index + 1..]
                                 .iter()
@@ -1472,6 +1530,11 @@ fn run_native_selection_tcp(mode: &str) {
                                 source_next,
                                 operation["Now"].as_i64().unwrap() / 1000,
                             );
+                        } else if login_wait {
+                            assert_eq!(
+                                actual, expected,
+                                "actual source C8 roster/retry frame step{index} frame{n}"
+                            );
                         } else {
                             packet_support::compare(
                                 actual,
@@ -1483,9 +1546,10 @@ fn run_native_selection_tcp(mode: &str) {
                     }
                 }
                 if operation["Kind"] == "close-exchange"
-                    || ((reconnect || opaque || pc_reward) && request[..3] == [1, 3, 0])
+                    || ((reconnect || opaque || cold || login_wait || pc_reward)
+                        && request[..3] == [1, 3, 0])
                 {
-                    if reconnect || opaque || pc_reward {
+                    if request[..3] == [1, 3, 0] {
                         exits += 1;
                     }
                     let mut end = [0];
@@ -1497,11 +1561,158 @@ fn run_native_selection_tcp(mode: &str) {
                     connection = None;
                 }
             }
+            "login-race-report" => {
+                assert!(login_race);
+                let mut a = suspended_connection.take().unwrap();
+                let mut b = connection.take().unwrap();
+                let bytes_a = STANDARD
+                    .decode(operation["RequestA"].as_str().unwrap())
+                    .unwrap();
+                let bytes_b = STANDARD
+                    .decode(operation["RequestB"].as_str().unwrap())
+                    .unwrap();
+                assert_eq!(
+                    bytes_a, bytes_b,
+                    "concurrent reports really use the same approved token"
+                );
+                assert_eq!(&bytes_a[..3], &[1, 73, 2]);
+                let barrier = std::sync::Barrier::new(2);
+                std::thread::scope(|scope| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        a.write_all(&bytes_a).unwrap();
+                    });
+                    scope.spawn(|| {
+                        barrier.wait();
+                        b.write_all(&bytes_b).unwrap();
+                    });
+                });
+                let first_a = frame(&mut a);
+                let first_b = frame(&mut b);
+                let accepted = |frame: &[u8]| frame[..3] == [0, 2, 0];
+                let accepted_a = accepted(&first_a);
+                let accepted_b = accepted(&first_b);
+                assert_ne!(
+                    accepted_a, accepted_b,
+                    "actual same-token competing connections must have exactly one winner"
+                );
+                assert!(
+                    operation["Winner"]
+                        .as_u64()
+                        .is_some_and(|winner| winner <= 1)
+                );
+                for (wire, initial, won) in
+                    [(&mut a, first_a, accepted_a), (&mut b, first_b, accepted_b)]
+                {
+                    let expected = operation[if won { "Accepted" } else { "Rejected" }]
+                        .as_array()
+                        .unwrap();
+                    assert_eq!(expected.len(), if won { 7 } else { 3 });
+                    assert_eq!(
+                        initial,
+                        STANDARD.decode(expected[0].as_str().unwrap()).unwrap()
+                    );
+                    for next in &expected[1..] {
+                        assert_eq!(
+                            frame(wire),
+                            STANDARD.decode(next.as_str().unwrap()).unwrap()
+                        );
+                    }
+                    compared += expected.len();
+                }
+                // Either real winner is legal. Compare each byte-exact
+                // source outcome, then continue on the corresponding owner.
+                let (winner, loser) = if accepted_a { (a, b) } else { (b, a) };
+                suspended_connection = Some(winner);
+                connection = Some(loser);
+            }
+            "login-wait-silent" => {
+                assert!(login_wait);
+                // The source and native clocks have both reached a point at
+                // which this connection must still be silent. A real socket
+                // read timeout validates the absence of any roster/retry.
+                let stream = connection.as_mut().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_millis(100)))
+                    .unwrap();
+                let mut byte = [0];
+                let error = stream.peek(&mut byte).unwrap_err();
+                assert!(matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ));
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(30)))
+                    .unwrap();
+            }
+            "login-wait-receive" => {
+                assert!(login_wait);
+                assert!(operation["OriginalElapsed"].as_i64().unwrap() >= 1400);
+                assert!(operation["DuplicateElapsed"].as_i64().unwrap() < 1500);
+                let stream = connection.as_mut().unwrap();
+                let frames = operation["Responses"].as_array().unwrap();
+                assert_eq!(frames.len(), 3);
+                for expected in frames {
+                    let actual = frame(stream);
+                    assert_ne!(
+                        &actual[..3],
+                        &[0, 2, 0],
+                        "unauthenticated roster must not be disclosed"
+                    );
+                    assert_eq!(actual, STANDARD.decode(expected.as_str().unwrap()).unwrap());
+                    compared += 1;
+                }
+            }
+            "login-wait-checkpoint" => {
+                assert!(login_wait);
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                assert_eq!(snapshot.revision, initial_revision);
+                assert_eq!(snapshot.revision, operation["Revision"].as_i64().unwrap());
+                assert_eq!(snapshot.globals, initial_globals);
+                assert_eq!(snapshot.globals, operation["Globals"]);
+                let rows: Vec<String> = sql
+                    .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value")
+                    .unwrap();
+                let actual: Vec<CharacterRecord> = rows
+                    .iter()
+                    .map(|raw| serde_json::from_str(raw).unwrap())
+                    .collect();
+                let expected: Vec<CharacterRecord> =
+                    serde_json::from_value(operation["Rows"].clone()).unwrap();
+                assert_eq!(actual, expected);
+                let initial: Vec<CharacterRecord> =
+                    serde_json::from_value(case["AllCharacters"].clone()).unwrap();
+                assert_eq!(actual, initial);
+                let accounts: Vec<String> = sql
+                    .query("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value")
+                    .unwrap();
+                let accounts: Vec<Value> = accounts
+                    .iter()
+                    .map(|raw| serde_json::from_str(raw).unwrap())
+                    .collect();
+                assert_eq!(Value::Array(accounts), case["AllAccounts"]);
+                let docs: Vec<(String,i64,String)> = sql.query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key").unwrap();
+                let docs: Vec<Value> = docs.into_iter().map(|(key, revision, raw)| serde_json::json!({"Key":key,"Revision":revision,"Payload":serde_json::from_str::<Value>(&raw).unwrap()})).collect();
+                assert_eq!(Value::Array(docs), operation["Documents"]);
+                assert_eq!(operation["Documents"], case["DocumentsBefore"]);
+                checkpoints += 1;
+            }
+            "cold-audit-on" => {
+                assert!(cold);
+                sql.query_drop("CREATE TABLE selection_arad_cold_audit (revision BIGINT PRIMARY KEY) ENGINE=InnoDB").unwrap();
+                sql.query_drop("CREATE TRIGGER selection_arad_cold_audit_world AFTER UPDATE ON cn100_world FOR EACH ROW BEGIN IF NOT (JSON_UNQUOTE(JSON_EXTRACT(OLD.globals_json,'$.AdventureAccounts.arad_cold.AradState')) <=> JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.arad_cold.AradState'))) AND CHAR_LENGTH(COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.arad_cold.AradState')),'null'),''))>2 THEN INSERT INTO selection_arad_cold_audit VALUES(NEW.revision); END IF; END").unwrap();
+            }
+            "cold-restart-host" => {
+                assert!(cold && connection.is_none());
+                auth.stop();
+                game.stop();
+                store = Arc::new(database().0);
+                (auth, auth_address, game, address) = start_hosts(Arc::clone(&store));
+                host_restarts += 1;
+            }
             "fault-on" | "fault-off" => {
                 assert!(cold);
                 if operation["Kind"] == "fault-on" {
-                    sql.query_drop("CREATE TABLE selection_arad_cold_audit (revision BIGINT PRIMARY KEY) ENGINE=InnoDB").unwrap();
-                    sql.query_drop("CREATE TRIGGER selection_arad_cold_audit_world AFTER UPDATE ON cn100_world FOR EACH ROW BEGIN IF NOT (JSON_UNQUOTE(JSON_EXTRACT(OLD.globals_json,'$.AdventureAccounts.arad_cold.AradState')) <=> JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.arad_cold.AradState'))) AND CHAR_LENGTH(COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.arad_cold.AradState')),'null'),''))>2 THEN INSERT INTO selection_arad_cold_audit VALUES(NEW.revision); END IF; END").unwrap();
                     sql.query_drop("CREATE TRIGGER selection_arad_cold_fault BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN IF COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(OLD.globals_json,'$.AdventureAccounts.arad_cold.AradState')),'null'),'')='' AND CHAR_LENGTH(COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.arad_cold.AradState')),'null'),''))>2 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='reject actual independent cold Arad save'; END IF; END").unwrap();
                 } else {
                     sql.query_drop("DROP TRIGGER IF EXISTS selection_arad_cold_fault")
@@ -1542,13 +1753,31 @@ fn run_native_selection_tcp(mode: &str) {
                     let now = operation["Now"].as_i64().unwrap() / 1000;
                     validate_cold_arad_random(&actual, now);
                     validate_cold_arad_random(&expected, now);
+                    let source_raw = operation["Globals"]["AdventureAccounts"][&owner]["AradState"]
+                        .as_str()
+                        .unwrap();
+                    let actual_raw = snapshot.globals["AdventureAccounts"][&owner]["AradState"]
+                        .as_str()
+                        .unwrap();
                     if let Some(first) = &first_arad {
+                        assert_eq!(
+                            source_raw,
+                            first_source_raw.as_deref().unwrap(),
+                            "source no reroll after new selected/re-login"
+                        );
+                        assert_eq!(
+                            actual_raw,
+                            first_actual_raw.as_deref().unwrap(),
+                            "Rust persisted AradState raw exact after fresh host"
+                        );
                         assert_eq!(
                             &actual, first,
                             "switch character must retain same durable Arad state"
                         );
                     } else {
                         first_arad = Some(actual.clone());
+                        first_source_raw = Some(source_raw.to_owned());
+                        first_actual_raw = Some(actual_raw.to_owned());
                     }
                     let mut g = snapshot.globals.clone();
                     let mut e = operation["Globals"].clone();
@@ -1561,11 +1790,11 @@ fn run_native_selection_tcp(mode: &str) {
                 checkpoints += 1;
             }
             "suspend-connection" => {
-                assert!(landing && suspended_connection.is_none());
+                assert!((landing || login_wait) && suspended_connection.is_none());
                 suspended_connection = Some(connection.take().unwrap());
             }
             "resume-connection" => {
-                assert!(landing);
+                assert!(landing || login_wait);
                 connection = Some(suspended_connection.take().unwrap());
             }
             "pc-fault-on" | "pc-fault-off" => {
@@ -1764,6 +1993,26 @@ fn run_native_selection_tcp(mode: &str) {
         );
         return;
     }
+    if login_race {
+        assert_eq!((selections, exits, checkpoints, mutations), (2, 4, 3, 0));
+        assert!(connection.is_none() && suspended_connection.is_none());
+        game.stop();
+        auth.stop();
+        println!(
+            "NATIVE_SELECTION_LOGIN_REPLAY_RACE_TCP_CSHARP_PASS frames={compared} checkpoints={checkpoints} simultaneous=true winners=1 loser-role-denied=true bound-repeat-silent=true retired-replay-denied=true fresh-auth-required=true no-write=true"
+        );
+        return;
+    }
+    if login_wait {
+        assert_eq!((selections, exits, checkpoints, mutations), (0, 3, 3, 0));
+        assert!(connection.is_none() && suspended_connection.is_none());
+        game.stop();
+        auth.stop();
+        println!(
+            "NATIVE_SELECTION_LOGIN_WAIT_TCP_CSHARP_PASS frames={compared} checkpoints={checkpoints} early=true duplicate-original-deadline=true parallel=true timeout-retry=true two-owner-relogin=true no-write=true"
+        );
+        return;
+    }
     if opaque_guard {
         assert_eq!((selections, opaque_rejects), (1, 1));
         drop(connection);
@@ -1790,7 +2039,16 @@ fn run_native_selection_tcp(mode: &str) {
         return;
     }
     if cold {
-        assert_eq!((selections, mutations, checkpoints), (3, 0, 3));
+        assert_eq!(
+            (selections, mutations, checkpoints, exits, host_restarts),
+            (
+                if cold_clean { 3 } else { 4 },
+                0,
+                if cold_clean { 3 } else { 4 },
+                2,
+                1
+            )
+        );
         drop(connection);
         game.stop();
         auth.stop();
@@ -1798,9 +2056,15 @@ fn run_native_selection_tcp(mode: &str) {
             .unwrap();
         sql.query_drop("DROP TABLE IF EXISTS selection_arad_cold_audit")
             .unwrap();
-        println!(
-            "NATIVE_SELECTION_ARAD_COLD_TCP_CSHARP_PASS selections={selections} checkpoints={checkpoints} frames={compared} actual-http-tcp=true independent-save-failure=true peers=2"
-        );
+        if cold_clean {
+            println!(
+                "NATIVE_SELECTION_ARAD_COLD_CLEAN_RELOGIN_TCP_CSHARP_PASS selections={selections} checkpoints={checkpoints} frames={compared} first-C4-success=true fresh-host-relogin=true one-write=true raw-no-reroll=true peers=2"
+            );
+        } else {
+            println!(
+                "NATIVE_SELECTION_ARAD_COLD_TCP_CSHARP_PASS selections={selections} checkpoints={checkpoints} frames={compared} actual-http-tcp=true independent-save-failure=true peers=2 fresh-host-relogin=true raw-no-reroll=true"
+            );
+        }
         return;
     }
     if landing {

@@ -21,6 +21,8 @@ if(args.Length==2&&args[0]=="--tutorial-level"){
     await NativeTutorialLevelOracle.Run(args[1]);
     return;
 }
+if(args.Length==2&&args[0]=="--skill-edit-fixed"){await NativeSkillEditFixedOracle.Run(args[1]);return;}
+
 if(args.Length==2&&args[0]=="--skill-edit-matrix"){await NativeSkillEditMatrixOracle.Run(args[1]);return;}
 
 if(args.Length==2&&args[0]=="--skill-edit-proof"){await NativeSkillEditProofOracle.Run(args[1]);return;}
@@ -40,6 +42,7 @@ if(args.Length==2&&args[0]=="--skill-training"){
     return;
 }
 
+if(args.Length==2&&args[0]=="--skill-reset-proof"){await NativeSkillResetProofOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--skill-reset"){
     await NativeSkillResetOracle.Run(args[1]);
     return;

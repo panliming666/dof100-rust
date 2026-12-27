@@ -1702,6 +1702,838 @@ mod host_tcp {
     }
 
     #[test]
+    #[ignore = "actual source C37 full first/replay/late frames, native TCP disconnect and persistent restart; Actions only"]
+    fn actual_source_ordinary_three_loading_lifecycle_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let family = &game["OrdinaryThreeCardNetwork"]["LoadingLifecycle"];
+        let origin = &family["EntrySeed"];
+        let id = origin["SelectedId"].as_u64().unwrap() as u16;
+        let row = origin["Rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["Id"] == id)
+            .unwrap();
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let mut db = sql();
+        let store = Arc::new(store());
+        seed(
+            &mut db,
+            &account,
+            &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+        );
+        let now = family["Now"].as_u64().unwrap();
+        let clock = Arc::new(Clock(AtomicU64::new(now)));
+        let pending = Arc::new(PendingLogins::default());
+        let auth = AuthService::new(store.clone(), pending.clone());
+        let start = || {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let host = NativeGameServer::start_with_clock(
+                listener,
+                store.clone(),
+                pending.clone(),
+                NativeGameConfig {
+                    public_address: Ipv4Addr::LOCALHOST,
+                    relay_port: 20181,
+                    roster_slots: 50,
+                },
+                clock.clone(),
+            )
+            .unwrap();
+            (address, host)
+        };
+        let steps = family["Steps"].as_array().unwrap();
+        let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+        let (address, host) = start();
+        let (mut peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+        let mut killed = 0;
+        let mut load_count = 0;
+        let mut reject_count = 0;
+        let expected_frames = |step: &Value| {
+            step["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                .collect::<Vec<_>>()
+        };
+        for step in steps.iter().skip(1) {
+            let name = step["Name"].as_str().unwrap();
+            let op = step["Opcode"].as_u64().unwrap() as u16;
+            let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+            let before = read_row(&mut db, id);
+            let revision = store.account_snapshot(&account.id).unwrap().revision;
+            let before_doc = document(&mut db);
+            if name == "send-fault" {
+                // The source deliberately rejects the N30 write after ACK37.
+                // The production TCP peer instead disappears on the observed ACK;
+                // the OS may already have queued N30, so this is not an exact
+                // duplicate of the deterministic source write failure.
+                assert_eq!(step["Rejected"], 1);
+                assert_eq!(step["Error"], "IOException");
+                peer.send(37, &[]);
+                let ack = peer.read();
+                assert_eq!(packet_key(&ack), (1, 37));
+                assert_eq!(&ack[16..], &[1]);
+                peer.stream.shutdown(std::net::Shutdown::Both).unwrap();
+                drop(peer);
+                host.stop();
+                assert_eq!(read_row(&mut db, id), before);
+                assert_eq!(
+                    store.account_snapshot(&account.id).unwrap().revision,
+                    revision
+                );
+                assert_eq!(document(&mut db), before_doc);
+                break;
+            }
+            let frames = peer.command(op, &body);
+            match op {
+                16 => {
+                    assert_eq!(
+                        require(&frames, 1, 16),
+                        require(&expected_frames(step), 1, 16)
+                    );
+                }
+                37 => {
+                    let expected = expected_frames(step);
+                    let frame_keys =
+                        |fs: &[Vec<u8>]| fs.iter().map(|f| packet_key(f)).collect::<Vec<_>>();
+                    assert_eq!(frame_keys(&frames), frame_keys(&expected), "{name}");
+                    for f in &expected {
+                        let (class, opcode) = packet_key(f);
+                        assert_eq!(
+                            require(&frames, class, opcode),
+                            &f[16..],
+                            "{name} C/N{class}:{opcode}"
+                        );
+                    }
+                    assert_eq!(read_row(&mut db, id), before, "{name}");
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        revision,
+                        "{name}"
+                    );
+                    assert_eq!(document(&mut db), before_doc, "{name}");
+                    if require(&frames, 1, 37) == [1] {
+                        load_count += 1;
+                    } else {
+                        reject_count += 1;
+                        assert_eq!(require(&frames, 1, 37), &[0, 20, 0]);
+                    }
+                }
+                39 => {
+                    require(&frames, 0, 38);
+                    require(&frames, 0, 37);
+                    killed += 1;
+                }
+                42 => {
+                    assert_eq!(require(&frames, 1, 42)[0], 1);
+                }
+                45 => {
+                    assert_eq!(
+                        require(&frames, 1, 45),
+                        require(&expected_frames(step), 1, 45)
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(killed, family["Killed"].as_u64().unwrap());
+        assert_eq!(load_count, 5);
+        assert_eq!(reject_count, 3);
+        let (address, host) = start();
+        let (mut peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+        let before = read_row(&mut db, id);
+        let revision = store.account_snapshot(&account.id).unwrap().revision;
+        let before_doc = document(&mut db);
+        let frames = peer.command(37, &[]);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(require(&frames, 1, 37), &[0, 20, 0]);
+        let last = steps.last().unwrap();
+        assert_eq!(last["Name"], "restart-stale-load");
+        assert_eq!(
+            require(&expected_frames(last), 1, 37),
+            require(&frames, 1, 37)
+        );
+        assert_eq!(read_row(&mut db, id), before);
+        assert_eq!(
+            store.account_snapshot(&account.id).unwrap().revision,
+            revision
+        );
+        assert_eq!(document(&mut db), before_doc);
+        drop(peer);
+        host.stop();
+        println!(
+            "NATIVE_ORDINARY_LOAD_LIFECYCLE_TCP_PASS kills={killed} successful-loads={load_count} stale-loads={} complete-source-frame-parity=true persistent-unchanged=true source-N30-fault=true TCP-disconnect-after-ACK=true restart-stale-rejected=true",
+            reject_count + 1
+        );
+    }
+
+    #[test]
+    #[ignore = "two real clears, original roster/entry lifecycle and SQL partial mail queue; Actions only"]
+    fn actual_source_ordinary_three_two_rounds_and_partial_mail_tcp() {
+        struct ElapsedClock(u64, Instant);
+        impl HostClock for ElapsedClock {
+            fn unix_millis(&self) -> io::Result<u64> {
+                Ok(self.0 + self.1.elapsed().as_millis() as u64)
+            }
+            fn monotonic_millis(&self) -> io::Result<i64> {
+                Ok((self.0 + self.1.elapsed().as_millis() as u64) as i64)
+            }
+        }
+        struct PartialProbe(Conn);
+        impl Drop for PartialProbe {
+            fn drop(&mut self) {
+                for name in ["card_multi_doc", "card_multi_insert"] {
+                    let _ = self.0.query_drop(format!("DROP TRIGGER IF EXISTS {name}"));
+                }
+                let _ = self
+                    .0
+                    .query_drop("DROP TABLE IF EXISTS card_multi_attempts");
+            }
+        }
+        let source = source();
+        let game = &source["Game"];
+        let family = &game["OrdinaryThreeCardNetwork"]["MultiMail"];
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let origin = &family["EntrySeed"];
+        let id = origin["SelectedId"].as_u64().unwrap() as u16;
+        let row = origin["Rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["Id"] == id)
+            .unwrap();
+        let mut db = sql();
+        let store = Arc::new(store());
+        seed(
+            &mut db,
+            &account,
+            &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+        );
+        let epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let clock = Arc::new(ElapsedClock(epoch, Instant::now()));
+        let pending = Arc::new(PendingLogins::default());
+        let auth = AuthService::new(store.clone(), pending.clone());
+        let start = || {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let host = NativeGameServer::start_with_clock(
+                listener,
+                store.clone(),
+                pending.clone(),
+                NativeGameConfig {
+                    public_address: Ipv4Addr::LOCALHOST,
+                    relay_port: 20181,
+                    roster_slots: 50,
+                },
+                clock.clone(),
+            )
+            .unwrap();
+            (address, host)
+        };
+        let steps = family["Steps"].as_array().unwrap();
+        let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+        let (address, host) = start();
+        let (mut peer, _) = connect_mail_peer(
+            address,
+            &auth,
+            &account,
+            clock.unix_millis().unwrap(),
+            &select,
+        );
+        let inventory = read_row(&mut db, id).state().unwrap()["inventory"].clone();
+        let mut held = MailProbe::new(id, 0);
+        let mut killed = 0;
+        let mut prior_receipt = String::new();
+        for step in steps.iter().skip(1) {
+            let name = step["Name"].as_str().unwrap();
+            if name == "partial-select" {
+                break;
+            }
+            let op = step["Opcode"].as_u64().unwrap() as u16;
+            let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+            if name.starts_with("entry-") {
+                peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
+                peer.command(35, &[194, 1, 74, 1, 2, 0, 0]);
+                peer.command(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
+            }
+            let before = read_row(&mut db, id);
+            let frames = peer.command(op, &body);
+            match op {
+                16 => assert_eq!(require(&frames, 1, 16)[0], 1),
+                39 => {
+                    require(&frames, 0, 38);
+                    require(&frames, 0, 37);
+                    killed += 1;
+                }
+                46 => {
+                    require(&frames, 0, 35);
+                }
+                71 if name == "old-claim-replay" => {
+                    let source_frames = step["Frames"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                        .collect::<Vec<_>>();
+                    let source_acks = source_frames
+                        .iter()
+                        .filter(|f| packet_key(f) == (1, 71))
+                        .collect::<Vec<_>>();
+                    let actual_acks = frames
+                        .iter()
+                        .filter(|f| packet_key(f) == (1, 71))
+                        .collect::<Vec<_>>();
+                    assert_eq!(source_acks.len(), actual_acks.len());
+                    for (source_ack, actual_ack) in source_acks.iter().zip(actual_acks) {
+                        assert_eq!(&source_ack[16..], &actual_ack[16..]);
+                    }
+                    assert_eq!(read_row(&mut db, id), before);
+                }
+                4 | 69 | 70 | 71 => assert_eq!(require(&frames, 1, op)[0], 1),
+                42 => {
+                    assert_eq!(require(&frames, 1, 42)[0], 1);
+                }
+                _ => {}
+            }
+            if name == "direct-exit" || name == "claim" {
+                let state = read_row(&mut db, id).state().unwrap();
+                let queue = state["pending_story_card_mail"].as_object().unwrap();
+                assert_eq!(queue.len(), if name == "direct-exit" { 1 } else { 2 });
+                assert_eq!(state["inventory"], inventory);
+                assert!(gold(&read_row(&mut db, id)) >= gold(&before));
+                if name == "direct-exit" {
+                    prior_receipt = queue.keys().next().unwrap().clone();
+                    assert_eq!(require(&frames, 1, 71)[0], 1);
+                }
+                assert!(queue.contains_key(&prior_receipt));
+                for key in queue.keys() {
+                    assert_eq!(state["dungeon_reward_receipts"][key], true);
+                }
+            }
+            if name == "select-old" || name == "entry-2" {
+                let state = read_row(&mut db, id).state().unwrap();
+                assert_eq!(
+                    state["pending_story_card_mail"].as_object().unwrap().len(),
+                    1
+                );
+                assert_eq!(state["dungeon_reward_receipts"][&prior_receipt], true);
+                if name == "select-old" {
+                    assert_eq!(state["inventory"], inventory);
+                }
+            }
+        }
+        assert_eq!(killed, 64);
+        assert_eq!(family["KillerCommands"], 64);
+        assert!(held.attempts() >= 2);
+        let reserved = read_row(&mut db, id);
+        let state = reserved.state().unwrap();
+        let queue = state["pending_story_card_mail"].as_object().unwrap();
+        let keys = queue.keys().cloned().collect::<Vec<_>>();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0], prior_receipt);
+        let baseline = document(&mut db);
+        let count = baseline
+            .document
+            .as_ref()
+            .and_then(|d| d["Mails"].as_array())
+            .map_or(0, Vec::len);
+        drop(peer);
+        host.stop();
+        drop(held);
+        let mut probe = PartialProbe(sql());
+        probe
+            .0
+            .query_drop("DROP TABLE IF EXISTS card_multi_attempts")
+            .unwrap();
+        probe.0.query_drop("CREATE TABLE card_multi_attempts(ordinal INT AUTO_INCREMENT PRIMARY KEY,mail_id BIGINT NOT NULL,created_at BIGINT NOT NULL) ENGINE=MyISAM").unwrap();
+        for (name, action) in [
+            ("card_multi_doc", "UPDATE"),
+            ("card_multi_insert", "INSERT"),
+        ] {
+            probe
+                .0
+                .query_drop(format!("DROP TRIGGER IF EXISTS {name}"))
+                .unwrap();
+            probe.0.query_drop(format!("CREATE TRIGGER {name} BEFORE {action} ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_LENGTH(NEW.payload,'$.Mails')>{count} THEN INSERT INTO card_multi_attempts(mail_id,created_at) VALUES(CAST(JSON_UNQUOTE(JSON_EXTRACT(NEW.payload,'$.Mails[last].Id')) AS SIGNED),CAST(JSON_UNQUOTE(JSON_EXTRACT(NEW.payload,'$.Mails[last].CreatedAt')) AS SIGNED)); IF JSON_LENGTH(NEW.payload,'$.Mails')={} THEN DO SLEEP(1.2); ELSE SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='second story mail failed'; END IF; END IF; END",count+1)).unwrap();
+        }
+        let (address, host) = start();
+        let (mut peer, _) = connect_mail_peer(
+            address,
+            &auth,
+            &account,
+            clock.unix_millis().unwrap(),
+            &select,
+        );
+        let attempts: Vec<(u64, u64)> = probe
+            .0
+            .query("SELECT mail_id,created_at FROM card_multi_attempts ORDER BY ordinal")
+            .unwrap();
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(attempts[1].0, attempts[0].0 + 1);
+        assert!(attempts[1].1 > attempts[0].1);
+        assert!(
+            family["Attempts"][1]["Time"].as_u64().unwrap()
+                > family["Attempts"][0]["Time"].as_u64().unwrap()
+        );
+        let partial = read_row(&mut db, id);
+        let partial_state = partial.state().unwrap();
+        assert_eq!(
+            partial_state["pending_story_card_mail"]
+                .as_object()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            partial_state["pending_story_card_mail"][&keys[1]],
+            queue[&keys[1]]
+        );
+        assert_eq!(
+            partial_state["dungeon_reward_receipts"],
+            state["dungeon_reward_receipts"]
+        );
+        assert_eq!(gold(&partial), gold(&reserved));
+        assert_eq!(partial_state["inventory"], inventory);
+        let after_first = document(&mut db);
+        assert_eq!(after_first.revision, baseline.revision + 1);
+        let first = matching_card_mails(after_first.document.as_ref().unwrap(), id);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0]["Id"], attempts[0].0);
+        assert_eq!(first[0]["CreatedAt"], attempts[0].1);
+        assert_eq!(first[0]["Items"][0]["ItemId"], queue[&keys[0]]);
+        drop(probe);
+        peer.command(7, &[]);
+        assert_eq!(require(&peer.command(4, &select), 1, 4)[0], 1);
+        let recovered = read_row(&mut db, id);
+        let recovered_state = recovered.state().unwrap();
+        assert!(recovered_state.get("pending_story_card_mail").is_none());
+        assert_eq!(
+            recovered_state["dungeon_reward_receipts"],
+            state["dungeon_reward_receipts"]
+        );
+        assert_eq!(recovered_state["inventory"], inventory);
+        assert_eq!(gold(&recovered), gold(&reserved));
+        let final_doc = document(&mut db);
+        assert_eq!(final_doc.revision, after_first.revision + 1);
+        let mails = matching_card_mails(final_doc.document.as_ref().unwrap(), id);
+        assert_eq!(mails.len(), 2);
+        assert_eq!(mails[0], first[0]);
+        assert_eq!(mails[1]["Id"], attempts[1].0 + 1);
+        assert_eq!(mails[1]["Items"][0]["ItemId"], queue[&keys[1]]);
+        drop(peer);
+        host.stop();
+        let (address, host) = start();
+        let (peer, _) = connect_mail_peer(
+            address,
+            &auth,
+            &account,
+            clock.unix_millis().unwrap(),
+            &select,
+        );
+        assert_eq!(document(&mut db), final_doc);
+        assert_eq!(gold(&read_row(&mut db, id)), gold(&reserved));
+        assert!(
+            read_row(&mut db, id)
+                .state()
+                .unwrap()
+                .get("pending_story_card_mail")
+                .is_none()
+        );
+        drop(peer);
+        host.stop();
+        println!(
+            "NATIVE_ORDINARY3_CARD_MULTI_MAIL_TCP_PASS actual-kills=64 two-receipts=true C42-direct=true C7-C4-reentry=true C16-new-run=true independent-time=true partial-queue=true failed-id-gap=true restart-no-duplicate=true"
+        );
+    }
+
+    #[test]
+    #[ignore = "four actual source SQL experience/wear role/world failures through real host TCP; Actions only"]
+    fn actual_source_ordinary_combat_independent_stages_host_tcp() {
+        struct StageProbe(Conn);
+        impl StageProbe {
+            fn new(id: u16, field: &str, target: &str) -> Self {
+                let mut db = sql();
+                db.query_drop("DROP TRIGGER IF EXISTS ordinary_host_combat_fault")
+                    .unwrap();
+                db.query_drop("DROP TABLE IF EXISTS ordinary_host_combat_attempts")
+                    .unwrap();
+                db.query_drop("CREATE TABLE ordinary_host_combat_attempts(field_name VARCHAR(32) NOT NULL) ENGINE=MyISAM").unwrap();
+                assert!(matches!(field, "exp" | "durability"));
+                let extract = |raw: &str| {
+                    format!(
+                        "(COALESCE(CAST(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT({raw},'$.StateJson')),'$.{field}') AS CHAR CHARACTER SET utf8mb4),'null') COLLATE utf8mb4_bin)"
+                    )
+                };
+                let baseline: String = db
+                    .query_first(format!(
+                        "SELECT {} FROM cn100_characters WHERE character_id={id}",
+                        extract("snapshot_json")
+                    ))
+                    .unwrap()
+                    .unwrap();
+                let hex = baseline
+                    .as_bytes()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<Vec<_>>()
+                    .join("");
+                let literal = format!("(CONVERT(0x{hex} USING utf8mb4) COLLATE utf8mb4_bin)");
+                let (table, cond) = match target {
+                    "role" => (
+                        "cn100_characters",
+                        format!(
+                            "NEW.character_id={id} AND {} <> {literal}",
+                            extract("NEW.snapshot_json")
+                        ),
+                    ),
+                    "world" => (
+                        "cn100_world",
+                        format!(
+                            "EXISTS(SELECT 1 FROM cn100_characters WHERE character_id={id} AND {} <> {literal})",
+                            extract("snapshot_json")
+                        ),
+                    ),
+                    _ => panic!("Source target"),
+                };
+                db.query_drop(format!("CREATE TRIGGER ordinary_host_combat_fault BEFORE UPDATE ON {table} FOR EACH ROW BEGIN IF {cond} THEN INSERT INTO ordinary_host_combat_attempts VALUES('{field}'); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='ordinary combat independent stage rejected'; END IF; END")).unwrap();
+                Self(db)
+            }
+            fn attempts(&mut self) -> u64 {
+                self.0
+                    .query_first("SELECT COUNT(*) FROM ordinary_host_combat_attempts")
+                    .unwrap()
+                    .unwrap()
+            }
+        }
+        impl Drop for StageProbe {
+            fn drop(&mut self) {
+                let _ = self
+                    .0
+                    .query_drop("DROP TRIGGER IF EXISTS ordinary_host_combat_fault");
+                let _ = self
+                    .0
+                    .query_drop("DROP TABLE IF EXISTS ordinary_host_combat_attempts");
+            }
+        }
+        let source = source();
+        let game = &source["Game"];
+        let families = game["OrdinaryThreeNetworkFailures"]["Cases"]
+            .as_array()
+            .unwrap();
+        assert_eq!(families.len(), 4);
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        let mut experience_failures = 0;
+        let mut wear_failures = 0;
+        let mut kills_examined = 0;
+        let mut wear_continuations = 0;
+        for family in families {
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["Id"] == id)
+                .unwrap();
+            let source_case = &family["Commands"][0];
+            let source_before: CharacterRecord =
+                serde_json::from_value(source_case["PhysicalBeforeRow"].clone()).unwrap();
+            let source_after: CharacterRecord =
+                serde_json::from_value(source_case["PhysicalAfterRow"].clone()).unwrap();
+            let source_delta = source_case["AfterRevision"].as_i64().unwrap()
+                - source_case["BeforeRevision"].as_i64().unwrap();
+            let field = family["Field"].as_str().unwrap();
+            let target = family["Target"].as_str().unwrap();
+            let source_frames = source_case["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                .collect::<Vec<_>>();
+            assert!(
+                source_case["FaultAfter"].as_u64().unwrap()
+                    > source_case["FaultBefore"].as_u64().unwrap()
+            );
+            assert_eq!(
+                source_before.state().unwrap()["durability"],
+                source_after.state().unwrap()["durability"]
+            );
+            let select = STANDARD
+                .decode(family["SelectBody"].as_str().unwrap())
+                .unwrap();
+            let now = source_case["Now"].as_u64().unwrap() * 1000;
+            let clock = Arc::new(Clock(AtomicU64::new(now)));
+            let pending = Arc::new(PendingLogins::default());
+            let auth = AuthService::new(store.clone(), pending.clone());
+            let start = || {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let host = NativeGameServer::start_with_clock(
+                    listener,
+                    store.clone(),
+                    pending.clone(),
+                    NativeGameConfig {
+                        public_address: Ipv4Addr::LOCALHOST,
+                        relay_port: 20181,
+                        roster_slots: 50,
+                    },
+                    clock.clone(),
+                )
+                .unwrap();
+                (address, host)
+            };
+            let enter = |peer: &mut Peer| {
+                peer.command(1715, &[]);
+                peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
+                peer.command(35, &[194, 1, 74, 1, 2, 0, 0]);
+                peer.command(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
+                assert_eq!(require(&peer.command(16, &[3, 0, 0, 0, 0]), 1, 16)[0], 1);
+                assert_eq!(require(&peer.command(37, &[]), 1, 37)[0], 1);
+            };
+            let mut found = false;
+            for visit in 0..12 {
+                if found {
+                    break;
+                }
+                seed(
+                    &mut db,
+                    &account,
+                    &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+                );
+                clock.0.fetch_add(1000, Ordering::SeqCst);
+                let (address, host) = start();
+                let (mut peer, _) = connect_mail_peer(
+                    address,
+                    &auth,
+                    &account,
+                    clock.unix_millis().unwrap(),
+                    &select,
+                );
+                enter(&mut peer);
+                let mut probe = StageProbe::new(id, field, target);
+                if field == "exp" {
+                    assert!(!source_case["Failure"].is_null());
+                    assert_eq!(source_delta, 0);
+                    assert_eq!(
+                        source_before.effective_experience().unwrap(),
+                        source_after.effective_experience().unwrap()
+                    );
+                    let body = STANDARD
+                        .decode(source_case["Body"].as_str().unwrap())
+                        .unwrap();
+                    let before = read_row(&mut db, id);
+                    let rev = store.account_snapshot(&account.id).unwrap().revision;
+                    let doc = document(&mut db);
+                    peer.send(39, &body);
+                    let prefix = peer.read();
+                    assert_eq!(packet_key(&prefix), (0, 38));
+                    assert_eq!(
+                        source_frames
+                            .iter()
+                            .map(|f| packet_key(f))
+                            .collect::<Vec<_>>(),
+                        vec![(0, 38)]
+                    );
+                    let mut byte = [0];
+                    match peer.stream.read(&mut byte) {
+                        Ok(0) => {}
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+                            ) => {}
+                        unexpected => {
+                            panic!("expected source socket close after N38, got {unexpected:?}")
+                        }
+                    }
+                    assert_eq!(probe.attempts(), 1);
+                    assert_eq!(read_row(&mut db, id), before);
+                    assert_eq!(store.account_snapshot(&account.id).unwrap().revision, rev);
+                    assert_eq!(document(&mut db), doc);
+                    drop(probe);
+                    drop(peer);
+                    host.stop();
+                    let (address, host) = start();
+                    let (mut peer, _) = connect_mail_peer(
+                        address,
+                        &auth,
+                        &account,
+                        clock.unix_millis().unwrap(),
+                        &select,
+                    );
+                    let after = read_row(&mut db, id);
+                    assert_eq!(
+                        after.effective_experience().unwrap(),
+                        before.effective_experience().unwrap()
+                    );
+                    assert_eq!(
+                        after.state().unwrap()["durability"],
+                        before.state().unwrap()["durability"]
+                    );
+                    enter(&mut peer);
+                    let before = read_row(&mut db, id);
+                    let frames = peer.command(39, &body);
+                    require(&frames, 0, 38);
+                    require(&frames, 0, 37);
+                    assert!(
+                        read_row(&mut db, id).effective_experience().unwrap()
+                            > before.effective_experience().unwrap()
+                    );
+                    drop(peer);
+                    host.stop();
+                    experience_failures += 1;
+                    found = true;
+                    break;
+                }
+                assert!(source_case["Failure"].is_null());
+                assert!(
+                    source_after.effective_experience().unwrap()
+                        > source_before.effective_experience().unwrap()
+                );
+                assert!(source_delta > 0);
+                assert!(source_frames.iter().any(|f| packet_key(f) == (0, 37)));
+                let mut seen = std::collections::BTreeSet::new();
+                'route: for map in family["Route"].as_array().unwrap() {
+                    if map["Index"] != 0 {
+                        let x = map["X"].as_u64().unwrap() as u8;
+                        let y = map["Y"].as_u64().unwrap() as u8;
+                        assert_eq!(require(&peer.command(45, &[x, y]), 1, 45)[0], 1);
+                        assert_eq!(require(&peer.command(37, &[]), 1, 37)[0], 1);
+                    }
+                    for actor in map["Actors"].as_array().unwrap() {
+                        if !seen.insert((map["Map"].as_u64().unwrap(), actor.as_u64().unwrap())) {
+                            continue;
+                        }
+                        let body = (actor.as_u64().unwrap() as u32).to_le_bytes();
+                        let before = read_row(&mut db, id);
+                        let rev = store.account_snapshot(&account.id).unwrap().revision;
+                        let doc = document(&mut db);
+                        let frames = peer.command(39, &body);
+                        kills_examined += 1;
+                        require(&frames, 0, 38);
+                        require(&frames, 0, 37);
+                        if probe.attempts() == 0 {
+                            continue;
+                        }
+                        assert_eq!(probe.attempts(), 1);
+                        let after = read_row(&mut db, id);
+                        assert!(
+                            after.effective_experience().unwrap()
+                                > before.effective_experience().unwrap()
+                        );
+                        assert_eq!(
+                            after.state().unwrap()["durability"],
+                            before.state().unwrap()["durability"]
+                        );
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().revision - rev,
+                            source_delta
+                        );
+                        assert_eq!(document(&mut db), doc);
+                        assert!(!frames.iter().any(|f| packet_key(f) == (0, 14)));
+                        drop(probe);
+                        let before_repeat = read_row(&mut db, id);
+                        let revision = store.account_snapshot(&account.id).unwrap().revision;
+                        let replay = peer.command(39, &body);
+                        let source_replay = family["Commands"][1]["Frames"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                            .collect::<Vec<_>>();
+                        assert_eq!(
+                            replay.iter().map(|f| packet_key(f)).collect::<Vec<_>>(),
+                            source_replay
+                                .iter()
+                                .map(|f| packet_key(f))
+                                .collect::<Vec<_>>()
+                        );
+                        assert_eq!(read_row(&mut db, id), before_repeat);
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().revision,
+                            revision
+                        );
+                        if let Some(next) =
+                            map["Actors"].as_array().unwrap().iter().find(|candidate| {
+                                !seen.contains(&(
+                                    map["Map"].as_u64().unwrap(),
+                                    candidate.as_u64().unwrap(),
+                                ))
+                            })
+                        {
+                            let next_body = (next.as_u64().unwrap() as u32).to_le_bytes();
+                            let next_before = read_row(&mut db, id);
+                            let next_frames = peer.command(39, &next_body);
+                            require(&next_frames, 0, 38);
+                            require(&next_frames, 0, 37);
+                            assert!(
+                                read_row(&mut db, id).effective_experience().unwrap()
+                                    > next_before.effective_experience().unwrap()
+                            );
+                        } else {
+                            assert_eq!(require(&peer.command(37, &[]), 1, 37)[0], 1);
+                        }
+                        wear_continuations += 1;
+                        wear_failures += 1;
+                        found = true;
+                        break 'route;
+                    }
+                }
+                let final_row = read_row(&mut db, id);
+                drop(peer);
+                host.stop();
+                // Probe lives until the end of this iteration unless the
+                // actual caught wear branch removed it before replay.
+                if found {
+                    let (address, host) = start();
+                    let (peer, _) = connect_mail_peer(
+                        address,
+                        &auth,
+                        &account,
+                        clock.unix_millis().unwrap(),
+                        &select,
+                    );
+                    let relog = read_row(&mut db, id);
+                    assert_eq!(
+                        relog.effective_experience().unwrap(),
+                        final_row.effective_experience().unwrap()
+                    );
+                    assert_eq!(
+                        relog.state().unwrap()["durability"],
+                        final_row.state().unwrap()["durability"]
+                    );
+                    drop(peer);
+                    host.stop();
+                    println!("real wear branch {target} captured on visit {visit}");
+                }
+            }
+            assert!(
+                found,
+                "bounded real wear attempt missing for {field}/{target}"
+            );
+        }
+        assert_eq!(
+            (experience_failures, wear_failures, wear_continuations),
+            (2, 2, 2)
+        );
+        println!(
+            "NATIVE_ORDINARY_COMBAT_STAGE_HOST_TCP_PASS source-families=4 XP-role/world-close={experience_failures} wear-role/world-caught={wear_failures} random-real-kills={kills_examined} wear-continued={wear_continuations} N38-prefix=true N37-XP-retained=true repeat-no-write=true fresh-relog=true"
+        );
+    }
+
+    #[test]
     #[ignore = "actual pinned source directory plus live dungeon5 full TCP path and MySQL authority; Actions only"]
     fn actual_source_dungeon_five_complete_tcp() {
         run_source_dungeon_base(5, 50, 8);

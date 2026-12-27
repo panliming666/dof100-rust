@@ -223,12 +223,12 @@ internal static class NativeSelectionWarmOracle
         Console.WriteLine(opaque==3?"CSHARP_SELECTION_OPAQUE_POSITIVE_TCP_SOURCE_PASS raw-equal-hidden-stale=true opaque-preserved=true physical-pool-separated=true":opaque>=0?$"CSHARP_SELECTION_OPAQUE_TCP_SOURCE_PASS variant={opaque} raw-preserved=true verified-relogin=true fault={opaque==1}":landing?"CSHARP_SELECTION_RECONNECT_LANDING_TCP_SOURCE_PASS c585=authorized c35=clears-replay c36=area-corrected c16=ordinary3-entry no-write-mismatch-used-expired=true":reconnect?"CSHARP_SELECTION_RECONNECT_TCP_SOURCE_PASS ordinary=true authorized-switch=true normal-exit-no-ticket=true actual-network=true":"CSHARP_SELECTION_STALE_TCP_SOURCE_PASS positive-pool=true raw-equal-stale=true original-network=true");
         return new{Account=account,AllAccounts=accounts,AllCharacters=all,InputRoster=all.Where(r=>r.AccountId==row.AccountId).OrderBy(r=>r.Slot).ToArray(),InputRevision=before.Revision,InputGlobals=before.Globals,DocumentsBefore=docs,Operations=operations,RequestedFixedRevision=requestedFixed,CurrentFixedRevision=currentFixed,Final=final,AfterRevision=after.Revision,AfterGlobals=after.Globals};
     }
-    private static async Task<object> ReadColdTcp(string connection,FileLog log,string output)
+    private static async Task<object> ReadColdTcp(string connection,FileLog log,string output,bool injectFailure=true)
     {
-        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-arad-cold-tcp-preview"));
+        string directory=Path.Combine(output,injectFailure?"selection-arad-cold-failure-tcp-preview":"selection-arad-cold-clean-tcp-preview");var fixture=NativeGameOracle.PreviewStore(connection,log,directory);
         var store=fixture.Store;string preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
         const string owner="arad_cold";
-        store.CreateAccount(owner,"tcp-test-only");
+        if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("Original fresh cold account creation rejected");
 
         for(int i=0;i<2;i++){
             var row=store.CreateCharacter(owner,i==0?"阿拉德角色甲":"阿拉德角色乙",0,i,1)??throw new InvalidDataException("Cold Arad account role creation failed");
@@ -236,11 +236,11 @@ internal static class NativeSelectionWarmOracle
             clean["inventory"]=new JsonArray(new JsonArray(65,8474,1));
             row=row with{Job=0,Level=20+i*5,StateJson=clean.ToJsonString()};Replace(store,row);
         }
-        var before=World(preview);var all=Rows(preview,store);var accounts=JsonSerializer.SerializeToElement(Property(store,"Accounts"));
+        var before=World(preview);if(before.Globals.TryGetProperty("AdventureAccounts",out var teams)&&teams.TryGetProperty(owner,out var team)&&team.TryGetProperty("AradState",out var arad)&&arad.ValueKind==JsonValueKind.String&&!string.IsNullOrEmpty(arad.GetString()))throw new InvalidDataException("Cold fixture unexpectedly has a prepared Arad state");var all=Rows(preview,store);var accounts=JsonSerializer.SerializeToElement(Property(store,"Accounts"));
         var account=accounts.EnumerateArray().Single(a=>a.GetProperty("Id").GetString()==owner);var docs=Documents(preview);
         var operations=new List<object>();
         var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
-        using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
+        var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
         var game=new GameServer(fixture.Config,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
         long Now()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();ushort seq=0;
@@ -261,12 +261,18 @@ internal static class NativeSelectionWarmOracle
             bool arad=frames.Any(p=>p[0]==0&&BitConverter.ToUInt16(p,1)==707);if(reject?(!closed||arad||!frames.Any(p=>p[0]==0&&BitConverter.ToUInt16(p,1)==13)):(closed||!arad||notices!=2||frames.Count<100))throw new InvalidOperationException("Actual cold Arad source did not preserve independent save/publication boundary");
             operations.Add(new{Kind=reject?"close-exchange":"exchange",Request=request,Responses=frames,Now=now,Tick=tick});
         }
+        async Task Exit(NetworkStream wire){await Exchange(wire,3,[0],1);byte[] end=new byte[1];using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));if(await wire.ReadAsync(end,timeout.Token)!=0)throw new InvalidDataException("Original cold Arad connection did not retire");}
+        async Task Restart(){auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();store=new CharStore(fixture.Config,log,directory);pending=new AuthPending();auth=new AuthHttpHost(store,log,pending);stop=new CancellationTokenSource();authLoop=auth.RunAsync(stop.Token);listener=new TcpListener(IPAddress.Loopback,0);listener.Start();game=new GameServer(fixture.Config,store,log,pending);gameLoop=game.RunAsync(listener,stop.Token);operations.Add(new{Kind="cold-restart-host",Now=Now(),Tick=Environment.TickCount64});}
         try{
             using(var db=new MySqlConnection(preview)){db.Open();foreach(string query in new[]{"CREATE TABLE selection_arad_cold_audit (revision BIGINT PRIMARY KEY) ENGINE=InnoDB","CREATE TRIGGER selection_arad_cold_audit_world AFTER UPDATE ON cn100_world FOR EACH ROW BEGIN IF NOT (JSON_UNQUOTE(JSON_EXTRACT(OLD.globals_json,'$.AdventureAccounts.arad_cold.AradState')) <=> JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.arad_cold.AradState'))) AND CHAR_LENGTH(COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.arad_cold.AradState')),'null'),''))>2 THEN INSERT INTO selection_arad_cold_audit VALUES(NEW.revision); END IF; END"}){using var cmd=new MySqlCommand(query,db);cmd.ExecuteNonQuery();}}
-            Fault(true);using(var tcp=await Connect()){await Select(tcp.GetStream(),0,true);Checkpoint("failed");}Fault(false);
-            using(var tcp=await Connect()){await Select(tcp.GetStream(),0,false);Checkpoint("first");await Select(tcp.GetStream(),1,false);Checkpoint("peer");}
-        }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;using var db=new MySqlConnection(preview);db.Open();foreach(string query in new[]{"DROP TRIGGER IF EXISTS selection_arad_cold_fault","DROP TRIGGER IF EXISTS selection_arad_cold_audit_world","DROP TABLE IF EXISTS selection_arad_cold_audit"}){using var cmd=new MySqlCommand(query,db);cmd.ExecuteNonQuery();}}
-        Console.WriteLine("CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS cold=true failure=world-save reauth=true peers=2 native=true");
+            operations.Add(new{Kind="cold-audit-on",Now=Now(),Tick=Environment.TickCount64});
+            if(injectFailure){Fault(true);using(var tcp=await Connect()){await Select(tcp.GetStream(),0,true);Checkpoint("failed");}Fault(false);}
+            using(var tcp=await Connect()){await Select(tcp.GetStream(),0,false);Checkpoint("first");await Select(tcp.GetStream(),1,false);Checkpoint("peer");await Exit(tcp.GetStream());}
+            // New authenticated HTTP/TCP, fresh source Store and GameServer
+            // after the successful initialization: no cache-only witness.
+            await Restart();using(var tcp=await Connect()){await Select(tcp.GetStream(),0,false);Checkpoint("relogin");await Exit(tcp.GetStream());}
+        }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();using var db=new MySqlConnection(preview);db.Open();foreach(string query in new[]{"DROP TRIGGER IF EXISTS selection_arad_cold_fault","DROP TRIGGER IF EXISTS selection_arad_cold_audit_world","DROP TABLE IF EXISTS selection_arad_cold_audit"}){using var cmd=new MySqlCommand(query,db);cmd.ExecuteNonQuery();}}
+        Console.WriteLine(injectFailure?"CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS cold=true failure=world-save reauth=true peers=2 native=true fresh-host-relogin=true":"CSHARP_SELECTION_ARAD_COLD_CLEAN_RELOGIN_SOURCE_PASS cold=true first-C4-success=true peers=2 fresh-host-relogin=true one-write=true");
         return new{Account=account,AllAccounts=accounts,AllCharacters=all,InputRoster=all.Where(r=>r.AccountId==owner).OrderBy(r=>r.Slot).ToArray(),InputRevision=before.Revision,InputGlobals=before.Globals,DocumentsBefore=docs,Operations=operations};
     }
     private static async Task<object> ReadPcRewardTcp(string connection,FileLog log,string output)
@@ -325,6 +331,79 @@ internal static class NativeSelectionWarmOracle
         }
         Console.WriteLine("CSHARP_PC_REWARD_GRADES_SOURCE_PASS cases=9 steps=27 source-storage=true stale-day-denied=true old-receipt-rollover=true future-receipt-denied=true existing-stack=true");return new{Cases=cases};
     }
+    // Real C8 wait/retry and overlapping identity traffic. No direct session,
+    // injected identity, store write or preconsumed pending token is used.
+    private static async Task<object> ReadLoginWaitTcp(string connection,FileLog log,string output,bool race=false)
+    {
+        var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,race?"selection-login-replay-tcp-preview":"selection-login-wait-tcp-preview"));
+        var store=fixture.Store;string preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+        foreach(var owner in new[]{"wait_alpha","wait_beta"}){
+            if(!store.CreateAccount(owner,"tcp-test-only")||store.CreateCharacter(owner,owner=="wait_alpha"?"等候甲角色":"等候乙角色",0,0,1)==null)throw new InvalidDataException("Original login list account creation failed");
+        }
+        var before=World(preview);var all=Rows(preview,store);var accounts=JsonSerializer.SerializeToElement(Property(store,"Accounts"));var docs=Documents(preview);
+        var account=accounts.EnumerateArray().Single(a=>a.GetProperty("Id").GetString()=="wait_alpha");
+        var operations=new List<object>();var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
+        using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();var game=new GameServer(fixture.Config,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
+        long Now()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var sequences=new Dictionary<NetworkStream,ushort>();
+        byte[] Packet(NetworkStream wire,ushort op,byte[] body){ushort seq=sequences[wire];sequences[wire]=(ushort)(seq+1);var frame=new byte[13+body.Length];frame[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(1),op);BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(3),frame.Length);BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(11),seq);body.CopyTo(frame,13);BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(7),Wire.Checksum(frame.AsSpan(11)));return frame;}
+        async Task<byte[][]> Read(NetworkStream wire,int n){var frames=new List<byte[]>();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));for(int i=0;i<n;i++)frames.Add(await Wire.ReadServerFrameAsync(wire,timeout.Token));return frames.ToArray();}
+        async Task<TcpClient> Connect(){var client=new TcpClient();await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);var wire=client.GetStream();sequences[wire]=0;operations.Add(new{Kind="connect",Responses=await Read(wire,1),Now=Now(),Tick=Environment.TickCount64});return client;}
+        async Task Login(string owner,string mac){byte[] body=JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password="tcp-test-only",mac});using var client=new TcpClient();await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var wire=client.GetStream();byte[] head=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(head);await wire.WriteAsync(body);using var response=new MemoryStream();await wire.CopyToAsync(response);operations.Add(new{Kind="http",Body=body,Response=response.ToArray(),Now=now,Tick=tick});}
+        async Task Send(NetworkStream wire,ushort op,byte[] body){byte[] request=Packet(wire,op,body);long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(request);operations.Add(new{Kind="send",Request=request,Now=now,Tick=tick});}
+        async Task<byte[][]> Exchange(NetworkStream wire,ushort op,byte[] body,int n){byte[] request=Packet(wire,op,body);long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(request);var frames=await Read(wire,n);operations.Add(new{Kind="exchange",Request=request,Responses=frames,Now=now,Tick=tick});return frames;}
+        async Task Silent(TcpClient client){await Task.Delay(100);if(client.Available!=0)throw new InvalidDataException("Unauthenticated early C8 published before deadline");operations.Add(new{Kind="login-wait-silent",Now=Now(),Tick=Environment.TickCount64});}
+        async Task Authorize(NetworkStream wire,string owner,string mac){var frames=await Exchange(wire,585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray(),7);if(!frames.Any(p=>p[0]==0&&BitConverter.ToUInt16(p,1)==2))throw new InvalidDataException("Verified C585 did not release deferred owner roster");var mid=new List<byte>();byte[] bytes=Encoding.ASCII.GetBytes(owner);Wire.PutU32(mid,(uint)bytes.Length);mid.AddRange(bytes);mid.Add(0);Wire.PutU32(mid,0);mid.Add(0);Wire.PutU32(mid,0);Wire.PutU32(mid,512);mid.AddRange(new byte[512+12+2]);await Exchange(wire,1,mid.ToArray(),1);}
+        async Task Exit(NetworkStream wire){await Exchange(wire,3,[0],1);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));if(await wire.ReadAsync(new byte[1],timeout.Token)!=0)throw new InvalidDataException("Original wait session did not retire");}
+        void Checkpoint(string label){var w=World(preview);var rows=Rows(preview,store);var saved=Documents(preview);if(w.Revision!=before.Revision||w.Globals.GetRawText()!=before.Globals.GetRawText()||JsonSerializer.Serialize(rows)!=JsonSerializer.Serialize(all)||JsonSerializer.Serialize(saved)!=JsonSerializer.Serialize(docs))throw new InvalidDataException("Roster authentication modified persistent data");operations.Add(new{Kind="login-wait-checkpoint",Label=label,w.Revision,w.Globals,Rows=rows,Documents=saved,Now=Now(),Tick=Environment.TickCount64});}
+        try{
+            if(race){
+                await Login("wait_alpha","aabbccddee10");
+                using(var first=await Connect()){
+                    var a=first.GetStream();await Send(a,8,[]);await Silent(first);operations.Add(new{Kind="suspend-connection",Now=Now(),Tick=Environment.TickCount64});
+                    using(var second=await Connect()){
+                        var b=second.GetStream();await Send(b,8,[]);await Silent(second);
+                        byte[] body=new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray();byte[] requestA=Packet(a,585,body),requestB=Packet(b,585,body);
+                        long now=Now(),tick=Environment.TickCount64;await Task.WhenAll(a.WriteAsync(requestA).AsTask(),b.WriteAsync(requestB).AsTask());
+                        async Task<byte[][]> Outcome(NetworkStream wire){var start=(await Read(wire,1))[0];bool ok=start[0]==0&&BitConverter.ToUInt16(start,1)==2;if(!ok&&(start[0]!=1||BitConverter.ToUInt16(start,1)!=8||start[16]!=0))throw new InvalidDataException("Unexpected original concurrent C585 outcome");return new[]{start}.Concat(await Read(wire,ok?6:2)).ToArray();}
+                        var result=await Task.WhenAll(Outcome(a),Outcome(b));bool aWin=result[0][0][0]==0,bWin=result[1][0][0]==0;
+                        if(aWin==bWin)throw new InvalidDataException("Original simultaneous one-use pending token did not select exactly one owner");
+                        operations.Add(new{Kind="login-race-report",RequestA=requestA,RequestB=requestB,Winner=aWin?0:1,Accepted=result[aWin?0:1],Rejected=result[aWin?1:0],Now=now,Tick=tick});
+                        // Further business traffic is mapped by real outcome,
+                        // not a predetermined scheduling/peer winner.
+                        var loser=aWin?b:a;var winner=aWin?a:b;
+                        var denied=await Exchange(loser,4,[0,0],4);if(!denied.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==4&&p[16]==0))throw new InvalidDataException("Original race loser obtained role control");
+                        Checkpoint("one-winner-loser-no-write");await Exit(loser);operations.Add(new{Kind="resume-connection",Now=Now(),Tick=Environment.TickCount64});
+                        // A repeated report on an already bound owner is
+                        // silent and cannot create a new consumable identity.
+                        await Send(winner,585,body);await Silent(aWin?first:second);await Exit(winner);
+                    }
+                }
+                using(var old=await Connect()){var wire=old.GetStream();await Send(wire,8,[]);await Silent(old);var denied=await Exchange(wire,585,new byte[8].Concat(Encoding.ASCII.GetBytes("aabbccddee10")).ToArray(),3);if(denied[0][0]!=1||BitConverter.ToUInt16(denied[0],1)!=8||denied[0][16]!=0)throw new InvalidDataException("Original disconnected consumed report unexpectedly regained identity");await Exchange(wire,4,[0,0],4);await Exit(wire);}Checkpoint("retired-replay-no-write");
+                await Login("wait_alpha","aabbccddee10");using(var fresh=await Connect()){var wire=fresh.GetStream();await Send(wire,8,[]);await Silent(fresh);await Authorize(wire,"wait_alpha","aabbccddee10");await Exit(wire);}Checkpoint("fresh-approved-same-account");
+            }else{
+            using(var waiting=await Connect()){
+                var wire=waiting.GetStream();await Send(wire,8,[]);long first=Environment.TickCount64;await Silent(waiting);
+                await Task.Delay(600);await Send(wire,8,[]);long duplicate=Environment.TickCount64;await Silent(waiting);
+                // Different verified owner can complete an entire deferred
+                // roster while the first connection is still waiting.
+                operations.Add(new{Kind="suspend-connection",Now=Now(),Tick=Environment.TickCount64});
+                await Login("wait_alpha","aabbccddee10");
+                using(var other=await Connect()){var peer=other.GetStream();await Send(peer,8,[]);await Silent(other);await Authorize(peer,"wait_alpha","aabbccddee10");await Exit(peer);}
+                if(Environment.TickCount64>=first+1500)throw new InvalidDataException("Other owner did not complete before original wait");
+                operations.Add(new{Kind="resume-connection",Now=Now(),Tick=Environment.TickCount64});Checkpoint("parallel-complete");
+                var retry=await Read(wire,3);long due=Environment.TickCount64;
+                if(due<first+1400||due>=duplicate+1500||retry.Any(p=>p[0]==0&&BitConverter.ToUInt16(p,1)==2)||retry[0][0]!=1||BitConverter.ToUInt16(retry[0],1)!=8||retry[0][16]!=0)throw new InvalidDataException("Original wait deadline, retry or roster privacy differs");
+                operations.Add(new{Kind="login-wait-receive",Responses=retry,OriginalElapsed=due-first,DuplicateElapsed=due-duplicate,Now=Now(),Tick=due});
+                var again=await Exchange(wire,8,[],1);if(again[0][16]!=0)throw new InvalidDataException("Original duplicate timed-out request was not rejected");await Silent(waiting);Checkpoint("timeout-retry-no-write");
+                await Exit(wire);
+            }
+            await Login("wait_beta","aabbccddee20");using(var fresh=await Connect()){var wire=fresh.GetStream();await Send(wire,8,[]);await Silent(fresh);await Authorize(wire,"wait_beta","aabbccddee20");await Exit(wire);}Checkpoint("fresh-verified-relogin");
+            }
+        }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
+        Console.WriteLine(race?"CSHARP_SELECTION_LOGIN_REPLAY_RACE_TCP_SOURCE_PASS simultaneous=true winners=1 loser-role-denied=true bound-repeat-silent=true retired-replay-denied=true fresh-auth-required=true no-write=true":"CSHARP_SELECTION_LOGIN_WAIT_TCP_SOURCE_PASS early=true duplicate-original-deadline=true parallel=true timeout-retry=true two-owner-relogin=true no-write=true");
+        return new{Account=account,AllAccounts=accounts,AllCharacters=all,InputRoster=all.Where(r=>r.AccountId=="wait_alpha").ToArray(),InputRevision=before.Revision,InputGlobals=before.Globals,DocumentsBefore=docs,Operations=operations};
+    }
     internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype)
     {
         var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var appearance=typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",Private)!;var refresh=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",Private)!;var projection=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",Private)!;
@@ -361,6 +440,6 @@ internal static class NativeSelectionWarmOracle
                 stream.Observe=null;var after=World(preview);var saves=Saves(preview);var item=new{Name=$"selection-warm-{variant}",Variant=variant,FaultInjected=variant==4,BeforeMillis=started,AfterMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),TickBefore=tick,TickAfter=Environment.TickCount64,PostTick=postTick,Account=owner,AllAccounts=accounts,AllCharacters=all,InputSequence=inputSequence,Input=input,InputRevision=world.Revision,InputGlobals=world.Globals,InputRoster=all.Where(role=>role.AccountId==row.AccountId).OrderBy(role=>role.Slot).ToArray(),InputRequestedFixedRevision=requestedFixed,InputCurrentFixedRevision=currentFixed,InputSelected=inputSelected,InputSessionRoster=inputSessionRoster,InputRuntime=inputRuntime,InputAdventure=inputAdventure,InputAuctionCache=inputAuction,InputOptionsDue=options,InputQuestPending=pending,InputRestCache=rest,DocumentsBefore=documents,DocumentsAfter=Documents(preview),Captures=captures,Frames=frames.ToArray(),CoreFrames=core.ToArray(),PostFrames=post.ToArray(),WorldSaves=saves,Final=Physical(preview,row.Id),AfterCharacters=Rows(preview,store),AfterRevision=after.Revision,AfterGlobals=after.Globals,Runtime=NativeRoomLoadingOracle.View(s),AdventureAfter=Adventure(s),RestAfter=Rest(game,s),EntryQuestSyncPending=s.EntryQuestSyncPending,Scene=Scene(store,s),Error=error};cases.Add(item);Audit(preview,row.Id,false);
             } finally {stream.Observe=null;LeaveFault(preview,oldId,false);Audit(preview,row.Id,false);s.Stream=null;unregister.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).Take(2).ToArray(),HeaderCases=cases.Skip(9).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype),ColdTcpCase=await ReadColdTcp(connection,log,output),ReconnectTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true),ReconnectLandingTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true,landing:true),OpaqueRawTcpCase=await ReadTcp(connection,log,output,prototype,opaque:0),OpaqueFaultTcpCase=await ReadTcp(connection,log,output,prototype,opaque:1),OpaqueReservedTcpCase=await ReadTcp(connection,log,output,prototype,opaque:2),OpaquePositiveTcpCase=await ReadTcp(connection,log,output,prototype,opaque:3),PcRewardTcpCase=await ReadPcRewardTcp(connection,log,output),PcRewardGrades=ReadPcRewardGrades(connection,log,output)};
+        Console.WriteLine($"CSHARP_SELECTION_WARM_SOURCE_PASS cases={cases.Count} c4=real-repeat cache=real-HUD unregister=SQL-audited rest=trusted-monotonic post=separate");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(3).ToArray(),OtherCases=cases.Skip(3).Take(2).ToArray(),StaleCases=cases.Skip(5).Take(2).ToArray(),PositiveCases=cases.Skip(7).Take(2).ToArray(),HeaderCases=cases.Skip(9).ToArray(),TcpCase=await ReadTcp(connection,log,output,prototype),ColdTcpCase=await ReadColdTcp(connection,log,output),ColdCleanTcpCase=await ReadColdTcp(connection,log,output,injectFailure:false),LoginWaitTcpCase=await ReadLoginWaitTcp(connection,log,output),LoginReplayRaceTcpCase=await ReadLoginWaitTcp(connection,log,output,race:true),ReconnectTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true),ReconnectLandingTcpCase=await ReadTcp(connection,log,output,prototype,reconnect:true,landing:true),OpaqueRawTcpCase=await ReadTcp(connection,log,output,prototype,opaque:0),OpaqueFaultTcpCase=await ReadTcp(connection,log,output,prototype,opaque:1),OpaqueReservedTcpCase=await ReadTcp(connection,log,output,prototype,opaque:2),OpaquePositiveTcpCase=await ReadTcp(connection,log,output,prototype,opaque:3),PcRewardTcpCase=await ReadPcRewardTcp(connection,log,output),PcRewardGrades=ReadPcRewardGrades(connection,log,output)};
     }
 }

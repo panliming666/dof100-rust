@@ -44,7 +44,7 @@ byte[] Action(int slot){var body=new byte[19];BitConverter.GetBytes((ushort)slot
 var cases=new List<object>();
 var activity=store.ActivitySwitches;
 var ranges=new[]{490700411,490703887,490020769,490022060}.Select(item=>new{Item=item,Range=CharStore.CategoryRange(item).Start}).ToArray();
-async Task Case(string name,int item,int slot,ushort target=33,int count=1,Action<JsonObject>? change=null,byte[]? body=null,bool action=false,bool owner=true,bool fault=false,bool retry=false,bool event601=false,bool event2557=false,bool master=true,string phase="Town",bool special=false,int failAfter=-1){
+async Task Case(string name,int item,int slot,ushort target=33,int count=1,Action<JsonObject>? change=null,byte[]? body=null,bool action=false,bool owner=true,bool fault=false,bool retry=false,bool event601=false,bool event2557=false,bool master=true,string phase="Town",bool special=false,int failAfter=-1,string rawCase="",bool replaced=false,bool staleFixed=false){
     var old=activity.Read();activity.Update(old.Revision,master,[new(601,"像素勇士大创造",event601),new(2557,"飞空艇传说",event2557)]);
     var actual=store.FindCharacter(role.Id)!;
     var state=JsonNode.Parse(actual.StateJson)!.AsObject();
@@ -56,10 +56,36 @@ async Task Case(string name,int item,int slot,ushort target=33,int count=1,Actio
     state["unknown_test"]=new JsonObject{{"retained",123}};
     change?.Invoke(state);
     var seeded=(CharRow?)commitState.Invoke(store,[actual,state.ToJsonString()])??throw new InvalidDataException("Source seed "+name);
+    var selected=seeded;
+    if(rawCase!=""){
+        var file=typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;
+        var roles=((IEnumerable<CharRow>)file.GetType().GetProperty("Characters")!.GetValue(file)!).ToList();
+        int index=roles.FindIndex(r=>r.Id==seeded.Id);
+        string raw=rawCase.Contains("escaped")?seeded.StateJson.Replace("\"gold\"","\"\\u0067old\"",StringComparison.Ordinal):" \n"+seeded.StateJson;
+        var changed=rawCase=="header-only"?seeded with{Level=2}:seeded with{StateJson=raw};
+        typeof(CharStore).GetMethod("SaveRosterRow",Private)!.Invoke(store,[index,changed]);
+        var current=store.FindCharacter(seeded.Id)!;
+        if(current.StateJson!=changed.StateJson||current.Level!=changed.Level)throw new InvalidDataException("Source raw-only seed not retained "+rawCase);
+        if(rawCase.Contains("success"))selected=current;
+    }
+    if(staleFixed) {
+        var beforeRevision=selected.FixedMaterialRevision;
+        foreach(long fixedCount in new[]{4L,3L}) {
+            var peer=store.FindCharacter(sibling.Id)!;
+            var peerRoot=JsonNode.Parse(peer.StateJson)!.AsObject();
+            var bag=(JsonArray)peerRoot["inventory"]!;
+            var cube=bag.Select(x=>x!.AsArray()).Single(x=>x[0]!.GetValue<int>()==363);
+            cube[2]=fixedCount;
+            if(commitState.Invoke(store,[peer,peerRoot.ToJsonString()])==null)throw new InvalidDataException("Source fixed balance credit/debit rejected");
+        }
+        var current=store.FindCharacter(seeded.Id)!;
+        if(current.StateJson!=selected.StateJson||current.FixedMaterialRevision==beforeRevision)throw new InvalidDataException("Source same-count stale authority was not established");
+    }
     using var stream=new FaultStream(failAfter);
-    var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=seeded,Roster=store.ListCharacters(seeded.AccountId),Phase=phase,Town=38,Area=1,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
+    var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=selected,Roster=store.ListCharacters(seeded.AccountId),Phase=phase,Town=38,Area=1,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
     if(special)s.SpecialRunKind=1;
     if(owner)online[seeded.Id]=s;
+    if(replaced)online[seeded.Id]=new GameSession{Authed=true,Account=seeded.AccountId,Selected=selected,Phase="Town",Stream=new MemoryStream(),Perks=SoloPerks.Legacy,GamePort=10019};
     var request=body??(action?Action(slot):Direct(slot,target));
     async Task<object> Call(string command,bool fail){
         var before=Physical(role.Id);var beforeSibling=Physical(sibling.Id);var beforeWorld=World();var logical=s.Selected;
@@ -72,7 +98,7 @@ async Task Case(string name,int item,int slot,ushort target=33,int count=1,Actio
         if(failAfter>=0 && (transportError==null || !s.TransportFailed || stream.CanWrite))throw new InvalidDataException("Source cosmetic transport failure not reached "+name);
         using var copy=new MemoryStream(stream.ToArray(),writable:false);var frames=new List<byte[]>();
         while(copy.Position<copy.Length)frames.Add(await Wire.ReadServerFrameAsync(copy,CancellationToken.None));
-        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,Request=request,Opcode=action?507:857,Phase=phase,OrdinaryChannel=!special,VisibleEvents=activity.VisibleEventIds().Where(i=>i is 601 or 2557).ToArray(),Activity=activity.Read(),Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Item=item,Slot=slot,Account=Account()};
+        return new{Name=name+"-"+command,CurrentOwner=owner&&!replaced,SelectedFixedRevision=logical!.FixedMaterialRevision,RawCase=rawCase,Replaced=replaced,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,Request=request,Opcode=action?507:857,Phase=phase,OrdinaryChannel=!special,VisibleEvents=activity.VisibleEventIds().Where(i=>i is 601 or 2557).ToArray(),Activity=activity.Read(),Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Item=item,Slot=slot,Account=Account()};
     }
     cases.Add(await Call("first",fault));
     if(retry)cases.Add(await Call("retry",false));
@@ -106,8 +132,20 @@ await Case("expanded",490703887,120,change:s=>s["inventory_expansion_stage"]=3);
 await Case("locked-expansion",490703887,120);
 // Keep the unknown data preservation on the other source SQL cases, while
 // exercising native dev C4 on a separate normal source row (M1 admission).
-await Case("tcp-clean",490703887,65,count:2,change:s=>s.Remove("unknown_test"));
+void CleanTcp(JsonObject s){s.Remove("unknown_test");((JsonArray)s["inventory"]!).Add(new JsonArray(121,490700411,1));}
+await Case("tcp-clean",490703887,65,count:2,change:CleanTcp);
 for(int index=0;index<7;index++)await Case("transport-"+index,490703887,65,count:2,action:index%2==0,failAfter:index);
+await Case("raw-space-stale",490703887,65,rawCase:"space-stale");
+await Case("raw-escaped-stale",490703887,65,rawCase:"escaped-stale");
+await Case("raw-escaped-success",490703887,65,rawCase:"escaped-success");
+await Case("header-only-stale",490703887,65,rawCase:"header-only");
+await Case("retired-peer",490703887,65,replaced:true);
+await Case("ordered-last-attributes",490703887,65,change:s=>s["durability"]=new JsonObject{{"65",3},{"67",7},{"66",4},{"68",8}});
+await Case("long-direct",490703887,65,body:[65,0,33,0,0]);
+await Case("pixel-tcp",490020769,65,count:2,change:CleanTcp,event601:true);
+await Case("airship-tcp",490022060,65,count:2,change:CleanTcp,event2557:true);
+await Case("shared-fixed-positive-tcp",490703887,65,count:2,change:s=>{CleanTcp(s);((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3));});
+await Case("shared-fixed-stale-same-count",490703887,65,change:s=>((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3)),staleFixed:true);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,Ranges=ranges}));
 Console.WriteLine($"CSHARP_SKIN_SLOT_SOURCE_PASS cases={cases.Count}");
 

@@ -214,7 +214,7 @@ fn plan(
                     return Ok(None);
                 };
                 if map.get(&key).is_some_and(|v| !v.is_null()) {
-                    map.remove(&key);
+                    map.shift_remove(&key);
                 }
             }
         }
@@ -243,6 +243,7 @@ pub fn execute(
     opcode: u16,
     body: &[u8],
     context: &Context<'_>,
+    selected_fixed_revision: Option<i64>,
 ) -> Result<Outcome, StoreError> {
     if !matches(opcode, body) {
         return Err(invalid());
@@ -255,16 +256,39 @@ pub fn execute(
     let Some(selected) = selected else {
         return Ok(reject());
     };
-    let Some(next) = plan(selected, request, context)? else {
+    if !context.current_owner || context.phase != "Town" || !request.shape || request.slot < 3 {
         return Ok(reject());
+    }
+    let snapshot = match store.account_snapshot(&selected.account_id) {
+        Ok(value) => value,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict) => return Ok(reject()),
+        Err(e) => return Err(e),
     };
-    let snapshot = store.account_snapshot(&selected.account_id)?;
     let Some(physical) = snapshot.characters.iter().find(|r| r.id == selected.id) else {
         return Ok(reject());
     };
-    if physical.state_json != selected.state_json {
+    let runtime = if selected.state_json == physical.state_json {
+        crate::selection_switch::source_selected_runtime(&snapshot, selected)?
+    } else {
+        selected.clone()
+    };
+    let Some(next) = plan(&runtime, request, context)? else {
+        return Ok(reject());
+    };
+    if crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?
+        != selected_fixed_revision
+    {
         return Ok(reject());
     }
+    let before = match crate::selection_switch::source_selected_physical(&snapshot, &runtime) {
+        Ok(value) => value,
+        Err(StoreError::InvalidRecord) => return Ok(reject()),
+        Err(e) => return Err(e),
+    };
+    if before.state_json != physical.state_json {
+        return Ok(reject());
+    }
+    let next = crate::selection_switch::source_selected_physical(&snapshot, &next)?;
     let next = crate::selection_switch::commit_projection(&snapshot, physical, &next, context.now)?;
     let prepared = match store.save_native_world_stage(&snapshot, &next, &snapshot.globals, true) {
         Ok(data) => data,

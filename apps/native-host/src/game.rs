@@ -1990,35 +1990,18 @@ fn journey_claim(
                             // Commit and adopt before any alarm, receipt or ACK.
                             // Source leaves its previous view until the final window.
                             *cache = Some(saved);
-                            let mailed = !plan.letters.is_empty();
-                            if mailed {
-                                notifications.push(
-                                    crate::ordinary3_cards::unread_mail(
-                                        cache
-                                            .as_ref()
-                                            .and_then(|d| d.document.as_ref())
-                                            .ok_or_else(|| {
-                                                io::Error::other("committed auction document")
-                                            })?,
-                                        row,
-                                        (now / 1000) as i64,
-                                    )
-                                    .map_err(db)?,
-                                );
-                                crate::journey_rewards::receipt(
-                                    &mut notifications,
-                                    row,
-                                    &plan.letters,
-                                )
-                                .map_err(db)?;
-                            }
-                            crate::mailbox_commands::activity(
-                                &mut notifications,
-                                &format!(
-                                    "阿拉德流浪之旅 · 探索度 +{}，累计{}。",
-                                    plan.points, plan.total
-                                ),
-                                !mailed,
+                            notifications = crate::journey_rewards::committed_notifications(
+                                cache
+                                    .as_ref()
+                                    .and_then(|d| d.document.as_ref())
+                                    .ok_or_else(|| {
+                                        io::Error::other("committed auction document")
+                                    })?,
+                                row,
+                                (now / 1000) as i64,
+                                plan.points,
+                                plan.total,
+                                &plan.letters,
                             )
                             .map_err(db)?;
                             ok = true;
@@ -2052,7 +2035,7 @@ fn journey_claim(
         };
         crate::mailbox_commands::activity(&mut notifications, reason, true).map_err(db)?;
     }
-    for packet in notifications {
+    crate::journey_rewards::publish_claim_prefix(notifications, body, ok, |packet| {
         writer.write_packet(
             MessageKey {
                 class: packet.class,
@@ -2060,17 +2043,8 @@ fn journey_claim(
             },
             &packet.body,
             packet.compressed,
-        )?;
-    }
-    let mut reply = vec![0; if ok { 45 } else { 7 }];
-    if ok {
-        reply[0] = 1;
-        reply[1..5].copy_from_slice(&body[..4]);
-    } else {
-        reply[1..3].copy_from_slice(&19u16.to_le_bytes());
-        reply[3..7].copy_from_slice(&body[..4]);
-    }
-    send(writer, 1, 680, &reply)?;
+        )
+    })?;
     if open {
         journey_publish(writer, session, services, now)?;
     }
@@ -2399,6 +2373,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         crate::pet_rename::item_use_rejection(&packet.body)
                     } else if packet.key.opcode == 510 {
                         vec![0, 4, 0]
+                    } else if packet.key.opcode == 20
+                        && crate::main_bag_sort::request(&packet.body).is_some()
+                    {
+                        crate::main_bag_sort::ack(false).body
                     } else {
                         vec![0, 20, 0]
                     };
@@ -2503,8 +2481,23 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 469 => send(&mut writer, 0, 402, &[0])?,
                 20 => {
-                    if let Some(order) = crate::personal_cargo_sort::request(&packet.body)
-                        && let Some(result) = crate::personal_cargo_sort::execute(
+                    let result = if let Some(request) = crate::main_bag_sort::request(&packet.body)
+                    {
+                        crate::main_bag_sort::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &session.room_runtime.phase,
+                            request,
+                            (now / 1000) as i64,
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                        )
+                        .map_err(db)?
+                    } else if let Some(order) = crate::personal_cargo_sort::request(&packet.body) {
+                        crate::personal_cargo_sort::execute(
                             &services.store,
                             session.selected.as_ref(),
                             &session.room_runtime.phase,
@@ -2512,7 +2505,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             (now / 1000) as i64,
                         )
                         .map_err(db)?
-                    {
+                    } else {
+                        None
+                    };
+                    if let Some(result) = result {
                         if let Some(saved) = result.prepared {
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
@@ -2530,7 +2526,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
-                71 | 72 if session.selected.is_none() => {
+                // C4/C7 retain card round identity but C7 clears the active
+                // dungeon. The original generic card selector still emits
+                // its full inactive C71 rejection; C72 remains silent. Never
+                // run the previous grant through a newly selected role.
+                71 | 72
+                    if session.selected.is_none() || session.room_runtime.phase != "Dungeon" =>
+                {
                     for packet in
                         crate::ordinary3_cards::unselected_packets(packet.key.opcode).map_err(db)?
                     {
@@ -2643,28 +2645,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let result = crate::account_cargo::execute_capacity(
                         &services.store,
                         session.selected.as_ref(),
-                        session.owner_snapshot.as_ref(),
+                        session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id)),
                         &session.room_runtime.phase,
                         packet.key.opcode,
                         &packet.body,
                         (now / 1000) as i64,
                     )
                     .map_err(db)?;
-                    if let Some(saved) = result.prepared {
-                        session.selected = Some(saved.character);
-                        session.owner_snapshot = Some(saved.snapshot.clone());
-                        session.adopt_roster_snapshot(&saved.snapshot);
-                    }
-                    for response in result.packets {
-                        writer.write_packet(
-                            MessageKey {
-                                class: response.class,
-                                opcode: response.opcode,
-                            },
-                            &response.body,
-                            response.compressed,
-                        )?;
-                    }
+                    crate::account_cargo::publish_capacity(
+                        result,
+                        |saved| {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        },
+                        |response| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: response.class,
+                                    opcode: response.opcode,
+                                },
+                                &response.body,
+                                response.compressed,
+                            )
+                        },
+                    )?;
                 }
                 64 => {
                     if let Some(result) = crate::personal_cargo_expansion::execute(
@@ -2698,6 +2706,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         crate::account_cargo_moves::execute(
                             &services.store,
                             session.selected.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
                             &session.room_runtime.phase,
                             request,
                             (now / 1000) as i64,
@@ -2709,6 +2722,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         crate::personal_cargo::execute_plain_move(
                             &services.store,
                             session.selected.as_ref(),
+                            &session.room_runtime.phase,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                    } else if let Some(request) = crate::main_bag_moves::parse_request(&packet.body)
+                    {
+                        crate::main_bag_moves::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
                             &session.room_runtime.phase,
                             request,
                             (now / 1000) as i64,
@@ -3359,41 +3387,33 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 483 => {
-                    let result = crate::skill_training::execute_reset(
+                    let authority = session
+                        .selected
+                        .as_ref()
+                        .and_then(|row| session.roster_authority.get(&row.id));
+                    let result = crate::skill_training::execute_reset_scoped(
                         &services.store,
-                        session.selected.as_ref(),
-                        session.account.as_deref(),
-                        &session.room_runtime.phase,
-                        &packet.body,
-                        (now / 1000) as i64,
+                        crate::skill_training::ResetScope {
+                            row: session.selected.as_ref(),
+                            account: session.account.as_deref(),
+                            phase: &session.room_runtime.phase,
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                            authority,
+                        },
                     )
                     .map_err(db)?;
-                    if let Some(saved) = result.saved {
-                        session.selected = Some(saved.character);
-                        session.owner_snapshot = Some(saved.snapshot.clone());
+                    if let Some(saved) = result.saved.as_ref() {
                         session.adopt_roster_snapshot(&saved.snapshot);
                     }
-                    // C483 publishes the fresh N19 first, on both success and
-                    // rejection; the reset result is the trailing ACK.
-                    if let Some(row) = session.selected.as_ref() {
-                        let snapshot = services
-                            .store
-                            .account_snapshot(&row.account_id)
-                            .map_err(db)?;
-                        let premium = crate::premium_state::PremiumView::read(
-                            &snapshot.globals,
-                            &row.account_id,
-                        )
-                        .map_err(db)?;
-                        let panel = crate::skills::skill19_body(
-                            row,
-                            crate::skills::NativeTpCatalog::pinned().map_err(db)?,
-                            premium.skill_contract((now / 1000) as i64),
-                        )
-                        .map_err(db)?;
-                        send(&mut writer, 0, 19, &panel)?;
-                    }
-                    send(&mut writer, 1, 483, &result.ack)?;
+                    result.publish_reset(
+                        &services.store,
+                        &mut session.selected,
+                        &mut session.owner_snapshot,
+                        &mut session.roster,
+                        (now / 1000) as i64,
+                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                    )?;
                 }
                 29 => {
                     let result = crate::skill_training::execute(
@@ -3567,14 +3587,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 28 | 331 => {
-                    let result = crate::skill_edit::execute(
+                    let result = crate::skill_edit::execute_scoped(
                         &services.store,
-                        session.selected.as_ref(),
-                        session.account.as_deref(),
-                        &session.room_runtime.phase,
-                        packet.key.opcode,
-                        &packet.body,
-                        (now / 1000) as i64,
+                        crate::skill_edit::SkillEditScope {
+                            row: session.selected.as_ref(),
+                            account: session.account.as_deref(),
+                            phase: &session.room_runtime.phase,
+                            opcode: packet.key.opcode,
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                            selected_snapshot: session.owner_snapshot.as_ref(),
+                        },
                     )
                     .map_err(db)?;
                     if let Some(saved) = result.saved.as_ref() {
@@ -3898,6 +3921,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         op,
                         &packet.body,
                         &context,
+                        session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
                     )
                     .map_err(db)?;
                     // Source adopts Selected before ACK, so a send failure
@@ -4204,6 +4232,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.selected.as_ref(),
                         &packet.body,
                         &context,
+                        session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
                     )
                     .map_err(db)?;
                     if let Some(prepared) = outcome.prepared.as_ref() {
@@ -4287,6 +4320,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.selected.as_ref(),
                         &packet.body,
                         &context,
+                        session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
                     )
                     .map_err(db)?;
                     if let Some(prepared) = outcome.prepared.as_ref() {
@@ -4326,9 +4364,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let events =
                         crate::amplify::visible_book_events(services.activity_file.as_deref())
                             .map_err(db)?;
+                    let phase = session.room_runtime.phase.clone();
                     let context = crate::amplify::Context {
                         current_owner: owner,
-                        phase: &session.room_runtime.phase,
+                        phase: &phase,
                         now: (now / 1000) as i64,
                         ordinary_channel: true,
                         visible_events: &events,
@@ -4338,12 +4377,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.selected.as_ref(),
                         &packet.body,
                         &context,
+                        session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
                     )
                     .map_err(db)?;
                     if let Some(prepared) = outcome.prepared.as_ref() {
                         session.selected = Some(prepared.character.clone());
                         session.owner_snapshot = Some(prepared.snapshot.clone());
-                        session.roster = prepared.snapshot.characters.clone();
+                        session.adopt_roster_snapshot(&prepared.snapshot);
                     }
                     crate::amplify::publish(outcome, &context, |packet| {
                         writer

@@ -300,7 +300,7 @@ fn plan(
     let cost = i64::from(rule[2]);
     let Some(at) = inv
         .iter()
-        .position(|i| i.0 == req.book && i.1 == req.book_id && i.2 >= cost)
+        .position(|i| i.0 == req.book && i.1 == req.book_id && i.2 > 0)
     else {
         return Ok(None);
     };
@@ -339,15 +339,24 @@ fn plan(
     {
         return Ok(None);
     }
+    // Source resolves the random type after validating a positive book row,
+    // then consumes the exact configured quantity, and only then draws the
+    // gold grade. Keep those calls ordered even though every pinned cost is 1.
+    if cost <= 0 || inv[at].2 < cost {
+        return Ok(None);
+    }
+    let remaining = inv[at].2 - cost;
+    let book = inv.remove(at);
+    if remaining > 0 {
+        inv.push((book.0, book.1, remaining));
+    }
     let upgrade = if gold {
         let max = random_catalog()?.gold_bound;
         gold_grade(req.book_id, random.draw(DrawKind::NextMax, 0, max)?)?
     } else {
         old.upgrade
     };
-    let remaining = inv[at].2 - cost;
     if remaining == 0 {
-        inv.remove(at);
         for name in [
             "unsealed",
             "durability",
@@ -360,12 +369,10 @@ fn plan(
                 };
                 let key = req.book.to_string();
                 if map.get(&key).is_some_and(|v| !v.is_null()) {
-                    map.remove(&key);
+                    map.shift_remove(&key);
                 }
             }
         }
-    } else {
-        inv[at].2 = remaining;
     }
     if state.get("equipment_craft").is_none_or(Value::is_null) {
         state["equipment_craft"] = serde_json::json!({});
@@ -512,14 +519,23 @@ pub fn execute(
     selected: Option<&CharacterRecord>,
     body: &[u8],
     context: &Context<'_>,
+    selected_fixed_revision: Option<i64>,
 ) -> Result<Outcome, StoreError> {
-    execute_with_random(store, selected, body, context, &mut TrustedLootRandom)
+    execute_with_random(
+        store,
+        selected,
+        body,
+        context,
+        selected_fixed_revision,
+        &mut TrustedLootRandom,
+    )
 }
 pub fn execute_with_random(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
     body: &[u8],
     context: &Context<'_>,
+    selected_fixed_revision: Option<i64>,
     random: &mut impl LootRandom,
 ) -> Result<Outcome, StoreError> {
     let reject = || Outcome {
@@ -533,18 +549,39 @@ pub fn execute_with_random(
     let Some(req) = request(body) else {
         return Ok(reject());
     };
-    let Some(plan) = plan(row, req, context, random)? else {
-        return Ok(reject());
+    let snapshot = match store.account_snapshot(&row.account_id) {
+        Ok(value) => value,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict) => return Ok(reject()),
+        Err(e) => return Err(e),
     };
-    let snapshot = store.account_snapshot(&row.account_id)?;
     let Some(physical) = snapshot.characters.iter().find(|r| r.id == row.id) else {
         return Ok(reject());
     };
-    if physical.state_json != row.state_json {
+    let runtime = if row.state_json == physical.state_json {
+        crate::selection_switch::source_selected_runtime(&snapshot, row)?
+    } else {
+        row.clone()
+    };
+    let Some(plan) = plan(&runtime, req, context, random)? else {
+        return Ok(reject());
+    };
+    // Original random decisions precede the character CAS, even when the
+    // same-value source material authority token is stale.
+    if crate::selection_session::fixed_view_revision(&snapshot, &row.account_id)?
+        != selected_fixed_revision
+    {
         return Ok(reject());
     }
-    let next =
-        crate::selection_switch::commit_projection(&snapshot, physical, &plan.row, context.now)?;
+    let before = match crate::selection_switch::source_selected_physical(&snapshot, &runtime) {
+        Ok(value) => value,
+        Err(StoreError::InvalidRecord) => return Ok(reject()),
+        Err(e) => return Err(e),
+    };
+    if before.state_json != physical.state_json {
+        return Ok(reject());
+    }
+    let next = crate::selection_switch::source_selected_physical(&snapshot, &plan.row)?;
+    let next = crate::selection_switch::commit_projection(&snapshot, physical, &next, context.now)?;
     let prepared = match store.save_native_world_stage(&snapshot, &next, &snapshot.globals, true) {
         Ok(s) => s,
         Err(StoreError::Unavailable | StoreError::RevisionConflict) => return Ok(reject()),
@@ -558,7 +595,7 @@ pub fn execute_with_random(
     ack.extend(plan.value.to_le_bytes());
     Ok(Outcome {
         prepared: Some(prepared),
-        before: Some(row.clone()),
+        before: Some(before),
         reply: packet(1, 205, ack),
     })
 }
