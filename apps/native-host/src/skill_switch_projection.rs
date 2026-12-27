@@ -514,6 +514,15 @@ pub fn active_switch(
     parts.sort_by_key(|part| part.target);
     Ok(SwitchLoadout { skill, parts })
 }
+/// Source CanPutOn predicate used by the live switch equipment reader.
+pub fn can_put_on(
+    row: &CharacterRecord,
+    item: i64,
+    slot: i32,
+    growth_contract: bool,
+) -> Result<bool, StoreError> {
+    SkillSwitchCatalog::pinned()?.can_wear(row, &row.state()?, item, slot, growth_contract)
+}
 pub fn inventory_body(loadout: &SwitchLoadout) -> Result<Vec<u8>, StoreError> {
     let mut body = loadout.skill.to_le_bytes().to_vec();
     body.push(loadout.parts.len() as u8);

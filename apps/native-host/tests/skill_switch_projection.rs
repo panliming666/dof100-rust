@@ -1,6 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
-    skill_switch_projection::{SkillSwitchCatalog, active_switch, inventory_body},
+    skill_switch_projection::{SkillSwitchCatalog, active_switch, can_put_on, inventory_body},
     store::CharacterRecord,
 };
 use serde_json::Value;
@@ -82,7 +82,61 @@ fn actual_csharp_skill_switch_live_references_and_full_ui() {
             _ => unreachable!(),
         }
     }
+    let wear = data["WearCases"].as_array().unwrap();
+    assert!(wear.len() >= 4);
+    for case in wear {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let active = case["GrowthContract"].as_bool().unwrap();
+        assert_eq!(
+            can_put_on(
+                &row,
+                case["Item"].as_i64().unwrap(),
+                case["Slot"].as_i64().unwrap() as i32,
+                active
+            )
+            .unwrap(),
+            case["Allowed"].as_bool().unwrap(),
+            "actual type22 minimum-level predicate {case}"
+        );
+        assert_eq!(case["Allowed"].as_bool().unwrap(), active);
+    }
+    let references = data["References"].as_array().unwrap();
+    assert_eq!(references.len(), 16);
+    let mut rejected = 0;
+    for case in references {
+        let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+        let before = row.state_json.clone();
+        let loadout = active_switch(
+            &row,
+            case["Now"].as_i64().unwrap(),
+            case["GrowthContract"].as_bool().unwrap(),
+        );
+        assert_eq!(
+            loadout.is_err(),
+            case["Rejected"].as_bool().unwrap(),
+            "actual source reader exception {}",
+            case["Name"]
+        );
+        if let Ok(loadout) = loadout {
+            assert_eq!(
+                serde_json::to_value(&loadout).unwrap(),
+                case["Loadout"],
+                "first occurrence, reference and saved-key semantics {}",
+                case["Name"]
+            );
+            let frames = case["Frames"].as_array().unwrap();
+            assert_eq!(frames.len(), 1);
+            let frame = STANDARD.decode(frames[0].as_str().unwrap()).unwrap();
+            assert_eq!(inventory_body(&loadout).unwrap(), frame[16..]);
+        } else {
+            rejected += 1;
+            assert!(case["Frames"].as_array().unwrap().is_empty());
+        }
+        assert_eq!(row.state_json, before);
+    }
+    assert_eq!(rejected, 2);
     println!(
-        "NATIVE_SKILL_SWITCH_CSHARP_PASS cases=16 targets=25 metadata=complete read=source live=actual skill=retained-or-disabled stale=filtered N1361=exact"
+        "NATIVE_SKILL_SWITCH_CSHARP_PASS cases=16 references=16 type22-wear={} targets=25 metadata=complete read=source live=actual skill=retained-or-disabled stale=filtered N1361=exact",
+        wear.len()
     );
 }
