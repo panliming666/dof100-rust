@@ -154,11 +154,25 @@ jobs:
               assert warm['SourceCommit'] == os.environ['SOURCE_COMMIT']
               transport = game['SelectionTransport']
               assert transport['SourceCommit'] == os.environ['SOURCE_COMMIT']
-              coverage.update(warm_source_commit=warm['SourceCommit'], warm_main_cases=len(warm['Cases']), warm_other_cases=len(warm['OtherCases']), warm_stale_cases=len(warm['StaleCases']), warm_total_cases=len(warm['Cases']) + len(warm['OtherCases']) + len(warm['StaleCases']), selection_transport_cases=len(transport['Cases']))
+              coverage.update(warm_source_commit=warm['SourceCommit'], warm_main_cases=len(warm['Cases']), warm_other_cases=len(warm['OtherCases']), warm_stale_cases=len(warm['StaleCases']), warm_positive_cases=len(warm['PositiveCases']), warm_header_cases=len(warm['HeaderCases']), warm_total_cases=len(warm['Cases']) + len(warm['OtherCases']) + len(warm['StaleCases']) + len(warm['PositiveCases']) + len(warm['HeaderCases']), selection_transport_cases=len(transport['Cases']))
               assert coverage['warm_main_cases'] == 3
               assert coverage['warm_other_cases'] == 2
               assert coverage['warm_stale_cases'] == 2
-              assert coverage['warm_total_cases'] == 7
+              assert coverage['warm_positive_cases'] == 2
+              assert coverage['warm_header_cases'] == 4
+              assert coverage['warm_total_cases'] == 13
+              tcp = warm['TcpCase']
+              assert tcp['RequestedFixedRevision'] != tcp['CurrentFixedRevision']
+              assert sum(op['Kind'] == 'mutation' for op in tcp['Operations']) == 1
+              assert any(op['Kind'] == 'http' for op in tcp['Operations'])
+              coverage.update(warm_tcp_operations=len(tcp['Operations']), warm_tcp_frames=sum(len(op.get('Responses', [])) for op in tcp['Operations']))
+              assert coverage['warm_tcp_frames'] > 200
+              reconnect = warm['ReconnectTcpCase']
+              coverage.update(reconnect_tcp_operations=len(reconnect['Operations']), reconnect_tcp_frames=sum(len(op.get('Responses', [])) for op in reconnect['Operations']))
+              assert coverage['reconnect_tcp_frames'] > 200
+              cold = warm['ColdTcpCase']
+              coverage.update(cold_arad_tcp_operations=len(cold['Operations']), cold_arad_tcp_frames=sum(len(op.get('Responses', [])) for op in cold['Operations']))
+              assert coverage['cold_arad_tcp_frames'] > 200
               assert coverage['selection_transport_cases'] == 7
               daily = game['DailySession']
               assert daily['SourceCommit'] == os.environ['SOURCE_COMMIT']
@@ -198,6 +212,9 @@ jobs:
               assert boundaries[1]['Commands'][0]['AttemptsAfter'] == 1
               coverage['card_boundary_families'] = len(boundaries)
               coverage['card_boundary_commands'] = sum(len(family['Commands']) for family in boundaries)
+              mail = game['OrdinaryThreeCardNetwork']['MailCases']
+              assert len(mail) == 2 and all(f['KillerCommands'] == 32 and len(f['Commands']) == 4 for f in mail)
+              coverage['card_mail_relog_families'] = len(mail)
               assert coverage['settlement_publish_cases'] == 10
               assert coverage['failed_publish_opcodes'] == [32, 34, 34, 34, 35, 35, 35, 37, 37, 37]
               mastery_boundaries = sorted((case['Seed'], case['FailedPublishOpcode'], case['MasteryEligible']) for case in publish)
@@ -249,6 +266,9 @@ jobs:
               parity selection_session_transaction actual_csharp_selection_session_sql_all_stages_packets_runtime_and_cached_document selection-session-transaction NATIVE_SELECTION_SESSION_SQL_CSHARP_PASS CSHARP_SELECTION_PACKETS_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_session_sql_rejected_saves_and_transport_survivors selection-session-failure-transaction NATIVE_SELECTION_SESSION_FAILURE_SQL_CSHARP_PASS CSHARP_SELECTION_FAILURES_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_session_sql_warm_unregister_and_hud_cache selection-warm-transaction NATIVE_SELECTION_WARM_SQL_CSHARP_PASS CSHARP_SELECTION_WARM_SOURCE_PASS
+              parity selection_session_transaction actual_csharp_selection_stale_positive_roster_native_tcp selection-stale-positive-tcp NATIVE_SELECTION_STALE_TCP_CSHARP_PASS CSHARP_SELECTION_STALE_TCP_SOURCE_PASS
+              parity selection_session_transaction actual_csharp_selection_ordinary_reconnect_native_tcp selection-reconnect-tcp NATIVE_SELECTION_RECONNECT_TCP_CSHARP_PASS CSHARP_SELECTION_RECONNECT_TCP_SOURCE_PASS
+              parity selection_session_transaction actual_csharp_selection_cold_arad_native_tcp selection-arad-cold-tcp NATIVE_SELECTION_ARAD_COLD_TCP_CSHARP_PASS CSHARP_SELECTION_ARAD_COLD_TCP_SOURCE_PASS
               parity daily_session actual_csharp_daily_precommand_sql_frames_and_runtime_order daily-precommand-transaction NATIVE_DAILY_SESSION_SQL_CSHARP_PASS CSHARP_DAILY_SESSION_SOURCE_PASS
               parity daily_session actual_csharp_daily_precommand_transport_failure_retains_saved_role daily-transport-transaction NATIVE_DAILY_SESSION_TRANSPORT_CSHARP_PASS CSHARP_DAILY_SESSION_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_session_sql_transport_prefix_and_durable_cache selection-transport-transaction NATIVE_SELECTION_TRANSPORT_SQL_CSHARP_PASS CSHARP_SELECTION_TRANSPORT_SOURCE_PASS
@@ -263,7 +283,7 @@ jobs:
               parity selection_allowance actual_csharp_selection_room_and_diamond_allowance_ledgers selection-allowance NATIVE_SELECTION_ALLOWANCE_CSHARP_PASS CSHARP_SELECTION_ALLOWANCE_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_complete_catalogue selection-sync-catalogue NATIVE_SELECTION_SYNC_CATALOGUE_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_physical_plan_and_commit_boundary selection-sync NATIVE_SELECTION_SYNC_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
-              test "$parity_count" = 31
+              test "$parity_count" = 34
               ;;
             combat)
               parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS
@@ -303,7 +323,9 @@ jobs:
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_cards_native_tcp_and_idle ordinary3-card-host-tcp NATIVE_ORDINARY3_CARD_HOST_TCP_PASS CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction full_dispatch::actual_csharp_ordinary_three_card_direct_exit_and_idle_retry_boundaries ordinary3-card-boundary-source NATIVE_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_card_exit_and_idle_retry_real_tcp ordinary3-card-boundary-tcp NATIVE_ORDINARY3_CARD_BOUNDARY_TCP_PASS CSHARP_ORDINARY3_CARD_BOUNDARY_SOURCE_PASS
-              test "$parity_count" = 20
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_three_card_mail_relog_real_tcp ordinary3-card-mail-relog-tcp NATIVE_ORDINARY3_CARD_MAIL_RELOG_TCP_PASS CSHARP_ORDINARY3_CARD_MAIL_RELOG_SOURCE_PASS
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_five_complete_tcp ordinary-dungeon5-tcp NATIVE_ORDINARY_DUNGEON5_TCP_PASS CSHARP_ORDINARY_DUNGEON5_TCP_SOURCE_PASS
+              test "$parity_count" = 22
               ;;
             *) exit 2 ;;
           esac

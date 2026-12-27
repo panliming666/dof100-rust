@@ -5,7 +5,8 @@ use dof100_native_host::{
     guild::GuildRuntime,
     room_loading::RoomRuntime,
     selection_session::{
-        SelectionContext, SelectionServiceStage, SelectionSessionState, execute, execute_observed,
+        RequestedRoster, SelectionContext, SelectionServiceStage, SelectionSessionState, execute,
+        execute_observed, execute_observed_requested, fixed_view_revision,
     },
     store::{
         AccountRecord, CharacterRecord, JourneyDocument, NativeAccountSnapshot, NativeMysqlConfig,
@@ -63,7 +64,7 @@ fn source_entropy(case: &Value) -> ObservedAradCampaignEntropy {
 // value to the actual observed dispatch window; UTC is never substituted.
 fn unregister_tick(case: &Value, cache: Option<&TownRestCache>) -> i64 {
     let before = case["TickBefore"].as_i64().unwrap();
-    if case["FaultInjected"] == true {
+    if case["FaultInjected"] == true || matches!(case["Variant"].as_u64(), Some(5 | 6 | 8 | 12)) {
         return before;
     }
     let Some(cache) = cache.filter(|c| c.left_ms > 0) else {
@@ -117,8 +118,11 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
         .unwrap()
         .iter()
         .chain(family["OtherCases"].as_array().unwrap())
+        .chain(family["StaleCases"].as_array().unwrap())
+        .chain(family["PositiveCases"].as_array().unwrap())
+        .chain(family["HeaderCases"].as_array().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(cases.len(), 5);
+    assert_eq!(cases.len(), 13);
     let (store, mut sql) = database();
     let mut rest_saves = 0;
     let mut rejected_rest = 0;
@@ -156,24 +160,74 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
             sql.query_drop(format!("CREATE TRIGGER selection_warm_leave_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF OLD.character_id={old} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual warm unregister rest save rejected'; END IF; END")).unwrap();
         }
         let entropy = source_entropy(case);
-        let result = execute_observed(
+        let requested = RequestedRoster {
+            row: serde_json::from_value(
+                case["InputSessionRoster"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["Id"].as_u64() == Some(u64::from(context.target)))
+                    .unwrap()
+                    .clone(),
+            )
+            .unwrap(),
+            fixed_revision: case["InputRequestedFixedRevision"].as_i64(),
+        };
+        let source_current_revision = case["InputCurrentFixedRevision"].as_i64();
+        assert_eq!(
+            fixed_view_revision(&initial.snapshot, &owner).unwrap(),
+            source_current_revision
+        );
+        let revision_matches = requested.fixed_revision == source_current_revision;
+        let stale = matches!(case["Variant"].as_u64(), Some(5 | 6 | 8 | 12));
+        if matches!(case["Variant"].as_u64(), Some(7 | 8)) {
+            let pool = &initial.snapshot.globals["AccountFixedMaterials"][owner.as_str()];
+            assert_eq!(pool["Counts"][0].as_i64(), Some(1));
+            assert!(source_current_revision.is_some());
+            assert_eq!(revision_matches, case["Variant"] == 7);
+        }
+        if matches!(case["Variant"].as_u64(), Some(9..=12)) {
+            let physical: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+            if stale {
+                assert_ne!(requested.row.state_json, physical.state_json);
+                assert_eq!(
+                    requested.row.state().unwrap(),
+                    physical.state().unwrap(),
+                    "equal JSON values are not equal raw CAS"
+                );
+            } else {
+                assert_eq!(requested.row.state_json, physical.state_json);
+                assert_ne!(requested.row, physical, "actual newer role header only");
+            }
+        }
+        let result = execute_observed_requested(
             &store,
             initial,
             &context,
+            &requested,
             &entropy,
             || clock.get(),
             |publication, working| {
                 if publication.stage == SelectionServiceStage::Unregister {
                     assert!(!unregistered);
                     unregistered = true;
-                    let mut physical = working.selected.as_ref().map(|row| {
-                        dof100_native_host::selection_switch::source_selected_physical(
-                            &working.snapshot,
-                            row,
-                        )
-                        .unwrap()
-                    });
-                    let step = town_rest_session::leave_registered(
+                    let mut physical = if stale {
+                        working.selected.clone()
+                    } else {
+                        working.selected.as_ref().map(|row| {
+                            dof100_native_host::selection_switch::source_selected_physical(
+                                &working.snapshot,
+                                row,
+                            )
+                            .unwrap()
+                        })
+                    };
+                    assert_eq!(
+                        working.selected.as_ref(),
+                        Some(&requested.row),
+                        "actual requested roster row is installed before Unregister"
+                    );
+                    let step = town_rest_session::leave_registered_with_revision(
                         &store,
                         &owner,
                         old,
@@ -189,11 +243,12 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
                             now: clock.get(),
                             store_ok: true,
                         },
+                        revision_matches && !stale,
                     )?;
                     if let Some(step) = step {
                         assert_eq!(
                             step.failed_save.is_some(),
-                            case["FaultInjected"] == true,
+                            case["FaultInjected"] == true || stale,
                             "old-role failed rest save is caught while the new Selected survives"
                         );
                         if step.failed_save.is_some() {
@@ -363,10 +418,10 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
             expected["LastExperience"].as_u64().unwrap()
         );
     }
-    assert_eq!(rest_saves, 2);
-    assert_eq!(rejected_rest, 1);
+    assert_eq!(rest_saves, 6);
+    assert_eq!(rejected_rest, 5);
     println!(
-        "NATIVE_SELECTION_WARM_SQL_CSHARP_PASS cases={} frames={total_frames} Unregister-saves={rest_saves} rejected-rest={rejected_rest} updated-world=callback-adopted HUD=identity-aware post=independent",
+        "NATIVE_SELECTION_WARM_SQL_CSHARP_PASS cases={} frames={total_frames} Unregister-saves={rest_saves} rejected-rest={rejected_rest} updated-world=callback-adopted HUD=identity-aware post=independent stale=raw+hidden-fixed",
         cases.len()
     );
 }
@@ -1071,5 +1126,453 @@ fn actual_csharp_selection_session_sql_rejected_saves_and_transport_survivors() 
     }
     println!(
         "NATIVE_SELECTION_SESSION_FAILURE_SQL_CSHARP_PASS cases={count} continued={continued} aborted={aborted} role+doc=actual-SQL-rejected transport=ack earlier-commits=durable later-saves=none"
+    );
+}
+
+#[test]
+#[ignore = "real C# and Rust HTTP/TCP stale positive-material roster C4; isolated MySQL; GitHub Actions only"]
+fn actual_csharp_selection_stale_positive_roster_native_tcp() {
+    run_native_selection_tcp("stale");
+}
+
+#[test]
+#[ignore = "cold Arad independent SQL save failure/relogin/two-role native HTTP TCP; GitHub Actions only"]
+fn actual_csharp_selection_cold_arad_native_tcp() {
+    run_native_selection_tcp("cold");
+}
+
+#[test]
+#[ignore = "ordinary authenticated channel handoff/reconnect and no-ticket rejection using native TCP; GitHub Actions only"]
+fn actual_csharp_selection_ordinary_reconnect_native_tcp() {
+    run_native_selection_tcp("reconnect");
+}
+
+fn run_native_selection_tcp(mode: &str) {
+    let cold = mode == "cold";
+    let reconnect = mode == "reconnect";
+    use dof100_native_host::{
+        auth::{AuthService, PendingLogins},
+        auth_http::{AuthHttpServer, HostClock},
+        game::{NativeGameConfig, NativeGameServer},
+    };
+    use std::{
+        io::{self, Write},
+        net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+        sync::{
+            Arc,
+            atomic::{AtomicI64, AtomicU64, Ordering},
+        },
+        time::Duration,
+    };
+
+    struct Clock {
+        now: AtomicU64,
+        tick: AtomicI64,
+    }
+    impl HostClock for Clock {
+        fn unix_millis(&self) -> io::Result<u64> {
+            Ok(self.now.load(Ordering::SeqCst))
+        }
+        fn monotonic_millis(&self) -> io::Result<i64> {
+            Ok(self.tick.load(Ordering::SeqCst))
+        }
+    }
+    fn http(address: SocketAddr, body: &[u8]) -> Vec<u8> {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        write!(
+            stream,
+            "POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .unwrap();
+        stream.write_all(body).unwrap();
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).unwrap();
+        reply
+    }
+    fn frame(stream: &mut TcpStream) -> Vec<u8> {
+        let mut header = [0u8; 16];
+        stream.read_exact(&mut header).unwrap();
+        let size = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
+        assert!((16..=1_048_576).contains(&size));
+        let mut bytes = vec![0; size];
+        bytes[..16].copy_from_slice(&header);
+        stream.read_exact(&mut bytes[16..]).unwrap();
+        bytes
+    }
+
+    let source = source();
+    let case = &source["Game"]["SelectionWarm"][match mode {
+        "cold" => "ColdTcpCase",
+        "reconnect" => "ReconnectTcpCase",
+        _ => "TcpCase",
+    }];
+    if cold {
+        assert_eq!(case["InputRoster"].as_array().unwrap().len(), 2);
+    } else if !reconnect {
+        assert!(case["RequestedFixedRevision"].as_i64().is_some());
+        assert_ne!(case["RequestedFixedRevision"], case["CurrentFixedRevision"]);
+    }
+    let (store, mut sql) = database();
+    let (initial, _) = seed(&mut sql, case);
+    let owner = initial.account.id;
+    let store = Arc::new(store);
+    let clock = Arc::new(Clock {
+        now: AtomicU64::new(0),
+        tick: AtomicI64::new(0),
+    });
+    let pending = Arc::new(PendingLogins::default());
+    let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let auth_address = auth_listener.local_addr().unwrap();
+    let auth = AuthHttpServer::start_with_clock(
+        auth_listener,
+        Arc::new(AuthService::new(Arc::clone(&store), Arc::clone(&pending))),
+        clock.clone(),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let game = NativeGameServer::start_with_clock(
+        listener,
+        Arc::clone(&store),
+        pending,
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        clock.clone(),
+    )
+    .unwrap();
+    let mut connection = None;
+    let mut compared = 0;
+    let mut selections = 0;
+    let mut mutations = 0;
+    let mut checkpoints = 0;
+    let mut exits = 0;
+    let mut first_arad = None;
+    let operations = case["Operations"].as_array().unwrap();
+    for (index, operation) in operations.iter().enumerate() {
+        clock
+            .now
+            .store(operation["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        clock
+            .tick
+            .store(operation["Tick"].as_i64().unwrap(), Ordering::SeqCst);
+        match operation["Kind"].as_str().unwrap() {
+            "http" => {
+                let body = STANDARD
+                    .decode(operation["Body"].as_str().unwrap())
+                    .unwrap();
+                let response = STANDARD
+                    .decode(operation["Response"].as_str().unwrap())
+                    .unwrap();
+                assert_eq!(http(auth_address, &body), response);
+            }
+            "connect" => {
+                let connected = TcpStream::connect(address).unwrap();
+                connected
+                    .set_read_timeout(Some(Duration::from_secs(30)))
+                    .unwrap();
+                connected.set_nodelay(true).unwrap();
+                connection = Some(connected);
+                for expected in operation["Responses"].as_array().unwrap() {
+                    assert_eq!(
+                        frame(connection.as_mut().unwrap()),
+                        STANDARD.decode(expected.as_str().unwrap()).unwrap()
+                    );
+                    compared += 1;
+                }
+            }
+            "send" | "exchange" | "close-exchange" => {
+                let request = STANDARD
+                    .decode(operation["Request"].as_str().unwrap())
+                    .unwrap();
+                let stream = connection.as_mut().unwrap();
+                for chunk in request.chunks(3) {
+                    stream.write_all(chunk).unwrap();
+                }
+                if request[..3] == [1, 4, 0] {
+                    selections += 1;
+                }
+                if let Some(expected) = operation["Responses"].as_array() {
+                    for (n, expected) in expected.iter().enumerate() {
+                        let actual = frame(stream);
+                        let expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
+                        let opcode = u16::from_le_bytes(actual[1..3].try_into().unwrap());
+                        if cold && actual[0] == 0 && matches!(opcode, 1881 | 1969) {
+                            let source_next = operations[index + 1..]
+                                .iter()
+                                .find(|op| op["Kind"] == "checkpoint")
+                                .unwrap();
+                            let snapshot = store.account_snapshot(&owner).unwrap();
+                            compare_cold_arad_packet(
+                                opcode,
+                                &actual,
+                                &expected,
+                                &snapshot,
+                                source_next,
+                                operation["Now"].as_i64().unwrap() / 1000,
+                            );
+                        } else {
+                            packet_support::compare(
+                                actual,
+                                &expected,
+                                &format!("native selection step{index} frame{n}"),
+                            );
+                        }
+                        compared += 1;
+                    }
+                }
+                if operation["Kind"] == "close-exchange" || (reconnect && request[..3] == [1, 3, 0])
+                {
+                    if reconnect {
+                        exits += 1;
+                    }
+                    let mut end = [0];
+                    assert_eq!(
+                        stream.read(&mut end).unwrap(),
+                        0,
+                        "failed Arad save closes native stream after prior frames"
+                    );
+                    connection = None;
+                }
+            }
+            "fault-on" | "fault-off" => {
+                assert!(cold);
+                if operation["Kind"] == "fault-on" {
+                    sql.query_drop("CREATE TABLE selection_arad_cold_audit (revision BIGINT PRIMARY KEY) ENGINE=InnoDB").unwrap();
+                    sql.query_drop("CREATE TRIGGER selection_arad_cold_audit_world AFTER UPDATE ON cn100_world FOR EACH ROW BEGIN IF NOT (JSON_UNQUOTE(JSON_EXTRACT(OLD.globals_json,'$.AdventureAccounts.arad_cold.AradState')) <=> JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.arad_cold.AradState'))) AND CHAR_LENGTH(COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.arad_cold.AradState')),'null'),''))>2 THEN INSERT INTO selection_arad_cold_audit VALUES(NEW.revision); END IF; END").unwrap();
+                    sql.query_drop("CREATE TRIGGER selection_arad_cold_fault BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN IF COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(OLD.globals_json,'$.AdventureAccounts.arad_cold.AradState')),'null'),'')='' AND CHAR_LENGTH(COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.arad_cold.AradState')),'null'),''))>2 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='reject actual independent cold Arad save'; END IF; END").unwrap();
+                } else {
+                    sql.query_drop("DROP TRIGGER IF EXISTS selection_arad_cold_fault")
+                        .unwrap();
+                }
+            }
+            "checkpoint" => {
+                assert!(cold);
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                let writes: u64 = sql
+                    .query_first("SELECT COUNT(*) FROM selection_arad_cold_audit")
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(writes, operation["AradWrites"].as_u64().unwrap());
+                assert_eq!(writes, u64::from(operation["Label"] != "failed"));
+                assert_eq!(snapshot.revision, operation["Revision"].as_i64().unwrap());
+                let source_rows: Vec<CharacterRecord> =
+                    serde_json::from_value(operation["Rows"].clone()).unwrap();
+                for actual in &snapshot.characters {
+                    equal(
+                        actual,
+                        source_rows.iter().find(|row| row.id == actual.id).unwrap(),
+                        "cold Arad role durability",
+                    );
+                }
+                let actual = AradAccountState::read_native(
+                    snapshot.globals["AdventureAccounts"][&owner]["AradState"].as_str(),
+                )
+                .unwrap();
+                if operation["Label"] == "failed" {
+                    assert_eq!(actual, AradAccountState::default());
+                    assert_eq!(snapshot.globals, operation["Globals"]);
+                } else {
+                    let expected = AradAccountState::read_native(
+                        operation["Globals"]["AdventureAccounts"][&owner]["AradState"].as_str(),
+                    )
+                    .unwrap();
+                    let now = operation["Now"].as_i64().unwrap() / 1000;
+                    validate_cold_arad_random(&actual, now);
+                    validate_cold_arad_random(&expected, now);
+                    if let Some(first) = &first_arad {
+                        assert_eq!(
+                            &actual, first,
+                            "switch character must retain same durable Arad state"
+                        );
+                    } else {
+                        first_arad = Some(actual.clone());
+                    }
+                    let mut g = snapshot.globals.clone();
+                    let mut e = operation["Globals"].clone();
+                    g["AdventureAccounts"][&owner]["AradState"] =
+                        serde_json::to_value(canonical_arad(actual)).unwrap();
+                    e["AdventureAccounts"][&owner]["AradState"] =
+                        serde_json::to_value(canonical_arad(expected)).unwrap();
+                    assert_eq!(g, e, "all deterministic world fields retained");
+                }
+                checkpoints += 1;
+            }
+            "mutation" => {
+                let expected: CharacterRecord =
+                    serde_json::from_value(operation["Row"].clone()).unwrap();
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                let physical = snapshot
+                    .characters
+                    .iter()
+                    .find(|row| row.id == expected.id)
+                    .unwrap();
+                equal(physical, &expected, "old raw-equal fixture physical role");
+                let mut globals = snapshot.globals;
+                let revision = operation["Revision"].as_i64().unwrap();
+                assert_eq!(
+                    snapshot.revision + 2,
+                    revision,
+                    "actual external debit and credit"
+                );
+                // Replay only the original external account pool transition.
+                // The selected physical row is intentionally left byte-for-byte
+                // untouched, so only the hidden fixed-material revision is stale.
+                globals["AccountFixedMaterials"] =
+                    operation["Globals"]["AccountFixedMaterials"].clone();
+                assert_eq!(globals, operation["Globals"]);
+                sql.exec_drop(
+                    "UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",
+                    params! {"revision"=>revision,"globals"=>globals.to_string()},
+                ).unwrap();
+                mutations += 1;
+            }
+            kind => panic!("unknown stale-positive native operation {kind}"),
+        }
+    }
+    if cold {
+        assert_eq!((selections, mutations, checkpoints), (3, 0, 3));
+        drop(connection);
+        game.stop();
+        auth.stop();
+        sql.query_drop("DROP TRIGGER IF EXISTS selection_arad_cold_audit_world")
+            .unwrap();
+        sql.query_drop("DROP TABLE IF EXISTS selection_arad_cold_audit")
+            .unwrap();
+        println!(
+            "NATIVE_SELECTION_ARAD_COLD_TCP_CSHARP_PASS selections={selections} checkpoints={checkpoints} frames={compared} actual-http-tcp=true independent-save-failure=true peers=2"
+        );
+        return;
+    }
+    if reconnect {
+        assert_eq!((selections, mutations, exits), (3, 0, 2));
+    } else {
+        assert_eq!((selections, mutations), (2, 1));
+    }
+    let final_row: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
+    let snapshot = store.account_snapshot(&owner).unwrap();
+    let physical = snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == final_row.id)
+        .unwrap();
+    equal(physical, &final_row, "stale-positive native final role");
+    assert_eq!(
+        physical.state().unwrap()["town_rest_seconds"],
+        if reconnect { 0 } else { 600 }
+    );
+    assert_eq!(snapshot.globals, case["AfterGlobals"]);
+    assert_eq!(snapshot.revision, case["AfterRevision"].as_i64().unwrap());
+    drop(connection);
+    game.stop();
+    auth.stop();
+    if reconnect {
+        println!(
+            "NATIVE_SELECTION_RECONNECT_TCP_CSHARP_PASS selections={selections} frames={compared} ordinary=true authorized-exit=true normal-exit-no-ticket=true"
+        );
+        return;
+    }
+    println!(
+        "NATIVE_SELECTION_STALE_TCP_CSHARP_PASS selections={selections} mutations={mutations} frames={compared} raw-equal-hidden-stale=no-rest-save actual-http-tcp=true"
+    );
+}
+
+fn canonical_arad(mut state: AradAccountState) -> AradAccountState {
+    state.campaign.limit_region = 0;
+    state.campaign.daily_attributes.clear();
+    state.campaign.formation.clear();
+    state
+}
+fn validate_cold_arad_random(state: &AradAccountState, now: i64) {
+    use dof100_native_host::arad_progress::advance_campaign_observed;
+    let entropy = ObservedAradCampaignEntropy {
+        limit_region: Some(state.campaign.limit_region),
+        daily_attributes: state.campaign.daily_attributes.clone(),
+        formation: state.campaign.formation.clone(),
+    };
+    let validated = advance_campaign_observed(
+        &Default::default(),
+        dof100_native_host::arad_catalog::AradCatalog::pinned().unwrap(),
+        now,
+        true,
+        &entropy,
+    )
+    .unwrap();
+    assert_eq!(
+        state.campaign, validated,
+        "every observed random attribute valid in source catalog, deterministic campaign equal"
+    );
+}
+fn compare_cold_arad_packet(
+    op: u16,
+    actual: &[u8],
+    expected: &[u8],
+    snapshot: &NativeAccountSnapshot,
+    source: &Value,
+    now: i64,
+) {
+    use dof100_native_host::{arad_catalog::AradCatalog, arad_packets::AradOverview};
+    let owner = &snapshot.account.id;
+    let a = AradAccountState::read_native(
+        snapshot.globals["AdventureAccounts"][owner]["AradState"].as_str(),
+    )
+    .unwrap();
+    let e = AradAccountState::read_native(
+        source["Globals"]["AdventureAccounts"][owner]["AradState"].as_str(),
+    )
+    .unwrap();
+    validate_cold_arad_random(&a, now);
+    validate_cold_arad_random(&e, now);
+    assert_eq!(canonical_arad(a.clone()), canonical_arad(e.clone()));
+    let catalog = AradCatalog::pinned().unwrap();
+    let render = |state: &AradAccountState| {
+        let view = AradOverview {
+            state,
+            characters: &snapshot.characters,
+            team_level: 0,
+            team_coins: 0,
+            today: i32::try_from(
+                dof100_domain::FatigueDay::from_unix_seconds(now).ordinal() + 719162,
+            )
+            .unwrap(),
+            region: 0,
+        };
+        if op == 1881 {
+            view.progress(catalog)
+        } else {
+            view.conquest(catalog)
+        }
+        .unwrap()
+    };
+    assert_eq!(
+        &expected[16..],
+        render(&e),
+        "source random-dependent packet exact from its durable state"
+    );
+    assert_eq!(
+        &actual[16..],
+        render(&a),
+        "Rust random-dependent packet exact from its independently generated durable state"
+    );
+    let seq = u16::from_le_bytes(expected[11..13].try_into().unwrap());
+    let projected = dof100_wire::encode_native_server_packet(
+        dof100_wire::MessageKey {
+            class: 0,
+            opcode: op,
+        },
+        seq,
+        &render(&a),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        actual, projected,
+        "full random-dependent packet frame, sequence and checksum"
     );
 }

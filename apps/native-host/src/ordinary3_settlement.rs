@@ -49,6 +49,27 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ClearCatalog {
+    clear: Vec<ClearInput>,
+}
+fn clear_inputs(dungeon: u32) -> Result<&'static [ClearInput], StoreError> {
+    if dungeon == 3 {
+        return Ok(&catalog()?.clear);
+    }
+    if dungeon != 5 {
+        return Err(invalid());
+    }
+    static DATA: OnceLock<Result<ClearCatalog, StoreError>> = OnceLock::new();
+    let data = DATA
+        .get_or_init(|| {
+            serde_json::from_slice(crate::ordinary_catalog::DUNGEON5).map_err(|_| invalid())
+        })
+        .as_ref()
+        .map_err(|error| *error)?;
+    Ok(&data.clear)
+}
 pub fn metadata() -> Result<Value, StoreError> {
     serde_json::from_slice(include_bytes!(
         "../resources/native-entry/ordinary3-settlement-catalog.json"
@@ -129,8 +150,16 @@ pub fn clear_experience(
     adventure_level: i32,
     boosts: ClearBoosts,
 ) -> Result<ClearAward, StoreError> {
-    let input = catalog()?
-        .clear
+    clear_experience_for_dungeon(3, level, difficulty, adventure_level, boosts)
+}
+fn clear_experience_for_dungeon(
+    dungeon: u32,
+    level: u8,
+    difficulty: u8,
+    adventure_level: i32,
+    boosts: ClearBoosts,
+) -> Result<ClearAward, StoreError> {
+    let input = clear_inputs(dungeon)?
         .iter()
         .find(|r| r.difficulty == if difficulty > 4 { 0 } else { difficulty })
         .ok_or_else(invalid)?;
@@ -526,7 +555,7 @@ pub fn plan46(
         return Ok(out.synchronized());
     }
     if out.runtime.phase != "Dungeon"
-        || out.runtime.map_id != 58553
+        || !crate::ordinary_catalog::base_boss(out.runtime.dungeon_id, out.runtime.map_id)?
         || out.runtime.entry_pet_serial != 0
         || context.activities_master_enabled
         || context.guild_present
@@ -555,7 +584,8 @@ pub fn plan46(
         out.packets.push(packet(0, 32, life));
     }
     out.runtime.settlement_published = true;
-    let award = clear_experience(
+    let award = clear_experience_for_dungeon(
+        out.runtime.dungeon_id,
         selected.level,
         out.runtime.dungeon_difficulty,
         context.adventure_level,

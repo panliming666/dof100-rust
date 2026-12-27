@@ -111,3 +111,6 @@ publisher接收owned `OrdinaryPublication{stage,state,packets}`，应先采用st
 原 GameServer.cs C16 在 `Dungeon` 且普通3不属于 Conquest、Luke、Ruby 特殊续关时静默拒绝，不能走到后面的 `ClaimFreeCardOnExitAsync` 或再次扣疲劳。真实普通3 结算未开C69/C70牌页时直接C42才执行原免费补领并先发C71再发回城ACK42。新增 `BoundaryCases` 从原独立SQL角色真实32击杀构造每个家族；记录帧送出前的物理行、world revision、mailbox、牌局、会话cache。原 idle 的生产时间入参允许显式控钟；失败用真实 world UPDATE trigger 拒绝资产保存，MyISAM观察表仅在测试保留实际SQL尝试（1），失败无帧、无资产、冻结牌局仍保留，`AutoCardDue` 比原实际保存失败采样晚5秒；早一tick不执行；到点重试只发布真实奖励；重复 idle 不重领。
 
 `full_dispatch::actual_csharp_ordinary_three_card_direct_exit_and_idle_retry_boundaries` 逐帧及状态比较；`host_tcp::actual_source_ordinary_three_card_exit_and_idle_retry_real_tcp` 从同一个原预C4 SQL初态走真实TCP普通3和MySQL，验证直接C42补领、Dungeon C16静默、无命令的真实idle失败尝试、早一毫秒不领取、到点后真实core帧/资产及不重领。两者不覆盖特殊地图C16续关、真实客户端UI或组队；旧18 exact不删除。
+
+## F-044 满包翻牌邮件重登边界
+原 C4 先发 SelectBurst，再采用 Town，TownBurst 在 Ozma 后、fragment/area 前调用 DeliverStoryCardMailAsync。Rust staged C4 复用既有独立 ResumeMail 服务（文档提交、角色确认、报警独立），只放行已实现的 pending_story_card_mail 持久键，不扩大其他未迁移状态。测试从原满装备格预 C4 实库角色、真实六房32击杀出发，分别在文档 INSERT/UPDATE 和角色队列确认失败注入 SQL trigger。C71 成功意味着已预约金币/receipt，而非必然邮件已送；同牌重复不再写。实际断开并创建新服务端后通过 C4 重试，文档已提交时使用持久 marker 只确认角色，未提交时仅补一封；再次重登不重复金币/邮件。核对物理库存、金币、原卡 receipt、文档 revision、附件物品/数目、N99/城镇序列。C95 领取附件由资产专项负责，本项不冒称已验证 C95。

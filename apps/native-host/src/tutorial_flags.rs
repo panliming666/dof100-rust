@@ -246,7 +246,7 @@ fn worn_at(state: &Value, slot: i32, now: i64) -> bool {
             })
         })
 }
-fn clear_position(
+pub(crate) fn clear_position(
     root: &mut Value,
     original: &Value,
     slot: i32,

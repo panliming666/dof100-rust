@@ -617,3 +617,164 @@ impl NativeQuestCatalog {
         .map_err(|_| invalid())
     }
 }
+
+impl NativeQuestCatalog {
+    /// C31 is not a dungeon-entry assignment. Only verified ordinary manual
+    /// grades with no additional session/asset side effects are opened here.
+    pub(crate) fn manual_acceptance_scope(&self, id: u32) -> bool {
+        self.rows.iter().find(|q|q.id==id).is_some_and(|q|
+            matches!(q.grade.as_str(),"`[epic]`"|"`[side]`"|"`[sub]`"|"`[common unique]`")
+            && !matches!(q.chain,10|20)
+            && q.event==0 && !q.event_only
+            && !matches!(id,5654|2636|2941|3273|20737|20738|17000..=17004|8891..=8893|8736..=8746|16001|12435|2670..=2679|4740..=4745|6592..=6594|20698..=20701|12443..=12461|12486..=12497)
+        )
+    }
+    pub(crate) fn acceptance_character_eligible(
+        &self,
+        row: &CharacterRecord,
+        id: u32,
+    ) -> Result<bool, StoreError> {
+        let state = row.state()?;
+        let active = accepted_ids(&state)?;
+        let done = self.effective_completed(row)?.into_iter().collect();
+        Ok(blade_allows(&state, row.level, id)
+            && self.character_eligible_state(row, &state, id, &active, &done)?)
+    }
+    pub(crate) fn accept_conditions(
+        &self,
+        row: &CharacterRecord,
+        id: u32,
+        env: &QuestEnvironment<'_>,
+    ) -> Result<bool, StoreError> {
+        // Existing accepted quests bypass only the offer/range/prerequisite
+        // checks, not the source character/step/faction/completion checks.
+        let state = row.state()?;
+        let active_list = accepted_ids(&state)?;
+        let active = active_list.iter().copied().collect::<BTreeSet<_>>();
+        let done_list = self.effective_completed(row)?;
+        let done = done_list.iter().copied().collect::<BTreeSet<_>>();
+        if !faction_visible(&state, id, &active_list, &done_list)
+            || done.contains(&id)
+            || !self.step(id, &active, &done)
+        {
+            return Ok(false);
+        }
+        if active.contains(&id) {
+            return Ok(true);
+        }
+        Ok(self.available(row, env)?.contains(&id))
+    }
+    pub(crate) fn append_accept_steps(&self, active: &mut Vec<u32>, done: &BTreeSet<u32>) {
+        if active.contains(&8736)
+            && !done.contains(&8736)
+            && let Some(parent) = self.clears.iter().find(|q| q.quest == 8736)
+        {
+            for id in &parent.required {
+                if !active.contains(id) && !done.contains(id) {
+                    active.push(*id);
+                }
+            }
+        }
+        for id in active.clone() {
+            if done.contains(&id) {
+                continue;
+            }
+            if let Some(parent) = self
+                .clears
+                .iter()
+                .find(|q| q.quest == id && q.sub_type == 2)
+                && let Some(&next) = parent.required.iter().find(|q| !done.contains(q))
+                && next != 0
+                && !active.contains(&next)
+            {
+                active.push(next);
+            }
+        }
+    }
+    pub(crate) fn next_accept_step(&self, parent: u32, done: &BTreeSet<u32>) -> Option<u32> {
+        self.clears
+            .iter()
+            .find(|q| q.quest == parent && q.sub_type == 2)?
+            .required
+            .iter()
+            .copied()
+            .find(|q| !done.contains(q))
+    }
+}
+
+impl NativeQuestCatalog {
+    pub(crate) fn finish_step_allowed(
+        &self,
+        id: u32,
+        active: &BTreeSet<u32>,
+        done: &BTreeSet<u32>,
+    ) -> bool {
+        self.step(id, active, done)
+    }
+    pub(crate) fn finish_children(&self, id: u32) -> &[u32] {
+        self.clears
+            .iter()
+            .find(|q| q.quest == id)
+            .map_or(&[], |q| q.required.as_slice())
+    }
+    pub(crate) fn story_catch_up_floor(
+        &self,
+        row: &CharacterRecord,
+        id: u32,
+    ) -> Result<u8, StoreError> {
+        let Some(source) = self.rows.iter().find(|q| q.id == id) else {
+            return Ok(0);
+        };
+        if self.parent(id).is_some()
+            || source.grade != "`[epic]`"
+            || row.level >= 100
+            || (4740..=4745).contains(&id)
+        {
+            return Ok(0);
+        }
+        let state = row.state()?;
+        let done_list = ids(&state, "completed_quests")?;
+        let done = done_list.iter().copied().collect::<BTreeSet<_>>();
+        if !done.contains(&id) {
+            return Ok(0);
+        }
+        let active = accepted_ids(&state)?;
+        let level = i32::from(row.level);
+        let follows = |g: &Vec<u32>| g.contains(&id) && g.iter().all(|q| done.contains(q));
+        let mut best = i32::MAX;
+        for q in &self.rows {
+            if q.grade != "`[epic]`"
+                || q.min > 100
+                || (4740..=4745).contains(&q.id)
+                || done.contains(&q.id)
+                || q.max < level
+                || q.min > level + 5
+                || (!follows(&q.previous)
+                    && !q
+                        .other_previous
+                        .as_ref()
+                        .is_some_and(|groups| groups.iter().any(follows)))
+                || !self.requirements_state(q.id, &done)
+                || q.excluded.iter().any(|i| active.contains(i))
+                || !self.eligible(row, &state, q, &active, &done)?
+                || !faction_visible(&state, q.id, &active, &done_list)
+                || !blade_allows(&state, row.level, q.id)
+            {
+                continue;
+            }
+            let floor = match q.id {
+                12122 => q.min.max(96),
+                3188 => q.min.max(23),
+                3524 => q.min.max(65),
+                3851 | 3858 | 3859 | 3861 | 3864 | 3875 | 3876 | 3877 | 3881 => q.min.max(86),
+                _ => q.min,
+            };
+            best = best.min(floor);
+        }
+        Ok(if best > level && best <= 100 {
+            best as u8
+        } else {
+            0
+        })
+    }
+}

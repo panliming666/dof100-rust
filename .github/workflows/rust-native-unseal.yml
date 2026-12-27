@@ -1,7 +1,7 @@
 name: Native magic seal source parity
 on:
   push:
-    branches: ['ci/m4-unseal-*', 'integration/prd-wave2-candidate-*']
+    branches: ['ci/m4-unseal-*', 'integration/prd-wave2-candidate-*', 'integration/prd-wave3-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-unseal-oracle/**'

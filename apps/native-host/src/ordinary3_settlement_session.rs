@@ -219,8 +219,8 @@ where
         .find(|row| row.id == before.id && row.account_id == before.account_id)
         .ok_or_else(|| fault(OrdinaryStage::Guard, StoreError::InvalidRecord))?;
     if base.phase != "Dungeon"
-        || base.dungeon_id != 3
-        || base.map_id != 58553
+        || !crate::ordinary_catalog::base_boss(base.dungeon_id, base.map_id)
+            .map_err(|error| fault(OrdinaryStage::Guard, error))?
         || base.entry_pet_serial != 0
         || context.activities_master_enabled
         || context.guild_present

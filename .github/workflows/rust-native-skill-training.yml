@@ -2,7 +2,7 @@ name: Native skill training source parity
 
 on:
   push:
-    branches: ['feat/prd-skill-training-*', 'integration/prd-wave2-candidate-*']
+    branches: ['feat/prd-skill-training-*', 'integration/prd-wave2-candidate-*', 'integration/prd-wave3-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'

@@ -187,8 +187,42 @@ pub fn personal_cargo_body(row: &CharacterRecord, now: i64) -> Result<Vec<u8>, S
     Ok(body)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct GearKinds {
+    equipment: std::collections::BTreeSet<u32>,
+}
+
+// Source-pinned low-ID equipment family only. Special high-ID, timed and
+// overridden categories require their own category/expiry contract.
+fn ordinary_gear(item: i64) -> bool {
+    static GEAR: std::sync::OnceLock<GearKinds> = std::sync::OnceLock::new();
+    if !(10000..1_000_000).contains(&item) {
+        return false;
+    }
+    GEAR.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../resources/native-entry/mailbox-item-kinds.json"
+        ))
+        .expect("pinned gear catalog")
+    })
+    .equipment
+    .contains(&(item as u32))
+}
+
+const PROTOTYPE_VOUCHER: i64 = 10302653;
+
+fn move_range(item: i64) -> Option<i32> {
+    if item == PROTOTYPE_VOUCHER {
+        Some(65)
+    } else if ordinary_gear(item) {
+        Some(9)
+    } else {
+        plain_range(item)
+    }
+}
+
 /// Pinned ordinary non-instance stacks from the source ordinary3 catalog.
-/// Other item/attribute families are left to their own exact transfer path.
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 => Some(65),
@@ -208,11 +242,11 @@ pub struct PersonalMove {
     pub target: i32,
 }
 fn allowed_bag(state: &Value, item: i64, slot: i32) -> bool {
-    let Some(start) = plain_range(item) else {
+    let Some(start) = move_range(item) else {
         return false;
     };
     ((start..=start + 31 + crate::tutorial_flags::expansion(state)).contains(&slot)
-        || (start == 65 && (3..=8).contains(&slot)))
+        || (matches!(start, 9 | 65) && (3..=8).contains(&slot)))
         && !crate::tutorial_flags::locked(state, slot)
 }
 fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
@@ -385,6 +419,101 @@ pub fn parse_personal_request(body: &[u8]) -> Option<PersonalRequest> {
         item: u32::from_le_bytes(body[3..7].try_into().ok()?),
     })
 }
+// The source ClearBagPosition preserves bare legacy worn seal/durability
+// at the canonical worn key when filling a previously empty bag slot.
+fn move_gear_attributes(state: &Value, next: &mut Value, from: i32, to: i32, now: i64) -> bool {
+    let from = from.to_string();
+    let target = to.to_string();
+    let worn_key = (65536 + to).to_string();
+    let worn = ((0..=25).contains(&to) || to == 32)
+        && state
+            .get("equipment")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| {
+                rows.iter().any(|row| {
+                    let Some(values) = row.as_array() else {
+                        return false;
+                    };
+                    let values = values.iter().filter_map(Value::as_i64).collect::<Vec<_>>();
+                    values.len() == 2
+                        && values[0] == i64::from(to)
+                        && values[1] > 0
+                        && !crate::craft::growth_expired(state, 65536 + to, values[1], now)
+                })
+            });
+    for name in [
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+    ] {
+        let Some(map) = next.get_mut(name).filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let Some(map) = map.as_object_mut() else {
+            return false;
+        };
+        if map.get(&target).is_some_and(|v| !v.is_null()) {
+            let old = map.remove(&target).expect("target checked");
+            if worn
+                && matches!(name, "unsealed" | "durability")
+                && map.get(&worn_key).is_none_or(Value::is_null)
+            {
+                map.insert(worn_key.clone(), old);
+            }
+        }
+        if let Some(value) = map.remove(&from).filter(|v| !v.is_null()) {
+            map.insert(target.clone(), value);
+        }
+    }
+    true
+}
+
+// Source MoveAdventureTimes reads the original expiry, not a newly stamped
+// bag slot. A legacy two-copy prototype can split one item even though new
+// grants have capacity 1. Both surviving copies retain the exact old
+// deadline, and an unstamped old copy remains unstamped.
+fn move_prototype_expiry(state: &Value, next: &mut Value, from: i32, to: i32, split: bool) -> bool {
+    const KEY: &str = "adventure_item_expiry";
+    if state.get(KEY).is_none() && next.get(KEY).is_none() {
+        return true;
+    }
+    let from = from.to_string();
+    let target = to.to_string();
+    let old = state
+        .get(KEY)
+        .and_then(Value::as_object)
+        .and_then(|map| map.get(&from))
+        .filter(|v| !v.is_null())
+        .cloned();
+    if next.get(KEY).is_none_or(Value::is_null) {
+        next[KEY] = serde_json::json!({});
+    }
+    let Some(map) = next[KEY].as_object_mut() else {
+        return false;
+    };
+    map.remove(&from);
+    if let Some(old) = old {
+        if !old.as_array().is_some_and(|v| {
+            v.len() == 2
+                && v[0].as_i64() == Some(PROTOTYPE_VOUCHER)
+                && v[1].as_i64().is_some_and(|end| end > 0)
+        }) {
+            return false;
+        }
+        if split {
+            map.insert(from, old.clone());
+        }
+        map.insert(target, old);
+    } else {
+        map.remove(&target);
+    }
+    if map.is_empty() {
+        next.as_object_mut().expect("object").remove(KEY);
+    }
+    true
+}
+
 pub fn plan_plain_move(
     snapshot: &crate::store::NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -397,11 +526,13 @@ pub fn plan_plain_move(
         return Ok(None);
     }
     let item = i64::from(request.item);
-    let Some(start) = plain_range(item) else {
+    let Some(start) = move_range(item) else {
         return Ok(None);
     };
+    let gear = start == 9;
+    let prototype = item == PROTOTYPE_VOUCHER;
     let count = i64::from(request.count);
-    if !(1..=i64::from(i32::MAX)).contains(&count) {
+    if !(1..=i64::from(i32::MAX)).contains(&count) || ((gear || prototype) && count != 1) {
         return Ok(None);
     }
     let state = crate::selection_switch::commit_view(snapshot, row)?;
@@ -426,6 +557,7 @@ pub fn plan_plain_move(
         .ok_or_else(invalid)?;
     if from.1 != item
         || from.2 < count
+        || (gear && from.2 != 1)
         || crate::tutorial_flags::locked(
             &state,
             if deposit {
@@ -439,6 +571,31 @@ pub fn plan_plain_move(
     {
         return Ok(None);
     }
+    let from_key = if deposit {
+        source_slot
+    } else {
+        131072 + source_slot
+    };
+    if gear
+        && (state
+            .get("adventure_item_expiry")
+            .and_then(|v| v.get(from_key.to_string()))
+            .is_some()
+            || state
+                .get("equipment_craft")
+                .and_then(|v| v.get(from_key.to_string()))
+                .is_some_and(|v| {
+                    v.get("Item").and_then(Value::as_i64) == Some(item)
+                        && v.get("GrowthUntil")
+                            .and_then(Value::as_i64)
+                            .is_some_and(|end| end > 0)
+                }))
+    {
+        return Ok(None);
+    }
+    if prototype && deposit && !allowed_bag(&state, item, source_slot) {
+        return Ok(None);
+    }
     let allowed = |slot| {
         if deposit {
             (0..=cargo_end).contains(&slot) && !crate::tutorial_flags::locked(&state, 131072 + slot)
@@ -447,11 +604,15 @@ pub fn plan_plain_move(
         }
     };
     let mut target_slot = i32::from(request.target);
-    let cap = i64::from(i32::MAX);
+    let cap = if gear || prototype {
+        1
+    } else {
+        i64::from(i32::MAX)
+    };
     if request.target == u16::MAX {
         if let Some(r) = target
             .iter()
-            .find(|r| r.1 == item && r.2 <= cap - count && allowed(r.0))
+            .find(|r| !gear && r.1 == item && r.2 <= cap - count && allowed(r.0))
         {
             target_slot = r.0;
         } else {
@@ -462,11 +623,12 @@ pub fn plan_plain_move(
                 (start, start + 31 + crate::tutorial_flags::expansion(&state))
             };
             target_slot = (first..=last)
-                .chain((3..=8).filter(|_| !deposit && start == 65))
+                .chain((3..=8).filter(|_| !deposit && matches!(start, 9 | 65)))
                 .find(|slot| !used.contains(slot) && allowed(*slot))
                 .unwrap_or(-1);
         }
     } else if !deposit
+        && !gear
         && allowed(target_slot)
         && !target.iter().any(|r| r.0 == target_slot)
         && redirect_safe(&state, true, from)
@@ -494,7 +656,7 @@ pub fn plan_plain_move(
         return Ok(None);
     }
     let old = target.iter().find(|r| r.0 == target_slot).copied();
-    if old.is_some_and(|r| r.1 != item || r.2 > cap - count) {
+    if old.is_some_and(|r| gear || r.1 != item || r.2 > cap - count) {
         return Ok(None);
     }
     source.retain(|r| r.0 != source_slot);
@@ -508,6 +670,30 @@ pub fn plan_plain_move(
     // call equipment/dated-item attribute transfer branches.
     let mut next = crate::period_inventory::write_effective_inventory(&state, &bag, now)?;
     cargo_rows_write(&mut next, &cargo, now)?;
+    let to_key = if deposit {
+        131072 + target_slot
+    } else {
+        target_slot
+    };
+    if gear && !move_gear_attributes(&state, &mut next, from_key, to_key, now) {
+        return Ok(None);
+    }
+    if prototype {
+        let bag_slot = if deposit { source_slot } else { target_slot };
+        let split = from.2 > count && old.is_none() && allowed_bag(&state, item, bag_slot);
+        if !move_prototype_expiry(&state, &mut next, from_key, to_key, split) {
+            return Ok(None);
+        }
+        let mut actual_bag = crate::tutorial_flags::inventory(&next, now);
+        let mut actual_cargo = rows(&next, now)?;
+        bag.sort_unstable();
+        cargo.sort_unstable();
+        actual_bag.sort_unstable();
+        actual_cargo.sort_unstable();
+        if actual_bag != bag || actual_cargo != cargo {
+            return Ok(None);
+        }
+    }
     let character = crate::ordinary3_pickup::commit_candidate(snapshot, row, next, now)?;
     Ok(Some(PersonalMove {
         character,
@@ -544,7 +730,7 @@ pub fn execute_plain_move(
     if phase != "Town" || selected.is_none() {
         return Ok(Some(reject()));
     }
-    if plain_range(i64::from(request.item)).is_none() {
+    if move_range(i64::from(request.item)).is_none() {
         return Ok(None);
     }
     let selected = selected.expect("checked");
@@ -565,6 +751,7 @@ pub fn execute_plain_move(
             && request.destination == 2
             && (3..=288).contains(&request.source_slot)
             && request.count > 0
+            && plain_range(i64::from(request.item)).is_some()
         {
             let state = row.state()?;
             let from = i32::from(request.source_slot);

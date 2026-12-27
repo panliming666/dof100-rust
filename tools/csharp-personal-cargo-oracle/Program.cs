@@ -26,10 +26,35 @@ var seed=JsonNode.Parse(role.StateJson)!.AsObject();
 var bag=seed["inventory"]!.AsArray();
 for(int i=bag.Count-1;i>=0;i--){
     int slot=bag[i]![0]!.GetValue<int>();
-    if(slot is 65 or 121 or 122 or 123 or 124)bag.RemoveAt(i);
+    if(slot is 12 or 13 or 14 or 15 or 16 or 65 or 66 or 67 or 68 or 70 or 72 or 73 or 121 or 122 or 123 or 124)bag.RemoveAt(i);
 }
 bag.Add(new JsonArray(65,6002,6));bag.Add(new JsonArray(121,3027,10));bag.Add(new JsonArray(122,3030,8));
 seed["personal_cargo_items"]=new JsonArray(new JsonArray(0,3027,5),new JsonArray(2,3142,7));
+bag.Add(new JsonArray(12,10401,1));bag.Add(new JsonArray(13,10401,1));
+bag.Add(new JsonArray(14,10401,1));bag.Add(new JsonArray(15,10401,1));
+var equipment=seed["equipment"]!.AsArray();
+for(int i=equipment.Count-1;i>=0;i--)if(equipment[i]![0]!.GetValue<int>()==16)equipment.RemoveAt(i);
+equipment.Add(new JsonArray(16,10401));
+JsonObject Seal(int id)=>new(){["count"]=1,["ids"]=new JsonArray(id),["w1"]=new JsonArray(2),["w2"]=new JsonArray(3)};
+seed["unsealed"]=new JsonObject{["12"]=Seal(1),["16"]=Seal(2),["131076"]=Seal(3)};
+seed["durability"]=new JsonObject{["12"]=10,["16"]=8,["131076"]=9};
+seed["equipment_craft"]=new JsonObject{["12"]=new JsonObject{["Item"]=10401,["Upgrade"]=3},
+    ["14"]=new JsonObject{["Item"]=10401,["GrowthUntil"]=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000},
+    ["131076"]=new JsonObject{["Item"]=10401,["Upgrade"]=1}};
+seed["change_ability"]=new JsonObject{["12"]=new JsonArray(10401,65537),["131076"]=new JsonArray(10401,65538)};
+seed["inventory_locks"]=new JsonObject{["15"]=true,["71"]=true,["72"]=true,["131077"]=true};
+const int prototype=10302653;
+long deadlineA=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000;
+long deadlineB=deadlineA+3600,deadlineC=deadlineA+7200,expired=deadlineA-72000;
+bag.Add(new JsonArray(66,prototype,1));bag.Add(new JsonArray(67,prototype,2));
+bag.Add(new JsonArray(68,prototype,1));bag.Add(new JsonArray(70,prototype,1));
+bag.Add(new JsonArray(72,prototype,1));
+var cargo=seed["personal_cargo_items"]!.AsArray();
+cargo.Add(new JsonArray(5,prototype,1));cargo.Add(new JsonArray(6,prototype,2));cargo.Add(new JsonArray(7,prototype,1));
+seed["adventure_item_expiry"]=new JsonObject{["66"]=new JsonArray(prototype,deadlineA),
+    ["67"]=new JsonArray(prototype,deadlineB),["70"]=new JsonArray(prototype,expired),
+    ["72"]=new JsonArray(prototype,deadlineA),["131077"]=new JsonArray(prototype,deadlineA),
+    ["131078"]=new JsonArray(prototype,deadlineC),["131079"]=new JsonArray(prototype,expired)};
 role=(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!.Invoke(store,[role,seed.ToJsonString()])??throw new InvalidOperationException("Source seed failed");
 using var sql=new MySqlConnection(connection);sql.Open();
 JsonNode Read(string command){using var q=new MySqlCommand(command,sql);return JsonNode.Parse((string)q.ExecuteScalar()!)!;}
@@ -55,7 +80,7 @@ byte[] Move(byte from,ushort source,uint item,uint count,byte to,ushort target){
     b.Add(to);b.AddRange(BitConverter.GetBytes(target));b.AddRange(new byte[14]);return b.ToArray();
 }
 await Call(4,[0,0]);if(!(bool)current.Invoke(game,[session])!||session.Phase!="Town")throw new InvalidOperationException("Source C4 failed");
-async Task Check(string name,byte[] body,bool fault=false,bool reselect=false){
+async Task Check(string name,byte[] body,bool fault=false,bool reselect=false,bool? success=null){
     if(reselect){await Call(7,[]);await Call(4,[0,0]);if(!(bool)current.Invoke(game,[session])!)throw new InvalidOperationException("Source reselect failed");}
     long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     var before=new{Revision=Rev(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
@@ -63,8 +88,17 @@ async Task Check(string name,byte[] body,bool fault=false,bool reselect=false){
     byte[][] frames;
     try{frames=await Call(19,body);}finally{if(fault)Exec("DROP TRIGGER personal_cargo_fault");}
     var after=new{Revision=Rev(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
+    if(success.HasValue){
+        if(frames.Length==0||frames[0].Length<17||frames[0][16]!=(success.Value?1:0)||
+            after.Revision!=before.Revision+(success.Value?1:0)||
+            !JsonNode.DeepEquals(before.Sibling,after.Sibling)||
+            (!success.Value&&!JsonNode.DeepEquals(before.Role,after.Role)))
+            throw new InvalidOperationException("Source outcome mismatch "+name);
+    }
     cases.Add(new{Name=name,Body=body,Fault=fault,Reselect=reselect,Now=now,Before=before,After=after,Frames=frames});
 }
+await Check("prototype-expired-bag",Move(0,70,prototype,1,2,4),success:false);
+await Check("prototype-expired-cargo",Move(2,7,prototype,1,0,73),success:false);
 await Check("deposit-stack",Move(0,121,3027,3,2,0));
 await Check("deposit-auto-stack",Move(0,121,3027,2,2,ushort.MaxValue));
 await Check("deposit-stale-count-resync",Move(0,121,3027,99,2,0));
@@ -82,6 +116,50 @@ await Check("deposit-failed-save",Move(0,65,6002,2,2,1),fault:true);
 await Check("deposit-after-failed-save",Move(0,65,6002,2,2,1));
 await Check("withdraw-reselect",Move(2,1,6002,1,0,65),reselect:true);
 await Check("silent-short-body",[0,2]);
+await Check("gear-locked-bag",Move(0,15,10401,1,2,4));
+await Check("gear-locked-cargo",Move(0,12,10401,1,2,5));
+await Check("gear-temporary-rejected",Move(0,14,10401,1,2,4));
+await Check("gear-deposit-stale-count",Move(0,12,10401,2,2,4));
+await Check("gear-deposit-rollback",Move(0,12,10401,1,2,4),fault:true);
+await Check("gear-deposit-with-attributes",Move(0,12,10401,1,2,4));
+await Check("gear-no-stack",Move(0,13,10401,1,2,4));
+await Check("gear-deposit-auto",Move(0,13,10401,1,2,ushort.MaxValue));
+await Check("gear-withdraw-wrong-tab",Move(2,4,10401,1,0,65));
+await Check("gear-withdraw-legacy-worn",Move(2,4,10401,1,0,16),reselect:true);
+await Check("gear-withdraw-auto",Move(2,3,10401,1,0,ushort.MaxValue));
+void Dates(string name,params (int Slot,long? Deadline)[] checks){
+    var physical=JsonNode.Parse(Physical(role.Id)["StateJson"]!.GetValue<string>())!.AsObject();
+    foreach(var (slot,deadline) in checks){
+        var actual=physical["adventure_item_expiry"]?[slot.ToString()];
+        var expected=deadline.HasValue?new JsonArray(prototype,deadline.Value):null;
+        if(!JsonNode.DeepEquals(actual,expected))throw new InvalidOperationException("Source expiry mismatch "+name+" slot="+slot);
+    }
+}
+await Check("prototype-locked-bag-source",Move(0,72,prototype,1,2,4),success:false);
+await Check("prototype-locked-cargo-target",Move(0,66,prototype,1,2,5),success:false);
+await Check("prototype-locked-cargo-source",Move(2,5,prototype,1,0,73),success:false);
+await Check("prototype-locked-bag-target",Move(2,6,prototype,1,0,71),success:false);
+await Check("prototype-wrong-tab",Move(2,6,prototype,1,0,9),success:false);
+await Check("prototype-closed-slot",Move(0,66,prototype,1,2,8),success:false);
+await Check("prototype-over-capacity",Move(0,67,prototype,2,2,4),success:false);
+await Check("prototype-single-deposit",Move(0,66,prototype,1,2,4),success:true);
+Dates("single deposit",(66,null),(131076,deadlineA));
+await Check("prototype-single-withdraw",Move(2,4,prototype,1,0,66),reselect:true,success:true);
+Dates("single withdraw",(66,deadlineA),(131076,null));
+await Check("prototype-split-rollback",Move(0,67,prototype,1,2,4),fault:true,success:false);
+Dates("rollback",(67,deadlineB),(131076,null));
+await Check("prototype-legacy-bag-split",Move(0,67,prototype,1,2,4),success:true);
+Dates("legacy bag split",(67,deadlineB),(131076,deadlineB));
+await Check("prototype-legacy-cargo-split",Move(2,6,prototype,1,0,73),reselect:true,success:true);
+Dates("legacy cargo split",(73,deadlineC),(131078,deadlineC));
+await Check("prototype-cannot-merge",Move(0,67,prototype,1,2,4),success:false);
+Dates("cannot merge",(67,deadlineB),(131076,deadlineB));
+await Check("prototype-remainder-deposit",Move(0,67,prototype,1,2,3),success:true);
+Dates("remainder",(67,null),(131075,deadlineB),(131076,deadlineB));
+await Check("prototype-unstamped-auto-deposit",Move(0,68,prototype,1,2,ushort.MaxValue),success:true);
+Dates("unstamped deposit",(68,null),(131079,null));
+await Check("prototype-unstamped-withdraw",Move(2,7,prototype,1,0,68),reselect:true,success:true);
+Dates("unstamped withdraw",(68,null),(131079,null));
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_PERSONAL_CARGO_SOURCE_PASS cases={cases.Count}");

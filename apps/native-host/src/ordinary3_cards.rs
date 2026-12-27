@@ -571,7 +571,7 @@ fn plan71_stage(
         return Ok(out.synchronized());
     }
     if snapshot.account.id != selected.account_id
-        || out.runtime.dungeon_id != 3
+        || !crate::ordinary_catalog::native_ordinary(out.runtime.dungeon_id)
         || out.runtime.active_dungeon_route.is_some()
         || out.runtime.siroco_chain_quest != 0
     {
@@ -857,7 +857,9 @@ fn automatic_stage(
             town_exit_requested: false,
         });
     }
-    if context.runtime.dungeon_id != 3 || context.runtime.active_dungeon_route.is_some() {
+    if !crate::ordinary_catalog::native_ordinary(context.runtime.dungeon_id)
+        || context.runtime.active_dungeon_route.is_some()
+    {
         return Err(invalid());
     }
     let (grant, success) = random_free(snapshot, selected, context, random, with_mail)?;
@@ -923,7 +925,9 @@ fn exit_stage(
             town_exit_requested: false,
         });
     }
-    if context.runtime.dungeon_id != 3 || context.runtime.active_dungeon_route.is_some() {
+    if !crate::ordinary_catalog::native_ordinary(context.runtime.dungeon_id)
+        || context.runtime.active_dungeon_route.is_some()
+    {
         return Err(invalid());
     }
     let mut cards = context.cards.clone();
@@ -976,7 +980,9 @@ fn choice_stage(
         out.grant.packets.push(packet(1, 72, vec![0, 20, 0]));
         return Ok(out.synchronized());
     }
-    if context.runtime.dungeon_id != 3 || context.runtime.active_dungeon_route.is_some() {
+    if !crate::ordinary_catalog::native_ordinary(context.runtime.dungeon_id)
+        || context.runtime.active_dungeon_route.is_some()
+    {
         return Err(invalid());
     }
     if context.runtime.settlement_published

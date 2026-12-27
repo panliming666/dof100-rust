@@ -5,9 +5,16 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
+if(args.Length==2&&args[0]=="--quest-complete"){await NativeQuestCompleteOracle.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--quest-accept"){await NativeQuestAcceptOracle.Run(args[1]);return;}
 if(args.Length>0&&args[0]=="--focused"){
     if(args.Length!=3)throw new ArgumentException("Expected --focused <selection|combat|cards> <output JSON path>.");
     await NativeFocusedOracle.Run(args[1],args[2]);
+    return;
+}
+
+if(args.Length==2&&args[0]=="--tutorial-level"){
+    await NativeTutorialLevelOracle.Run(args[1]);
     return;
 }
 
@@ -31,6 +38,7 @@ if(args.Length==2&&args[0]=="--skill-reset"){
     return;
 }
 
+if(args.Length==2&&args[0]=="--ordinary-catalog"){NativeOrdinaryCatalogOracle.Export(args[1]);return;}
 if(args.Length==2&&args[0]=="--entry-metadata"){
     string path=Path.GetFullPath(args[1]);Directory.CreateDirectory(Path.GetDirectoryName(path)!);
     File.WriteAllBytes(path,JsonSerializer.SerializeToUtf8Bytes(new{Tutorial=NativeTutorialMetadata.Read(),Premium=NativePremiumMetadata.Read(),RoomLoading=NativeRoomLoadingMetadata.Read(),RoomTransition=NativeRoomTransitionOracle.Metadata(),Combat=NativeTutorialCombatOracle.ReadMetadata(),TownExit=NativeTownExitOracle.Metadata(),SkillSwitch=NativeSkillSwitchMetadata.Read(),TownMovement=NativeTownMovementOracle.Metadata(),OrdinaryThreeRoom=NativeOrdinaryThreeRoomOracle.Metadata(),OrdinaryThreeCombat=NativeOrdinaryThreeCombatOracle.Metadata(),Journey=NativeJourneyMetadata.Read(),Selection=NativeSelectionMetadata.Read(),OrdinaryThreeSettlement=NativeOrdinaryThreeSettlementOracle.Metadata(),StoryHunt=NativeStoryHuntMetadata.Read(),OrdinaryThreeCardClaim=NativeOrdinaryThreeCardClaimOracle.Metadata()}));

@@ -29,6 +29,56 @@ pub struct SelectionSessionState {
     pub arad_refresh_at: i64,
     pub entry_quest_sync_pending: bool,
 }
+/// A native roster row includes the transient account-fixed-material view
+/// revision. Keep it out of physical JSON and retain it across commands.
+#[derive(Clone)]
+pub struct RequestedRoster {
+    pub row: CharacterRecord,
+    pub fixed_revision: Option<i64>,
+}
+impl RequestedRoster {
+    pub fn from_physical(
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+    ) -> Result<Self, StoreError> {
+        Ok(Self {
+            row: source_selected_runtime(snapshot, row)?,
+            fixed_revision: fixed_view_revision(snapshot, &row.account_id)?,
+        })
+    }
+}
+pub fn fixed_view_revision(
+    snapshot: &NativeAccountSnapshot,
+    account: &str,
+) -> Result<Option<i64>, StoreError> {
+    if snapshot.globals["AccountFixedMaterialBlocks"]
+        .get(account)
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let Some(pool) = snapshot.globals["AccountFixedMaterials"].get(account) else {
+        return Ok(None);
+    };
+    if pool["Version"].as_i64() != Some(1) {
+        return Err(StoreError::InvalidRecord);
+    }
+    let revision = pool["Revision"]
+        .as_i64()
+        .filter(|value| *value >= 0)
+        .ok_or(StoreError::InvalidRecord)?;
+    let counts = pool["Counts"]
+        .as_array()
+        .filter(|values| values.len() == 12)
+        .ok_or(StoreError::InvalidRecord)?;
+    if counts.iter().any(|v| {
+        v.as_i64()
+            .is_none_or(|n| !(0..=i64::from(i32::MAX)).contains(&n))
+    }) {
+        return Err(StoreError::InvalidRecord);
+    }
+    Ok((revision != 0 || counts.iter().any(|v| v.as_i64() != Some(0))).then_some(revision))
+}
 pub struct SelectionContext<'a> {
     pub target: u16,
     pub legacy_room: bool,
@@ -54,6 +104,7 @@ pub enum SelectionServiceStage {
     TownAdopt,
     Ozma,
     Fragments,
+    StoryCardMail(crate::ordinary3_card_session::CardStage),
     Area,
     AdventureLogin,
     AdventurePublish,
@@ -109,9 +160,9 @@ pub use crate::selection_switch::{source_selected_physical, source_selected_runt
 /// admit that substitution only when it is the exact source runtime row.
 /// Compare literal StateJson as well: source CAS uses record/string equality.
 /// A physical cached row must not be projected with a newer pool to make an
-/// older session appear current. The host retains its legacy path on failure.
-/// Source's hidden FixedMaterialRevision is not serialized in CharRow. Until
-/// the host retains that session token, only its null-view pool is provable.
+/// older session appear current. This compatibility check has no transient
+/// FixedMaterialRevision argument, so only its null-view pool is provable.
+/// New host C4 uses RequestedRoster and the independent Unregister boundary.
 pub fn validate_requested_roster(
     snapshot: &NativeAccountSnapshot,
     requested: &CharacterRecord,
@@ -236,9 +287,15 @@ fn character_stage<P>(
 where
     P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
 {
-    let logical = physical_selected(result)?;
     let cache = cached(result)?.clone();
     let source_cache = matches!(stage, SelectionStage::Starter | SelectionStage::MailMarker);
+    // EnsureStarterEquipment is a fresh-ID lookup after Unregister. An
+    // older fixed-material view must not be reparsed against the new pool.
+    let logical = if source_cache {
+        cache.clone()
+    } else {
+        physical_selected(result)?
+    };
     let level_reload = stage == SelectionStage::LevelDirect
         && selection_switch::reconcile_level_direct(&logical)
             .map_err(|e| fault(SelectionServiceStage::Save(stage), e))?
@@ -384,7 +441,7 @@ where
     P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
-    execute_inner(store, state, context, None, clock, publisher)
+    execute_inner(store, state, context, None, None, clock, publisher)
 }
 /// Trusted original campaign random observations; ordinary host execution
 /// retains system entropy. No persisted or derived output is supplied here.
@@ -400,12 +457,60 @@ where
     P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
-    execute_inner(store, state, context, Some(entropy), clock, publisher)
+    execute_inner(store, state, context, None, Some(entropy), clock, publisher)
+}
+/// Real host C4 starts from its actual cached roster; stale rows are
+/// intentional until the original Unregister and Starter lookup boundaries.
+pub fn execute_requested<P, C>(
+    store: &NativeMysqlStore,
+    state: SelectionSessionState,
+    context: &SelectionContext<'_>,
+    requested: &RequestedRoster,
+    clock: C,
+    publisher: P,
+) -> SelectionSessionResult
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    execute_inner(
+        store,
+        state,
+        context,
+        Some(requested),
+        None,
+        clock,
+        publisher,
+    )
+}
+pub fn execute_observed_requested<P, C>(
+    store: &NativeMysqlStore,
+    state: SelectionSessionState,
+    context: &SelectionContext<'_>,
+    requested: &RequestedRoster,
+    entropy: &crate::arad_progress::ObservedAradCampaignEntropy,
+    clock: C,
+    publisher: P,
+) -> SelectionSessionResult
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    execute_inner(
+        store,
+        state,
+        context,
+        Some(requested),
+        Some(entropy),
+        clock,
+        publisher,
+    )
 }
 fn execute_inner<P, C>(
     store: &NativeMysqlStore,
     state: SelectionSessionState,
     context: &SelectionContext<'_>,
+    requested: Option<&RequestedRoster>,
     entropy: Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
     mut clock: C,
     mut publisher: P,
@@ -425,6 +530,7 @@ where
         store,
         &mut result,
         context,
+        requested,
         entropy,
         &mut clock,
         &mut publisher,
@@ -438,6 +544,7 @@ fn run<P, C>(
     store: &NativeMysqlStore,
     result: &mut SelectionSessionResult,
     context: &SelectionContext<'_>,
+    requested: Option<&RequestedRoster>,
     entropy: Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
     clock: &mut C,
     publisher: &mut P,
@@ -512,10 +619,18 @@ where
         .cards
         .selection_changed(previous, Some(target.id))
         .map_err(|e| fault(SelectionServiceStage::Selected, e))?;
-    result.state.selected = Some(
+    result.state.selected = Some(if let Some(requested) = requested {
+        if requested.row.id != target.id || requested.row.account_id != target.account_id {
+            return Err(fault(
+                SelectionServiceStage::Selected,
+                StoreError::InvalidRecord,
+            ));
+        }
+        requested.row.clone()
+    } else {
         source_selected_runtime(&result.state.snapshot, &target)
-            .map_err(|e| fault(SelectionServiceStage::Selected, e))?,
-    );
+            .map_err(|e| fault(SelectionServiceStage::Selected, e))?
+    });
     result.state.entry_quest_sync_pending = false;
     result.state.runtime.seria_motion = None;
     result.state.runtime.potion_ready_at.clear();
@@ -648,6 +763,7 @@ where
         false,
         publisher,
     )?;
+    resume_story_card_mail(store, result, clock, publisher)?;
     fragments(store, result, clock(), publisher)?;
     for stage in [
         SelectionStage::DenseOre,
@@ -719,6 +835,83 @@ where
         publisher,
     )
 }
+/// TownBurstAsync delivers reserved story card mail after Ozma and before
+/// fragment recovery and town-area publication. Reuse the independent SQL
+/// document/confirmation stages; never grant the original reward a second time.
+fn resume_story_card_mail<P, C>(
+    store: &NativeMysqlStore,
+    result: &mut SelectionSessionResult,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), SelectionFault>
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    use crate::ordinary3_card_session::{self, CardCommandAction, CardCommandContext, CardStage};
+    let row = selected(result)?.clone();
+    if !row.state_json.contains("pending_story_card_mail") {
+        return Ok(());
+    }
+    let stage = SelectionServiceStage::StoryCardMail(CardStage::Guard);
+    let adventure = AdventureSession::from_snapshot(&result.state.snapshot, row.id, clock())
+        .map_err(|e| fault(stage, e))?;
+    let state = crate::ordinary3_session::OrdinarySessionState {
+        snapshot: result.state.snapshot.clone(),
+        character: row,
+        runtime: result.state.runtime.clone(),
+        adventure,
+        auction: result.state.auction.clone(),
+        journey_shown: None,
+    };
+    let completed = ordinary3_card_session::execute(
+        store,
+        state,
+        &CardCommandContext {
+            action: CardCommandAction::ResumeMail,
+            body: &[],
+            current_owner: true,
+        },
+        || ordinary3_card_session::CardClock {
+            unix_seconds: clock(),
+            ticks: 0,
+        },
+        |event| {
+            let wrote = result.state.snapshot.revision != event.state.snapshot.revision
+                || result.state.auction.as_ref().map(|doc| doc.revision)
+                    != event.state.auction.as_ref().map(|doc| doc.revision);
+            result.state.snapshot = event.state.snapshot;
+            result.state.selected = Some(event.state.character);
+            result.state.runtime = event.state.runtime;
+            result.state.auction = event.state.auction;
+            publish(
+                result,
+                SelectionServiceStage::StoryCardMail(event.stage),
+                event.packets,
+                wrote,
+                publisher,
+            )
+            .map_err(|failure| failure.error)
+        },
+    );
+    result.state.snapshot = completed.state.snapshot;
+    result.state.selected = Some(completed.state.character);
+    result.state.runtime = completed.state.runtime;
+    result.state.auction = completed.state.auction;
+    for caught in completed.caught {
+        result.caught.push(fault(
+            SelectionServiceStage::StoryCardMail(caught.stage),
+            caught.error,
+        ));
+    }
+    if let Some(failure) = completed.failure {
+        return Err(fault(
+            SelectionServiceStage::StoryCardMail(failure.stage),
+            failure.error,
+        ));
+    }
+    Ok(())
+}
 fn mailbox_snapshot(
     result: &SelectionSessionResult,
     now: i64,
@@ -749,25 +942,40 @@ where
 {
     let phase = result.state.runtime.phase.clone();
     if result.state.runtime.pc_room_buff != 0 && matches!(phase.as_str(), "Town" | "Dungeon") {
-        result.state.runtime.pc_room_buff = if context.legacy_room { 1249 } else { 0 };
-        let packets = if context.legacy_room {
-            vec![EntryPacket {
-                class: 0,
-                opcode: 473,
-                body: crate::entry_static::pc_room_buff_body(1249, now)
-                    .map_err(|e| fault(SelectionServiceStage::DailyReset, e))?,
-                compressed: false,
-            }]
-        } else {
-            Vec::new()
-        };
-        publish(
-            result,
-            SelectionServiceStage::DailyReset,
-            packets,
-            false,
-            publisher,
-        )?;
+        let buff = if context.legacy_room { 1249u32 } else { 0 };
+        if result.state.runtime.pc_room_buff != buff {
+            let mut body = vec![1];
+            body.extend(result.state.runtime.pc_room_buff.to_le_bytes());
+            publish(
+                result,
+                SelectionServiceStage::DailyReset,
+                vec![EntryPacket {
+                    class: 0,
+                    opcode: 474,
+                    body,
+                    compressed: false,
+                }],
+                false,
+                publisher,
+            )?;
+            result.state.runtime.pc_room_buff = 0;
+        }
+        if buff != 0 {
+            publish(
+                result,
+                SelectionServiceStage::DailyReset,
+                vec![EntryPacket {
+                    class: 0,
+                    opcode: 473,
+                    body: crate::entry_static::pc_room_buff_body(buff, now)
+                        .map_err(|e| fault(SelectionServiceStage::DailyReset, e))?,
+                    compressed: false,
+                }],
+                false,
+                publisher,
+            )?;
+            result.state.runtime.pc_room_buff = buff;
+        }
     }
     if phase != "Town" {
         return Ok(());
@@ -803,8 +1011,27 @@ where
         false,
         publisher,
     )?;
-    let row = selected(result)?;
-    if row.state_json.contains("\"pc_room_inventory_day\"")
+    let row = selected(result)?.clone();
+    let refresh_rentals = crate::daily_session::rental_refresh_required(&row, now)
+        .map_err(|e| fault(SelectionServiceStage::DailyReset, e))?;
+    if refresh_rentals {
+        let (worn, _) = crate::worn_inventory::ordinary_worn13_and_weapon14(&row, now)
+            .map_err(|e| fault(SelectionServiceStage::DailyReset, e))?;
+        publish(
+            result,
+            SelectionServiceStage::DailyReset,
+            vec![EntryPacket {
+                class: 0,
+                opcode: 13,
+                body: worn,
+                compressed: false,
+            }],
+            false,
+            publisher,
+        )?;
+    }
+    if refresh_rentals
+        || row.state_json.contains("\"pc_room_inventory_day\"")
         || row.state_json.contains("\"special_item_inventory_week\"")
     {
         let body = crate::inventory::main_bag_body(&result.state.snapshot, cached(result)?, now)
@@ -956,24 +1183,6 @@ pub fn validate_admission(
             context.legacy_room,
             context.black_diamond,
         )?;
-        if stage == SelectionStage::DailyFatigue
-            && plan.attempted
-            && matches!(state.runtime.phase.as_str(), "Town" | "Dungeon")
-            && row
-                .state()?
-                .get("equipment_craft")
-                .and_then(Value::as_object)
-                .is_some_and(|records| {
-                    records.values().any(|craft| {
-                        craft
-                            .get("GrowthUntil")
-                            .and_then(Value::as_i64)
-                            .is_some_and(|until| until > 0 && until <= now)
-                    })
-                })
-        {
-            return Err(StoreError::InvalidRecord);
-        }
         row = plan.next;
         simulated_role(&mut snapshot, row.clone())?;
     }

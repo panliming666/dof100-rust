@@ -142,6 +142,71 @@ impl PendingLogins {
     }
 }
 
+/// Same-instance, loopback-only ordinary channel handoff. The caller can
+/// issue this only while retiring a previously verified native session.
+#[derive(Default)]
+pub(crate) struct ChannelHandoff {
+    entries: Mutex<Vec<(PendingLogin, std::net::IpAddr)>>,
+}
+impl ChannelHandoff {
+    pub(crate) fn grant(
+        &self,
+        owner: &str,
+        verified_mac: &str,
+        ip: std::net::IpAddr,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        if owner.is_empty()
+            || !ip.is_loopback()
+            || normalize_mac(verified_mac) != verified_mac
+            || verified_mac.is_empty()
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+        let expiry = now.checked_add(30_000).ok_or(StoreError::InvalidRecord)?;
+        let mut entries = self.entries.lock().map_err(|_| StoreError::Unavailable)?;
+        entries
+            .retain(|(t, _)| t.expires_ms > now && !(t.account == owner && t.mac == verified_mac));
+        entries.push((
+            PendingLogin {
+                account: owner.to_owned(),
+                mac: verified_mac.to_owned(),
+                expires_ms: expiry,
+            },
+            ip,
+        ));
+        Ok(())
+    }
+    pub(crate) fn take(
+        &self,
+        report: &str,
+        ip: std::net::IpAddr,
+        now: u64,
+    ) -> Result<Option<String>, StoreError> {
+        if !ip.is_loopback() {
+            return Ok(None);
+        }
+        let mac = normalize_mac(report);
+        if mac.is_empty() {
+            return Ok(None);
+        }
+        let mut entries = self.entries.lock().map_err(|_| StoreError::Unavailable)?;
+        entries.retain(|(t, _)| t.expires_ms > now);
+        let mut matches = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, (t, issued_ip))| t.mac == mac && *issued_ip == ip)
+            .map(|(i, _)| i);
+        let Some(index) = matches.next() else {
+            return Ok(None);
+        };
+        if matches.next().is_some() {
+            return Ok(None);
+        }
+        Ok(Some(entries.remove(index).0.account))
+    }
+}
+
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct AuthReply {
     pub status: u16,
@@ -236,5 +301,33 @@ impl<R: AccountRepository> AuthService<R> {
         self.pending
             .grant_verified(&credentials.account, mac, now_ms)?;
         Ok(AuthReply::success(&credentials.account))
+    }
+}
+
+#[cfg(test)]
+mod channel_handoff_tests {
+    use super::*;
+    use std::net::IpAddr;
+
+    #[test]
+    fn ordinary_handoff_is_one_use_expiring_ip_bound_and_unambiguous() {
+        let tickets = ChannelHandoff::default();
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+        let other: IpAddr = "127.0.0.2".parse().unwrap();
+        let mac = "aabbccddee10";
+        assert_eq!(tickets.take(mac, ip, 0).unwrap(), None);
+        tickets.grant("owner", mac, ip, 0).unwrap();
+        assert_eq!(tickets.take(mac, other, 1).unwrap(), None);
+        assert_eq!(tickets.take("invalid", ip, 1).unwrap(), None);
+        assert_eq!(
+            tickets.take(mac, ip, 29_999).unwrap().as_deref(),
+            Some("owner")
+        );
+        assert_eq!(tickets.take(mac, ip, 29_999).unwrap(), None);
+        tickets.grant("owner", mac, ip, 30_000).unwrap();
+        assert_eq!(tickets.take(mac, ip, 60_000).unwrap(), None);
+        tickets.grant("owner", mac, ip, 60_001).unwrap();
+        tickets.grant("another", mac, ip, 60_001).unwrap();
+        assert_eq!(tickets.take(mac, ip, 60_002).unwrap(), None);
     }
 }

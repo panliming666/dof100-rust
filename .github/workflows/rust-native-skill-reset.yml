@@ -2,7 +2,7 @@ name: Native skill reset source parity
 
 on:
   push:
-    branches: ['feat/prd-skill-reset-*', 'integration/prd-wave2-candidate-*']
+    branches: ['feat/prd-skill-reset-*', 'integration/prd-wave2-candidate-*', 'integration/prd-wave3-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'

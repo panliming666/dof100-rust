@@ -193,6 +193,35 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
+fn loot_catalog(level: i32) -> Result<&'static Catalog, StoreError> {
+    if level == 5 {
+        return catalog();
+    }
+    if level != 6 {
+        return Err(invalid());
+    }
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let data: Catalog =
+            serde_json::from_slice(crate::ordinary_catalog::DUNGEON5).map_err(|_| invalid())?;
+        if data.schema != 1
+            || data.source_commit != crate::ordinary_catalog::SOURCE_COMMIT
+            || data.dungeon != 5
+            || data.level != 6
+            || !data.story_drop_without_accepted
+            || data.rules.rates.len() != 7
+            || data.rules.rarity.len() != 8
+            || data.rules.r#type.len() != 20
+            || data.rules.difficulty.len() != 25
+            || data.rules.party.len() != 20
+        {
+            return Err(invalid());
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|error| *error)
+}
 pub fn combat_metadata() -> Result<Value, StoreError> {
     serde_json::from_slice(include_bytes!(
         "../resources/native-entry/ordinary3-combat-catalog.json"
@@ -270,10 +299,10 @@ pub fn roll_loot(
     context: &LootContext,
     random: &mut impl LootRandom,
 ) -> Result<Vec<LootItem>, StoreError> {
-    if context.level != 5 || context.equipment_percent < 0 || context.world_percent < 0 {
+    if context.equipment_percent < 0 || context.world_percent < 0 {
         return Err(invalid());
     }
-    let data = catalog()?;
+    let data = loot_catalog(context.level)?;
     let rules = &data.rules;
     let mut loot = Vec::new();
     let min = 1.max(context.level - rules.range[1]);
@@ -426,7 +455,19 @@ struct CombatMap {
 struct CombatMaps {
     maps: Vec<CombatMap>,
 }
-fn maps() -> Result<&'static CombatMaps, StoreError> {
+fn maps(dungeon: u32) -> Result<&'static CombatMaps, StoreError> {
+    if dungeon == 5 {
+        static DATA5: OnceLock<Result<CombatMaps, StoreError>> = OnceLock::new();
+        return DATA5
+            .get_or_init(|| {
+                serde_json::from_slice(crate::ordinary_catalog::DUNGEON5).map_err(|_| invalid())
+            })
+            .as_ref()
+            .map_err(|error| *error);
+    }
+    if dungeon != 3 {
+        return Err(invalid());
+    }
     static DATA: OnceLock<Result<CombatMaps, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
         serde_json::from_slice(include_bytes!(
@@ -456,7 +497,7 @@ pub fn combat_supported(
     row: &CharacterRecord,
     runtime: &RoomRuntime,
 ) -> Result<bool, StoreError> {
-    Ok(runtime.dungeon_id == 3
+    Ok(crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
         && runtime.active_dungeon_route.is_none()
         && runtime.siroco_chain_quest == 0
         && runtime.accepted_quests.is_empty()
@@ -466,10 +507,11 @@ pub fn combat_supported(
             .get("DevilServices")
             .and_then(|v| v.get(&row.account_id))
             .is_none_or(Value::is_null)
-        && maps()?
+        && crate::ordinary_catalog::base_map(runtime.dungeon_id, runtime.map_id)?
+        && maps(runtime.dungeon_id)?
             .maps
             .iter()
-            .any(|r| r.map == runtime.map_id && (58548..=58553).contains(&r.map)))
+            .any(|r| r.map == runtime.map_id))
 }
 fn entry_packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     EntryPacket {
@@ -479,8 +521,8 @@ fn entry_packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
-fn ground_death(actor: u16, drops: &[RoomGroundDrop]) -> Result<Vec<u8>, StoreError> {
-    let items = &catalog()?.items;
+fn ground_death(level: u8, actor: u16, drops: &[RoomGroundDrop]) -> Result<Vec<u8>, StoreError> {
+    let items = &loot_catalog(i32::from(level))?.items;
     let mut body = actor.to_le_bytes().to_vec();
     body.extend(
         u16::try_from(drops.len())
@@ -553,10 +595,13 @@ fn plan39_core(
         out.packets.push(entry_packet(0, 38, replay));
         return Ok(out);
     }
-    let map = maps()?
+    if !crate::ordinary_catalog::base_map(runtime.dungeon_id, runtime.map_id)? {
+        return Err(invalid());
+    }
+    let map = maps(runtime.dungeon_id)?
         .maps
         .iter()
-        .find(|m| m.map == runtime.map_id && (58548..=58553).contains(&m.map))
+        .find(|m| m.map == runtime.map_id)
         .ok_or_else(invalid)?;
     let Some(monster) = map.actors.iter().find(|m| m.id == actor) else {
         return Ok(out);
@@ -564,7 +609,7 @@ fn plan39_core(
     if snapshot.account.id != row.account_id
         || context.battle_pass_open
         || !combat_supported(snapshot, row, runtime)?
-        || monster.level != 5
+        || monster.level != if runtime.dungeon_id == 3 { 5 } else { 6 }
         || monster.special != 0
         || monster.friend
     {
@@ -601,8 +646,11 @@ fn plan39_core(
         ground.push(drop);
     }
     out.runtime.kills = out.runtime.kills.wrapping_add(1);
-    out.packets
-        .push(entry_packet(0, 38, ground_death(actor as u16, &ground)?));
+    out.packets.push(entry_packet(
+        0,
+        38,
+        ground_death(monster.level, actor as u16, &ground)?,
+    ));
     let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?;
     let mut amount = u64::from(crate::tutorial_combat::monster_experience(
         monster.level,

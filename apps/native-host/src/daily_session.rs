@@ -30,6 +30,7 @@ pub enum DailyStage {
     PcBuff,
     Grade,
     Rental,
+    Worn,
     Bag,
     Completed,
     Available,
@@ -106,27 +107,57 @@ pub fn fatigue_body(row: &CharacterRecord, now: i64) -> [u8; 10] {
     body
 }
 
-/// This edition's broader rental refresh has not entered this component's
-/// admission. Reject before the daily save instead of omitting its worn N13.
-pub fn validate(row: &CharacterRecord, runtime: &RoomRuntime, now: i64) -> Result<(), StoreError> {
-    let before = row.state()?;
-    let changed = crate::daily_fatigue::normalize_fatigue(&before, now)? != before;
-    if changed
-        && runtime.phase == "Town"
-        && before
-            .get("equipment_craft")
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|craft| {
-                craft.values().any(|item| {
-                    item.get("GrowthUntil")
-                        .and_then(serde_json::Value::as_i64)
-                        .is_some_and(|until| until > 0 && until <= now)
-                })
-            })
-    {
-        return Err(StoreError::InvalidRecord);
+// Pinned C# source: PcRoomRental.Pvf.cs (96 box results),
+// GameServer.PcRoomWeapon.cs (standalone rental weapons), and
+// CharStore.GrowthGifts.cs (37 epic trial results), 68d38fbd5e2a26e6.
+// The union is only a display predicate; it does not grant or delete gear.
+const DAILY_RENTAL_OR_TRIAL_ITEMS: &[i64] = &[
+    101000770, 101010914, 101020723, 101030784, 101040516, 102000538, 102010601, 102020507,
+    102030507, 102040573, 104000573, 104010561, 104020557, 104030561, 104040577, 106000524,
+    106010552, 106020598, 106030629, 106040497, 108000527, 108010515, 108020433, 108030536,
+    108040484, 109000495, 109010452, 109030344, 109040327, 114000253, 114010235, 114020140,
+    114030140, 116000149, 116010126, 116020126, 116030156, 400050183, 400050185, 400060177,
+    400060179, 400070170, 400070172, 400080180, 400080182, 400090155, 400090157, 400100175,
+    400100177, 400110172, 400110174, 400120165, 400120167, 400130177, 400130179, 400140154,
+    400140156, 400150167, 400150169, 400160166, 400160168, 400170159, 400170161, 400180172,
+    400180174, 400190149, 400190151, 400200167, 400200169, 400210167, 400210169, 400220159,
+    400220161, 400230170, 400230172, 400240149, 400240151, 400250173, 400250175, 400260173,
+    400260175, 400270163, 400270165, 400280177, 400280179, 400290155, 400290157, 400300480,
+    400300481, 400310478, 400310479, 400320480, 400320481, 400340562, 400350478, 400390345,
+    401000096, 401000097, 401010090, 401010091, 401020087, 401020088, 401030098, 401030099,
+    401040087, 401040088, 402000085, 402000086, 402010086, 402010087, 402020086, 402020087,
+    402030083, 402030084, 402040079, 402040080, 404000083, 404000084, 404010084, 404010085,
+    404020079, 404020080, 404030083, 404030084, 404040081, 404040082, 406000078, 406000079,
+    406010076, 406010077, 406020087, 406020088, 406030087, 406030088, 406040085, 406040086,
+    408000083, 408000084, 408010081, 408010082, 408020077, 408020078, 408030081, 408030082,
+    408040082, 408040083, 409000080, 409000081, 409010081, 409010082, 409030055, 409030056,
+    409040098, 409040099, 414000088, 414000089, 414010084, 414010085, 414020068, 414020069,
+    414030058, 414030059, 416000051, 416000052, 416010049, 416010050, 416020049, 416020050,
+    416030049, 416030050, 490018656,
+];
+
+/// The original daily hook checks the saved, normalized literal GrowthUntil
+/// marker first, then reads stored craft values. An expired ordinary growth
+/// item is not a daily rental unless its instance bears a privilege lease.
+pub fn rental_refresh_required(row: &CharacterRecord, now: i64) -> Result<bool, StoreError> {
+    if !row.state_json.contains("\"GrowthUntil\"") {
+        return Ok(false);
     }
-    Ok(())
+    let state = row.state()?;
+    let craft: std::collections::BTreeMap<i32, crate::craft::CraftState> = state
+        .get("equipment_craft")
+        .filter(|value| !value.is_null())
+        .map(|value| serde_json::from_value(value.clone()).map_err(|_| StoreError::InvalidRecord))
+        .transpose()?
+        .unwrap_or_default();
+    Ok(craft.values().any(|item| {
+        item.growth_until > 0
+            && item.growth_until <= now
+            && (item.privilege_lease != 0
+                || DAILY_RENTAL_OR_TRIAL_ITEMS
+                    .binary_search(&item.item)
+                    .is_ok())
+    }))
 }
 pub fn execute<P>(
     store: &NativeMysqlStore,
@@ -175,7 +206,6 @@ where
     {
         return Ok(());
     }
-    validate(&before, &result.state.runtime, context.now).map_err(|e| (DailyStage::Guard, e))?;
     if result.state.snapshot.account.id != context.account {
         return Err(invalid());
     }
@@ -299,7 +329,21 @@ where
         false,
         publisher,
     )?;
-    if updated.state_json.contains("\"pc_room_inventory_day\"")
+    let refresh_rentals =
+        rental_refresh_required(&updated, context.now).map_err(|e| (DailyStage::Worn, e))?;
+    if refresh_rentals {
+        let (worn, _) = crate::worn_inventory::ordinary_worn13_and_weapon14(&updated, context.now)
+            .map_err(|e| (DailyStage::Worn, e))?;
+        publish(
+            result,
+            DailyStage::Worn,
+            vec![packet(13, worn, false)],
+            false,
+            publisher,
+        )?;
+    }
+    if refresh_rentals
+        || updated.state_json.contains("\"pc_room_inventory_day\"")
         || updated
             .state_json
             .contains("\"special_item_inventory_week\"")
