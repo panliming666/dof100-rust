@@ -159,7 +159,7 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
         assert!(random.0.next().is_none(), "Rust omitted source RNG calls");
     }
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 38);
+    assert_eq!(cases.len(), 39);
     let mut success = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
@@ -172,11 +172,22 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
         let now = case["Now"].as_i64().unwrap();
         let fault = case["Fault"].as_bool().unwrap();
         let owner = case["CurrentOwner"].as_bool().unwrap();
+        if name == "shared-fixed-stale-same-count-first" {
+            assert_eq!(before.state().unwrap()["inventory"][0][1], 20195);
+            assert_ne!(case["SelectedFixedRevision"].as_i64(),case["BeforeWorld"]["Globals"]["AccountFixedMaterials"]["unseal_account"]["Revision"].as_i64());
+        }
         if fault {
             sql.query_drop("CREATE TRIGGER unseal_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual Rust unseal failure'").unwrap();
         }
         let actual = if owner {
-            unseal::execute(&store, &selected, &request, now).unwrap()
+            unseal::execute(
+                &store,
+                &selected,
+                &request,
+                now,
+                case["SelectedFixedRevision"].as_i64(),
+            )
+            .unwrap()
         } else {
             None
         };
@@ -342,6 +353,11 @@ fn actual_csharp_unseal_sql_random_boundaries_and_packet_order() {
 #[test]
 #[ignore = "actual native-host TCP C393 with real MySQL source fixture; GitHub Actions only"]
 fn real_native_host_unseal_and_repeated_request() {
+    for fixture_name in ["tcp-clean-first", "shared-fixed-positive-first"] {
+        real_native_host_variant(fixture_name);
+    }
+}
+fn real_native_host_variant(fixture_name: &str) {
     use dof100_native_host::{
         auth::{AuthService, PendingLogins},
         auth_http::HostClock,
@@ -412,6 +428,7 @@ fn real_native_host_unseal_and_repeated_request() {
         }
         panic!("no C637 barrier");
     }
+    println!("UNSEAL_TCP_VARIANT {fixture_name}");
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("ECONOMY_SOURCE_JSON").unwrap()).unwrap(),
     )
@@ -420,7 +437,7 @@ fn real_native_host_unseal_and_repeated_request() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|case| case["Name"] == "tcp-clean-first")
+        .find(|case| case["Name"] == fixture_name)
         .unwrap();
     let database = std::env::var("RUST_UNSEAL_TEST_DATABASE").unwrap();
     assert!(
@@ -565,6 +582,77 @@ fn real_native_host_unseal_and_repeated_request() {
     // charge, so a duplicate-on-already-sealed test cannot mask ownership.
     let mut retired_stream = stream;
     let mut retired_sequence = sequence;
+    if fixture_name == "shared-fixed-positive-first" {
+        let mut world = store.world_globals().unwrap();
+        let rev = world["AccountFixedMaterials"]["unseal_account"]["Revision"]
+            .as_i64()
+            .unwrap();
+        world["AccountFixedMaterials"]["unseal_account"]["Revision"] = serde_json::json!(rev + 2);
+        // A separately committed sibling credit/debit leaves identical counts
+        // and role JSON. The source oracle performs both actual commits.
+        sql.exec_drop(
+            "UPDATE cn100_world SET revision=revision+2,globals_json=:world WHERE singleton=1",
+            params! {"world"=>world.to_string()},
+        )
+        .unwrap();
+        let before = sql_row(&mut sql, initial.id);
+        let rev = revision(&mut sql);
+        send(
+            &mut retired_stream,
+            393,
+            &[10, 0, 255, 255],
+            &mut retired_sequence,
+        );
+        assert!(through_barrier(&mut retired_stream, &mut retired_sequence).is_empty());
+        assert_eq!(sql_row(&mut sql, initial.id), before);
+        assert_eq!(revision(&mut sql), rev);
+    }
+    // An already-online C4 is rejected by the original RegisterOnline.
+    // First prove that the real server does not let another peer select.
+    assert_eq!(
+        auth.login(
+            br#"{"account":"unseal_account","password":"unseal-test-only","mac":"aabbccddee10"}"#,
+            now
+        )
+        .unwrap()
+        .status,
+        200
+    );
+    let mut duplicate = TcpStream::connect(address).unwrap();
+    duplicate
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    frame(&mut duplicate);
+    let mut duplicate_seq = 0;
+    send(&mut duplicate, 585, &report, &mut duplicate_seq);
+    send(&mut duplicate, 1, &login, &mut duplicate_seq);
+    send(&mut duplicate, 8, &[], &mut duplicate_seq);
+    let roster = through_barrier(&mut duplicate, &mut duplicate_seq);
+    assert!(roster.iter().any(|f| f[..3] == [1, 1, 0] && f[16] == 1));
+    send(&mut duplicate, 4, &[0, 0], &mut duplicate_seq);
+    let mut closed = false;
+    for _ in 0..12 {
+        match try_frame(&mut duplicate) {
+            Ok(f) => assert_ne!(f[..3], [1, 4, 0], "duplicate peer got C4 ACK"),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::BrokenPipe
+                ) =>
+            {
+                closed = true;
+                break;
+            }
+            Err(e) => panic!("duplicate selection must close the socket, not hang: {e}"),
+        }
+    }
+    assert!(closed);
+    drop(duplicate);
+    // The original owner can return to roster without closing its TCP peer.
+    send(&mut retired_stream, 7, &[], &mut retired_sequence);
+    let _ = through_barrier(&mut retired_stream, &mut retired_sequence);
     assert_eq!(
         auth.login(
             br#"{"account":"unseal_account","password":"unseal-test-only","mac":"aabbccddee10"}"#,
@@ -579,7 +667,7 @@ fn real_native_host_unseal_and_repeated_request() {
         .set_read_timeout(Some(Duration::from_secs(20)))
         .unwrap();
     stream.set_nodelay(true).unwrap();
-    let _ = frame(&mut stream);
+    frame(&mut stream);
     let mut sequence = 0;
     send(&mut stream, 585, &report, &mut sequence);
     send(&mut stream, 1, &login, &mut sequence);
@@ -590,7 +678,7 @@ fn real_native_host_unseal_and_repeated_request() {
     let entry = through_barrier(&mut stream, &mut sequence);
     assert!(
         entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1),
-        "relogin C4"
+        "relogin C4 {fixture_name}"
     );
     let reopened = sql_row(&mut sql, initial.id);
     let state = reopened.state().unwrap();
@@ -660,6 +748,6 @@ fn real_native_host_unseal_and_repeated_request() {
     drop(stream);
     game.stop();
     println!(
-        "NATIVE_UNSEAL_TCP_PASS commits=2 repeated-silent=true relogin=true retired-peer=true raw-bag=true malformed-silent=true"
+        "NATIVE_UNSEAL_TCP_PASS variant={fixture_name} commits=2 repeated-silent=true relogin=true retired-peer=true raw-bag=true malformed-silent=true"
     );
 }

@@ -42,7 +42,7 @@ void Sql(string sql){using var cmd=new MySqlCommand(sql,db);cmd.ExecuteNonQuery(
 byte[] Body(int slot,ushort tool=ushort.MaxValue)=>BitConverter.GetBytes((ushort)slot).Concat(BitConverter.GetBytes(tool)).ToArray();
 var cases=new List<object>();
 
-async Task Case(string name,int slot,int item,int gold,Action<JsonObject>? change=null,byte[]? body=null,bool owner=true,bool fault=false,bool stale=false,bool retry=false,int failAfter=-1,string phase="Town",string rawCase="",bool replaced=false){
+async Task Case(string name,int slot,int item,int gold,Action<JsonObject>? change=null,byte[]? body=null,bool owner=true,bool fault=false,bool stale=false,bool retry=false,int failAfter=-1,string phase="Town",string rawCase="",bool replaced=false,bool staleFixed=false){
     var actual=store.FindCharacter(role.Id)!;
     var state=JsonNode.Parse(actual.StateJson)!.AsObject();
     state["inventory"]=new JsonArray(new JsonArray(slot,item,1));
@@ -74,6 +74,19 @@ async Task Case(string name,int slot,int item,int gold,Action<JsonObject>? chang
         var other=JsonNode.Parse(seeded.StateJson)!.AsObject();other["unknown_test"]!["retained"]=456;
         if(commitState.Invoke(store,[seeded,other.ToJsonString()])==null)throw new InvalidDataException("Source stale seed");
     }
+    if(staleFixed) {
+        var beforeRevision=selected.FixedMaterialRevision;
+        foreach(long count in new[]{4L,3L}) {
+            var peer=store.FindCharacter(sibling.Id)!;
+            var peerRoot=JsonNode.Parse(peer.StateJson)!.AsObject();
+            var bag=(JsonArray)peerRoot["inventory"]!;
+            var cube=bag.Select(x=>x!.AsArray()).Single(x=>x[0]!.GetValue<int>()==363);
+            cube[2]=count;
+            if(commitState.Invoke(store,[peer,peerRoot.ToJsonString()])==null)throw new InvalidDataException("Source fixed balance credit/debit rejected");
+        }
+        var current=store.FindCharacter(seeded.Id)!;
+        if(current.StateJson!=selected.StateJson||current.FixedMaterialRevision==beforeRevision)throw new InvalidDataException("Source same-count stale authority was not established");
+    }
     using var stream=new FaultStream(failAfter);
     var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=selected,Roster=store.ListCharacters(seeded.AccountId),Phase=phase,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019};
     if(owner)online[seeded.Id]=s;
@@ -90,7 +103,7 @@ async Task Case(string name,int slot,int item,int gold,Action<JsonObject>? chang
         if(failAfter>=0 && (transportError==null || !s.TransportFailed || stream.CanWrite))throw new InvalidDataException("Original transport fault not observed "+name);
         using var copy=new MemoryStream(stream.ToArray(),writable:false);var frames=new List<byte[]>();
         while(copy.Position<copy.Length)frames.Add(await Wire.ReadServerFrameAsync(copy,CancellationToken.None));
-        return new{Name=name+"-"+command,CurrentOwner=owner&&!replaced,Phase=phase,RawCase=rawCase,Replaced=replaced,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,Request=request,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Item=item,Slot=slot,Account=Account()};
+        return new{Name=name+"-"+command,CurrentOwner=owner&&!replaced,SelectedFixedRevision=logical!.FixedMaterialRevision,Phase=phase,RawCase=rawCase,Replaced=replaced,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,Request=request,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Item=item,Slot=slot,Account=Account()};
     }
     cases.Add(await Call("first",fault));
     if(retry)cases.Add(await Call("retry",false));
@@ -135,7 +148,8 @@ await Case("header-only-stale",9,20195,500,rawCase:"header-only");
 await Case("neighbor-seals",9,20195,500,s=>s["unsealed"]=new JsonObject{{"20",new JsonObject{{"count",1},{"ids",new JsonArray(96)},{"w1",new JsonArray(5)},{"w2",new JsonArray(5)}}},{"30",new JsonObject{{"count",1},{"ids",new JsonArray(96)},{"w1",new JsonArray(5)},{"w2",new JsonArray(5)}}}});
 await Case("transport-first",9,20195,500,failAfter:0);
 await Case("transport-second",9,20195,500,failAfter:1);
-await Case("shared-fixed-positive",9,20195,500,s=>((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3)));
+await Case("shared-fixed-positive",9,20195,300,s=>{s.Remove("unknown_test");var bag=(JsonArray)s["inventory"]!;bag.Add(new JsonArray(10,20195,1));bag.Add(new JsonArray(363,3033,3));});
+await Case("shared-fixed-stale-same-count",9,20195,500,s=>((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3)),staleFixed:true);
 var rolls=new List<object>();
 foreach(int item in new[]{20195,2201102,2200102,2260102,440345,102030243}){
     for(int variant=0;variant<3;variant++){

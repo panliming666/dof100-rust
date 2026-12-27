@@ -3468,6 +3468,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             row,
                             &packet.body,
                             (now / 1000) as i64,
+                            session
+                                .roster_authority
+                                .get(&row.id)
+                                .and_then(|view| view.fixed_revision),
                         )
                         .map_err(db)?
                     {
