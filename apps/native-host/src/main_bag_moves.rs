@@ -377,6 +377,7 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
 pub fn execute(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
+    requested_fixed_revision: Option<i64>,
     phase: &str,
     request: BagRequest,
     now: i64,
@@ -399,7 +400,9 @@ pub fn execute(
     let Some(row) = snapshot.characters.iter().find(|r| r.id == selected.id) else {
         return Ok(Some(reject()));
     };
-    let planned = if row == selected {
+    let current_fixed_revision =
+        crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?;
+    let planned = if row == selected && requested_fixed_revision == current_fixed_revision {
         plan(&snapshot, row, request, phase, now)?
     } else {
         // A stale old snapshot cannot save a new move. The source only

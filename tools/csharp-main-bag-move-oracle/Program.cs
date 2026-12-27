@@ -61,6 +61,12 @@ state["adventure_item_expiry"]=new JsonObject{["68"]=new JsonArray(prototype,dea
     ["70"]=new JsonArray(prototype,deadlineB),["71"]=new JsonArray(prototype,expired),["125"]=new JsonArray(3027,deadlineB)};
 state["personal_cargo_items"]=new JsonArray(new JsonArray(0,3027,1));
 row["StateJson"]=state.ToJsonString();WriteRole(role.Id,row);
+var root=World().AsObject();
+root["AccountFixedMaterials"]??=new JsonObject();
+root["AccountFixedMaterials"]![owner]=new JsonObject{["Version"]=1,["Revision"]=1,["Counts"]=new JsonArray(0,0,0,0,10,0,0,0,0,0,0,0)};
+using(var write=new MySqlCommand("UPDATE cn100_world SET globals_json=@root WHERE singleton=1",sql)){
+    write.Parameters.AddWithValue("root",root.ToJsonString());write.ExecuteNonQuery();
+}
 var source=new CharStore(config,log,dir);
 var initialAccount=Read("SELECT snapshot_json FROM cn100_accounts WHERE account_id='bagmove_test'");
 var initial=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
@@ -82,12 +88,27 @@ byte[] Move(ushort first,uint item,ushort second,uint target,uint count=0){
 bool Frame(byte[] frame,byte cls,ushort op)=>frame[0]==cls&&BitConverter.ToUInt16(frame,1)==op;
 (long Item,long Count)[] Totals(JsonNode physical)=>CharStore.GetInventory(physical.Deserialize<CharRow>()!).GroupBy(r=>r.ItemId)
     .Select(g=>(g.Key,g.Sum(r=>r.Count))).OrderBy(r=>r.Key).ToArray();
-async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool fault=false,bool resync=false,bool silent=false){
+async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool fault=false,bool resync=false,bool silent=false,bool aba=false,bool reconnect=false){
     byte[][] selection=[];
+    if(reconnect){
+        session.Stream=null;unregister.Invoke(game,[session]);
+        session=new GameSession{Authed=true,Account=owner,Roster=source.ListCharacters(owner),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+    }
     if(select){
         if(session.Selected!=null)await Call(7,[]);
         selection=(await Call(4,[0,0])).Where(f=>Frame(f,0,13)&&f.Length>16&&f[16]==0).ToArray();
         if(!(bool)current.Invoke(game,[session])!||session.Phase!="Town"||selection.Length!=1)throw new InvalidOperationException("Source C4 bag projection failed");
+    }
+    if(aba){
+        var oldSelected=session.Selected!;
+        var oldState=oldSelected.StateJson;
+        var oldToken=oldSelected.FixedMaterialRevision;
+        var raw=Physical(role.Id).ToJsonString();
+        if(source.AddInventoryItem(owner,sibling.Id,3037,1).Row==null||!source.RemoveInventoryItem(owner,sibling.Id,3037,1).Ok)
+            throw new InvalidOperationException("Actual source ABA failed");
+        var fresh=source.FindCharacter(role.Id)!;
+        if(oldState!=fresh.StateJson||oldToken==fresh.FixedMaterialRevision||raw!=Physical(role.Id).ToJsonString())
+            throw new InvalidOperationException("Same role and same value must have distinct hidden token");
     }
     long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     var before=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
@@ -115,7 +136,7 @@ async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool
         a.Remove("inventory");b.Remove("inventory");a.Remove("adventure_item_expiry");b.Remove("adventure_item_expiry");
         if(!JsonNode.DeepEquals(a,b))throw new InvalidOperationException("Source unrelated slot metadata changed "+name);
     }
-    cases.Add(new{Name=name,Body=body,Fault=fault,Select=select,Now=now,Before=before,After=after,Frames=frames,SelectedFrames=selection});
+    cases.Add(new{Name=name,Body=body,Fault=fault,Select=select,Aba=aba,Reconnect=reconnect,Now=now,Before=before,After=after,Frames=frames,SelectedFrames=selection});
 }
 long Count(int slot,long item)=>CharStore.GetInventory(source.FindCharacter(role.Id)).Where(r=>r.Slot==slot&&r.ItemId==item).Sum(r=>r.Count);
 void DateAt(int slot,long? expected){
@@ -169,6 +190,9 @@ await Check("save-failure",Move(153,3156,135,0),fault:true);
 await Check("save-retry",Move(153,3156,135,0),moved:0);
 await Check("locked-after-reselect",Move(130,3027,136,0),select:true);
 await Check("silent-short-body",[0,0],silent:true);
+await Check("positive-fixed-current",Move(135,3156,136,0),moved:0);
+await Check("positive-fixed-aba-old-token-reject",Move(136,3156,135,0),aba:true);
+await Check("positive-fixed-aba-current-after-reconnect",Move(136,3156,135,0),moved:0,select:true,reconnect:true);
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases={cases.Count}");

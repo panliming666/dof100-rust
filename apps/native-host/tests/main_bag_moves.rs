@@ -104,7 +104,7 @@ fn actual_csharp_main_bag_moves_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_MAIN_BAG_MOVE_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 38);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 41);
     let name = std::env::var("RUST_MAIN_BAG_MOVE_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_bagmove_rust_")
@@ -148,15 +148,6 @@ fn actual_csharp_main_bag_moves_through_tcp() {
     let clock = Arc::new(Clock(AtomicU64::new(now)));
     let pending = Arc::new(PendingLogins::default());
     let auth = AuthService::new(store.clone(), pending.clone());
-    assert_eq!(
-        auth.login(
-            br#"{"account":"bagmove_test","password":"test-bag-move","mac":"aabbccddee10"}"#,
-            now
-        )
-        .unwrap()
-        .status,
-        200
-    );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = NativeGameServer::start_with_clock(
@@ -171,18 +162,31 @@ fn actual_csharp_main_bag_moves_through_tcp() {
         clock.clone(),
     )
     .unwrap();
-    let mut stream = TcpStream::connect(address).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    frame(&mut stream).unwrap();
-    client(
-        &mut stream,
-        585,
-        &[vec![0; 8], b"aabbccddee10".to_vec()].concat(),
-    );
-    client(&mut stream, 8, &[]);
-    let _ = drain(&mut stream);
+    let connect = || {
+        assert_eq!(
+            auth.login(
+                br#"{"account":"bagmove_test","password":"test-bag-move","mac":"aabbccddee10"}"#,
+                clock.0.load(Ordering::SeqCst)
+            )
+            .unwrap()
+            .status,
+            200
+        );
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        frame(&mut stream).unwrap();
+        client(
+            &mut stream,
+            585,
+            &[vec![0; 8], b"aabbccddee10".to_vec()].concat(),
+        );
+        client(&mut stream, 8, &[]);
+        let _ = drain(&mut stream);
+        stream
+    };
+    let mut stream = connect();
     let mut selected = false;
     let mut compared = 0;
     let mut selected_frames = 0;
@@ -190,6 +194,14 @@ fn actual_csharp_main_bag_moves_through_tcp() {
         clock
             .0
             .store(case["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
+        if case["Reconnect"].as_bool().unwrap() {
+            if selected {
+                client(&mut stream, 7, &[]);
+                let _ = drain(&mut stream);
+            }
+            stream = connect();
+            selected = false;
+        }
         if case["Select"].as_bool().unwrap() {
             if selected {
                 client(&mut stream, 7, &[]);
@@ -215,7 +227,29 @@ fn actual_csharp_main_bag_moves_through_tcp() {
             }
             selected = true;
         }
+        if case["Aba"].as_bool().unwrap() {
+            // Replay the source's independent sibling pool commits, not a
+            // fabricated C19 reply. TCP still uses the old C4 hidden token.
+            let mut globals = world(&mut sql);
+            let prior = &globals["AccountFixedMaterials"]["bagmove_test"];
+            let next = &case["Before"]["Globals"]["AccountFixedMaterials"]["bagmove_test"];
+            assert_eq!(prior["Counts"], next["Counts"]);
+            assert_eq!(
+                next["Revision"].as_i64().unwrap(),
+                prior["Revision"].as_i64().unwrap() + 2
+            );
+            globals["AccountFixedMaterials"]["bagmove_test"] = next.clone();
+            sql.exec_drop(
+                "UPDATE cn100_world SET revision=revision+2,globals_json=:root WHERE singleton=1",
+                params! {"root"=>globals.to_string()},
+            )
+            .unwrap();
+        }
         let before_world = world(&mut sql);
+        assert_eq!(
+            before_world["AccountFixedMaterials"],
+            case["Before"]["Globals"]["AccountFixedMaterials"]
+        );
         let world_before = store.world_revision().unwrap();
         if case["Fault"].as_bool().unwrap() {
             sql.query_drop("CREATE TRIGGER bag_move_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='main bag rollback fixture'").unwrap();
@@ -283,7 +317,7 @@ fn actual_csharp_main_bag_moves_through_tcp() {
     }
     drop(stream);
     server.stop();
-    assert_eq!(compared, 61);
-    assert_eq!(selected_frames, 2);
+    assert_eq!(compared, 66);
+    assert_eq!(selected_frames, 3);
     println!("NATIVE_MAIN_BAG_MOVE_TCP_CSHARP_PASS frames={compared} reselect={selected_frames}");
 }
