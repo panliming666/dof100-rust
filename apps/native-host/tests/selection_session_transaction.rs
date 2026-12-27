@@ -558,7 +558,7 @@ fn final_state(
         dof100_native_host::selection_switch::source_selected_runtime(&result.snapshot, &physical)
             .unwrap();
     equal(selected, &expected, "final runtime distinct from physical");
-    if case["Error"].is_null() {
+    if case["Error"].is_null() || case["BreakAt"] == "Ready" {
         assert_eq!(
             result.scene_guild,
             case["Scene"]["Guild"].as_u64().unwrap() as u32
@@ -580,6 +580,171 @@ fn final_state(
         );
     }
     compare_documents(sql, case);
+}
+
+fn transport_boundary(
+    name: &str,
+    packet: &dof100_native_host::town_entry::EntryPacket,
+    backpack: bool,
+) -> bool {
+    match name {
+        "Ack" => packet.class == 1 && packet.opcode == 4,
+        "Select" => packet.class == 0 && packet.opcode == 108,
+        "Area" => packet.class == 0 && packet.opcode == 23,
+        "Adventure" => packet.class == 0 && packet.opcode == 1763,
+        "Details" => packet.class == 0 && packet.opcode == 1437,
+        "AfterMail" => packet.class == 0 && packet.opcode == 1361,
+        "Ready" => packet.class == 0 && packet.opcode == 1 && backpack,
+        _ => panic!("unknown source transport boundary"),
+    }
+}
+
+#[test]
+#[ignore = "actual original C4 native WriteAsync IOException at seven boundaries; GitHub Actions only"]
+fn actual_csharp_selection_session_sql_transport_prefix_and_durable_cache() {
+    let source = source();
+    let family = &source["Game"]["SelectionTransport"];
+    assert_eq!(
+        family["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    let cases = family["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 7);
+    let (store, mut sql) = database();
+    let mut total_frames = 0;
+    for case in cases {
+        assert_eq!(case["Error"], "IOException");
+        assert_eq!(case["TransportFailed"], true);
+        let (snapshot, all) = seed(&mut sql, case);
+        let initial = state(snapshot, case);
+        let clock = Cell::new(case["BeforeMillis"].as_i64().unwrap() / 1000);
+        let guild = GuildRuntime::default();
+        let context = SelectionContext {
+            target: serde_json::from_value::<CharacterRecord>(case["Input"].clone())
+                .unwrap()
+                .id,
+            legacy_room: true,
+            black_diamond: false,
+            account_options_due: true,
+            channel_reconnect: false,
+            room_type: 128,
+            all_characters: &all,
+            guild_runtime: &guild,
+        };
+        let boundary = case["BreakAt"].as_str().unwrap();
+        let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
+        let mut rejected = false;
+        let mut successful = 0;
+        let result = execute(
+            &store,
+            initial,
+            &context,
+            || clock.get(),
+            |publication, _| {
+                for packet in &publication.packets {
+                    assert!(
+                        !rejected,
+                        "source aborts immediately after its own output failure"
+                    );
+                    writer
+                        .write_packet(
+                            dof100_wire::MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )
+                        .unwrap();
+                    if transport_boundary(
+                        boundary,
+                        packet,
+                        publication.state.runtime.backpack_init_sent,
+                    ) {
+                        rejected = true;
+                        return Err(StoreError::Unavailable);
+                    }
+                    successful += 1;
+                }
+                if publication.stage == SelectionServiceStage::Area
+                    && !case["Captures"]["Adventure"].is_null()
+                {
+                    clock.set(clock_after_area(case));
+                }
+                if publication.stage == SelectionServiceStage::Details
+                    && !case["Captures"]["AfterMail"].is_null()
+                {
+                    clock.set(case["Captures"]["AfterMail"]["Now"].as_i64().unwrap());
+                }
+                Ok(())
+            },
+        );
+        assert!(rejected && result.close_transport && !result.completed);
+        assert!(result.caught.is_empty());
+        assert_eq!(result.failure.unwrap().error, StoreError::Unavailable);
+        assert_eq!(successful, case["Frames"].as_array().unwrap().len());
+        let encoded = writer.into_inner();
+        let mut offset = 0;
+        for _ in 0..successful {
+            offset +=
+                u32::from_le_bytes(encoded[offset + 3..offset + 7].try_into().unwrap()) as usize;
+        }
+        compare_bytes(encoded[..offset].to_vec(), case);
+        packet_support::compare(
+            encoded[offset..].to_vec(),
+            &STANDARD
+                .decode(case["AttemptedFrame"].as_str().unwrap())
+                .unwrap(),
+            &format!("attempted original {boundary}"),
+        );
+        final_state(&store, &mut sql, case, &result.state);
+        equal(
+            result.state.selected.as_ref().unwrap(),
+            &serde_json::from_value(case["FinalSelected"].clone()).unwrap(),
+            "original Selected at failed native write",
+        );
+        // Only source SaveFile/SaveAuctionState successes may advance these
+        // ledgers. A send failure neither rolls them back nor loads SQL over
+        // the newly adopted process-wide auction cache.
+        let cached = result.state.auction.as_ref().unwrap();
+        let mut cache = cached.document.as_ref().unwrap().clone();
+        let expected = &case["AfterAuctionCache"];
+        for mail in cache["Mails"].as_array_mut().unwrap() {
+            let other = expected["Mails"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["Id"] == mail["Id"])
+                .unwrap();
+            for key in ["CreatedAt", "ExpiresAt"] {
+                assert!(
+                    mail[key]
+                        .as_i64()
+                        .unwrap()
+                        .abs_diff(other[key].as_i64().unwrap())
+                        <= 3
+                );
+                mail[key] = other[key].clone();
+            }
+        }
+        assert_eq!(cache, *expected, "actual cached auction after {boundary}");
+        let document = case["DocumentsAfter"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["Key"] == "auction-mailbox")
+            .unwrap();
+        assert_eq!(cached.revision, document["Revision"].as_i64().unwrap());
+        assert!(
+            !result.state.entry_quest_sync_pending,
+            "source sets pending only after final ready packet succeeds"
+        );
+        total_frames += successful;
+    }
+    println!(
+        "NATIVE_SELECTION_TRANSPORT_SQL_CSHARP_PASS cases={} frames={total_frames} failures=real-original-WriteAsync prior-role+world+document=durable cache=adopted later-stages=stopped",
+        cases.len()
+    );
 }
 #[test]
 #[ignore = "actual C# complete C4 migration service, all source frame boundaries, positive foreign pools and shared auction cache; GitHub Actions only"]
