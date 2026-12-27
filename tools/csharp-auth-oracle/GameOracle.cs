@@ -186,7 +186,11 @@ internal static class NativeGameOracle
                 operations.Add(new{Kind="competing",Operations=duplicateOperations,Now=Now()});
                 await Exchange(stream,143,[],1);await Exchange(stream,1715,[],0);
                 await Exchange(stream,1715,heartbeat,17);await Exchange(stream,1715,heartbeat,1);
+                await Exchange(stream,9,[],1);
+                await Exchange(stream,9,[0,0],2);await Exchange(stream,9,[1,0],2);
+                await Exchange(stream,9,[2,0],1);await Exchange(stream,9,[0,0,0],1);
                 await Exchange(stream,7,[],7);
+                await Exchange(stream,9,[0,0],1);
                 await Exchange(stream,4,[0,0],117);await Exchange(stream,1715,heartbeat,17);
                 await Exchange(stream,3,[0],1);
                 await Task.Delay(50);

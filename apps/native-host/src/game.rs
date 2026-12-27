@@ -157,11 +157,121 @@ struct Session {
     completion_projection_character: Option<u16>,
     adventure_cache: Option<crate::adventure_session::AdventureSession>,
     owner_snapshot: Option<crate::store::NativeAccountSnapshot>,
+    rest_cache: Option<crate::town_rest::TownRestCache>,
 }
 struct DispatchPost {
     opcode: u16,
     body: Vec<u8>,
     now: u64,
+}
+
+fn registered_rest_ids(session: &Session, services: &Services) -> io::Result<Vec<u16>> {
+    Ok(services
+        .online
+        .lock()
+        .map_err(|_| io::Error::other("online session lock"))?
+        .iter()
+        .filter_map(|(&id, &peer)| (peer == session.peer).then_some(id))
+        .collect())
+}
+
+fn leave_rest_ids(session: &mut Session, services: &Services, ids: &[u16]) -> io::Result<()> {
+    let Some(owner) = session.account.clone() else {
+        return Ok(());
+    };
+    for &id in ids {
+        let tick = services.clock.monotonic_millis()?;
+        let context = crate::town_rest::TownRestContext {
+            phase: &session.room_runtime.phase,
+            current_owner: true,
+            clock: crate::town_rest::TownRestClock {
+                current_tick: tick,
+                reset_tick: tick,
+            },
+            now: (services.clock.unix_millis()? / 1000) as i64,
+            store_ok: true,
+        };
+        if let Some(step) = crate::town_rest_session::leave_registered(
+            &services.store,
+            &owner,
+            id,
+            &mut session.selected,
+            &mut session.rest_cache,
+            &context,
+        )
+        .map_err(db)?
+            && let Some(snapshot) = step.snapshot
+        {
+            session.roster = snapshot.characters.clone();
+            session.owner_snapshot = Some(snapshot);
+        }
+    }
+    Ok(())
+}
+
+fn run_town_rest(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    operation: crate::store::TownRestOperation<'_>,
+    now: u64,
+) -> io::Result<()> {
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(());
+    };
+    let current_owner = services
+        .online
+        .lock()
+        .map_err(|_| io::Error::other("online session lock"))?
+        .get(&row.id)
+        == Some(&session.peer);
+    if !current_owner {
+        return Ok(());
+    }
+    let snapshot = session
+        .owner_snapshot
+        .as_ref()
+        .ok_or_else(|| io::Error::other("missing selected owner snapshot"))?;
+    let tick = services.clock.monotonic_millis()?;
+    let context = crate::town_rest::TownRestContext {
+        phase: &session.room_runtime.phase,
+        current_owner,
+        clock: crate::town_rest::TownRestClock {
+            current_tick: tick,
+            reset_tick: tick,
+        },
+        now: (now / 1000) as i64,
+        store_ok: true,
+    };
+    let mut step = crate::town_rest_session::prepare_step(
+        &services.store,
+        snapshot,
+        row,
+        session.rest_cache.as_ref(),
+        operation,
+        &context,
+    )
+    .map_err(db)?;
+    step.before_publish(services.clock.monotonic_millis()?);
+    session.selected = Some(step.character.clone());
+    if let Some(snapshot) = step.snapshot.take() {
+        session.roster = snapshot.characters.clone();
+        session.owner_snapshot = Some(snapshot);
+    }
+    session.rest_cache = step.cache.clone();
+    for packet in std::mem::take(&mut step.packets) {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    step.after_publish(services.clock.monotonic_millis()?);
+    session.rest_cache = step.cache;
+    Ok(())
 }
 
 fn refresh_completion_projection(
@@ -300,7 +410,19 @@ fn finish_town_appearance(
         )
         .map_err(db)?;
     session.room_runtime = runtime;
+    session.selected = Some(prepared.character);
     session.owner_snapshot = Some(prepared.snapshot.clone());
+    session.rest_cache = crate::town_rest_session::profile(
+        session.selected.as_ref(),
+        &session.room_runtime.phase,
+        session.rest_cache.as_ref(),
+        services.clock.monotonic_millis()?,
+        prepared
+            .packets
+            .iter()
+            .any(|packet| packet.class == 0 && packet.opcode == 2 && !packet.body.is_empty()),
+    )
+    .map_err(db)?;
     for packet in prepared.packets {
         writer.write_packet(
             MessageKey {
@@ -385,614 +507,678 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         completion_projection_character: None,
         adventure_cache: None,
         owner_snapshot: None,
+        rest_cache: None,
     };
-    let mut post_dispatch: Option<DispatchPost> = None;
-    loop {
-        if let Some(post) = post_dispatch.take() {
-            finish_town_appearance(
+    let result = (|| -> io::Result<()> {
+        let mut post_dispatch: Option<DispatchPost> = None;
+        loop {
+            if let Some(post) = post_dispatch.take() {
+                run_town_rest(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    crate::store::TownRestOperation::Update,
+                    post.now,
+                )?;
+                finish_town_appearance(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    post.opcode,
+                    &post.body,
+                    post.now,
+                )?;
+            }
+            if services.stop.load(Ordering::Acquire) {
+                break;
+            }
+            let now = services.clock.unix_millis()?;
+            poll_town_door(&mut writer, &mut session, services, now)?;
+            let wait = crate::town_movement::held_wait_millis(
+                session.selected.as_ref(),
+                &session.room_runtime.movement_view(),
+                services.clock.monotonic_millis()?,
+            )
+            .map_err(db)?;
+            stream.set_read_timeout(Some(Duration::from_millis(wait)))?;
+            if session.account.is_none()
+                && session.list_due.is_some_and(|due| due > 0 && now >= due)
+            {
+                retry(&mut writer, &mut session)?;
+            }
+            // Only an idle peek may time out and retry. Once even one frame byte
+            // is consumed, any short read closes the connection instead of losing
+            // framing and treating the remainder as a fresh packet header.
+            match stream.peek(&mut [0]) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let Some(packet) = read_native_client_packet(&mut stream)? else {
+                break;
+            };
+            stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+            let now = services.clock.unix_millis()?;
+            post_dispatch = Some(DispatchPost {
+                opcode: packet.key.opcode,
+                body: packet.body.clone(),
+                now,
+            });
+            refresh_completion_projection(
                 &mut writer,
                 &mut session,
                 services,
-                post.opcode,
-                &post.body,
-                post.now,
+                packet.key.opcode,
+                (now / 1000) as i64,
             )?;
-        }
-        if services.stop.load(Ordering::Acquire) {
-            break;
-        }
-        let now = services.clock.unix_millis()?;
-        poll_town_door(&mut writer, &mut session, services, now)?;
-        let wait = crate::town_movement::held_wait_millis(
-            session.selected.as_ref(),
-            &session.room_runtime.movement_view(),
-            services.clock.monotonic_millis()?,
-        )
-        .map_err(db)?;
-        stream.set_read_timeout(Some(Duration::from_millis(wait)))?;
-        if session.account.is_none() && session.list_due.is_some_and(|due| due > 0 && now >= due) {
-            retry(&mut writer, &mut session)?;
-        }
-        // Only an idle peek may time out and retry. Once even one frame byte
-        // is consumed, any short read closes the connection instead of losing
-        // framing and treating the remainder as a fresh packet header.
-        match stream.peek(&mut [0]) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                continue;
-            }
-            Err(error) => return Err(error),
-        }
-        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-        let Some(packet) = read_native_client_packet(&mut stream)? else {
-            break;
-        };
-        stream.set_read_timeout(Some(Duration::from_millis(500)))?;
-        let now = services.clock.unix_millis()?;
-        post_dispatch = Some(DispatchPost {
-            opcode: packet.key.opcode,
-            body: packet.body.clone(),
-            now,
-        });
-        refresh_completion_projection(
-            &mut writer,
-            &mut session,
-            services,
-            packet.key.opcode,
-            (now / 1000) as i64,
-        )?;
-        if let Some(row) = session.selected.as_ref()
-            && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1715)
-            && services
-                .online
-                .lock()
-                .map_err(|_| io::Error::other("online session lock"))?
-                .get(&row.id)
-                != Some(&peer)
-        {
-            send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
-            continue;
-        }
-        match packet.key.opcode {
-            16 => {
-                if packet.body.len() < 5 || packet.body[4] > 4 {
-                    send(&mut writer, 1, 16, &[0, 0, 0])?;
-                    continue;
-                }
-                let Some(row) = session.selected.as_ref() else {
-                    if session.room_runtime.phase == "Town" {
-                        send(&mut writer, 1, 16, &[0, 20, 0])?;
-                    }
-                    continue;
-                };
-                if packet.body[..4] != 3u32.to_le_bytes() {
-                    send(&mut writer, 1, 16, &[0, 20, 0])?;
-                    continue;
-                }
-                let result = services.store.prepare_ordinary3_entry(
-                    row,
-                    &session.room_runtime,
-                    &packet.body,
-                    (now / 1000) as i64,
-                    crate::room_session::entered_at_ticks(now).map_err(db)?,
-                    (session.scene_guild, session.scene_circle),
-                );
-                let packets = match result {
-                    Ok((prepared, runtime)) => {
-                        session.room_runtime = runtime;
-                        session.selected = Some(prepared.character);
-                        session.owner_snapshot = Some(prepared.snapshot.clone());
-                        session.roster = prepared.snapshot.characters;
-                        prepared.packets
-                    }
-                    Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
-                        let failed =
-                            crate::ordinary3_entry::save_failed(row, &session.room_runtime)
-                                .map_err(db)?;
-                        session.room_runtime = failed.runtime;
-                        failed.packets
-                    }
-                    Err(error) => return Err(db(error)),
-                };
-                for packet in packets {
-                    writer.write_packet(
-                        MessageKey {
-                            class: packet.class,
-                            opcode: packet.opcode,
-                        },
-                        &packet.body,
-                        packet.compressed,
-                    )?;
-                }
-            }
-            35 | 36 | 623 | 15 => {
-                let view = session.room_runtime.movement_view();
-                let context = crate::town_movement::TownMovementContext {
-                    current_owner: session.selected.is_some(),
-                    now: (now / 1000) as i64,
-                    tick: services.clock.monotonic_millis()?,
-                    runtime: &view,
-                };
-                let plan = if packet.key.opcode != 15 {
-                    crate::town_movement::plan_movement(
-                        session.selected.as_ref(),
-                        packet.key.opcode,
-                        &packet.body,
-                        &context,
-                    )
-                } else if let Some(row) = session.selected.as_ref() {
-                    let snapshot = services
-                        .store
-                        .account_snapshot(&row.account_id)
-                        .map_err(db)?;
-                    crate::town_movement::plan(
-                        &snapshot,
-                        Some(row),
-                        packet.key.opcode,
-                        &packet.body,
-                        &context,
-                    )
-                } else {
-                    crate::town_movement::plan_unselected(packet.key.opcode, &packet.body, &context)
-                }
-                .map_err(db)?;
-                session.room_runtime.apply_movement(plan.runtime);
-                for packet in plan.packets {
-                    writer.write_packet(
-                        MessageKey {
-                            class: packet.class,
-                            opcode: packet.opcode,
-                        },
-                        &packet.body,
-                        packet.compressed,
-                    )?;
-                }
-            }
-            585 => {
-                if session.account.is_some() || session.rejected {
-                    continue;
-                }
-                let report = NativeLogin585Layout::decode(&packet.body)
-                    .ok()
-                    .and_then(|v| v.report_observation());
-                session.account = if let Some(report) = report {
-                    services.pending.take(&report, None, now).map_err(db)?
-                } else {
-                    None
-                };
-                if session.account.is_none() {
-                    session.rejected = true;
-                    retry(&mut writer, &mut session)?;
-                } else if session.list_due.is_some() {
-                    session.list_due = None;
-                    publish_roster(&mut writer, &mut session, services, now)?;
-                }
-            }
-            1 => {
-                let Ok(login) = NativeLogin1Layout::decode(&packet.body) else {
-                    send(&mut writer, 1, 1, &[0, 1, 0])?;
-                    continue;
-                };
-                if session.account.as_deref() != Some(login.account_observation().as_str()) {
-                    send(&mut writer, 1, 1, &[0, 1, 0])?;
-                    retry(&mut writer, &mut session)?;
-                    break;
-                }
-                send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
-                if session.list_due.is_some() {
-                    session.list_due = None;
-                    publish_roster(&mut writer, &mut session, services, now)?;
-                }
-            }
-            8 => {
-                if session.account.is_some() {
-                    session.list_due = None;
-                    publish_roster(&mut writer, &mut session, services, now)?;
-                } else if session.list_due == Some(0) {
-                    send(&mut writer, 1, 8, &[0, 1, 0])?;
-                } else if session.rejected {
-                    retry(&mut writer, &mut session)?;
-                } else if session.list_due.is_none() {
-                    session.list_due = Some(now.saturating_add(1500));
-                }
-            }
-            5 => {
-                let Some(account) = session.account.as_deref() else {
-                    send(&mut writer, 1, 5, &[0, 1, 0])?;
-                    retry(&mut writer, &mut session)?;
-                    continue;
-                };
-                let request = NativeCreation5Request::decode(&packet.body).ok();
-                let encoded = request
-                    .as_ref()
-                    .and_then(|r| NativeEncodedRoleName::new(profile().ok()?, r.name()).ok());
-                let row = if let (Some(request), Some(name)) = (&request, &encoded) {
-                    services
-                        .store
-                        .create_character(
-                            account,
-                            name,
-                            request.job(),
-                            request.raw_branch(),
-                            services.config.roster_slots,
-                            i64::try_from(now / 1000).map_err(io::Error::other)?,
-                        )
-                        .map_err(db)?
-                } else {
-                    None
-                };
-                if let Some(row) = row {
-                    let roster = services.store.characters(account).map_err(db)?;
-                    let index = roster
-                        .iter()
-                        .position(|r| r.id == row.id)
-                        .ok_or_else(|| io::Error::other("created role missing"))?;
-                    let ack = NativeCreation5Reply::Accepted(
-                        NativeCreation5Accepted::new(
-                            index as u16,
-                            encoded.as_ref().expect("created name").raw(),
-                        )
-                        .map_err(io::Error::other)?,
-                    )
-                    .encode();
-                    send(&mut writer, 1, 5, &ack)?;
-                    publish_roster(&mut writer, &mut session, services, now)?;
-                } else {
-                    send(&mut writer, 1, 5, &[0, 20, 0])?;
-                }
-            }
-            4 => {
-                let Some(account) = session.account.as_deref() else {
-                    send(&mut writer, 1, 4, &[0, 1, 0])?;
-                    retry(&mut writer, &mut session)?;
-                    continue;
-                };
-                let selected = NativeSelection4Request::decode(&packet.body)
-                    .ok()
-                    .and_then(|r| session.roster.get(usize::from(r.roster_index())))
-                    .filter(|row| row.account_id == account)
-                    .cloned();
-                let Some(selected) = selected else {
-                    send(&mut writer, 1, 4, &[0, 20, 0])?;
-                    continue;
-                };
-                let mut online = services
+            if let Some(row) = session.selected.as_ref()
+                && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1715)
+                && services
                     .online
                     .lock()
-                    .map_err(|_| io::Error::other("online session lock"))?;
-                if online.get(&selected.id).is_some_and(|owner| *owner != peer) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AlreadyExists,
-                        "character already online",
-                    ));
+                    .map_err(|_| io::Error::other("online session lock"))?
+                    .get(&row.id)
+                    != Some(&peer)
+            {
+                send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                continue;
+            }
+            match packet.key.opcode {
+                9 => {
+                    if session.selected.is_none() {
+                        send(&mut writer, 1, 9, &[0, 18, 0])?;
+                    } else {
+                        run_town_rest(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            crate::store::TownRestOperation::Recover(&packet.body),
+                            now,
+                        )?;
+                    }
                 }
-                let guild_runtime = crate::guild::GuildRuntime {
-                    online: online
-                        .keys()
-                        .copied()
-                        .filter(|id| online[id] != peer)
-                        .collect(),
-                    circles: session.guild_circles.clone(),
-                };
-                let prepared = match services.store.prepare_ordinary_town_entry_with_guild(
-                    &selected,
-                    (now / 1000) as i64,
-                    true,
-                    !session.options_sent,
-                    &guild_runtime,
-                ) {
-                    Ok(prepared) => prepared,
-                    Err(StoreError::InvalidRecord | StoreError::RevisionConflict) => {
+                16 => {
+                    if packet.body.len() < 5 || packet.body[4] > 4 {
+                        send(&mut writer, 1, 16, &[0, 0, 0])?;
+                        continue;
+                    }
+                    let Some(row) = session.selected.as_ref() else {
+                        if session.room_runtime.phase == "Town" {
+                            send(&mut writer, 1, 16, &[0, 20, 0])?;
+                        }
+                        continue;
+                    };
+                    if packet.body[..4] != 3u32.to_le_bytes() {
+                        send(&mut writer, 1, 16, &[0, 20, 0])?;
+                        continue;
+                    }
+                    let result = services.store.prepare_ordinary3_entry(
+                        row,
+                        &session.room_runtime,
+                        &packet.body,
+                        (now / 1000) as i64,
+                        crate::room_session::entered_at_ticks(now).map_err(db)?,
+                        (session.scene_guild, session.scene_circle),
+                    );
+                    let packets = match result {
+                        Ok((prepared, runtime)) => {
+                            session.room_runtime = runtime;
+                            session.selected = Some(prepared.character);
+                            session.owner_snapshot = Some(prepared.snapshot.clone());
+                            session.roster = prepared.snapshot.characters;
+                            prepared.packets
+                        }
+                        Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                            let failed =
+                                crate::ordinary3_entry::save_failed(row, &session.room_runtime)
+                                    .map_err(db)?;
+                            session.room_runtime = failed.runtime;
+                            failed.packets
+                        }
+                        Err(error) => return Err(db(error)),
+                    };
+                    for packet in packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                }
+                35 | 36 | 623 | 15 => {
+                    let view = session.room_runtime.movement_view();
+                    let context = crate::town_movement::TownMovementContext {
+                        current_owner: session.selected.is_some(),
+                        now: (now / 1000) as i64,
+                        tick: services.clock.monotonic_millis()?,
+                        runtime: &view,
+                    };
+                    let plan = if packet.key.opcode != 15 {
+                        crate::town_movement::plan_movement(
+                            session.selected.as_ref(),
+                            packet.key.opcode,
+                            &packet.body,
+                            &context,
+                        )
+                    } else if let Some(row) = session.selected.as_ref() {
+                        let snapshot = services
+                            .store
+                            .account_snapshot(&row.account_id)
+                            .map_err(db)?;
+                        crate::town_movement::plan(
+                            &snapshot,
+                            Some(row),
+                            packet.key.opcode,
+                            &packet.body,
+                            &context,
+                        )
+                    } else {
+                        crate::town_movement::plan_unselected(
+                            packet.key.opcode,
+                            &packet.body,
+                            &context,
+                        )
+                    }
+                    .map_err(db)?;
+                    session.room_runtime.apply_movement(plan.runtime);
+                    for packet in plan.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                }
+                585 => {
+                    if session.account.is_some() || session.rejected {
+                        continue;
+                    }
+                    let report = NativeLogin585Layout::decode(&packet.body)
+                        .ok()
+                        .and_then(|v| v.report_observation());
+                    session.account = if let Some(report) = report {
+                        services.pending.take(&report, None, now).map_err(db)?
+                    } else {
+                        None
+                    };
+                    if session.account.is_none() {
+                        session.rejected = true;
+                        retry(&mut writer, &mut session)?;
+                    } else if session.list_due.is_some() {
+                        session.list_due = None;
+                        publish_roster(&mut writer, &mut session, services, now)?;
+                    }
+                }
+                1 => {
+                    let Ok(login) = NativeLogin1Layout::decode(&packet.body) else {
+                        send(&mut writer, 1, 1, &[0, 1, 0])?;
+                        continue;
+                    };
+                    if session.account.as_deref() != Some(login.account_observation().as_str()) {
+                        send(&mut writer, 1, 1, &[0, 1, 0])?;
+                        retry(&mut writer, &mut session)?;
+                        break;
+                    }
+                    send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
+                    if session.list_due.is_some() {
+                        session.list_due = None;
+                        publish_roster(&mut writer, &mut session, services, now)?;
+                    }
+                }
+                8 => {
+                    if session.account.is_some() {
+                        session.list_due = None;
+                        publish_roster(&mut writer, &mut session, services, now)?;
+                    } else if session.list_due == Some(0) {
+                        send(&mut writer, 1, 8, &[0, 1, 0])?;
+                    } else if session.rejected {
+                        retry(&mut writer, &mut session)?;
+                    } else if session.list_due.is_none() {
+                        session.list_due = Some(now.saturating_add(1500));
+                    }
+                }
+                5 => {
+                    let Some(account) = session.account.as_deref() else {
+                        send(&mut writer, 1, 5, &[0, 1, 0])?;
+                        retry(&mut writer, &mut session)?;
+                        continue;
+                    };
+                    let request = NativeCreation5Request::decode(&packet.body).ok();
+                    let encoded = request
+                        .as_ref()
+                        .and_then(|r| NativeEncodedRoleName::new(profile().ok()?, r.name()).ok());
+                    let row = if let (Some(request), Some(name)) = (&request, &encoded) {
+                        services
+                            .store
+                            .create_character(
+                                account,
+                                name,
+                                request.job(),
+                                request.raw_branch(),
+                                services.config.roster_slots,
+                                i64::try_from(now / 1000).map_err(io::Error::other)?,
+                            )
+                            .map_err(db)?
+                    } else {
+                        None
+                    };
+                    if let Some(row) = row {
+                        let roster = services.store.characters(account).map_err(db)?;
+                        let index = roster
+                            .iter()
+                            .position(|r| r.id == row.id)
+                            .ok_or_else(|| io::Error::other("created role missing"))?;
+                        let ack = NativeCreation5Reply::Accepted(
+                            NativeCreation5Accepted::new(
+                                index as u16,
+                                encoded.as_ref().expect("created name").raw(),
+                            )
+                            .map_err(io::Error::other)?,
+                        )
+                        .encode();
+                        send(&mut writer, 1, 5, &ack)?;
+                        publish_roster(&mut writer, &mut session, services, now)?;
+                    } else {
+                        send(&mut writer, 1, 5, &[0, 20, 0])?;
+                    }
+                }
+                4 => {
+                    let Some(account) = session.account.as_deref() else {
+                        send(&mut writer, 1, 4, &[0, 1, 0])?;
+                        retry(&mut writer, &mut session)?;
+                        continue;
+                    };
+                    let selected = NativeSelection4Request::decode(&packet.body)
+                        .ok()
+                        .and_then(|r| session.roster.get(usize::from(r.roster_index())))
+                        .filter(|row| row.account_id == account)
+                        .cloned();
+                    let Some(selected) = selected else {
                         send(&mut writer, 1, 4, &[0, 20, 0])?;
                         continue;
+                    };
+                    let mut online = services
+                        .online
+                        .lock()
+                        .map_err(|_| io::Error::other("online session lock"))?;
+                    if online.get(&selected.id).is_some_and(|owner| *owner != peer) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::AlreadyExists,
+                            "character already online",
+                        ));
                     }
-                    Err(error) => return Err(db(error)),
-                };
-                online.retain(|_, owner| *owner != peer);
-                online.insert(selected.id, peer);
-                session.adventure_cache = Some(
-                    crate::adventure_session::AdventureSession::from_snapshot(
-                        &prepared.snapshot,
-                        prepared.character.id,
+                    let old_ids: Vec<u16> = online
+                        .iter()
+                        .filter_map(|(&id, &owner)| (owner == peer).then_some(id))
+                        .collect();
+                    // C4 assigns the new Selected before unregistering old IDs.
+                    // LeaveRest uses that row only for a same-ID reselection.
+                    session.selected = Some(selected);
+                    leave_rest_ids(&mut session, services, &old_ids)?;
+                    let selected = session.selected.as_ref().expect("selected C4 row");
+                    let guild_runtime = crate::guild::GuildRuntime {
+                        online: online
+                            .keys()
+                            .copied()
+                            .filter(|id| online[id] != peer)
+                            .collect(),
+                        circles: session.guild_circles.clone(),
+                    };
+                    let prepared = match services.store.prepare_ordinary_town_entry_with_guild(
+                        selected,
                         (now / 1000) as i64,
-                    )
-                    .map_err(db)?,
-                );
-                session.selected = Some(prepared.character);
-                session.owner_snapshot = Some(prepared.snapshot.clone());
-                session.roster = prepared.snapshot.characters;
-                session.options_sent = true;
-                session.entry_quest_pending = true;
-                session.guild_circles = prepared.guild_circles;
-                session.room_runtime = crate::room_loading::RoomRuntime {
-                    phase: "Town".to_owned(),
-                    town: 38,
-                    area: 1,
-                    x: 450,
-                    y: 234,
-                    dir: 5,
-                    backpack_init_sent: true,
-                    in_login_room: true,
-                    pc_room_buff: 1249,
-                    ..Default::default()
-                };
-                session.room_runtime.accepted_quests = crate::quests::accepted_ids(
-                    &session
-                        .selected
-                        .as_ref()
-                        .expect("selected entry row")
-                        .state()
+                        true,
+                        !session.options_sent,
+                        &guild_runtime,
+                    ) {
+                        Ok(prepared) => prepared,
+                        Err(StoreError::InvalidRecord | StoreError::RevisionConflict) => {
+                            send(&mut writer, 1, 4, &[0, 20, 0])?;
+                            continue;
+                        }
+                        Err(error) => return Err(db(error)),
+                    };
+                    online.retain(|_, owner| *owner != peer);
+                    online.insert(selected.id, peer);
+                    session.adventure_cache = Some(
+                        crate::adventure_session::AdventureSession::from_snapshot(
+                            &prepared.snapshot,
+                            prepared.character.id,
+                            (now / 1000) as i64,
+                        )
                         .map_err(db)?,
-                )
-                .map_err(db)?;
-                session.scene_guild = prepared.scene_guild;
-                session.scene_circle = prepared.scene_circle;
-                session.completion_projection_character = None;
-                for packet in prepared.packets {
-                    writer.write_packet(
-                        MessageKey {
-                            class: packet.class,
-                            opcode: packet.opcode,
-                        },
-                        &packet.body,
-                        packet.compressed,
-                    )?;
+                    );
+                    session.selected = Some(prepared.character);
+                    session.owner_snapshot = Some(prepared.snapshot.clone());
+                    session.roster = prepared.snapshot.characters;
+                    session.options_sent = true;
+                    session.entry_quest_pending = true;
+                    session.guild_circles = prepared.guild_circles;
+                    session.room_runtime = crate::room_loading::RoomRuntime {
+                        phase: "Town".to_owned(),
+                        town: 38,
+                        area: 1,
+                        x: 450,
+                        y: 234,
+                        dir: 5,
+                        backpack_init_sent: true,
+                        in_login_room: true,
+                        pc_room_buff: 1249,
+                        ..Default::default()
+                    };
+                    session.room_runtime.accepted_quests = crate::quests::accepted_ids(
+                        &session
+                            .selected
+                            .as_ref()
+                            .expect("selected entry row")
+                            .state()
+                            .map_err(db)?,
+                    )
+                    .map_err(db)?;
+                    session.scene_guild = prepared.scene_guild;
+                    session.scene_circle = prepared.scene_circle;
+                    session.completion_projection_character = None;
+                    session.rest_cache = crate::town_rest_session::profile(
+                        session.selected.as_ref(),
+                        &session.room_runtime.phase,
+                        session.rest_cache.as_ref(),
+                        services.clock.monotonic_millis()?,
+                        prepared.packets.iter().any(|packet| {
+                            packet.class == 0 && packet.opcode == 2 && !packet.body.is_empty()
+                        }),
+                    )
+                    .map_err(db)?;
+                    for packet in prepared.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
                 }
-            }
-            39 | 43 => {
-                let (Some(row), Some(cache)) =
-                    (session.selected.as_ref(), session.adventure_cache.as_ref())
-                else {
-                    send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
-                    continue;
-                };
-                let context = crate::adventure_session::AdventureCommandContext {
-                    before: row,
-                    runtime: &session.room_runtime,
-                    cache,
-                    now: (now / 1000) as i64,
-                    guild: (session.scene_guild, session.scene_circle),
-                };
-                let result = match services.store.prepare_tutorial_command(
-                    &context,
-                    packet.key.opcode,
-                    &packet.body,
-                ) {
-                    Ok(prepared) => prepared,
-                    Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
+                39 | 43 => {
+                    let (Some(row), Some(cache)) =
+                        (session.selected.as_ref(), session.adventure_cache.as_ref())
+                    else {
                         send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                         continue;
-                    }
-                    Err(error) => return Err(db(error)),
-                };
-                let prepared = result.prepared;
-                session.selected = Some(prepared.character);
-                session.owner_snapshot = Some(prepared.snapshot.clone());
-                session.roster = prepared.snapshot.characters;
-                session.room_runtime = result.runtime;
-                session.adventure_cache = Some(result.adventure);
-                for packet in prepared.packets {
-                    writer.write_packet(
-                        MessageKey {
-                            class: packet.class,
-                            opcode: packet.opcode,
-                        },
+                    };
+                    let context = crate::adventure_session::AdventureCommandContext {
+                        before: row,
+                        runtime: &session.room_runtime,
+                        cache,
+                        now: (now / 1000) as i64,
+                        guild: (session.scene_guild, session.scene_circle),
+                    };
+                    let result = match services.store.prepare_tutorial_command(
+                        &context,
+                        packet.key.opcode,
                         &packet.body,
-                        packet.compressed,
-                    )?;
-                }
-            }
-            40 | 41 => {
-                let Some(row) = session.selected.as_ref().filter(|_| {
-                    crate::tutorial_flags::TUTORIAL_DUNGEONS
-                        .contains(&session.room_runtime.dungeon_id)
-                }) else {
-                    if packet.key.opcode == 41 {
-                        send(&mut writer, 1, 41, &[0, 0, 0])?;
+                    ) {
+                        Ok(prepared) => prepared,
+                        Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
+                            send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                            continue;
+                        }
+                        Err(error) => return Err(db(error)),
+                    };
+                    let prepared = result.prepared;
+                    session.selected = Some(prepared.character);
+                    session.owner_snapshot = Some(prepared.snapshot.clone());
+                    session.roster = prepared.snapshot.characters;
+                    session.room_runtime = result.runtime;
+                    session.adventure_cache = Some(result.adventure);
+                    for packet in prepared.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
                     }
-                    continue;
-                };
-                let result = services.store.prepare_tutorial_life(
-                    row,
-                    &session.room_runtime,
-                    packet.key.opcode,
-                    &packet.body,
-                    (now / 1000) as i64,
-                );
-                let (prepared, runtime) = match result {
-                    Ok(prepared) => prepared,
-                    Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                }
+                40 | 41 => {
+                    let Some(row) = session.selected.as_ref().filter(|_| {
+                        crate::tutorial_flags::TUTORIAL_DUNGEONS
+                            .contains(&session.room_runtime.dungeon_id)
+                    }) else {
                         if packet.key.opcode == 41 {
                             send(&mut writer, 1, 41, &[0, 0, 0])?;
                         }
                         continue;
-                    }
-                    Err(error) => return Err(db(error)),
-                };
-                session.selected = Some(prepared.character);
-                session.owner_snapshot = Some(prepared.snapshot.clone());
-                session.roster = prepared.snapshot.characters;
-                session.room_runtime = runtime;
-                for packet in prepared.packets {
-                    writer.write_packet(
-                        MessageKey {
-                            class: packet.class,
-                            opcode: packet.opcode,
-                        },
-                        &packet.body,
-                        packet.compressed,
-                    )?;
-                }
-            }
-            46 | 117 => {
-                let tutorial = crate::tutorial_flags::TUTORIAL_DUNGEONS
-                    .contains(&session.room_runtime.dungeon_id);
-                if session.selected.is_none() || !tutorial {
-                    if packet.key.opcode == 117 {
-                        let actor = packet.body.get(2..4).map_or([0, 0], |v| [v[0], v[1]]);
-                        send(&mut writer, 0, 115, &[1, 1, actor[0], actor[1]])?;
-                    }
-                    continue;
-                }
-                let row = session.selected.as_ref().expect("selected tutorial");
-                let (prepared, runtime) = services
-                    .store
-                    .prepare_tutorial_finish(
+                    };
+                    let result = services.store.prepare_tutorial_life(
                         row,
                         &session.room_runtime,
                         packet.key.opcode,
                         &packet.body,
-                    )
-                    .map_err(db)?;
-                session.selected = Some(prepared.character);
-                session.owner_snapshot = Some(prepared.snapshot.clone());
-                session.roster = prepared.snapshot.characters;
-                session.room_runtime = runtime;
-                for packet in prepared.packets {
-                    writer.write_packet(
-                        MessageKey {
-                            class: packet.class,
-                            opcode: packet.opcode,
-                        },
-                        &packet.body,
-                        packet.compressed,
-                    )?;
-                }
-            }
-            37 | 42 | 45 => {
-                let Some(row) = session.selected.as_ref() else {
-                    send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
-                    continue;
-                };
-                let prepared = if packet.key.opcode == 37 {
-                    services.store.prepare_room_loading(
-                        row,
-                        &session.room_runtime,
                         (now / 1000) as i64,
-                    )
-                } else if packet.key.opcode == 45 {
-                    services.store.prepare_room_transition(
-                        row,
-                        &session.room_runtime,
-                        &packet.body,
-                        (now / 1000) as i64,
-                    )
-                } else {
-                    services.store.prepare_town_exit_command(
-                        row,
-                        &session.room_runtime,
-                        42,
-                        &packet.body,
-                        (now / 1000) as i64,
-                        (session.scene_guild, session.scene_circle),
-                    )
-                };
-                let (prepared, runtime) = match prepared {
-                    Ok(prepared) => prepared,
-                    Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
-                        send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
-                        continue;
-                    }
-                    Err(error) => return Err(db(error)),
-                };
-                session.room_runtime = runtime;
-                session.selected = Some(prepared.character);
-                session.owner_snapshot = Some(prepared.snapshot.clone());
-                session.roster = prepared.snapshot.characters;
-                for packet in prepared.packets {
-                    writer.write_packet(
-                        MessageKey {
-                            class: packet.class,
-                            opcode: packet.opcode,
-                        },
-                        &packet.body,
-                        packet.compressed,
-                    )?;
-                }
-            }
-            143 => {
-                let valid_flag = packet.body.len() == 6 && packet.body[5] == 1 && {
-                    let flag =
-                        u32::from_le_bytes(packet.body[1..5].try_into().expect("four flag bytes"));
-                    (packet.body[0] == 0 && flag <= 102) || (packet.body[0] == 1 && flag < 16)
-                };
-                if !valid_flag {
-                    send(&mut writer, 1, 143, &[1, 0])?;
-                    continue;
-                }
-                if let Some(row) = session.selected.as_ref() {
-                    let context = crate::tutorial_flags::TutorialContext {
-                        phase: &session.room_runtime.phase,
-                        current_player: true,
-                        dungeon: session.room_runtime.dungeon_id,
-                        room: session.room_runtime.room,
-                    };
-                    if packet.body[0] == 0 {
-                        let flag = packet.body[1];
-                        let potion = context.phase == "Dungeon"
-                            && flag == 38
-                            && crate::tutorial_flags::TUTORIAL_DUNGEONS.contains(&context.dungeon)
-                            && (context.dungeon != 7115 || context.room == 2);
-                        if crate::tutorial_flags::watched_cutscenes(row)
-                            .map_err(db)?
-                            .contains(&flag)
-                            || (potion && row.state().map_err(db)?["tutorial_finished"] == true)
-                        {
-                            send(&mut writer, 1, 143, &[1, 0])?;
+                    );
+                    let (prepared, runtime) = match result {
+                        Ok(prepared) => prepared,
+                        Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                            if packet.key.opcode == 41 {
+                                send(&mut writer, 1, 41, &[0, 0, 0])?;
+                            }
                             continue;
                         }
+                        Err(error) => return Err(db(error)),
+                    };
+                    session.selected = Some(prepared.character);
+                    session.owner_snapshot = Some(prepared.snapshot.clone());
+                    session.roster = prepared.snapshot.characters;
+                    session.room_runtime = runtime;
+                    for packet in prepared.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
                     }
-                    let prepared = match services.store.prepare_tutorial_flags(
-                        row,
-                        &packet.body,
-                        (now / 1000) as i64,
-                        &context,
-                    ) {
+                }
+                46 | 117 => {
+                    let tutorial = crate::tutorial_flags::TUTORIAL_DUNGEONS
+                        .contains(&session.room_runtime.dungeon_id);
+                    if session.selected.is_none() || !tutorial {
+                        if packet.key.opcode == 117 {
+                            let actor = packet.body.get(2..4).map_or([0, 0], |v| [v[0], v[1]]);
+                            send(&mut writer, 0, 115, &[1, 1, actor[0], actor[1]])?;
+                        }
+                        continue;
+                    }
+                    let row = session.selected.as_ref().expect("selected tutorial");
+                    let (prepared, runtime) = services
+                        .store
+                        .prepare_tutorial_finish(
+                            row,
+                            &session.room_runtime,
+                            packet.key.opcode,
+                            &packet.body,
+                        )
+                        .map_err(db)?;
+                    session.selected = Some(prepared.character);
+                    session.owner_snapshot = Some(prepared.snapshot.clone());
+                    session.roster = prepared.snapshot.characters;
+                    session.room_runtime = runtime;
+                    for packet in prepared.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                }
+                37 | 42 | 45 => {
+                    let Some(row) = session.selected.as_ref() else {
+                        send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                        continue;
+                    };
+                    let prepared = if packet.key.opcode == 37 {
+                        services.store.prepare_room_loading(
+                            row,
+                            &session.room_runtime,
+                            (now / 1000) as i64,
+                        )
+                    } else if packet.key.opcode == 45 {
+                        services.store.prepare_room_transition(
+                            row,
+                            &session.room_runtime,
+                            &packet.body,
+                            (now / 1000) as i64,
+                        )
+                    } else {
+                        services.store.prepare_town_exit_command(
+                            row,
+                            &session.room_runtime,
+                            42,
+                            &packet.body,
+                            (now / 1000) as i64,
+                            (session.scene_guild, session.scene_circle),
+                        )
+                    };
+                    let (prepared, runtime) = match prepared {
                         Ok(prepared) => prepared,
-                        Err(StoreError::RevisionConflict) => {
-                            // Account flags do not depend on a character-state
-                            // compare-and-swap. Retry against the current owner
-                            // row without replacing this session's selected row.
-                            if packet.body.len() == 6
-                                && packet.body[0] == 1
-                                && packet.body[5] == 1
-                                && u32::from_le_bytes(
-                                    packet.body[1..5].try_into().expect("four flag bytes"),
-                                ) < 16
+                        Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                            send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                            continue;
+                        }
+                        Err(error) => return Err(db(error)),
+                    };
+                    session.room_runtime = runtime;
+                    session.selected = Some(prepared.character);
+                    session.owner_snapshot = Some(prepared.snapshot.clone());
+                    session.roster = prepared.snapshot.characters;
+                    for packet in prepared.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                }
+                143 => {
+                    let valid_flag = packet.body.len() == 6 && packet.body[5] == 1 && {
+                        let flag = u32::from_le_bytes(
+                            packet.body[1..5].try_into().expect("four flag bytes"),
+                        );
+                        (packet.body[0] == 0 && flag <= 102) || (packet.body[0] == 1 && flag < 16)
+                    };
+                    if !valid_flag {
+                        send(&mut writer, 1, 143, &[1, 0])?;
+                        continue;
+                    }
+                    if let Some(row) = session.selected.as_ref() {
+                        let context = crate::tutorial_flags::TutorialContext {
+                            phase: &session.room_runtime.phase,
+                            current_player: true,
+                            dungeon: session.room_runtime.dungeon_id,
+                            room: session.room_runtime.room,
+                        };
+                        if packet.body[0] == 0 {
+                            let flag = packet.body[1];
+                            let potion = context.phase == "Dungeon"
+                                && flag == 38
+                                && crate::tutorial_flags::TUTORIAL_DUNGEONS
+                                    .contains(&context.dungeon)
+                                && (context.dungeon != 7115 || context.room == 2);
+                            if crate::tutorial_flags::watched_cutscenes(row)
+                                .map_err(db)?
+                                .contains(&flag)
+                                || (potion && row.state().map_err(db)?["tutorial_finished"] == true)
                             {
-                                let fresh = services
-                                    .store
-                                    .characters(&row.account_id)
-                                    .map_err(db)?
-                                    .into_iter()
-                                    .find(|r| r.id == row.id)
-                                    .ok_or_else(|| db(StoreError::InvalidRecord))?;
-                                let retry = services
-                                    .store
-                                    .prepare_tutorial_flags(
-                                        &fresh,
-                                        &packet.body,
-                                        (now / 1000) as i64,
-                                        &context,
-                                    )
-                                    .map_err(db)?;
-                                for packet in retry.packets {
-                                    writer.write_packet(
-                                        MessageKey {
-                                            class: packet.class,
-                                            opcode: packet.opcode,
-                                        },
-                                        &packet.body,
-                                        packet.compressed,
+                                send(&mut writer, 1, 143, &[1, 0])?;
+                                continue;
+                            }
+                        }
+                        let prepared = match services.store.prepare_tutorial_flags(
+                            row,
+                            &packet.body,
+                            (now / 1000) as i64,
+                            &context,
+                        ) {
+                            Ok(prepared) => prepared,
+                            Err(StoreError::RevisionConflict) => {
+                                // Account flags do not depend on a character-state
+                                // compare-and-swap. Retry against the current owner
+                                // row without replacing this session's selected row.
+                                if packet.body.len() == 6
+                                    && packet.body[0] == 1
+                                    && packet.body[5] == 1
+                                    && u32::from_le_bytes(
+                                        packet.body[1..5].try_into().expect("four flag bytes"),
+                                    ) < 16
+                                {
+                                    let fresh = services
+                                        .store
+                                        .characters(&row.account_id)
+                                        .map_err(db)?
+                                        .into_iter()
+                                        .find(|r| r.id == row.id)
+                                        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                                    let retry = services
+                                        .store
+                                        .prepare_tutorial_flags(
+                                            &fresh,
+                                            &packet.body,
+                                            (now / 1000) as i64,
+                                            &context,
+                                        )
+                                        .map_err(db)?;
+                                    for packet in retry.packets {
+                                        writer.write_packet(
+                                            MessageKey {
+                                                class: packet.class,
+                                                opcode: packet.opcode,
+                                            },
+                                            &packet.body,
+                                            packet.compressed,
+                                        )?;
+                                    }
+                                } else {
+                                    let potion = context.phase == "Dungeon"
+                                        && packet.body.as_slice() == [0, 38, 0, 0, 0, 1]
+                                        && crate::tutorial_flags::TUTORIAL_DUNGEONS
+                                            .contains(&context.dungeon)
+                                        && (context.dungeon != 7115 || context.room == 2);
+                                    send(
+                                        &mut writer,
+                                        1,
+                                        143,
+                                        if potion { &[0, 20, 0] } else { &[1, 0] },
                                     )?;
                                 }
-                            } else {
+                                continue;
+                            }
+                            Err(StoreError::Unavailable) if packet.body[0] == 0 => {
                                 let potion = context.phase == "Dungeon"
                                     && packet.body.as_slice() == [0, 38, 0, 0, 0, 1]
                                     && crate::tutorial_flags::TUTORIAL_DUNGEONS
@@ -1004,220 +1190,214 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                     143,
                                     if potion { &[0, 20, 0] } else { &[1, 0] },
                                 )?;
+                                continue;
                             }
-                            continue;
-                        }
-                        Err(StoreError::Unavailable) if packet.body[0] == 0 => {
-                            let potion = context.phase == "Dungeon"
-                                && packet.body.as_slice() == [0, 38, 0, 0, 0, 1]
-                                && crate::tutorial_flags::TUTORIAL_DUNGEONS
-                                    .contains(&context.dungeon)
-                                && (context.dungeon != 7115 || context.room == 2);
-                            send(
-                                &mut writer,
-                                1,
-                                143,
-                                if potion { &[0, 20, 0] } else { &[1, 0] },
+                            Err(error) => return Err(db(error)),
+                        };
+                        session.selected = Some(prepared.character);
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.roster = prepared.snapshot.characters;
+                        for packet in prepared.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
                             )?;
-                            continue;
                         }
-                        Err(error) => return Err(db(error)),
-                    };
-                    session.selected = Some(prepared.character);
-                    session.owner_snapshot = Some(prepared.snapshot.clone());
-                    session.roster = prepared.snapshot.characters;
-                    for packet in prepared.packets {
-                        writer.write_packet(
-                            MessageKey {
-                                class: packet.class,
-                                opcode: packet.opcode,
-                            },
-                            &packet.body,
-                            packet.compressed,
-                        )?;
+                    } else {
+                        send(&mut writer, 1, 143, &[1, 0])?;
                     }
-                } else {
-                    send(&mut writer, 1, 143, &[1, 0])?;
                 }
-            }
-            120 if session.account.is_some() => {
-                if let Some(row) = session.selected.as_ref() {
-                    let context = crate::tutorial_bootstrap::TutorialBootstrapContext {
-                        phase: &session.room_runtime.phase,
-                        current_owner: true,
-                        now: (now / 1000) as i64,
-                        location: crate::tutorial_bootstrap::TutorialLocation {
-                            town: 38,
-                            area: 1,
-                            x: 450,
-                            y: 234,
-                            direction: 5,
-                        },
-                        region: 99,
-                        channel: 14,
-                        legacy_room: true,
-                    };
-                    let (prepared, runtime) = services
-                        .store
-                        .prepare_social_blocks(
-                            row,
-                            &context,
-                            (session.scene_guild, session.scene_circle),
-                        )
-                        .map_err(db)?;
-                    session.selected = Some(prepared.character);
-                    session.owner_snapshot = Some(prepared.snapshot.clone());
-                    session.roster = prepared.snapshot.characters;
-                    if let Some(runtime) = runtime {
-                        session
-                            .room_runtime
-                            .apply_bootstrap(
-                                &runtime,
-                                session.selected.as_ref().expect("selected tutorial row"),
-                                crate::room_session::entered_at_ticks(now).map_err(db)?,
+                120 if session.account.is_some() => {
+                    if let Some(row) = session.selected.as_ref() {
+                        let context = crate::tutorial_bootstrap::TutorialBootstrapContext {
+                            phase: &session.room_runtime.phase,
+                            current_owner: true,
+                            now: (now / 1000) as i64,
+                            location: crate::tutorial_bootstrap::TutorialLocation {
+                                town: 38,
+                                area: 1,
+                                x: 450,
+                                y: 234,
+                                direction: 5,
+                            },
+                            region: 99,
+                            channel: 14,
+                            legacy_room: true,
+                        };
+                        let (prepared, runtime) = services
+                            .store
+                            .prepare_social_blocks(
+                                row,
+                                &context,
+                                (session.scene_guild, session.scene_circle),
                             )
                             .map_err(db)?;
-                    }
-                    for packet in prepared.packets {
-                        writer.write_packet(
-                            MessageKey {
-                                class: packet.class,
-                                opcode: packet.opcode,
-                            },
-                            &packet.body,
-                            packet.compressed,
+                        session.selected = Some(prepared.character);
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.roster = prepared.snapshot.characters;
+                        if let Some(runtime) = runtime {
+                            session
+                                .room_runtime
+                                .apply_bootstrap(
+                                    &runtime,
+                                    session.selected.as_ref().expect("selected tutorial row"),
+                                    crate::room_session::entered_at_ticks(now).map_err(db)?,
+                                )
+                                .map_err(db)?;
+                        }
+                        for packet in prepared.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                    } else if let Some(owner) = session.account.as_deref().filter(|v| !v.is_empty())
+                    {
+                        let snapshot = services.store.account_snapshot(owner).map_err(db)?;
+                        send(
+                            &mut writer,
+                            1,
+                            120,
+                            &crate::social_state::block_list_body(&snapshot.globals, owner)
+                                .map_err(db)?,
                         )?;
                     }
-                } else if let Some(owner) = session.account.as_deref().filter(|v| !v.is_empty()) {
-                    let snapshot = services.store.account_snapshot(owner).map_err(db)?;
+                }
+                1715 if packet.body.len() >= 16 => {
                     send(
                         &mut writer,
                         1,
-                        120,
-                        &crate::social_state::block_list_body(&snapshot.globals, owner)
-                            .map_err(db)?,
+                        1715,
+                        &[1, packet.body[13], packet.body[14], packet.body[15], 0],
                     )?;
-                }
-            }
-            1715 if packet.body.len() >= 16 => {
-                send(
-                    &mut writer,
-                    1,
-                    1715,
-                    &[1, packet.body[13], packet.body[14], packet.body[15], 0],
-                )?;
-                if session.entry_quest_pending
-                    && session.room_runtime.phase == "Town"
-                    && let Some(row) = session.selected.as_ref()
-                {
-                    let catalog = crate::quests::NativeQuestCatalog::pinned().map_err(db)?;
-                    let events = BTreeSet::new();
-                    let environment = crate::quests::QuestEnvironment {
-                        visible_events: &events,
-                        sanctuary_week: -1,
-                    };
-                    let snapshot = services
-                        .store
-                        .account_snapshot(&row.account_id)
-                        .map_err(db)?;
-                    let quest_row =
-                        crate::inventory::runtime_row(&snapshot, row, (now / 1000) as i64)
-                            .map_err(db)?;
-                    let view = catalog.entry_view(&quest_row, &environment).map_err(db)?;
-                    let progress = crate::quest_progress::NativeQuestProgressView::new(
-                        &quest_row,
-                        catalog,
-                        crate::quest_progress::NativeQuestProgressCatalog::pinned().map_err(db)?,
-                        (now / 1000) as i64,
-                    )
-                    .map_err(db)?;
-                    send(&mut writer, 0, 561, &progress.active561().map_err(db)?)?;
-                    writer.write_packet(
-                        MessageKey {
-                            class: 0,
-                            opcode: 342,
-                        },
-                        &catalog.completed342_body(row).map_err(db)?,
-                        true,
-                    )?;
-                    send(&mut writer, 0, 21, view.available_quest21())?;
-                    send(&mut writer, 0, 1370, &u32::from(row.level).to_le_bytes())?;
-                    // Source RestoreCollectBoxes sends all twelve grids after
-                    // task sync, with the selected default theme (12) last.
-                    // Pristine admission has no personal/shared box entries.
-                    for group in 1..=12 {
-                        send(
-                            &mut writer,
-                            0,
-                            1018,
-                            &[group, u8::from(group == 12), 0, 0, 0, 0, 1, 0],
-                        )?;
-                    }
-                    session.entry_quest_pending = false;
-                }
-            }
-            7 if session.account.is_some() => {
-                services
-                    .online
-                    .lock()
-                    .map_err(|_| io::Error::other("online session lock"))?
-                    .retain(|_, owner| *owner != peer);
-                session.selected = None;
-                session.adventure_cache = None;
-                session.room_runtime = crate::room_loading::RoomRuntime {
-                    phase: "Roster".to_owned(),
-                    ..Default::default()
-                };
-                session.completion_projection_character = None;
-                session.entry_quest_pending = false;
-                send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
-                publish_roster(&mut writer, &mut session, services, now)?;
-            }
-            684 => {
-                let name = packet
-                    .body
-                    .get(..4)
-                    .and_then(|v| <[u8; 4]>::try_from(v).ok())
-                    .and_then(|v| {
-                        packet
-                            .body
-                            .get(4..4usize.checked_add(u32::from_le_bytes(v) as usize)?)
-                    })
-                    .and_then(|raw| NativeEncodedRoleName::new(profile().ok()?, raw).ok());
-                let allowed = if session.account.is_some() {
-                    if let Some(name) = name {
-                        services
+                    if session.entry_quest_pending
+                        && session.room_runtime.phase == "Town"
+                        && let Some(row) = session.selected.as_ref()
+                    {
+                        let catalog = crate::quests::NativeQuestCatalog::pinned().map_err(db)?;
+                        let events = BTreeSet::new();
+                        let environment = crate::quests::QuestEnvironment {
+                            visible_events: &events,
+                            sanctuary_week: -1,
+                        };
+                        let snapshot = services
                             .store
-                            .character_name_available(&name, (now / 1000) as i64)
-                            .map_err(db)?
+                            .account_snapshot(&row.account_id)
+                            .map_err(db)?;
+                        let quest_row =
+                            crate::inventory::runtime_row(&snapshot, row, (now / 1000) as i64)
+                                .map_err(db)?;
+                        let view = catalog.entry_view(&quest_row, &environment).map_err(db)?;
+                        let progress = crate::quest_progress::NativeQuestProgressView::new(
+                            &quest_row,
+                            catalog,
+                            crate::quest_progress::NativeQuestProgressCatalog::pinned()
+                                .map_err(db)?,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        send(&mut writer, 0, 561, &progress.active561().map_err(db)?)?;
+                        writer.write_packet(
+                            MessageKey {
+                                class: 0,
+                                opcode: 342,
+                            },
+                            &catalog.completed342_body(row).map_err(db)?,
+                            true,
+                        )?;
+                        send(&mut writer, 0, 21, view.available_quest21())?;
+                        send(&mut writer, 0, 1370, &u32::from(row.level).to_le_bytes())?;
+                        // Source RestoreCollectBoxes sends all twelve grids after
+                        // task sync, with the selected default theme (12) last.
+                        // Pristine admission has no personal/shared box entries.
+                        for group in 1..=12 {
+                            send(
+                                &mut writer,
+                                0,
+                                1018,
+                                &[group, u8::from(group == 12), 0, 0, 0, 0, 1, 0],
+                            )?;
+                        }
+                        session.entry_quest_pending = false;
+                    }
+                }
+                7 if session.account.is_some() => {
+                    let old_ids = registered_rest_ids(&session, services)?;
+                    session.selected = None;
+                    leave_rest_ids(&mut session, services, &old_ids)?;
+                    services
+                        .online
+                        .lock()
+                        .map_err(|_| io::Error::other("online session lock"))?
+                        .retain(|_, owner| *owner != peer);
+                    session.selected = None;
+                    session.adventure_cache = None;
+                    session.room_runtime = crate::room_loading::RoomRuntime {
+                        phase: "Roster".to_owned(),
+                        ..Default::default()
+                    };
+                    session.completion_projection_character = None;
+                    session.entry_quest_pending = false;
+                    send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
+                    publish_roster(&mut writer, &mut session, services, now)?;
+                }
+                684 => {
+                    let name = packet
+                        .body
+                        .get(..4)
+                        .and_then(|v| <[u8; 4]>::try_from(v).ok())
+                        .and_then(|v| {
+                            packet
+                                .body
+                                .get(4..4usize.checked_add(u32::from_le_bytes(v) as usize)?)
+                        })
+                        .and_then(|raw| NativeEncodedRoleName::new(profile().ok()?, raw).ok());
+                    let allowed = if session.account.is_some() {
+                        if let Some(name) = name {
+                            services
+                                .store
+                                .character_name_available(&name, (now / 1000) as i64)
+                                .map_err(db)?
+                        } else {
+                            false
+                        }
                     } else {
                         false
-                    }
-                } else {
-                    false
-                };
-                send(&mut writer, 1, 684, if allowed { &[1] } else { &[0, 1, 0] })?;
+                    };
+                    send(&mut writer, 1, 684, if allowed { &[1] } else { &[0, 1, 0] })?;
+                }
+                637 => {
+                    send(
+                        &mut writer,
+                        1,
+                        637,
+                        if session.account.is_some() && packet.body.is_empty() {
+                            &[1, 0]
+                        } else {
+                            &[0, 1, 0]
+                        },
+                    )?;
+                }
+                3 => {
+                    send(&mut writer, 1, 3, &[1, 0, 0, 0, 0])?;
+                    break;
+                }
+                _ => {}
             }
-            637 => {
-                send(
-                    &mut writer,
-                    1,
-                    637,
-                    if session.account.is_some() && packet.body.is_empty() {
-                        &[1, 0]
-                    } else {
-                        &[0, 1, 0]
-                    },
-                )?;
-            }
-            3 => {
-                send(&mut writer, 1, 3, &[1, 0, 0, 0, 0])?;
-                break;
-            }
-            _ => {}
         }
-    }
-    Ok(())
+        Ok(())
+    })();
+    let cleanup = registered_rest_ids(&session, services)
+        .and_then(|ids| leave_rest_ids(&mut session, services, &ids));
+    result.and(cleanup)
 }
 
 fn publish_roster(
