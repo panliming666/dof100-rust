@@ -31,6 +31,9 @@ pub struct SelectionPacketContext {
 pub struct SelectionPacketView<'a> {
     pub snapshot: &'a NativeAccountSnapshot,
     pub row: &'a CharacterRecord,
+    /// Guild scene getters resolve leaders and members across accounts, not
+    /// just the selected account. Keep account-only projections separate.
+    pub guild_roster: &'a [CharacterRecord],
 }
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
@@ -101,10 +104,21 @@ fn guild(
     view: SelectionPacketView<'_>,
     context: SelectionPacketContext,
 ) -> Result<NativeGuildEntry, StoreError> {
+    let mut roster = view.guild_roster.to_vec();
+    for role in &view.snapshot.characters {
+        if let Some(existing) = roster
+            .iter_mut()
+            .find(|r| r.id == role.id && r.account_id == role.account_id)
+        {
+            *existing = role.clone();
+        } else {
+            roster.push(role.clone());
+        }
+    }
     NativeGuildEntry::prepare(
         &view.snapshot.globals,
         view.row,
-        &view.snapshot.characters,
+        &roster,
         context.now,
         &GuildRuntime::default(),
     )
@@ -163,6 +177,7 @@ pub fn select_burst(
     let view = SelectionPacketView {
         snapshot: &snapshot,
         row: &row,
+        guild_roster: view.guild_roster,
     };
     let row = view.row;
     let snapshot = view.snapshot;
@@ -300,6 +315,7 @@ pub fn town_area(
     let view = SelectionPacketView {
         snapshot: &snapshot,
         row: &row,
+        guild_roster: view.guild_roster,
     };
     let location = source_getter_selection_bodies(view.row, context.now, context.legacy_room)?;
     Ok(vec![
@@ -318,6 +334,7 @@ pub fn adventure_login(
     let view = SelectionPacketView {
         snapshot: &snapshot,
         row: &row,
+        guild_roster: view.guild_roster,
     };
     let account = normalized_account(
         view.snapshot
@@ -363,6 +380,7 @@ pub fn adventure_login_cached(
     let view = SelectionPacketView {
         snapshot: &snapshot,
         row: &row,
+        guild_roster: view.guild_roster,
     };
     let account = normalized_account(
         snapshot
@@ -424,6 +442,7 @@ pub fn town_details(
     let view = SelectionPacketView {
         snapshot: &snapshot,
         row: &row,
+        guild_roster: view.guild_roster,
     };
     let mut out = vec![
         packet(13, TownLiteral::ItemHead13.body()),
@@ -459,6 +478,7 @@ pub fn after_mail(
     let view = SelectionPacketView {
         snapshot: &snapshot,
         row: &row,
+        guild_roster: view.guild_roster,
     };
     let entry = guild(view, context)?;
     let full = source_entry_packets_with_switch_guild(
@@ -509,6 +529,7 @@ pub fn tail_part(
     let view = SelectionPacketView {
         snapshot: &snapshot,
         row: &row,
+        guild_roster: view.guild_roster,
     };
     if let SelectionTailPart::BeforeArad = part {
         // These sends precede InitializeArad's save. Do not build future Arad
