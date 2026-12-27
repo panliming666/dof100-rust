@@ -38,6 +38,17 @@ pub(crate) fn plain_shop_denial() -> Outcome {
         denial: vec![packet(1, 21, vec![0, 4, 0])],
     }
 }
+pub(crate) fn shop_feedback_denial(text: &str) -> Result<Outcome, StoreError> {
+    let mut outcome = plain_shop_denial();
+    for short in [false, true] {
+        outcome.denial.push(packet(
+            0,
+            488,
+            crate::town_entry::activity_body(text, short)?,
+        ));
+    }
+    Ok(outcome)
+}
 pub(crate) fn shop_receipt(
     saved: PreparedSessionCommand,
     before: CharacterRecord,
