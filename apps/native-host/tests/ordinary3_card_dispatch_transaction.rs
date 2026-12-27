@@ -1718,6 +1718,86 @@ mod host_tcp {
         dungeon_minimum_level(7, 11, "DungeonSevenLow");
         run_source_dungeon_base(7, 52, 7);
     }
+    #[test]
+    #[ignore = "actual min-level, rejected SQL entry and card retry then complete dungeon8 real TCP/MySQL; Actions only"]
+    fn actual_source_dungeon_eight_complete_tcp() {
+        dungeon_minimum_level(8, 13, "DungeonEightLow");
+        dungeon_eight_loot_tapes();
+        run_source_dungeon_base(8, 61, 7);
+    }
+    fn dungeon_eight_loot_tapes() {
+        use dof100_native_host::ordinary3_combat::{LootContext, roll_loot};
+        struct Tape<'a> {
+            calls: &'a [Value],
+            at: usize,
+        }
+        impl LootRandom for Tape<'_> {
+            fn draw(&mut self, kind: DrawKind, min: i64, max: i64) -> Result<i64, StoreError> {
+                let row = &self.calls[self.at];
+                self.at += 1;
+                assert_eq!(row["Method"], kind.name());
+                assert_eq!(row["Min"], min);
+                assert_eq!(row["Max"], max);
+                Ok(row["Value"].as_i64().unwrap())
+            }
+        }
+        let source = source();
+        let tapes = &source["Game"]["OrdinaryThreeCardNetwork"]["DungeonEight"]["LootTapes"];
+        let metadata: Value =
+            serde_json::from_slice(dof100_native_host::ordinary_catalog::DUNGEON8).unwrap();
+        let cases = tapes["Cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 61 * 3);
+        let mut witnessed = std::collections::BTreeSet::new();
+        let mut draws = 0;
+        for case in cases {
+            let map = case["Map"].as_u64().unwrap();
+            let actor = case["Actor"].as_u64().unwrap();
+            assert!(witnessed.insert((map, actor, case["Mode"].as_u64().unwrap())));
+            let actual_actor = metadata["Maps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["Map"] == map)
+                .unwrap()["Actors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["Id"] == actor)
+                .unwrap();
+            assert_eq!(actual_actor["Level"], case["Level"]);
+            assert_eq!(actual_actor["Kind"], case["Kind"]);
+            assert_eq!(actual_actor["Code"], case["Monster"]);
+            let mut tape = Tape {
+                calls: case["Calls"].as_array().unwrap(),
+                at: 0,
+            };
+            let result = roll_loot(
+                &LootContext {
+                    level: case["Level"].as_i64().unwrap() as i32,
+                    kind: case["Kind"].as_i64().unwrap() as i32,
+                    difficulty: 0,
+                    members: 1,
+                    monster: case["Monster"].as_u64().unwrap() as u32,
+                    allow_items: true,
+                    equipment_percent: tapes["Equipment"].as_i64().unwrap() as i32,
+                    world_percent: tapes["World"].as_i64().unwrap() as i32,
+                },
+                &mut tape,
+            )
+            .unwrap();
+            assert_eq!(
+                serde_json::to_value(result).unwrap(),
+                case["Loot"],
+                "source map={map} actor={actor}"
+            );
+            assert_eq!(tape.at, tape.calls.len());
+            draws += tape.at;
+        }
+        println!(
+            "NATIVE_ORDINARY_DUNGEON8_LOOT_SOURCE_PASS cases={} exact-draws={draws}",
+            cases.len()
+        );
+    }
     fn run_source_dungeon_base(dungeon: u32, expected_kills: i64, expected_rooms: usize) {
         let source = source();
         let game = &source["Game"];
@@ -1725,6 +1805,7 @@ mod host_tcp {
             5 => "DungeonFive",
             6 => "DungeonSix",
             7 => "DungeonSeven",
+            8 => "DungeonEight",
             _ => panic!("unexpected source base route"),
         }];
         assert_eq!(family["OnEntryCandidates"], json!([]));
@@ -1765,7 +1846,8 @@ mod host_tcp {
                 .filter(|row| row["Dungeon"] != 3
                     && row["Dungeon"] != 5
                     && row["Dungeon"] != 6
-                    && row["Dungeon"] != 7)
+                    && row["Dungeon"] != 7
+                    && row["Dungeon"] != 8)
                 .all(
                     |row| !dof100_native_host::ordinary_catalog::native_ordinary(
                         row["Dungeon"].as_u64().unwrap() as u32
@@ -1826,19 +1908,27 @@ mod host_tcp {
         let mut current_map = 0;
         let mut sql_fault_attempts = 0;
         let mut pickup_fault_attempts = 0;
+        let mut card_fault_attempts = 0;
         for step in steps.iter().skip(3) {
             let op = step["Opcode"].as_u64().unwrap() as u16;
             let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
             let name = step["Name"].as_str().unwrap();
             let before = read_row(&mut db, id);
             let rev_before = store.account_snapshot(&account.id).unwrap().revision;
-            let frames = if name == "entry-sql-rejected" {
+            let frames = if matches!(name, "entry-sql-rejected" | "free-card-sql-rejected") {
+                let before_document = document(&mut db);
                 let mut probe = IdleProbe::new();
                 probe.enable();
                 let frames = peer.command(op, &body);
-                sql_fault_attempts = probe.attempts();
-                assert_eq!(sql_fault_attempts, 1);
+                let attempts = probe.attempts();
+                assert_eq!(attempts, 1);
+                if name == "entry-sql-rejected" {
+                    sql_fault_attempts = attempts;
+                } else {
+                    card_fault_attempts = attempts;
+                }
                 drop(probe);
+                assert_eq!(document(&mut db), before_document);
                 frames
             } else {
                 peer.command(op, &body)
@@ -2033,6 +2123,14 @@ mod host_tcp {
                     assert_eq!(before, after);
                 }
                 (69, "scroll") | (70, "card-layout") => assert_eq!(require(&frames, 1, op)[0], 1),
+                (71, "free-card-sql-rejected") => {
+                    assert_eq!(require(&frames, 1, 71), require(&source_frames, 1, 71));
+                    assert_eq!(before, after);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev_before
+                    );
+                }
                 (71, "free-card") => {
                     let (free, amount) = frozen.unwrap();
                     assert_eq!(require(&frames, 1, 71)[0], 1);
@@ -2047,7 +2145,7 @@ mod host_tcp {
                     assert_eq!(require(&frames, 0, 23), require(&source_frames, 0, 23));
                     assert_eq!(gold(&after), gold(&before));
                 }
-                _ => panic!("unhandled dungeon5 Source command C{op}:{name}"),
+                _ => panic!("unhandled ordinary Source command C{op}:{name}"),
             }
         }
         let pickup = &family["Pickups"][0];
@@ -2083,10 +2181,14 @@ mod host_tcp {
             pickup_fault_attempts,
             family["PickupFaultAttempts"].as_u64().unwrap()
         );
+        assert_eq!(
+            card_fault_attempts,
+            family["CardFaultAttempts"].as_u64().unwrap()
+        );
         drop(peer);
         host.stop();
         println!(
-            "NATIVE_ORDINARY_DUNGEON{dungeon}_TCP_PASS directory={} kills={kills} rooms={} actual-pickup=true fixed-normal=true paid-fatigue=1 repeat-kill=true repeat-clear=true repeat-card=true exit-original-position=true entry-sql-fault-attempts={sql_fault_attempts} pickup-sql-fault-attempts={pickup_fault_attempts}",
+            "NATIVE_ORDINARY_DUNGEON{dungeon}_TCP_PASS directory={} kills={kills} rooms={} actual-pickup=true fixed-normal=true paid-fatigue=1 repeat-kill=true repeat-clear=true repeat-card=true exit-original-position=true entry-sql-fault-attempts={sql_fault_attempts} pickup-sql-fault-attempts={pickup_fault_attempts} card-sql-fault-attempts={card_fault_attempts}",
             entries.len(),
             visited.len()
         );

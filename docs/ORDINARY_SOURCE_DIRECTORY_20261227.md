@@ -12,3 +12,6 @@ C# 固定 68d38fbd5e2a26e6cbef6a500325a27299ddac1f。独立原源 metadata Actio
 
 ## 地牢7基础路线第三条扩展
 原 Source metadata Actions 52114031190，artifact 17978106254 ZIP SHA256 f5be1544f7aa0683a74c6dc227ec2c4a1135397ea371cf20f0bbfad1740bd3eb 已实际下载验证；原目录/地牢5/地牢6全部哈希不变。ordinary7-source-catalog.json SHA256 b384e326e1c9f754cbd0fdc6371a15df65784e5ae35afd10a2c10e53759b521d。源7房52怪Lv13，357装备、6 stack、6世界材料，4独立卡来源、2书来源（boss15同时有独立掉落和书，两次独立判定）。Gate2；Lv11、固定Normal、入场疲劳1；右侧起点向左上boss，必经不同分支重访。以原始文件直接注册 AdditionalBase，复用既有全部阶段，无其他目录玩法解锁。验收使用Lv10拒绝、Lv11真实入场，独立真实 SQL world trigger 先拒绝入场并随后重试、再拒绝一个实际随机掉落的首次 C43 并保留地面与完整资产/回执，之后同键重试和再次重复；其余实际全房逐杀、拾取、结算、免费翻牌、退出原落点。仍仅普通3/5/6/7基础路线。
+
+## 地牢8基础路线第四条扩展
+原 Source metadata Actions 52115674015，artifact 17977779847 ZIP SHA256 cf3abc39d82ba0e3b6d102e087dcab256183d538e9daf823cd3251ae35831d2f，实际下载验证；原目录与地牢5/6/7原始哈希均不变。ordinary8-source-catalog.json SHA256 79572c1b0e4e36dbfee201a1774ff99562f5e94ca7336d6328582dc3c5e18011。源7房61怪Lv15，422装备、8 stack、6世界材料、3独立卡/2书来源（boss22有两独立判定）。Gate2；最低13级、固定Normal、入场1疲劳。原布局从左中出发经支间重访到右上boss；登记唯一 AdditionalBase，沿用原阶段。实际Lv12拒绝、Lv13入场与真实SQL失败重试、全房逐杀、实际拾取和重复、C46/69/70翻牌准备；C71首次资产SQL失败要求原35字节拒绝、冻结奖和角色/文档不变，随后同tile成功只授予一次、回原落点。额外从原实际61个placement分别导出min/max/seeded的完整原掉落provider调用和结构化结果，Rust逐调用重放而非把Source wire当生产掉落。只新增地牢8基础无剧情路线，未开放其他目录。

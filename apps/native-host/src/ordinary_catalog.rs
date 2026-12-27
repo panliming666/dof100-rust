@@ -11,6 +11,8 @@ pub const DUNGEON6: &[u8] =
     include_bytes!("../resources/native-entry/ordinary6-source-catalog.json");
 pub const DUNGEON7: &[u8] =
     include_bytes!("../resources/native-entry/ordinary7-source-catalog.json");
+pub const DUNGEON8: &[u8] =
+    include_bytes!("../resources/native-entry/ordinary8-source-catalog.json");
 pub const DIRECTORY: &[u8] =
     include_bytes!("../resources/native-entry/ordinary-source-directory.json");
 
@@ -21,7 +23,7 @@ pub struct AdditionalBase {
     pub monster_level: u8,
     pub metadata: &'static [u8],
 }
-pub const ADDITIONAL_COUNT: usize = 3;
+pub const ADDITIONAL_COUNT: usize = 4;
 const ADDITIONAL: [AdditionalBase; ADDITIONAL_COUNT] = [
     AdditionalBase {
         dungeon: 5,
@@ -37,6 +39,11 @@ const ADDITIONAL: [AdditionalBase; ADDITIONAL_COUNT] = [
         dungeon: 7,
         monster_level: 13,
         metadata: DUNGEON7,
+    },
+    AdditionalBase {
+        dungeon: 8,
+        monster_level: 15,
+        metadata: DUNGEON8,
     },
 ];
 pub fn additional(dungeon: u32) -> Option<(usize, &'static AdditionalBase)> {
