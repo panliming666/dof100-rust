@@ -110,11 +110,24 @@ pub use crate::selection_switch::{source_selected_physical, source_selected_runt
 /// Compare literal StateJson as well: source CAS uses record/string equality.
 /// A physical cached row must not be projected with a newer pool to make an
 /// older session appear current. The host retains its legacy path on failure.
+/// Source's hidden FixedMaterialRevision is not serialized in CharRow. Until
+/// the host retains that session token, only its null-view pool is provable.
 pub fn validate_requested_roster(
     snapshot: &NativeAccountSnapshot,
     requested: &CharacterRecord,
 ) -> Result<(), StoreError> {
     if requested.account_id != snapshot.account.id {
+        return Err(StoreError::RevisionConflict);
+    }
+    if let Some(pool) = snapshot
+        .globals
+        .get("AccountFixedMaterials")
+        .and_then(|pools| pools.get(&requested.account_id))
+        && (pool["Revision"].as_i64() != Some(0)
+            || !pool["Counts"].as_array().is_some_and(|counts| {
+                counts.len() == 12 && counts.iter().all(|count| count.as_i64() == Some(0))
+            }))
+    {
         return Err(StoreError::RevisionConflict);
     }
     let physical = snapshot
