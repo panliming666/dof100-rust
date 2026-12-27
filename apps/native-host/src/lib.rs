@@ -120,3 +120,5 @@ pub(crate) mod terranium_purchase;
 pub(crate) mod gathering_ron;
 
 pub(crate) mod seria_gold_shop;
+
+pub(crate) mod wedding_priest_shop;
