@@ -15,3 +15,7 @@
 成功 C72 返回通过观察原输出流在 `[1,1,...]` 回执实际写出时捕获检查点，原 dispatcher 继续执行 C42。Frames 是该检查点的完整前缀，TailFrames 与 Final 保留后续全部回城输出和最终角色、世界、会话、卡牌及双文档视图。Source 行为未截断、未替换。
 
 独立 Actions 专项：`ordinary3_cards::actual_csharp_ordinary_three_card_choice_timeout_and_exit_free`，输出 `RUST_ORDINARY3_CARD_FLOW_SOURCE_PASS`；源标记 `CSHARP_ORDINARY3_CARD_FLOW_SOURCE_PASS`。禁止本地测试。
+
+后续 `NativeOrdinaryThreeCardCycleOracle.Read` 导出 `Game.OrdinaryThreeCardCycle`：两个档案分别使用正常装备格和满装备格，每档案在同一个源 GameServer/GameSession 上真实完成两次六房清图（总 128 次有效击杀）。每次走原 C46/C70/C71/重复 C71/付费 C71/C72→完整 C42→C1715→下一次 C16。满包保留原免费邮寄成功和付费无邮寄回退失败，不把失败替换为成功输入。
+
+专项 `actual_csharp_ordinary_three_two_entries_preserve_card_receipt_boundaries` 对 16 条 C71/C72 比较完整包、角色、世界、统一会话、卡牌、缓存/持久邮件文档，并验证实际 C16 卡牌重置、旧收据保留、下次入场时间不同，以及回城和就绪保持旧轮次直到下一次 C16。输出 `RUST_ORDINARY3_CARD_CYCLE_SOURCE_PASS`；源标记 `CSHARP_ORDINARY3_CARD_CYCLE_SOURCE_PASS`。这仍是纯计划对真实源检查点的校验，实际 Rust TCP 连续线路由主 agent 另行接线和验证。

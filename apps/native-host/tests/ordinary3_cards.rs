@@ -322,3 +322,147 @@ fn actual_csharp_ordinary_three_free_paid_cards_and_mail_partial_saves() {
         cases.len()
     );
 }
+
+#[test]
+#[ignore = "two original six-room clears on one selected session, return and next entry; GitHub Actions only"]
+fn actual_csharp_ordinary_three_two_entries_preserve_card_receipt_boundaries() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = source["Game"]["OrdinaryThreeCardCycle"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 2);
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let mut commands = 0;
+    let mut kills = 0;
+    for family in cases {
+        let entries = family["Entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        let mut previous_ticks = None;
+        let mut previous_receipts = Value::Null;
+        let mut previous_card = None;
+        for entry in entries {
+            kills += entry["Killed"].as_u64().unwrap();
+            assert_eq!(entry["Killed"], 32);
+            let selection: OrdinaryCardState =
+                serde_json::from_value(entry["AfterSelection"]["Cards"].clone()).unwrap();
+            assert_eq!(
+                selection,
+                OrdinaryCardState::default(),
+                "C16 resets the new card round"
+            );
+            let ticks = entry["AfterSelection"]["Runtime"]["DungeonEnteredAtTicks"]
+                .as_i64()
+                .unwrap();
+            if let Some(old) = previous_ticks {
+                assert_ne!(ticks, old, "new receipt uses the actual new entry time");
+            }
+            previous_ticks = Some(ticks);
+            if let Some(old) = previous_card {
+                let before: OrdinaryCardState =
+                    serde_json::from_value(entry["BeforeEntry"]["Cards"].clone()).unwrap();
+                assert_eq!(
+                    before, old,
+                    "return and readiness preserve the previous frozen card state until C16"
+                );
+            }
+            let selected: CharacterRecord =
+                serde_json::from_value(entry["AfterSelection"]["PhysicalRow"].clone()).unwrap();
+            let selected_state = selected.state().unwrap();
+            assert_eq!(
+                selected_state
+                    .get("dungeon_reward_receipts")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                previous_receipts,
+                "C16 retains already-issued reward receipts"
+            );
+            for case in entry["Commands"].as_array().unwrap() {
+                assert!(
+                    case["Exception"].is_null(),
+                    "original continuous command {} {}",
+                    family["Name"],
+                    case["Exception"]
+                );
+                let before = &case["Before"];
+                let after = &case["After"];
+                let row: CharacterRecord = serde_json::from_value(before["Row"].clone()).unwrap();
+                let physical: CharacterRecord =
+                    serde_json::from_value(before["PhysicalRow"].clone()).unwrap();
+                let expected: CharacterRecord =
+                    serde_json::from_value(after["Row"].clone()).unwrap();
+                let expected_physical: CharacterRecord =
+                    serde_json::from_value(after["PhysicalRow"].clone()).unwrap();
+                let runtime: RoomRuntime =
+                    serde_json::from_value(before["Runtime"].clone()).unwrap();
+                let cards: OrdinaryCardState =
+                    serde_json::from_value(before["Cards"].clone()).unwrap();
+                let expected_runtime: RoomRuntime =
+                    serde_json::from_value(after["Runtime"].clone()).unwrap();
+                let expected_cards: OrdinaryCardState =
+                    serde_json::from_value(after["Cards"].clone()).unwrap();
+                let snapshot = NativeAccountSnapshot {
+                    revision: 0,
+                    account: account.clone(),
+                    characters: vec![physical],
+                    globals: before["World"].clone(),
+                };
+                let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+                let frames = case["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                    .collect::<Vec<_>>();
+                let mut example = None;
+                let matched=(case["Now"].as_i64().unwrap()..=case["ClockAfter"].as_i64().unwrap()).any(|now|{
+                    let context=CardClaimContext{runtime:&runtime,cards:&cards,current_owner:case["CurrentOwner"].as_bool().unwrap(),now,now_ticks:case["NowTicks"].as_i64().unwrap(),mailbox:document(&before["Cache"]),persisted_mailbox:document(&before["Mailbox"]),asset_store_ok:true,reserve_store_ok:true,mail_store_ok:true,confirm_store_ok:true};
+                    let grant=if case["Opcode"]==71{plan71(&snapshot,&row,&body,&context).unwrap()}else{let mut random=FreeChoice{card:0,available:vec![0,1,2,3],calls:0};let plan=ordinary3_cards::plan72(&snapshot,&row,&body,&context,&mut random).unwrap();assert_eq!(random.calls,0,"previous C71 already claimed this run");assert!(plan.town_exit_requested);plan.grant};
+                    let packets=grant.packets.iter().zip(&frames).map(|(p,f)|encode_native_server_packet(MessageKey{class:p.class,opcode:p.opcode},u16::from_le_bytes(f[11..13].try_into().unwrap()),&p.body,p.compressed).unwrap()).collect::<Vec<_>>();
+                    let same=grant.character.state().unwrap()==expected.state().unwrap()&&grant.stored_character.state().unwrap()==expected_physical.state().unwrap()&&grant.globals==after["World"]&&grant.runtime==expected_runtime&&grant.cards==expected_cards&&grant.persisted_document.clone().unwrap_or(Value::Null)==after["Mailbox"]&&grant.runtime_document.clone().unwrap_or(Value::Null)==after["Cache"]&&grant.packets.len()==frames.len()&&packets==frames;
+                    if example.is_none(){example=Some(serde_json::json!({"row":grant.character,"physical":grant.stored_character,"world":grant.globals,"runtime":grant.runtime,"cards":grant.cards,"mailbox":grant.persisted_document,"cache":grant.runtime_document,"packets":packets}));}same
+                });
+                assert!(
+                    matched,
+                    "complete continuous card command {}/{} expected={} frames={frames:?} sample={example:?}",
+                    family["Name"], case["Name"], after
+                );
+                if case["Opcode"] == 72 {
+                    assert!(!case["TailFrames"].as_array().unwrap().is_empty());
+                    assert_eq!(case["Final"]["Runtime"]["Phase"], "Town");
+                }
+                commands += 1;
+            }
+            let town_card: OrdinaryCardState =
+                serde_json::from_value(entry["Town"]["Cards"].clone()).unwrap();
+            let ready_card: OrdinaryCardState =
+                serde_json::from_value(entry["AfterReady"]["Cards"].clone()).unwrap();
+            assert_eq!(
+                town_card, ready_card,
+                "C1715 readiness leaves the old card state intact"
+            );
+            previous_card = Some(ready_card);
+            let stored: CharacterRecord =
+                serde_json::from_value(entry["AfterReady"]["PhysicalRow"].clone()).unwrap();
+            let state = stored.state().unwrap();
+            previous_receipts = state["dungeon_reward_receipts"].clone();
+            assert!(previous_receipts.get(format!("card:{ticks}")).is_some());
+            assert!(
+                state.get("pending_story_card_mail").is_none(),
+                "each original mail reservation was confirmed"
+            );
+        }
+        let expected = if family["Variant"] == 0 { 4 } else { 2 };
+        assert_eq!(
+            previous_receipts.as_object().unwrap().len(),
+            expected,
+            "normal bag gets free+paid per entry; full bag only receives free mail"
+        );
+    }
+    assert_eq!((commands, kills), (16, 128));
+    println!(
+        "RUST_ORDINARY3_CARD_CYCLE_SOURCE_PASS families=2 entries=4 commands=16 original-kills=128 receipt-boundaries=source"
+    );
+}

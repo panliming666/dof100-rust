@@ -10,7 +10,7 @@ internal static class NativeOrdinaryThreeCardFlowOracle
     internal const int Count=24;
     // Observe the actual successful C72 write before the source's goto C42.
     // The original dispatcher continues normally and its complete tail is kept.
-    private sealed class CheckpointStream:MemoryStream {
+    internal sealed class CheckpointStream:MemoryStream {
         internal Action<byte[]>? Frame;
         internal readonly List<byte[]> Seen=new();
         private int scanned;
