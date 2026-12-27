@@ -74,6 +74,7 @@ impl NativeMysqlStore {
             &plan.next,
             &expected.globals,
             plan.attempted,
+            false,
         )
     }
 
@@ -92,7 +93,63 @@ impl NativeMysqlStore {
             .find(|row| row.id == next.id)
             .ok_or(StoreError::InvalidRecord)?;
         let result =
-            self.save_native_world_stage_inner(expected, before, next, globals, attempted)?;
+            self.save_native_world_stage_inner(expected, before, next, globals, attempted, false)?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
+    /// ReceiveMail's character receipt and shared account Cera are one
+    /// SaveFile boundary. The mailbox document is deliberately independent.
+    pub fn save_mail_wallet_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        cera_credit: i64,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        let old_state = before.state()?;
+        let new_state = next.state()?;
+        let mut globals = expected.globals.clone();
+        if cera_credit < 0 {
+            return Err(StoreError::InvalidRecord);
+        }
+        if cera_credit > 0 {
+            let amount = old_state["cera"]
+                .as_i64()
+                .filter(|v| (0..=i64::from(i32::MAX)).contains(v))
+                .ok_or(StoreError::InvalidRecord)?;
+            let ledger = globals["AccountCera"]
+                .as_object_mut()
+                .ok_or(StoreError::InvalidRecord)?;
+            if ledger.get(&expected.account.id).and_then(Value::as_i64) != Some(amount) {
+                return Err(StoreError::RevisionConflict);
+            }
+            let new_amount = amount
+                .checked_add(cera_credit)
+                .filter(|v| *v <= i64::from(i32::MAX))
+                .ok_or(StoreError::InvalidRecord)?;
+            if new_state["cera"].as_i64() != Some(new_amount) {
+                return Err(StoreError::InvalidRecord);
+            }
+            ledger.insert(expected.account.id.clone(), serde_json::json!(new_amount));
+        } else if new_state.get("cera") != old_state.get("cera") {
+            return Err(StoreError::InvalidRecord);
+        }
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            cera_credit > 0,
+        )?;
         Ok(PreparedSessionCommand {
             snapshot: result.snapshot,
             character: result.character,
@@ -107,6 +164,7 @@ impl NativeMysqlStore {
         next_row: &CharacterRecord,
         next_globals: &Value,
         attempted: bool,
+        mirror_mail_cera: bool,
     ) -> Result<PreparedSelectionStage, StoreError> {
         if expected.account.id != before_row.account_id
             || next_row.id != before_row.id
@@ -169,6 +227,16 @@ impl NativeMysqlStore {
             let previous = row.clone();
             if row.id == before_row.id {
                 *row = next_row.clone();
+            }
+            if mirror_mail_cera && row.account_id == account.id {
+                let amount = next_globals["AccountCera"][&account.id]
+                    .as_i64()
+                    .ok_or(StoreError::InvalidRecord)?;
+                let mut state = row.state()?;
+                if state["cera"].as_i64() != Some(amount) {
+                    state["cera"] = serde_json::json!(amount);
+                    row.state_json = state.to_string();
+                }
             }
             *row = physical_fixed_row(&serialization, row)?;
             if *row != previous {

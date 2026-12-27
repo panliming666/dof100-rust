@@ -556,3 +556,320 @@ pub fn execute(
     }
     Ok(out)
 }
+
+/// C95 accepts a trailing suffix like the source and consumes each distinct
+/// live claim ID once. For now the production caller admits the wallet-only
+/// family; item attachments keep all their value until a complete dedicated
+/// placement and notification implementation is available.
+fn claim_ids(body: &[u8]) -> Option<Vec<u64>> {
+    let count = u32::from_le_bytes(body.get(..4)?.try_into().ok()?) as usize;
+    if !(1..=100).contains(&count) || body.len() < 4 + count * 8 {
+        return None;
+    }
+    let mut seen = BTreeSet::new();
+    Some(
+        body[4..4 + count * 8]
+            .chunks_exact(8)
+            .map(|x| u64::from_le_bytes(x.try_into().expect("exact chunk")))
+            .filter(|id| seen.insert(*id))
+            .collect(),
+    )
+}
+fn find_claim(
+    mails: &[Value],
+    claim: u64,
+    row: &CharacterRecord,
+    now: i64,
+) -> Option<(usize, Option<usize>)> {
+    let mut whole = None;
+    for (at, m) in mails.iter().enumerate() {
+        if !recipient(m, row, now) || flag(m, "Claimed") {
+            continue;
+        }
+        if id(m) == claim {
+            whole = Some((at, None));
+        }
+        let Some(base) = id(m).checked_mul(1000) else {
+            continue;
+        };
+        let Some(index) = claim
+            .checked_sub(base)
+            .and_then(|v| v.checked_sub(1))
+            .and_then(|v| usize::try_from(v).ok())
+        else {
+            continue;
+        };
+        if items(m).get(index).is_some_and(|a| !flag(a, "Claimed")) {
+            return Some((at, Some(index)));
+        }
+    }
+    whole
+}
+fn balance(state: &Value, key: &str) -> i64 {
+    state[key]
+        .as_i64()
+        .and_then(|v| i32::try_from(v).ok())
+        .map_or(0, |v| i64::from(v.max(0)))
+}
+pub struct WalletClaim {
+    pub prepared: Option<crate::store::PreparedSessionCommand>,
+    pub packets: Vec<EntryPacket>,
+}
+fn wallet_candidate(
+    row: &CharacterRecord,
+    mail: &Value,
+    now: i64,
+) -> Result<Result<CharacterRecord, &'static str>, StoreError> {
+    let mut state = row.state()?;
+    let mut receipts = match state.get("mail_receipts").filter(|v| !v.is_null()) {
+        Some(v) => match v.as_object() {
+            Some(map) => map.clone(),
+            None => return Ok(Err("邮件状态有变化，请重新打开邮箱")),
+        },
+        None => serde_json::Map::new(),
+    };
+    receipts.retain(|_, v| !v.as_i64().is_some_and(|until| until <= now));
+    let key = format!("{}/{}/wallet", id(mail), number(mail, "CreatedAt"));
+    if receipts.contains_key(&key) {
+        return Ok(Err("余额到账记录需要核对，未重复入账"));
+    }
+    let gold = number(mail, "Gold");
+    let cera = number(mail, "Cera");
+    if id(mail) == 0 || number(mail, "ExpiresAt") <= now || gold < 0 || cera < 0 {
+        return Ok(Err("邮件状态有变化，请重新打开邮箱"));
+    }
+    for (name, credit, reason) in [
+        ("gold", gold, "领取后金币余额会超过上限"),
+        ("cera", cera, "领取后点券余额会超过上限"),
+    ] {
+        if credit == 0 {
+            continue;
+        }
+        let Some(amount) = balance(&state, name)
+            .checked_add(credit)
+            .filter(|v| *v <= i64::from(i32::MAX))
+        else {
+            return Ok(Err(reason));
+        };
+        state[name] = json!(amount);
+    }
+    receipts.insert(key, json!(number(mail, "ExpiresAt")));
+    state["mail_receipts"] = Value::Object(receipts);
+    let mut candidate = row.clone();
+    candidate.state_json = state.to_string();
+    Ok(Ok(candidate))
+}
+
+pub fn claim_wallet_only(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    now: i64,
+) -> Result<Option<WalletClaim>, StoreError> {
+    let fail = || {
+        Some(WalletClaim {
+            prepared: None,
+            packets: vec![packet(1, 95, vec![0, 20, 0])],
+        })
+    };
+    let Some(selected) = selected else {
+        return Ok(fail());
+    };
+    let Some(claims) = claim_ids(body) else {
+        return Ok(fail());
+    };
+    let mut snapshot = store.account_snapshot(&selected.account_id)?;
+    let Some(row) = snapshot
+        .characters
+        .iter()
+        .find(|x| x.id == selected.id)
+        .cloned()
+    else {
+        return Ok(fail());
+    };
+    let prior = row.clone();
+    let state = row.state()?;
+    // Do not publish an empty dedicated inventory over stored jade/compass rows.
+    if ["jade_inventory", "miang_compasses"]
+        .iter()
+        .any(|key| match state.get(*key) {
+            None | Some(Value::Null) => false,
+            Some(v) => v.as_array().is_none_or(|a| !a.is_empty()),
+        })
+    {
+        return Ok(None);
+    }
+    let previous = store.load_journey_document()?;
+    let mut doc = previous.document.clone().unwrap_or_else(default_document);
+    let mails = doc["Mails"].as_array_mut().ok_or_else(invalid)?;
+    let repaired = align(mails, &row, now)?;
+    // Establish the whole batch's support before the first independent grant;
+    // unknown IDs are normal stale entries, but non-wallet live claims are not
+    // represented by a misleading success/partial result.
+    for id_ in &claims {
+        if let Some((at, index)) = find_claim(mails, *id_, &row, now) {
+            let m = &mails[at];
+            if index.is_some() || items(m).iter().any(|a| !flag(a, "Claimed")) {
+                return Ok(None);
+            }
+        }
+    }
+    let mut prepared = None;
+    let mut row = row;
+    let mut claimed = Vec::new();
+    let mut deferred = Vec::new();
+    let mut stale = 0;
+    for claim in claims {
+        let Some((at, _)) = find_claim(mails, claim, &row, now) else {
+            stale += 1;
+            continue;
+        };
+        let m = &mut mails[at];
+        if !wallet(m) {
+            stale += 1;
+            continue;
+        }
+        let candidate = match wallet_candidate(&row, m, now)? {
+            Ok(c) => c,
+            Err(reason) => {
+                deferred.push(reason);
+                continue;
+            }
+        };
+        let saved = match store.save_mail_wallet_stage(&snapshot, &candidate, number(m, "Cera")) {
+            Ok(saved) => saved,
+            Err(_) => {
+                deferred.push("到账记录未能保存，请重新打开邮箱后重试");
+                continue;
+            }
+        };
+        snapshot = saved.snapshot.clone();
+        row = saved.character.clone();
+        prepared = Some(saved);
+        m["GoldClaimed"] = json!(true);
+        m["Claimed"] = json!(!has_value(m));
+        m["Read"] = json!(true);
+        claimed.push((id(m), claim));
+    }
+    let saved = (repaired == 0 && claimed.is_empty())
+        || store
+            .commit_auction_document(&previous, doc.clone())
+            .is_ok();
+    let page = inbox_page(&doc, &row, now)?;
+    let mut ack = vec![1];
+    ack.extend((claimed.len() as u32).to_le_bytes());
+    for (id, claim) in &claimed {
+        ack.extend(id.to_le_bytes());
+        ack.extend(claim.to_le_bytes());
+        ack.extend(0u32.to_le_bytes());
+    }
+    let mut out = vec![
+        packet(1, 95, ack),
+        packet(0, 97, page.body),
+        packet(
+            0,
+            99,
+            (page.unread.min(u16::MAX as usize) as u16)
+                .to_le_bytes()
+                .to_vec(),
+        ),
+    ];
+    if !saved {
+        activity(
+            &mut out,
+            "邮箱 · 邮件状态尚未保存，重新打开时会按到账记录核对。已经到账的奖励无需再领。",
+            true,
+        )?;
+    } else if repaired > 0 {
+        activity(
+            &mut out,
+            &format!("邮箱 · 已按投递和到账记录核对 {repaired} 项附件状态。"),
+            false,
+        )?;
+    }
+    if page.waiting > 0 {
+        activity(
+            &mut out,
+            &format!(
+                "邮箱 · 另有 {} 封待领。领完本页的附件或余额，后面的信会自动显示。",
+                page.waiting
+            ),
+            true,
+        )?;
+    }
+    if !deferred.is_empty() || stale > 0 {
+        let mut reasons: Vec<(&str, usize)> = Vec::new();
+        for why in &deferred {
+            if let Some((_, count)) = reasons.iter_mut().find(|(r, _)| *r == *why) {
+                *count += 1;
+            } else {
+                reasons.push((why, 1));
+            }
+        }
+        for (reason, count) in reasons {
+            activity(
+                &mut out,
+                &format!("邮箱 · 本次领取（{count} 项）未取出，{reason}。"),
+                false,
+            )?;
+        }
+        let mut status = format!("邮箱 · 本次成功 {} 项。", claimed.len());
+        if !deferred.is_empty() {
+            status.push_str(&format!(
+                "有 {} 项未取出，仍留在原信，详见消息栏。",
+                deferred.len()
+            ));
+        }
+        if stale > 0 {
+            status.push_str(&format!("{stale} 项已无可取内容，列表已刷新。"));
+        }
+        activity(&mut out, &status, true)?;
+    }
+    if !claimed.is_empty() {
+        out.push(packet(
+            0,
+            13,
+            crate::inventory::main_bag_body(&snapshot, &row, now)?,
+        ));
+        for c in [47, 48] {
+            out.push(packet(0, 13, vec![c, 0, 0]));
+        }
+        out.push(packet(0, 13, crate::medal_rune::medal_inventory(&row)?));
+        let after = row.state()?;
+        let before = prior.state()?;
+        let mut cera = vec![1];
+        cera.extend((balance(&after, "cera") as u32).to_le_bytes());
+        cera.extend([0; 8]);
+        out.push(packet(0, 53, cera));
+        let mut lines = Vec::new();
+        let gold = balance(&after, "gold") - balance(&before, "gold");
+        let cera = balance(&after, "cera") - balance(&before, "cera");
+        if gold > 0 {
+            lines.push(format!("金币增加 {gold}"));
+        }
+        if cera > 0 {
+            lines.push(format!("点券增加 {cera}"));
+        }
+        let origin = format!("邮箱 · {}", row.name);
+        for line in &lines {
+            activity(&mut out, &format!("{origin} · {line}。"), false)?;
+        }
+        if !lines.is_empty() {
+            let label = if lines.len() == 1 {
+                format!("{origin} · {}。", lines[0])
+            } else {
+                format!(
+                    "{origin} · {} 项余额或专栏奖励已到账，明细见消息栏。",
+                    lines.len()
+                )
+            };
+            let mut short = vec![3];
+            dstr(&mut short, &label, 1000)?;
+            out.push(packet(0, 488, short));
+        }
+    }
+    Ok(Some(WalletClaim {
+        prepared,
+        packets: out,
+    }))
+}

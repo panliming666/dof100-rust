@@ -604,6 +604,32 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             match packet.key.opcode {
+                95 => {
+                    if let Some(result) = crate::mailbox_commands::claim_wallet_only(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        if let Some(saved) = result.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.roster = saved.snapshot.characters;
+                        }
+                        for response in result.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: response.class,
+                                    opcode: response.opcode,
+                                },
+                                &response.body,
+                                response.compressed,
+                            )?;
+                        }
+                    }
+                }
                 96 | 134 => {
                     for response in crate::mailbox_commands::execute(
                         &services.store,

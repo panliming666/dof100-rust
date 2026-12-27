@@ -120,6 +120,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "lost_land_day",
         "tower_dazzlement",
         "level100_highest_mail_sent",
+        "mail_receipts",
         "ozma_compound_v1",
         "equipment_lock",
         "inventory_locks",

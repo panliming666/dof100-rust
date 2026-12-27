@@ -26,6 +26,7 @@ if (store.Counts() != (0, 0) || !store.CreateAccount(account, "mailbox-test-only
     throw new InvalidOperationException("Empty fixture required");
 var role = store.CreateCharacter(account, "邮箱测试", 0, 0, 0)!;
 if(role == null) throw new InvalidOperationException("Source create failed");
+var sibling=store.CreateCharacter(account, "邮箱同账号", 0, 1, 0) ?? throw new InvalidOperationException("Source sibling creation");
 long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 JsonObject Letter(ulong id, int to, long created, long expiry, long gold=0, long cera=0, long item=0, bool claimed=false)
 {
@@ -48,6 +49,10 @@ var mails = new JsonArray(
     Letter(7,role.Id,now-10,now-1,10)
 );
 for(ulong k=8;k<58;k++) mails.Add(Letter(k,role.Id,now-(long)k,now+100000));
+mails.Add(Letter(58,role.Id,now-58,now+100000,15));
+mails.Add(Letter(59,role.Id,now-59,now+100000,0,25));
+mails.Add(Letter(60,role.Id,now-60,now+100000,100,2));
+mails.Add(Letter(61,role.Id,now-61,now+100000,2147483647));
 var state = new JsonObject {["NextId"]=100,["Mails"]=mails,["BotGoldPool"]=5000000000L};
 if (store.ReadNativeDocument("auction-mailbox") != null) throw new InvalidOperationException("Fresh source mailbox required");
 store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(state));
@@ -66,6 +71,8 @@ async Task<byte[][]> Call(ushort op,byte[] body)
 }
 JsonElement Document()=>JsonSerializer.Deserialize<JsonElement>(store.ReadNativeDocument("auction-mailbox")!);
 long Revision(){using var sql=new MySqlConnection(connection);sql.Open();using var cmd=new MySqlCommand("SELECT revision FROM cn100_documents WHERE document_key='auction-mailbox'",sql);return Convert.ToInt64(cmd.ExecuteScalar());}
+void WorldFault(bool enable){using var sql=new MySqlConnection(connection);sql.Open();using var cmd=new MySqlCommand(enable?"CREATE TRIGGER mailbox_wallet_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='wallet fixture rollback'":"DROP TRIGGER IF EXISTS mailbox_wallet_fault",sql);cmd.ExecuteNonQuery();}
+long WorldRevision(){using var sql=new MySqlConnection(connection);sql.Open();using var cmd=new MySqlCommand("SELECT revision FROM cn100_world WHERE singleton=1",sql);return Convert.ToInt64(cmd.ExecuteScalar());}
 void Fault(bool enable){using var sql=new MySqlConnection(connection);sql.Open();using var cmd=new MySqlCommand(enable?
     "CREATE TRIGGER mailbox_state_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='mailbox fixture rollback'"
     :"DROP TRIGGER IF EXISTS mailbox_state_fault",sql);cmd.ExecuteNonQuery();}
@@ -81,13 +88,15 @@ byte[] State(ushort value,params ulong[] ids)
     foreach(var id in ids)data.AddRange(BitConverter.GetBytes(id));
     data.AddRange(BitConverter.GetBytes(value));return data.ToArray();
 }
-async Task Check(string name,ushort op,byte[] body,bool fault=false)
+byte[] Extract(params ulong[] ids){var b=new List<byte>(BitConverter.GetBytes((uint)ids.Length));foreach(ulong id in ids)b.AddRange(BitConverter.GetBytes(id));return b.ToArray();}
+async Task Check(string name,ushort op,byte[] body,bool fault=false,bool worldFault=false,bool reselect=false)
 {
+    if(reselect){await Call(7,[]);await Call(4,[0,0]);if(!(bool)typeof(GameServer).GetMethod("CurrentPlayer",Private)!.Invoke(game,[session])!)throw new InvalidOperationException("Source reselect failed");}
     long before=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-    var oldRevision=Revision();
-    if(fault)Fault(true);
+    var oldRevision=Revision();var worldBefore=WorldRevision();
+    if(fault)Fault(true);if(worldFault)WorldFault(true);
     byte[][] frames;
-    try{frames=await Call(op,body);}finally{if(fault)Fault(false);}
+    try{frames=await Call(op,body);}finally{if(fault)Fault(false);if(worldFault)WorldFault(false);}
     long after=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     // Derive exact command clock from original expiry seconds in first
     // visible summary (the fixture's active letters all have same expiry).
@@ -99,7 +108,7 @@ async Task Check(string name,ushort op,byte[] body,bool fault=false)
         if(observed<before||observed>after)throw new InvalidOperationException("Source remaining seconds not within command clock");
     }
     cases.Add(new {Name=name,Opcode=op,Body=body,Now=observed,Frames=frames,Fault=fault,
-        Document=Document(),BeforeRevision=oldRevision,AfterRevision=Revision()});
+        Document=Document(),BeforeRevision=oldRevision,AfterRevision=Revision(),WorldFault=worldFault,Reselect=reselect,WorldDelta=WorldRevision()-worldBefore,Selected=store.FindCharacter(role.Id),Sibling=store.FindCharacter(sibling.Id)});
 }
 await Check("open",96,[]);
 await Check("read-and-duplicate",134,State(2,1,1,2,6,999));
@@ -109,6 +118,12 @@ await Check("bad-state",134,State(9,1));
 await Check("write-failure",134,State(2,4),fault:true);
 await Check("retry",134,State(2,4));
 await Check("open-after-edits",96,[]);
+await Check("wallet-gold-and-cera",95,Extract(58,59,59,6));
+await Check("wallet-repeat",95,Extract(58,59));
+await Check("wallet-overflow",95,Extract(61));
+await Check("wallet-world-fail",95,Extract(60),worldFault:true);
+await Check("wallet-both-retry",95,Extract(60));
+await Check("wallet-reselect-repeat",95,Extract(58,59,60),reselect:true);
 typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new {Role=role,Initial=initial,InitialRevision=initialRevision,Cases=cases}));
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new {Role=role,Sibling=sibling,Initial=initial,InitialRevision=initialRevision,Cases=cases}));
 Console.WriteLine($"CSHARP_MAILBOX_SOURCE_PASS cases={cases.Count}");
