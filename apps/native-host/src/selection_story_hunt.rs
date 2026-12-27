@@ -317,7 +317,7 @@ fn physical(
     }
     Ok(())
 }
-fn finish(
+pub(crate) fn finish(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     step: u32,
@@ -394,6 +394,13 @@ pub struct StoryHuntPlan {
     pub character: CharacterRecord,
     pub completed: Vec<u32>,
 }
+pub fn pending_parent_order(row: &CharacterRecord) -> Result<Vec<u32>, StoreError> {
+    let mut seen = BTreeSet::new();
+    Ok(accepted_ids(&row.state()?)?
+        .into_iter()
+        .filter(|q| seen.insert(*q))
+        .collect())
+}
 pub fn resume_story_hunts(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -404,11 +411,7 @@ pub fn resume_story_hunts(
     }
     let mut current = row.clone();
     let mut completed = Vec::new();
-    let mut seen = BTreeSet::new();
-    for parent in accepted_ids(&row.state()?)?
-        .into_iter()
-        .filter(|q| seen.insert(*q))
-    {
+    for parent in pending_parent_order(row)? {
         let step = pending_hunt(&current, parent)?;
         if step == 0 {
             continue;

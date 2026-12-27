@@ -219,6 +219,224 @@ pub fn repair_guide_reward(
     next.state_json = after.to_string();
     Ok((commit_projection(snapshot, row, &next, now)?, true))
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SelectionStage {
+    Starter,
+    LevelDirect,
+    Growth,
+    Guide,
+    AcceptedAppend,
+    AcceptedRetain,
+    Hunt(u32),
+    Perks,
+    Avatar,
+    DailyFatigue,
+    LegacyFragments,
+    DenseOre,
+    Medals,
+    SharedQuests,
+    MailMarker,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SelectionSaveKind {
+    CommitCharacterState,
+    DirectRoster,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SelectionSaveFailure {
+    KeepSelected,
+    ReloadAndKeepSelected,
+    RestoreAcceptedAndContinue,
+    AbortIo,
+    StopHuntAndContinue,
+    Propagate,
+}
+pub struct SelectionStagePlan {
+    pub stage: SelectionStage,
+    pub before: CharacterRecord,
+    pub next: CharacterRecord,
+    pub attempted: bool,
+    pub kind: SelectionSaveKind,
+    pub failure: SelectionSaveFailure,
+    /// A refused earned hunt stops only its retry loop, before Perks/C4 ACK.
+    pub stop_hunts: bool,
+}
+pub const C4_BEFORE_HUNTS: [SelectionStage; 6] = [
+    SelectionStage::Starter,
+    SelectionStage::LevelDirect,
+    SelectionStage::Growth,
+    SelectionStage::Guide,
+    SelectionStage::AcceptedAppend,
+    SelectionStage::AcceptedRetain,
+];
+/// The select ACK precedes these two writes and the select burst notifications.
+pub const C4_SELECT_BURST_WRITES: [SelectionStage; 2] =
+    [SelectionStage::Avatar, SelectionStage::DailyFatigue];
+/// These precede town area23, summary N2 and account/adventure publications.
+pub const C4_TOWN_BURST_WRITES: [SelectionStage; 4] = [
+    SelectionStage::LegacyFragments,
+    SelectionStage::DenseOre,
+    SelectionStage::Medals,
+    SelectionStage::SharedQuests,
+];
+/// Prepare exactly one original save from the current selected/world outcome.
+/// The caller executes it with the stated policy, then recomputes the next
+/// stage. MailMarker is eligible only after its separate document save/proof.
+pub fn plan_stage(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    stage: SelectionStage,
+    now: i64,
+) -> Result<SelectionStagePlan, StoreError> {
+    plan_stage_with_perks(snapshot, row, stage, now, true, false)
+}
+pub fn plan_stage_with_perks(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    stage: SelectionStage,
+    now: i64,
+    has_room: bool,
+    black_diamond: bool,
+) -> Result<SelectionStagePlan, StoreError> {
+    use SelectionSaveFailure as Failure;
+    if row.account_id != snapshot.account.id {
+        return Err(invalid());
+    }
+    let failure = match stage {
+        SelectionStage::Starter | SelectionStage::MailMarker => Failure::ReloadAndKeepSelected,
+        SelectionStage::LevelDirect => Failure::Propagate,
+        SelectionStage::AcceptedAppend => Failure::RestoreAcceptedAndContinue,
+        SelectionStage::AcceptedRetain | SelectionStage::Perks => Failure::AbortIo,
+        SelectionStage::Hunt(_) => Failure::StopHuntAndContinue,
+        _ => Failure::KeepSelected,
+    };
+    let kind = if stage == SelectionStage::LevelDirect {
+        SelectionSaveKind::DirectRoster
+    } else {
+        SelectionSaveKind::CommitCharacterState
+    };
+    let mut stop_hunts = false;
+    let (mut next, attempted, projected) = match stage {
+        SelectionStage::Starter => {
+            let attempted = row.state()?.get("equipment").is_none();
+            (
+                restore_starter_equipment(snapshot, row, now)?,
+                attempted,
+                true,
+            )
+        }
+        SelectionStage::LevelDirect => {
+            let next = reconcile_level_direct(row)?;
+            let attempted = next != *row;
+            (next, attempted, true)
+        }
+        SelectionStage::Growth => {
+            let premium = PremiumView::read(&snapshot.globals, &row.account_id)?;
+            let next = reconcile_growth(row, &premium, now)?;
+            let attempted = next != *row;
+            (next, attempted, false)
+        }
+        SelectionStage::Guide => {
+            let (next, attempted) = repair_guide_reward(snapshot, row, now)?;
+            (next, attempted, true)
+        }
+        SelectionStage::AcceptedAppend => {
+            let (next, attempted) = crate::selection_accepted::plan_append(snapshot, row, now)?;
+            (next, attempted, true)
+        }
+        SelectionStage::AcceptedRetain => {
+            let (next, attempted) = crate::selection_accepted::plan_retention(snapshot, row, now)?;
+            (next, attempted, true)
+        }
+        SelectionStage::Hunt(parent) => {
+            let step = crate::selection_story_hunt::pending_hunt(row, parent)?;
+            if step == 0 {
+                (row.clone(), false, true)
+            } else if let Some(next) =
+                crate::selection_story_hunt::finish(snapshot, row, step, now)?
+            {
+                (next, true, true)
+            } else {
+                stop_hunts = true;
+                (row.clone(), false, true)
+            }
+        }
+        SelectionStage::Perks => {
+            let (next, attempted) = crate::selection_allowance::apply_room_and_diamond(
+                snapshot,
+                row,
+                now,
+                has_room,
+                black_diamond,
+            )?;
+            (next, attempted, true)
+        }
+        SelectionStage::Avatar => {
+            let next = AvatarOptionCatalog::pinned()?.normalize(row)?;
+            let attempted = next != *row;
+            (next, attempted, false)
+        }
+        SelectionStage::DailyFatigue => {
+            let before = row.state()?;
+            let after = normalize_fatigue(&before, now)?;
+            let attempted = after != before;
+            let mut next = row.clone();
+            if attempted {
+                next.state_json = after.to_string();
+            }
+            (next, attempted, false)
+        }
+        SelectionStage::LegacyFragments => {
+            if crate::period_inventory::effective_inventory(&row.state()?, now)
+                .iter()
+                .any(|i| (490017334..=490017337).contains(&i.1))
+            {
+                return Err(invalid());
+            }
+            (row.clone(), false, true)
+        }
+        SelectionStage::DenseOre => {
+            let (next, attempted) = normalize_dense_ore(snapshot, row, now)?;
+            (next, attempted, true)
+        }
+        SelectionStage::Medals => {
+            let next = migrate_medals(row, now)?;
+            let attempted = next != *row;
+            (next, attempted, false)
+        }
+        SelectionStage::SharedQuests => {
+            let (next, attempted) =
+                crate::selection_sync::synchronize_account_quests(snapshot, row, now)?;
+            (next, attempted, true)
+        }
+        SelectionStage::MailMarker => {
+            let mut state = row.state()?;
+            let attempted = row.level >= 100
+                && state
+                    .get("level100_highest_mail_sent")
+                    .and_then(Value::as_bool)
+                    != Some(true);
+            let mut next = row.clone();
+            if attempted {
+                state["level100_highest_mail_sent"] = Value::Bool(true);
+                next.state_json = state.to_string();
+            }
+            (next, attempted, false)
+        }
+    };
+    if attempted && !projected {
+        next = commit_projection(snapshot, row, &next, now)?;
+    }
+    Ok(SelectionStagePlan {
+        stage,
+        before: row.clone(),
+        next,
+        attempted,
+        kind,
+        failure,
+        stop_hunts,
+    })
+}
 pub struct SelectionCharacterPlan {
     pub character: CharacterRecord,
     /// Source RefreshDailyFatigue emitted its immediate N36 before SelectBurst.
@@ -294,6 +512,9 @@ pub fn prepare_character(
         after.state_json = state.to_string();
         commit_step(snapshot, &mut row, after, now, &mut commits, "DailyFatigue")?;
     }
+    // The account-wallet transfer has a separate world plan. Preserve that
+    // admission boundary until its original source operation is implemented.
+    plan_stage(snapshot, &row, SelectionStage::LegacyFragments, now)?;
     let (after, attempted) = normalize_dense_ore(snapshot, &row, now)?;
     if attempted {
         row = after;

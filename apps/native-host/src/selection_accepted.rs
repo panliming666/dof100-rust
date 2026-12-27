@@ -109,6 +109,33 @@ pub struct AcceptedSelectionPlan {
     pub character: CharacterRecord,
     pub committed: [bool; 2],
 }
+/// Recompute from the selected row after the preceding save's actual outcome.
+pub fn plan_append(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<(CharacterRecord, bool), StoreError> {
+    let state = row.state()?;
+    let previous = accepted_ids(&state)?;
+    let mut active = previous.clone();
+    append_steps(&mut active, &ids(&state, "completed_quests")?)?;
+    if active == previous {
+        return Ok((row.clone(), false));
+    }
+    commit_list(snapshot, row, &active, now).map(|next| (next, true))
+}
+pub fn plan_retention(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<(CharacterRecord, bool), StoreError> {
+    let active = accepted_ids(&row.state()?)?;
+    let retained = NativeQuestCatalog::pinned()?.effective_accepted(row, true)?;
+    if retained == active {
+        return Ok((row.clone(), false));
+    }
+    commit_list(snapshot, row, &retained, now).map(|next| (next, true))
+}
 pub fn reconcile_accepted(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -117,23 +144,8 @@ pub fn reconcile_accepted(
     if row.account_id != snapshot.account.id {
         return Err(invalid());
     }
-    let state = row.state()?;
-    let previous = accepted_ids(&state)?;
-    let mut active = previous.clone();
-    append_steps(&mut active, &ids(&state, "completed_quests")?)?;
-    let first = active != previous;
-    let appended = if first {
-        commit_list(snapshot, row, &active, now)?
-    } else {
-        row.clone()
-    };
-    let retained = NativeQuestCatalog::pinned()?.effective_accepted(&appended, true)?;
-    let second = retained != active;
-    let character = if second {
-        commit_list(snapshot, &appended, &retained, now)?
-    } else {
-        appended.clone()
-    };
+    let (appended, first) = plan_append(snapshot, row, now)?;
+    let (character, second) = plan_retention(snapshot, &appended, now)?;
     Ok(AcceptedSelectionPlan {
         appended,
         character,
