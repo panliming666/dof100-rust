@@ -159,6 +159,84 @@ pub fn character_mastery(globals: &Value, row: &CharacterRecord) -> Result<u64, 
         .map_or(Some(0), Value::as_u64)
         .ok_or_else(invalid)
 }
+
+/// DispatchTestSerializedAsync publishes this after the combat/level-up
+/// packets and the level-100 mail hook, before adventure synchronization.
+pub fn expert_level_packet(
+    before: &CharacterRecord,
+    after: &CharacterRecord,
+) -> Result<Option<EntryPacket>, StoreError> {
+    if before.id != after.id || before.account_id != after.account_id || after.level <= before.level
+    {
+        return Ok(None);
+    }
+    fn number(state: &Value, key: &str, default: i32) -> Result<i32, StoreError> {
+        match state.get(key).filter(|value| !value.is_null()) {
+            None => Ok(default),
+            Some(value) => value
+                .as_i64()
+                .and_then(|v| i32::try_from(v).ok())
+                .ok_or_else(invalid),
+        }
+    }
+    let old = before.state()?;
+    let old = old.get("expert_job").filter(|value| !value.is_null());
+    let Some(old) = old else { return Ok(None) };
+    if !old.is_object() {
+        return Err(invalid());
+    }
+    if !(1..=4).contains(&number(old, "id", 0)?) {
+        return Ok(None);
+    }
+    let next = after.state()?;
+    let job = next.get("expert_job").filter(|value| !value.is_null());
+    if job.is_some_and(|value| !value.is_object()) {
+        return Err(invalid());
+    }
+    let level = |value: Option<&Value>| -> Result<Option<i32>, StoreError> {
+        value
+            .and_then(|v| v.get("level"))
+            .filter(|v| !v.is_null())
+            .map(|v| {
+                v.as_i64()
+                    .and_then(|v| i32::try_from(v).ok())
+                    .ok_or_else(invalid)
+            })
+            .transpose()
+    };
+    if level(Some(old))? == level(job)? {
+        return Ok(None);
+    }
+    let empty = json!({});
+    let job = job.unwrap_or(&empty);
+    let id = number(job, "id", 0)? as u8;
+    let mut body = vec![number(job, "giveups", 0)? as u8, id];
+    if matches!(id, 1 | 2 | 4) {
+        let mut recipes = std::collections::BTreeSet::new();
+        if let Some(values) = job.get("recipes").and_then(Value::as_array) {
+            for value in values {
+                recipes.insert(
+                    value
+                        .as_i64()
+                        .and_then(|v| i32::try_from(v).ok())
+                        .ok_or_else(invalid)?,
+                );
+            }
+        }
+        body.push(u8::try_from(recipes.len()).map_err(|_| invalid())?);
+        for recipe in recipes {
+            body.extend((recipe as u32).to_le_bytes());
+        }
+        if id == 1 {
+            body.push(0);
+        }
+    }
+    if matches!(id, 1 | 3) {
+        body.extend((number(job, "machine_level", 1)? as u32).to_le_bytes());
+        body.extend((number(job, "durability", 0)? as u32).to_le_bytes());
+    }
+    Ok(Some(packet(0, 205, body)))
+}
 fn credit_capped_experience(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
