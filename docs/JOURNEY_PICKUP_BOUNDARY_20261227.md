@@ -38,3 +38,31 @@ context 的 visible389 必须来自实际活动配置，不能固定 false；入
 
 `NativeJourneyMetadata.Read()` 输出原 EquipmentMetadata 的全部可穿戴 WornSlot/Rarity、原 JourneyBook/Festival/Auction 默认对象；建议资源路径 `apps/native-host/resources/native-entry/journey-catalog.json`，来源为 Actions 实际导出 `.Journey`。
 已有 `NativeFestivalCatalog::require_supported` 只接受默认 Journey。支持首次拾取后，选角/邮箱读取还需独立允许并校验原 Journey 数据，避免角色获得进度后重选被拒绝；准入接线由主代理统一处理。
+
+## 已实现的纯入口与 CAS
+
+`NativeJourneyCatalog::plan_fact` 同时覆盖 Login、Fatigue 和 Pickup：可见活动下原 C4 先记录 Login，C16/C45 的真实疲劳 delta 后记录 Fatigue，普通3没有推荐标记也不跳过这两类。
+`publish_decision` 负责原 Town/current/可见/period-cache 前置，随后需要时先独立记录 Login；`projection` 生成原 N1292（37B）、N1785（78B）和可选的分解总量同步文档。
+源 UI 的 ReadableJourney 比写入入口更严格。typed 的负历史进度等可以在原 UpdateJourney 写入并保留，但 UI 会隐藏；这不等于角色选角失败。旧 Day/Week 的窗口 At(day) 可以只做投影而不保存。
+
+`store/journey.rs` 提供 `JourneyDocument{revision,document}` 与 `load_journey_document / commit_journey / prepare_journey_fact / commit_journey_projection`。
+这组方法仅操作固定 `auction-mailbox` 文档，不读取或更新 world/角色/账号表；Store 在 open 时已校验 schema。独立 SQL 专项临时隐藏这三张表仍成功读取并提交文档，另用三张表的 UPDATE 触发器保证零写。
+文档 expected revision 来自共享 auction gate 下的可信缓存；提交只比较 revision，不要求 payload 和数据库物理文本相等。C71 确认队列后可出现 runtime 与 persisted 不同 payload、同一 revision；下次 Journey 保存应沿用原 runtime 文档，而不是重新 load 最新物理文本覆盖它。
+
+事实成功时采用 PreparedJourney.shown；事实写失败保持旧 shown 并继续已成功 C43 的原 ACK。
+窗口发布先清 shown，必要时独立保存 Login，再同步 Dismantled：第二次文档写失败不撤回首写，不发布本次窗口，shown 保持空。无 sync change 的窗口提交辅助方法不打开 SQL。
+文档加载/纯解析错误与写失败分别处理；不要把 malformed 类型当作普通写失败继续发 ACK。
+
+## 远端专项
+
+| 真实源族 | 规模 | Rust PASS |
+|---|---:|---|
+| UpdateJourney 原事实、旧数据、日周、可见性、失败 | 92 | `NATIVE_JOURNEY_FACTS_CSHARP_PASS` |
+| 原 PublishJourney 窗口与分步文档同步 | 70 | `NATIVE_JOURNEY_PROJECTION_CSHARP_PASS` |
+| 事实 doc-only CAS、触发器、stale、零世界/角色依赖 | 92 | `NATIVE_JOURNEY_TRANSACTION_PASS` |
+| UI 登录与同步两次实际 SQL，第二次失败保留首写 | 70 | `NATIVE_JOURNEY_PROJECTION_TRANSACTION_PASS` |
+| 实际入口后的 C43 活动调度与固定教程调用路径 | 10族/22次 | `NATIVE_JOURNEY_PICKUP_BOUNDARY_CSHARP_PASS` |
+
+事实与 UI SQL 两项 exact 串行复用隔离 `RUST_JOURNEY_TEST_DATABASE`，前缀 `dnf100_journey_rust_`。仅 AlreadyInitialized 时打开既有 schema，每例重置 authority；源读取统一限制 512MiB。
+普通3 C43 的 ground 输入明确记录为来自原掉落表的 authority fixture，掉落生成本身由普通3战斗专项验证；7115 对照由实际 C39 发布固定金币，不把受信测试输入称作本次随机掉落。
+源码变更本地只做格式化和静态检查，执行结果由主代理的 GitHub Actions 统一报告；本文件不把候选专项的存在视作运行通过。
