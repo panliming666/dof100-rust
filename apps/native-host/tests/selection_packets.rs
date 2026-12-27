@@ -680,10 +680,15 @@ fn actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries() {
         family["SourceCommit"],
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
-    let cases = family["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 3);
+    let cases = family["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(family["OtherCases"].as_array().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(cases.len(), 5);
     let mut frames = 0;
-    for case in cases {
+    for case in cases.iter().copied() {
         assert!(
             case["Error"].is_null(),
             "actual repeated C4 {}",
@@ -691,7 +696,15 @@ fn actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries() {
         );
         assert_eq!(case["InputOptionsDue"], false);
         let old = old_adventure(case).unwrap();
-        assert_eq!(u64::from(old.owner), case["Input"]["Id"].as_u64().unwrap());
+        let variant = case["Variant"].as_u64().unwrap();
+        assert_eq!(
+            u64::from(old.owner),
+            case["InputSelected"]["Id"].as_u64().unwrap()
+        );
+        assert_eq!(
+            u64::from(old.owner) == case["Input"]["Id"].as_u64().unwrap(),
+            variant < 3
+        );
         assert!(
             !old.challenges.is_empty(),
             "first actual C4 warmed challenge cache"
@@ -702,22 +715,25 @@ fn actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries() {
             "repeat current-day C4 has no daily reset publication"
         );
         assert!(
-            !packets
-                .iter()
-                .any(|p| p.class == 0 && matches!(p.opcode, 173 | 1763)),
-            "same-owner C4 retains initialized options and challenges"
+            !packets.iter().any(|p| p.class == 0 && p.opcode == 173),
+            "same account retains initialized options"
+        );
+        assert_eq!(
+            packets.iter().any(|p| p.class == 0 && p.opcode == 1763),
+            variant >= 3,
+            "changed selected identity resets challenge HUD"
         );
         let mut core = case.clone();
         core["Frames"] = case["CoreFrames"].clone();
         frames += compare_stream(&core, &packets);
-        let variant = case["Variant"].as_u64().unwrap();
-        if variant == 1 {
+        if matches!(variant, 1 | 3) {
             let saves = case["WorldSaves"].as_array().unwrap();
             assert!(
                 !saves.is_empty(),
                 "actual Unregister saved elapsed online rest"
             );
-            let before: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+            let before: CharacterRecord =
+                serde_json::from_value(case["InputSelected"].clone()).unwrap();
             let first: CharacterRecord = serde_json::from_value(saves[0]["Row"].clone()).unwrap();
             assert_eq!(before.state().unwrap()["town_rest_seconds"], 600);
             let remaining = first.state().unwrap()["town_rest_seconds"]
@@ -732,13 +748,39 @@ fn actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries() {
                     >= saves[0]["Revision"].as_i64().unwrap(),
                 "Unregister save precedes ACK and migration CAS"
             );
-            assert!(
+            assert_eq!(
                 case["PostFrames"].as_array().unwrap().iter().any(|f| {
                     let bytes = STANDARD.decode(f.as_str().unwrap()).unwrap();
                     bytes[0] == 0 && u16::from_le_bytes(bytes[1..3].try_into().unwrap()) == 4
                 }),
+                variant == 1,
                 "Dispatch's common rest update follows C4 core"
             );
+        }
+        if variant == 4 {
+            let old_id = case["InputSelected"]["Id"].as_u64().unwrap();
+            let old: CharacterRecord = serde_json::from_value(
+                case["AfterCharacters"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["Id"].as_u64() == Some(old_id))
+                    .unwrap()
+                    .clone(),
+            )
+            .unwrap();
+            assert_eq!(
+                old.state().unwrap()["town_rest_seconds"],
+                600,
+                "failed old-role save preserves physical rest and the new selection continues"
+            );
+            assert!(case["WorldSaves"].as_array().unwrap().iter().all(|v| {
+                serde_json::from_value::<CharacterRecord>(v["Row"].clone())
+                    .unwrap()
+                    .state()
+                    .unwrap()["town_rest_seconds"]
+                    == 600
+            }));
         }
         if variant == 2 {
             assert!(

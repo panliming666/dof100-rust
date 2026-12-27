@@ -31,6 +31,9 @@ fn source() -> Value {
 // value to the actual observed dispatch window; UTC is never substituted.
 fn unregister_tick(case: &Value, cache: Option<&TownRestCache>) -> i64 {
     let before = case["TickBefore"].as_i64().unwrap();
+    if case["FaultInjected"] == true {
+        return before;
+    }
     let Some(cache) = cache.filter(|c| c.left_ms > 0) else {
         return before;
     };
@@ -50,12 +53,19 @@ fn unregister_tick(case: &Value, cache: Option<&TownRestCache>) -> i64 {
 #[ignore = "actual repeated C4 session uses Unregister's independently saved world and preserves same-owner HUD; GitHub Actions only"]
 fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
     let source = source();
-    let cases = source["Game"]["SelectionWarm"]["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 3);
+    let family = &source["Game"]["SelectionWarm"];
+    let cases = family["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(family["OtherCases"].as_array().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(cases.len(), 5);
     let (store, mut sql) = database();
     let mut rest_saves = 0;
+    let mut rejected_rest = 0;
     let mut total_frames = 0;
-    for case in cases {
+    for case in cases.iter().copied() {
         assert!(case["Error"].is_null());
         let (snapshot, all) = seed(&mut sql, case);
         let initial = state(snapshot, case);
@@ -83,6 +93,9 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
         let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
         let mut seen = 0;
         let mut unregistered = false;
+        if case["FaultInjected"] == true {
+            sql.query_drop(format!("CREATE TRIGGER selection_warm_leave_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF OLD.character_id={old} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual warm unregister rest save rejected'; END IF; END")).unwrap();
+        }
         let result = execute(
             &store,
             initial,
@@ -117,7 +130,14 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
                         },
                     )?;
                     if let Some(step) = step {
-                        assert!(step.failed_save.is_none());
+                        assert_eq!(
+                            step.failed_save.is_some(),
+                            case["FaultInjected"] == true,
+                            "old-role failed rest save is caught while the new Selected survives"
+                        );
+                        if step.failed_save.is_some() {
+                            rejected_rest += 1;
+                        }
                         assert!(step.packets.is_empty());
                         if let Some(snapshot) = step.snapshot {
                             let first = &case["WorldSaves"][0];
@@ -129,12 +149,15 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
                                 "Unregister's actual physical rest save",
                             );
                             working.snapshot = snapshot;
-                            working.selected = Some(
-                                dof100_native_host::selection_switch::source_selected_runtime(
-                                    &working.snapshot,
-                                    &step.character,
-                                )?,
-                            );
+                            working.selected = physical
+                                .as_ref()
+                                .map(|row| {
+                                    dof100_native_host::selection_switch::source_selected_runtime(
+                                        &working.snapshot,
+                                        row,
+                                    )
+                                })
+                                .transpose()?;
                             rest_saves += 1;
                         }
                     }
@@ -198,6 +221,8 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
                 Ok(())
             },
         );
+        sql.query_drop("DROP TRIGGER IF EXISTS selection_warm_leave_fault")
+            .unwrap();
         assert!(unregistered);
         assert!(result.completed && !result.close_transport && result.failure.is_none());
         assert!(result.caught.is_empty());
@@ -293,9 +318,10 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
             expected["LastExperience"].as_u64().unwrap()
         );
     }
-    assert_eq!(rest_saves, 1);
+    assert_eq!(rest_saves, 2);
+    assert_eq!(rejected_rest, 1);
     println!(
-        "NATIVE_SELECTION_WARM_SQL_CSHARP_PASS cases={} frames={total_frames} Unregister-saves={rest_saves} updated-world=callback-adopted HUD=retained post=independent",
+        "NATIVE_SELECTION_WARM_SQL_CSHARP_PASS cases={} frames={total_frames} Unregister-saves={rest_saves} rejected-rest={rejected_rest} updated-world=callback-adopted HUD=identity-aware post=independent",
         cases.len()
     );
 }
