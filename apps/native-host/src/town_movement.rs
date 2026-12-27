@@ -116,7 +116,7 @@ where
     })
 }
 
-fn resume_view(runtime: &TownMovementRuntime) -> resume::Runtime {
+pub(crate) fn resume_view(runtime: &TownMovementRuntime) -> resume::Runtime {
     resume::Runtime {
         phase: runtime.location.phase.clone(),
         position: resume::Position {

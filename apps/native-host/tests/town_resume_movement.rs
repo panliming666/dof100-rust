@@ -318,3 +318,289 @@ fn actual_csharp_town_resume_movement_admission_and_publication_boundaries() {
         "RUST_TOWN_RESUME_MOVEMENT_SOURCE_PASS cases=17 admission=7 frames={frames} transport-failures={transport_failures} before-scene={before_scene} after-scene={after_scene} physical-selected=separate source=68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
 }
+
+/// Real TCP host regression, using Source's actual C35/C36 responses and
+/// independently captured C7/leave SQL observations from the focused oracle.
+/// The setup comes from Source's physical row; the host must authenticate,
+/// select, move, persist, drop and reconnect through its own production entry.
+#[test]
+#[ignore = "actual native HTTP/TCP and isolated MySQL; GitHub Actions only"]
+fn actual_native_host_town_resume_roster_and_reconnect() {
+    use dof100_native_host::{
+        auth::{AuthService, PendingLogins},
+        auth_http::{AuthHttpServer, HostClock},
+        game::{NativeGameConfig, NativeGameServer},
+    };
+    use std::{
+        io::{self, Read, Write},
+        net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+        sync::Arc,
+        time::Duration,
+    };
+
+    struct Clock(u64);
+    impl HostClock for Clock {
+        fn unix_millis(&self) -> io::Result<u64> {
+            Ok(self.0)
+        }
+    }
+
+    struct Client {
+        stream: TcpStream,
+        outbound: u16,
+        inbound: u16,
+    }
+    impl Client {
+        fn frame(&mut self) -> Vec<u8> {
+            let mut header = [0; 16];
+            self.stream.read_exact(&mut header).unwrap();
+            let size = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
+            assert!((16..=1_048_576).contains(&size));
+            let mut data = vec![0; size];
+            data[..16].copy_from_slice(&header);
+            self.stream.read_exact(&mut data[16..]).unwrap();
+            if data[15] == 1 {
+                assert_eq!(&data[7..16], &[1, 0, 0, 0, 0, 0, 0, 0, 1]);
+            } else {
+                assert_eq!(
+                    u16::from_le_bytes(data[11..13].try_into().unwrap()),
+                    self.inbound
+                );
+                self.inbound = self.inbound.wrapping_add(1);
+                assert_eq!(
+                    u32::from_le_bytes(data[7..11].try_into().unwrap()),
+                    dof100_wire::checksum(&data[11..])
+                );
+            }
+            data
+        }
+        fn send(&mut self, opcode: u16, body: &[u8]) {
+            let mut packet = vec![1];
+            packet.extend_from_slice(&opcode.to_le_bytes());
+            packet.extend_from_slice(&(13u32 + body.len() as u32).to_le_bytes());
+            packet.extend_from_slice(&[0; 4]);
+            packet.extend_from_slice(&self.outbound.to_le_bytes());
+            self.outbound = self.outbound.wrapping_add(1);
+            packet.extend_from_slice(body);
+            let checksum = dof100_wire::checksum(&packet[11..]);
+            packet[7..11].copy_from_slice(&checksum.to_le_bytes());
+            self.stream.write_all(&packet).unwrap();
+        }
+        fn exchange(&mut self, opcode: u16, body: &[u8]) -> Vec<Vec<u8>> {
+            self.send(opcode, body);
+            // C637 is an actual native dispatcher barrier; after its reply
+            // the previous command's common post-dispatch already completed.
+            self.send(637, &[]);
+            let mut packets = Vec::new();
+            for _ in 0..512 {
+                let frame = self.frame();
+                if frame[0] == 1 && u16::from_le_bytes(frame[1..3].try_into().unwrap()) == 637 {
+                    return packets;
+                }
+                packets.push(frame);
+            }
+            panic!("missing C637 native barrier");
+        }
+        fn select(&mut self) {
+            let frames = self.exchange(4, &[0, 0]);
+            let ack = frames
+                .iter()
+                .find(|f| f[0] == 1 && u16::from_le_bytes(f[1..3].try_into().unwrap()) == 4)
+                .expect("actual C4 acknowledgement");
+            assert_eq!(ack[16], 1, "actual selected role was not admitted");
+            assert!(
+                frames
+                    .iter()
+                    .any(|f| f[0] == 0 && u16::from_le_bytes(f[1..3].try_into().unwrap()) == 23)
+            );
+        }
+    }
+    fn connect(auth: SocketAddr, game: SocketAddr) -> Client {
+        let mut http = TcpStream::connect(auth).unwrap();
+        http.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let body = br#"{"account":"tcp_account","password":"tcp-test-only","mac":"aabbccddee10"}"#;
+        write!(
+            http,
+            "POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .unwrap();
+        http.write_all(body).unwrap();
+        let mut reply = Vec::new();
+        http.read_to_end(&mut reply).unwrap();
+        assert!(
+            reply.starts_with(b"HTTP/1.1 200 "),
+            "actual native login rejected"
+        );
+
+        let stream = TcpStream::connect(game).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream.set_nodelay(true).unwrap();
+        let mut client = Client {
+            stream,
+            outbound: 0,
+            inbound: 0,
+        };
+        assert_eq!(client.frame()[..3], [1, 1, 0]);
+        let mut report = vec![0; 8];
+        report.extend_from_slice(b"aabbccddee10");
+        client.send(585, &report);
+        let mut mid = 11u32.to_le_bytes().to_vec();
+        mid.extend_from_slice(b"tcp_account");
+        mid.push(0);
+        mid.extend_from_slice(&0u32.to_le_bytes());
+        mid.push(0);
+        mid.extend_from_slice(&0u32.to_le_bytes());
+        mid.extend_from_slice(&512u32.to_le_bytes());
+        mid.extend_from_slice(&[0; 512 + 12 + 2]);
+        let login = client.exchange(1, &mid);
+        assert_eq!(login[0][..3], [1, 1, 0]);
+        assert_eq!(login[0][16], 1);
+        let roster = client.exchange(8, &[]);
+        assert!(
+            roster
+                .iter()
+                .any(|f| f[0] == 0 && u16::from_le_bytes(f[1..3].try_into().unwrap()) == 2)
+        );
+        client
+    }
+    fn compare_scene(frames: Vec<Vec<u8>>, source: &Value) {
+        let actual: Vec<_> = frames
+            .into_iter()
+            .filter(|f| {
+                f[0] == 0 && matches!(u16::from_le_bytes(f[1..3].try_into().unwrap()), 23 | 24)
+            })
+            .collect();
+        let expected = source["Frames"].as_array().unwrap();
+        assert_eq!(expected.len(), 2);
+        assert_eq!(actual.len(), 2, "exactly two scene publications");
+        for (actual, expected) in actual.iter().zip(expected) {
+            let mut original = STANDARD.decode(expected.as_str().unwrap()).unwrap();
+            // Compare all bytes after substituting only the connection-local
+            // sequence/checksum; the actual TCP stream validated both above.
+            original[11..13].copy_from_slice(&actual[11..13]);
+            let checksum = dof100_wire::checksum(&original[11..]);
+            original[7..11].copy_from_slice(&checksum.to_le_bytes());
+            assert_eq!(*actual, original, "actual town resume scene frame");
+        }
+    }
+    fn move_to(position: resume::Position) -> Vec<u8> {
+        let mut body = vec![0; 7];
+        body[..2].copy_from_slice(&(position.x as u16).to_le_bytes());
+        body[2..4].copy_from_slice(&(position.y as u16).to_le_bytes());
+        body[4] = position.dir;
+        body
+    }
+
+    let source = source();
+    let cases = source["Cases"].as_array().unwrap();
+    let direct = &cases[0];
+    let c36 = &cases[1];
+    let public_source = town_resume_source::component("TownResume");
+    let c7 = &public_source["PublicCases"][0];
+    let close = &public_source["PublicCases"][1];
+    assert_eq!(c7["C7"], true);
+    assert_eq!(close["C7"], false);
+    let direct_saved = resume::read(&row(&direct["PhysicalAfterRow"])).unwrap();
+    let c7_saved = resume::read(&row(&c7["PhysicalAfterRow"])).unwrap();
+    let close_saved = resume::read(&row(&close["PhysicalAfterRow"])).unwrap();
+    assert_ne!(direct_saved, c7_saved);
+    assert_eq!(c7_saved, close_saved);
+
+    let store = Arc::new(NativeMysqlStore::open(config()).unwrap());
+    let mut db = sql();
+    seed(&mut db, direct);
+    let id = row(&direct["PhysicalBeforeRow"]).id;
+    let pending = Arc::new(PendingLogins::default());
+    let clock = Arc::new(Clock(direct["Now"].as_u64().unwrap() * 1000));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let auth_address = listener.local_addr().unwrap();
+    let auth = AuthHttpServer::start_with_clock(
+        listener,
+        Arc::new(AuthService::new(store.clone(), pending.clone())),
+        clock.clone(),
+    )
+    .unwrap();
+    let start_game = || {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = NativeGameServer::start_with_clock(
+            listener,
+            store.clone(),
+            pending.clone(),
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock.clone(),
+        )
+        .unwrap();
+        (address, server)
+    };
+    let (address, game) = start_game();
+    let mut client = connect(auth_address, address);
+    client.select();
+    compare_scene(
+        client.exchange(
+            35,
+            &STANDARD.decode(direct["Body"].as_str().unwrap()).unwrap(),
+        ),
+        direct,
+    );
+    assert_eq!(resume::read(&physical(&mut db, id)), Some(direct_saved));
+
+    // Ordinary movement is volatile until roster return. C7 must remember
+    // the departing selected role before unregistering it.
+    assert!(
+        client
+            .exchange(35, &move_to(c7_saved))
+            .iter()
+            .all(|f| f[0] != 0
+                || !matches!(u16::from_le_bytes(f[1..3].try_into().unwrap()), 23 | 24))
+    );
+    assert_eq!(resume::read(&physical(&mut db, id)), Some(direct_saved));
+    let frames = client.exchange(7, &[]);
+    assert!(
+        frames.iter().any(|f| f[0] == 1
+            && u16::from_le_bytes(f[1..3].try_into().unwrap()) == 7
+            && f[16] == 1)
+    );
+    assert_eq!(resume::read(&physical(&mut db, id)), Some(c7_saved));
+
+    client.select();
+    compare_scene(
+        client.exchange(36, &STANDARD.decode(c36["Body"].as_str().unwrap()).unwrap()),
+        c36,
+    );
+    assert_eq!(resume::read(&physical(&mut db, id)), Some(direct_saved));
+
+    // Close a live socket without C7. A fresh production host instance then
+    // reads the durable SQL position instead of inferring it from the old session.
+    client.exchange(35, &move_to(close_saved));
+    assert_eq!(resume::read(&physical(&mut db, id)), Some(direct_saved));
+    drop(client);
+    game.stop();
+    assert_eq!(resume::read(&physical(&mut db, id)), Some(close_saved));
+
+    let (address, game) = start_game();
+    let mut client = connect(auth_address, address);
+    client.select();
+    compare_scene(
+        client.exchange(
+            35,
+            &STANDARD.decode(direct["Body"].as_str().unwrap()).unwrap(),
+        ),
+        direct,
+    );
+    assert_eq!(resume::read(&physical(&mut db, id)), Some(direct_saved));
+    drop(client);
+    game.stop();
+    auth.stop();
+    println!(
+        "RUST_TOWN_RESUME_NATIVE_TCP_PASS http=2 select=3 scene-frames=6 roster-save=1 disconnect-save=1"
+    );
+}

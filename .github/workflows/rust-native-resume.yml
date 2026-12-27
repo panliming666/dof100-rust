@@ -218,11 +218,13 @@ jobs:
           }
           parity town_resume actual_csharp_town_resume_rules_and_sql_save_boundaries town-resume RUST_TOWN_RESUME_SOURCE_PASS CSHARP_TOWN_RESUME_SOURCE_PASS
           parity town_resume_movement actual_csharp_town_resume_movement_admission_and_publication_boundaries town-resume-movement RUST_TOWN_RESUME_MOVEMENT_SOURCE_PASS CSHARP_TOWN_RESUME_MOVEMENT_SOURCE_PASS
-          test "$parity_count" = 2
+          cmp "$evidence/source-town-resume-catalog.json" apps/native-host/resources/native-entry/town-resume-catalog.json
+          parity town_resume_movement actual_native_host_town_resume_roster_and_reconnect town-resume-native-tcp RUST_TOWN_RESUME_NATIVE_TCP_PASS CSHARP_TOWN_RESUME_MOVEMENT_SOURCE_PASS
+          test "$parity_count" = 3
           test "$parity_failures" = 0
           test "$(git rev-parse HEAD)" = "$FOCUSED_RUST_COMMIT"
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$TOWN_RESUME_SOURCE_COMMIT"
-          printf 'NATIVE_RESUME_FOCUSED_PASS tests=2 source=%s rust=%s\n' "$TOWN_RESUME_SOURCE_COMMIT" "$FOCUSED_RUST_COMMIT" | tee "$evidence/result.txt"
+          printf 'NATIVE_RESUME_FOCUSED_PASS tests=3 source=%s rust=%s\n' "$TOWN_RESUME_SOURCE_COMMIT" "$FOCUSED_RUST_COMMIT" | tee "$evidence/result.txt"
       - name: Preserve complete resume Source, catalog and Rust evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

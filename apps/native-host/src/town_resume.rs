@@ -7,7 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::OnceLock};
 
 const SOURCE: &str = "68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 fn invalid() -> StoreError {
@@ -64,6 +64,19 @@ pub struct TownResumeCatalog {
     blade_allowed_towns: Vec<u32>,
 }
 impl TownResumeCatalog {
+    /// The verified, pinned Source metadata is part of native-host resources.
+    /// Runtime neither executes C# nor reads oracle fixtures.
+    pub fn pinned() -> Result<&'static Self, StoreError> {
+        static DATA: OnceLock<Result<TownResumeCatalog, StoreError>> = OnceLock::new();
+        DATA.get_or_init(|| {
+            Self::from_source_json(include_bytes!(
+                "../resources/native-entry/town-resume-catalog.json"
+            ))
+        })
+        .as_ref()
+        .map_err(|error| *error)
+    }
+
     pub fn contains_public_region(&self, town: u32, area: u32) -> bool {
         self.regions
             .iter()

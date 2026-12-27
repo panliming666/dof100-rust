@@ -64,3 +64,35 @@ Require `CSHARP_FOCUSED_RESUME_SOURCE_PASS`, `CSHARP_TOWN_RESUME_SOURCE_PASS`, `
 The new movement target asserts 17 cases, seven admissions, 21 successfully written source frames, eight BeforeScene boundaries, three reached AfterScene boundaries and three real transport failure witnesses. Every retained frame is compared byte-for-byte, and its volatile/physical/logical/world/revision checkpoint is checked. It also tests full-catalog street acceptance versus outside-street late reports and retains the deliberate unknown-pair scope boundary. Unwitnessed/unfinished: root host registration and TCP flow; nonempty custom BladeSong whitelist beyond pinned configuration; complete special-channel routing; selected slot-header edits; ambiguous SQL commit results; full C7 festival/party/rest effects; production resource packaging and final host publication integration.
 
 Source transport-prefix follow-up: the new movement Oracle decodes `stream.ToArray()` through a separate read-only MemoryStream because original WriteNativeAsync disposes the transport on IOException. The original exception, disposal, successful frame prefix and every SQL/runtime assertion remain unchanged; this follow-up was checked statically without executing Source locally.
+
+## PRD resumed: production native-host integration
+
+The previous independent focused gate was repaired without changing its assertions:
+[run 52102934335](https://github.com/panliming666/dof100-rust/actions/runs/52102934335)
+tested Rust `38bd8d5ee6c41239ae89decb0ae8b9058a363504` against
+Source `68d38fbd5e2a26e6cbef6a500325a27299ddac1f`. Both exact tests passed.
+Artifact `17974080363` ZIP digest
+`88f6bd6a24988cae323e2a955cce6bc6e920a730d81225d28aaa368dbeeaa69b`
+was verified; the packaged `town-resume-catalog.json` is its direct
+Source-generated file with SHA-256
+`df8b2fabdfef429ba2f4f9154868a54e7a49f091529c96b830387b246b503368`.
+The new gate checks the packaged bytes against its own regenerated Source catalog.
+
+NativeGameServer now initializes that checked catalog; the production dispatcher
+passes its explicit ordinary-channel policy, real peer/account ownership, current
+physical SQL snapshot and existing logical Selected to the tested movement service.
+C7 and transport close remember before Selected/online teardown; ordinary C16
+calls the remember boundary before its pre-dungeon position/fatigue stage.
+Idle held-door publication is serialized with the command gate. No test fixture
+or C# execution is consulted by the shipping host.
+
+New ignored test `actual_native_host_town_resume_roster_and_reconnect` uses the
+production HTTP/TCP host and isolated MySQL. It compares the six actual landing
+frames against real Source-dispatch frame evidence (normalizing only independent
+connection sequence/checksum, which the live stream validates), checks C35
+volatility, C7 persistence, C36 restore, disconnect persistence, and a fresh
+host instance's reconnect. This does not claim independent full Source TCP
+capture or complete special-channel/presence behavior. The prior two Source
+targets remain unchanged. The new exact commit must pass all three focused
+targets in Actions before integration; the integrated full host gate remains
+required and this work has not merged into dev.
