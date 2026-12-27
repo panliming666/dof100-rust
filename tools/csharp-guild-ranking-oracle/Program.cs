@@ -86,7 +86,7 @@ foreach(bool settled in new[]{false,true}){
     if(!ReferenceEquals(online[role.Id],member)||!ReferenceEquals(online[outsider.Id],noGuild))throw new InvalidOperationException("Registered current fixture");
     var initial=Snapshot();
     var cases=new List<object>();
-    var requests=new List<byte[]>{[],[0],[1,0,1],[0,0,1,0,0],[2,0,1,0],[0,2,1,0],[255,255,255,255]};
+    List<byte[]> requests=[[],[0],[1,0,1],[0,0,1,0,0],[2,0,1,0],[0,2,1,0],[255,255,255,255]];
     foreach(byte query in new byte[]{0,1})foreach(byte cat in new byte[]{0,1})foreach(ushort page in new ushort[]{0,1,2,3,32768,65535})requests.Add([query,cat,..BitConverter.GetBytes(page)]);
     foreach(var (phase,session) in new[]{("PreAuth",Session(wire,"Connect",false,null)),("Roster",Session(wire,"CharacterList",true,null)),("Member",member),("NonMember",noGuild),("Dungeon",member),("Retired",retired)}){
         if(phase=="Dungeon")session.Phase="Dungeon";else if(phase=="Member")session.Phase="Town";
