@@ -715,7 +715,7 @@ pub struct MailClaim {
 // untimed, non-gear, non-account-currency, int.MaxValue stackable goods.
 fn plain_range(item: i64) -> Option<i32> {
     match item {
-        1065 | 6002 | 6004 => Some(65),
+        1065 | 6002 | 6004 | 490022652..=490022658 | 490022661 | 490022662 => Some(65),
         3027 | 3028 | 3030 | 3142 | 3151 | 3156 => Some(121),
         3610 | 3619 => Some(233),
         _ => None,
@@ -744,9 +744,46 @@ fn journey_coin_letter(mail: &Value, i: usize) -> bool {
         && string(mail, "Body") == "[与土罐携手 阿拉德流浪之旅]活动奖励已送达， 请注意查收。"
         && number(&items(mail)[0], "ItemId") == DANJIN_COIN
 }
+// Weekly attendance original standard letters (FestivalRules.WeekStamps
+// and TotalStamps). This grants only the already-delivered unopened object;
+// C160/C510 box contents and C44 target actions are separate source routes.
+fn attendance_item(item: i64) -> Option<(&'static str, i64)> {
+    Some(match item {
+        490022652 => ("第1周签到礼盒", 1),
+        490022653 => ("第2周签到礼盒", 1),
+        490022654 => ("第3周签到礼盒", 1),
+        490022655 => ("第4周签到礼盒", 1),
+        490022656 => ("第5周签到礼盒", 1),
+        490022657 => ("第6周签到礼盒", 1),
+        490022658 => ("第7周签到礼盒", 1),
+        490022661 => ("Lv100史诗跨界石", 2),
+        490022662 => ("Lv100史诗自选礼盒 (武器除外)", 1),
+        _ => return None,
+    })
+}
+fn attendance_letter(mail: &Value, i: usize) -> bool {
+    i == 0
+        && items(mail).len() == 1
+        && number(mail, "Gold") == 0
+        && number(mail, "Cera") == 0
+        && string(mail, "Sender") == "赛丽亚"
+        && string(mail, "Title") == "周周惊喜乐开怀"
+        && string(mail, "Body") == "[周周惊喜乐开怀] 签到奖励已送达，请查收。"
+        && number(mail, "ExpiresAt").checked_sub(number(mail, "CreatedAt")) == Some(30 * 86400)
+        && attendance_item(number(&items(mail)[0], "ItemId"))
+            .is_some_and(|(_, count)| number(&items(mail)[0], "Count") == count)
+}
+fn mail_item_name(item: i64) -> String {
+    attendance_item(item)
+        .map(|(name, _)| name.to_owned())
+        .unwrap_or_else(|| format!("物品 {item}"))
+}
 fn allowed_plain_attachment(mail: &Value, i: usize) -> bool {
     let a = &items(mail)[i];
-    (plain_range(number(a, "ItemId")).is_some() || journey_coin_letter(mail, i))
+    let item = number(a, "ItemId");
+    ((plain_range(item).is_some() && attendance_item(item).is_none())
+        || attendance_letter(mail, i)
+        || journey_coin_letter(mail, i))
         && a["RawItem"].is_null()
         && a["Transfer"].is_null()
         && a["GmGear"].is_null()
@@ -952,7 +989,7 @@ fn plain_bag_receipts(
         let (tab, item, amount) = lines[0];
         return activity(
             out,
-            &format!("{origin} · 物品 {item} ×{amount} 已放入{tab}"),
+            &format!("{origin} · {} ×{amount} 已放入{tab}", mail_item_name(item)),
             true,
         );
     }
@@ -969,7 +1006,7 @@ fn plain_bag_receipts(
         let prefix = format!("{origin} · 已放入{tab}  ");
         let mut line = prefix.clone();
         for &(_, item, count) in lines.iter().filter(|(t, _, _)| t == tab) {
-            let value = format!("物品 {item} ×{count}");
+            let value = format!("{} ×{count}", mail_item_name(item));
             if line != prefix && line.encode_utf16().count() + value.encode_utf16().count() > 52 {
                 activity(out, &line, false)?;
                 line = prefix.clone();
@@ -1238,7 +1275,7 @@ fn claim_mail_inner(
             let name = if reason.item == DANJIN_COIN {
                 "土罐的特制金币".into()
             } else if reason.item > 0 {
-                format!("物品 {}", reason.item)
+                mail_item_name(reason.item)
             } else {
                 "本次领取".to_owned()
             };
