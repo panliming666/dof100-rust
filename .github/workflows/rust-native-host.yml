@@ -171,6 +171,11 @@ jobs:
           parity ordinary3_settlement_transaction actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prior_commits ordinary3-settlement-publish-transaction NATIVE_ORDINARY3_SETTLEMENT_PUBLISH_TRANSACTION_PASS
           parity ordinary3_card_session_transaction actual_csharp_ordinary_three_card_service_independent_sql_stages ordinary3-card-service-transaction RUST_ORDINARY3_CARD_SERVICE_SQL_SOURCE_PASS
           parity ordinary3_card_session_transaction actual_csharp_ordinary_three_card_service_choice_timeout_exit_sql ordinary3-card-flow-transaction RUST_ORDINARY3_CARD_FLOW_SQL_SOURCE_PASS
+          parity ordinary3_card_dispatch_transaction full_dispatch::actual_csharp_ordinary_three_card_full_dispatch_sql_and_publications ordinary3-card-full-dispatch-transaction RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS
+          parity ordinary3_session_transaction actual_csharp_ordinary_three_original_transport_failures_keep_each_prior_save ordinary3-publish-transaction NATIVE_ORDINARY3_PUBLISH_TRANSACTION_PASS
+          parity ordinary3_session_transaction actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_new_grant ordinary3-receipt-transaction NATIVE_ORDINARY3_RECEIPT_TRANSACTION_PASS
+          require_marker CSHARP_ORDINARY3_PUBLISH_SOURCE_PASS artifacts/auth/source.log
+          require_marker CSHARP_ORDINARY3_RECEIPT_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_JOURNEY_RESTORE_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_ORDINARY3_SELECTED_BOUNDARY_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_ORDINARY3_PICKUP_SELECTED_BOUNDARY_SOURCE_PASS artifacts/auth/source.log
@@ -196,6 +201,9 @@ jobs:
           parity selection_session_transaction actual_csharp_selection_session_sql_rejected_saves_and_transport_survivors selection-session-failure-transaction NATIVE_SELECTION_SESSION_FAILURE_SQL_CSHARP_PASS
           parity selection_session_transaction actual_csharp_selection_session_sql_warm_unregister_and_hud_cache selection-session-warm-transaction NATIVE_SELECTION_WARM_SQL_CSHARP_PASS
           parity selection_packets actual_csharp_selection_warm_c4_hud_and_unregistration_boundaries selection-warm-packets NATIVE_SELECTION_WARM_PACKETS_CSHARP_PASS
+          parity selection_packets actual_csharp_selection_stale_roster_refreshes_only_after_unregistration selection-stale-roster NATIVE_SELECTION_STALE_ROSTER_CSHARP_PASS
+          parity selection_session_transaction actual_csharp_selection_session_sql_transport_prefix_and_durable_cache selection-transport-transaction NATIVE_SELECTION_TRANSPORT_SQL_CSHARP_PASS
+          require_marker CSHARP_SELECTION_TRANSPORT_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_WARM_SOURCE_PASS artifacts/auth/source.log
           require_marker CSHARP_SELECTION_MUTATIONS_SOURCE_PASS artifacts/auth/source.log
           for marker in ORDINARY3_CARD_CLAIM ORDINARY3_NETWORK ORDINARY3_NETWORK_FAILURE; do

@@ -530,6 +530,12 @@ fn try_staged_selection(
         .store
         .account_snapshot_with_all_characters(account)
         .map_err(db)?;
+    let Some(requested) = session.roster.iter().find(|row| row.id == target) else {
+        return Ok(false);
+    };
+    if crate::selection_session::validate_requested_roster(&snapshot, requested).is_err() {
+        return Ok(false);
+    }
     let Some(row) = snapshot
         .characters
         .iter()
