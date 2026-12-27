@@ -426,7 +426,7 @@ fn actual_csharp_reset_full_proof_sql_tcp() {
                 count: 0,
                 fail_at,
                 prefix: Vec::new(),
-                inspect: |index, bytes: &[u8]| {
+                inspect: |index: usize, bytes: &[u8]| {
                     let a = &attempts[index - 1];
                     assert_eq!(bytes, decode(&a["Frame"]), "{label} send {index}");
                     let observed = store.account_snapshot(&account.id).unwrap();

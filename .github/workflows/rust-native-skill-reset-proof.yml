@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: skill-reset-${{ github.ref }}
+  group: skill-reset-proof-${{ github.ref }}
   cancel-in-progress: false
 env:
   CARGO_INCREMENTAL: '0'
