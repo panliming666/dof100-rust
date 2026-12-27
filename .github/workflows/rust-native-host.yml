@@ -148,6 +148,12 @@ jobs:
           parity ordinary3_cards actual_csharp_ordinary_three_free_paid_cards_and_mail_partial_saves ordinary3-card-claim RUST_ORDINARY3_CARD_CLAIM_SOURCE_PASS
           parity ordinary3_network actual_csharp_ordinary_three_full_dispatch_mail_expert_adventure_and_pickup ordinary3-network NATIVE_ORDINARY3_NETWORK_CSHARP_PASS
           parity ordinary3_network actual_csharp_ordinary_three_experience_wear_independent_failures_and_replays ordinary3-network-failures NATIVE_ORDINARY3_NETWORK_FAILURE_CSHARP_PASS
+          parity ordinary3_network actual_csharp_ordinary_three_full_pickup_asset_and_journey_save_failures ordinary3-pickup-network-failures NATIVE_ORDINARY3_PICKUP_NETWORK_FAILURE_CSHARP_PASS
+          require_marker CSHARP_ORDINARY3_PICKUP_NETWORK_FAILURE_SOURCE_PASS artifacts/auth/source.log
+          parity selection_mutations actual_csharp_selection_mutations_stage_candidates_and_ack_boundary selection-mutator-stages NATIVE_SELECTION_MUTATIONS_STAGES_CSHARP_PASS
+          parity selection_mutations actual_csharp_selection_mutations_full_c4_rows_and_switch_packets selection-mutator-c4 NATIVE_SELECTION_MUTATIONS_C4_CSHARP_PASS
+          parity selection_transaction actual_csharp_selection_stage_sql_revisions_siblings_rollback_and_zero_read selection-stage-transaction NATIVE_SELECTION_STAGE_TRANSACTION_PASS
+          require_marker CSHARP_SELECTION_MUTATIONS_SOURCE_PASS artifacts/auth/source.log
           for marker in ORDINARY3_CARD_CLAIM ORDINARY3_NETWORK ORDINARY3_NETWORK_FAILURE; do
             require_marker "CSHARP_${marker}_SOURCE_PASS" artifacts/auth/source.log
           done
