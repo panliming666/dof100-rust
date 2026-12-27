@@ -263,7 +263,9 @@ pub fn reward_counts_body(
     } else {
         0
     };
-    for &id in &data.exile_cards {
+    // C# chained indexer assignment evaluates its rightmost write first:
+    // Map = Guide = Solo = value inserts Solo before Guide; Map may preexist.
+    for &id in data.exile_cards.iter().rev() {
         upsert(&mut rows, id, (1 - exile).clamp(0, 127) as u8);
     }
     for (index, &id) in data.crow_daily.iter().enumerate() {
