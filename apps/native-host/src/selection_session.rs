@@ -1314,7 +1314,11 @@ where
             packets
                 .iter()
                 .position(|p| p.class == 0 && p.opcode == 2052)
-                .or_else(|| packets.iter().position(|p| p.class == 0 && p.opcode == 1596))
+                .or_else(|| {
+                    packets
+                        .iter()
+                        .position(|p| p.class == 0 && p.opcode == 1596)
+                })
                 .ok_or_else(|| fault(SelectionServiceStage::TownSuffix, StoreError::InvalidRecord))
         };
         let grave = grave_boundary(&suffix)?;
