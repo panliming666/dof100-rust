@@ -376,3 +376,6 @@ mod mail_null_proof;
 
 #[path = "mail_silent_proof.rs"]
 mod mail_silent_proof;
+
+#[path = "highest_mail_proof.rs"]
+mod highest_mail_proof;
