@@ -259,9 +259,74 @@ fn actual_csharp_selection_stage_sql_revisions_siblings_rollback_and_zero_read()
             sibling_normalized += 1;
         }
     }
+    let stable = source["Game"]["SelectionFixedShape"]["StablePeers"]
+        .as_array()
+        .unwrap();
+    assert_eq!(stable.len(), 4);
+    for case in stable {
+        assert_eq!(case["UpdateTriggerProtected"], true);
+        let snapshot = NativeAccountSnapshot {
+            revision: 100,
+            account: serde_json::from_value(case["Account"].clone()).unwrap(),
+            characters: serde_json::from_value(case["Characters"].clone()).unwrap(),
+            globals: case["Globals"].clone(),
+        };
+        for table in ["cn100_documents", "cn100_characters", "cn100_accounts"] {
+            sql.query_drop(format!("DELETE FROM {table}")).unwrap();
+        }
+        for (ordinal, account) in case["Accounts"].as_array().unwrap().iter().enumerate() {
+            sql.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,:ordinal,:row)",params!{"id"=>account["Id"].as_str().unwrap(),"ordinal"=>ordinal as i32,"row"=>account.to_string()}).unwrap();
+        }
+        for (ordinal, value) in case["AllCharacters"].as_array().unwrap().iter().enumerate() {
+            let row: CharacterRecord = serde_json::from_value(value.clone()).unwrap();
+            sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ordinal,:row)",params!{"id"=>row.id,"owner"=>&row.account_id,"slot"=>row.slot,"name"=>&row.name,"ordinal"=>ordinal as i32,"row"=>serde_json::to_string(&row).unwrap()}).unwrap();
+        }
+        sql.exec_drop(
+            "UPDATE cn100_world SET revision=100,globals_json=:globals WHERE singleton=1",
+            params! {"globals"=>snapshot.globals.to_string()},
+        )
+        .unwrap();
+        let before: CharacterRecord = serde_json::from_value(case["Before"].clone()).unwrap();
+        let peer: CharacterRecord = serde_json::from_value(case["PeerBefore"].clone()).unwrap();
+        let foreign: CharacterRecord =
+            serde_json::from_value(case["ForeignBefore"].clone()).unwrap();
+        sql.query_drop(format!("CREATE TRIGGER selection_stable_peer_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF OLD.character_id IN ({},{}) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='canonical Source peers must receive no UPDATE'; END IF; END",peer.id,foreign.id)).unwrap();
+        let plan = plan_stage(
+            &snapshot,
+            &before,
+            SelectionStage::MailMarker,
+            case["Now"].as_i64().unwrap(),
+        )
+        .unwrap();
+        let result = store.save_selection_stage(&snapshot, &plan);
+        sql.query_drop("DROP TRIGGER selection_stable_peer_fault")
+            .unwrap();
+        let result = result.unwrap();
+        assert!(
+            !result.serialized_rows.contains(&peer.id)
+                && !result.serialized_rows.contains(&foreign.id)
+        );
+        same(
+            &result.character,
+            &serde_json::from_value(case["After"].clone()).unwrap(),
+        );
+        for row in [peer, foreign] {
+            let actual = store
+                .characters(&row.account_id)
+                .unwrap()
+                .into_iter()
+                .find(|value| value.id == row.id)
+                .unwrap();
+            assert_eq!(
+                actual, row,
+                "full raw canonical peer bytes remain unchanged under a real UPDATE rejection trigger"
+            );
+        }
+        assert_eq!(store.world_globals().unwrap(), case["AfterGlobals"]);
+    }
     assert!(attempted >= 25 && skipped >= 100 && no_read && fault_proof);
     assert_eq!(sibling_normalized, 4);
     println!(
-        "NATIVE_SELECTION_STAGE_TRANSACTION_PASS families=16 stages-saved={attempted} source-skipped={skipped} skipped-without-world-table=true one-world-revision-per-save=source role-world-fault=rollback stale-world=reject fixed-shapes=8 siblings-normalized=4 no-sibling-switch-prune=true documents=unchanged"
+        "NATIVE_SELECTION_STAGE_TRANSACTION_PASS families=16 stages-saved={attempted} source-skipped={skipped} skipped-without-world-table=true one-world-revision-per-save=source role-world-fault=rollback stale-world=reject fixed-shapes=8 siblings-normalized=4 stable-peers=4 actual-peer-UPDATE-trigger=untouched no-sibling-switch-prune=true documents=unchanged"
     );
 }
