@@ -31,3 +31,7 @@
 `NativeOrdinaryThreeNetworkOracle.ReadFailures(...)` 输出 `Game.OrdinaryThreeNetworkFailures`：exp/durability各role/world两处真实选择性SQL触发器，4个family共8条失败/后续复报命令。触发器只匹配目标角色的exp或durability字段变化；不会提前误伤源冒险团写入。耐久维持原Random.Shared，从实际C4/C16/C37和六房可达清怪路径中搜索到真实保存尝试，不强制随机结果或伪造杀怪。独立MyISAM审计表只观察已触发而随业务InnoDB回滚消失的尝试；结束删除该审计及触发器。Source原保存路径、异常捕获和派发代码不变。
 
 Actions专项 `actual_csharp_ordinary_three_full_dispatch_mail_expert_adventure_and_pickup` 比对96条完整源命令，标记 `NATIVE_ORDINARY3_NETWORK_CSHARP_PASS`。`actual_csharp_ordinary_three_experience_wear_independent_failures_and_replays` 比对8条真实SQL故障及复报，标记 `NATIVE_ORDINARY3_NETWORK_FAILURE_CSHARP_PASS`。两项使用 `CSHARP_AUTH_SOURCE_JSON`、ignored和512MiB读界，全部编译/运行留给GitHub Actions。
+
+`ReadPickupFailures(...)→Game.OrdinaryThreePickupNetworkFailures` 再记录6个family/12条实际完整C43命令：金币/装备各角色写失败、world写失败及Journey文档失败。资产失败保留未拾取地面项并发Fail22，关闭故障后同key再次领取才写资产；文档失败保留已写资产和Picked标记并发成功ACK，随后同key不会重试丢失的Journey事实。正活动组通过实际 `Activities.Update` 仅启用389并导出前后调度；角色/世界失败组保持源默认值。完整派发的1765/冒险团缓存按原顺序比较，不把Journey失败吞成整条C43失败，也不遗漏成功金币增加之后的挑战HUD。
+
+对应专项 `actual_csharp_ordinary_three_full_pickup_asset_and_journey_save_failures`，标记 `NATIVE_ORDINARY3_PICKUP_NETWORK_FAILURE_CSHARP_PASS`；强断言12命令、4资产拒绝、2文档拒绝但角色成功、6次实际资产增加、2次已拾取重报，并要求真实后置挑战1765证据。

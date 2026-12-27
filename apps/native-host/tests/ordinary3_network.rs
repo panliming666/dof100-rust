@@ -1,7 +1,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
     adventure_session::{AdventureProgress, AdventureSession},
-    journey::{JourneyContext, JourneyFact, NativeJourneyCatalog},
+    journey::{JourneyContext, JourneyFact, JourneyView, NativeJourneyCatalog},
     ordinary3_combat::{LootItem, OrdinaryCombatContext, plan39_with_outcome},
     ordinary3_network::{
         CombatSaveBoundary, OrdinaryNetworkContext, after_core, combat_save_boundary,
@@ -46,6 +46,143 @@ fn frames_match(packets: &[EntryPacket], frames: &[Value]) -> bool {
                 encoded == frame
             }
         })
+}
+
+#[test]
+#[ignore = "actual original full C43 role/world/Journey failures and independent account HUD suffix; Actions only"]
+fn actual_csharp_ordinary_three_full_pickup_asset_and_journey_save_failures() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let families = source["Game"]["OrdinaryThreePickupNetworkFailures"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(families.len(), 6);
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let mut count = 0;
+    let mut asset_failures = 0;
+    let mut journey_failures = 0;
+    let mut grants = 0;
+    let mut replayed = 0;
+    let mut challenge_updates = 0;
+    for family in families {
+        let cases = family["Commands"].as_array().unwrap();
+        assert_eq!(cases.len(), 2);
+        for case in cases {
+            let row: CharacterRecord =
+                serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+            let expected: CharacterRecord =
+                serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+            let runtime: RoomRuntime =
+                serde_json::from_value(case["RuntimeBefore"].clone()).unwrap();
+            let expected_runtime: RoomRuntime =
+                serde_json::from_value(case["RuntimeAfter"].clone()).unwrap();
+            let snapshot = NativeAccountSnapshot {
+                revision: 0,
+                globals: case["BeforeWorld"].clone(),
+                account: account.clone(),
+                characters: serde_json::from_value(case["SourceOwnerRoster"].clone()).unwrap(),
+            };
+            let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+            let target = case["Target"].as_str().unwrap();
+            let fault = case["Fault"].as_bool().unwrap();
+            let store_ok = !fault || target == "document";
+            let start = case["Now"].as_i64().unwrap();
+            let end = case["ClockAfter"].as_i64().unwrap();
+            assert!((start..=start + 60).contains(&end));
+            let old = &case["AdventureBefore"];
+            let mut cache = AdventureSession::from_snapshot(&snapshot, row.id, start).unwrap();
+            cache.owner = old["AdventureOwner"].as_u64().unwrap().try_into().unwrap();
+            cache.day = old["AdventureDay"].as_i64().unwrap().try_into().unwrap();
+            cache.progress = serde_json::from_value(old["Adventure"].clone()).unwrap();
+            cache.mastery_level = old["ChallengeMasteryLevel"]
+                .as_u64()
+                .unwrap()
+                .try_into()
+                .unwrap();
+            cache.last_mastery_experience = old["LastMasteryExperience"].as_u64().unwrap();
+            let shown: Option<JourneyView> =
+                serde_json::from_value(case["ShownBefore"].clone()).unwrap();
+            let mut sample = None;
+            let matched=(start..=end).any(|now|{
+                let core=plan43_grant(&snapshot,&row,&body,&OrdinaryPickupContext{runtime:&runtime,current_owner:case["CurrentOwner"].as_bool().unwrap(),now,journey_visible:case["JourneyVisible"].as_bool().unwrap(),pickup_rules:&case["PickupRules"],store_ok}).unwrap();let mut document=case["MailboxBefore"].clone();let mut next_shown=shown.clone();
+                if let Some(item)=core.journey_item_trigger {
+                    if let Some(change)=NativeJourneyCatalog::pinned().unwrap().plan_fact((!document.is_null()).then_some(&document),&core.character,&JourneyContext{owner:&row.account_id,selected:true,current_owner:case["CurrentOwner"].as_bool().unwrap(),visible389:case["JourneyVisible"].as_bool().unwrap(),entered:core.runtime.dungeon_entered_at_ticks!=0,forest:false,count:1,shown:shown.as_ref()},JourneyFact::Pickup(item),now).unwrap(){if !(fault&&target=="document"){document=change.document;next_shown=change.shown;}}
+                }
+                let next=NativeAccountSnapshot{revision:0,globals:core.globals,account:account.clone(),characters:snapshot.characters.iter().map(|r|if r.id==core.character.id{core.character.clone()}else{r.clone()}).collect()};let post=after_core(&next,&core.character,&OrdinaryNetworkContext{before:&row,runtime:&core.runtime,cache:&cache,mailbox:(!document.is_null()).then_some(&document),current_owner:case["CurrentOwner"].as_bool().unwrap(),opcode:43,now,guild:(0,0),core_mastery_experience:None,arad_refresh_at:old["AradRefreshAt"].as_i64().unwrap()}).unwrap();let mut packets=core.packets;packets.extend(post.packets);if let Some(value)=post.mailbox {document=value;}
+                let same=post.character.state().unwrap()==expected.state().unwrap()&&core.runtime==expected_runtime&&native_world::normalized(post.globals.clone())==native_world::normalized(case["AfterWorld"].clone())&&frames_match(&packets,case["Frames"].as_array().unwrap())&&document==case["MailboxAfter"]&&serde_json::to_value(next_shown).unwrap()==case["ShownAfter"]&&serde_json::to_value(&post.cache.progress).unwrap()==case["AdventureAfter"]["Adventure"]&&u64::from(post.cache.mastery_level)==case["AdventureAfter"]["ChallengeMasteryLevel"].as_u64().unwrap()&&post.cache.last_mastery_experience==case["AdventureAfter"]["LastMasteryExperience"].as_u64().unwrap();if sample.is_none(){sample=Some(serde_json::json!({"row":post.character,"world":post.globals,"runtime":core.runtime,"document":document,"packets":packets.iter().map(|p|serde_json::json!([p.class,p.opcode,p.body])).collect::<Vec<_>>(),"cache":post.cache.progress}));}same
+            });
+            assert!(
+                matched,
+                "full C43 save failure {} expected-row={} expected-world={} expected-runtime={} expected-mailbox={} frames={} candidate={sample:?}",
+                case["Name"],
+                case["PhysicalAfterRow"],
+                case["AfterWorld"],
+                case["RuntimeAfter"],
+                case["MailboxAfter"],
+                case["Frames"]
+            );
+            let key = u32::from_le_bytes(body[..4].try_into().unwrap());
+            let before = &runtime.ground_drops[&key];
+            let after = &expected_runtime.ground_drops[&key];
+            let frames = case["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                .collect::<Vec<_>>();
+            if fault {
+                assert_eq!(
+                    case["FaultAfter"].as_u64().unwrap(),
+                    case["FaultBefore"].as_u64().unwrap() + 1
+                );
+                if target == "document" {
+                    assert!(case["JourneyVisible"].as_bool().unwrap());
+                    assert!(after.picked);
+                    assert_eq!(case["MailboxBefore"], case["MailboxAfter"]);
+                    assert_eq!(case["ShownBefore"], case["ShownAfter"]);
+                    assert_eq!(&frames[0][..3], &[1, 43, 0]);
+                    assert_eq!(&frames[0][16..], &[1]);
+                    journey_failures += 1;
+                } else {
+                    assert!(!after.picked);
+                    assert_eq!(row.state().unwrap(), expected.state().unwrap());
+                    assert_eq!(case["BeforeWorld"], case["AfterWorld"]);
+                    assert_eq!(&frames[0][16..], &[0, 22, 0]);
+                    asset_failures += 1;
+                }
+            }
+            if !before.picked && after.picked {
+                grants += 1;
+            }
+            if before.picked {
+                assert_eq!(
+                    case["MailboxBefore"], case["MailboxAfter"],
+                    "picked repeat never retries lost Journey fact"
+                );
+                replayed += 1;
+            }
+            if frames
+                .iter()
+                .any(|f| f[0] == 0 && u16::from_le_bytes(f[1..3].try_into().unwrap()) == 1765)
+            {
+                challenge_updates += 1;
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(
+        (count, asset_failures, journey_failures, grants, replayed),
+        (12, 4, 2, 6, 2)
+    );
+    assert!(
+        challenge_updates > 0,
+        "actual full dispatcher publishes changed gold challenge suffix after the independent core boundary"
+    );
+    println!(
+        "NATIVE_ORDINARY3_PICKUP_NETWORK_FAILURE_CSHARP_PASS cases={count} asset-failures={asset_failures} journey-failures-after-grant={journey_failures} grants={grants} picked-replays={replayed} challenge-HUD={challenge_updates}"
+    );
 }
 
 #[test]
