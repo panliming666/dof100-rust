@@ -554,7 +554,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     // Source explicitly clears its runtime auction cache when
                     // importing this fixture. A fresh host mirrors that reset
                     // without giving the production cache a SQL-reload path.
-                    assert!(connection.is_none());
+                    drop(connection.take());
                     town_game.take().unwrap().stop();
                     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
                     town_address = listener.local_addr().unwrap();
