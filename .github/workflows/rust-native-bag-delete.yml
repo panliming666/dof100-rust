@@ -96,12 +96,12 @@ jobs:
           dotnet run --project tools/csharp-bag-delete-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- "$BAG_DELETE_SOURCE_JSON" 2>&1 | tee artifacts/bag-delete/source.log
-          grep -F 'CSHARP_BAG_DELETE_PASS cases=38 commits=15 faults=2 paidSkill=2 tcp=6' artifacts/bag-delete/source.log
+          grep -F 'CSHARP_BAG_DELETE_PASS cases=61 commits=24 faults=2 paidSkill=2 tcp=6' artifacts/bag-delete/source.log
           sha256sum artifacts/bag-delete/source.json > artifacts/bag-delete/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game::game_bag_delete_proof::actual_csharp_bag_delete_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/bag-delete/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/bag-delete/rust.log
-          grep -F 'NATIVE_BAG_DELETE_TCP_PASS cases=38 commits=15 paidSkill=2 tcp=6' artifacts/bag-delete/rust.log
+          grep -F 'NATIVE_BAG_DELETE_TCP_PASS cases=61 commits=24 paidSkill=2 tcp=6' artifacts/bag-delete/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

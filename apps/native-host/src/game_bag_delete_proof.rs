@@ -202,7 +202,7 @@ fn actual_csharp_bag_delete_tcp() {
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
-    assert_eq!(source["Commits"], 15);
+    assert_eq!(source["Commits"], 24);
     assert_eq!(source["Faults"], 2);
     assert_eq!(source["PaidReceipts"], 2);
     let db = std::env::var("RUST_BAG_DELETE_DATABASE").unwrap();
@@ -234,7 +234,7 @@ fn actual_csharp_bag_delete_tcp() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 38);
+    assert_eq!(cases.len(), 61);
     let mut commits = 0;
     let mut paid_receipts = 0;
     for case in cases {
@@ -290,7 +290,7 @@ fn actual_csharp_bag_delete_tcp() {
         compare_packets(&sent, &case["Frames"], tag);
         compare(&mut sql, &case["After"], tag);
     }
-    assert_eq!(commits, 15);
+    assert_eq!(commits, 24);
     assert_eq!(paid_receipts, 2);
     seed(&mut sql, &source["TcpInitial"]);
     let role = row(&source["TcpInitial"]["Characters"][0]);
@@ -358,6 +358,6 @@ fn actual_csharp_bag_delete_tcp() {
     drop(active);
     game.stop();
     println!(
-        "NATIVE_BAG_DELETE_TCP_PASS cases=38 commits={commits} paidSkill={paid_receipts} tcp=6"
+        "NATIVE_BAG_DELETE_TCP_PASS cases=61 commits={commits} paidSkill={paid_receipts} tcp=6"
     );
 }

@@ -101,6 +101,7 @@ await Case("equipment-clear",One(9,20195),true,s=>{
     s["durability"]=new JsonObject{["9"]=12,["10"]=13,["11"]=99};
     s["unsealed"]=new JsonObject{["9"]=new JsonObject{["count"]=1,["ids"]=new JsonArray(1),["w1"]=new JsonArray(2),["w2"]=new JsonArray(3)}};
     s["change_ability"]=new JsonObject{["9"]=new JsonObject(),["10"]=new JsonObject(),["11"]=new JsonObject()};
+    s["equipment_craft"]=new JsonObject{["9"]=JsonSerializer.SerializeToNode(new CharStore.CraftState(20195)),["10"]=JsonSerializer.SerializeToNode(new CharStore.CraftState(20195))};
 });
 await Case("shared-ordinary",One(367,3037,4),true);
 await Case("shared-two",Request(0,(0,363,3033,20),(0,367,3037,9),(0,177,1065,1)),true);
@@ -136,7 +137,51 @@ await Case("unauth",One(65,490703887),false,authed:false);
 await Case("world-save-fault",One(65,490703887),false,saveFault:true);
 await Case("ack-send-fault",One(65,490703887),true,failAfter:0);
 await Case("bag-send-fault",One(65,490703887),true,failAfter:1);
-if(cases.Count!=38||commits!=15||faults!=2||paidReceipts!=2)throw new InvalidOperationException($"Unexpected matrix {cases.Count}/{commits}/{faults}/{paidReceipts}");
+// Each original parser exit is exercised through DispatchCoreAsync.
+await Case("tag-varint-overrun",Body([128,128,128,128,128]),false);
+await Case("container-varint-overrun",Body([16,128,128,128,128,128]),false);
+await Case("rowlen-varint-overrun",Body([16,2,26,128,128,128,128,128]),false);
+await Case("row-overrun",Body([16,2,26,99,8,0,32,0]),false);
+await Case("row-tag-overrun",Body([16,2,26,5,128,128,128,128,128,32,0]),false);
+await Case("row-value-overrun",Body([16,2,26,6,8,128,128,128,128,128,32,0]),false);
+await Case("row-wire-type",Body([16,2,26,2,10,0,32,0]),false);
+await Case("row-unknown-field",Body([16,2,26,2,40,1,32,0]),false);
+await Case("row-missing-reason",Body([16,2,26,6,16,65,24,1,32,1,32,0]),false);
+await Case("field4-varint-overrun",Body([16,2,32,128,128,128,128,128]),false);
+await Case("field4-nonzero",Body([16,2,32,1]),false);
+await Case("rows-empty",Body([16,2,32,0]),false);
+await Case("rows-101",Request(0,Enumerable.Range(3,101).Select(i=>(0u,(uint)i,490703887u,1u)).ToArray()),false);
+var tail1=One(65,490703887);tail1[^1]=1;await Case("sentinel-one",tail1,true);
+var normal=One(65,490703887);
+await Case("default-container",Body(normal[6..^1]),true);
+await Case("last-container-wins",Body([16,2,..normal[4..^1]]),true);
+var duplicateField=new List<byte>();F(duplicateField,1,5);F(duplicateField,1,7);F(duplicateField,2,65);F(duplicateField,3,490703887);F(duplicateField,4,1);
+await Case("last-row-field-wins",Body([16,0,26,(byte)duplicateField.Count,..duplicateField,32,0]),true);
+var maxRows=Enumerable.Range(65,56).Select(i=>(0u,(uint)i,490703887u,1u)).Concat(Enumerable.Range(177,44).Select(i=>(0u,(uint)i,1065u,1u))).ToArray();
+await Case("rows-100-atomic",Request(0,maxRows),true,s=>{
+    s["inventory_expansion_stage"]=3;
+    s["inventory"]=new JsonArray(maxRows.Select(r=>(JsonNode)new JsonArray(r.Item2,r.Item3,r.Item4)).Concat(new JsonNode[]{new JsonArray(363,3033,20),new JsonArray(367,3037,30)}).ToArray());
+});
+await Case("prune-switch-part",One(9,20195),true,s=>{
+    s[SkillSwitchCN.Key]=JsonSerializer.SerializeToNode(new SkillSwitchCN.Loadout(38,[new SkillSwitchCN.Part(12,0,9,20195,0,0,0),new SkillSwitchCN.Part(13,0,10,20195,0,0,0)]));
+});
+await Case("expired-weekly-no-delete",One(67,10306760),false,s=>{
+    s["inventory"]!.AsArray().Add(new JsonArray(67,10306760,1));
+    s["raid_ticket_inventory_week"]="20000101";
+});
+await Case("fresh-weekly-remove-stamp",One(67,10306760),true,s=>{
+    s["inventory"]!.AsArray().Add(new JsonArray(67,10306760,1));
+    s["raid_ticket_inventory_week"]=CharStore.RaidTicketWeek(DateTimeOffset.UtcNow);
+});
+var fixedIds=(long[])typeof(CharStore).GetField("AccountFixedIds",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
+void FixedAll(JsonObject state){
+    var inv=state["inventory"]!.AsArray();
+    for(int i=inv.Count-1;i>=0;i--)if(inv[i]![0]!.GetValue<int>() is >=363 and <=374)inv.RemoveAt(i);
+    for(int i=0;i<fixedIds.Length;i++)inv.Add(new JsonArray(363+i,fixedIds[i],2));
+}
+await Case("all-twelve-fixed-one-revision",Request(0,fixedIds.Select((id,i)=>(0u,(uint)(363+i),(uint)id,1u)).ToArray()),true,FixedAll);
+await Case("all-twelve-fixed-zero-pool",Request(0,fixedIds.Select((id,i)=>(0u,(uint)(363+i),(uint)id,2u)).ToArray()),true,FixedAll);
+if(cases.Count!=61||commits!=24||faults!=2||paidReceipts!=2)throw new InvalidOperationException($"Unexpected matrix {cases.Count}/{commits}/{faults}/{paidReceipts}");
 // Real source C4 / same-selected retirement / C7 and replacement sequence.
 var tcpSeed=Seed();
 // The original C4 samples three unrelated Arad campaign fields on a fresh
