@@ -1,7 +1,7 @@
 //! Native tutorial completion and C39 combat plans. Every caller commits the
 //! returned character before publishing packets or replacing its room state.
 use crate::{
-    premium_reconcile::grant_growth_experience,
+    premium_reconcile::{ReconcileCatalog, grant_growth_experience},
     premium_state::PremiumView,
     repair_catalog::max_durability,
     room_loading::RoomRuntime,
@@ -11,6 +11,7 @@ use crate::{
     tutorial_bootstrap::NativeTutorialCatalog,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_domain::native_adventure_progress::ADVENTURE_CAPSULE_CAP;
 use dof100_domain::native_level_progression::{level_for_experience, natural_points_for_level};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -122,9 +123,80 @@ impl CombatEntropy {
     }
 }
 pub struct TutorialCombatPlan {
+    pub globals: Value,
     pub character: CharacterRecord,
     pub runtime: RoomRuntime,
     pub packets: Vec<EntryPacket>,
+}
+fn credit_capped_experience(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    amount: u64,
+    now: i64,
+) -> Result<Value, StoreError> {
+    if row.level < 100 || amount == 0 {
+        return Ok(snapshot.globals.clone());
+    }
+    let previous = snapshot
+        .globals
+        .get("AdventureAccounts")
+        .and_then(|accounts| accounts.get(&row.account_id));
+    let mut account = crate::adventure_account::normalized_account(previous, now)?;
+    let unsigned = |field: &str| {
+        account
+            .get(field)
+            .map_or(Some(0), Value::as_u64)
+            .ok_or_else(invalid)
+    };
+    let extra = unsigned("Extra")?.saturating_add(amount);
+    let capsule = unsigned("Capsule")?
+        .saturating_add(amount)
+        .min(ADVENTURE_CAPSULE_CAP);
+    let state = row.state()?;
+    let mut grow = state
+        .get("grow_type")
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|value| u8::try_from(value).ok())
+        .ok_or_else(invalid)?;
+    if matches!(row.job, 9 | 10) && grow & 15 == 1 {
+        grow &= 0xf0;
+    }
+    let eligible = if matches!(row.job, 9 | 10) {
+        (grow >> 4) & 7 >= 1
+    } else {
+        grow & 15 > 0 && ReconcileCatalog::pinned()?.has_branch(row.job, grow & 15)
+    };
+    if eligible {
+        const MASTERY_LIMIT: u64 = 3_918_030_043_168; // Original AdventureMastery.Pvf threshold[305].
+        let key = row.id.to_string();
+        let total = account
+            .get("MasteryByCharacter")
+            .and_then(|totals| totals.get(&key))
+            .map_or(Some(0), Value::as_u64)
+            .ok_or_else(invalid)?;
+        if total < MASTERY_LIMIT {
+            if !account
+                .get("MasteryByCharacter")
+                .is_some_and(Value::is_object)
+            {
+                account["MasteryByCharacter"] = json!({});
+            }
+            account["MasteryByCharacter"][key] =
+                json!(total.saturating_add(amount).min(MASTERY_LIMIT));
+        }
+    }
+    account["Extra"] = json!(extra);
+    account["Capsule"] = json!(capsule);
+    account = crate::adventure_account::account_challenges(previous, &account, now)?;
+    let mut globals = snapshot.globals.clone();
+    if !globals
+        .get("AdventureAccounts")
+        .is_some_and(Value::is_object)
+    {
+        globals["AdventureAccounts"] = json!({});
+    }
+    globals["AdventureAccounts"][&row.account_id] = account;
+    Ok(globals)
 }
 pub struct TutorialGoldPlan {
     pub globals: Value,
@@ -323,7 +395,12 @@ fn experience_packet(row: &CharacterRecord) -> Result<EntryPacket, StoreError> {
         return Err(invalid());
     }
     body[0] = row.level;
-    body[1..9].copy_from_slice(&row.effective_experience()?.to_le_bytes());
+    let experience = if row.level >= 100 {
+        5_317_313_722
+    } else {
+        row.effective_experience()?
+    };
+    body[1..9].copy_from_slice(&experience.to_le_bytes());
     let sp = available_sp(row)?.to_le_bytes();
     body[13..15].copy_from_slice(&sp);
     body[15..17].copy_from_slice(&sp);
@@ -452,6 +529,7 @@ pub fn plan39(
     entropy: CombatEntropy,
 ) -> Result<TutorialCombatPlan, StoreError> {
     let mut result = TutorialCombatPlan {
+        globals: snapshot.globals.clone(),
         character: row.clone(),
         runtime: runtime.clone(),
         packets: Vec::new(),
@@ -507,8 +585,7 @@ pub fn plan39(
         return Ok(result);
     }
     let state = row.state()?;
-    if row.level >= 17
-        || !crate::quests::accepted_ids(&state)?.is_empty()
+    if !crate::quests::accepted_ids(&state)?.is_empty()
         || snapshot
             .globals
             .get("DevilServices")
@@ -540,12 +617,22 @@ pub fn plan39(
         )?);
     }
     let premium = PremiumView::read(&snapshot.globals, &row.account_id)?;
-    if amount > 0 && monster.is_some_and(|monster| monster.code != 0) && premium.active(84, now) {
+    if amount > 0
+        && row.level < 100
+        && monster.is_some_and(|monster| monster.code != 0)
+        && premium.active(84, now)
+    {
         amount = (amount + amount * 20 / 100).min(u64::from(u32::MAX));
     }
-    let total = row.effective_experience()?.saturating_add(amount);
-    let level = level_for_experience(total);
-    result.character = grant_growth_experience(row, total, level)?;
+    let level;
+    if row.level >= 100 {
+        result.globals = credit_capped_experience(snapshot, row, amount, now)?;
+        level = row.level;
+    } else {
+        let total = row.effective_experience()?.saturating_add(amount);
+        level = level_for_experience(total);
+        result.character = grant_growth_experience(row, total, level)?;
+    }
     let mut death = if runtime.dungeon_id == 7115 && matches!(actor, 412 | 416) {
         let mut body = catalog.template("Clear170")?;
         if body.len() != 170 {

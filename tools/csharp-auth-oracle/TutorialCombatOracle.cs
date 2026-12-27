@@ -14,6 +14,37 @@ internal static class NativeTutorialCombatOracle
     private static CharRow Physical(string connection,int id){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=@id",db);cmd.Parameters.AddWithValue("@id",id);return JsonSerializer.Deserialize<CharRow>((string)cmd.ExecuteScalar()!)!;}
     private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
     private static CharRow[] Roster(string connection,string owner){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE account_id=@owner ORDER BY ordinal_value,character_id",db);cmd.Parameters.AddWithValue("@owner",owner);using var r=cmd.ExecuteReader();var rows=new List<CharRow>();while(r.Read())rows.Add(JsonSerializer.Deserialize<CharRow>(r.GetString(0))!);return rows.ToArray();}
+    private static void AdvancedAccount(CharStore store,CharRow row,bool saturated,bool growth){
+        var old=typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;var next=old.GetType().GetMethod("StageRoster")!.Invoke(old,null)!;
+        if(saturated){var property=next.GetType().GetProperty("AdventureAccounts")!;var accounts=JsonSerializer.SerializeToNode(property.GetValue(old))!.AsObject();var account=JsonSerializer.SerializeToNode(typeof(CharStore).GetMethod("AdventureData",Private)!.Invoke(store,[row.AccountId]))!.AsObject();account["Extra"]=ulong.MaxValue-1;account["Capsule"]=116914949UL;account["MasteryByCharacter"]=new JsonObject{[row.Id.ToString()]=3918030043167UL};accounts[row.AccountId]=account;property.SetValue(next,accounts.Deserialize(property.PropertyType));}
+        if(growth){var property=next.GetType().GetProperty("PremiumExpirations")!;var accounts=JsonSerializer.SerializeToNode(property.GetValue(old))!.AsObject();accounts[row.AccountId]=new JsonObject{["84"]=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+7200};property.SetValue(next,accounts.Deserialize(property.PropertyType));}
+        typeof(CharStore).GetMethod("SaveFile",Private)!.Invoke(store,[next]);
+    }
+    internal static async Task<object> ReadAdvanced(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
+        for(int routeIndex=0;routeIndex<TutorialCatalog.Routes.Length;routeIndex++)for(int variant=0;variant<10;variant++){
+            var route=TutorialCatalog.Routes[routeIndex];int level=variant switch{0=>17,1 or 8=>50,2 or 6 or 7=>99,_=>100};byte grow=(byte)(route.EventOnly?route.Grow:variant is 0 or 3?0:route.Job is 9 or 10?16:1);
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"tutorial-advanced-preview"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var state=JsonNode.Parse(CharStore.NewState(route.Job,level,grow))!.AsObject();if(variant is 3 or 6)state["exp"]=0UL;if(variant==7)state["exp"]=CharStore.TotalExpForLevel(100)-1;
+            var created=prototype with{Job=route.Job,Level=level,StateJson=state.ToJsonString()};NativeGuildOracle.Seed(fixture.Store,created,0);created=NativeSocialStateOracle.Seed(fixture.Store,created,0);{var seed=JsonNode.Parse(created.StateJson)!.AsObject();seed["tutorial_finished"]=false;created=(CharRow)commit.Invoke(fixture.Store,[created,seed.ToJsonString()])!;}
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var session=new GameSession{Authed=true,Account=created.AccountId,Roster=fixture.Store.ListCharacters(created.AccountId),Stream=stream,Phase="Roster",GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};int command=0;
+            async Task Send(ushort op,byte[] body){stream.SetLength(0);stream.Position=0;await (Task)dispatch.Invoke(game,[stream,session,"tutorial-advanced-setup",op,body])!;}
+            async Task Capture(byte[] body){
+                stream.SetLength(0);stream.Position=0;var row=session.Selected!;var physical=Physical(sql,row.Id);var world=World(sql);var roster=Roster(sql,row.AccountId);var before=NativeRoomLoadingOracle.View(session);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                await (Task)core.Invoke(game,[stream,session,"tutorial-advanced-core",(ushort)39,body,null,null])!;
+                long after=DateTimeOffset.UtcNow.ToUnixTimeSeconds();cases.Add(new{Name=$"tutorial-advanced-{routeIndex}-{variant}-{command++}",Route=routeIndex,Variant=variant,Now=now,ClockAfter=after,Body=body,PhysicalBeforeRow=physical,PhysicalAfterRow=Physical(sql,row.Id),BeforeWorld=world,AfterWorld=World(sql),SourceOwnerRoster=roster,RuntimeBefore=before,RuntimeAfter=NativeRoomLoadingOracle.View(session),CurrentOwner=true,Frames=await Frames(stream)});
+            }
+            try{
+                await Send(4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(row=>row.Id==created.Id))));await Send(120,Array.Empty<byte>());await Send(37,Array.Empty<byte>());
+                if(session.DungeonId!=route.Dungeon)throw new InvalidDataException("Actual advanced career selected a different tutorial route");
+                var tile=TutorialCatalog.Find(route.Dungeon).Rooms.First(room=>TutorialCatalog.Map(room.Id).Enemies.Length>0);if(session.MapId!=tile.Id){await Send(45,new byte[]{tile.X,tile.Y});await Send(37,Array.Empty<byte>());}
+                if(variant is 5 or 8 or 9)AdvancedAccount(fixture.Store,session.Selected!,variant==5,variant is 8 or 9);
+                uint actor=route.Dungeon==7115?402u:(uint)TutorialCatalog.Map(session.MapId).Enemies.First();await Capture(BitConverter.GetBytes(actor));await Capture(BitConverter.GetBytes(actor));
+            }finally{session.Stream=null;unregister.Invoke(game,[session]);}
+        }
+        Console.WriteLine($"CSHARP_TUTORIAL_ADVANCED_SOURCE_PASS cases={cases.Count} routes=18 levels=17,50,99,100 legacy-exp=zero,cross-cap capped=extra,capsule,mastery growth-contract=real repeat=actual");
+        return new{Cases=cases};
+    }
     internal static async Task<object> ReadGold(string connection,FileLog log,string output,CharRow prototype){
         var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
         for(int variant=0;variant<17;variant++){

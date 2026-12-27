@@ -263,6 +263,7 @@ fn actual_csharp_tutorial_combat_kills_repeats_scene_drop_and_experience() {
             let actual = plan39(&snapshot,&row,&runtime,case["CurrentOwner"].as_bool().unwrap(),&body,case["Now"].as_i64().unwrap(),entropy).unwrap();
             let packets = actual.packets.iter().map(|packet| (packet.class,packet.opcode,packet.body.clone())).collect::<Vec<_>>();
             let same = actual.character.state().unwrap() == expected.state().unwrap()
+                && actual.globals == case["AfterWorld"]
                 && actual.runtime == expected_runtime && packets == expected_packets;
             if !same { candidates.push(serde_json::json!({"row":actual.character,"runtime":actual.runtime,"packets":packets})); }
             same
@@ -296,5 +297,87 @@ fn actual_csharp_tutorial_combat_kills_repeats_scene_drop_and_experience() {
     println!(
         "NATIVE_TUTORIAL_COMBAT_CORE_CSHARP_PASS cases={} routes=18 awarded={awarded} repeats={repeats} wear={wear} scene-drop=actual experience=actual core=complete entropy=finite-original",
         cases.len()
+    );
+}
+
+#[test]
+#[ignore = "actual C# tutorial C39 for legacy level 17..100 and capped account XP; GitHub Actions only"]
+fn actual_csharp_tutorial_advanced_experience_caps_mastery_and_legacy() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let cases = source["Game"]["TutorialAdvanced"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 360);
+    let mut capped = 0;
+    let mut caught_up = 0;
+    let mut saturated = 0;
+    for case in cases {
+        let row: CharacterRecord =
+            serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
+        let expected: CharacterRecord =
+            serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+        let runtime: RoomRuntime = serde_json::from_value(case["RuntimeBefore"].clone()).unwrap();
+        let expected_runtime: RoomRuntime =
+            serde_json::from_value(case["RuntimeAfter"].clone()).unwrap();
+        let snapshot = NativeAccountSnapshot {
+            revision: 0,
+            globals: case["BeforeWorld"].clone(),
+            account: account.clone(),
+            characters: serde_json::from_value(case["SourceOwnerRoster"].clone()).unwrap(),
+        };
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let expected_packets = case["Frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|frame| {
+                let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+                (
+                    frame[0],
+                    u16::from_le_bytes(frame[1..3].try_into().unwrap()),
+                    frame[16..].to_vec(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let now = case["Now"].as_i64().unwrap();
+        let after = case["ClockAfter"].as_i64().unwrap();
+        assert!((now..=now + 5).contains(&after));
+        let mut sample = None;
+        let matches=(now..=after).any(|at| CombatEntropy::legal_outcomes().any(|entropy| {
+            let actual=plan39(&snapshot,&row,&runtime,true,&body,at,entropy).unwrap();
+            let packets=actual.packets.iter().map(|packet|(packet.class,packet.opcode,packet.body.clone())).collect::<Vec<_>>();
+            let same=actual.character.state().unwrap()==expected.state().unwrap()&&actual.runtime==expected_runtime&&actual.globals==case["AfterWorld"]&&packets==expected_packets;
+            if sample.is_none(){sample=Some(serde_json::json!({"row":actual.character,"world":actual.globals,"runtime":actual.runtime,"packets":packets}));}same
+        }));
+        assert!(
+            matches,
+            "actual advanced C39 {} expected-row={} expected-world={} expected-runtime={} expected-packets={:?} sample={:?}",
+            case["Name"],
+            case["PhysicalAfterRow"],
+            case["AfterWorld"],
+            case["RuntimeAfter"],
+            expected_packets,
+            sample
+        );
+        if row.level == 100 && case["BeforeWorld"] != case["AfterWorld"] {
+            capped += 1;
+        }
+        if row.level < 100
+            && row.state().unwrap()["exp"] == 0
+            && expected.state().unwrap()["exp"] != 0
+        {
+            caught_up += 1;
+        }
+        if case["Variant"] == 5 && case["BeforeWorld"] != case["AfterWorld"] {
+            saturated += 1;
+        }
+    }
+    assert!(capped > 0 && caught_up > 0 && saturated > 0);
+    println!(
+        "NATIVE_TUTORIAL_ADVANCED_CSHARP_PASS cases=360 routes=18 levels=17,50,99,100 capped={capped} caught-up={caught_up} saturation={saturated} mastery=actual growth-contract=actual repeat=zero-credit"
     );
 }
