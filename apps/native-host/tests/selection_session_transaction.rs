@@ -1256,6 +1256,7 @@ fn run_native_selection_tcp(mode: &str) {
     )
     .unwrap();
     let mut connection = None;
+    let mut suspended_connection = None;
     let mut compared = 0;
     let mut selections = 0;
     let mut mutations = 0;
@@ -1412,6 +1413,14 @@ fn run_native_selection_tcp(mode: &str) {
                     assert_eq!(g, e, "all deterministic world fields retained");
                 }
                 checkpoints += 1;
+            }
+            "suspend-connection" => {
+                assert!(landing && suspended_connection.is_none());
+                suspended_connection = Some(connection.take().unwrap());
+            }
+            "resume-connection" => {
+                assert!(landing);
+                connection = Some(suspended_connection.take().unwrap());
             }
             "landing-checkpoint" => {
                 assert!(landing);
