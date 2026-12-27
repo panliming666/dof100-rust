@@ -2,7 +2,7 @@ name: Native quest late source parity
 
 on:
   push:
-    branches: ['feat/prd-quest-late-*']
+    branches: ['feat/prd-quest-lategame-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
