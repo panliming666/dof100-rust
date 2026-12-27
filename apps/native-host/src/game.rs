@@ -1828,6 +1828,61 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                31 => {
+                    let current = if let Some(row) = session.selected.as_ref() {
+                        services
+                            .online
+                            .lock()
+                            .map_err(|_| io::Error::other("online session lock"))?
+                            .get(&row.id)
+                            == Some(&peer)
+                    } else {
+                        false
+                    };
+                    let result = crate::quest_accept::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        session.account.as_deref(),
+                        current,
+                        &session.room_runtime.phase,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result.saved {
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                .map_err(db)?;
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.roster = saved.snapshot.characters;
+                    }
+                    send(&mut writer, 1, 31, &result.ack)?;
+                    if result.refresh
+                        && let Some(row) = session.selected.as_ref()
+                    {
+                        let snapshot = services
+                            .store
+                            .account_snapshot(&row.account_id)
+                            .map_err(db)?;
+                        for packet in crate::quest_accept::snapshot_packets(
+                            &snapshot,
+                            row,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                        {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                    }
+                }
                 28 | 331 => {
                     let result = crate::skill_edit::execute(
                         &services.store,
