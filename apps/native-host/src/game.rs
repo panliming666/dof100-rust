@@ -47,6 +47,10 @@ struct Services {
     online: Mutex<BTreeMap<u16, u32>>,
     /// The original dispatcher serializes commands across all game sessions.
     command_gate: Mutex<()>,
+    /// One source GameServer owns one auction cache across every connection.
+    auction: Mutex<Option<crate::store::JourneyDocument>>,
+    /// Fixed factory profile, validated before the listener accepts clients.
+    pickup_rules: Value,
 }
 struct PeerOwnership<'a> {
     online: &'a Mutex<BTreeMap<u16, u32>>,
@@ -85,6 +89,15 @@ impl NativeGameServer {
             ));
         }
         listener.set_nonblocking(true)?;
+        let operating = store.native_document("operating-settings-v1").map_err(db)?;
+        let pickup_rules =
+            crate::ordinary3_session::factory_pickup_rules(operating.as_ref()).map_err(db)?;
+        if !pickup_rules.as_array().is_some_and(Vec::is_empty) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "native factory profile requires empty pickup rules",
+            ));
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let services = Arc::new(Services {
             store,
@@ -94,6 +107,8 @@ impl NativeGameServer {
             stop: Arc::clone(&stop),
             online: Mutex::new(BTreeMap::new()),
             command_gate: Mutex::new(()),
+            auction: Mutex::new(None),
+            pickup_rules,
         });
         let handle = thread::spawn(move || {
             let peers = AtomicU32::new(0);
@@ -152,6 +167,8 @@ struct Session {
     adventure_sent: bool,
     roster: Vec<CharacterRecord>,
     selected: Option<CharacterRecord>,
+    journey_shown: Option<crate::journey::JourneyView>,
+    arad_refresh_at: i64,
     entry_quest_pending: bool,
     guild_circles: Value,
     room_runtime: crate::room_loading::RoomRuntime,
@@ -480,6 +497,132 @@ fn poll_town_door(
     Ok(())
 }
 
+fn adopt_ordinary(session: &mut Session, state: &crate::ordinary3_session::OrdinarySessionState) {
+    session.selected = Some(state.character.clone());
+    session.roster = state.snapshot.characters.clone();
+    session.owner_snapshot = Some(state.snapshot.clone());
+    session.room_runtime = state.runtime.clone();
+    session.adventure_cache = Some(state.adventure.clone());
+    session.journey_shown = state.journey_shown.clone();
+}
+
+/// Called only while command_gate is held. Refresh the shared world revision,
+/// retaining the source Selected row and the process-wide auction cache.
+fn run_ordinary_three(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now: u64,
+) -> io::Result<bool> {
+    if session.room_runtime.dungeon_id != 3 {
+        return Ok(false);
+    }
+    let Some(row) = session.selected.clone() else {
+        return Ok(false);
+    };
+    let current_owner = services
+        .online
+        .lock()
+        .map_err(|_| io::Error::other("online session lock"))?
+        .get(&row.id)
+        == Some(&session.peer);
+    // This independent host currently exposes the original factory-default
+    // activity/rate profile: date activity master off and GM rates at 100.
+    let context = crate::ordinary3_session::OrdinaryCommandContext {
+        opcode,
+        body,
+        current_owner,
+        battle_pass_open: false,
+        journey_visible: false,
+        pickup_rules: &services.pickup_rules,
+        guild: (session.scene_guild, session.scene_circle),
+        equipment_percent: 100,
+        world_percent: 100,
+        arad_refresh_at: session.arad_refresh_at,
+    };
+    if session.room_runtime.phase != "Dungeon" {
+        let snapshot = session
+            .owner_snapshot
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing ordinary guard snapshot"))?;
+        let packets = crate::ordinary3_session::guard_only(
+            snapshot,
+            &row,
+            &session.room_runtime,
+            &context,
+            (now / 1000) as i64,
+        )
+        .map_err(db)?
+        .ok_or_else(|| io::Error::other("missing ordinary phase guard"))?;
+        for packet in packets {
+            writer.write_packet(
+                MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                &packet.body,
+                packet.compressed,
+            )?;
+        }
+        return Ok(true);
+    }
+    let snapshot = services
+        .store
+        .account_snapshot(&row.account_id)
+        .map_err(db)?;
+    if !snapshot.characters.iter().any(|actual| actual == &row) {
+        return Err(db(StoreError::RevisionConflict));
+    }
+    let mut auction = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    let state = crate::ordinary3_session::OrdinarySessionState {
+        snapshot,
+        character: row,
+        runtime: session.room_runtime.clone(),
+        adventure: session
+            .adventure_cache
+            .clone()
+            .ok_or_else(|| io::Error::other("missing ordinary adventure cache"))?,
+        auction: auction.clone(),
+        journey_shown: session.journey_shown.clone(),
+    };
+    let result = crate::ordinary3_session::execute(
+        &services.store,
+        state,
+        &context,
+        || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
+        |publication| {
+            adopt_ordinary(session, &publication.state);
+            *auction = publication.state.auction;
+            for packet in publication.packets {
+                writer
+                    .write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
+            }
+            Ok(())
+        },
+    );
+    adopt_ordinary(session, &result.state);
+    *auction = result.state.auction;
+    if result.close_transport {
+        return Err(db(result
+            .failure
+            .map_or(StoreError::Unavailable, |failure| failure.error)));
+    }
+    Ok(true)
+}
+
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
     let _ownership = PeerOwnership {
         online: &services.online,
@@ -499,6 +642,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         adventure_sent: false,
         roster: Vec::new(),
         selected: None,
+        journey_shown: None,
+        arad_refresh_at: 0,
         entry_quest_pending: false,
         guild_circles: Value::Null,
         room_runtime: crate::room_loading::RoomRuntime {
@@ -889,6 +1034,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             128,
                         )
                         .map_err(db)?;
+                    session.arad_refresh_at = crate::ordinary3_session::plan_arad_refresh(
+                        &prepared.snapshot,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?;
                     session.selected = Some(prepared.character);
                     session.owner_snapshot = Some(prepared.snapshot.clone());
                     session.roster = prepared.snapshot.characters;
@@ -920,6 +1070,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 39 | 43 => {
+                    if run_ordinary_three(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     let (Some(row), Some(cache)) =
                         (session.selected.as_ref(), session.adventure_cache.as_ref())
                     else {
