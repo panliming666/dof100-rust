@@ -309,6 +309,12 @@ pub fn plan39(
     if body.len() < 4 || u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?) != 13099 {
         return Ok(out);
     }
+    if out.runtime.dungeon_id != 3 {
+        return Ok(out);
+    }
+    // The known passive code never falls through to the ordinary monster
+    // reward path, including stale routes and a report before room loading.
+    out.handled = true;
     let Some(route) = layout(&out.runtime)? else {
         return Ok(out);
     };
