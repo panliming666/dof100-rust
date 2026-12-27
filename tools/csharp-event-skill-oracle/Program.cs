@@ -61,7 +61,7 @@ async Task<byte[][]> Prefix(MemoryStream stream){using var capture=new MemoryStr
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
 var originals=new Dictionary<int,JsonObject>{{role.Id,JsonNode.Parse(role.StateJson)!.AsObject()},{sibling.Id,JsonNode.Parse(sibling.StateJson)!.AsObject()}};
 var skills=(int[][])typeof(EventSkillUseCN).GetField("CubeSkills",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
-var costs=(int[][])typeof(EventSkillUseCN).GetField("CubeCosts",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
+var costs=(byte[][])typeof(EventSkillUseCN).GetField("CubeCosts",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
 var sourceCosts=new List<object>();
 for(int j=0;j<skills.Length;j++){
     if(skills[j].Length!=costs[j].Length)throw new InvalidOperationException("Source cube catalog shape");
@@ -97,7 +97,7 @@ async Task Run(string name,CharRow member,int learned,int rank,int level,byte gr
     var host=new GameServer(config,store,log,new AuthPending());Closed(host);using var wire=new MemoryStream();
     var actor=Session(wire,seed);register.Invoke(host,[actor]);var initialState=Snapshot();var steps=new List<object>();
     async Task Step(ushort op,byte[] body,int sendFault=-1,bool saveFault=false){
-        var before=Snapshot();long revision=Revision();long tick=Environment.TickCount64;
+        var before=Snapshot();string rawBefore=Physical();long revision=Revision();long tick=Environment.TickCount64;
         object? receiptBefore=Receipt(actor);object? prevBefore=Previous(actor);
         byte[][] frames;bool failed=false;
         using var broken=new FaultStream(sendFault);
@@ -106,7 +106,7 @@ async Task Run(string name,CharRow member,int learned,int rank,int level,byte gr
             try{frames=await Dispatch(host,actor,sendFault>=0?broken:wire,op,body);}catch(IOException){failed=true;frames=await Prefix(broken);}
         }finally{if(saveFault)Sql("DROP TRIGGER event_skill_fault");}
         bool saved=Revision()==revision+1;
-        if(Revision()!=revision+(saved?1:0))throw new InvalidOperationException("Unrelated commit "+name);
+        if(Revision()!=revision+(saved?1:0)||!saved&&Physical()!=rawBefore)throw new InvalidOperationException("Unrelated commit/raw mutation "+name);
         if(failed!=(sendFault>=0)||failed&&(!actor.TransportFailed||broken.Attempts!=sendFault+1||frames.Length!=sendFault))throw new InvalidOperationException("Source send fault "+name);
         if(saved){if(op==18)paidWrites++;else titleWrites++;}if(failed)sendFaults++;
         if(op==38&&actor.PaidSkillCubes!=null)throw new InvalidOperationException("Source receipt not consumed "+name);
