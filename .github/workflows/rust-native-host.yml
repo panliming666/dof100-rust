@@ -178,6 +178,7 @@ jobs:
           parity town_rest_session actual_csharp_town_rest_exit_readiness_profile_then_next_heartbeat town-rest-exit-readiness NATIVE_TOWN_REST_EXIT_READINESS_CSHARP_PASS
           parity town_rest_selection_sessions actual_csharp_town_rest_two_role_reselection_repeats_and_online_ids town-rest-selection-sessions NATIVE_TOWN_REST_SELECTION_SESSION_CSHARP_PASS
           parity town_rest_transaction actual_csharp_town_rest_session_atomic_core_post_and_reset_stages town-rest-session-transaction NATIVE_TOWN_REST_SESSION_TRANSACTION_PASS
+          parity town_rest_transaction actual_csharp_town_rest_registered_role_selection_and_close_transactions town-rest-registered-transaction NATIVE_TOWN_REST_REGISTERED_TRANSACTION_PASS
           require_marker NATIVE_TOWN_REST_NO_SQL_CSHARP_PASS artifacts/auth/town-rest-session-transaction.log
           parity elite_deployment actual_csharp_elite_preset_reader_and_store_save elite-edit NATIVE_ELITE_EDIT_CSHARP_PASS
           parity cargo_period actual_csharp_revival_coin_inventory_writer revival-inventory NATIVE_REVIVAL_INVENTORY_CSHARP_PASS
