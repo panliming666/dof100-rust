@@ -289,9 +289,45 @@ fn actual_csharp_level_gold_tcp() {
         (29, 49, 3162, 5000, 40, 0),
         (29, 49, 3163, 50000, 40, 0),
         (29, 49, 3164, 100000, 40, 0),
+        (5, 5, 6003, 10, 39, 4),
+        (5, 5, 6002, 100, 39, 4),
+        (5, 5, 6001, 360, 39, 4),
+        (5, 5, 6004, 60, 39, 4),
+        (5, 5, 6009, 200, 39, 4),
+        (5, 5, 6005, 300, 39, 4),
+        (5, 5, 6012, 510, 39, 4),
+        (5, 5, 6006, 80, 39, 4),
+        (5, 5, 6007, 240, 39, 4),
+        (5, 5, 6008, 570, 39, 4),
+        (5, 5, 6010, 340, 39, 4),
+        (5, 5, 6013, 720, 39, 4),
+        (154, 72, 1170, 3000, 17, 1),
+        (154, 72, 1182, 3000, 17, 1),
+        (154, 72, 1158, 3000, 17, 1),
+        (154, 72, 1164, 3000, 17, 1),
+        (154, 72, 1194, 3000, 17, 1),
+        (154, 72, 1179, 3000, 17, 1),
+        (154, 72, 1155, 3000, 17, 1),
+        (154, 72, 1161, 3000, 17, 1),
+        (154, 72, 1152, 3000, 17, 1),
+        (154, 72, 1167, 3000, 17, 1),
+        (154, 72, 1173, 3000, 17, 1),
+        (154, 72, 1176, 3000, 17, 1),
+        (154, 72, 6003, 10, 17, 1),
+        (154, 72, 6002, 100, 17, 1),
+        (154, 72, 6001, 360, 17, 1),
+        (154, 72, 6004, 60, 17, 1),
+        (154, 72, 6009, 200, 17, 1),
+        (154, 72, 6005, 300, 17, 1),
+        (154, 72, 6012, 510, 17, 1),
+        (154, 72, 6006, 80, 17, 1),
+        (154, 72, 6007, 240, 17, 1),
+        (154, 72, 6008, 570, 17, 1),
+        (154, 72, 6010, 340, 17, 1),
+        (154, 72, 6013, 720, 17, 1),
     ];
     let catalog = source["Catalog"].as_array().unwrap();
-    assert_eq!(catalog.len(), 10);
+    assert_eq!(catalog.len(), 46);
     for (r, (npc, shop, item, price, town, area)) in catalog.iter().zip(expected) {
         assert_eq!(
             (
@@ -305,14 +341,24 @@ fn actual_csharp_level_gold_tcp() {
             (npc, shop, item, price, town, area)
         );
         assert_eq!(r["Capacity"], i32::MAX);
-        assert_eq!(r["Limit"], 65535);
+        assert_eq!(
+            r["Limit"],
+            if matches!(
+                item,
+                1170 | 1182 | 1158 | 1164 | 1194 | 1179 | 1155 | 1161 | 1152 | 1167 | 1173 | 1176
+            ) {
+                1000
+            } else {
+                65535
+            }
+        );
         assert_eq!(r["Jobs"], 65535);
         assert_eq!(r["Start"], 65);
         assert_eq!(r["End"], 120);
     }
-    assert_eq!(source["Commits"], 27);
+    assert_eq!(source["Commits"], 69);
     assert_eq!(source["SendFaults"], 4);
-    assert_eq!(source["TcpCommits"], 7);
+    assert_eq!(source["TcpCommits"], 12);
     let db = std::env::var("RUST_LEVEL_GOLD_DATABASE").unwrap();
     assert!(
         db.strip_prefix("dnf100_level_gold_rust_")
@@ -342,7 +388,7 @@ fn actual_csharp_level_gold_tcp() {
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 41);
+    assert_eq!(cases.len(), 86);
     let mut commits = 0;
     let mut send_faults = 0;
     for case in cases {
@@ -408,46 +454,48 @@ fn actual_csharp_level_gold_tcp() {
         }
         assert_eq!(documents(&mut sql), docs, "{name}: documents");
     }
-    assert_eq!((commits, send_faults), (27, 4));
-    let deferred = &source["DeferredOriginal"];
-    assert_eq!(
-        deferred["Committed"], true,
-        "actual original allows deferred 40/3"
-    );
-    assert_eq!(deferred["Town"], 40);
-    assert_eq!(deferred["Area"], 3);
-    seed(&mut sql, &deferred["Before"]);
-    let prior = physical(&mut sql);
-    let docs = documents(&mut sql);
-    let selected = row(&deferred["Selected"]);
-    let runtime = crate::room_loading::RoomRuntime {
-        phase: "Town".into(),
-        town: 40,
-        area: 3,
-        x: 5,
-        y: 5,
-        ..Default::default()
-    };
-    let context = Context {
-        selected: Some(&selected),
-        owner: true,
-        runtime: &runtime,
-        window: None,
-        now: deferred["Now"].as_i64().unwrap(),
-    };
-    let result = crate::level_gold_shop::execute(
-        &store,
-        &context,
-        &decode(&deferred["Body"]),
-        deferred["SelectedFixedRevision"].as_i64(),
-    )
-    .unwrap();
-    assert!(
-        result.saved.is_none(),
-        "deferred parent safely refuses without asset mutation"
-    );
-    assert_eq!(physical(&mut sql), prior);
-    assert_eq!(documents(&mut sql), docs);
+    assert_eq!((commits, send_faults), (69, 4));
+    for (key, town, area) in [("DeferredOriginal", 40, 3), ("DeferredApothecary", 45, 2)] {
+        let deferred = &source[key];
+        assert_eq!(
+            deferred["Committed"], true,
+            "actual original allows deferred parent"
+        );
+        assert_eq!(deferred["Town"], town);
+        assert_eq!(deferred["Area"], area);
+        seed(&mut sql, &deferred["Before"]);
+        let prior = physical(&mut sql);
+        let docs = documents(&mut sql);
+        let selected = row(&deferred["Selected"]);
+        let runtime = crate::room_loading::RoomRuntime {
+            phase: "Town".into(),
+            town: town as u32,
+            area: area as u32,
+            x: 5,
+            y: 5,
+            ..Default::default()
+        };
+        let context = Context {
+            selected: Some(&selected),
+            owner: true,
+            runtime: &runtime,
+            window: None,
+            now: deferred["Now"].as_i64().unwrap(),
+        };
+        let result = crate::level_gold_shop::execute(
+            &store,
+            &context,
+            &decode(&deferred["Body"]),
+            deferred["SelectedFixedRevision"].as_i64(),
+        )
+        .unwrap();
+        assert!(
+            result.saved.is_none(),
+            "deferred parent safely refuses without asset mutation"
+        );
+        assert_eq!(physical(&mut sql), prior);
+        assert_eq!(documents(&mut sql), docs);
+    }
     seed(&mut sql, &source["TcpInitial"]);
     let now = source["TcpNow"].as_u64().unwrap() * 1000;
     let clock = Arc::new(Clock(std::sync::atomic::AtomicU64::new(now)));
@@ -468,7 +516,7 @@ fn actual_csharp_level_gold_tcp() {
     .unwrap();
     let (mut wire, mut seq) = join(addr, store.clone(), pending, "aabbccddee76", now, 0);
     let steps = source["Tcp"].as_array().unwrap();
-    assert_eq!(steps.len(), 15);
+    assert_eq!(steps.len(), 25);
     let mut tcp_commits = 0;
     for (index, step) in steps.iter().enumerate() {
         let code = step["Opcode"].as_u64().unwrap() as u16;
@@ -476,10 +524,15 @@ fn actual_csharp_level_gold_tcp() {
         let kind = step["Kind"].as_str().unwrap();
         let label = format!("Level gold TCP {index} C{code} {kind}");
         eprintln!("{label}");
-        if kind == "relog-move" {
+        if kind == "relog-move" || kind == "relog-sibling" {
             request(&mut wire, &mut seq, 7, &[]);
             barrier(&mut wire, &mut seq);
-            request(&mut wire, &mut seq, 4, &[0, 0]);
+            request(
+                &mut wire,
+                &mut seq,
+                4,
+                &[u8::from(kind == "relog-sibling"), 0],
+            );
             assert!(
                 barrier(&mut wire, &mut seq)
                     .iter()
@@ -493,7 +546,7 @@ fn actual_csharp_level_gold_tcp() {
         request(&mut wire, &mut seq, code, &body);
         let frames = barrier(&mut wire, &mut seq);
         match kind {
-            "move" | "relog-move" => {
+            "move" | "relog-move" | "relog-sibling" => {
                 actual_packets(&frames, &step["Frames"], &label);
                 assert_eq!(physical(&mut sql), prior, "{label}: no public save");
                 compare(&mut sql, &step["After"], &label);
@@ -531,7 +584,7 @@ fn actual_csharp_level_gold_tcp() {
         }
         assert_eq!(documents(&mut sql), docs, "{label}: document");
     }
-    assert_eq!(tcp_commits, 7);
+    assert_eq!(tcp_commits, 12);
     drop(wire);
     game.stop();
     // Exercise the actual shared outer owner gate with two real TCP sessions.
@@ -628,6 +681,6 @@ fn actual_csharp_level_gold_tcp() {
     drop(fresh);
     game.stop();
     println!(
-        "NATIVE_LEVEL_GOLD_PASS catalog=10 cases=41 commits=27 sendFaults=4 tcp=15 tcpCommits=7 retiredTcp=2 deferredArea=1"
+        "NATIVE_LEVEL_GOLD_PASS catalog=46 cases=86 commits=69 sendFaults=4 tcp=25 tcpCommits=12 retiredTcp=2 deferredArea=2"
     );
 }

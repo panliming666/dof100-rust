@@ -38,14 +38,50 @@ long Revision()=>long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singl
 var listings=new (uint Npc,uint Shop,uint Item,int Price,uint Town,uint Area)[]{
     (1,2,3175,10,38,0),(1,2,3161,500,38,0),(4,3,3162,5000,39,3),(4,3,3163,50000,39,3),
     (11,4,3164,100000,40,1),(29,49,3175,10,40,0),(29,49,3161,500,40,0),
-    (29,49,3162,5000,40,0),(29,49,3163,50000,40,0),(29,49,3164,100000,40,0)
+    (29,49,3162,5000,40,0),(29,49,3163,50000,40,0),(29,49,3164,100000,40,0),
+        (5,5,6003,10,39,4),
+        (5,5,6002,100,39,4),
+        (5,5,6001,360,39,4),
+        (5,5,6004,60,39,4),
+        (5,5,6009,200,39,4),
+        (5,5,6005,300,39,4),
+        (5,5,6012,510,39,4),
+        (5,5,6006,80,39,4),
+        (5,5,6007,240,39,4),
+        (5,5,6008,570,39,4),
+        (5,5,6010,340,39,4),
+        (5,5,6013,720,39,4),
+        (154,72,1170,3000,17,1),
+        (154,72,1182,3000,17,1),
+        (154,72,1158,3000,17,1),
+        (154,72,1164,3000,17,1),
+        (154,72,1194,3000,17,1),
+        (154,72,1179,3000,17,1),
+        (154,72,1155,3000,17,1),
+        (154,72,1161,3000,17,1),
+        (154,72,1152,3000,17,1),
+        (154,72,1167,3000,17,1),
+        (154,72,1173,3000,17,1),
+        (154,72,1176,3000,17,1),
+        (154,72,6003,10,17,1),
+        (154,72,6002,100,17,1),
+        (154,72,6001,360,17,1),
+        (154,72,6004,60,17,1),
+        (154,72,6009,200,17,1),
+        (154,72,6005,300,17,1),
+        (154,72,6012,510,17,1),
+        (154,72,6006,80,17,1),
+        (154,72,6007,240,17,1),
+        (154,72,6008,570,17,1),
+        (154,72,6010,340,17,1),
+        (154,72,6013,720,17,1)
 };
 var cap=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!;
 var catalog=new List<object>();
 foreach(var entry in listings){
     var offer=LevelShops.Find(role,entry.Town,entry.Area,entry.Npc,entry.Shop,entry.Item);
     var maximum=(long)cap.Invoke(null,[(long)entry.Item])!;
-    if(offer==null||offer.Price!=entry.Price||offer.Gear||offer.Material!=0||offer.Cera!=0||offer.Jobs!=65535||offer.Limit!=65535||maximum!=int.MaxValue||CharStore.CategoryRange(entry.Item)!=(65,120)||CharStore.SeparateCopies(entry.Item)||Enumerable.Range(0,16).Any(job=>LevelShops.Find(role with {Job=job},entry.Town,entry.Area,entry.Npc,entry.Shop,entry.Item)==null)||LevelShops.Find(role with {Job=16},entry.Town,entry.Area,entry.Npc,entry.Shop,entry.Item)!=null)throw new InvalidOperationException("Original gold catalog "+entry);
+    if(offer==null||offer.Price!=entry.Price||offer.Gear||offer.Material!=0||offer.Cera!=0||offer.Jobs!=65535||offer.Limit!=(entry.Item is 1170 or 1182 or 1158 or 1164 or 1194 or 1179 or 1155 or 1161 or 1152 or 1167 or 1173 or 1176 ? 1000:65535)||maximum!=int.MaxValue||CharStore.CategoryRange(entry.Item)!=(65,120)||CharStore.SeparateCopies(entry.Item)||Enumerable.Range(0,16).Any(job=>LevelShops.Find(role with {Job=job},entry.Town,entry.Area,entry.Npc,entry.Shop,entry.Item)==null)||LevelShops.Find(role with {Job=16},entry.Town,entry.Area,entry.Npc,entry.Shop,entry.Item)!=null)throw new InvalidOperationException("Original gold catalog "+entry);
     catalog.Add(new{entry.Npc,entry.Shop,entry.Item,entry.Price,entry.Town,entry.Area,Capacity=maximum,offer.Jobs,offer.Limit,Start=65,End=120});
 }
 CharRow Seed(CharRow target,int level=100,uint quest=3156,Action<JsonObject>? edit=null){
@@ -100,6 +136,17 @@ await Case("alternate-west-coast",Buy(3164,1,4,11),true,town:40,area:4);
 await Case("alternate-roger-deferred-parent",Buy(3164,1,49,29),true,town:40,area:3);
 // Preserve the actual successful original case, but do not count the native unsupported parent area as parity.
 var deferredOriginal=cases[^1];cases.RemoveAt(cases.Count-1);commits--;
+await Case("apothecary-deferred-parent",Buy(6003,1,5,5),true,town:45,area:2);
+var deferredApothecary=cases[^1];cases.RemoveAt(cases.Count-1);commits--;
+await Case("alternate-154",Buy(1152,1,72,154),true,town:70,area:1);
+await Case("level-one-154-no-quest",Buy(1152,1,72,154),true,level:1,questId:0,town:17,area:1);
+await Case("154-exact-1000",Buy(1152,1000,72,154),true,town:17,area:1,edit:s=>s["gold"]=3000000);
+await Case("154-over-1000",Buy(1152,1001,72,154),false,town:17,area:1,edit:s=>s["gold"]=3003000);
+await Case("154-merge-1000",Buy(1152,1,72,154),true,town:17,area:1,edit:s=>Add(s,65,1152,999));
+await Case("154-do-not-reselect-over-offer-limit",Buy(1152,1,72,154),false,town:17,area:1,edit:s=>{Add(s,65,1152,1000);Add(s,66,1152,1);});
+await Case("154-physical-overflow-select-next",Buy(1152,1,72,154),true,town:17,area:1,edit:s=>{Add(s,65,1152,int.MaxValue);Add(s,66,1152,1);});
+await Case("154-insufficient-gold",Buy(1152,1,72,154),false,town:17,area:1,edit:s=>s["gold"]=2999);
+await Case("154-locked-merge-new-slot",Buy(1152,1,72,154),true,town:17,area:1,edit:s=>{Add(s,65,1152,1);s["sort_lock"]=new JsonObject{["65"]=false};});
 await Case("level-one-no-quest",Buy(3175),true,level:1,questId:0);
 await Case("wrong-town",Buy(3175),false,town:39,area:3);
 await Case("wrong-area",Buy(3175),false,area:1);
@@ -130,7 +177,8 @@ await Case("npc-quest-tail",Buy(3175),true,quest:true,edit:s=>s["accepted_quests
 await Case("quest-tail-send-fault",Buy(3175),true,quest:true,failAfter:3,edit:s=>s["accepted_quests"]=new JsonArray(62));
 await Case("wrong-length",Buy(3175)[..^1],false);
 await Case("wrong-mode",Buy(3175,mode:1),false);
-Seed(sibling);Seed(role);
+Seed(sibling,edit:s=>s["completed_quests"]=new JsonArray(3156,3159,3194,6359));
+Seed(role,edit:s=>s["completed_quests"]=new JsonArray(3156,3159,3194,6359));
 var warm=new GameServer(config,store,log,new AuthPending());
 for(byte i=0;i<2;i++)using(var w=new MemoryStream()){
     var a=Session(w,null,true,"CharacterList");var f=await Dispatch(warm,a,w,4,[i,0]);if(a.Selected?.Id!=(i==0?role.Id:sibling.Id)||!f.Any(v=>v[0]==1&&Op(v)==4&&v[16]==1))throw new InvalidOperationException("Original warm C4");await Dispatch(warm,a,w,7,[]);
@@ -147,7 +195,7 @@ var tcp=new List<object>();int tcpCommits=0;
 async Task Step(ushort op,byte[] body,string kind){
     var pending=await Prefix(stream);Clear();var before=Snapshot();var raw=Physical();long rev=Revision();
     await Dispatch(server,actorTcp,stream,op,body);await Sync(op,body);var frames=await Prefix(stream);Clear();
-    if(kind is "move" or "relog-move"){if(actorTcp.Town!=BitConverter.ToUInt32(body,0)||actorTcp.Area!=body[4]||actorTcp.X!=BitConverter.ToUInt16(body,5)||actorTcp.Y!=BitConverter.ToUInt16(body,7)||Physical()!=raw)throw new InvalidOperationException("Actual level gold C36 at NPC no public save");}
+    if(kind is "move" or "relog-move" or "relog-sibling"){if(actorTcp.Town!=BitConverter.ToUInt32(body,0)||actorTcp.Area!=body[4]||actorTcp.X!=BitConverter.ToUInt16(body,5)||actorTcp.Y!=BitConverter.ToUInt16(body,7)||Physical()!=raw)throw new InvalidOperationException("Actual level gold C36 at NPC no public save");}
     else if(kind=="switch"){if(actorTcp.Selected?.Id!=sibling.Id||!frames.Any(v=>v[0]==1&&Op(v)==4&&v[16]==1))throw new InvalidOperationException("Actual level gold sibling C4");}
     else if(kind=="commit"){if(Revision()!=rev+1||!IsAck(frames[0],1))throw new InvalidOperationException("Actual level gold purchase");tcpCommits++;}
     else if(Physical()!=raw||frames.Length!=1||!IsAck(frames[0],0)||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,4,0}))throw new InvalidOperationException("Actual level gold denied");
@@ -169,6 +217,17 @@ await Step(21,Buy(3161,1,49,29),"commit");
 await Step(4,[1,0],"switch");
 await Step(36,Area(38,0,5,5),"move");
 await Step(21,Buy(3175),"commit");
+await Step(36,Area(39,4,5,5),"move");
+await Step(21,Buy(6003,1,5,5),"commit");
+await Step(21,Buy(6013,1,5,5),"commit");
+await Step(36,Area(17,1,5,5),"move");
+await Step(21,Buy(1152,1,72,154),"commit");
+await Step(21,Buy(6001,1,72,154),"commit");
+await Step(21,Buy(1152,1001,72,154),"deny");
+await Step(36,Area(70,1,5,5),"move");
+await Dispatch(server,actorTcp,stream,7,[]);await Sync(7,[]);await Select(1);
+await Step(36,Area(70,1,5,5),"relog-sibling");
+await Step(21,Buy(1194,1,72,154),"commit");
 // A fresh actual C4 owns the same role; old and new commands are distinguished.
 await Dispatch(server,actorTcp,stream,7,[]);await Sync(7,[]);
 Seed(sibling);Seed(role,edit:s=>s["gold"]=500);
@@ -202,8 +261,8 @@ var retiredFrames=await Dispatch(retireHost,oldActor,oldWire,21,retiredBody);
 if(retiredFrames.Length!=1||!IsAck(retiredFrames[0],0)||!retiredFrames[0].AsSpan(16).SequenceEqual(new byte[]{0,20,0})||Physical()!=retiredRaw)throw new InvalidOperationException("Original retired selected C21 zero write");
 var newFrames=await Dispatch(retireHost,freshActor,freshWire,21,retiredBody);
 if(!IsAck(newFrames[0],1)||Revision()!=retiredRev+1||CharStore.GetGold(store.FindCharacter(role.Id)!)!=490)throw new InvalidOperationException("Original current selected C21 success after replacement");
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Catalog=catalog,DeferredOriginal=deferredOriginal,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,TcpCommits=tcpCommits,RetiredInitial=retiredInitial,RetiredNow=retiredNow,RetiredBefore=retiredBefore,RetiredAfter=Snapshot(),RetiredPending=retiredPending,RetiredArea=retiredArea,OldMove=oldMove,FreshMove=freshMove,RetiredBody=retiredBody,RetiredFrames=retiredFrames,NewFrames=newFrames}));
-Console.WriteLine($"CSHARP_LEVEL_GOLD_PASS catalog={catalog.Count} cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} tcpCommits={tcpCommits} retiredTcp=2 deferredArea=1");
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Catalog=catalog,DeferredOriginal=deferredOriginal,DeferredApothecary=deferredApothecary,Cases=cases,Commits=commits,SendFaults=sendFaults,TcpInitial=initial,TcpNow=tcpNow,Tcp=tcp,TcpCommits=tcpCommits,RetiredInitial=retiredInitial,RetiredNow=retiredNow,RetiredBefore=retiredBefore,RetiredAfter=Snapshot(),RetiredPending=retiredPending,RetiredArea=retiredArea,OldMove=oldMove,FreshMove=freshMove,RetiredBody=retiredBody,RetiredFrames=retiredFrames,NewFrames=newFrames}));
+Console.WriteLine($"CSHARP_LEVEL_GOLD_PASS catalog={catalog.Count} cases={cases.Count} commits={commits} sendFaults={sendFaults} tcp={tcp.Count} tcpCommits={tcpCommits} retiredTcp=2 deferredArea=2");
 sealed class FaultStream(int failAfter):MemoryStream{
     public int Attempts;public int FailAfter=failAfter;
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){if(Attempts++==FailAfter)throw new IOException("Mia source send fault");return base.WriteAsync(buffer,token);}

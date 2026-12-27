@@ -1,4 +1,4 @@
-//! Original ten NPC/shop ordinary gold material listings only (R003 subset).
+//! Original 46 pinned NPC/shop ordinary gold listings only (R003 subset).
 //! Generated gear, MOD items, Roger production and unsupported parent areas remain closed.
 use crate::{
     gathering_ron,
@@ -9,7 +9,17 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-const LIMIT: i64 = 65_535;
+const DEFAULT_LIMIT: i64 = 65_535;
+fn limit(item: i64) -> i64 {
+    if matches!(
+        item,
+        1170 | 1182 | 1158 | 1164 | 1194 | 1179 | 1155 | 1161 | 1152 | 1167 | 1173 | 1176
+    ) {
+        1000
+    } else {
+        DEFAULT_LIMIT
+    }
+}
 fn price(npc: u32, shop: u32, item: i64) -> Option<i64> {
     match (npc, shop, item) {
         (1, 2, 3175) | (29, 49, 3175) => Some(10),
@@ -17,6 +27,23 @@ fn price(npc: u32, shop: u32, item: i64) -> Option<i64> {
         (4, 3, 3162) | (29, 49, 3162) => Some(5000),
         (4, 3, 3163) | (29, 49, 3163) => Some(50_000),
         (11, 4, 3164) | (29, 49, 3164) => Some(100_000),
+        (5, 5, 6003) | (154, 72, 6003) => Some(10),
+        (5, 5, 6002) | (154, 72, 6002) => Some(100),
+        (5, 5, 6001) | (154, 72, 6001) => Some(360),
+        (5, 5, 6004) | (154, 72, 6004) => Some(60),
+        (5, 5, 6009) | (154, 72, 6009) => Some(200),
+        (5, 5, 6005) | (154, 72, 6005) => Some(300),
+        (5, 5, 6012) | (154, 72, 6012) => Some(510),
+        (5, 5, 6006) | (154, 72, 6006) => Some(80),
+        (5, 5, 6007) | (154, 72, 6007) => Some(240),
+        (5, 5, 6008) | (154, 72, 6008) => Some(570),
+        (5, 5, 6010) | (154, 72, 6010) => Some(340),
+        (5, 5, 6013) | (154, 72, 6013) => Some(720),
+        (
+            154,
+            72,
+            1170 | 1182 | 1158 | 1164 | 1194 | 1179 | 1155 | 1161 | 1152 | 1167 | 1173 | 1176,
+        ) => Some(3000),
         _ => None,
     }
 }
@@ -25,7 +52,7 @@ fn price(npc: u32, shop: u32, item: i64) -> Option<i64> {
 fn location(npc: u32, town: u32, area: u32) -> bool {
     matches!(
         (npc, town, area),
-        (1, 38, 0) | (4, 39, 3) | (11, 40, 1 | 4) | (29, 40, 0)
+        (1, 38, 0) | (4, 39, 3) | (11, 40, 1 | 4) | (29, 40, 0) | (5, 39, 4) | (154, 17 | 70, 1)
     )
 }
 fn parse(body: &[u8]) -> Option<(u32, u32, i64, i64)> {
@@ -69,7 +96,7 @@ pub(crate) fn execute(
         || !location(npc, context.runtime.town, context.runtime.area)
         || selected.job >= 16
         || count == 0
-        || count > LIMIT
+        || count > limit(item)
     {
         return reject();
     }
@@ -135,7 +162,7 @@ pub(crate) fn execute(
         bag.push((slot, item, count));
         (slot, count)
     };
-    if total > LIMIT {
+    if total > limit(item) {
         return reject();
     }
     state["gold"] = json!(gold - cost);
