@@ -200,6 +200,19 @@ pub fn normalize_dense_ore(
     }
     Ok((commit_projection(snapshot, row, &next, now)?, true))
 }
+pub fn repair_guide_reward(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<(CharacterRecord, bool), StoreError> {
+    let Some(after) = crate::period_inventory::plan_guide_reward_inventory(&row.state()?, now)?
+    else {
+        return Ok((row.clone(), false));
+    };
+    let mut next = row.clone();
+    next.state_json = after.to_string();
+    Ok((commit_projection(snapshot, row, &next, now)?, true))
+}
 pub struct SelectionCharacterPlan {
     pub character: CharacterRecord,
     /// Source RefreshDailyFatigue emitted its immediate N36 before SelectBurst.
@@ -223,7 +236,7 @@ fn commit_step(
     Ok(())
 }
 /// The currently implemented ordinary C4 migration chain, in original source
-/// order. Callers must separately account for source guide-reward/story-hunt/
+/// order. Callers must separately account for source story-hunt/
 /// allowance paths before admitting their trigger states.
 pub fn prepare_character(
     snapshot: &NativeAccountSnapshot,
@@ -242,6 +255,11 @@ pub fn prepare_character(
     let premium = PremiumView::read(&snapshot.globals, &expected.account_id)?;
     let after = reconcile_growth(&row, &premium, now)?;
     commit_step(snapshot, &mut row, after, now, &mut commits, "Growth")?;
+    let (after, attempted) = repair_guide_reward(snapshot, &row, now)?;
+    if attempted {
+        row = after;
+        commits.push("Guide");
+    }
     let after = NativeQuestCatalog::pinned()?.reconcile_accepted(&row)?;
     commit_step(snapshot, &mut row, after, now, &mut commits, "Accepted")?;
     let after = AvatarOptionCatalog::pinned()?.normalize(&row)?;

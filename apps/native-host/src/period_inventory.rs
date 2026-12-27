@@ -468,6 +468,47 @@ pub fn plan_dense_ore_inventory(state: &Value, now: i64) -> Result<Option<Value>
     write_effective_inventory(state, &items, now).map(Some)
 }
 
+/// Original selection-time repair of earned quest 6404's two-item receipt.
+/// This dedicated addition has no deadline-creating family and shares only the
+/// original WithInventory post-write hooks with the removal-only entry point.
+pub fn plan_guide_reward_inventory(state: &Value, now: i64) -> Result<Option<Value>, StoreError> {
+    if !crate::quests::ids(state, "completed_quests")?.contains(&6404) {
+        return Ok(None);
+    }
+    let receipt = match state.get("quest_reward_receipts") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(receipts)) => receipts.get("6404"),
+        _ => return Err(StoreError::InvalidRecord),
+    };
+    if let Some(value) = receipt.filter(|v| !v.is_null()) {
+        if value.as_bool().ok_or(StoreError::InvalidRecord)? {
+            return Ok(None);
+        }
+    }
+    const REWARD: i64 = 490014161;
+    let mut items = effective_inventory(state, now);
+    if let Some(existing) = items.iter_mut().find(|i| i.1 == REWARD) {
+        existing.2 = existing.2.checked_add(2).ok_or(StoreError::InvalidRecord)?;
+    } else {
+        let slot = (3..=8)
+            .chain(65..=120)
+            .find(|slot| !items.iter().any(|i| i.0 == *slot));
+        let Some(slot) = slot else {
+            return Ok(None);
+        };
+        items.push((slot, REWARD, 2));
+    }
+    let mut next = write_effective_inventory(state, &items, now)?;
+    if !next
+        .get("quest_reward_receipts")
+        .is_some_and(Value::is_object)
+    {
+        next["quest_reward_receipts"] = json!({});
+    }
+    next["quest_reward_receipts"]["6404"] = json!(true);
+    Ok(Some(next))
+}
+
 fn write_effective_inventory(
     state: &Value,
     items: &[(i32, i64, i64)],

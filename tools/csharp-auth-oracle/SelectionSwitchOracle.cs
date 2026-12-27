@@ -84,6 +84,23 @@ internal static class NativeSelectionSwitchOracle
             if(rejected!=(variant is 11 or 29))throw new InvalidOperationException($"Unexpected actual dense-ore rejection {variant}: {error}");
             dense.Add(new{Name=$"switch-dense-ore-{variant}",Now=now,Account=Account(denseStore,row.AccountId),Characters=roster,Globals=world,AfterGlobals=World(densePreview),Before=before,After=Physical(densePreview,row.Id),Rejected=rejected,Error=error,RevisionBefore=revision,RevisionAfter=Revision(densePreview)});
         }
+        var guides=new List<object>();var guideFixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-switch-guide-preview"));var guideStore=guideFixture.Store;var guidePreview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var rewardRange=CharStore.CategoryRange(490014161);
+        if(rewardRange!=(65,120)||CharStore.VoucherDays(490014161)!=0)throw new InvalidOperationException("Pinned original guide reward category/deadline changed");
+        for(int variant=0;variant<36;variant++){
+            var seeded=NativeSwitchLoadingOracle.Seed(guideStore,prototype,2);var state=JsonNode.Parse(seeded.StateJson)!.AsObject();state["inventory"]=new JsonArray();var bag=state["inventory"]!.AsArray();state["completed_quests"]=variant is 0 or 26 or 28?new JsonArray():variant==29?new JsonArray(6404,6404):new JsonArray(6404);state.Remove("quest_reward_receipts");
+            state[SkillSwitchCN.Key]=JsonSerializer.SerializeToNode(new SkillSwitchCN.Loadout(38,[new SkillSwitchCN.Part(12,0,60000,710,0,0,0)]));void Add(int slot,long item,long count=1)=>bag.Add(new JsonArray(slot,item,count));
+            if(variant is 2 or 27)state["quest_reward_receipts"]=new JsonObject{["6404"]=true};if(variant==3)state["quest_reward_receipts"]=new JsonObject{["6404"]=false};if(variant==4)state["quest_reward_receipts"]=new JsonObject{["6404"]=null};if(variant==5)state["quest_reward_receipts"]=null;
+            if(variant is 0 or 6 or 26 or 28)state["quest_reward_receipts"]="broken";if(variant==7)state["quest_reward_receipts"]=new JsonArray();if(variant==8)state["quest_reward_receipts"]=new JsonObject{["6404"]="true"};if(variant==9)state["quest_reward_receipts"]=new JsonObject{["6404"]=JsonNode.Parse("1.0")};
+            if(variant==10)Add(65,490014161,5);if(variant==11){Add(177,490014161,5);Add(65,490014161,3);}if(variant==12)Add(65,490014161,long.MaxValue);if(variant==13)Add(65,490014161,long.MaxValue-2);
+            if(variant is >=14 and <=18){for(int slot=3;slot<=(variant==17?7:8);slot++)Add(slot,710);if(variant is 15 or 16 or 18)for(int slot=65;slot<=(variant==15?119:120);slot++)Add(slot,710);if(variant==18)Add(250,490014161,5);}
+            if(variant==19)bag.Add(JsonNode.Parse("[66.0,710,1]"));if(variant==20){Add(13,8474);state["adventure_item_expiry"]=new JsonObject{["13"]=new JsonArray()};}if(variant==21)state["adventure_item_expiry"]=new JsonObject{["3"]=new JsonArray()};if(variant==22)state["adventure_item_expiry"]=new JsonObject{["99"]=new JsonArray()};
+            if(variant is 23 or 24 or 25 or 27){state["pet_inventory"]="broken";if(variant==24)state.Remove(SkillSwitchCN.Key);if(variant==25)state[SkillSwitchCN.Key]!["Parts"]=new JsonArray();}
+            if(variant==30){Add(4,CharStore.SpiritStone);state["spirit_stone_inventory_week"]="2000-01-01";}if(variant==31)state["quest_reward_receipts"]=new JsonObject{["prior"]=new JsonArray(7,9),["6404"]=false};if(variant==32)Add(65,490014161,0);if(variant==33)bag.Add(new JsonArray(65,490014161,1,999));if(variant==34){Add(65,490014161);Add(65,710);}if(variant==35)state["completed_quests"]=JsonNode.Parse("[6404.0,\"6404\",null,-1]");
+            Replace(guideStore,seeded with{StateJson=state.ToJsonString()});var row=guideStore.ListCharacters(seeded.AccountId).Single(role=>role.Id==seeded.Id);var before=Physical(guidePreview,row.Id);var world=World(guidePreview);var roster=PhysicalRoster(guidePreview,row.AccountId);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),revision=Revision(guidePreview);bool rejected=false;string? error=null;
+            try{guideStore.RepairMissingGuideReward(row);}catch(Exception failure){rejected=true;error=failure.GetType().Name;}
+            if(rejected!=(variant is 6 or 7 or 8 or 9 or 12 or 23))throw new InvalidOperationException($"Unexpected actual guide reward rejection {variant}: {error}");
+            guides.Add(new{Name=$"switch-guide-reward-{variant}",Now=now,Account=Account(guideStore,row.AccountId),Characters=roster,Globals=world,AfterGlobals=World(guidePreview),Before=before,After=Physical(guidePreview,row.Id),Rejected=rejected,Error=error,RevisionBefore=revision,RevisionAfter=Revision(guidePreview)});
+        }
         var starters=new List<object>();var starterFixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-switch-starter-preview"));var starterStore=starterFixture.Store;var starterPreview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
         NativeSwitchLoadingOracle.Seed(starterStore,prototype,0);
         for(int job=0;job<16;job++)for(int mode=0;mode<4;mode++){
@@ -102,6 +119,6 @@ internal static class NativeSelectionSwitchOracle
         for(int job=0;job<16;job++)for(int branch=0;branch<16;branch++)foreach(bool learned in new[]{false,true}){var row=EarlyRow(job,branch,learned,11,firstLight);earlyCases.Add(new{Row=row,Early=CharStore.WearsLearnedLightSword(row)});}
         foreach(int job in new[]{0,11})foreach(int slot in new[]{11,25,12,32}){var row=EarlyRow(job,job==0?1:4,true,slot,firstLight);earlyCases.Add(new{Row=row,Early=CharStore.WearsLearnedLightSword(row)});}
         Console.WriteLine($"CSHARP_SELECTION_SWITCH_SOURCE_PASS stages={cases.Count} snapshot-commits={commits.Count} writers=actual fixedpool=actual mail=actual direct-save=no-prune");
-        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,CommitCases=commits,EarlyBase=earlyBase,EarlyItems=earlyItems,EarlyCases=earlyCases,LevelCases=levels,StarterCases=starters,DenseOreCases=dense};
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,CommitCases=commits,EarlyBase=earlyBase,EarlyItems=earlyItems,EarlyCases=earlyCases,LevelCases=levels,StarterCases=starters,DenseOreCases=dense,GuideRewardCases=guides};
     }
 }

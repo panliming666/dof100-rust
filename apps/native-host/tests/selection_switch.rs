@@ -353,3 +353,64 @@ fn actual_csharp_selection_dense_ore_migration_and_attempted_commit() {
         rejected
     );
 }
+
+#[test]
+#[ignore = "actual C# quest 6404 repair, private inventory hooks and physical SQL boundary; GitHub Actions only"]
+fn actual_csharp_selection_guide_reward_receipt_and_inventory_repair() {
+    use dof100_native_host::selection_switch::repair_guide_reward;
+    let source = source();
+    let cases = source["Game"]["SelectionSwitch"]["GuideRewardCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 36);
+    assert_eq!(dof100_native_host::period_inventory::classify(490014161), 0);
+    let mut writes = 0;
+    let mut rejected = 0;
+    for case in cases {
+        let before = row(&case["Before"]);
+        let expected = row(&case["After"]);
+        let revision_before = case["RevisionBefore"].as_i64().unwrap();
+        let revision_after = case["RevisionAfter"].as_i64().unwrap();
+        let result = repair_guide_reward(&snapshot(case), &before, case["Now"].as_i64().unwrap());
+        if case["Rejected"].as_bool().unwrap() {
+            assert!(
+                result.is_err(),
+                "actual guide reward rejection {}",
+                case["Name"]
+            );
+            equal(&before, &expected, "source rejected reward remains atomic");
+            assert_eq!(revision_before, revision_after);
+            rejected += 1;
+        } else {
+            let (actual, attempted) = result.unwrap();
+            equal(&actual, &expected, case["Name"].as_str().unwrap());
+            assert_eq!(
+                attempted,
+                revision_after > revision_before,
+                "actual SQL reward commit {}",
+                case["Name"]
+            );
+            if attempted {
+                writes += 1;
+                assert_eq!(
+                    actual.state().unwrap()["quest_reward_receipts"]["6404"],
+                    true
+                );
+            } else {
+                assert_eq!(
+                    actual, before,
+                    "already marked, absent completion or full bag retains exact row"
+                );
+            }
+        }
+        assert_eq!(case["Globals"], case["AfterGlobals"]);
+    }
+    assert_eq!(rejected, 6);
+    assert!(writes > 20);
+    println!(
+        "NATIVE_SELECTION_GUIDE_REWARD_CSHARP_PASS cases={} attempted={} rejected={} receipts=source overflow=checked first-stack=source full=retained expiry-catch=receipt-commit",
+        cases.len(),
+        writes,
+        rejected
+    );
+}
