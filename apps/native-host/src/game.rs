@@ -3605,12 +3605,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 0, 19, &body)?;
                 }
                 32 => {
-                    let result = crate::quest_abandon::execute(
+                    let result = crate::quest_abandon::execute_scoped(
                         &services.store,
-                        session.selected.as_ref(),
-                        session.account.as_deref(),
-                        &packet.body,
-                        (now / 1000) as i64,
+                        crate::quest_abandon::AbandonScope {
+                            row: session.selected.as_ref(),
+                            account: session.account.as_deref(),
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                            authority: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id)),
+                        },
                     )
                     .map_err(db)?;
                     if let Some(error) = result.failure {
@@ -3631,19 +3637,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         visible_events: &events,
                         sanctuary_week: -1,
                     };
-                    crate::quest_abandon::publish(
-                        &before,
-                        session.owner_snapshot.as_ref().expect("C32 owner snapshot"),
-                        session.selected.as_ref().expect("C32 saved row"),
-                        quest,
-                        (now / 1000) as i64,
-                        &environment,
+                    crate::quest_abandon::publish_session(
+                        crate::quest_abandon::AbandonPublication {
+                            before: &before,
+                            snapshot: session.owner_snapshot.as_ref().expect("C32 owner snapshot"),
+                            row: session.selected.as_ref().expect("C32 saved row"),
+                            quest,
+                            now: (now / 1000) as i64,
+                            environment: &environment,
+                            pending: &mut session.room_runtime.pending_story_walk,
+                        },
                         |packet| {
-                            if packet.class == 1 && packet.opcode == 32 {
-                                // Source clears only after any chalice inventory
-                                // publication succeeds, but before ACK.
-                                session.room_runtime.pending_story_walk = None;
-                            }
                             writer.write_packet(
                                 MessageKey {
                                     class: packet.class,
@@ -4614,3 +4618,7 @@ pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 #[path = "game_skill_owner_proof.rs"]
 mod game_skill_owner_proof;
+
+#[cfg(test)]
+#[path = "game_quest_abandon_owner_proof.rs"]
+mod game_quest_abandon_owner_proof;

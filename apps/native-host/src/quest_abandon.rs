@@ -194,6 +194,38 @@ pub fn execute(
     body: &[u8],
     now: i64,
 ) -> Result<AbandonResult, StoreError> {
+    execute_scoped(
+        store,
+        AbandonScope {
+            row,
+            account,
+            body,
+            now,
+            authority: None,
+        },
+    )
+}
+
+pub struct AbandonScope<'a> {
+    pub row: Option<&'a CharacterRecord>,
+    pub account: Option<&'a str>,
+    pub body: &'a [u8],
+    pub now: i64,
+    pub authority: Option<&'a crate::selection_session::RequestedRoster>,
+}
+
+pub fn execute_scoped(
+    store: &NativeMysqlStore,
+    scope: AbandonScope<'_>,
+) -> Result<AbandonResult, StoreError> {
+    use crate::selection_switch::source_selected_physical;
+    let AbandonScope {
+        row,
+        account,
+        body,
+        now,
+        authority,
+    } = scope;
     let fail = |error| {
         Ok(AbandonResult {
             quest: None,
@@ -209,13 +241,27 @@ pub fn execute(
     }
     let attempt = (|| {
         let snapshot = store.account_snapshot(account)?;
-        if !snapshot.characters.iter().any(|physical| physical == row) {
+        if crate::selection_session::fixed_view_revision(&snapshot, account)?
+            != authority.and_then(|a| a.fixed_revision)
+        {
             return Err(StoreError::RevisionConflict);
         }
-        let Some(next) = plan(row, id, now)? else {
+        let before = snapshot
+            .characters
+            .iter()
+            .find(|p| p.id == row.id)
+            .ok_or(StoreError::RevisionConflict)?;
+        let logical = authority.map_or(row, |a| &a.row);
+        if source_selected_physical(&snapshot, logical)? != *before
+            || (row != before && source_selected_physical(&snapshot, row)? != *before)
+        {
+            return Err(StoreError::RevisionConflict);
+        }
+        let Some(next) = plan(logical, id, now)? else {
             return Ok(None);
         };
-        let next = crate::selection_switch::commit_projection(&snapshot, row, &next, now)?;
+        let next = source_selected_physical(&snapshot, &next)?;
+        let next = crate::selection_switch::commit_projection(&snapshot, before, &next, now)?;
         store
             .save_native_character_no_cera_delta_stage(&snapshot, &next)
             .map(Some)
@@ -226,7 +272,10 @@ pub fn execute(
             saved: Some(saved),
             failure: None,
         }),
-        Ok(None) | Err(StoreError::Unavailable | StoreError::RevisionConflict) => fail(7),
+        Ok(None)
+        | Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            fail(7)
+        }
         Err(error) => Err(error),
     }
 }
@@ -326,4 +375,37 @@ pub fn packets(
         Ok(())
     })?;
     Ok(packets)
+}
+
+/// The source clears the story walk after optional chalice N14, even when
+/// the subsequent ACK or another quest snapshot write fails.
+pub struct AbandonPublication<'a> {
+    pub before: &'a CharacterRecord,
+    pub snapshot: &'a NativeAccountSnapshot,
+    pub row: &'a CharacterRecord,
+    pub quest: u32,
+    pub now: i64,
+    pub environment: &'a QuestEnvironment<'a>,
+    pub pending: &'a mut Option<Value>,
+}
+
+pub fn publish_session(
+    publication: AbandonPublication<'_>,
+    mut send: impl FnMut(EntryPacket) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let AbandonPublication {
+        before,
+        snapshot,
+        row,
+        quest,
+        now,
+        environment,
+        pending,
+    } = publication;
+    publish(before, snapshot, row, quest, now, environment, |packet| {
+        if packet.class == 1 && packet.opcode == 32 {
+            *pending = None;
+        }
+        send(packet)
+    })
 }
