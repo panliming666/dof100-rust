@@ -390,6 +390,29 @@ impl NativeGuildEntry {
         now: i64,
         runtime: &GuildRuntime,
     ) -> Result<Self, StoreError> {
+        Self::prepare_outcome(globals, row, roster, now, runtime, false)
+    }
+
+    /// The original GuildDo returns the unchanged member view when its
+    /// independent SaveFile is definitively rejected.
+    pub(crate) fn rejected_save(
+        globals: &Value,
+        row: &CharacterRecord,
+        roster: &[CharacterRecord],
+        now: i64,
+        runtime: &GuildRuntime,
+    ) -> Result<Self, StoreError> {
+        Self::prepare_outcome(globals, row, roster, now, runtime, true)
+    }
+
+    fn prepare_outcome(
+        globals: &Value,
+        row: &CharacterRecord,
+        roster: &[CharacterRecord],
+        now: i64,
+        runtime: &GuildRuntime,
+        rejected_save: bool,
+    ) -> Result<Self, StoreError> {
         let mut out = Self {
             scene_guild: 0,
             scene_circle: 0,
@@ -423,7 +446,9 @@ impl NativeGuildEntry {
         let mut m = before.self_member.clone();
         let (day, week, month) = period(now)?;
         let mut message = "";
-        if n(&m, "Week")? > week
+        if rejected_save {
+            message = "存档写入失败，未扣费或发放奖励，请稍后重试。";
+        } else if n(&m, "Week")? > week
             || n(&m, "Month")? > month
             || n(&m, "Login")? > day
             || n(&m, "Speech")? > day
