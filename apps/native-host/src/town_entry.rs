@@ -157,6 +157,8 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         // an object can restore a public location after ordinary C4 admission.
         "last_public_town",
         "pending_story_card_mail",
+        // Original N733 is a complete, read-only per-character projection.
+        "npc_favor_cn",
     ];
     if !(1..=100).contains(&row.level)
         || row.job > 15
