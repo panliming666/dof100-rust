@@ -90,6 +90,7 @@ pub struct RoomRuntime {
     pub dungeon_entered_at_ticks: i64,
     pub paid_revival_entry_ticks: i64,
     pub room_kills: BTreeSet<u32>,
+    pub destroyed_quest_objects: BTreeMap<u32, BTreeMap<u32, i32>>,
     pub killed_by_map: BTreeMap<u32, BTreeSet<u32>>,
     pub picked_drops: BTreeSet<u32>,
     pub ground_drops: BTreeMap<u32, RoomGroundDrop>,
