@@ -153,7 +153,7 @@ fn place(
     let cat = *data.item_cats.get(&item).ok_or_else(invalid)?;
     let (worn, rarity) = progress.reward_equipment(u32::try_from(item).map_err(|_| invalid())?);
     if rarity >= 7
-        || !matches!(cat, 1 | 2 | 3 | 4)
+        || !matches!(cat, 1..=4)
         || count <= 0
         || count > i64::from(i32::MAX)
         || crate::period_inventory::classify(item) != 0
