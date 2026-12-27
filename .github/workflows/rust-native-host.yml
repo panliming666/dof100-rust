@@ -83,6 +83,7 @@ jobs:
           life_db="dnf100_life_rust_$GITHUB_RUN_ID"
           rest_db="dnf100_rest_rust_$GITHUB_RUN_ID"
           journey_db="dnf100_journey_rust_$GITHUB_RUN_ID"
+          ordinary_db="dnf100_ordinary_rust_$GITHUB_RUN_ID"
           game_source_db="dnf100_game_source_$GITHUB_RUN_ID"
           game_rust_db="dnf100_game_rust_$GITHUB_RUN_ID"
           game_preview_db="dnf100_game_preview_$GITHUB_RUN_ID"
@@ -116,8 +117,10 @@ jobs:
           export RUST_LIFE_TEST_DATABASE="$life_db"
           export RUST_REST_TEST_DATABASE="$rest_db"
           export RUST_JOURNEY_TEST_DATABASE="$journey_db"
+          export RUST_ORDINARY_TEST_DATABASE="$ordinary_db"
           export RUST_GAME_TEST_DATABASE="$game_rust_db"
           parity_failures=0
+          printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$ordinary_db" "$ordinary_db" | sql
           require_marker() {
             if ! grep -F "$1" "$2"; then parity_failures=1; fi
           }
@@ -146,6 +149,21 @@ jobs:
           parity ordinary3_settlement actual_csharp_ordinary_three_settlement_card_pools_and_packet_components ordinary3-settlement-components RUST_ORDINARY3_SETTLEMENT_COMPONENT_SOURCE_PASS
           parity ordinary3_settlement actual_csharp_ordinary_three_settlement_experience_cards_and_partial_failure ordinary3-settlement-core RUST_ORDINARY3_SETTLEMENT_CORE_SOURCE_PASS
           parity ordinary3_cards actual_csharp_ordinary_three_free_paid_cards_and_mail_partial_saves ordinary3-card-claim RUST_ORDINARY3_CARD_CLAIM_SOURCE_PASS
+          parity ordinary3_cards actual_csharp_ordinary_three_card_choice_timeout_and_exit_free ordinary3-card-flow RUST_ORDINARY3_CARD_FLOW_SOURCE_PASS
+          parity ordinary3_cards actual_csharp_ordinary_three_two_entries_preserve_card_receipt_boundaries ordinary3-card-cycle RUST_ORDINARY3_CARD_CYCLE_SOURCE_PASS
+          parity ordinary3_cards actual_csharp_ordinary_three_card_round_selection_identity ordinary3-card-selection RUST_ORDINARY3_CARD_SELECTION_SOURCE_PASS
+          parity ordinary3_cards actual_csharp_ordinary_three_card_commands_after_deselection ordinary3-card-unselected RUST_ORDINARY3_CARD_UNSELECTED_SOURCE_PASS
+          parity ordinary3_cards actual_csharp_ordinary_three_selection_and_deselection_full_runtime ordinary3-selection-runtime RUST_ORDINARY3_SELECTION_RUNTIME_SOURCE_PASS
+          parity journey_transaction actual_csharp_journey_card_runtime_cache_handoff_revision_only_cas journey-card-handoff NATIVE_JOURNEY_CARD_HANDOFF_TRANSACTION_PASS
+          parity ordinary3_network actual_csharp_ordinary_three_pickup_document_load_failure_retains_assets_before_close ordinary3-pickup-load-failure NATIVE_ORDINARY3_PICKUP_LOAD_FAILURE_CSHARP_PASS
+          parity ordinary3_guards actual_csharp_ordinary_three_non_dungeon_guards_key_order_and_no_mutation ordinary3-network-guards NATIVE_ORDINARY3_NETWORK_GUARD_CSHARP_PASS
+          parity ordinary3_session_transaction actual_csharp_ordinary_three_session_publish_save_mail_adventure_source_order ordinary3-session-transaction NATIVE_ORDINARY3_SESSION_TRANSACTION_PASS
+          parity ordinary3_session_transaction actual_csharp_ordinary_three_session_sql_failures_partial_commits_and_disconnects ordinary3-session-failure-transaction NATIVE_ORDINARY3_SESSION_FAILURE_TRANSACTION_PASS
+          parity selection_fragments actual_csharp_selection_legacy_fragment_collection_and_atomic_wallet selection-fragments NATIVE_SELECTION_FRAGMENTS_CSHARP_PASS
+          parity selection_packets actual_csharp_selection_packets_all_frames_from_original_stage_rows selection-packets NATIVE_SELECTION_PACKETS_CSHARP_PASS
+          for marker in ORDINARY3_CARD_FLOW ORDINARY3_CARD_CYCLE ORDINARY3_CARD_SELECTION JOURNEY_CARD_HANDOFF ORDINARY3_PICKUP_LOAD_FAILURE ORDINARY3_NETWORK_GUARD SELECTION_FRAGMENTS SELECTION_PACKETS; do
+            require_marker "CSHARP_${marker}_SOURCE_PASS" artifacts/auth/source.log
+          done
           parity ordinary3_network actual_csharp_ordinary_three_full_dispatch_mail_expert_adventure_and_pickup ordinary3-network NATIVE_ORDINARY3_NETWORK_CSHARP_PASS
           parity ordinary3_network actual_csharp_ordinary_three_experience_wear_independent_failures_and_replays ordinary3-network-failures NATIVE_ORDINARY3_NETWORK_FAILURE_CSHARP_PASS
           parity ordinary3_network actual_csharp_ordinary_three_full_pickup_asset_and_journey_save_failures ordinary3-pickup-network-failures NATIVE_ORDINARY3_PICKUP_NETWORK_FAILURE_CSHARP_PASS

@@ -839,6 +839,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .collect();
                     // C4 assigns the new Selected before unregistering old IDs.
                     // LeaveRest uses that row only for a same-ID reselection.
+                    let previous_selected = session.selected.as_ref().map(|row| row.id);
+                    session
+                        .room_runtime
+                        .cards
+                        .selection_changed(previous_selected, Some(selected.id))
+                        .map_err(db)?;
                     session.selected = Some(selected);
                     leave_rest_ids(&mut session, services, &old_ids)?;
                     let selected = session.selected.as_ref().expect("selected C4 row");
@@ -874,33 +880,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )
                         .map_err(db)?,
                     );
+                    session
+                        .room_runtime
+                        .apply_ordinary_selection(
+                            previous_selected,
+                            &prepared.character,
+                            false,
+                            128,
+                        )
+                        .map_err(db)?;
                     session.selected = Some(prepared.character);
                     session.owner_snapshot = Some(prepared.snapshot.clone());
                     session.roster = prepared.snapshot.characters;
                     session.options_sent = true;
                     session.entry_quest_pending = true;
                     session.guild_circles = prepared.guild_circles;
-                    session.room_runtime = crate::room_loading::RoomRuntime {
-                        phase: "Town".to_owned(),
-                        town: 38,
-                        area: 1,
-                        x: 450,
-                        y: 234,
-                        dir: 5,
-                        backpack_init_sent: true,
-                        in_login_room: true,
-                        pc_room_buff: 1249,
-                        ..Default::default()
-                    };
-                    session.room_runtime.accepted_quests = crate::quests::accepted_ids(
-                        &session
-                            .selected
-                            .as_ref()
-                            .expect("selected entry row")
-                            .state()
-                            .map_err(db)?,
-                    )
-                    .map_err(db)?;
                     session.scene_guild = prepared.scene_guild;
                     session.scene_circle = prepared.scene_circle;
                     session.completion_projection_character = None;
@@ -1405,7 +1399,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 7 if session.account.is_some() => {
                     let old_ids = registered_rest_ids(&session, services)?;
+                    let previous_selected = session.selected.as_ref().map(|row| row.id);
                     session.selected = None;
+                    session
+                        .room_runtime
+                        .apply_ordinary_deselection(previous_selected)
+                        .map_err(db)?;
                     leave_rest_ids(&mut session, services, &old_ids)?;
                     services
                         .online
@@ -1414,10 +1413,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .retain(|_, owner| *owner != peer);
                     session.selected = None;
                     session.adventure_cache = None;
-                    session.room_runtime = crate::room_loading::RoomRuntime {
-                        phase: "Roster".to_owned(),
-                        ..Default::default()
-                    };
                     session.completion_projection_character = None;
                     session.entry_quest_pending = false;
                     send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
@@ -1455,7 +1450,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         637,
                         if session.account.is_some()
                             && session.selected.is_none()
-                            && matches!(session.room_runtime.phase.as_str(), "Connected" | "Roster")
+                            && matches!(
+                                session.room_runtime.phase.as_str(),
+                                "Connected" | "Roster" | "CharacterList"
+                            )
                             && packet.body.is_empty()
                         {
                             &[1, 0]
