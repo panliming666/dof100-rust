@@ -1702,6 +1702,208 @@ mod host_tcp {
     }
 
     #[test]
+    #[ignore = "original C16 N28/N29/N36 write rejection and real native TCP disconnect, fresh run and durable fatigue; Actions only"]
+    fn actual_source_ordinary_entry_transport_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let families = game["OrdinaryThreeCardNetwork"]["EntryTransport"]
+            .as_array()
+            .unwrap();
+        assert_eq!(families.len(), 3);
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        let mut observed = std::collections::BTreeSet::new();
+        for family in families {
+            let rejection = family["Reject"].as_u64().unwrap() as u16;
+            assert!(observed.insert(rejection));
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["Id"] == id)
+                .unwrap();
+            seed(
+                &mut db,
+                &account,
+                &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+            );
+            let now = family["Now"].as_u64().unwrap();
+            let steps = family["Steps"].as_array().unwrap();
+            let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+            let start = |time| {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let pending = Arc::new(PendingLogins::default());
+                let auth = AuthService::new(store.clone(), pending.clone());
+                let host = NativeGameServer::start_with_clock(
+                    listener,
+                    store.clone(),
+                    pending,
+                    NativeGameConfig {
+                        public_address: Ipv4Addr::LOCALHOST,
+                        relay_port: 20181,
+                        roster_slots: 50,
+                    },
+                    Arc::new(Clock(AtomicU64::new(time))),
+                )
+                .unwrap();
+                let (peer, _) = connect_mail_peer(address, &auth, &account, time, &select);
+                (peer, host)
+            };
+            let fatigue = |row: &CharacterRecord| row.state().unwrap()["fatigue"].as_i64().unwrap();
+            let expected_frames = |step: &Value| {
+                step["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let mut connection = Some(start(now));
+            let mut consumed = 0;
+            let mut last_fatigue = None;
+            for step in steps.iter().skip(1) {
+                let name = step["Name"].as_str().unwrap();
+                let op = step["Opcode"].as_u64().unwrap() as u16;
+                let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+                let expected = expected_frames(step);
+                println!("entry transport N{rejection} {name}");
+                if matches!(name, "restart-select" | "final-select") {
+                    if let Some((peer, host)) = connection.take() {
+                        drop(peer);
+                        host.stop();
+                    }
+                    let before = read_row(&mut db, id);
+                    let before_document = document(&mut db);
+                    connection = Some(start(
+                        now + if name == "restart-select" { 1000 } else { 2000 },
+                    ));
+                    let after = read_row(&mut db, id);
+                    assert_eq!(fatigue(&after), fatigue(&before));
+                    assert_eq!(last_fatigue, Some(fatigue(&after)));
+                    assert_eq!(fatigue(&after), step["After"]["Fatigue"].as_i64().unwrap());
+                    assert_eq!(
+                        after.effective_experience().unwrap(),
+                        before.effective_experience().unwrap()
+                    );
+                    assert_eq!(gold(&after), gold(&before));
+                    assert_eq!(document(&mut db), before_document);
+                    continue;
+                }
+                let before = read_row(&mut db, id);
+                let before_doc = document(&mut db);
+                let rev = store.account_snapshot(&account.id).unwrap().revision;
+                let (peer, _) = connection.as_mut().unwrap();
+                if name == "entry-send-fault" {
+                    assert_eq!(step["Rejected"], 1);
+                    assert_eq!(step["Error"], "IOException");
+                    assert!(expected.iter().all(|f| packet_key(f) != (0, rejection)));
+                    let boundary = match rejection {
+                        28 => (1, 16),
+                        29 => (0, 28),
+                        36 => (0, 29),
+                        _ => unreachable!(),
+                    };
+                    peer.send(16, &body);
+                    let mut frames = Vec::new();
+                    loop {
+                        let frame = peer.read();
+                        let key = packet_key(&frame);
+                        frames.push(frame);
+                        if key == boundary {
+                            break;
+                        }
+                        assert!(frames.len() < 128);
+                    }
+                    // The actual TCP disconnect after the observed prefix is
+                    // not a deterministic rejection of a particular OS write.
+                    assert_eq!(require(&frames, 1, 16), require(&expected, 1, 16));
+                    if rejection > 28 {
+                        assert_eq!(require(&frames, 0, 28), require(&expected, 0, 28));
+                    }
+                    if rejection > 29 {
+                        assert_eq!(require(&frames, 0, 29), require(&expected, 0, 29));
+                    }
+                    peer.stream.shutdown(std::net::Shutdown::Both).unwrap();
+                    let (peer, host) = connection.take().unwrap();
+                    drop(peer);
+                    host.stop();
+                    let after = read_row(&mut db, id);
+                    assert_eq!(fatigue(&before) - fatigue(&after), 1);
+                    assert_eq!(fatigue(&after), step["After"]["Fatigue"].as_i64().unwrap());
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision - rev,
+                        step["After"]["Revision"].as_i64().unwrap()
+                            - step["Before"]["Revision"].as_i64().unwrap()
+                    );
+                    assert_eq!(document(&mut db), before_doc);
+                    assert_eq!(
+                        after.effective_experience().unwrap(),
+                        before.effective_experience().unwrap()
+                    );
+                    assert_eq!(gold(&after), gold(&before));
+                    last_fatigue = Some(fatigue(&after));
+                    consumed += 1;
+                    continue;
+                }
+                let frames = peer.command(op, &body);
+                let after = read_row(&mut db, id);
+                match name {
+                    "new-entry" => {
+                        for (class, opcode) in [(1, 16), (0, 28), (0, 29), (0, 36)] {
+                            assert_eq!(
+                                require(&frames, class, opcode),
+                                require(&expected, class, opcode)
+                            );
+                        }
+                        assert_eq!(fatigue(&before) - fatigue(&after), 1);
+                        assert_eq!(fatigue(&after), step["After"]["Fatigue"].as_i64().unwrap());
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().revision - rev,
+                            1
+                        );
+                        assert_eq!(document(&mut db), before_doc);
+                        last_fatigue = Some(fatigue(&after));
+                        consumed += 1;
+                    }
+                    "restart-stale-load" | "repeat-entry" | "load" | "repeat-load" => {
+                        assert_eq!(
+                            frames.iter().map(|f| packet_key(f)).collect::<Vec<_>>(),
+                            expected.iter().map(|f| packet_key(f)).collect::<Vec<_>>()
+                        );
+                        for f in &expected {
+                            let (class, opcode) = packet_key(f);
+                            assert_eq!(require(&frames, class, opcode), &f[16..]);
+                        }
+                        assert_eq!(before, after);
+                        assert_eq!(store.account_snapshot(&account.id).unwrap().revision, rev);
+                        assert_eq!(document(&mut db), before_doc);
+                    }
+                    "exit" => {
+                        assert_eq!(require(&frames, 1, 42), require(&expected, 1, 42));
+                        assert_eq!(require(&frames, 0, 23), require(&expected, 0, 23));
+                        assert_eq!(fatigue(&after), last_fatigue.unwrap());
+                    }
+                    "town" | "area" | "movement" | "gate" => {}
+                    _ => panic!("unexpected C16 transport step {name}"),
+                }
+            }
+            assert_eq!(consumed, 2);
+            let (peer, host) = connection.take().unwrap();
+            drop(peer);
+            host.stop();
+        }
+        assert_eq!(observed, std::collections::BTreeSet::from([28, 29, 36]));
+        println!(
+            "NATIVE_ORDINARY_ENTRY_TRANSPORT_TCP_PASS families=3 source-N28-N29-N36-send-failure=true actual-peer-disconnect-after-ACK16-N28-N29=true durable-entry-payments=6 fresh-run=true stale-and-repeat-no-write=true relog=true"
+        );
+    }
+
+    #[test]
     #[ignore = "actual source C37 full first/replay/late frames, native TCP disconnect and persistent restart; Actions only"]
     fn actual_source_ordinary_three_loading_lifecycle_tcp() {
         let source = source();
