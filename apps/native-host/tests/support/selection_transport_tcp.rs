@@ -132,7 +132,14 @@ fn run(long: bool) {
     }];
     let (store, mut sql) = database();
     let (initial, initial_rows) = seed(&mut sql, case);
-    assert_eq!(initial.characters.len(), 2);
+    assert_eq!(initial.characters.len(), 1);
+    assert_eq!(
+        initial_rows
+            .iter()
+            .filter(|row| row.account_id == "transport_peer")
+            .count(),
+        1
+    );
     let owner = &initial.account.id;
     let store = Arc::new(store);
     let clock = Arc::new(Clock {
