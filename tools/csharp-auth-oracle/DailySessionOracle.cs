@@ -38,6 +38,8 @@ internal static class NativeDailySessionOracle
             s.Stream=null;unregister.Invoke(game,[s]);
         }
         Console.WriteLine($"CSHARP_DAILY_SESSION_SOURCE_PASS cases={cases.Count} pre-command=original-method same-day=world-trigger-zero-write stale+failure=null-CAS old-selected=before-C4-indexing");
-        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(16).ToArray(),HeaderCases=cases.Skip(16).ToArray()};
+        var getters=new List<object>();var at=DateTimeOffset.Parse("2026-12-27T00:00:00Z",System.Globalization.CultureInfo.InvariantCulture);
+        foreach(string raw in new[]{"{\"fatigue_day\":\"20261228\",\"fatigue\":12,\"fatigue_limit\":156}","{\"fatigue_day\":\"20261228\",\"fatigue\":12,\"fatigue_limit\":-1}","{\"fatigue_day\":\"20261228\",\"fatigue\":12,\"fatigue_limit\":70000}","{\"fatigue_day\":\"20261228\",\"fatigue\":null,\"fatigue_limit\":-2147483648}","{\"fatigue_day\":\"20261228\",\"fatigue\":9223372036854775807,\"fatigue_limit\":2147483647}","{\"fatigue_day\":\"20261228\",\"fatigue\":1.0,\"fatigue_limit\":1.0}","{\"fatigue_day\":\"20261228\",\"fatigue\":12}","[]"}){var row=prototype with{StateJson=raw};int limit=CharStore.GetFatigueLimit(row);getters.Add(new{Row=row,Now=at.ToUnixTimeSeconds(),Body=Packets.Fatigue(unchecked(limit-CharStore.GetFatigueAt(row,at)),limit)});}
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(16).ToArray(),HeaderCases=cases.Skip(16).ToArray(),Getters=getters};
     }
 }

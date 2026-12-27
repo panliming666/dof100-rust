@@ -146,6 +146,18 @@ fn final_state(store: &NativeMysqlStore, sql: &mut Conn, case: &Value, state: &D
 fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
     let source = source();
     let family = &source["Game"]["DailySession"];
+    let getters = family["Getters"].as_array().unwrap();
+    assert_eq!(getters.len(), 8);
+    for getter in getters {
+        assert_eq!(
+            dof100_native_host::daily_session::fatigue_body(
+                &serde_json::from_value(getter["Row"].clone()).unwrap(),
+                getter["Now"].as_i64().unwrap()
+            )
+            .as_slice(),
+            STANDARD.decode(getter["Body"].as_str().unwrap()).unwrap()
+        );
+    }
     let cases = family["Cases"]
         .as_array()
         .unwrap()

@@ -78,6 +78,34 @@ fn invalid() -> (DailyStage, StoreError) {
     (DailyStage::Guard, StoreError::InvalidRecord)
 }
 
+/// FatiguePacketFor uses only the two tolerant original fatigue getters. It
+/// does not require the creation timestamp or any selection ACK metadata.
+pub fn fatigue_body(row: &CharacterRecord, now: i64) -> [u8; 10] {
+    let state = row.state().ok();
+    let number = |state: &serde_json::Value, key: &str| {
+        state
+            .get(key)
+            .and_then(serde_json::Value::as_i64)
+            .and_then(|value| i32::try_from(value).ok())
+    };
+    let limit = state
+        .as_ref()
+        .and_then(|state| number(state, "fatigue_limit"))
+        .unwrap_or(156);
+    let normalized = state
+        .as_ref()
+        .and_then(|state| crate::daily_fatigue::normalize_fatigue(state, now).ok());
+    let remaining = normalized
+        .as_ref()
+        .and_then(|state| number(state, "fatigue"))
+        .map(|remaining| remaining.clamp(0, limit.max(0)))
+        .unwrap_or(156);
+    let mut body = [0; 10];
+    body[..2].copy_from_slice(&(limit.wrapping_sub(remaining) as u16).to_le_bytes());
+    body[2..4].copy_from_slice(&(limit as u16).to_le_bytes());
+    body
+}
+
 /// This edition's broader rental refresh has not entered this component's
 /// admission. Reject before the daily save instead of omitting its worn N13.
 pub fn validate(row: &CharacterRecord, runtime: &RoomRuntime, now: i64) -> Result<(), StoreError> {
@@ -207,13 +235,7 @@ where
     if updated.state_json == before.state_json {
         return Ok(());
     }
-    let fatigue = crate::entry_selection::source_getter_selection_bodies(
-        &updated,
-        context.now,
-        context.room_type == 128,
-    )
-    .map_err(|e| (DailyStage::Fatigue, e))?
-    .fatigue36;
+    let fatigue = fatigue_body(&updated, context.now);
     publish(
         result,
         DailyStage::Fatigue,
