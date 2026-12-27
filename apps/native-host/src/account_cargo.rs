@@ -319,10 +319,13 @@ pub fn execute_capacity(
     };
     // C# Selected includes a hidden fixed-material version, even for
     // gold-only capacity changes. Never re-authorize from fresh SQL alone.
-    let current = crate::selection_session::RequestedRoster::from_physical(&snapshot, row)?;
-    if !requested
-        .is_some_and(|old| old.fixed_revision == current.fixed_revision && old.row == current.row)
-    {
+    let current_revision =
+        crate::selection_session::fixed_view_revision(&snapshot, &row.account_id)?;
+    if !requested.is_some_and(|old| {
+        old.row.id == row.id
+            && old.row.account_id == row.account_id
+            && old.fixed_revision == current_revision
+    }) {
         return Ok(reject());
     }
     let plan = match plan_capacity(&snapshot, row, opcode, now) {

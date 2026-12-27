@@ -46,6 +46,11 @@ void Seed(int level,int gold,int capacity,int cubes,string name)
         q.Parameters.AddWithValue("rev",revision);q.Parameters.AddWithValue("root",root.ToJsonString());q.ExecuteNonQuery();}
     var row=baseRole.DeepClone().AsObject();var state=JsonNode.Parse(row["StateJson"]!.GetValue<string>())!.AsObject();
     row["Level"]=level;state["level"]=level;state["gold"]=gold;state["tutorial_finished"]=true;
+    if(name=="create-after-c510"){
+        var inv=state["inventory"]!.AsArray();
+        for(int i=inv.Count-1;i>=0;i--)if(inv[i]![0]!.GetValue<int>()==65)inv.RemoveAt(i);
+        inv.Add(new JsonArray(65,490710857,1));
+    }
     row["StateJson"]=state.ToJsonString();Role(role.Id,row);
     if(name.StartsWith("concurrent")){
         var sib=baseSibling.DeepClone().AsObject();sib["Level"]=level;sib["StateJson"]=state.ToJsonString();Role(sibling.Id,sib);
@@ -63,6 +68,7 @@ var specs=new (string Name,ushort Opcode,int Level,int Gold,int Capacity,int Cub
     ("create-badbody",305,60,200000,0,0,false,[1]),
     ("create-unselected",305,60,200000,0,0,false,[]),
     ("create-exact-gold",305,60,100000,0,10,false,[]),
+    ("create-after-c510",305,60,100000,0,10,false,[]),
     ("create-fixed-token-aba",305,60,100000,0,10,false,[]),
     ("create-repeat",305,60,100000,0,10,false,[]),
     ("create-dungeon-phase",305,60,100000,0,10,false,[]),
@@ -102,6 +108,7 @@ foreach(var spec in specs){
         bool dungeon=spec.Name.EndsWith("-dungeon-phase");
         bool aba=spec.Name.EndsWith("-fixed-token-aba");
         bool repeat=spec.Name=="create-repeat";
+        byte[][] priorFrames=[];
         if(selected){
             await Call(4,[0,0]);
             if(!(bool)current.Invoke(game,[session])!||session.Phase!="Town")throw new InvalidOperationException("C4 source did not enter town "+spec.Name);
@@ -113,6 +120,10 @@ foreach(var spec in specs){
             await Call(36,[38,0,0,0,2,44,1,250,0,5]);
             await Call(16,[3,0,0,0,0]);
             if(session.Phase!="DungeonSelect")throw new InvalidOperationException("Source ordinary C16 phase route did not complete "+spec.Name+" "+session.Phase);
+        }
+        if(spec.Name=="create-after-c510"){
+            priorFrames=await Call(510,[65,0,0]);
+            if(!priorFrames.Any(p=>p[0]==1&&BitConverter.ToUInt16(p,1)==510&&p[16]==1))throw new InvalidOperationException("Source C510 precursor did not commit");
         }
         if(aba){
             var old=session.Selected!;
@@ -142,7 +153,7 @@ foreach(var spec in specs){
             if(siblingFrames.Length!=1||!siblingFrames[0][16..].SequenceEqual(frames[2][16..]))
                 throw new InvalidOperationException("Source sibling C4 did not read shared cargo");
         }
-        cases.Add(new{spec.Name,spec.Opcode,spec.Fault,spec.Body,Selected=selected,Dungeon=dungeon,Aba=aba,Repeat=repeat,Now=now,Initial=initial,Before=before,After=after,Frames=frames,SiblingFrames=siblingFrames});
+        cases.Add(new{spec.Name,spec.Opcode,spec.Fault,spec.Body,Selected=selected,Dungeon=dungeon,Aba=aba,Repeat=repeat,Now=now,Initial=initial,Before=before,After=after,Frames=frames,SiblingFrames=siblingFrames,PriorFrames=priorFrames});
     }finally{session.Stream=null;unregister.Invoke(game,[session]);}
 }
 foreach(var op in new ushort[]{305,306})

@@ -214,6 +214,19 @@ fn actual_csharp_account_cargo_capacity_through_tcp() {
                 }
             }
         }
+        let precursor = case["PriorFrames"].as_array().unwrap();
+        if !precursor.is_empty() {
+            client(&mut stream, 510, &[65, 0, 0]);
+            let prior = drain(&mut stream);
+            assert_eq!(
+                prior.len(),
+                precursor.len(),
+                "actual C510 precursor response"
+            );
+            for (got, exp) in prior.iter().zip(precursor) {
+                compare_frame(got, &decode(exp), &case["Name"]);
+            }
+        }
         if case["Aba"].as_bool().unwrap() {
             let mut globals = store.world_globals().unwrap();
             let next = case["Before"]["Globals"]["AccountFixedMaterials"]["cargo_test"].clone();
@@ -337,7 +350,7 @@ fn actual_csharp_account_cargo_capacity_through_tcp() {
         drop(stream);
         server.stop();
     }
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 26);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 27);
     assert!(compared >= 19);
     println!("NATIVE_ACCOUNT_CARGO_TCP_CSHARP_PASS frames={compared}");
     for case in fixture["TransportCases"].as_array().unwrap() {
@@ -412,6 +425,20 @@ fn actual_csharp_account_cargo_capacity_through_tcp() {
                     &case["Name"],
                 );
                 same_role(&active.borrow(), &expected["Role"], &case["Name"]);
+                let logical = dof100_native_host::selection_switch::source_selected_runtime(
+                    &store.account_snapshot("cargo_test").unwrap(),
+                    &active.borrow(),
+                )
+                .unwrap();
+                assert_eq!(
+                    logical.state().unwrap().to_string(),
+                    serde_json::from_str::<Value>(expected["Selected"].as_str().unwrap())
+                        .unwrap()
+                        .to_string(),
+                    "source logical Selected before send {}",
+                    case["Name"]
+                );
+
                 assert_eq!(
                     serde_json::json!(active_token.get()),
                     expected["FixedRevision"]
@@ -523,6 +550,22 @@ fn actual_csharp_account_cargo_capacity_through_tcp() {
         };
         let mut first = connect(0, "aabbccddee10");
         let mut second = connect(1, "aabbccddee11");
+        // The first peer receives the second C4 town-presence notifications.
+        // Source clears both MemoryStreams *before* issuing the concurrent
+        // requests. Match that precondition without discarding responses.
+        let prelude = [drain(&mut first), drain(&mut second)];
+        for packet in prelude.iter().flatten() {
+            let opcode = u16::from_le_bytes([packet[1], packet[2]]);
+            assert!(
+                !matches!((packet[0], opcode), (1, 305 | 306)),
+                "no cargo command has been sent yet"
+            );
+            println!(
+                "concurrent pre-Cargo C4 notification {}:{}",
+                packet[0], opcode
+            );
+        }
+
         let before = store.world_revision().unwrap();
         let op = case["Opcode"].as_u64().unwrap() as u16;
         let barrier = std::sync::Barrier::new(2);
