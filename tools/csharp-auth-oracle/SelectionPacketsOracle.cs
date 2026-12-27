@@ -24,7 +24,7 @@ internal static class NativeSelectionPacketsOracle
         var cases=new List<object>();
         for(int variant=0;variant<NativeSelectionMutationsOracle.Count;variant++)cases.Add(await ReadCase(connection,log,output,prototype,variant));
         var fixedCases=new List<object>();for(int variant=0;variant<4;variant++)fixedCases.Add(await ReadCase(connection,log,output,prototype,1,fixedVariant:variant));
-        var cachedCases=new[]{await ReadCase(connection,log,output,prototype,0,cachedHighest:true)};
+        var cachedCases=new[]{await ReadCase(connection,log,output,prototype,0,freshHighest:true,cachedHighest:true)};
         Console.WriteLine($"CSHARP_SELECTION_PACKETS_SOURCE_PASS cases={cases.Count} fixed={fixedCases.Count} cached={cachedCases.Length} frames=actual snapshots=send-boundary migrations=unaltered");return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,FixedCases=fixedCases,CachedCases=cachedCases};
     }
     private static (CharStore Store,CharRow Row) FixedRoles(CharStore store,AppConfig config,FileLog log,string directory,string preview,CharRow row,int variant)

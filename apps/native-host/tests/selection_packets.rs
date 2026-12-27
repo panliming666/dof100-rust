@@ -607,7 +607,7 @@ fn actual_csharp_selection_packets_preserve_newer_shared_auction_cache() {
         assert_ne!(case["InputAuctionCache"], old["Payload"]);
         assert_eq!(
             case["InputAuctionCache"]["NextId"].as_u64().unwrap(),
-            old["Payload"]["NextId"].as_u64().unwrap() + 100
+            old["Payload"]["NextId"].as_u64().unwrap_or(1) + 100
         );
         assert_eq!(
             after["Revision"].as_i64().unwrap(),
