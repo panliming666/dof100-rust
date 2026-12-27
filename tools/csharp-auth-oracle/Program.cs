@@ -5,6 +5,12 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
+if(args.Length==2&&args[0]=="--entry-metadata"){
+    string path=Path.GetFullPath(args[1]);Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+    File.WriteAllBytes(path,JsonSerializer.SerializeToUtf8Bytes(new{Tutorial=NativeTutorialMetadata.Read(),Premium=NativePremiumMetadata.Read()}));
+    return;
+}
+
 if(args.Length!=1)throw new ArgumentException("Explicit output JSON path is required.");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidOperationException("Isolated source database required.");
 var options=new MySqlConnectionStringBuilder(connection);

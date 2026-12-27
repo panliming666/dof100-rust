@@ -162,7 +162,6 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
 }
 fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> {
     for key in [
-        "SocialAccounts",
         "DevilServices",
         "PcRoomClaims",
         "AccountTutorialFlags",
@@ -292,7 +291,11 @@ pub(crate) fn ordinary_entry_packets_with_guild(
         has_room: legacy_room,
         black_diamond: false,
         skill_contract: false,
-        speech_standing: 0,
+        speech_standing: crate::social_state::standing(
+            &snapshot.globals,
+            &snapshot.account.id,
+            i32::from(row.id),
+        )?,
         guild_id: guild.scene_guild,
         guild_group: guild.scene_circle,
     };

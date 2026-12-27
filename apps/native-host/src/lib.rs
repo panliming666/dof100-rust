@@ -35,6 +35,7 @@ mod repair_catalog;
 pub mod roster;
 pub mod skills;
 pub mod skins;
+pub mod social_state;
 pub mod store;
 pub mod town_entry;
 pub mod worn_inventory;

@@ -90,6 +90,11 @@ jobs:
           mkdir -p artifacts/auth
           dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --entry-metadata "$GITHUB_WORKSPACE/artifacts/auth/entry-metadata.json" | tee artifacts/auth/entry-metadata.log
+          grep -F 'CSHARP_TUTORIAL_METADATA_SOURCE_PASS' artifacts/auth/entry-metadata.log
+          grep -F 'CSHARP_PREMIUM_METADATA_SOURCE_PASS' artifacts/auth/entry-metadata.log
+          dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- "$GITHUB_WORKSPACE/artifacts/auth/source.json" | tee artifacts/auth/source.log
           grep -F 'CSHARP_AUTH_SOURCE_PASS' artifacts/auth/source.log
           export CSHARP_AUTH_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/auth/source.json"
