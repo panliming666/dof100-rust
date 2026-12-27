@@ -24,6 +24,8 @@
 
 卡牌权威位于 `RoomRuntime.cards`。旧计划返回的 `cards` 字段是兼容投影视图，每个成功、失败和静默分支均同步到 `returned.runtime.cards`；宿主 Session 只保留唯一 RoomRuntime。C16 成功路径重置该字段，普通退出、就绪、C4、C7 保留轮次。
 
+教程 bootstrap 的成功采用点也属于 C16 重置：`GameServer.Tutorials.cs` 的 `BeginTutorialIfPendingAsync` 在 C120 内部真实调用 `DispatchAsync(16)`，随后进入共同新图初始化。因此 `room_session::apply_bootstrap` 仅在该成功计划采用时通过 `Self::from(source)` 默认清空卡牌符合源行为；C16 前失败或提前返回保留旧轮次，不能将 C4/C7 的保留规则套到成功教程入场。
+
 源 `SettlementCardRound.Members` 和 `PublishedFree/PublishedPaid` 键实际是 GameSession 引用；角色 ID 只是这个会话当前选择的观察值。C4 更换角色时，引用不变而观察 ID 改变。C7 将 Selected 清空后，以 `0` 明确表示“这个同一会话当前未选择角色”，仅作快照投影，不是物理角色或网络 owner。源快照安全读取 nullable Selected，并立即深冻结。
 
 `OrdinaryCardState::selection_changed(previous, selected)` 提供单会话适配，映射唯一成员与该会话的已发布牌位键，保留所有奖励、牌位所有者、日期和标志。调用者应在 C4/C7 最终选择更新后采用这个投影；多成员轮次超出当前单人准入，明确返回错误且原状态保持不变。`NativeOrdinaryThreeCardSelectionOracle.Read` 导出 `Game.OrdinaryThreeCardSelection`，4 个真实源轮次输入各执行 C4 换角/C7/C4/C7/C4，共 20 条命令；专项 `actual_csharp_ordinary_three_card_round_selection_identity` 比对所有轮次字段及唯一 Runtime 中的同值 Cards，标记 `CSHARP_ORDINARY3_CARD_SELECTION_SOURCE_PASS` / `RUST_ORDINARY3_CARD_SELECTION_SOURCE_PASS`。
