@@ -51,7 +51,7 @@ var openCases=new List<object>();
 var rules=PetBeads.Rules.Value;
 var categories=rules.Keys.Concat(rules.Values.SelectMany(r=>r.Materials.Select(m=>m.Item))).Distinct().Order().Select(item=>new{Item=item,Range=CharStore.CategoryRange(item).Start,End=CharStore.CategoryRange(item).End,Direct=DirectBeads.Find(item)!=null}).ToArray();
 Console.WriteLine("PET_BEAD_CATEGORIES "+string.Join(",",categories.Where(c=>c.Range!=65||c.End!=120||c.Direct).Select(c=>$"{c.Item}:{c.Range}-{c.End}:direct={c.Direct}")));
-async Task Case(string name,byte list=3,int target=26,int slot=65,long item=10006118,int count=2,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false){
+async Task Case(string name,byte list=3,int target=26,int slot=65,long item=10006118,int count=2,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false,int failAfter=-1){
     var actual=store.FindCharacter(role.Id)!;
     var state=JsonNode.Parse(actual.StateJson)!.AsObject();
     state["inventory"]=new JsonArray(new JsonArray(slot,item,count));
@@ -66,7 +66,7 @@ async Task Case(string name,byte list=3,int target=26,int slot=65,long item=1000
     });
     edit?.Invoke(state);
     var seeded=(CharRow?)commitState.Invoke(store,[actual,state.ToJsonString()])??throw new InvalidDataException("Source seed "+name);
-    using var stream=new MemoryStream();
+    using var stream=new FaultStream(failAfter);
     var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=seeded,Roster=store.ListCharacters(seeded.AccountId),Phase=phase,Town=38,Area=1,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
     if(owner)online[seeded.Id]=s;
     var request=body??Body(slot,list,target);
@@ -74,12 +74,15 @@ async Task Case(string name,byte list=3,int target=26,int slot=65,long item=1000
         var before=Physical(role.Id);var beforeSibling=Physical(sibling.Id);var beforeWorld=World();var logical=s.Selected;
         if(fail)Sql("CREATE TRIGGER pet_bead_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='pet rename save fault'");
         stream.SetLength(0);stream.Position=0;long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        string? transportError=null;
         try{await(Task)(opener?openHandler:handler).Invoke(game,[stream,s,request])!;}
+        catch(IOException error)when(failAfter>=0){transportError=error.GetType().Name;}
         finally{if(fail)Sql("DROP TRIGGER pet_bead_fault");}
         long after=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        stream.Position=0;var frames=new List<byte[]>();
-        while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
-        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,Request=request,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
+        if(failAfter>=0 && (transportError==null || !s.TransportFailed || stream.CanWrite))throw new InvalidDataException("Source pet bead send fault not exercised "+name);
+        using var copy=new MemoryStream(stream.ToArray(),writable:false);var frames=new List<byte[]>();
+        while(copy.Position<copy.Length)frames.Add(await Wire.ReadServerFrameAsync(copy,CancellationToken.None));
+        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,Request=request,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=Physical(role.Id),AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
     }
     var sink=opener?openCases:cases;
     sink.Add(await Call("first",fault));
@@ -121,5 +124,22 @@ await Case("open-compact-lock",body:Open(65,compact:true),opener:true,edit:s=>s[
 await Case("open-unowned",body:Open(65),opener:true,owner:false);
 await Case("open-mismatch",body:Open(65,25),opener:true);
 await Case("open-unknown",body:Open(65),opener:true,item:25);
+foreach(var entry in rules.Where(x=>x.Value.Materials.Length>0&&x.Key!=10315583)){
+    var key=entry.Key;var rule=entry.Value;var material=rule.Materials.Single();
+    void Seed(JsonObject s,int quantity,uint? target=null){s["pet_inventory"]![0]!["Item"]=target??(uint)rule.Targets[0];s["inventory"]=new JsonArray(new JsonArray(65,key,2),new JsonArray(66,material.Item,quantity));}
+    await Case($"cost-{key}-exact",item:key,edit:s=>Seed(s,material.Count));
+    await Case($"cost-{key}-short",item:key,edit:s=>Seed(s,material.Count-1));
+    await Case($"cost-{key}-wrong-target",item:key,edit:s=>Seed(s,material.Count,63000));
+}
+for(int index=0;index<7;index++)await Case("transport-"+index,failAfter:index);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,OpenCases=openCases,Eggs=eggs,Rules=rules,Categories=categories}));
 Console.WriteLine($"CSHARP_PET_BEAD_SOURCE_PASS cases={cases.Count} eggs={eggs.Length} rules={rules.Count} open={openCases.Count}");
+
+sealed class FaultStream(int failAfter):MemoryStream {
+    public int Attempts;
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){
+        int index=Attempts++;
+        if(index==failAfter)throw new IOException("Source pet bead send fault");
+        return base.WriteAsync(buffer,token);
+    }
+}
