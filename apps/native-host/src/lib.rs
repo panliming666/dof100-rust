@@ -83,5 +83,6 @@ pub mod tutorial_bootstrap;
 pub mod tutorial_combat;
 pub mod tutorial_finish;
 pub mod tutorial_flags;
+pub mod tutorial_level;
 pub mod tutorial_life;
 pub mod worn_inventory;

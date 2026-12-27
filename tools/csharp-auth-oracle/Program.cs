@@ -11,6 +11,11 @@ if(args.Length>0&&args[0]=="--focused"){
     return;
 }
 
+if(args.Length==2&&args[0]=="--tutorial-level"){
+    await NativeTutorialLevelOracle.Run(args[1]);
+    return;
+}
+
 if(args.Length==2&&args[0]=="--skill-edit"){
     await NativeSkillEditOracle.Run(args[1]);
     return;

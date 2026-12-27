@@ -1863,6 +1863,59 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                     send(&mut writer, 0, 19, &body)?;
                 }
+                475 => {
+                    // Source acknowledges the HUD confirmation before AddExp.
+                    // A subsequent SQL exception must not invent an XP reply.
+                    send(&mut writer, 1, 475, &[1])?;
+                    let result = crate::tutorial_level::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        session.account.as_deref(),
+                        session.room_runtime.dungeon_id,
+                    )
+                    .map_err(db)?;
+                    if let Some(row) = result.selected.as_ref() {
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&row.state().map_err(db)?).map_err(db)?;
+                        session.selected = Some(row.clone());
+                    }
+                    if let Some(snapshot) = result.snapshot.as_ref() {
+                        session.owner_snapshot = Some(snapshot.clone());
+                        session.roster = snapshot.characters.clone();
+                    }
+                    let (exp, mastery) = crate::tutorial_level::exp_body(&result).map_err(db)?;
+                    if let (Some(total), Some(cache)) = (mastery, session.adventure_cache.as_mut())
+                    {
+                        cache.last_mastery_experience = total;
+                    }
+                    send(&mut writer, 0, 37, &exp)?;
+                    if result.level > result.previous_level
+                        && let (Some(row), Some(snapshot)) = (&result.selected, &result.snapshot)
+                    {
+                        let premium = crate::premium_state::PremiumView::read(
+                            &snapshot.globals,
+                            &row.account_id,
+                        )
+                        .map_err(db)?;
+                        let skills = crate::skills::skill19_body(
+                            row,
+                            crate::skills::NativeTpCatalog::pinned().map_err(db)?,
+                            premium.skill_contract((now / 1000) as i64),
+                        )
+                        .map_err(db)?;
+                        send(&mut writer, 0, 19, &skills)?;
+                    }
+                    let events = BTreeSet::new();
+                    let env = crate::quests::QuestEnvironment {
+                        visible_events: &events,
+                        sanctuary_week: -1,
+                    };
+                    if let Some(quests) =
+                        crate::tutorial_level::offer_body(&result, &env).map_err(db)?
+                    {
+                        send(&mut writer, 0, 21, &quests)?;
+                    }
+                }
                 143 => {
                     let valid_flag = packet.body.len() == 6 && packet.body[5] == 1 && {
                         let flag = u32::from_le_bytes(
