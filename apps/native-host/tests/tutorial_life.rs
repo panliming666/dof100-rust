@@ -7,6 +7,110 @@ use dof100_native_host::{
 use serde_json::Value;
 
 #[test]
+#[ignore = "real DispatchAsync C40/C41 after actual C4/C120/C37 and preserved death reload; GitHub Actions only"]
+fn actual_csharp_tutorial_life_complete_dispatch_and_dead_reload_chain() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let chains = source["Game"]["TutorialLifeNetwork"]["Chains"]
+        .as_array()
+        .unwrap();
+    assert_eq!(chains.len(), 18);
+    let mut commands = 0;
+    let mut dead_reloads = 0;
+    for chain in chains {
+        let steps = chain["Steps"].as_array().unwrap();
+        assert_eq!(
+            steps
+                .iter()
+                .map(|step| step["Opcode"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![4, 120, 37, 40, 37, 41, 41, 40, 41, 40, 41]
+        );
+        for step in steps {
+            let opcode = step["Opcode"].as_u64().unwrap();
+            let row: CharacterRecord =
+                serde_json::from_value(step["PhysicalBeforeRow"].clone()).unwrap();
+            let after: CharacterRecord =
+                serde_json::from_value(step["PhysicalAfterRow"].clone()).unwrap();
+            let runtime: RoomRuntime =
+                serde_json::from_value(step["RuntimeBefore"].clone()).unwrap();
+            let expected_runtime: RoomRuntime =
+                serde_json::from_value(step["RuntimeAfter"].clone()).unwrap();
+            let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+            let frames = step["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|frame| {
+                    let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+                    (
+                        frame[0],
+                        u16::from_le_bytes([frame[1], frame[2]]),
+                        frame[16..].to_vec(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            if opcode == 37 && runtime.player_dead {
+                dead_reloads += 1;
+                assert!(expected_runtime.player_dead);
+                let mut body = row.id.to_le_bytes().to_vec();
+                body.extend([0, 0]);
+                assert_eq!(frames.last().unwrap(), &(0, 32, body));
+            }
+            if !matches!(opcode, 40 | 41) {
+                continue;
+            }
+            commands += 1;
+            let start = step["Now"].as_i64().unwrap();
+            let end = step["ClockAfter"].as_i64().unwrap();
+            assert!((start..=start + 30).contains(&end));
+            let matched = (start..=end).any(|now| {
+                let plan = if opcode == 40 {
+                    plan40(&row, &runtime, true, &body)
+                } else {
+                    plan41(&row, &runtime, true, &body, now)
+                }
+                .unwrap();
+                let packets = plan
+                    .packets
+                    .iter()
+                    .map(|p| (p.class, p.opcode, p.body.clone()))
+                    .collect::<Vec<_>>();
+                plan.character.state().unwrap() == after.state().unwrap()
+                    && plan.runtime == expected_runtime
+                    && packets == frames
+            });
+            assert!(
+                matched,
+                "full native life dispatcher route={} opcode={opcode} input={} expected={} frames={frames:?}",
+                chain["Route"], step["PhysicalBeforeRow"], step["PhysicalAfterRow"]
+            );
+            assert_eq!(
+                step["BeforeWorldHash"], step["AfterWorldHash"],
+                "source full self-revival account state route={} op={opcode}",
+                chain["Route"]
+            );
+        }
+        assert!(chain["FinalRuntime"]["PlayerDead"].as_bool().unwrap());
+        let final_row: CharacterRecord = serde_json::from_value(chain["FinalRow"].clone()).unwrap();
+        let now = steps.last().unwrap()["ClockAfter"].as_i64().unwrap();
+        assert!(
+            dof100_native_host::period_inventory::effective_inventory(
+                &final_row.state().unwrap(),
+                now
+            )
+            .iter()
+            .all(|item| item.1 != 1)
+        );
+    }
+    assert_eq!((commands, dead_reloads), (126, 18));
+    println!(
+        "NATIVE_TUTORIAL_LIFE_NETWORK_CSHARP_PASS routes=18 source-dispatch-steps=198 life-full-packet-commands=126 dead-reloads=18 coins=2-to-0 repeat=reject final=dead"
+    );
+}
+
+#[test]
 #[ignore = "actual native self-revival coin payment and period write hooks; GitHub Actions only"]
 fn actual_csharp_tutorial_self_revival_coins_legacy_rows_periods_and_retries() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
