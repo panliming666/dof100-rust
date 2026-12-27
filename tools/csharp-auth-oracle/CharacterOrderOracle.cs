@@ -46,7 +46,8 @@ internal static class NativeCharacterOrderOracle
             throw new InvalidDataException("source order separate account");
         var before=World(db);var all=Rows(db);var accounts=JsonSerializer.SerializeToElement(Property(store,"Accounts"));
         var account=accounts.EnumerateArray().Single(x=>x.GetProperty("Id").GetString()==owner);
-        var docs=Documents(db);var input=all.Single(r=>r.Id==a);
+        var docs=Documents(db);var input=all.Single(r=>r.Id==a);var initialGlobals=JsonNode.Parse(before.Globals.GetRawText())!.AsObject();
+        if(initialGlobals["AccountCera"]![foreignOwner]!=null||all.Where(r=>r.AccountId==foreignOwner).Any(r=>JsonNode.Parse(r.StateJson)!["cera"]!.GetValue<int>()!=0))throw new InvalidDataException("source requires actual absent foreign zero ledger");
         var slots=all.Where(r=>r.AccountId==owner).OrderBy(r=>r.Slot).Select(r=>r.Slot).ToArray();
         if(!slots.SequenceEqual(new[]{0,2,5,8}))throw new InvalidDataException("source order fixture physical slot set");
         var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();var game=new GameServer(fixture.Config,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
@@ -88,14 +89,15 @@ internal static class NativeCharacterOrderOracle
             if(w.Revision!=revision||!roster.Select(r=>(r.Id,r.FavoriteSlot)).SequenceEqual(order)||!roster.Select(r=>r.Slot).SequenceEqual(slots))
                 throw new InvalidDataException("source order witness "+label+" expected revision "+revision+" actual "+w.Revision);
             if(!entered){
-                if(!JsonNode.DeepEquals(JsonNode.Parse(w.Globals.GetRawText()),JsonNode.Parse(before.Globals.GetRawText()))){
+                var expectedGlobals=initialGlobals.DeepClone();if(revision>before.Revision)expectedGlobals["AccountCera"]![foreignOwner]=0;
+                if(!JsonNode.DeepEquals(JsonNode.Parse(w.Globals.GetRawText()),expectedGlobals)){
                     void Diff(JsonNode? left,JsonNode? right,string path){
                         if(JsonNode.DeepEquals(left,right))return;
                         if(left is JsonObject lo&&right is JsonObject ro){foreach(string key in lo.Select(x=>x.Key).Union(ro.Select(x=>x.Key)))Diff(lo[key],ro[key],path+"."+key);return;}
                         string old=left?.ToJsonString()??"<absent>",next=right?.ToJsonString()??"<absent>";
                         Console.WriteLine($"CSHARP_CHARACTER_ORDER_GLOBAL_DIFF path={path} before={old} after={next}");
                     }
-                    Diff(JsonNode.Parse(before.Globals.GetRawText()),JsonNode.Parse(w.Globals.GetRawText()),"Globals");
+                    Diff(expectedGlobals,JsonNode.Parse(w.Globals.GetRawText()),"Globals");
                     throw new InvalidDataException("source C295 modified globals at "+label);
                 }
                 foreach(var row in physical){var old=all.Single(x=>x.Id==row.Id);if((row with{Slot=old.Slot,FavoriteSlot=old.FavoriteSlot})!=old)throw new InvalidDataException("source C295 touched non-order state");if(row.AccountId!=owner&&row!=old)throw new InvalidDataException("source C295 touched foreign row");}
@@ -163,7 +165,7 @@ internal static class NativeCharacterOrderOracle
             }
             Checkpoint("final",(c,0),(d,0),(a,1),(b,3));
         }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();Sql(db,"DROP TRIGGER IF EXISTS character_order_fault");Sql(db,"DROP TABLE IF EXISTS character_order_attempts");}
-        Console.WriteLine("CSHARP_CHARACTER_ORDER_TCP_SOURCE_PASS actual-http-tcp=true noncontiguous-slots=true replay=true stale=true SQL-faults=4 fresh-host=true raw-state-unchanged=true");
+        Console.WriteLine("CSHARP_CHARACTER_ORDER_TCP_SOURCE_PASS actual-http-tcp=true noncontiguous-slots=true replay=true stale=true SQL-faults=4 fresh-host=true raw-state-unchanged=true missing-zero-wallet=true");
         return new{TargetId=a,Account=account,AllAccounts=accounts,AllCharacters=all,Input=input,InputRevision=before.Revision,InputGlobals=before.Globals,InputRoster=all.Where(r=>r.AccountId==owner).OrderBy(r=>r.Slot).ToArray(),DocumentsBefore=docs,Operations=operations,Final=Rows(db).Single(r=>r.Id==a),AfterRows=Rows(db),AfterRevision=World(db).Revision,AfterGlobals=World(db).Globals,DocumentsAfter=Documents(db)};
     }
 }

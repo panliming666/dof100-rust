@@ -134,6 +134,20 @@ fn actual_csharp_character_order_native_tcp() {
     };
     let (initial, initial_rows) = seed(&mut sql, case);
     let owner = initial.account.id;
+    assert!(initial.globals["AccountCera"].get("order_other").is_none());
+    assert_eq!(
+        initial_rows
+            .iter()
+            .filter(|r| r.account_id == "order_other")
+            .count(),
+        1
+    );
+    assert!(
+        initial_rows
+            .iter()
+            .filter(|r| r.account_id == "order_other")
+            .all(|r| r.state().unwrap()["cera"] == 0)
+    );
     let mut store = Arc::new(store);
     let clock = Arc::new(Clock {
         now: AtomicU64::new(0),
@@ -299,6 +313,14 @@ fn actual_csharp_character_order_native_tcp() {
                     "{label} world revision"
                 );
                 assert_eq!(snapshot.globals, op["Globals"], "{label} physical globals");
+                if snapshot.revision > initial.revision {
+                    assert_eq!(
+                        snapshot.globals["AccountCera"]["order_other"], 0,
+                        "actual original zero ledger initialization"
+                    );
+                } else {
+                    assert!(snapshot.globals["AccountCera"].get("order_other").is_none());
+                }
                 let physical: Vec<(u16,String,u16,String,i64,String)>=sql.query(
                     "SELECT character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json FROM cn100_characters ORDER BY ordinal_value"
                 ).unwrap();
@@ -407,6 +429,6 @@ fn actual_csharp_character_order_native_tcp() {
     auth.stop();
     cleanup.clean().unwrap();
     println!(
-        "NATIVE_CHARACTER_ORDER_CSHARP_TCP_PASS frames={compared} checkpoints={checkpoints} success={ordered_success} rejected={ordered_rejected} attempts={actual_attempts} same-owner-stale=true duplicate-sequence=true physical-order-only=true fresh-host=true actual-http-tcp=true"
+        "NATIVE_CHARACTER_ORDER_CSHARP_TCP_PASS frames={compared} checkpoints={checkpoints} success={ordered_success} rejected={ordered_rejected} attempts={actual_attempts} same-owner-stale=true duplicate-sequence=true physical-order-only=true missing-zero-wallet=true fresh-host=true actual-http-tcp=true"
     );
 }

@@ -338,24 +338,63 @@ impl NativeMysqlStore {
         if account.id != owner {
             return Err(StoreError::InvalidRecord);
         }
-        let mut current = read_roles(&mut tx)?;
-        current.retain(|row| row.account_id == owner);
+        let all_roles = read_roles(&mut tx)?;
+        let mut current: Vec<_> = all_roles
+            .iter()
+            .filter(|row| row.account_id == owner)
+            .cloned()
+            .collect();
         current.sort_by_key(|row| row.slot);
-        if current != expected {
+        if current.as_slice() != expected {
             return Ok(CharacterOrderOutcome::Rejected);
         }
         let Some(planned) = crate::character_order::plan(&current, request) else {
             return Ok(CharacterOrderOutcome::Rejected);
         };
-        let globals = serde_json::from_str(&raw_globals).map_err(|_| StoreError::InvalidRecord)?;
-        let snapshot = |revision| super::NativeAccountSnapshot {
-            revision,
-            account,
-            characters: planned.clone(),
-            globals,
-        };
+        let mut globals: Value =
+            serde_json::from_str(&raw_globals).map_err(|_| StoreError::InvalidRecord)?;
         if current == planned {
-            return Ok(CharacterOrderOutcome::Applied(snapshot(revision)));
+            return Ok(CharacterOrderOutcome::Applied(
+                super::NativeAccountSnapshot {
+                    revision,
+                    account,
+                    characters: planned,
+                    globals,
+                },
+            ));
+        }
+        // The source's PrepareMissingAccountCera runs on an actual SaveFile,
+        // even for a pure placement. The witnessed fresh-account case has
+        // an absent ledger and every existing role at exactly 0 Cera. Only
+        // initialize that zero, in this same world-locked transaction. Never
+        // sum a legacy nonzero archive or rewrite any role mirror here.
+        let wallets = globals
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .entry("AccountCera")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?;
+        let mut missing = std::collections::BTreeSet::new();
+        for row in &all_roles {
+            let cera = row
+                .state()?
+                .get("cera")
+                .and_then(Value::as_i64)
+                .ok_or(StoreError::InvalidRecord)?;
+            if let Some(balance) = wallets.get(&row.account_id) {
+                if balance.as_i64() != Some(cera) || !(0..=i64::from(i32::MAX)).contains(&cera) {
+                    return Err(StoreError::InvalidRecord);
+                }
+            } else if cera == 0 {
+                missing.insert(row.account_id.clone());
+            } else {
+                return Err(StoreError::InvalidRecord);
+            }
+        }
+        let wallets_changed = !missing.is_empty();
+        for account in missing {
+            wallets.insert(account, json!(0));
         }
         // Source MySqlNativeStorage first deletes only roles whose physical
         // slot changes, then reinserts them with their exact existing ordinal.
@@ -419,15 +458,29 @@ impl NativeMysqlStore {
             }
         }
         let next_revision = revision.checked_add(1).ok_or(StoreError::Unavailable)?;
-        tx.exec_drop(
-            "UPDATE cn100_world SET revision=:next WHERE singleton=1 AND revision=:old",
-            params! {"next"=>next_revision,"old"=>revision},
-        )
-        .map_err(|_| StoreError::Unavailable)?;
+        if wallets_changed {
+            tx.exec_drop(
+                "UPDATE cn100_world SET revision=:next,globals_json=:globals WHERE singleton=1 AND revision=:old",
+                params!{"next"=>next_revision,"old"=>revision,"globals"=>globals.to_string()},
+            ).map_err(|_|StoreError::Unavailable)?;
+        } else {
+            tx.exec_drop(
+                "UPDATE cn100_world SET revision=:next WHERE singleton=1 AND revision=:old",
+                params! {"next"=>next_revision,"old"=>revision},
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        }
         if tx.affected_rows() != 1 {
             return Err(StoreError::RevisionConflict);
         }
         tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
-        Ok(CharacterOrderOutcome::Applied(snapshot(next_revision)))
+        Ok(CharacterOrderOutcome::Applied(
+            super::NativeAccountSnapshot {
+                revision: next_revision,
+                account,
+                characters: planned,
+                globals,
+            },
+        ))
     }
 }
