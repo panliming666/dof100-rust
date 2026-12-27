@@ -72,7 +72,7 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
-fn wallet(state: &Value, name: &str) -> i32 {
+pub(crate) fn wallet(state: &Value, name: &str) -> i32 {
     state
         .get(name)
         .and_then(Value::as_i64)
@@ -214,7 +214,7 @@ fn advance_title(
     }
     Ok(())
 }
-fn commit_candidate(
+pub(crate) fn commit_candidate(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     mut next: Value,
@@ -255,7 +255,7 @@ fn commit_candidate(
     candidate.state_json = next.to_string();
     Ok(candidate)
 }
-fn credit_gold(
+pub(crate) fn credit_gold(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     amount: i32,
@@ -281,7 +281,7 @@ fn credit_gold(
     globals["AdventureAccounts"][&row.account_id] = credited;
     Ok(globals)
 }
-fn item_update(
+pub(crate) fn item_update(
     state: &Value,
     slot: i32,
     item: i64,
@@ -308,6 +308,52 @@ fn item_update(
     );
     NativeCraftView::read(state)?.project_packet(0, 14, &mut body)?;
     Ok(body)
+}
+/// Original GrantDungeonLoot's ordinary one-copy equipment delivery. Card
+/// callers prove named, low-rarity, untimed equipment eligibility separately.
+pub(crate) fn receive_gear(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    item: i64,
+    now: i64,
+) -> Result<Option<Value>, StoreError> {
+    if item <= 0
+        || item >= i64::from(u32::MAX)
+        || crate::period_inventory::voucher_days(item) != 0
+        || crate::period_inventory::classify(item) & crate::period_inventory::SHARED_STONE != 0
+    {
+        return Err(invalid());
+    }
+    let state = row.state()?;
+    let stones = talismans(&state)?;
+    let original = crate::inventory::runtime_row(snapshot, row, now)?;
+    let mut items = crate::tutorial_flags::inventory(&original.state()?, now);
+    let rule = ItemRule {
+        item,
+        equipment: true,
+        start: 9,
+        end: 64,
+        rarity: 0,
+        worn_slot: 0,
+        durability: crate::repair_catalog::max_durability(item as u32)?,
+        stack_capacity: 1,
+        separate_copies: true,
+        voucher_days: 0,
+        shared_stone: false,
+    };
+    if !place(&state, &mut items, &rule, 1) {
+        return Ok(None);
+    }
+    let Some(written) =
+        crate::tutorial_flags::write_received_untimed(&original, state, &items, now, |id| {
+            (id == item).then_some(rule.durability)
+        })?
+    else {
+        return Ok(None);
+    };
+    let mut next = written.state()?;
+    next["talisman_inventory"] = stones;
+    Ok(Some(next))
 }
 pub fn plan43(
     snapshot: &NativeAccountSnapshot,

@@ -1,0 +1,703 @@
+//! Original solo ordinary-three free/paid card receipts and scalar gear mail.
+use crate::{
+    ordinary3_pickup::{commit_candidate, credit_gold, item_update, receive_gear, wallet},
+    ordinary3_settlement::{OrdinaryCardState, card_owners, card_rejection},
+    room_loading::RoomRuntime,
+    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+    town_entry::EntryPacket,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, sync::OnceLock};
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Item {
+    item: i64,
+    rarity: i32,
+    worn_slot: i32,
+    durability: u16,
+    voucher_days: i32,
+    shared_stone: bool,
+    rune: bool,
+    talisman: bool,
+    jade: bool,
+    compass: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Catalog {
+    schema: u32,
+    source_commit: String,
+    items: Vec<Item>,
+    default_mail: Value,
+    default_attachment: Value,
+    paid_cost: i32,
+}
+fn catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let data: Catalog = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/ordinary3-card-claim-catalog.json"
+        ))
+        .map_err(|_| invalid())?;
+        if data.schema != 1
+            || data.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+            || data.items.len() != 3219
+            || data.paid_cost != 4000
+            || data.items.iter().any(|i| {
+                i.item <= 0
+                    || i.item > i64::from(u32::MAX)
+                    || !(11..=23).contains(&i.worn_slot)
+                    || i.rarity == 7
+                    || i.voucher_days != 0
+                    || i.shared_stone
+                    || i.rune
+                    || i.talisman
+                    || i.jade
+                    || i.compass
+            })
+        {
+            return Err(invalid());
+        }
+        for item in &data.items {
+            if crate::repair_catalog::max_durability(item.item as u32)? != item.durability {
+                return Err(invalid());
+            }
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+pub fn metadata() -> Result<Value, StoreError> {
+    serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/ordinary3-card-claim-catalog.json"
+    ))
+    .map_err(|_| invalid())
+}
+pub fn validate_catalog() -> Result<usize, StoreError> {
+    Ok(catalog()?.items.len())
+}
+pub struct CardClaimContext<'a> {
+    pub runtime: &'a RoomRuntime,
+    pub cards: &'a OrdinaryCardState,
+    pub current_owner: bool,
+    pub now: i64,
+    pub now_ticks: i64,
+    /// Original GameServer auction cache and independently persisted document.
+    pub mailbox: Option<&'a Value>,
+    pub persisted_mailbox: Option<&'a Value>,
+    pub asset_store_ok: bool,
+    pub reserve_store_ok: bool,
+    pub mail_store_ok: bool,
+    pub confirm_store_ok: bool,
+}
+pub struct CardAssetCandidate {
+    pub character: CharacterRecord,
+    pub globals: Value,
+}
+pub struct CardClaimPlan {
+    pub globals: Value,
+    pub character: CharacterRecord,
+    pub stored_character: CharacterRecord,
+    pub runtime: RoomRuntime,
+    pub cards: OrdinaryCardState,
+    pub packets: Vec<EntryPacket>,
+    pub asset_candidate: Option<CardAssetCandidate>,
+    pub reserve_candidate: Option<CardAssetCandidate>,
+    pub mail_candidate: Option<Value>,
+    pub confirm_candidate: Option<CharacterRecord>,
+    pub persisted_document: Option<Value>,
+    pub runtime_document: Option<Value>,
+}
+fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+fn gold_packet(row: &CharacterRecord) -> Result<EntryPacket, StoreError> {
+    let mut body = vec![0; 156];
+    body[1] = 1;
+    body[9..13].copy_from_slice(&(wallet(&row.state()?, "gold") as u32).to_le_bytes());
+    Ok(packet(0, 14, body))
+}
+fn has_receipt(row: &CharacterRecord, key: &str) -> Result<bool, StoreError> {
+    Ok(row
+        .state()?
+        .get("dungeon_reward_receipts")
+        .and_then(Value::as_object)
+        .is_some_and(|v| v.contains_key(key)))
+}
+fn consume_story(state: &mut Value, key: &str, item: u32, gold: i32) -> bool {
+    if !key.starts_with("card:") {
+        return true;
+    }
+    let Some(pending) = state.get_mut("pending_story_cards") else {
+        return true;
+    };
+    let Some(pending) = pending.as_object_mut() else {
+        return false;
+    };
+    let Some(entry) = pending.get(key) else {
+        return true;
+    };
+    if entry.get("dungeon").is_some()
+        || entry.get("count").is_some()
+        || entry.get("item").and_then(Value::as_u64) != Some(u64::from(item))
+        || entry.get("gold").and_then(Value::as_i64) != Some(i64::from(gold))
+    {
+        return false;
+    }
+    pending.remove(key);
+    if pending.is_empty() {
+        state
+            .as_object_mut()
+            .expect("role")
+            .remove("pending_story_cards");
+    }
+    true
+}
+fn bag_full(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<bool, StoreError> {
+    let source = crate::inventory::runtime_row(snapshot, row, now)?;
+    let rows = crate::tutorial_flags::inventory(&source.state()?, now);
+    let slots = rows.iter().map(|r| r.0).collect::<BTreeSet<_>>();
+    if slots.len() != rows.len() {
+        return Ok(false);
+    }
+    let state = row.state()?;
+    Ok((9..=40 + crate::tutorial_flags::expansion(&state))
+        .all(|slot| slots.contains(&slot) || crate::tutorial_flags::locked(&state, slot)))
+}
+fn receipt_state(mut state: Value, key: &str, reserve: bool) -> Result<Value, StoreError> {
+    if !reserve
+        && !state
+            .get("dungeon_reward_receipts")
+            .is_some_and(Value::is_object)
+    {
+        state["dungeon_reward_receipts"] = json!({});
+    }
+    if state
+        .get("dungeon_reward_receipts")
+        .is_none_or(Value::is_null)
+    {
+        state["dungeon_reward_receipts"] = json!({});
+    }
+    state
+        .get_mut("dungeon_reward_receipts")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(invalid)?
+        .insert(key.to_owned(), json!(true));
+    Ok(state)
+}
+struct AssetRequest<'a> {
+    key: &'a str,
+    item: u32,
+    gold: i32,
+    cost: i32,
+    reserve: bool,
+    now: i64,
+}
+fn proposal(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    request: AssetRequest<'_>,
+) -> Result<Option<CardAssetCandidate>, StoreError> {
+    let AssetRequest {
+        key,
+        item,
+        gold,
+        cost,
+        reserve,
+        now,
+    } = request;
+    let before = row.state()?;
+    let current = wallet(&before, "gold");
+    if gold < 0
+        || cost < 0
+        || current < cost
+        || i64::from(current) + i64::from(gold) - i64::from(cost) > i64::from(i32::MAX)
+    {
+        return Ok(None);
+    }
+    let mut state = if reserve {
+        if !bag_full(snapshot, row, now)? || has_receipt(row, key)? {
+            return Ok(None);
+        }
+        let mut state = before.clone();
+        if state
+            .get("pending_story_card_mail")
+            .is_none_or(Value::is_null)
+        {
+            state["pending_story_card_mail"] = json!({});
+        }
+        let pending = state
+            .get_mut("pending_story_card_mail")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(invalid)?;
+        if pending.contains_key(key) {
+            return Ok(None);
+        }
+        pending.insert(key.to_owned(), json!(item));
+        state
+    } else {
+        let Some(state) = receive_gear(snapshot, row, i64::from(item), now)? else {
+            return Ok(None);
+        };
+        state
+    };
+    if !consume_story(&mut state, key, item, gold) {
+        return Ok(None);
+    }
+    if gold > 0 || cost > 0 {
+        state["gold"] = json!(i64::from(current) + i64::from(gold) - i64::from(cost));
+    }
+    let state = receipt_state(state, key, reserve)?;
+    Ok(Some(CardAssetCandidate {
+        character: commit_candidate(snapshot, row, state, now)?,
+        globals: credit_gold(snapshot, row, gold, now)?,
+    }))
+}
+fn apply(out: &mut CardClaimPlan, row: CharacterRecord, globals: Value) -> Result<(), StoreError> {
+    out.runtime.accepted_quests = crate::quests::accepted_ids(&row.state()?)?;
+    out.character = row.clone();
+    out.stored_character = row;
+    out.globals = globals;
+    Ok(())
+}
+fn new_mail(
+    document: &mut Value,
+    row: &CharacterRecord,
+    item: u32,
+    now: i64,
+) -> Result<(), StoreError> {
+    let data = catalog()?;
+    let mut mail = data.default_mail.clone();
+    let mut attachment = data.default_attachment.clone();
+    let id = document
+        .get("NextId")
+        .and_then(Value::as_u64)
+        .ok_or_else(invalid)?;
+    document["NextId"] = json!(id.wrapping_add(1));
+    mail["Id"] = json!(id);
+    mail["ToCharId"] = json!(row.id);
+    mail["ToAccount"] = json!(row.account_id);
+    mail["Sender"] = json!("赛丽亚");
+    mail["Title"] = json!("地下城通关奖励");
+    mail["Body"] = json!("装备栏已满，通关翻牌获得的装备已寄到邮箱。请腾出空间后领取。");
+    mail["CreatedAt"] = json!(now);
+    mail["ExpiresAt"] = json!(now.checked_add(30 * 86400).ok_or_else(invalid)?);
+    attachment["ItemId"] = json!(item);
+    attachment["Count"] = json!(1);
+    mail["Items"] = json!([attachment]);
+    document
+        .get_mut("Mails")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(invalid)?
+        .push(mail);
+    Ok(())
+}
+fn deliver(
+    snapshot: &NativeAccountSnapshot,
+    out: &mut CardClaimPlan,
+    context: &CardClaimContext<'_>,
+) -> Result<(), StoreError> {
+    let row = out.character.clone();
+    let state = row.state()?;
+    let Some(pending) = state
+        .get("pending_story_card_mail")
+        .and_then(Value::as_object)
+    else {
+        return Ok(());
+    };
+    let mut runtime = crate::journey::NativeJourneyCatalog::pinned()?.document(context.mailbox)?;
+    if !runtime.get("Pending").is_none_or(Value::is_null) {
+        return Err(invalid());
+    }
+    let mut sent = false;
+    let mut confirmed = vec![];
+    for (key, item) in pending {
+        if !key.starts_with("card:")
+            || state
+                .get("dungeon_reward_receipts")
+                .and_then(|v| v.get(key))
+                .and_then(Value::as_bool)
+                != Some(true)
+        {
+            continue;
+        }
+        let Some(item) = item.as_u64().and_then(|v| u32::try_from(v).ok()) else {
+            return Err(invalid());
+        };
+        if !catalog()?.items.iter().any(|r| r.item == i64::from(item)) {
+            return Err(invalid());
+        }
+        let marker = format!("{}/{}/{key}", row.account_id, row.id);
+        let exists = runtime
+            .get("StoryCardDeliveries")
+            .and_then(Value::as_array)
+            .ok_or_else(invalid)?
+            .iter()
+            .any(|v| v.as_str() == Some(&marker));
+        if !exists {
+            runtime
+                .get_mut("StoryCardDeliveries")
+                .and_then(Value::as_array_mut)
+                .ok_or_else(invalid)?
+                .push(json!(marker));
+            new_mail(&mut runtime, &row, item, context.now)?;
+            out.mail_candidate = Some(runtime.clone());
+            if !context.mail_store_ok {
+                // Source removes the failed letter/marker but deliberately does
+                // not restore NextId; that unsaved cache gap survives this process.
+                runtime
+                    .get_mut("Mails")
+                    .and_then(Value::as_array_mut)
+                    .ok_or_else(invalid)?
+                    .pop();
+                runtime
+                    .get_mut("StoryCardDeliveries")
+                    .and_then(Value::as_array_mut)
+                    .ok_or_else(invalid)?
+                    .retain(|v| v.as_str() != Some(&marker));
+                break;
+            }
+            out.persisted_document = Some(runtime.clone());
+            sent = true;
+        }
+        confirmed.push((key.clone(), marker));
+    }
+    if !confirmed.is_empty() {
+        let mut next = state;
+        let queue = next
+            .get_mut("pending_story_card_mail")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(invalid)?;
+        for (key, _) in &confirmed {
+            queue.remove(key);
+        }
+        if queue.is_empty() {
+            next.as_object_mut()
+                .ok_or_else(invalid)?
+                .remove("pending_story_card_mail");
+        }
+        let candidate = commit_candidate(snapshot, &row, next, context.now)?;
+        out.confirm_candidate = Some(candidate.clone());
+        if context.confirm_store_ok {
+            let globals = out.globals.clone();
+            apply(out, candidate, globals)?;
+            runtime
+                .get_mut("StoryCardDeliveries")
+                .and_then(Value::as_array_mut)
+                .ok_or_else(invalid)?
+                .retain(|v| {
+                    !confirmed
+                        .iter()
+                        .any(|(_, marker)| v.as_str() == Some(marker))
+                });
+        }
+    }
+    out.runtime_document = Some(runtime.clone());
+    if sent {
+        let unread = runtime
+            .get("Mails")
+            .and_then(Value::as_array)
+            .ok_or_else(invalid)?
+            .iter()
+            .filter(|m| {
+                m.get("Read").and_then(Value::as_bool) != Some(true)
+                    && m.get("ToCharId").and_then(Value::as_u64) == Some(u64::from(row.id))
+                    && m.get("ToAccount")
+                        .and_then(Value::as_str)
+                        .is_none_or(|v| v.is_empty() || v == row.account_id)
+                    && m.get("ExpiresAt")
+                        .and_then(Value::as_i64)
+                        .is_some_and(|end| end > context.now)
+            })
+            .count()
+            .min(usize::from(u16::MAX));
+        out.packets
+            .push(packet(0, 99, (unread as u16).to_le_bytes().to_vec()));
+    }
+    Ok(())
+}
+/// Original independent DeliverStoryCardMailAsync retry used by town recovery.
+/// It confirms the saved scalar queue without granting its gold/item again.
+pub fn resume_mail(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    context: &CardClaimContext<'_>,
+) -> Result<CardClaimPlan, StoreError> {
+    let current = snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == selected.id && r.account_id == selected.account_id)
+        .ok_or_else(invalid)?;
+    let mut out = CardClaimPlan {
+        globals: snapshot.globals.clone(),
+        character: selected.clone(),
+        stored_character: current.clone(),
+        runtime: context.runtime.clone(),
+        cards: context.cards.clone(),
+        packets: vec![],
+        asset_candidate: None,
+        reserve_candidate: None,
+        mail_candidate: None,
+        confirm_candidate: None,
+        persisted_document: context.persisted_mailbox.cloned(),
+        runtime_document: context.mailbox.cloned(),
+    };
+    if snapshot.account.id != selected.account_id {
+        return Err(invalid());
+    }
+    let current_view = crate::inventory::runtime_row(snapshot, current, context.now)?;
+    if selected.state()? != current.state()? && selected.state()? != current_view.state()? {
+        return Ok(out);
+    }
+    deliver(snapshot, &mut out, context)?;
+    Ok(out)
+}
+pub fn plan71(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    body: &[u8],
+    context: &CardClaimContext<'_>,
+) -> Result<CardClaimPlan, StoreError> {
+    let current = snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == selected.id && r.account_id == selected.account_id)
+        .ok_or_else(invalid)?;
+    let mut out = CardClaimPlan {
+        globals: snapshot.globals.clone(),
+        character: selected.clone(),
+        stored_character: current.clone(),
+        runtime: context.runtime.clone(),
+        cards: context.cards.clone(),
+        packets: vec![],
+        asset_candidate: None,
+        reserve_candidate: None,
+        mail_candidate: None,
+        confirm_candidate: None,
+        persisted_document: context.persisted_mailbox.cloned(),
+        runtime_document: context.mailbox.cloned(),
+    };
+    if !context.current_owner {
+        out.packets.push(packet(1, 71, vec![0, 20, 0]));
+        return Ok(out);
+    }
+    if !out.cards.card_layout_ready
+        || !out.runtime.settlement_published
+        || out.runtime.phase != "Dungeon"
+    {
+        out.packets.push(packet(1, 71, card_rejection(20)));
+        return Ok(out);
+    }
+    if !(body.len() == 1 && body[0] < 4 || body.len() == 2 && body[0] <= 1 && body[1] < 4) {
+        out.packets.push(packet(1, 71, card_rejection(20)));
+        return Ok(out);
+    }
+    if snapshot.account.id != selected.account_id
+        || out.runtime.dungeon_id != 3
+        || out.runtime.active_dungeon_route.is_some()
+        || out.runtime.siroco_chain_quest != 0
+    {
+        return Err(invalid());
+    }
+    let paid = body.len() == 2 && body[0] == 1;
+    let card = i32::from(*body.last().ok_or_else(invalid)?);
+    let round = out.cards.round.as_ref().ok_or_else(invalid)?;
+    if round.members != [selected.id]
+        || !round.daybreak_counts.is_empty()
+        || !round.hope_counts.is_empty()
+        || !round.field_card_mail.is_empty()
+        || !round.published_raid_loot.is_empty()
+    {
+        return Err(invalid());
+    }
+    let already = if paid {
+        out.cards.paid_card_revealed
+    } else {
+        out.cards.free_card_claimed
+    };
+    if already {
+        if (if paid {
+            out.cards.paid_card_index
+        } else {
+            out.cards.free_card_index
+        }) != card
+        {
+            out.packets.push(packet(1, 71, card_rejection(22)));
+            return Ok(out);
+        }
+    } else {
+        if (if paid {
+            &round.paid_owners
+        } else {
+            &round.free_owners
+        })
+        .contains_key(&card)
+        {
+            out.packets.push(packet(1, 71, card_rejection(22)));
+            return Ok(out);
+        }
+        let item = if paid {
+            *round.paid_rewards.get(&0).ok_or_else(invalid)?
+        } else {
+            out.cards.card_equipment
+        };
+        if item == 0 {
+            out.packets.push(packet(1, 71, card_rejection(22)));
+            return Ok(out);
+        }
+        let _rule = catalog()?
+            .items
+            .iter()
+            .find(|i| i.item == i64::from(item))
+            .ok_or_else(invalid)?;
+        let gold = if paid {
+            0
+        } else {
+            i32::try_from(*round.gold.get(&0).ok_or_else(invalid)?).map_err(|_| invalid())?
+        };
+        let cost = if paid { catalog()?.paid_cost } else { 0 };
+        let key = format!(
+            "{}:{}",
+            if paid { "paid-card" } else { "card" },
+            out.runtime.dungeon_entered_at_ticks
+        );
+        let before = crate::tutorial_flags::inventory(
+            &crate::inventory::runtime_row(snapshot, selected, context.now)?.state()?,
+            context.now,
+        );
+        let mut saved = false;
+        if has_receipt(selected, &key)? {
+            if paid {
+                return Err(invalid());
+            }
+            if has_receipt(current, &key)? {
+                apply(&mut out, current.clone(), snapshot.globals.clone())?;
+                saved = true;
+            }
+        } else {
+            out.asset_candidate = proposal(
+                snapshot,
+                selected,
+                AssetRequest {
+                    key: &key,
+                    item,
+                    gold,
+                    cost,
+                    reserve: false,
+                    now: context.now,
+                },
+            )?;
+            if context.asset_store_ok
+                && let Some(asset) = out.asset_candidate.as_ref()
+            {
+                let row = asset.character.clone();
+                let globals = asset.globals.clone();
+                apply(&mut out, row, globals)?;
+                saved = true;
+            }
+            if !saved && !paid {
+                out.reserve_candidate = proposal(
+                    snapshot,
+                    selected,
+                    AssetRequest {
+                        key: &key,
+                        item,
+                        gold,
+                        cost: 0,
+                        reserve: true,
+                        now: context.now,
+                    },
+                )?;
+                if context.reserve_store_ok
+                    && let Some(asset) = out.reserve_candidate.as_ref()
+                {
+                    let row = asset.character.clone();
+                    let globals = asset.globals.clone();
+                    apply(&mut out, row, globals)?;
+                    saved = true;
+                }
+            }
+        }
+        if !saved {
+            if !paid {
+                out.cards.auto_card_due_ticks = context
+                    .now_ticks
+                    .checked_add(50_000_000)
+                    .ok_or_else(invalid)?;
+            }
+            out.packets.push(packet(1, 71, card_rejection(22)));
+            return Ok(out);
+        }
+        if paid {
+            out.cards.paid_card_index = card;
+            out.cards.paid_card_revealed = true;
+            out.cards
+                .round
+                .as_mut()
+                .ok_or_else(invalid)?
+                .paid_owners
+                .insert(card, 0);
+        } else {
+            out.cards.free_card_index = card;
+            out.cards.free_card_claimed = true;
+            out.cards.auto_card_due_ticks = 0;
+            out.cards
+                .round
+                .as_mut()
+                .ok_or_else(invalid)?
+                .free_owners
+                .insert(card, 0);
+            deliver(snapshot, &mut out, context)?;
+        }
+        let source = crate::inventory::runtime_row(snapshot, &out.character, context.now)?;
+        let rows = crate::tutorial_flags::inventory(&source.state()?, context.now);
+        let granted = rows
+            .into_iter()
+            .filter(|r| !before.contains(r))
+            .collect::<Vec<_>>();
+        if paid && !granted.iter().any(|r| r.1 == i64::from(item)) {
+            return Err(invalid());
+        }
+        for (slot, item, count) in granted {
+            let durability = if let Some(rule) = catalog()?.items.iter().find(|r| r.item == item) {
+                rule.durability
+            } else {
+                crate::repair_catalog::max_durability(item as u32)?
+            };
+            out.packets.push(packet(
+                0,
+                14,
+                item_update(&out.character.state()?, slot, item, count, durability)?,
+            ));
+        }
+        out.packets.push(gold_packet(&out.character)?);
+    }
+    let round = out.cards.round.as_mut().ok_or_else(invalid)?;
+    out.packets
+        .push(packet(1, 71, card_owners(round, Some(selected.id))));
+    round
+        .published_free
+        .entry(selected.id)
+        .or_default()
+        .extend(round.free_owners.keys());
+    round
+        .published_paid
+        .entry(selected.id)
+        .or_default()
+        .extend(round.paid_owners.keys());
+    Ok(out)
+}

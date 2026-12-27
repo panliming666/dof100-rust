@@ -34,3 +34,15 @@
 基础C46先免费复活、置Published、冻结round，之后`AddExp`或满级账号经验写入。world-trigger拒绝时原SaveFile异常会留下已改的session/cards，保留此前N32；没有N34，也没有虚构Fail20 ACK46。`plan46.store_ok=false`显式表达这项失败结果，candidate/Globals单独交宿主持久化，`requires_save`保留满级饱和值仍调用原保存的语义。旧selected的stale金币不盖掉当前SQL角色：普通AddExp读取当前物理行再刷新Selected；满级独立账号credit不刷新旧Selected。
 
 整副本源专项逐步保存Before/After physical/selected/world/runtime/cards/mailbox、真实异常类型、缓存冒险等级、perks/药剂/活动/公会谓词及原帧。C46纯专项对32个首次/重复命令、等级提升/满级/评分99与255、未清/已发布、过期selected及真实trigger分支逐项对照；N34的实际elapsed须在同一原dispatch时钟窗口内。
+
+## C71 与标量装备邮件
+
+实际卡牌领取输入已由Actions52071431131导出，3219项/573781B，SHA256 `333f4dad2adb7df2606ac5e7d96c0182f815454b7aded8d4a4c902bcb88476b1`。同时核对原CardRarity、EquipmentMetadata.Rarity、VoucherDays、SharedStone、rune/talisman/jade/compass，全池均属普通未计时、非myth复制。所有max durability还须与已固定的RepairCatalog一致；不是仅按池名字推断物品属性。
+
+`ordinary3_cards::plan71` 保留同牌重报、异牌拒绝、免费/付费独立owner、先N14/金币通知后N71、已公布owner的FF抑制、收费4000及原失败35字节八位占位。普通owner前置guard仍为原3字节Fail20，不混同C71 handler的拒绝格式。C71接口给出asset/reserve/mail/confirm独立候选，不代表四项同一个事务。
+
+完整装备栏按原ReserveStoryCardMail先记回执/金币/队列；原Deliver写入文档中的邮件和StoryCardDeliveries标记，再独立确认角色队列。确认成功只清cache标记，不再写文档：因此物理Mailbox仍含marker，后续同GameServer其他文档写入才会同步清理。保存文档失败时原删除未保存的邮件和marker，却不回退cache.NextId；后续真正投递保留这个ID间隔。原直接SaveAuctionState没有Journey/CommitAuctionChange的History截断，不能错误裁剪2001条历史。
+
+`resume_mail` 对已记账队列只做文档/确认重试，不重领金币/装备。新邮件成功投递发N99，随后原免费牌继续金币N14/N71；相同已选牌重报不重新尝试pending邮件。物理文档和原缓存必须分别传入/返回，角色和world先前成功也不因文档失败回滚。
+
+新Source CardClaimOracle.Read的32档/100命令采用明确的原frozen-solo-round输入，专测C71（不冒称这些UI夹具逐个打过首领；真实整副本连接另由SettlementOracle.Read提供）。原world/document/角色确认三种SQL trigger、正常及满包stale、历史2001项、未读邮件过滤、receipt replay、已选牌重报、扩容/锁/重复槽/过期旧书等均保留全physical/selected/world/runtime/cards/cache/persisted-document/frames证据。
