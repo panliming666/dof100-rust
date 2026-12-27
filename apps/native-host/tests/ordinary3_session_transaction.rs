@@ -1059,3 +1059,123 @@ fn actual_csharp_ordinary_three_pickup_stale_selected_rejection_keeps_socket_and
         "NATIVE_ORDINARY3_PICKUP_SELECTED_TRANSACTION_PASS cases={count} stale-wallet={stale} positive3033={positive} raw-only={raw_only} zero-to-positive={zero_to_positive} N38-before-XP={early} wear-commits={wear_commits} source-revisions=exact full-wire=true logical-selected-physical-SQL=separate"
     );
 }
+
+#[test]
+#[ignore = "actual original C39 stream IOException before XP, after XP and after independent durability save; Actions only"]
+fn actual_csharp_ordinary_three_original_transport_failures_keep_each_prior_save() {
+    let source = source();
+    let account: AccountRecord =
+        serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
+    let cases = source["Game"]["OrdinaryThreePublishFailures"]["Cases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 3);
+    let metadata = &source["Game"]["OrdinaryThreeCombat"];
+    let store = store();
+    let mut db = sql();
+    for case in cases {
+        assert_eq!(case["Failure"], "System.IO.IOException");
+        assert_eq!(case["DispatchAborted"], true);
+        assert_eq!(case["SocketContinuation"], false);
+        assert_eq!(case["FailedWriteAttempts"], 1);
+        let failed = case["FailedPublishOpcode"].as_u64().unwrap() as u16;
+        let writes =
+            case["AfterRevision"].as_i64().unwrap() - case["BeforeRevision"].as_i64().unwrap();
+        assert_eq!(
+            writes,
+            match failed {
+                38 => 0,
+                37 => 1,
+                14 => 2,
+                _ => panic!("original write boundary"),
+            }
+        );
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let ctx = context(case, metadata, &body);
+        let loot: Vec<LootItem> = serde_json::from_value(case["ObservedLoot"].clone()).unwrap();
+        let selected: CharacterRecord =
+            serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
+        let physical: CharacterRecord =
+            serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+        let mut matched = false;
+        let mut sample = None;
+        'clock: for now in case["Now"].as_i64().unwrap()..=case["ClockAfter"].as_i64().unwrap() {
+            for wear in CombatEntropy::legal_outcomes() {
+                seed(&mut db, &account, case);
+                let initial = state(&store, &account, case);
+                let mut frames = Vec::new();
+                let mut rejected = 0;
+                let result = execute_observed(
+                    &store,
+                    initial,
+                    &ctx,
+                    &OrdinaryObservedCombat { loot: &loot, wear },
+                    || now,
+                    |event| {
+                        if event
+                            .packets
+                            .iter()
+                            .any(|p| p.class == 0 && p.opcode == failed)
+                        {
+                            let mut db = sql();
+                            assert_eq!(revision(&mut db), case["AfterRevision"].as_i64().unwrap());
+                            rejected += 1;
+                            return Err(StoreError::Unavailable);
+                        }
+                        frames.extend(event.packets);
+                        Ok(())
+                    },
+                );
+                let same = result.close_transport
+                    && rejected == 1
+                    && result.failure.is_some()
+                    && result.state.character.state().unwrap() == selected.state().unwrap()
+                    && row(&mut db, physical.id).state().unwrap() == physical.state().unwrap()
+                    && result.state.runtime
+                        == serde_json::from_value(case["RuntimeAfter"].clone()).unwrap()
+                    && native_world::normalized(result.state.snapshot.globals.clone())
+                        == native_world::normalized(case["AfterWorld"].clone())
+                    && native_world::normalized(store.world_globals().unwrap())
+                        == native_world::normalized(case["AfterWorld"].clone())
+                    && result.state.adventure.progress
+                        == serde_json::from_value::<AdventureProgress>(
+                            case["AdventureAfter"]["Adventure"].clone(),
+                        )
+                        .unwrap()
+                    && result.state.adventure.challenges
+                        == STANDARD
+                            .decode(case["AdventureAfter"]["Challenge1763"].as_str().unwrap())
+                            .unwrap()
+                    && result.state.adventure.last_mastery_experience
+                        == case["AdventureAfter"]["LastMasteryExperience"]
+                            .as_u64()
+                            .unwrap()
+                    && revision(&mut db) == case["AfterRevision"].as_i64().unwrap()
+                    && mailbox(&mut db).unwrap_or(Value::Null) == case["MailboxAfter"]
+                    && same_packets(&frames, &case["Frames"]);
+                if sample.is_none() {
+                    sample = Some(
+                        json!({"selected":result.state.character,"runtime":result.state.runtime,"world":result.state.snapshot.globals,"revision":revision(&mut db),"packets":frames.iter().map(|p|json!([p.class,p.opcode,p.body])).collect::<Vec<_>>(),"failure":result.failure.map(|f|format!("{:?}/{:?}",f.stage,f.error))}),
+                    );
+                }
+                if same {
+                    matched = true;
+                    break 'clock;
+                }
+            }
+        }
+        assert!(
+            matched,
+            "original C39 stream failure {} expected-selected={} runtime={} world={} packets={} sample={sample:?}",
+            case["Name"],
+            case["SelectedAfter"],
+            case["RuntimeAfter"],
+            case["AfterWorld"],
+            case["Frames"]
+        );
+    }
+    println!(
+        "NATIVE_ORDINARY3_PUBLISH_TRANSACTION_PASS cases={} original-stream=IOException N38-zero-write=true N37-one-write=true N14-two-independent-writes=true no-common-suffix=true",
+        cases.len()
+    );
+}
