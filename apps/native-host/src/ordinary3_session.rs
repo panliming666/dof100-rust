@@ -570,8 +570,29 @@ where
     } else {
         false
     };
+    let dead_replay = context.opcode == 39
+        && context.body.len() == 4
+        && result
+            .state
+            .runtime
+            .killed_by_map
+            .get(&result.state.runtime.map_id)
+            .is_some_and(|dead| {
+                dead.contains(&u32::from_le_bytes([
+                    context.body[0],
+                    context.body[1],
+                    context.body[2],
+                    context.body[3],
+                ]))
+            })
+        && result.state.snapshot.characters.iter().any(|current| {
+            let mut identity = current.clone();
+            identity.state_json = before.state_json.clone();
+            identity == before
+        });
     let valid = result.state.snapshot.account.id == before.account_id
-        && selected_authority(&result.state.snapshot, &before, receipt_reader).is_ok()
+        && (dead_replay
+            || selected_authority(&result.state.snapshot, &before, receipt_reader).is_ok())
         && result.state.runtime.dungeon_id == 3
         && result.state.runtime.phase == "Dungeon";
     let completed = if !valid {

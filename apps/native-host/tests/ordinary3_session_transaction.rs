@@ -1190,7 +1190,7 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
     let cases = source["Game"]["OrdinaryThreeReceipt"]["Cases"]
         .as_array()
         .unwrap();
-    assert_eq!(cases.len(), 8);
+    assert_eq!(cases.len(), 9);
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
     let metadata = &source["Game"]["OrdinaryThreeCombat"];
@@ -1201,11 +1201,15 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
     let mut wear_commits = 0;
     let mut journey_writes = 0;
     let mut item_deltas = 0;
+    let (mut skipped_hud, mut forced_hud) = (0, 0);
     let (mut stale, mut positive) = (0, 0);
     for family in cases {
         for case in family["Commands"].as_array().unwrap() {
             assert_eq!(case["InitialReceiptEarnedByOriginalC43"], true);
-            assert_eq!(case["RestoredUnpickedGroundInput"], true);
+            assert_eq!(
+                case["RestoredUnpickedGroundInput"],
+                case["AdventureOpcodeGuard"] != true
+            );
             assert_eq!(case["PhysicalBeforeRow"], case["PhysicalAfterRow"]);
             assert_eq!(case["BeforeRevision"], case["AfterRevision"]);
             let document_writes = case["AfterDocumentRevision"].as_i64().unwrap()
@@ -1222,11 +1226,39 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
                 }));
                 item_deltas += 1;
             }
-            if case["CurrentReceiptPresent"] == true {
+            if case["CurrentReceiptPresent"] == true && case["ReceiptLookupExpected"] == true {
                 assert_eq!(case["SelectedAfter"], case["CurrentBeforeRow"]);
             } else {
                 assert_eq!(case["SelectedAfter"], case["SelectedBefore"]);
                 assert_eq!(case["RuntimeBefore"], case["RuntimeAfter"]);
+            }
+            if case["AdventureOpcodeGuard"] == true {
+                let popups = case["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|frame| {
+                        let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+                        frame[0] == 0 && u16::from_le_bytes([frame[1], frame[2]]) == 1765
+                    })
+                    .count();
+                assert_eq!(case["SelectedBefore"], case["SelectedAfter"]);
+                if case["Opcode"] == 43 {
+                    assert_eq!(popups, 0);
+                    assert_eq!(
+                        case["AdventureBefore"]["Challenge1763"],
+                        case["AdventureAfter"]["Challenge1763"]
+                    );
+                    skipped_hud += 1;
+                } else {
+                    assert_eq!(case["Opcode"], 39);
+                    assert!(popups > 0);
+                    assert_ne!(
+                        case["AdventureBefore"]["Challenge1763"],
+                        case["AdventureAfter"]["Challenge1763"]
+                    );
+                    forced_hud += 1;
+                }
             }
             let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
             let ctx = context(case, metadata, &body);
@@ -1385,9 +1417,10 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
             count += 1;
         }
     }
-    assert_eq!(count, 16);
+    assert_eq!(count, 18);
     assert_eq!(journey_writes, 1);
     assert_eq!(item_deltas, 2);
+    assert_eq!((skipped_hud, forced_hud), (1, 1));
     assert_eq!((stale, positive), (0, 0));
     assert_eq!(early, 0);
     println!(
