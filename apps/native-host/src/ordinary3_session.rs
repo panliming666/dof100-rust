@@ -158,6 +158,11 @@ pub enum OrdinaryStage {
     Expert205,
     AdventureSave,
     AdventurePublish,
+    SettlementRevive32,
+    SettlementAdopted,
+    SettlementExperienceSave,
+    SettlementResult,
+    CardUi,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct OrdinaryServiceFault {
@@ -476,7 +481,7 @@ where
         Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))
     };
     let completed = match completed {
-        Ok(()) if context.current_owner => suffix(
+        Ok(()) if context.current_owner => finish_core(
             store,
             &mut result,
             &before,
@@ -746,7 +751,9 @@ where
     publish(result, OrdinaryStage::Core43, plan.packets, publisher)
 }
 
-fn suffix<P, C>(
+/// Common original full-Dispatch suffix after a normally completed core. The
+/// caller retains its own early publications and independent core SQL saves.
+pub fn finish_core<P, C>(
     store: &NativeMysqlStore,
     result: &mut OrdinarySessionResult,
     before: &CharacterRecord,
@@ -785,14 +792,19 @@ where
         },
     )
     .map_err(|error| failure(OrdinaryStage::AdventureSave, error))?;
+    let physical = result
+        .state
+        .snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == result.state.character.id)
+        .ok_or_else(|| failure(OrdinaryStage::AdventureSave, StoreError::InvalidRecord))?;
     let saved = store
-        .save_ordinary3_adventure(
-            &result.state.snapshot,
-            &result.state.character,
-            &post.globals,
-        )
+        .save_ordinary3_adventure(&result.state.snapshot, physical, &post.globals)
         .map_err(|error| failure(OrdinaryStage::AdventureSave, error))?;
-    adopt(&mut result.state, saved);
+    // Account refresh never ApplyTicketRow's an unrelated fresh physical row
+    // into Selected. A Lv100 result can retain its older gold-only projection.
+    result.state.snapshot = saved.snapshot;
     let mut packets = post.packets.into_iter().peekable();
     result.state.adventure.mastery_level = post.cache.mastery_level;
     let mut challenges = Vec::new();
