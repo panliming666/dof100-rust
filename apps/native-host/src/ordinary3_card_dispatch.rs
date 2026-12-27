@@ -94,7 +94,7 @@ where
         .map_err(|e| fault(stage, e));
     }
     for packet in packets {
-        if packet.class == 0 && packet.opcode == 2 && !packet.body.is_empty() {
+        if packet.class == 0 && packet.opcode == 2 && packet.body.first() == Some(&1) {
             result.state.rest = crate::town_rest_session::profile(
                 Some(&result.state.ordinary.character),
                 &result.state.ordinary.runtime.phase,

@@ -420,6 +420,45 @@ fn leave_rest_ids_with_revision(
     Ok(())
 }
 
+fn observe_full_rest_profile(
+    session: &mut Session,
+    services: &Services,
+    packet: &crate::town_entry::EntryPacket,
+) -> io::Result<()> {
+    if packet.class == 0 && packet.opcode == 2 && packet.body.first() == Some(&1) {
+        session.rest_cache = crate::town_rest_session::profile(
+            session.selected.as_ref(),
+            &session.room_runtime.phase,
+            session.rest_cache.as_ref(),
+            services.clock.monotonic_millis()?,
+            true,
+        )
+        .map_err(db)?;
+    }
+    Ok(())
+}
+fn observe_peer_rest_profile(session: &mut Session, services: &Services) -> io::Result<()> {
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(());
+    };
+    if current_town_owner(session, services)?
+        && let Some(tick) = session
+            .endpoint
+            .take_rest_profile(&row.account_id, row.id)
+            .map_err(db)?
+    {
+        session.rest_cache = crate::town_rest_session::profile(
+            Some(row),
+            &session.room_runtime.phase,
+            session.rest_cache.as_ref(),
+            tick,
+            true,
+        )
+        .map_err(db)?;
+    }
+    Ok(())
+}
+
 fn run_town_rest(
     writer: &mut SharedWriter,
     session: &mut Session,
@@ -532,6 +571,7 @@ fn refresh_completion_projection(
             session.owner_snapshot = Some(prepared.snapshot.clone());
             session.adopt_roster_snapshot(&prepared.snapshot);
             for packet in prepared.packets {
+                observe_full_rest_profile(session, services, &packet)?;
                 writer.write_packet(
                     MessageKey {
                         class: packet.class,
@@ -618,17 +658,8 @@ fn finish_town_appearance(
     session.room_runtime = runtime;
     session.selected = Some(prepared.character);
     session.owner_snapshot = Some(prepared.snapshot.clone());
-    session.rest_cache = crate::town_rest_session::profile(
-        session.selected.as_ref(),
-        &session.room_runtime.phase,
-        session.rest_cache.as_ref(),
-        services.clock.monotonic_millis()?,
-        prepared.packets.iter().any(|packet| {
-            packet.class == 0 && packet.opcode == 2 && packet.body.first() == Some(&1)
-        }),
-    )
-    .map_err(db)?;
     for packet in prepared.packets {
+        observe_full_rest_profile(session, services, &packet)?;
         writer.write_packet(
             MessageKey {
                 class: packet.class,
@@ -802,6 +833,7 @@ fn publish_town_movement(
         |packet, scene, state| {
             adopt_town_resume(session, state);
             session.room_runtime.apply_movement(scene.clone());
+            observe_full_rest_profile(session, services, packet)?;
             writer.write_packet(
                 MessageKey {
                     class: packet.class,
@@ -1026,7 +1058,11 @@ fn try_staged_selection(
                         .visibility()
                         .map_err(|_| StoreError::Unavailable)?;
                 }
-                if packet.class == 0 && packet.opcode == 2 && packet.body.first() == Some(&1) {
+                if publication.stage != SelectionServiceStage::SelectBurst
+                    && packet.class == 0
+                    && packet.opcode == 2
+                    && packet.body.first() == Some(&1)
+                {
                     session.rest_cache = crate::town_rest_session::profile(
                         session.selected.as_ref(),
                         &session.room_runtime.phase,
@@ -1310,6 +1346,8 @@ fn run_ordinary_three(
             adopt_ordinary(session, &publication.state)?;
             *auction = publication.state.auction;
             for packet in publication.packets {
+                observe_full_rest_profile(session, services, &packet)
+                    .map_err(|_| StoreError::Unavailable)?;
                 writer
                     .write_packet(
                         MessageKey {
@@ -2197,7 +2235,7 @@ fn sync_town_presence(
         member,
         opcode,
         body,
-        (now / 1000) as i64,
+        ((now / 1000) as i64, services.clock.monotonic_millis()?),
     )?;
     services
         .peer_delivery_failures
@@ -2422,6 +2460,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // thread is waiting for the serialized command gate.
                 break;
             }
+            observe_peer_rest_profile(&mut session, services)?;
             observe_town_title(&mut writer, &mut session, services)?;
             post_dispatch = Some(DispatchPost {
                 opcode: packet.key.opcode,
@@ -2859,6 +2898,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         Err(error) => return Err(db(error)),
                     };
                     for packet in packets {
+                        observe_full_rest_profile(&mut session, services, &packet)?;
                         writer.write_packet(
                             MessageKey {
                                 class: packet.class,
@@ -3126,19 +3166,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.scene_guild = prepared.scene_guild;
                     session.scene_circle = prepared.scene_circle;
                     session.completion_projection_character = None;
-                    session.rest_cache = crate::town_rest_session::profile(
-                        session.selected.as_ref(),
-                        &session.room_runtime.phase,
-                        session.rest_cache.as_ref(),
-                        services.clock.monotonic_millis()?,
-                        prepared.packets.iter().any(|packet| {
-                            packet.class == 0
-                                && packet.opcode == 2
-                                && packet.body.first() == Some(&1)
-                        }),
-                    )
-                    .map_err(db)?;
+                    let mut town_burst = false;
                     for mut packet in prepared.packets {
+                        if packet.class == 0 && packet.opcode == 23 {
+                            town_burst = true;
+                        }
+                        if town_burst {
+                            observe_full_rest_profile(&mut session, services, &packet)?;
+                        }
                         if packet.class == 0
                             && packet.opcode == 108
                             && services.journey_schedule.enabled
@@ -3214,6 +3249,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .set_adventure(Some(result.adventure))
                         .map_err(db)?;
                     for packet in prepared.packets {
+                        observe_full_rest_profile(&mut session, services, &packet)?;
                         writer.write_packet(
                             MessageKey {
                                 class: packet.class,
@@ -3360,6 +3396,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.owner_snapshot = Some(step.snapshot);
                         session.rest_cache = step.rest_cache;
                         for packet in step.packets {
+                            observe_full_rest_profile(&mut session, services, &packet)?;
                             writer.write_packet(
                                 MessageKey {
                                     class: packet.class,
@@ -3407,6 +3444,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.owner_snapshot = Some(prepared.snapshot.clone());
                     session.adopt_roster_snapshot(&prepared.snapshot);
                     for packet in prepared.packets {
+                        observe_full_rest_profile(&mut session, services, &packet)?;
                         writer.write_packet(
                             MessageKey {
                                 class: packet.class,
@@ -3944,7 +3982,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.adopt_roster_snapshot(&prepared.snapshot);
                     }
                     crate::skin_slot_unlock::publish_outcome(outcome, &context, |packet| {
-                        if packet.class == 0 && packet.opcode == 2 && !packet.body.is_empty() {
+                        if packet.class == 0
+                            && packet.opcode == 2
+                            && packet.body.first() == Some(&1)
+                        {
                             session.rest_cache = crate::town_rest_session::profile(
                                 session.selected.as_ref(),
                                 context.phase,
@@ -4263,6 +4304,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.adopt_roster_snapshot(&prepared.snapshot);
                     }
                     crate::pet_bead::publish(outcome, &context, |packet| {
+                        observe_full_rest_profile(&mut session, services, &packet)
+                            .map_err(|_| StoreError::Unavailable)?;
                         writer
                             .write_packet(
                                 MessageKey {

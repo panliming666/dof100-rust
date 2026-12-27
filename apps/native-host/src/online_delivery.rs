@@ -84,6 +84,7 @@ struct PeerState {
     generation: u64,
     binding: Option<OwnerBinding>,
     adventure: Option<AdventureSession>,
+    rest_profile_tick: Option<i64>,
 }
 pub(crate) struct PeerEndpoint {
     pub writer: SharedWriter,
@@ -110,6 +111,36 @@ impl PeerEndpoint {
             .map_err(|_| StoreError::Unavailable)?
             .adventure = cache;
         Ok(())
+    }
+    /// A real public peer's full actor profile has Source ApplyTownRest
+    /// semantics for the actor, not for its viewer. Bind this volatile signal
+    /// to the same selected generation; it can never write storage.
+    pub(crate) fn note_rest_profile(
+        &self,
+        binding: &OwnerBinding,
+        tick: i64,
+    ) -> Result<(), StoreError> {
+        let mut state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        if !self.writer.retired() && state.binding.as_ref() == Some(binding) {
+            state.rest_profile_tick.get_or_insert(tick);
+        }
+        Ok(())
+    }
+    pub(crate) fn take_rest_profile(
+        &self,
+        account: &str,
+        character: u16,
+    ) -> Result<Option<i64>, StoreError> {
+        let mut state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        if self.writer.retired()
+            || !state
+                .binding
+                .as_ref()
+                .is_some_and(|b| b.account == account && b.character == character)
+        {
+            return Ok(None);
+        }
+        Ok(state.rest_profile_tick.take())
     }
     pub(crate) fn binding(&self) -> Result<Option<OwnerBinding>, StoreError> {
         if self.writer.retired() {
@@ -140,6 +171,7 @@ impl PeerEndpoint {
             .checked_add(1)
             .ok_or(StoreError::Unavailable)?;
         let generation = state.generation;
+        state.rest_profile_tick = None;
         state.binding = offered.map(|(account, character)| OwnerBinding {
             account: account.to_owned(),
             character,
@@ -152,6 +184,7 @@ impl PeerEndpoint {
         if let Ok(mut state) = self.state.lock() {
             state.binding = None;
             state.adventure = None;
+            state.rest_profile_tick = None;
         }
     }
     /// Only an unchanged-level account profile (including C4 and Journey coin
