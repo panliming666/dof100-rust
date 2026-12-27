@@ -288,9 +288,9 @@ try{
         await Select(c,owner);
         // Independent fresh selection restores the source entrance; a new
         // authorized C35 may save the previously refused stale position.
-        await watcher.Probe();var retryBefore=Capture();var retry=Scene(await c.Exchange(35,direct));var retryAfter=Capture();await watcher.Probe();
+        await watcher.Probe();var retryBefore=Capture();var retry=await c.Exchange(35,direct);var retryAfter=Capture();await watcher.Probe();
         bool retrySaved=owner=="held"||owner=="dooraba";
-        if(retry.Length!=2||retryAfter.Revision-retryBefore.Revision!=(retrySaved?1:0)||online[id].Town!=54||online[id].Area!=1)throw new InvalidDataException("Source door fresh selected retry "+owner);
+        if(!retry.Select(Opcode).SequenceEqual(new ushort[]{23,24,2,2,24})||retryAfter.Revision-retryBefore.Revision!=(retrySaved?1:0)||online[id].Town!=54||online[id].Area!=1)throw new InvalidDataException("Source door fresh selected retry "+owner);
         doorCases.Add(new{Account=owner,Role=id,Opcode=opcode,Body=body,Start=start,Frames=frames,Post=post,Observer=observer,Held=heldExit,Delay=delay,Fault=fault,Saved=saved,Blocked=blocked,Before=before,During=during,After=after,Late=lateProof,LeaveBefore=leaveBefore,LeaveAfter=leaveAfter,LeaveSaved=leaveSaved,RetryBefore=retryBefore,RetryAfter=retryAfter,RetryFrames=retry,RetrySaved=retrySaved});
         await c.Exchange(7,[]);await watcher.Probe();
     }

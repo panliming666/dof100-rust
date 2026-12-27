@@ -693,7 +693,7 @@ fn source_town_resume_fixed() {
         select(&mut c, 0);
         watcher.probe();
         let retry_before = snapshot(&mut sql);
-        let retry = scope(&c.exchange(35, &decode(&source["DoorCases"][0]["Body"])));
+        let retry = c.exchange(35, &decode(&source["DoorCases"][0]["Body"]));
         let retry_after = snapshot(&mut sql);
         watcher.probe();
         compare(&retry, &e["RetryFrames"], owner);

@@ -261,7 +261,7 @@ jobs:
                   door_save(e['LeaveBefore'],e['LeaveAfter'],id,e['LeaveSaved'],dict(home,X=1060) if owner=='held' else home)
                   assert e['RetrySaved']==(owner in ('held','dooraba'))
                   door_save(e['RetryBefore'],e['RetryAfter'],id,e['RetrySaved'],home)
-                  assert [op(f) for f in payloads(e['RetryFrames'])]==[23,24]
+                  assert [op(f) for f in payloads(e['RetryFrames'])]==[23,24,2,2,24]
           for a,b in zip(src['DoorCases'],rust['DoorCases']):
               assert (a['Account'],a['Opcode'],a['Body'])==(b['Account'],b['Opcode'],b['Body'])
               for key in ('Start','Frames','Post','Observer','RetryFrames'):assert payloads(a[key])==payloads(b[key])
