@@ -21,6 +21,7 @@ internal static class NativeCareerPreviewOracle
         return Convert.ToInt64(cmd.ExecuteScalar());
     }
     private static JsonElement Physical(string connection,int id)=>SqlJson(connection,$"SELECT snapshot_json FROM cn100_characters WHERE character_id={id}");
+    private static object[] Documents(string connection){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key",db);using var rd=cmd.ExecuteReader();var list=new List<object>();while(rd.Read())list.Add(new{Key=rd.GetString(0),Revision=rd.GetInt64(1),Raw=rd.GetString(2)});return list.ToArray();}
     private static JsonElement World(string connection)=>SqlJson(connection,"SELECT globals_json FROM cn100_world WHERE singleton=1");
     private static async Task<byte[][]> Frames(MemoryStream stream)
     {
@@ -48,13 +49,22 @@ internal static class NativeCareerPreviewOracle
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
         var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
         var predispatch=typeof(GameServer).GetMethod("HandleCareerPreviewAsync",Private)!;
-        var cases=new List<object>();var gates=new List<object>();
-        foreach(int variant in new[]{-1,0,1})
+        var cases=new List<object>();var gates=new List<object>();int careerRejects=0;
+        foreach(int variant in new[]{-1,0,1,2,3})
         {
             var fixture=NativeGameOracle.PreviewStore(options.ConnectionString,log,Path.Combine(Path.GetDirectoryName(output)!,"career-preview"));
             var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
             CharRow row;
-            if(variant==-1)
+            if(variant>=2){
+                row=fixture.Store.FindCharacter(prototype.Id)!;
+                var root=System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)!.AsObject();
+                root["level"]=35;root["grow_type"]=2;root["tutorial_finished"]=true;root["exp"]=CharStore.TotalExpForLevel(35);root["gold"]=2000000;root.Remove("low_level_career_changes");root["sp_spent"]=0;root["equipment"]=new System.Text.Json.Nodes.JsonArray();
+                root["skills"]=JsonSerializer.SerializeToNode(SkillBranches.Initial(2,35,0));
+                root["inventory"]=variant==3?new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonArray(367,3037,60)):new System.Text.Json.Nodes.JsonArray();
+                var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
+                row=(CharRow)(commit.Invoke(fixture.Store,[row,root.ToJsonString(),35])??throw new InvalidDataException("Ordinary otherwise-valid C777 practice fixture"));
+            }
+            else if(variant==-1)
             {
                 row=fixture.Store.FindCharacter(prototype.Id)!;
                 var root=System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)!.AsObject();
@@ -100,9 +110,32 @@ internal static class NativeCareerPreviewOracle
                 byte[] selectionRequest=BitConverter.GetBytes(7142u), entry=[..selectionRequest,0,0x7f,0xff];
                 async Task Step(ushort opcode,byte[] body)
                 {
+
                     var before=Runtime(session);var physical=Physical(preview,row.Id);var rev=Revision(preview);var globals=World(preview);
+                    var docsBefore=opcode==777?Documents(preview):Array.Empty<object>();
+                    var sibBefore=Physical(preview,sibling.Id);var selectedBefore=session.Selected;
                     await (Task)dispatch.Invoke(game,[stream,session,"career-preview",opcode,body])!;
-                    steps.Add(new{Opcode=opcode,Body=body,BeforeRuntime=before,Runtime=Runtime(session),PhysicalBefore=physical,PhysicalAfter=Physical(preview,row.Id),RevisionBefore=rev,RevisionAfter=Revision(preview),GlobalsBefore=globals,GlobalsAfter=World(preview),Frames=await Frames(stream)});
+                    var frames=await Frames(stream);var after=Physical(preview,row.Id);var docsAfter=opcode==777?Documents(preview):Array.Empty<object>();var sibAfter=Physical(preview,sibling.Id);
+                    if(opcode==777){
+                        if(session.Phase is not ("DungeonSelect" or "Dungeon")||session.DungeonId!=7142||CharStore.GetGrowType(session.Selected)!=2||CharStore.CareerChangeCount(session.Selected)!=0||CharStore.GetGold(session.Selected)!=2000000||frames.Length!=1||frames[0][0]!=1||BitConverter.ToUInt16(frames[0],1)!=777||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,20,0})||
+                           session.Selected.StateJson!=selectedBefore.StateJson||physical.GetRawText()!=after.GetRawText()||rev!=Revision(preview)||globals.GetRawText()!=World(preview).GetRawText()||sibBefore.GetRawText()!=sibAfter.GetRawText()||JsonSerializer.Serialize(docsBefore)!=JsonSerializer.Serialize(docsAfter))
+                            throw new InvalidDataException("Original C777 practice read-only guard changed role or account");
+                        careerRejects++;
+                    }
+                    steps.Add(new{Opcode=opcode,Body=body,BeforeRuntime=before,Runtime=Runtime(session),PhysicalBefore=physical,PhysicalAfter=after,RevisionBefore=rev,RevisionAfter=Revision(preview),GlobalsBefore=globals,GlobalsAfter=World(preview),SiblingBefore=sibBefore,SiblingAfter=sibAfter,DocumentsBefore=docsBefore,DocumentsAfter=docsAfter,Frames=frames});
+                }
+                if(variant>=2){
+                    await Step(15,selectionRequest);await Step(16,entry);
+                    if(session.Phase!="DungeonSelect"||session.MapId!=76032)throw new InvalidDataException("Actual C777 preview admission");
+                    byte[] valid=[..Enumerable.Range(1,13).Select(x=>(byte)(x*7)),1,1];
+                    await Step(777,valid);await Step(777,[..valid[..14],0]);await Step(777,valid[..14]);await Step(777,[..valid[..14],2]);
+                    await Step(37,[]);
+                    if(session.Phase!="Dungeon")throw new InvalidDataException("Actual C777 loaded preview");
+                    await Step(777,valid);await Step(777,[..valid[..14],0]);await Step(777,valid[..14]);await Step(777,[..valid[..14],2]);
+                    await Step(42,[]);
+                    if(session.Phase!="Town"||session.DungeonId!=0||CharStore.CareerChangeCount(session.Selected)!=0||CharStore.GetGold(session.Selected)!=2000000)throw new InvalidDataException("Original C777 return preserves fee/count");
+                    cases.Add(new{Variant=variant,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),PhysicalBefore=seed,Sibling=siblingSeed,BeforeGlobals=beforeWorld,BeforeRevision=beforeRevision,SelectionBody=selectionBody,SelectionFrames=selection,Steps=steps,Final=Physical(preview,row.Id),FinalWorld=World(preview),FinalRevision=Revision(preview)});
+                    continue;
                 }
                 await Step(15,[..selectionRequest,1]);await Step(16,selectionRequest);await Step(16,[..selectionRequest,1]);await Step(15,selectionRequest);await Step(16,entry);
                 if(session.Phase!="DungeonSelect"||session.MapId!=76032)throw new InvalidDataException("Real preview entry did not select 76032");
@@ -151,7 +184,9 @@ internal static class NativeCareerPreviewOracle
             }
             finally{session.Stream=null;unregister.Invoke(game,[session]);}
         }
-        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit,RustCommit=rustCommit,Account=account,Cases=cases,Gates=gates},new JsonSerializerOptions{WriteIndented=false}));
+        if(careerRejects!=16)throw new InvalidDataException("Actual C777 practice guard matrix");
+        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit,RustCommit=rustCommit,Account=account,Cases=cases,Gates=gates,CareerRejects=careerRejects},new JsonSerializerOptions{WriteIndented=false}));
+        Console.WriteLine($"CSHARP_CAREER_PREVIEW_C777_PASS rejects={careerRejects} original-phase-and-role=true");
         Console.WriteLine($"CSHARP_CAREER_PREVIEW_SOURCE_PASS cases={cases.Count} C4=real C15/16/37/191/42=dispatch SQL=actual");
     }
 }

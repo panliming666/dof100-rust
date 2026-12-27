@@ -50,6 +50,10 @@ fn seed(sql: &mut Conn, account: &AccountRecord, case: &Value) -> CharacterRecor
     sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>case["BeforeRevision"].as_i64().unwrap(),"globals"=>case["BeforeGlobals"].to_string()}).unwrap();
     character
 }
+fn documents(sql: &mut Conn) -> Vec<(String, i64, String)> {
+    sql.query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key")
+        .unwrap()
+}
 fn compare(packets: &[Vec<u8>], expected: &Value, label: &str) {
     let expected = expected.as_array().unwrap();
     assert_eq!(
@@ -167,6 +171,7 @@ fn join(
     account: &AccountRecord,
     mac: &str,
     now: u64,
+    explicit_boundary: bool,
 ) -> (TcpStream, u16) {
     let auth = AuthService::new(store, pending);
     assert_eq!(
@@ -202,14 +207,50 @@ fn join(
     );
     eprintln!("native preview fixture select {mac}");
     request(&mut stream, &mut seq, 4, &[0, 0]);
-    assert!(
-        drain_to_idle(&mut stream)
-            .iter()
-            .any(|f| f[0] == 1 && opcode(f) == 4 && f[16] == 1)
-    );
+    if explicit_boundary {
+        let mut selection = Vec::new();
+        loop {
+            selection.push(frame(&mut stream).expect("actual selection terminal"));
+            if selection.len() >= 3
+                && selection[selection.len() - 3..]
+                    .iter()
+                    .map(|f| (f[0], opcode(f)))
+                    .eq([(0, 1605), (0, 1606), (0, 1)])
+            {
+                break;
+            }
+            assert!(selection.len() < 1000);
+        }
+        assert!(
+            selection
+                .iter()
+                .any(|f| f[0] == 1 && opcode(f) == 4 && f[16] == 1)
+        );
+        assert!(fence(&mut stream, &mut seq, false).is_empty());
+    } else {
+        assert!(
+            drain_to_idle(&mut stream)
+                .iter()
+                .any(|f| f[0] == 1 && opcode(f) == 4 && f[16] == 1)
+        );
+    }
     (stream, seq)
 }
 
+fn fence(stream: &mut TcpStream, seq: &mut u16, preview: bool) -> Vec<Vec<u8>> {
+    request(stream, seq, 637, &[255]);
+    let mut frames = Vec::new();
+    loop {
+        let f = frame(stream).expect("real serialized C637 barrier");
+        if f[0] == 1 && opcode(&f) == 637 {
+            assert_eq!(&f[16..], &[0, if preview { 20 } else { 1 }, 0]);
+            break;
+        }
+        frames.push(f);
+        assert!(frames.len() < 1000);
+    }
+    frames
+}
 /// Except original town-resume bookkeeping, all physical role fields are
 /// invariant across practice. No quest, skill, inventory, fatigue, reward,
 /// equipment or other role-state field is normalized away.
@@ -292,8 +333,11 @@ fn actual_csharp_career_preview() {
         gates += 1;
     }
     assert_eq!(gates, 10);
+    assert_eq!(source["CareerRejects"], 16);
+    let mut career_rejects = 0;
     let mut commands = 0;
     for case in source["Cases"].as_array().unwrap() {
+        let explicit_boundary = case["Variant"].as_i64().unwrap() >= 2;
         let character = seed(&mut sql, &account, case);
         let now = case["Now"].as_u64().unwrap() * 1000;
         let pending = Arc::new(PendingLogins::default());
@@ -318,6 +362,7 @@ fn actual_csharp_career_preview() {
             &account,
             "aabbccddee77",
             now,
+            explicit_boundary,
         );
         eprintln!(
             "native preview fixture selected variant {}",
@@ -329,8 +374,17 @@ fn actual_csharp_career_preview() {
             let before = store.account_snapshot(&account.id).unwrap();
             let label = format!("variant {} command {} C{op}", case["Variant"], commands);
             eprintln!("{label}");
+            let docs_before = if op == 777 {
+                documents(&mut sql)
+            } else {
+                vec![]
+            };
             request(&mut stream, &mut seq, op, &body);
-            let frames = drain_to_idle(&mut stream);
+            let frames = if op == 777 {
+                fence(&mut stream, &mut seq, true)
+            } else {
+                drain_to_idle(&mut stream)
+            };
             compare(&frames, &step["Frames"], &label);
             let after = store.account_snapshot(&account.id).unwrap();
             let location = op == 42
@@ -372,6 +426,38 @@ fn actual_csharp_career_preview() {
                     "source no write {label}"
                 );
             }
+            if op == 777 {
+                assert!(explicit_boundary);
+                assert_eq!(frames.len(), 1);
+                assert_eq!(&frames[0][16..], &[0, 20, 0]);
+                assert_eq!(step["BeforeRuntime"], step["Runtime"]);
+                assert_eq!(step["SiblingBefore"], step["SiblingAfter"]);
+                assert_eq!(step["DocumentsBefore"], step["DocumentsAfter"]);
+                assert_eq!(docs_before, documents(&mut sql));
+                for state in [
+                    row(&step["PhysicalBefore"]).state().unwrap(),
+                    row(&step["PhysicalAfter"]).state().unwrap(),
+                    before
+                        .characters
+                        .iter()
+                        .find(|r| r.id == character.id)
+                        .unwrap()
+                        .state()
+                        .unwrap(),
+                    after
+                        .characters
+                        .iter()
+                        .find(|r| r.id == character.id)
+                        .unwrap()
+                        .state()
+                        .unwrap(),
+                ] {
+                    assert_eq!(state["gold"], 2000000);
+                    assert!(state.get("low_level_career_changes").is_none());
+                    assert_eq!(state["grow_type"], 2);
+                }
+                career_rejects += 1;
+            }
             commands += 1;
         }
         let saved = store.account_snapshot(&account.id).unwrap();
@@ -392,7 +478,15 @@ fn actual_csharp_career_preview() {
             Arc::new(Clock(now)),
         )
         .unwrap();
-        let (stream, _) = join(addr, store.clone(), pending, &account, "aabbccddee78", now);
+        let (stream, _) = join(
+            addr,
+            store.clone(),
+            pending,
+            &account,
+            "aabbccddee78",
+            now,
+            explicit_boundary,
+        );
         let after = store.account_snapshot(&account.id).unwrap();
         invariant(
             saved
@@ -410,6 +504,8 @@ fn actual_csharp_career_preview() {
         drop(stream);
         game.stop();
     }
+    assert_eq!(career_rejects, 16);
+    println!("NATIVE_CAREER_PREVIEW_C777_PASS rejects=16 original-phase-and-role=true");
     assert!(commands >= 80);
     println!(
         "NATIVE_CAREER_PREVIEW_PASS commands={commands} C4/15/16/37/191/42=actual TCP SQL=actual relogin=actual"
