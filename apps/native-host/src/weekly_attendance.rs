@@ -266,7 +266,7 @@ pub enum StampClaim {
     Reject(String),
     Commit {
         document: Value,
-        item: i64,
+        letters: Vec<(i64, i32)>,
         next_total: i32,
     },
 }
@@ -362,23 +362,130 @@ pub fn plan_stamp(
         0
     };
     let item = 490022652 + index as i64;
-    let id = document["NextId"]
-        .as_u64()
-        .ok_or(StoreError::InvalidRecord)?;
-    let Some(next) = id.checked_add(1) else {
+    let letters = vec![(item, 1)];
+    if !queue_stamp_letters(&mut document, row, now, &letters)? {
         return reject("领取未保存，请稍后重试。");
-    };
-    let Some(expires) = now.checked_add(30 * 86400) else {
-        return reject("领取未保存，请稍后重试。");
-    };
-    document["NextId"] = json!(next);
-    document["Mails"].as_array_mut().ok_or(StoreError::InvalidRecord)?.push(json!({"Id":id,"ToCharId":row.id,"ToAccount":row.account_id,"Sender":"赛丽亚","Title":"周周惊喜乐开怀","Body":"[周周惊喜乐开怀] 签到奖励已送达，请查收。","Gold":0,"Cera":0,"Items":[{"RawItem":null,"Transfer":null,"ItemId":item,"Count":1,"Claimed":false}],"CreatedAt":now,"ExpiresAt":expires,"Read":false,"Claimed":false,"GoldClaimed":false,"Saved":false}));
+    }
     festival["Weekly03"] = card.wire_record()?;
     document["Festivals"][&row.account_id] = festival;
     Ok(StampClaim::Commit {
         document,
-        item,
+        letters,
         next_total,
+    })
+}
+
+/// Original C681 event 2208 awards every currently due threshold, in
+/// source order (3,6). The request never chooses an item or threshold.
+pub fn plan_total(
+    saved: Option<&Value>,
+    row: &CharacterRecord,
+    roster: &[CharacterRecord],
+    day: i32,
+    start_day: Option<i32>,
+    now: i64,
+) -> Result<StampClaim, StoreError> {
+    let reject = |text: &str| Ok(StampClaim::Reject(text.to_owned()));
+    if row.level < 17 {
+        return reject("需要 17 级以上角色。");
+    }
+    let catalog = NativeJourneyCatalog::pinned()?;
+    let mut document = catalog.document(saved)?;
+    let mut festival = catalog.festival(&document, &row.account_id)?;
+    let old: Card = serde_json::from_value(festival["Weekly03"].clone())
+        .map_err(|_| StoreError::InvalidRecord)?;
+    let week = (day - 3) / 7;
+    let first = start_day.map_or(week, |d| week.min((d - 3) / 7));
+    let Some(mut card) = old
+        .at(week, first)
+        .filter(|card| card.live() && (0..=7).contains(&card.stamps))
+    else {
+        return reject("签到进度未同步，请重新打开窗口。");
+    };
+    let mut letters = Vec::new();
+    for (threshold, item, count) in [(3, 490022662, 1), (6, 490022661, 2)] {
+        if !card.due(threshold) {
+            continue;
+        }
+        card.claimed |= 1 << threshold;
+        let mut recipients = card
+            .total_recipients
+            .take()
+            .filter(|r| r.len() == 7)
+            .unwrap_or_else(|| vec![0; 7]);
+        recipients[(threshold - 1) as usize] = i32::from(row.id);
+        card.total_recipients = Some(recipients);
+        letters.push((item, count));
+    }
+    if letters.is_empty() {
+        let mut reason = if card.stamps >= 6 {
+            "累积奖励已领取。".into()
+        } else {
+            format!(
+                "累计签到 {} 周，下一档需要 {} 周。",
+                card.stamps,
+                if card.stamps < 3 { 3 } else { 6 }
+            )
+        };
+        let sent = [3, 6]
+            .into_iter()
+            .filter(|&n| card.claimed & (1 << n) != 0)
+            .map(|n| {
+                let who = card
+                    .total_recipients
+                    .as_ref()
+                    .and_then(|r| r.get((n - 1) as usize))
+                    .copied()
+                    .unwrap_or(0);
+                format!("{n} 格已寄至{}", recipient_name(roster, row, who))
+            })
+            .collect::<Vec<_>>();
+        if !sent.is_empty() {
+            reason += &sent.join("、");
+            reason += "。";
+        }
+        return Ok(StampClaim::Reject(reason));
+    }
+    if document.get("Pending").is_some_and(|p| !p.is_null())
+        || !queue_stamp_letters(&mut document, row, now, &letters)?
+    {
+        return reject("领取未保存，请稍后重试。");
+    }
+    festival["Weekly03"] = card.wire_record()?;
+    document["Festivals"][&row.account_id] = festival;
+    Ok(StampClaim::Commit {
+        document,
+        letters,
+        next_total: 0,
+    })
+}
+fn queue_stamp_letters(
+    document: &mut Value,
+    row: &CharacterRecord,
+    now: i64,
+    letters: &[(i64, i32)],
+) -> Result<bool, StoreError> {
+    let Some(expires) = now.checked_add(30 * 86400) else {
+        return Ok(false);
+    };
+    for &(item, count) in letters {
+        let id = document["NextId"]
+            .as_u64()
+            .ok_or(StoreError::InvalidRecord)?;
+        let Some(next) = id.checked_add(1) else {
+            return Ok(false);
+        };
+        document["NextId"] = json!(next);
+        document["Mails"].as_array_mut().ok_or(StoreError::InvalidRecord)?.push(json!({"Id":id,"ToCharId":row.id,"ToAccount":row.account_id,"Sender":"赛丽亚","Title":"周周惊喜乐开怀","Body":"[周周惊喜乐开怀] 签到奖励已送达，请查收。","Gold":0,"Cera":0,"Items":[{"RawItem":null,"Transfer":null,"ItemId":item,"Count":count,"Claimed":false}],"CreatedAt":now,"ExpiresAt":expires,"Read":false,"Claimed":false,"GoldClaimed":false,"Saved":false}));
+    }
+    Ok(true)
+}
+fn item_name(item: i64) -> Result<String, StoreError> {
+    Ok(match item {
+        490022652..=490022658 => format!("第{}周签到礼盒", item - 490022651),
+        490022661 => "Lv100史诗跨界石".into(),
+        490022662 => "Lv100史诗自选礼盒 (武器除外)".into(),
+        _ => return Err(StoreError::InvalidRecord),
     })
 }
 
@@ -398,7 +505,7 @@ pub fn commit_stamp(
         }),
         StampClaim::Commit {
             document,
-            item,
+            letters,
             next_total,
         } => {
             let Ok(updated) = store.commit_auction_document(cache, document) else {
@@ -410,15 +517,37 @@ pub fn commit_stamp(
                 row,
                 now,
             )?];
-            crate::mailbox_commands::activity(
-                &mut notifications,
-                &format!(
-                    "周周惊喜乐开怀 · 第{}周签到礼盒 ×1 已寄到「{}」邮箱",
-                    item - 490022651,
-                    row.name
-                ),
-                true,
-            )?;
+            let entries = letters
+                .iter()
+                .map(|&(item, count)| Ok(format!("{} ×{count}", item_name(item)?)))
+                .collect::<Result<Vec<_>, StoreError>>()?;
+            if entries.len() == 1 {
+                crate::mailbox_commands::activity(
+                    &mut notifications,
+                    &format!("周周惊喜乐开怀 · {} 已寄到「{}」邮箱", entries[0], row.name),
+                    true,
+                )?;
+            } else {
+                for chunk in entries.chunks(3) {
+                    crate::mailbox_commands::activity(
+                        &mut notifications,
+                        &format!(
+                            "周周惊喜乐开怀 · 已寄到「{}」邮箱  {}",
+                            row.name,
+                            chunk.join("、")
+                        ),
+                        false,
+                    )?;
+                }
+                crate::mailbox_commands::activity_short(
+                    &mut notifications,
+                    &format!(
+                        "周周惊喜乐开怀 · 共 {} 封奖励邮件已寄到「{}」邮箱，明细见消息栏",
+                        letters.len(),
+                        row.name
+                    ),
+                )?;
+            }
             Ok(StampResult {
                 ok: true,
                 reason: String::new(),
@@ -464,6 +593,15 @@ impl StampResult {
     pub fn publish_finish(
         &self,
         current: bool,
+        send: impl FnMut(&EntryPacket) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        self.publish_finish_for(1107, &[], current, send)
+    }
+    pub fn publish_finish_for(
+        &self,
+        opcode: u16,
+        request: &[u8],
+        current: bool,
         mut send: impl FnMut(&EntryPacket) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         if current {
@@ -491,15 +629,30 @@ impl StampResult {
                 send(&p)?;
             }
         }
+        let body = if opcode == 681 {
+            let mut reply = vec![0; if self.ok { 45 } else { 47 }];
+            let offset = if self.ok {
+                reply[0] = 1;
+                1
+            } else {
+                reply[1..3].copy_from_slice(&19u16.to_le_bytes());
+                3
+            };
+            reply[offset..offset + 4].copy_from_slice(&2208u32.to_le_bytes());
+            if (8..=44).contains(&request.len()) && request.len().is_multiple_of(4) {
+                reply[offset + 4..offset + request.len()].copy_from_slice(&request[4..]);
+            }
+            reply
+        } else if self.ok {
+            vec![1, 0, 0, 0, 0]
+        } else {
+            vec![0, 1, 0]
+        };
         send(&EntryPacket {
             class: 1,
-            opcode: 1107,
+            opcode,
             compressed: false,
-            body: if self.ok {
-                vec![1, 0, 0, 0, 0]
-            } else {
-                vec![0, 1, 0]
-            },
+            body,
         })
     }
 }

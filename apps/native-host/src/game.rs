@@ -1998,18 +1998,16 @@ fn weekly_publish_locked(
         )
     })
 }
-fn weekly_stamp(
+fn weekly_claim(
+    opcode: u16,
     writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     body: &[u8],
     now: u64,
 ) -> io::Result<()> {
-    if !current_town_owner(session, services)? {
-        // Source only calls C1107 handler for CurrentPlayer.
-        return Ok(());
-    }
     use crate::weekly_attendance::{self, StampResult};
+    let current = current_town_owner(session, services)?;
     let enabled = services.journey_schedule.weekly_enabled;
     let mut send_packet = |packet: &crate::town_entry::EntryPacket| {
         writer.write_packet(
@@ -2021,7 +2019,18 @@ fn weekly_stamp(
             packet.compressed,
         )
     };
-    let initial_reason = if body.len() != 13 {
+    if !current {
+        if opcode == 681 {
+            return StampResult::rejected("").publish_finish_for(opcode, body, false, send_packet);
+        }
+        return Ok(());
+    }
+    let valid = if opcode == 1107 {
+        body.len() == 13
+    } else {
+        body.len() == 16 && body[4..].iter().all(|b| *b == 0)
+    };
+    let initial_reason = if !valid {
         "请重新打开签到窗口。"
     } else if !enabled {
         "活动未开启。"
@@ -2029,7 +2038,12 @@ fn weekly_stamp(
         "请回到城镇后再领。"
     };
     if !enabled {
-        return StampResult::rejected(initial_reason).publish_finish(true, send_packet);
+        return StampResult::rejected(initial_reason).publish_finish_for(
+            opcode,
+            body,
+            true,
+            send_packet,
+        );
     }
     let row = session.selected.as_ref().expect("current selected owner");
     let snapshot = services
@@ -2051,8 +2065,13 @@ fn weekly_stamp(
         .ok_or_else(|| io::Error::other("missing shared auction cache"))?;
     let now = (now / 1000) as i64;
     let day = crate::journey::service_day(now).map_err(db)?;
-    let stamp = if body.len() == 13 && session.room_runtime.phase == "Town" {
-        let plan = weekly_attendance::plan_stamp(
+    let stamp = if valid && session.room_runtime.phase == "Town" {
+        let planner = if opcode == 1107 {
+            weekly_attendance::plan_stamp
+        } else {
+            weekly_attendance::plan_total
+        };
+        let plan = planner(
             cache.document.as_ref(),
             row,
             &session.roster,
@@ -2090,7 +2109,7 @@ fn weekly_stamp(
             weekly_attendance::publish(projection, clock, &mut send_packet)?;
         }
     }
-    stamp.publish_finish(current, send_packet)
+    stamp.publish_finish_for(opcode, body, current, send_packet)
 }
 fn journey_publish(
     writer: &mut SharedWriter,
@@ -2688,6 +2707,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             if let Some(row) = session.selected.as_ref()
                 && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1107 | 1715)
                 && !crate::skin_slot_unlock::matches(packet.key.opcode, &packet.body)
+                && !(packet.key.opcode == 681
+                    && packet
+                        .body
+                        .get(..4)
+                        .is_some_and(|v| v == 2208u32.to_le_bytes()))
                 && services
                     .online
                     .lock()
@@ -2733,22 +2757,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             }
             match packet.key.opcode {
                 1107 => {
-                    weekly_stamp(&mut writer, &mut session, services, &packet.body, now)?;
+                    weekly_claim(1107, &mut writer, &mut session, services, &packet.body, now)?;
                 }
-                681 if services.journey_schedule.weekly_enabled
-                    && packet
-                        .body
-                        .get(..4)
-                        .is_some_and(|v| v == 2208u32.to_le_bytes()) =>
+                681 if packet
+                    .body
+                    .get(..4)
+                    .is_some_and(|v| v == 2208u32.to_le_bytes()) =>
                 {
-                    let mut reply = vec![0; 47];
-                    reply[1..3].copy_from_slice(&19u16.to_le_bytes());
-                    reply[3..7].copy_from_slice(&2208u32.to_le_bytes());
-                    if (8..=44).contains(&packet.body.len()) && packet.body.len().is_multiple_of(4)
-                    {
-                        reply[7..7 + packet.body.len() - 4].copy_from_slice(&packet.body[4..]);
-                    }
-                    send(&mut writer, 1, 681, &reply)?;
+                    weekly_claim(681, &mut writer, &mut session, services, &packet.body, now)?;
                 }
                 680 if packet.body.get(..4).is_some_and(|v| {
                     matches!(

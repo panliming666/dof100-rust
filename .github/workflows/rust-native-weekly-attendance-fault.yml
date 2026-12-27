@@ -2,7 +2,7 @@ name: Native weekly attendance fault source parity
 
 on:
   push:
-    branches: ['ci/weekly-attendance-fault-*', 'ci/weekly-attendance-stamp-*', 'integration/prd-*-candidate-*']
+    branches: ['ci/weekly-attendance-fault-*', 'ci/weekly-attendance-stamp-*', 'ci/weekly-attendance-total-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-weekly-attendance-fault-oracle/**'

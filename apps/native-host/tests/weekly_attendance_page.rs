@@ -381,7 +381,7 @@ fn source_weekly_attendance_page() {
     {
         let mut c = connect(auth_address, address, &source["Sessions"][1]);
         cases.push(case(&mut c, &mut sql, &source, "ready"));
-        // Page only: a malformed stamp request and not-yet-implemented total reward
+        // Page only: a malformed stamp request and below-threshold total reward
         // cannot execute a claim. Valid C1107 is covered by its own gate.
         for (opcode, body) in [
             (1107, vec![0; 12]),
