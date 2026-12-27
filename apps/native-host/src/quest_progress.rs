@@ -869,3 +869,22 @@ impl<'a> NativeQuestProgressView<'a> {
         Ok(body)
     }
 }
+
+impl NativeQuestProgressCatalog {
+    pub(crate) fn ordinary_finish_costs(&self, id: u32) -> Vec<i64> {
+        if let Some(npc) = self.npc.get(&id) {
+            let entries = npc.data.len().saturating_sub(1) / 2;
+            return npc.data[..entries * 2].to_vec();
+        }
+        self.collections
+            .get(&id)
+            .map_or_else(Vec::new, |q| q.requirements.clone())
+    }
+    pub(crate) fn is_npc_objective(&self, id: u32) -> bool {
+        self.npc.contains_key(&id)
+    }
+    pub(crate) fn reward_equipment(&self, id: u32) -> (i32, i32) {
+        let (slot, rarity, _) = self.equipment(id);
+        (slot, rarity)
+    }
+}

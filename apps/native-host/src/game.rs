@@ -1828,6 +1828,67 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                34 => {
+                    let current = if let Some(row) = session.selected.as_ref() {
+                        services
+                            .online
+                            .lock()
+                            .map_err(|_| io::Error::other("online session lock"))?
+                            .get(&row.id)
+                            == Some(&peer)
+                    } else {
+                        false
+                    };
+                    let result = crate::quest_complete::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        session.account.as_deref(),
+                        current,
+                        &session.room_runtime.phase,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result.saved {
+                        let before = session.selected.as_ref().expect("completed selected owner");
+                        let packets = crate::quest_complete::packets(
+                            before,
+                            &saved.snapshot,
+                            &saved.character,
+                            result.quest,
+                            result.exp,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                .map_err(db)?;
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.roster = saved.snapshot.characters;
+                        for packet in packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                    } else {
+                        for packet in crate::quest_complete::failure_packets(&result).map_err(db)? {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                    }
+                }
                 31 => {
                     let current = if let Some(row) = session.selected.as_ref() {
                         services

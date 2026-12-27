@@ -98,7 +98,11 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
-fn activity(out: &mut Vec<EntryPacket>, msg: &str, feedback: bool) -> Result<(), StoreError> {
+pub(crate) fn activity(
+    out: &mut Vec<EntryPacket>,
+    msg: &str,
+    feedback: bool,
+) -> Result<(), StoreError> {
     let mut b = vec![2];
     dstr(&mut b, msg, 1000)?;
     if feedback {

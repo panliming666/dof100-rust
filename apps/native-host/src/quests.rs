@@ -689,3 +689,80 @@ impl NativeQuestCatalog {
             .find(|q| !done.contains(q))
     }
 }
+
+impl NativeQuestCatalog {
+    pub(crate) fn finish_step_allowed(
+        &self,
+        id: u32,
+        active: &BTreeSet<u32>,
+        done: &BTreeSet<u32>,
+    ) -> bool {
+        self.step(id, active, done)
+    }
+    pub(crate) fn finish_children(&self, id: u32) -> &[u32] {
+        self.clears
+            .iter()
+            .find(|q| q.quest == id)
+            .map_or(&[], |q| q.required.as_slice())
+    }
+    pub(crate) fn story_catch_up_floor(
+        &self,
+        row: &CharacterRecord,
+        id: u32,
+    ) -> Result<u8, StoreError> {
+        let Some(source) = self.rows.iter().find(|q| q.id == id) else {
+            return Ok(0);
+        };
+        if self.parent(id).is_some()
+            || source.grade != "`[epic]`"
+            || row.level >= 100
+            || (4740..=4745).contains(&id)
+        {
+            return Ok(0);
+        }
+        let state = row.state()?;
+        let done_list = ids(&state, "completed_quests")?;
+        let done = done_list.iter().copied().collect::<BTreeSet<_>>();
+        if !done.contains(&id) {
+            return Ok(0);
+        }
+        let active = accepted_ids(&state)?;
+        let level = i32::from(row.level);
+        let follows = |g: &Vec<u32>| g.contains(&id) && g.iter().all(|q| done.contains(q));
+        let mut best = i32::MAX;
+        for q in &self.rows {
+            if q.grade != "`[epic]`"
+                || q.min > 100
+                || (4740..=4745).contains(&q.id)
+                || done.contains(&q.id)
+                || q.max < level
+                || q.min > level + 5
+                || (!follows(&q.previous)
+                    && !q
+                        .other_previous
+                        .as_ref()
+                        .is_some_and(|groups| groups.iter().any(follows)))
+                || !self.requirements_state(q.id, &done)
+                || q.excluded.iter().any(|i| active.contains(i))
+                || !self.eligible(row, &state, q, &active, &done)?
+                || !faction_visible(&state, q.id, &active, &done_list)
+                || !blade_allows(&state, row.level, q.id)
+            {
+                continue;
+            }
+            let floor = match q.id {
+                12122 => q.min.max(96),
+                3188 => q.min.max(23),
+                3524 => q.min.max(65),
+                3851 | 3858 | 3859 | 3861 | 3864 | 3875 | 3876 | 3877 | 3881 => q.min.max(86),
+                _ => q.min,
+            };
+            best = best.min(floor);
+        }
+        Ok(if best > level && best <= 100 {
+            best as u8
+        } else {
+            0
+        })
+    }
+}
