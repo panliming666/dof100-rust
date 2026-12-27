@@ -22,6 +22,7 @@ env:
   SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
   RUST_COMMIT: ${{ github.sha }}
   CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
 
 jobs:
   actual-fallback:

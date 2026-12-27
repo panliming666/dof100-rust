@@ -102,6 +102,7 @@ fn http_login(address: SocketAddr, body: &[u8]) -> Vec<u8> {
     reply
 }
 fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -> Client {
+    eprintln!("rollover connect {}", source["Label"]);
     let reply = http_login(auth_address, &decode(&source["LoginBody"]));
     assert_eq!(reply, decode(&source["LoginReply"]), "actual HTTP login");
     let stream = TcpStream::connect(game_address).unwrap();
@@ -257,6 +258,7 @@ fn fault(sql: &mut Conn, owner: &str, delay: bool) {
     sql.query_drop(format!("CREATE TRIGGER roll_guard BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND NOT (JSON_EXTRACT(NEW.payload,'$.Festivals.{owner}.Weekly03.Week')<=>JSON_EXTRACT(OLD.payload,'$.Festivals.{owner}.Weekly03.Week')) THEN {} END IF; END",if delay{"DO SLEEP(2);"}else{"SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual rollover save failure';"})).unwrap();
 }
 fn select(c: &mut Client, slot: u16) {
+    eprintln!("rollover select slot {slot}");
     assert!(
         c.exchange(4, &slot.to_le_bytes())
             .iter()
@@ -272,6 +274,7 @@ fn session<'a>(source: &'a Value, label: &str) -> &'a Value {
         .unwrap()
 }
 fn case(c: &mut Client, sql: &mut Conn, source: &Value, name: &str) -> Value {
+    eprintln!("rollover case {name}");
     let e = source["Cases"]
         .as_array()
         .unwrap()
