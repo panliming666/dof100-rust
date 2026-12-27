@@ -318,6 +318,20 @@ where
         clock,
         publisher,
     )?;
+    // These supported opcodes have no unconditional 39/46/42 challenge hook.
+    // Source skips SyncAdventureChallenges on an unchanged repeated card or
+    // empty heartbeat, even if another character changed the account ledger.
+    let now = clock().card.unix_seconds;
+    let service_day =
+        i32::try_from(dof100_domain::FatigueDay::from_unix_seconds(now).ordinal() + 719_162)
+            .map_err(|_| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
+    let needs_common = before.level != result.state.ordinary.character.level
+        || before.state_json != result.state.ordinary.character.state_json
+        || ctx.arad_refresh_at > 0 && now >= ctx.arad_refresh_at
+        || result.state.ordinary.adventure.day < service_day;
+    if !needs_common {
+        return appearance(result, context, clock, publisher);
+    }
     let mut common = OrdinarySessionResult {
         state: result.state.ordinary.clone(),
         close_transport: false,
