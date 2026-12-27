@@ -164,6 +164,7 @@ jobs:
           parity ordinary3_session_transaction actual_csharp_ordinary_three_session_sql_failures_partial_commits_and_disconnects ordinary3-session-failure-transaction NATIVE_ORDINARY3_SESSION_FAILURE_TRANSACTION_PASS
           parity ordinary3_auction_restore actual_csharp_ordinary_shared_auction_restores_journey_sidecars_without_sql_write ordinary3-auction-restore NATIVE_ORDINARY3_AUCTION_RESTORE_TRANSACTION_PASS
           parity ordinary3_settlement_transaction actual_csharp_ordinary_three_settlement_staged_sql_revive_publish_and_failure ordinary3-settlement-transaction NATIVE_ORDINARY3_SETTLEMENT_TRANSACTION_PASS
+          parity ordinary3_settlement_transaction actual_csharp_ordinary_three_card_ui_service_requires_no_sql_authority ordinary3-card-ui-service-transaction NATIVE_ORDINARY3_CARD_UI_SERVICE_TRANSACTION_PASS
           parity ordinary3_card_session_transaction actual_csharp_ordinary_three_card_service_independent_sql_stages ordinary3-card-service-transaction RUST_ORDINARY3_CARD_SERVICE_SQL_SOURCE_PASS
           parity ordinary3_card_session_transaction actual_csharp_ordinary_three_card_service_choice_timeout_exit_sql ordinary3-card-flow-transaction RUST_ORDINARY3_CARD_FLOW_SQL_SOURCE_PASS
           require_marker CSHARP_JOURNEY_RESTORE_SOURCE_PASS artifacts/auth/source.log
