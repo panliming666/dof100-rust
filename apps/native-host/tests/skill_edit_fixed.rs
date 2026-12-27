@@ -11,7 +11,7 @@ use dof100_native_host::{
         AccountRecord, CharacterRecord, NativeAccountSnapshot, NativeMysqlConfig, NativeMysqlStore,
     },
 };
-use dof100_wire::{MessageKey, NativeServerWriter, encode_native_server_packet};
+use dof100_wire::{MessageKey, encode_native_server_packet};
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::{Value, json};
 use std::{
@@ -147,7 +147,10 @@ fn opcode(frame: &[u8]) -> u16 {
 
 fn equal_snapshot(got: &NativeAccountSnapshot, want: &NativeAccountSnapshot) {
     assert_eq!(got.revision, want.revision);
-    assert_eq!(got.account, want.account);
+    assert_eq!(
+        serde_json::to_value(&got.account).unwrap(),
+        serde_json::to_value(&want.account).unwrap()
+    );
     assert_eq!(got.globals, want.globals);
     assert_eq!(got.characters.len(), 2);
     for (got, want) in got
