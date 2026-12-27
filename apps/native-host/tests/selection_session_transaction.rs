@@ -49,6 +49,32 @@ fn unregister_tick(case: &Value, cache: Option<&TownRestCache>) -> i64 {
     tick
 }
 
+fn encode_continuing(
+    bytes: &mut Vec<u8>,
+    sequence: &mut u16,
+    packet: &dof100_native_host::town_entry::EntryPacket,
+) {
+    let current = if packet.compressed {
+        0
+    } else {
+        let current = *sequence;
+        *sequence = sequence.wrapping_add(1);
+        current
+    };
+    bytes.extend(
+        dof100_wire::encode_native_server_packet(
+            dof100_wire::MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            current,
+            &packet.body,
+            packet.compressed,
+        )
+        .unwrap(),
+    );
+}
+
 #[test]
 #[ignore = "actual repeated C4 session uses Unregister's independently saved world and preserves same-owner HUD; GitHub Actions only"]
 fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
@@ -90,7 +116,8 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
             all_characters: &all,
             guild_runtime: &guild,
         };
-        let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
+        let mut sequence = u16::try_from(case["InputSequence"].as_u64().unwrap()).unwrap();
+        let mut bytes = Vec::new();
         let mut seen = 0;
         let mut unregistered = false;
         if case["FaultInjected"] == true {
@@ -200,16 +227,7 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
                             !packet.body.is_empty(),
                         )?;
                     }
-                    writer
-                        .write_packet(
-                            dof100_wire::MessageKey {
-                                class: packet.class,
-                                opcode: packet.opcode,
-                            },
-                            &packet.body,
-                            packet.compressed,
-                        )
-                        .unwrap();
+                    encode_continuing(&mut bytes, &mut sequence, packet);
                     seen += 1;
                 }
                 if publication.stage == SelectionServiceStage::Area {
@@ -228,7 +246,7 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
         assert!(result.caught.is_empty());
         let mut core = case.clone();
         core["Frames"] = case["CoreFrames"].clone();
-        compare_bytes(writer.into_inner(), &core);
+        compare_bytes(bytes, &core);
         total_frames += seen;
         final_state(&store, &mut sql, case, &result.state);
         assert_eq!(
@@ -269,23 +287,16 @@ fn actual_csharp_selection_session_sql_warm_unregister_and_hud_cache() {
         );
         assert!(step.failed_save.is_none());
         step.before_publish(tick);
-        let mut writer = dof100_wire::NativeServerWriter::new(Vec::new());
+        // Common post-dispatch publications continue the same connection;
+        // compressed core frames did not advance its native sequence.
+        let mut bytes = Vec::new();
         for packet in &step.packets {
-            writer
-                .write_packet(
-                    dof100_wire::MessageKey {
-                        class: packet.class,
-                        opcode: packet.opcode,
-                    },
-                    &packet.body,
-                    packet.compressed,
-                )
-                .unwrap();
+            encode_continuing(&mut bytes, &mut sequence, packet);
         }
         step.after_publish(tick);
         let mut post = case.clone();
         post["Frames"] = case["PostFrames"].clone();
-        compare_bytes(writer.into_inner(), &post);
+        compare_bytes(bytes, &post);
         assert_eq!(
             serde_json::to_value(&step.cache).unwrap(),
             case["RestAfter"],
