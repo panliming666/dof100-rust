@@ -117,7 +117,8 @@ pub(crate) fn rows_at(state: &Value, now: i64) -> Result<Vec<(i32, i64, i64)>, S
     Ok(rows(state)?
         .into_iter()
         .filter(|(slot, item, _)| {
-            *item < 100000000 || !crate::craft::growth_expired(state, *slot, *item, now)
+            (*item < 100000000 || !crate::craft::growth_expired(state, *slot, *item, now))
+                && crate::period_inventory::visible(state, *slot, *item, false, now)
         })
         .collect())
 }
@@ -173,7 +174,12 @@ fn projected_inventory(
         "adventure_item_expiry",
     ] {
         if let Some(value) = state.get(field).filter(|v| !v.is_null()) {
-            let map = value.as_object().ok_or_else(invalid)?;
+            let Some(map) = value.as_object() else {
+                if field == "adventure_item_expiry" {
+                    continue;
+                }
+                return Err(invalid());
+            };
             if map
                 .keys()
                 .any(|k| k.parse::<u16>().is_ok_and(|v| (363..=374).contains(&v)))
@@ -242,27 +248,14 @@ pub(crate) fn apply_seal(attributes: &mut [u8; 143], state: &Value, slot: i32) -
 
 /// Main N13 from the actual account pool and stored role, preserving the two
 /// wallet rows and the source's 153-byte seal/durability field placement.
-/// Periodic and expiring bag records require the original period resolver
-/// before this producer is called; they are not presented as fresh items.
+/// Periodic and expiring rows use the shared native read resolver; their
+/// original records and receipt fields remain unchanged.
 pub fn main_bag_body(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     now: i64,
 ) -> Result<Vec<u8>, StoreError> {
     let state = row.state()?;
-    for field in [
-        "adventure_item_expiry",
-        "spirit_stone_inventory_week",
-        "raid_ticket_inventory_week",
-        "pc_room_inventory_day",
-        "special_item_inventory_week",
-        "monday_shop_inventory_week",
-        "cash_item_inventory_month",
-    ] {
-        if state.get(field).is_some_and(|v| !v.is_null()) {
-            return Err(invalid());
-        }
-    }
     let mut inventory = projected_inventory(snapshot, row, now)?;
     let gold = state
         .get("gold")

@@ -200,6 +200,9 @@ fn bag(state: &Value, now: i64) -> Vec<(i32, i64, i64)> {
         if item >= 100000000 && crate::craft::growth_expired(state, slot, item, now) {
             continue;
         }
+        if !crate::period_inventory::visible(state, slot, item, false, now) {
+            continue;
+        }
         let fixed = match item {
             10100115 => 369,
             10100116 => 370,
@@ -378,21 +381,8 @@ impl<'a> NativeQuestProgressView<'a> {
         now: i64,
     ) -> Result<Self, StoreError> {
         let state = row.state()?;
-        // Expiring/periodic inventory is resolved by the entry transaction;
-        // a raw legacy bag is not treated as an unexpired hand-in supply.
-        for key in [
-            "adventure_item_expiry",
-            "spirit_stone_inventory_week",
-            "raid_ticket_inventory_week",
-            "pc_room_inventory_day",
-            "special_item_inventory_week",
-            "monday_shop_inventory_week",
-            "cash_item_inventory_month",
-        ] {
-            if state.get(key).is_some_and(|v| !v.is_null()) {
-                return Err(invalid());
-            }
-        }
+        // Bag reads use the same original period and per-instance resolver as
+        // the outgoing inventory; expired supplies never count as quest stock.
         let accepted = accepted_ids(&state)?;
         let done = ids(&state, "completed_quests")?;
         let effective = quests.effective_completed(row)?.into_iter().collect();

@@ -134,6 +134,20 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "medal_inventory",
         "talisman_inventory",
         "worn_talisman",
+        "personal_cargo_items",
+        "adventure_item_expiry",
+        "spirit_stone_cargo_week",
+        "raid_ticket_cargo_week",
+        "pc_room_cargo_day",
+        "special_item_cargo_week",
+        "monday_shop_cargo_week",
+        "cash_item_cargo_month",
+        "spirit_stone_inventory_week",
+        "raid_ticket_inventory_week",
+        "pc_room_inventory_day",
+        "special_item_inventory_week",
+        "monday_shop_inventory_week",
+        "cash_item_inventory_month",
     ];
     if !(1..=100).contains(&row.level)
         || row.job > 15
@@ -145,13 +159,6 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
     {
         return Err(invalid());
     }
-    if state
-        .get("personal_cargo_expansion_stage")
-        .map_or(Some(0), Value::as_i64)
-        != Some(0)
-    {
-        return Err(invalid());
-    }
     Ok(())
 }
 fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> {
@@ -160,8 +167,6 @@ fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> 
         "DevilServices",
         "PcRoomClaims",
         "AccountTutorialFlags",
-        "AccountCargoItems",
-        "AccountCargoCapacity",
         "PremiumExpirations",
         "BattlePass",
         "BladeSong",
@@ -434,8 +439,14 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     for container in [47, 48] {
         out.push(packet(13, vec![container, 0, 0]));
     }
-    out.push(packet(13, vec![2, 8, 0, 0, 0, 0]));
-    out.push(packet(13, vec![12, 0, 0, 0, 0, 0, 0, 0, 0]));
+    out.push(packet(
+        13,
+        crate::personal_cargo::personal_cargo_body(row, now)?,
+    ));
+    out.push(packet(
+        13,
+        crate::account_cargo::account_cargo_body(snapshot, row, now)?,
+    ));
     out.push(packet(205, vec![0, 0]));
     for literal in [
         TownLiteral::Dungeon537Part0,

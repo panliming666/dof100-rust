@@ -1,4 +1,5 @@
 //! Native host services, using the actual C# dev MySQL schema and credentials.
+pub mod account_cargo;
 pub mod adventure;
 pub mod adventure_account;
 pub mod arad_catalog;
@@ -25,6 +26,8 @@ pub mod guild_packets;
 pub mod inventory;
 pub mod mailbox;
 pub mod medal_rune;
+pub mod period_inventory;
+pub mod personal_cargo;
 pub mod pet_inventory;
 pub mod quest_progress;
 pub mod quests;

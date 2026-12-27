@@ -514,6 +514,12 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "NATIVE_ARAD_TRANSACTION_CSHARP_PASS notifications=9 rollback=actual reopen=durable stale-and-owner=reject corrupt=preserved"
     );
     let town = &source["TownTrace"];
+    let expected_histories = town["HistoryCount"].as_u64().unwrap() as usize;
+    let entry_count = town["EntryCount"].as_u64().unwrap();
+    assert_eq!((expected_histories, entry_count), (138, 152));
+    assert_eq!(town["PersonalCargoCount"], 16);
+    assert_eq!(town["AccountCargoCount"], 16);
+    assert_eq!(town["BagPeriodCount"], 8);
     let mut rollback_globals = town["Before"]["Globals"].clone();
     rollback_globals["AdventureAccounts"]["tcp_account"]["LoginDay"] = serde_json::json!(0);
     sql.exec_drop(
@@ -592,6 +598,8 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     let mut craft_rollback_checked = false;
     let mut medal_rune_checks = 0;
     let mut medal_rollback_checked = false;
+    let mut cargo_checks = [0usize; 3];
+    let mut cargo_rollback_checks = 0usize;
     for (step, operation) in town["Operations"].as_array().unwrap().iter().enumerate() {
         clock
             .0
@@ -773,6 +781,36 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     assert_eq!(store.native_document("auction-mailbox").unwrap(), mailbox);
                     craft_rollback_checked = true;
                 }
+                let cargo_rollback = operation["PersonalCargoVariant"].as_i64() == Some(15)
+                    || operation["AccountCargoVariant"].as_i64() == Some(15);
+                if cargo_rollback {
+                    let before = store.world_globals().unwrap();
+                    let mailbox = store.native_document("auction-mailbox").unwrap();
+                    sql.query_drop("CREATE TRIGGER reject_cargo_admission BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='expected cargo with avatar repair rollback'").unwrap();
+                    assert!(matches!(
+                        store.prepare_ordinary_town_entry(
+                            &row,
+                            (clock.0.load(Ordering::SeqCst) / 1000) as i64,
+                            true,
+                            false
+                        ),
+                        Err(StoreError::Unavailable)
+                    ));
+                    sql.query_drop("DROP TRIGGER reject_cargo_admission")
+                        .unwrap();
+                    assert_eq!(
+                        store.characters("tcp_account").unwrap()[0],
+                        row,
+                        "personal cargo and gear kept after world update failed"
+                    );
+                    assert_eq!(
+                        store.world_globals().unwrap(),
+                        before,
+                        "account cargo, capacity and all account state kept on rollback"
+                    );
+                    assert_eq!(store.native_document("auction-mailbox").unwrap(), mailbox);
+                    cargo_rollback_checks += 1;
+                }
                 history_cases += 1;
                 if operation["MedalRuneVariant"].as_i64() == Some(9) {
                     let before = store.world_globals().unwrap();
@@ -807,6 +845,25 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
                     expected.level
                 );
                 history_checks += 1;
+                for (index, key) in [
+                    "PersonalCargoVariant",
+                    "AccountCargoVariant",
+                    "BagPeriodVariant",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    if operation[*key].as_i64().is_some_and(|v| v >= 0) {
+                        cargo_checks[index] += 1;
+                    }
+                }
+                for key in ["AccountCargoItems", "AccountCargoCapacity"] {
+                    assert_eq!(
+                        store.world_globals().unwrap().get(key),
+                        operation["World"]["Globals"].get(key),
+                        "complete shared cargo checkpoint {key}"
+                    );
+                }
                 if operation["MedalRuneVariant"]
                     .as_i64()
                     .is_some_and(|v| v >= 0)
@@ -943,11 +1000,11 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "actual source competing-character case executed"
     );
     assert_eq!(
-        history_cases, 98,
+        history_cases, expected_histories,
         "old native records actually selected over TCP"
     );
     assert_eq!(
-        history_checks, 98,
+        history_checks, expected_histories,
         "each existing character state was committed before exit"
     );
     assert!(
@@ -959,7 +1016,8 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "actual grave debt and mail rollback executed"
     );
     assert_eq!(
-        festival_checks, 90,
+        festival_checks,
+        expected_histories - 8,
         "all shared activity entry checkpoints executed"
     );
     println!(
@@ -979,6 +1037,11 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
     );
     assert_eq!(craft_checks, 33);
     assert_eq!(medal_rune_checks, 16);
+    assert_eq!(cargo_checks, [16, 16, 8]);
+    assert_eq!(cargo_rollback_checks, 2);
+    println!(
+        "NATIVE_CARGO_ENTRY_TRANSACTION_PASS personal=16 account=16 bag-period=8 rollback=actual,actual shared-owner=isolated attributes=preserved reentry=durable"
+    );
     assert!(medal_rollback_checked);
     println!(
         "NATIVE_MEDAL_RUNE_TRANSACTION_PASS cases=16 migration=atomic rollback=actual hidden=preserved reentry=durable"
@@ -1014,7 +1077,7 @@ fn actual_csharp_tcp_http_pending_roster_and_creation() {
         "reconciled existing character state"
     );
     println!(
-        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries=108 history=2,50,99,100 guild=14 appearance=20 craft=33 medal-rune=16 upgrade,amplify,enchant,emblem,fusion,growth,legacy readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
+        "NATIVE_TCP_TOWN_CSHARP_PASS frames={town_compared} entries={entry_count} personal-cargo=16 account-cargo=16 bag-period=8 history=2,50,99,100 guild=14 appearance=20 craft=33 medal-rune=16 upgrade,amplify,enchant,emblem,fusion,growth,legacy readiness=valid,empty,repeated roster-return=true competing=reject durable=true"
     );
     println!(
         "NATIVE_TCP_CSHARP_MYSQL_PASS frames={compared} http=real early-roster=deferred create=durable replay=rejected stream=fragmented"
