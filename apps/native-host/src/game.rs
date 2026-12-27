@@ -3314,6 +3314,71 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                251 => {
+                    let owner = current_town_owner(&session, services)?;
+                    let ctx = crate::town_effect::Context {
+                        owner,
+                        phase: &session.room_runtime.phase,
+                        dead: session.room_runtime.player_dead,
+                        now: (now / 1000) as i64,
+                        tick: services.clock.monotonic_millis()?,
+                        timers: &session.room_runtime.potion_ready_at,
+                    };
+                    let Some(result) = crate::town_effect::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &ctx,
+                    )
+                    .map_err(db)?
+                    else {
+                        continue;
+                    };
+                    if let Some(saved) = result.saved {
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                .map_err(db)?;
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    if let Some((item, ready)) = result.cooldown {
+                        session.room_runtime.potion_ready_at.insert(item, ready);
+                    }
+                    crate::town_effect::publish(
+                        &result.packets,
+                        |p| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: p.class,
+                                    opcode: p.opcode,
+                                },
+                                &p.body,
+                                p.compressed,
+                            )
+                        },
+                        |body| {
+                            let Some(binding) = session.endpoint.binding().map_err(db)? else {
+                                return Ok(());
+                            };
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            let mut presence = services
+                                .town_presence
+                                .lock()
+                                .map_err(|_| io::Error::other("town-view lock"))?;
+                            presence.retain_online(&online);
+                            drop(online);
+                            let failed = presence.effect(session.peer, &binding, body)?;
+                            services
+                                .peer_delivery_failures
+                                .fetch_add(failed, Ordering::AcqRel);
+                            Ok(())
+                        },
+                    )?;
+                }
                 745 => {
                     let owner = current_town_owner(&session, services)?;
                     crate::town_movement::precheck_area(

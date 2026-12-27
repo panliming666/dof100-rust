@@ -127,6 +127,49 @@ impl TownPresence {
             .retain(|id, m| online.get(&m.binding.character) == Some(id));
     }
 
+    /// Original SeesScenePlayer requires not only matching public town and
+    /// area but also the viewer's actual registered KnownTownActors entry.
+    /// Source owner and each recipient use the same generation-bound writer.
+    pub(crate) fn effect(
+        &self,
+        source: u32,
+        binding: &OwnerBinding,
+        body: &[u8],
+    ) -> io::Result<u32> {
+        let Some(member) = self
+            .members
+            .get(&source)
+            .filter(|m| m.current() && m.binding == *binding)
+        else {
+            return Ok(0);
+        };
+        let mut failures = 0;
+        for (id, target) in &self.members {
+            if !member.current() {
+                break;
+            }
+            if !target.current()
+                || !member.shares(target)
+                || !self.views.get(id).is_some_and(|v| {
+                    v.owner == target.binding
+                        && v.town == target.town
+                        && v.area == target.area
+                        && v.peers.contains(&member.binding.character)
+                })
+            {
+                continue;
+            }
+            if let Err(error) = target.send(219, body) {
+                if target.endpoint.writer.retired() {
+                    failures += 1;
+                } else {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(failures)
+    }
+
     pub(crate) fn sync(
         &mut self,
         store: &NativeMysqlStore,
