@@ -154,7 +154,7 @@ where
     }
     let physical = selection_switch::source_selected_physical(&result.state.snapshot, &before)
         .map_err(|e| (DailyStage::Guard, e))?;
-    let plan = selection_switch::plan_stage(
+    let mut plan = selection_switch::plan_stage(
         &result.state.snapshot,
         &physical,
         SelectionStage::DailyFatigue,
@@ -165,16 +165,22 @@ where
     if !plan.attempted {
         return Ok(());
     }
-    if !result
-        .state
-        .snapshot
-        .characters
-        .iter()
-        .any(|row| row == &plan.before)
-    {
+    let cached = result.state.snapshot.characters.iter().find(|row| {
+        row.id == physical.id
+            && row.account_id == physical.account_id
+            && row.state_json == physical.state_json
+    });
+    let Some(cached) = cached else {
         result.caught = Some(StoreError::RevisionConflict);
         return Ok(());
+    };
+    if cached.slot != plan.next.slot {
+        return Err((DailyStage::Guard, StoreError::InvalidRecord));
     }
+    // CommitCharacterState compares only id/account/raw StateJson. Preserve
+    // old Selected's header in the candidate, but give the durable primitive
+    // its actual full physical before-row instead of inventing a stale CAS.
+    plan.before = cached.clone();
     let saved = match store.save_selection_stage(&result.state.snapshot, &plan) {
         Ok(saved) => saved,
         Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {

@@ -18,7 +18,7 @@ internal static class NativeDailySessionOracle
     internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype)
     {
         var cases=new List<object>();var refresh=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",Private)!;var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
-        for(int variant=0;variant<16;variant++){
+        for(int variant=0;variant<19;variant++){
             var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"daily-session-preview"));var store=fixture.Store;string preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var row=NativeSelectionMutationsOracle.Seed(store,prototype,0);var state=JsonNode.Parse(row.StateJson)!.AsObject();state.Remove("town_rest_seconds");state["fatigue"]=12;state["fatigue_day"]=variant==2?CharStore.FatigueDay(DateTimeOffset.UtcNow):"20000101";state["level100_highest_mail_sent"]=true;
             if(variant==12)state["pc_room_inventory_day"]=CharStore.FatigueDay(DateTimeOffset.UtcNow);
             if(variant==13){state["quest_daily_day"]="20000101";uint daily=NativeFatigueOracle.DailyIds().First();state["completed_quests"]=new JsonArray(daily,daily,6404);}
@@ -26,6 +26,7 @@ internal static class NativeDailySessionOracle
             CharRow? target=null;if(variant==15){int slot=Enumerable.Range(0,16).First(value=>!store.ListCharacters(row.AccountId).Any(role=>role.Slot==value));var peer=store.CreateCharacter(row.AccountId,"前置日刷新角色",0,slot,1)??throw new InvalidOperationException("Actual daily target creation rejected");target=row with{Id=peer.Id,Slot=peer.Slot,Name=peer.Name};Replace(store,target);}
             row=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);var game=new GameServer(fixture.Config,store,log,new AuthPending());using var stream=new ObservedStream();var perks=variant==10?new SoloPerks(0,false):variant==11?new SoloPerks(1,false):SoloPerks.Legacy;var s=new GameSession{Authed=true,Account=variant==1?"daily-other-account":row.AccountId,Selected=variant==0?null:row,Roster=store.ListCharacters(row.AccountId),Phase=variant==4?"Dungeon":variant==5?"Roster":"Town",Town=38,Area=1,X=450,Y=234,Dir=5,Stream=stream,GamePort=10019,Perks=perks,PcRoomBuff=variant==8?0u:variant==9?1250u:1249u,IsLoopback=true};s.AcceptedQuests.AddRange(new uint[]{3146,3146});
             if(variant==6){var current=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);var newer=JsonNode.Parse(current.StateJson)!.AsObject();newer["gold"]=CharStore.GetGold(current)+1;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;if(commit.Invoke(store,[current,newer.ToJsonString()])==null)throw new InvalidOperationException("Actual stale daily setup failed");}
+            if(variant>=16){var current=store.ListCharacters(row.AccountId).Single(role=>role.Id==row.Id);Replace(store,variant switch{16=>current with{Name="日刷改名"},17=>current with{Level=99},18=>current with{Job=1},_=>throw new InvalidDataException()});}
             var input=Physical(preview,row.Id);var world=World(preview);var all=Rows(preview,store);var accounts=JsonSerializer.SerializeToElement(Property(store,"Accounts"));var account=accounts.EnumerateArray().Single(a=>a.GetProperty("Id").GetString()==row.AccountId);var selected=s.Selected;var runtime=NativeRoomLoadingOracle.View(s);var frames=new List<byte[]>();var captures=new List<object>();long started=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();ushort sequence=s.Seq;
             stream.Observe=frame=>{var observed=World(preview);captures.Add(new{Index=frames.Count,Revision=observed.Revision,Globals=observed.Globals,Selected=s.Selected,Runtime=NativeRoomLoadingOracle.View(s)});frames.Add(frame);};
             string? error=null;if(variant is 2 or 7)Fault(preview,true);
@@ -37,6 +38,6 @@ internal static class NativeDailySessionOracle
             s.Stream=null;unregister.Invoke(game,[s]);
         }
         Console.WriteLine($"CSHARP_DAILY_SESSION_SOURCE_PASS cases={cases.Count} pre-command=original-method same-day=world-trigger-zero-write stale+failure=null-CAS old-selected=before-C4-indexing");
-        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases};
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases.Take(16).ToArray(),HeaderCases=cases.Skip(16).ToArray()};
     }
 }

@@ -145,14 +145,20 @@ fn final_state(store: &NativeMysqlStore, sql: &mut Conn, case: &Value, state: &D
 #[ignore = "original network daily hook, real SQL outcomes and complete native send/runtime boundaries; GitHub Actions only"]
 fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
     let source = source();
-    let cases = source["Game"]["DailySession"]["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 16);
+    let family = &source["Game"]["DailySession"];
+    let cases = family["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(family["HeaderCases"].as_array().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(cases.len(), 19);
     let (store, mut sql) = database();
     let mut writes = 0;
     let mut skipped = 0;
     let mut caught = 0;
     let mut frames = 0;
-    for case in cases {
+    for case in cases.iter().copied() {
         assert!(
             case["Error"].is_null(),
             "actual daily source {}",
@@ -240,6 +246,23 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
         assert_eq!(result.wrote, !matches!(variant, 0..=2 | 6 | 7));
         assert_eq!(result.caught.is_some(), matches!(variant, 6 | 7));
         final_state(&store, &mut sql, case, &result.state);
+        if variant >= 16 {
+            let physical: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+            let old: CharacterRecord =
+                serde_json::from_value(case["InputSelected"].clone()).unwrap();
+            assert_eq!(
+                physical.state_json, old.state_json,
+                "source raw CAS ignores only metadata changes"
+            );
+            assert_ne!(
+                physical, old,
+                "real current metadata differs from old selected header"
+            );
+            let final_row: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
+            assert_eq!(final_row.name, old.name);
+            assert_eq!(final_row.level, old.level);
+            assert_eq!(final_row.job, old.job);
+        }
         writes += usize::from(result.wrote);
         skipped += usize::from(!result.attempted);
         caught += usize::from(result.caught.is_some());
@@ -267,7 +290,7 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
             );
         }
     }
-    assert_eq!((writes, skipped, caught), (11, 3, 2));
+    assert_eq!((writes, skipped, caught), (14, 3, 2));
     println!(
         "NATIVE_DAILY_SESSION_SQL_CSHARP_PASS cases={} frames={frames} writes={writes} same-day+no-selected+wrong-owner={skipped} stale+SQL-null={caught} PC=send-before-assignment C4=after-old-selected-refresh",
         cases.len()
