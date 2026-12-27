@@ -182,7 +182,7 @@ try
     Sql("DROP TRIGGER journey_entry_delay");var after=Capture();
     if(Fatigue(before,id)-Fatigue(after,id)!=1||Progress(before,5)!=Progress(after,5))throw new InvalidDataException("Source failed C16 send lost debit or credited Journey");
     var logs=File.ReadAllText(Path.Combine(dir,"fact-source-log","log","server.log"));
-    if(!logs.Contains("native-send-disconnected opcode=16 account=tcp_account"))throw new InvalidDataException("Real source C16 ACK socket failure not observed");
+    if(!logs.Contains("native-send-disconnected opcode=9 account=tcp_account"))throw new InvalidDataException("Real source first C16 core publication N9 socket failure not observed");
     using var retry=await Open("tcp_account","reconnect");await TownGate(retry,12);
     var reconnect=Capture();if(Fatigue(reconnect,id)!=Fatigue(after,id)||Progress(reconnect,5)!=Progress(after,5))throw new InvalidDataException("Source reconnect changed paid fatigue");
     rst=new{Before=before,After=after,Reconnect=reconnect,Role=id,Blocked=true,Kills=kills};
