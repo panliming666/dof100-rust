@@ -39,6 +39,7 @@ object World()=>new{Revision=long.Parse(Scalar("SELECT revision FROM cn100_world
 CharRow Physical(int id)=>JsonSerializer.Deserialize<CharRow>(Scalar($"SELECT snapshot_json FROM cn100_characters WHERE character_id={id}"))!;
 JsonElement Account()=>JsonSerializer.Deserialize<JsonElement>(Scalar("SELECT snapshot_json FROM cn100_accounts WHERE account_id='pet_rename_account'"));
 void Sql(string sql){using var cmd=new MySqlCommand(sql,db);cmd.ExecuteNonQuery();}
+System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 var encoding=System.Text.Encoding.GetEncoding(54936);
 byte[] Body(int slot,byte list,byte[] text)=>BitConverter.GetBytes((ushort)slot).Concat(new[]{list}).Concat(BitConverter.GetBytes(text.Length)).Concat(text).ToArray();
 byte[] Name(int slot,byte list,string text)=>Body(slot,list,encoding.GetBytes(text));
