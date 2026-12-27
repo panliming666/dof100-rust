@@ -1620,6 +1620,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             (now / 1000) as i64,
                         )
                         .map_err(db)?
+                    } else if let Some(request) = crate::bag_gear_moves::parse_request(&packet.body)
+                    {
+                        crate::bag_gear_moves::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
                     } else if let Some(request) = crate::main_bag_moves::parse_request(&packet.body)
                     {
                         crate::main_bag_moves::execute(

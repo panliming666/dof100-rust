@@ -12,6 +12,7 @@ pub mod arad_roster;
 pub mod arad_state;
 pub mod auth;
 pub mod auth_http;
+pub mod bag_gear_moves;
 pub mod avatar_inventory;
 pub mod challenges;
 pub mod character_options;
