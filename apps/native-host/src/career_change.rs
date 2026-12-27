@@ -393,3 +393,15 @@ pub fn execute(
         Err(e) => Err(e),
     }
 }
+
+/// Source direct C777 send boundary. A failed core write (including the
+/// N561/N342 pair) stops before the later Adventure SQL stage.
+pub(crate) fn publish_core(
+    packets: Vec<EntryPacket>,
+    mut send: impl FnMut(&EntryPacket) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    for packet in &packets {
+        send(packet)?;
+    }
+    Ok(())
+}

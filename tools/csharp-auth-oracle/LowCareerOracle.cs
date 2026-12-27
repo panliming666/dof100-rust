@@ -97,11 +97,13 @@ internal static class NativeLowCareerOracle
             if(job is 9 or 10)continue;
             var branches=Enumerable.Range(1,5).Where(b=>SkillBranches.HasBranch(job,b)).ToArray();
             if(branches.Length<2)continue;
+            foreach(int stage in new[]{0,1})
             foreach(int target in branches.Skip(1)){
+                if(stage==1&&(AwakeningProfiles.Get(job,branches[0],1)==null||AwakeningProfiles.Get(job,target,1)==null))continue;
                 var f=NativeGameOracle.PreviewStore(options.ConnectionString,log,directory);string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
                 var role=job==0?f.Store.FindCharacter(prototype.Id)!:f.Store.CreateCharacter(prototype.AccountId,$"LowCareer{job}",job,1,0)!;
                 var state=JsonNode.Parse(role.StateJson)!.AsObject();
-                int level=35;byte old=(byte)branches[0];
+                int level=stage==0?35:55;byte old=(byte)((stage<<4)|branches[0]);
                 state["job"]=job;state["level"]=level;state["exp"]=CharStore.TotalExpForLevel(level);state["grow_type"]=old;state["tutorial_finished"]=true;state["gold"]=1000000;state["equipment"]=new JsonArray();state["inventory"]=new JsonArray();
                 var skills=SkillBranches.Initial(old,level,job).ToDictionary(r=>r[0],r=>(Level:r[1],Slot:r[2]));
                 var used=skills.Values.Select(p=>p.Slot).ToHashSet();
@@ -120,10 +122,10 @@ internal static class NativeLowCareerOracle
                 role=(CharRow)(commit.Invoke(f.Store,[role,state.ToJsonString(),level])??throw new InvalidDataException("Actual low career matrix seed"));
                 var before=Physical(sql,role.Id);long rev=Revision(sql);var next=f.Store.ChangeLowLevelCareer(role,(byte)target,out string why)??throw new InvalidDataException("Original low career matrix "+job+"/"+target+" "+why);
                 if(CharStore.GetSkills(next)[191]!=(2,expert)||CharStore.GetSpSpent(next)!=0)throw new InvalidDataException("Source expert/paid refund");
-                matrix.Add(new{Before=before,After=Physical(sql,role.Id),Target=target,Paid=paid,BeforeRevision=rev,AfterRevision=Revision(sql)});
+                matrix.Add(new{Before=before,After=Physical(sql,role.Id),Target=target,Stage=stage,Paid=paid,BeforeRevision=rev,AfterRevision=Revision(sql)});
             }
         }
-        if(matrix.Count<30)throw new InvalidDataException("Original career matrix missing");
+        if(matrix.Count<70)throw new InvalidDataException("Original career matrix missing");
         var variants=new List<object>();
         foreach(bool positive in new[]{false,true}){
             var f=NativeGameOracle.PreviewStore(options.ConnectionString,log,directory);string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
@@ -194,7 +196,106 @@ internal static class NativeLowCareerOracle
             }
             finally{session.Stream=null;unregister.Invoke(game,[session]);}
         }
-        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit,RustCommit=rustCommit,Account=account,Matrix=matrix,Variants=variants}));
+
+        var ladder=new List<object>();
+        foreach(int initialCount in new[]{-1,0,1,2,3,4,5,6,7,8,9,10,126,127,128,int.MaxValue}){
+            var f=NativeGameOracle.PreviewStore(options.ConnectionString,log,directory);string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            bool awakened=(initialCount&1)==0;bool positive=awakened;
+            int level=awakened?55:35;byte old=(byte)(awakened?0x12:2);
+            var role=NativeGuildOracle.Seed(f.Store,prototype,0);
+            var state=JsonNode.Parse(role.StateJson)!.AsObject();
+            state["job"]=0;state["level"]=level;state["exp"]=CharStore.TotalExpForLevel(level);state["grow_type"]=old;state["tutorial_finished"]=true;state["sp_spent"]=0;state["gold"]=2000000;state["low_level_career_changes"]=initialCount;
+            state["skills"]=JsonSerializer.SerializeToNode(SkillBranches.Initial(old,level,0));state["equipment"]=new JsonArray();
+            state["inventory"]=positive?new JsonArray(new JsonArray(367,3037,60)):new JsonArray();
+            role=(CharRow)(commit.Invoke(f.Store,[role,state.ToJsonString(),level])??throw new InvalidDataException("Ladder source seed"));
+            var sibling=f.Store.CreateCharacter(role.AccountId,"OtherRole",1,1,0)!;
+            var warmGame=new GameServer(f.Config,f.Store,log,new AuthPending());
+            using(var warmWire=new MemoryStream()){
+                var warm=Session(f.Store,role,warmWire);
+                try{await Call(warmGame,warm,warmWire,4,SelectBody(warm,role.Id));_=await Frames(warmWire);}
+                finally{warm.Stream=null;unregister.Invoke(warmGame,[warm]);}
+            }
+            role=f.Store.FindCharacter(role.Id)!;sibling=f.Store.FindCharacter(sibling.Id)!;
+            var seed=Physical(sql,role.Id);var sib=Physical(sql,sibling.Id);var world=World(sql);long seedRev=Revision(sql);var docs=Docs(sql);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var game=new GameServer(f.Config,f.Store,log,new AuthPending());
+            using var wire=new MemoryStream();using var secondWire=new MemoryStream();
+            var session=Session(f.Store,role,wire);
+            try{
+                await Call(game,session,wire,4,SelectBody(session,role.Id));var selection=await Frames(wire);
+                var before=Physical(sql,role.Id);var beforeWorld=World(sql);long beforeRev=Revision(sql);var beforeDocs=Docs(sql);
+                int count=CharStore.CareerChangeCount(session.Selected);
+                if(count!=Math.Max(0,initialCount)||CharStore.GetGrowType(session.Selected)!=old||selection.Single(p=>Op(p)==1141)[16]!=Math.Min(count,127))throw new InvalidDataException("Original ladder C4");
+                await Call(game,session,wire,777,Change(1));var frames=await Frames(wire);
+                var ack=frames.Single(p=>p[0]==1&&Op(p)==777);
+                int next=count==int.MaxValue?count:count+1;
+                var prices=new[]{0,100113,133484,177979,237305,316406,421875,562500,750000,1000000};
+                if(ack[16]!=1||ack[21]!=Math.Min(next,127)||CharStore.CareerChangeCount(session.Selected)!=next||CharStore.GetGold(session.Selected)!=2000000-prices[Math.Min(count,9)]||CharStore.GetGrowType(session.Selected)!=(awakened?0x11:1))
+                    throw new InvalidDataException("Original ladder fee/awakening "+initialCount);
+                var after=Physical(sql,role.Id);var afterWorld=World(sql);long afterRev=Revision(sql);var afterDocs=Docs(sql);
+                unregister.Invoke(game,[session]);
+                var live=Session(f.Store,f.Store.FindCharacter(role.Id)!,secondWire);
+                await Call(game,live,secondWire,4,SelectBody(live,role.Id));var reselected=await Frames(secondWire);
+                if(reselected.Single(p=>Op(p)==1141)[16]!=Math.Min(next,127))throw new InvalidDataException("Original ladder rejoin count");
+                live.Stream=null;unregister.Invoke(game,[live]);
+                ladder.Add(new{InitialCount=initialCount,Awakened=awakened,Fee=prices[Math.Min(count,9)],Now=now,PhysicalBefore=seed,Sibling=sib,BeforeGlobals=world,BeforeRevision=seedRev,BeforeDocuments=docs,SelectionFrames=selection,Step=new{Name="ladder",Body=Change(1),Frames=frames,BeforeRole=before,AfterRole=after,BeforeSibling=sib,AfterSibling=Physical(sql,sibling.Id),BeforeRevision=beforeRev,AfterRevision=afterRev,BeforeGlobals=beforeWorld,AfterGlobals=afterWorld,BeforeDocuments=beforeDocs,AfterDocuments=afterDocs},RejoinFrames=reselected,RejoinPhysical=Physical(sql,role.Id),RejoinRevision=Revision(sql),RejoinGlobals=World(sql),RejoinDocuments=Docs(sql)});
+            }
+            finally{session.Stream=null;unregister.Invoke(game,[session]);}
+        }
+        var faults=new List<object>();
+        foreach(var spec in new[]{
+            (Positive:false,Kind:"free",Count:11,SqlFault:false),
+            (Positive:true,Kind:"paid",Count:12,SqlFault:false),
+            (Positive:false,Kind:"free",Count:8,SqlFault:true),
+            (Positive:true,Kind:"paid",Count:9,SqlFault:true),
+            (Positive:true,Kind:"denied",Count:3,SqlFault:false),
+            (Positive:false,Kind:"malformed",Count:1,SqlFault:false)})
+        foreach(int failAt in Enumerable.Range(0,spec.SqlFault?1:spec.Count+1)){
+            var f=NativeGameOracle.PreviewStore(options.ConnectionString,log,directory);string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var role=NativeGuildOracle.Seed(f.Store,prototype,0);var state=JsonNode.Parse(role.StateJson)!.AsObject();
+            const int level=35;
+            state["job"]=0;state["level"]=level;state["exp"]=CharStore.TotalExpForLevel(level);state["grow_type"]=2;state["tutorial_finished"]=true;state["sp_spent"]=0;state["gold"]=2000000;
+            state["low_level_career_changes"]=spec.Kind=="paid"?3:0;
+            state["skills"]=JsonSerializer.SerializeToNode(SkillBranches.Initial(2,level,0));state["equipment"]=new JsonArray();
+            state["inventory"]=spec.Positive?new JsonArray(new JsonArray(367,3037,60)):new JsonArray();
+            role=(CharRow)(commit.Invoke(f.Store,[role,state.ToJsonString(),level])??throw new InvalidDataException("Original low career fault seed"));
+            var sibling=f.Store.CreateCharacter(role.AccountId,"OtherRole",1,1,0)!;
+            var game=new GameServer(f.Config,f.Store,log,new AuthPending());using var wire=new MemoryStream();var session=Session(f.Store,role,wire);
+            try{
+                await Call(game,session,wire,4,SelectBody(session,role.Id));_=await Frames(wire);
+                var before=Physical(sql,role.Id);var sib=Physical(sql,sibling.Id);var world=World(sql);long rev=Revision(sql);var docs=Docs(sql);var selectedBefore=session.Selected;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                bool success=spec.Kind is "free" or "paid";
+                var body=spec.Kind=="malformed"?Change(1)[..14]:Change((byte)(spec.Kind=="denied"?2:1));
+                using var faultWire=new FaultStream(failAt);session.Stream=faultWire;
+                var attempts=new List<object>();var frames=new List<byte[]>();bool trigger=false;
+                faultWire.BeforeWrite=packet=>{
+                    attempts.Add(new{Frame=packet,Role=Physical(sql,role.Id),Sibling=Physical(sql,sibling.Id),Globals=World(sql),Revision=Revision(sql),Documents=Docs(sql),Selected=session.Selected});
+                    if(faultWire.Attempts!=failAt)frames.Add(packet);
+                    if(spec.SqlFault&&faultWire.Attempts==spec.Count){
+                        Sql(sql,"CREATE TRIGGER career_arad_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='original career Arad second-stage SQL fault'");
+                        trigger=true;
+                    }
+                };
+                bool failed=false,sqlFailed=false;string error="";
+                try{await Call(game,session,faultWire,777,body);}
+                catch(IOException ex) when(failAt>0){failed=true;error=ex.GetType().Name;}
+                catch(Exception ex) when(spec.SqlFault&&trigger){sqlFailed=true;error=ex.GetType().Name;}
+                finally{if(trigger)Sql(sql,"DROP TRIGGER career_arad_fault");}
+                if(spec.SqlFault){
+                    if(!sqlFailed||attempts.Count!=spec.Count||frames.Count!=spec.Count||Revision(sql)!=rev+1||Op(frames[^1])!=342)throw new InvalidDataException("Original C777 second SQL failure");
+                }else if(failAt>0){
+                    if(!failed||!session.TransportFailed||attempts.Count!=failAt||frames.Count!=failAt-1)throw new InvalidDataException("Original C777 exact failed prefix "+spec.Kind+"/"+failAt);
+                }else{
+                    var recorded=await Frames(faultWire);
+                    if(recorded.Length!=spec.Count||!recorded.Zip(frames).All(p=>p.First.SequenceEqual(p.Second)))throw new InvalidDataException("Original C777 complete prefix "+spec.Kind);
+                }
+                if(success){
+                    if(CharStore.GetGrowType(session.Selected)!=1||CharStore.GetSpSpent(session.Selected)!=0||CharStore.CareerChangeCount(session.Selected)!=(spec.Kind=="paid"?4:1))throw new InvalidDataException("Original role commit precedes every frame");
+                }else if(Revision(sql)!=rev||session.Selected.StateJson!=selectedBefore.StateJson)throw new InvalidDataException("Original failed validation cannot alter role/world");
+                faults.Add(new{Positive=spec.Positive,Kind=spec.Kind,Success=success,SqlFault=spec.SqlFault,CoreCount=spec.SqlFault?spec.Count:0,FailAt=failAt,Now=now,Body=body,PhysicalBefore=before,Sibling=sib,BeforeGlobals=world,BeforeRevision=rev,BeforeDocuments=docs,SelectedBefore=selectedBefore,Token=selectedBefore.FixedMaterialRevision,SelectedAfter=session.Selected,Attempts=attempts,Frames=frames,TransportFailed=session.TransportFailed,Error=error,Final=Physical(sql,role.Id),FinalSibling=Physical(sql,sibling.Id),FinalGlobals=World(sql),FinalRevision=Revision(sql),FinalDocuments=Docs(sql)});
+            }finally{session.Stream=null;unregister.Invoke(game,[session]);}
+        }
+        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit,RustCommit=rustCommit,Account=account,Matrix=matrix,Variants=variants,Ladder=ladder,Faults=faults}));
+        Console.WriteLine($"CSHARP_LOW_CAREER_FAULT_PASS cases={faults.Count} send-failures={faults.Count-6} arad-sql-failures=2 ladder={ladder.Count}");
         Console.WriteLine($"CSHARP_LOW_CAREER_PASS matrix={matrix.Count} variants=2 actual-C777=true fee-count=true expert=true");
     }
 }

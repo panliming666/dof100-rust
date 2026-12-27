@@ -97,11 +97,14 @@ jobs:
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- --low-career "$CSHARP_LOW_CAREER_JSON" 2>&1 | tee artifacts/low-career/source.log
           grep -F 'CSHARP_LOW_CAREER_PASS matrix=' artifacts/low-career/source.log
+          grep -F 'CSHARP_LOW_CAREER_FAULT_PASS cases=33 send-failures=27 arad-sql-failures=2 ladder=16' artifacts/low-career/source.log
           sha256sum artifacts/low-career/source.json > artifacts/low-career/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game::game_low_career_proof::actual_csharp_low_career_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/low-career/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/low-career/rust.log
           grep -F 'NATIVE_LOW_CAREER_PASS matrix=' artifacts/low-career/rust.log
+          grep -F 'NATIVE_LOW_CAREER_FAULT_PASS cases=33 send-failures=27 arad-sql-failures=2' artifacts/low-career/rust.log
+          grep -F 'NATIVE_LOW_CAREER_LADDER_PASS cases=16' artifacts/low-career/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

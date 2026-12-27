@@ -3964,7 +3964,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.roster = saved.snapshot.characters.clone();
                         session.owner_snapshot = Some(saved.snapshot);
                     }
-                    for response in result.packets {
+                    crate::career_change::publish_core(result.packets, |response| {
                         if response.class == 0
                             && response.opcode == 2
                             && response.body.first() == Some(&1)
@@ -3985,8 +3985,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             },
                             &response.body,
                             response.compressed,
-                        )?;
-                    }
+                        )
+                    })?;
 
                     if changed && let Some(cache) = adventure.as_mut() {
                         let row = session

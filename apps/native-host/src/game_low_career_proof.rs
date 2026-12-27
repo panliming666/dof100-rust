@@ -312,7 +312,8 @@ fn actual_csharp_low_career_tcp() {
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     let matrix = source["Matrix"].as_array().unwrap();
-    assert!(matrix.len() >= 30);
+    assert_eq!(matrix.iter().filter(|v| v["Stage"] == 0).count(), 47);
+    assert!(matrix.iter().filter(|v| v["Stage"] == 1).count() >= 40);
     let mut paid = 0;
     for case in matrix {
         let before = row(&case["Before"]);
@@ -495,8 +496,347 @@ fn actual_csharp_low_career_tcp() {
         drop(live);
         game.stop();
     }
+    ladder_matrix(&store, &mut sql, &account, &password, &source);
+    fault_matrix(&store, &mut sql, &account, &source);
     println!(
         "NATIVE_LOW_CAREER_PASS matrix={} paid={paid} variants=2 actual-C777=true fee-count=true expert=true",
         matrix.len()
     );
+}
+
+fn ladder_matrix(
+    store: &Arc<NativeMysqlStore>,
+    sql: &mut Conn,
+    account: &AccountRecord,
+    _password: &str,
+    source: &Value,
+) {
+    let ladder = source["Ladder"].as_array().unwrap();
+    assert_eq!(ladder.len(), 16);
+    for case in ladder {
+        let role = seed(sql, account, case);
+        let sibling = row(&case["Sibling"]);
+        let now = case["Now"].as_u64().unwrap() * 1000;
+        let pending = Arc::new(PendingLogins::default());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let game = NativeGameServer::start_with_clock(
+            listener,
+            store.clone(),
+            pending.clone(),
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            Arc::new(Clock(now)),
+        )
+        .unwrap();
+        let (mut main, mut ms, selected) = join(
+            addr,
+            store.clone(),
+            pending.clone(),
+            account,
+            "aabbccddee73",
+            now,
+            None,
+            0,
+        );
+        let source_selection = case["SelectionFrames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(decode)
+            .collect::<Vec<_>>();
+        for op in [19, 1141] {
+            assert_eq!(last_body(&selected, op), last_body(&source_selection, op));
+        }
+        let step = &case["Step"];
+        eprintln!(
+            "C777 ladder count={} awake={}",
+            case["InitialCount"], case["Awakened"]
+        );
+        physical(store, sql, account, (&role, &sibling), step, false);
+        compare(
+            &command(&mut main, &mut ms, 777, &decode(&step["Body"])),
+            &step["Frames"],
+            "actual C777 ladder and awakening",
+        );
+        physical(store, sql, account, (&role, &sibling), step, true);
+        let before = row(&step["BeforeRole"]);
+        let after = row(&step["AfterRole"]);
+        let state = after.state().unwrap();
+        assert_eq!(
+            crate::ordinary3_pickup::wallet(&before.state().unwrap(), "gold")
+                - crate::ordinary3_pickup::wallet(&state, "gold"),
+            case["Fee"].as_i64().unwrap() as i32
+        );
+        assert_eq!(
+            state["grow_type"],
+            if case["Awakened"] == true {
+                json!(17)
+            } else {
+                json!(1)
+            }
+        );
+        {
+            let _gate = game.test_services.command_gate.lock().unwrap();
+            assert!(
+                game.test_services
+                    .online
+                    .lock()
+                    .unwrap()
+                    .remove(&role.id)
+                    .is_some()
+            );
+        }
+        let (live, _, reselected) = join(
+            addr,
+            store.clone(),
+            pending.clone(),
+            account,
+            "aabbccddee74",
+            now,
+            None,
+            0,
+        );
+        let expected = case["RejoinFrames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(decode)
+            .collect::<Vec<_>>();
+        for op in [19, 1141, 1361] {
+            assert_eq!(last_body(&reselected, op), last_body(&expected, op));
+        }
+        let rejoin = store.account_snapshot(&account.id).unwrap();
+        same_row(
+            rejoin.characters.iter().find(|r| r.id == role.id).unwrap(),
+            row(&case["RejoinPhysical"]),
+            "actual ladder rejoin row",
+        );
+        assert_eq!(rejoin.revision, case["RejoinRevision"].as_i64().unwrap());
+        assert_eq!(rejoin.globals, case["RejoinGlobals"]);
+        assert_eq!(documents(sql), case["RejoinDocuments"]);
+        drop(main);
+        drop(live);
+        game.stop();
+    }
+    println!("NATIVE_LOW_CAREER_LADDER_PASS cases=16 current-count-and-awakening=actual");
+}
+struct CareerFaultWriter<F> {
+    count: usize,
+    fail_at: usize,
+    inspect: F,
+    prefix: Vec<Vec<u8>>,
+}
+impl<F: FnMut(usize, &[u8])> Write for CareerFaultWriter<F> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.count += 1;
+        (self.inspect)(self.count, bytes);
+        if self.count == self.fail_at {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "actual C777 writer failure",
+            ));
+        }
+        self.prefix.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+fn fault_matrix(store: &NativeMysqlStore, sql: &mut Conn, account: &AccountRecord, source: &Value) {
+    use crate::{
+        adventure_session::AdventureSession,
+        branch_command::{self, BranchAudience},
+        career_change::{self, CareerScope},
+        quest_abandon::ConfiguredQuestActivity,
+        selection_session::RequestedRoster,
+        selection_switch::source_selected_runtime,
+    };
+    use dof100_wire::{MessageKey, NativeServerWriter};
+    let cases = source["Faults"].as_array().unwrap();
+    assert_eq!(cases.len(), 33);
+    let mut failures = 0;
+    let mut sql_faults = 0;
+    for case in cases {
+        let fail_at = case["FailAt"].as_u64().unwrap() as usize;
+        let sql_fault = case["SqlFault"].as_bool().unwrap();
+        let label = format!(
+            "actual C777 positive={} send failure {fail_at} arad SQL {sql_fault}",
+            case["Positive"]
+        );
+        let character = seed(sql, account, case);
+        let sibling = row(&case["Sibling"]);
+        let before = store.account_snapshot(&account.id).unwrap();
+        let authority = RequestedRoster::from_physical(&before, &character).unwrap();
+        same_row(&authority.row, row(&case["SelectedBefore"]), &label);
+        assert_eq!(authority.fixed_revision, case["Token"].as_i64());
+        let now = case["Now"].as_i64().unwrap();
+        let mut cache = AdventureSession::from_snapshot(&before, character.id, now).unwrap();
+        let activity = ConfiguredQuestActivity {
+            visible_events: Default::default(),
+            sanctuary_week: -1,
+        };
+        let result = career_change::execute(
+            store,
+            CareerScope {
+                selected: Some(&character),
+                authority: Some(&authority),
+                account: Some(&account.id),
+                phase: "Town",
+                current_owner: true,
+                body: &decode(&case["Body"]),
+                now,
+                audience: BranchAudience::Solo,
+                adventure: Some(&cache),
+                guild: (0, 0),
+                activity: &activity,
+            },
+        )
+        .unwrap();
+        assert_eq!(result.saved.is_some(), case["Success"] == true);
+        let changed = result.saved.is_some();
+        let (selected, mut snapshot) = if let Some(saved) = result.saved {
+            (saved.character, saved.snapshot)
+        } else {
+            (character.clone(), before.clone())
+        };
+        let logical = source_selected_runtime(&snapshot, &selected).unwrap();
+        let attempts = case["Attempts"].as_array().unwrap();
+        let mut triggered = false;
+        let mut writer = NativeServerWriter::new(CareerFaultWriter {
+            count: 0,
+            fail_at,
+            prefix: vec![],
+            inspect: |index: usize, bytes: &[u8]| {
+                let a = &attempts[index - 1];
+                compare(
+                    &[bytes.to_vec()],
+                    &json!([a["Frame"]]),
+                    &format!("{label} attempted {index}"),
+                );
+                let observed = store.account_snapshot(&account.id).unwrap();
+                same_row(
+                    observed
+                        .characters
+                        .iter()
+                        .find(|r| r.id == character.id)
+                        .unwrap(),
+                    row(&a["Role"]),
+                    &label,
+                );
+                same_row(
+                    observed
+                        .characters
+                        .iter()
+                        .find(|r| r.id == sibling.id)
+                        .unwrap(),
+                    row(&a["Sibling"]),
+                    &label,
+                );
+                assert_eq!(observed.revision, a["Revision"].as_i64().unwrap());
+                assert_eq!(observed.globals, a["Globals"]);
+                assert_eq!(documents(sql), a["Documents"]);
+                same_row(&logical, row(&a["Selected"]), &label);
+                if sql_fault && index == case["CoreCount"].as_u64().unwrap() as usize {
+                    sql.query_drop("CREATE TRIGGER career_arad_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='original Arad second-stage SQL fault'").unwrap();
+                    triggered = true;
+                }
+            },
+        });
+        let published = (|| -> io::Result<()> {
+            career_change::publish_core(result.packets, |packet| {
+                writer.write_packet(
+                    MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
+                )
+            })?;
+            if !changed {
+                return Ok(());
+            }
+            branch_command::publish_adventure(
+                store,
+                &mut snapshot,
+                &mut cache,
+                &selected,
+                now,
+                |packet| {
+                    writer.write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                },
+                |_, _| Ok(()),
+            )
+        })();
+        if sql_fault {
+            sql_faults += 1;
+            assert_eq!(published.unwrap_err().kind(), io::ErrorKind::Other);
+            assert!(!writer.failed());
+        } else if fail_at > 0 {
+            failures += 1;
+            assert_eq!(published.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+            assert!(writer.failed());
+            assert_eq!(case["TransportFailed"], true);
+        } else {
+            published.unwrap();
+            assert!(!writer.failed());
+        }
+        let output = writer.into_inner();
+        assert_eq!(output.count, attempts.len());
+        compare(&output.prefix, &case["Frames"], &label);
+        drop(output);
+        if triggered {
+            sql.query_drop("DROP TRIGGER career_arad_fault").unwrap();
+        }
+        assert_eq!(triggered, sql_fault);
+        let physical = store.account_snapshot(&account.id).unwrap();
+        same_row(
+            physical
+                .characters
+                .iter()
+                .find(|r| r.id == character.id)
+                .unwrap(),
+            row(&case["Final"]),
+            &label,
+        );
+        same_row(
+            physical
+                .characters
+                .iter()
+                .find(|r| r.id == sibling.id)
+                .unwrap(),
+            row(&case["FinalSibling"]),
+            &label,
+        );
+        assert_eq!(physical.revision, case["FinalRevision"].as_i64().unwrap());
+        assert_eq!(physical.globals, case["FinalGlobals"]);
+        assert_eq!(documents(sql), case["FinalDocuments"]);
+        same_row(
+            &source_selected_runtime(&physical, &selected).unwrap(),
+            row(&case["SelectedAfter"]),
+            &label,
+        );
+        assert_eq!(snapshot.revision, physical.revision);
+        assert_eq!(snapshot.globals, physical.globals);
+        if changed && fail_at == 0 && !sql_fault {
+            let expected = AdventureSession::from_snapshot(&physical, character.id, now).unwrap();
+            assert_eq!(cache.progress, expected.progress);
+            assert_eq!(cache.challenges, expected.challenges);
+        }
+    }
+    assert_eq!(failures, 27);
+    assert_eq!(sql_faults, 2);
+    println!("NATIVE_LOW_CAREER_FAULT_PASS cases=33 send-failures=27 arad-sql-failures=2");
 }
