@@ -96,7 +96,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 cases.Add(new{Name=$"ordinary3-card-network-{variant}",Variant=variant,FixtureKind="actual-six-room-clear-46-69-70",KillerCommands=killed,JourneyVisible=variant==3,PickupRules=fixture.Store.OperatingRules().Pickup,EntrySeed=entrySeed,Setup=setup,Initial=initial,Commands=commands,Final=View(),TrustedDeadlineAdvance=variant==1,InjectedGroundAuthority=variant==3?new{Key=60000,Scene=60000,Item=0,Count=1}:null});
             }finally{TitleFault(sql,seed.Id,false);s.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[s]);}
         }
-        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype),MailCases=await ReadMail(connection,log,output,prototype),MasteryHost=await ReadMasteryHost(connection,log,output,prototype),TobyHost=await ReadTobyHost(connection,log,output,prototype),LoadingLifecycle=await ReadLoadingLifecycle(connection,log,output,prototype),OrdinaryLife=await ReadOrdinaryLife(connection,log,output,prototype),MultiMail=await ReadMultiMail(connection,log,output,prototype),DungeonFive=await ReadDungeonBase(connection,log,output,prototype,5,[0,1,2,3,4,1,6,5,7],50),DungeonSix=await ReadDungeonBase(connection,log,output,prototype,6,[0,1,3,4,2,4,5,6],63),DungeonSixLow=await ReadDungeonLow(connection,log,output,prototype,6),DungeonSeven=await ReadDungeonBase(connection,log,output,prototype,7,[0,1,2,1,3,4,5,6],52),DungeonSevenLow=await ReadDungeonLow(connection,log,output,prototype,7),DungeonEight=await ReadDungeonBase(connection,log,output,prototype,8,[0,1,2,1,3,4,5,6],61),DungeonEightLow=await ReadDungeonLow(connection,log,output,prototype,8),DungeonNine=await ReadDungeonBase(connection,log,output,prototype,9,[0,1,2,1,3,4,5,6],55),DungeonNineLow=await ReadDungeonLow(connection,log,output,prototype,9),DungeonNineFatigue=await ReadDungeonLow(connection,log,output,prototype,9,true)};
+        Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype),MailCases=await ReadMail(connection,log,output,prototype),MasteryHost=await ReadMasteryHost(connection,log,output,prototype),TobyHost=await ReadTobyHost(connection,log,output,prototype),LoadingLifecycle=await ReadLoadingLifecycle(connection,log,output,prototype),OrdinaryLife=await ReadOrdinaryLife(connection,log,output,prototype),RevivalRefill=await ReadRevivalRefill(connection,log,output,prototype),MultiMail=await ReadMultiMail(connection,log,output,prototype),DungeonFive=await ReadDungeonBase(connection,log,output,prototype,5,[0,1,2,3,4,1,6,5,7],50),DungeonSix=await ReadDungeonBase(connection,log,output,prototype,6,[0,1,3,4,2,4,5,6],63),DungeonSixLow=await ReadDungeonLow(connection,log,output,prototype,6),DungeonSeven=await ReadDungeonBase(connection,log,output,prototype,7,[0,1,2,1,3,4,5,6],52),DungeonSevenLow=await ReadDungeonLow(connection,log,output,prototype,7),DungeonEight=await ReadDungeonBase(connection,log,output,prototype,8,[0,1,2,1,3,4,5,6],61),DungeonEightLow=await ReadDungeonLow(connection,log,output,prototype,8),DungeonNine=await ReadDungeonBase(connection,log,output,prototype,9,[0,1,2,1,3,4,5,6],55),DungeonNineLow=await ReadDungeonLow(connection,log,output,prototype,9),DungeonNineFatigue=await ReadDungeonLow(connection,log,output,prototype,9,true)};
     }
 
     // Test-only observation: a nontransactional counter retains proof that the
@@ -189,6 +189,79 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
             }finally{Fault(false);Disconnect();}
         }
         Console.WriteLine("CSHARP_ORDINARY3_CARD_MAIL_RELOG_SOURCE_PASS families=2 actual-kills=64 document-failure=true confirm-failure=true repeated-card=true fresh-server-relog=true");return cases;
+    }
+
+    private static async Task<object> ReadRevivalRefill(string connection,FileLog log,string output,CharRow prototype){
+        var cases=new List<object>();
+        var rules=new long[]{42,7180,7181,10098140}.Select(item=>{var range=CharStore.CategoryRange(item);return new{Item=item,range.Start,range.End,Added=item switch{42 or 7180=>1,7181=>5,_=>0}};}).ToArray();
+        if(rules.Take(3).Any(r=>r.Start!=65||r.End!=120)||RepairCatalog.MaxDurability(1)!=0)throw new InvalidDataException("Original revival refill category/coin resource changed");
+        for(int variant=0;variant<4;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"revival-refill-{variant}"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var seed=NativeOrdinaryThreeCardClaimOracle.Seed(fixture.Store,prototype,1);var state=JsonNode.Parse(seed.StateJson)!.AsObject();
+            state["inventory"]=variant switch{
+                0=>new JsonArray(new JsonArray(1,1,1),new JsonArray(14,1,1),new JsonArray(3,7180,1),new JsonArray(65,42,2),new JsonArray(66,7181,1),new JsonArray(67,10098140,1),new JsonArray(68,42,1),new JsonArray(97,42,1),new JsonArray(363,3033,23)),
+                1=>new JsonArray(new JsonArray(1,1,int.MaxValue-1),new JsonArray(65,42,1),new JsonArray(66,7181,1)),
+                2=>new JsonArray(new JsonArray(1,8474,1),new JsonArray(65,42,1)),
+                _=>new JsonArray(new JsonArray(65,42,1))};
+            if(variant==0)state["inventory_locks"]=new JsonObject{{"68",false}};
+            seed=(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!.Invoke(fixture.Store,[seed,state.ToJsonString()])??throw new InvalidDataException("Original revival-refill seed rejected");
+            var origin=new{SelectedId=seed.Id,Rows=Roster(sql,seed.AccountId),World=World(sql),Revision=Revision(sql),Mailbox=Document(fixture.Store),DocumentRevision=Revision(sql,true)};
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());var stream=new LoadFaultStream();
+            GameSession NewSession()=>new(){Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            var session=NewSession();byte[] Select()=>BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==seed.Id)));
+            void Disconnect(){session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);}
+            void Restart(){Disconnect();stream.Dispose();stream=new LoadFaultStream();game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());session=NewSession();}
+            CharRow Row()=>Roster(sql,seed.AccountId).Single(r=>r.Id==seed.Id);
+            long Coins(CharRow row)=>CharStore.GetInventory(row).Where(e=>e.ItemId==1).Sum(e=>e.Count);
+            JsonElement View()=>JsonSerializer.SerializeToElement(new{Physical=Row(),Revision=Revision(sql),World=World(sql),DocumentRevision=Revision(sql,true),Mailbox=Document(fixture.Store),Phase=session.Phase,PlayerDead=session.PlayerDead,Coins=Coins(Row())});
+            var steps=new List<JsonElement>();
+            async Task<JsonElement> Step(string name,ushort op,byte[] body,bool fault=false,ushort? reject=null){
+                var before=View();stream.Reset();stream.Reject=reject;int attempts=0;string? error=null;
+                if(fault){BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");BoundarySql(sql,"CREATE TABLE card_boundary_attempts(marker INT NOT NULL) ENGINE=MyISAM");BoundaryFault(sql,true);}
+                try{await(Task)typeof(GameServer).GetMethod("DispatchAsync",Private)!.Invoke(game,[stream,session,"revival-refill-original",op,body])!;}catch(Exception e)when(fault||reject.HasValue){error=e.GetBaseException().GetType().Name;}
+                finally{if(fault){attempts=Attempts(sql);BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");}}
+                var step=JsonSerializer.SerializeToElement(new{Name=name,Opcode=op,Body=body,Before=before,After=View(),Frames=stream.Frames.ToArray(),SqlAttempts=attempts,Error=error,Rejected=stream.Rejected});steps.Add(step);
+                if(fault&&(attempts!=1||error!=null)||reject.HasValue&&(stream.Rejected!=1||error!="IOException"))throw new InvalidDataException("Original revival-refill fault boundary mismatch");
+                return step;
+            }
+            void NoWrite(JsonElement step){var before=step.GetProperty("Before");var after=step.GetProperty("After");if(before.GetProperty("Physical").GetRawText()!=after.GetProperty("Physical").GetRawText()||before.GetProperty("Revision").GetInt64()!=after.GetProperty("Revision").GetInt64()||before.GetProperty("DocumentRevision").GetInt64()!=after.GetProperty("DocumentRevision").GetInt64())throw new InvalidDataException("Original refused/repeated refill changed assets");}
+            async Task Deny(string name,byte[] body,bool feedback,bool fault=false){var step=await Step(name,30,body,fault);NoWrite(step);if(!stream.Frames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==30&&f.AsSpan(16).SequenceEqual(new byte[]{0,20,0}))||stream.Frames.Count(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==488)!=(feedback?2:0))throw new InvalidDataException("Original C30 refusal shape changed");}
+            async Task Gain(string name,ushort slot,uint amount,ushort? reject=null){
+                var before=Row();var item=CharStore.GetInventory(before).Single(i=>i.Slot==slot);
+                var step=await Step(name,30,BitConverter.GetBytes(slot),reject:reject);var after=Row();
+                if(Coins(after)!=Coins(before)+amount||CharStore.GetInventory(after).Where(i=>i.Slot==slot&&i.ItemId==item.ItemId).Sum(i=>i.Count)!=item.Count-1||!CharStore.GetInventory(after).Where(i=>i.ItemId==1).SequenceEqual(new[]{(1,1L,Coins(after))})||step.GetProperty("After").GetProperty("Revision").GetInt64()!=step.GetProperty("Before").GetProperty("Revision").GetInt64()+1||!stream.Frames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==30&&f.AsSpan(16).SequenceEqual(new byte[]{1,(byte)slot,(byte)(slot>>8),255,(byte)amount,0,0,0,0,0,0,0})))throw new InvalidDataException("Original C30 atomic coupon exchange mismatch");
+                if(reject.HasValue&&(stream.Frames.Count!=1||stream.Frames[0][0]!=1||BitConverter.ToUInt16(stream.Frames[0],1)!=30))throw new InvalidDataException("Original N14 failure must retain ACK30 and saved balance");
+            }
+            static byte[] Wrong(ushort slot,uint item,bool compact)=>compact?[..BitConverter.GetBytes(slot),..BitConverter.GetBytes(1234u),..BitConverter.GetBytes(item)]:[..BitConverter.GetBytes(slot),0,..BitConverter.GetBytes(1234u),..BitConverter.GetBytes(item),0,0,0,0];
+            try{
+                await Step("select",4,Select());await Step("town",1715,[]);
+                if(session.Phase!="Town")throw new InvalidDataException("Original revival refill actual Town not reached");
+                if(variant==0){
+                    await Deny("malformed",[65],false);
+                    foreach(bool compact in new[]{true,false}){var wrong=await Step("wrong-action",44,Wrong(65,42,compact));NoWrite(wrong);if(stream.Frames.Count(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==488)!=2)throw new InvalidDataException("Original C44 wrong action did not return original hint");}
+                    await Deny("unknown-quantity",BitConverter.GetBytes((ushort)67),true);await Deny("locked",BitConverter.GetBytes((ushort)68),true);await Deny("outside-capacity",BitConverter.GetBytes((ushort)97),true);
+                    await Gain("gain-42-first",65,1);await Gain("gain-42-second",65,1);await Deny("empty-repeat",BitConverter.GetBytes((ushort)65),true);
+                    NoWrite(await Step("late-wrong-action",44,Wrong(65,42,true)));
+                    await Deny("sql-rejected",BitConverter.GetBytes((ushort)3),true,true);await Gain("gain-7180",3,1);
+                    await Step("area",36,[38,0,0,0,1,194,1,234,0,5]);await Step("movement",35,[194,1,74,1,2,0,0]);await Step("gate",36,[38,0,0,0,2,44,1,250,0,5]);await Step("entry",16,[3,0,0,0,0]);await Deny("unready-dungeon",BitConverter.GetBytes((ushort)66),false);await Step("load",37,[]);
+                    NoWrite(await Step("death",40,new byte[6]));if(!session.PlayerDead)throw new InvalidDataException("Original dead refill fixture failed");
+                    await Gain("gain-7181-dungeon",66,5);if(!session.PlayerDead)throw new InvalidDataException("Original C30 must not revive by itself");
+                    long pre=Coins(Row());await Step("spend-real-C41",41,BitConverter.GetBytes((ushort)seed.Id));if(session.PlayerDead||Coins(Row())!=pre-1)throw new InvalidDataException("Original actual C41 must spend one newly redeemed coin");
+                    await Step("exit",42,[]);
+                }else if(variant==1){
+                    await Deny("overflow-five",BitConverter.GetBytes((ushort)66),true);await Gain("gain-at-max",65,1);await Deny("overflow-at-max",BitConverter.GetBytes((ushort)66),true);
+                }else if(variant==2){
+                    await Deny("reserved-slot-occupied",BitConverter.GetBytes((ushort)65),true);
+                }else{
+                    await Gain("gain-N14-send-fault",65,1,14);
+                }
+                long final=Coins(Row());Restart();await Step("restart-select",4,Select());if(Coins(Row())!=final)throw new InvalidDataException("Original re-login lost converted balance");
+                await Step("restart-town",1715,[]);if(variant==3)await Deny("stale-coupon-after-restart",BitConverter.GetBytes((ushort)65),true);
+                await Step("deselect",7,[]);await Deny("unselected",BitConverter.GetBytes((ushort)65),false);
+                cases.Add(new{Variant=variant,EntrySeed=origin,Steps=steps,Now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()});
+            }finally{BoundaryFault(sql,false);BoundarySql(sql,"DROP TABLE IF EXISTS card_boundary_attempts");Disconnect();stream.Dispose();}
+        }
+        Console.WriteLine("CSHARP_REVIVAL_REFILL_SOURCE_PASS cases=4 C30=42,7180,7181 undefined-retained=true wrong-C44=true atomic-exchange=true overflow-and-slot-guard=true SQL-retry=true real-C41=true N14-after-ACK30-fault=true relog=true");return new{Rules=rules,Cases=cases};
     }
 
     private static async Task<object> ReadOrdinaryLife(string connection,FileLog log,string output,CharRow prototype){

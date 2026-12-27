@@ -419,7 +419,8 @@ jobs:
               grep -F CSHARP_ORDINARY_DUNGEON9_FATIGUE_SOURCE_PASS "$evidence/source.log"
               grep -F CSHARP_ORDINARY_DUNGEON9_LOOT_SOURCE_PASS "$evidence/source.log"
               parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_life_revival_tcp ordinary-life-revival-tcp NATIVE_ORDINARY_LIFE_TCP_PASS CSHARP_ORDINARY_LIFE_SOURCE_PASS
-              test "$parity_count" = 31
+              parity ordinary3_card_dispatch_transaction host_tcp::actual_source_revival_refill_tcp revival-refill-tcp NATIVE_REVIVAL_REFILL_TCP_PASS CSHARP_REVIVAL_REFILL_SOURCE_PASS
+              test "$parity_count" = 32
               ;;
             *) exit 2 ;;
           esac

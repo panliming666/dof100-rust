@@ -4697,10 +4697,65 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     };
                     send(&mut writer, 1, 684, if allowed { &[1] } else { &[0, 1, 0] })?;
                 }
+                30 => {
+                    let owner = current_town_owner(&session, services)?;
+                    let outcome = crate::revival_refill::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &crate::revival_refill::Context {
+                            current_owner: owner,
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            retained_snapshot: session.owner_snapshot.as_ref(),
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                        },
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                        session.owner_snapshot = Some(saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: reply.class,
+                                opcode: reply.opcode,
+                            },
+                            &reply.body,
+                            reply.compressed,
+                        )?;
+                    }
+                }
                 44 => {
                     let owner = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
                     });
+                    if let Some(replies) = crate::revival_refill::wrong_action(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        owner,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        for reply in replies {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: reply.class,
+                                    opcode: reply.opcode,
+                                },
+                                &reply.body,
+                                reply.compressed,
+                            )?;
+                        }
+                        continue;
+                    }
                     let rename = crate::pet_rename::Context {
                         current_owner: owner,
                         phase: &session.room_runtime.phase,

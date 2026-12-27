@@ -1716,6 +1716,269 @@ mod host_tcp {
     }
 
     #[test]
+    #[ignore = "actual source C30 denominations/guard/SQL and send recovery, Town/Dungeon/C41 and no C44 double use; Actions only"]
+    fn actual_source_revival_refill_tcp() {
+        let source = source();
+        let game = &source["Game"];
+        let refill = &game["OrdinaryThreeCardNetwork"]["RevivalRefill"];
+        let rules = refill["Rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 4);
+        for (rule, (item, added)) in
+            rules
+                .iter()
+                .zip([(42, 1), (7180, 1), (7181, 5), (10098140, 0)])
+        {
+            assert_eq!(rule["Item"], item);
+            assert_eq!(rule["Added"], added);
+            if added > 0 {
+                assert_eq!(rule["Start"], 65);
+                assert_eq!(rule["End"], 120);
+            }
+        }
+        let families = refill["Cases"].as_array().unwrap();
+        assert_eq!(families.len(), 4);
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        let mut gained = 0;
+        let mut consumed = 0;
+        let mut denied = 0;
+        let mut sql_faults = 0;
+        let mut send_faults = 0;
+        for family in families {
+            let variant = family["Variant"].as_u64().unwrap();
+            let origin = &family["EntrySeed"];
+            let id = origin["SelectedId"].as_u64().unwrap() as u16;
+            let row = origin["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["Id"] == id)
+                .unwrap();
+            seed(
+                &mut db,
+                &account,
+                &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+            );
+            let now = family["Now"].as_u64().unwrap();
+            let steps = family["Steps"].as_array().unwrap();
+            let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
+            let start = || {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let pending = Arc::new(PendingLogins::default());
+                let auth = AuthService::new(store.clone(), pending.clone());
+                let host = NativeGameServer::start_with_clock(
+                    listener,
+                    store.clone(),
+                    pending,
+                    NativeGameConfig {
+                        public_address: Ipv4Addr::LOCALHOST,
+                        relay_port: 20181,
+                        roster_slots: 50,
+                    },
+                    Arc::new(Clock(AtomicU64::new(now))),
+                )
+                .unwrap();
+                let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+                (peer, host)
+            };
+            let frames_of = |step: &Value| {
+                step["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let assets = |actual: &CharacterRecord, step: &Value| {
+                let expected: CharacterRecord =
+                    serde_json::from_value(step["After"]["Physical"].clone()).unwrap();
+                let a = actual.state().unwrap();
+                let b = expected.state().unwrap();
+                for key in [
+                    "inventory",
+                    "inventory_locks",
+                    "unsealed",
+                    "durability",
+                    "equipment_craft",
+                    "change_ability",
+                    "gold",
+                    "dungeon_reward_receipts",
+                ] {
+                    assert_eq!(
+                        a[key], b[key],
+                        "refill variant {variant} {} {key}",
+                        step["Name"]
+                    );
+                }
+            };
+            let mut connection = Some(start());
+            let original_pool =
+                store.account_snapshot(&account.id).unwrap().globals["AccountFixedMaterials"]
+                    [&account.id]
+                    .clone();
+            if variant == 0 {
+                assert_eq!(
+                    original_pool["Counts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|v| v.as_i64().unwrap())
+                        .sum::<i64>(),
+                    23
+                );
+                assert!(
+                    read_row(&mut db, id).state().unwrap()["inventory"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|i| i[0] != 363)
+                );
+            }
+            for step in steps.iter().skip(1) {
+                let name = step["Name"].as_str().unwrap();
+                let op = step["Opcode"].as_u64().unwrap() as u16;
+                let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+                let expected = frames_of(step);
+                println!("revival refill {variant} {name}");
+                if name == "restart-select" {
+                    if let Some((peer, host)) = connection.take() {
+                        drop(peer);
+                        host.stop();
+                    }
+                    let before = read_row(&mut db, id);
+                    let doc = document(&mut db);
+                    connection = Some(start());
+                    let after = read_row(&mut db, id);
+                    assets(&after, step);
+                    assert_eq!(
+                        before.state().unwrap()["inventory"],
+                        after.state().unwrap()["inventory"]
+                    );
+                    assert_eq!(document(&mut db), doc);
+                    continue;
+                }
+                let before = read_row(&mut db, id);
+                let snap = store.account_snapshot(&account.id).unwrap();
+                let doc = document(&mut db);
+                let (peer, _) = connection.as_mut().unwrap();
+                if name == "gain-N14-send-fault" {
+                    assert_eq!(step["Rejected"], 1);
+                    assert_eq!(step["Error"], "IOException");
+                    assert_eq!(
+                        expected.iter().map(|p| packet_key(p)).collect::<Vec<_>>(),
+                        vec![(1, 30)]
+                    );
+                    peer.send(30, &body);
+                    let frame = peer.read();
+                    assert_eq!(packet_key(&frame), (1, 30));
+                    assert_eq!(&frame[16..], require(&expected, 1, 30));
+                    peer.stream.shutdown(std::net::Shutdown::Both).unwrap();
+                    let (peer, host) = connection.take().unwrap();
+                    drop(peer);
+                    host.stop();
+                    let after = read_row(&mut db, id);
+                    assets(&after, step);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        snap.revision + 1
+                    );
+                    assert_eq!(document(&mut db), doc);
+                    send_faults += 1;
+                    gained += 1;
+                    continue;
+                }
+                let frames = if name == "sql-rejected" {
+                    let mut probe = IdleProbe::new();
+                    probe.enable();
+                    let frames = peer.command(op, &body);
+                    assert_eq!(probe.attempts(), 1);
+                    assert_eq!(step["SqlAttempts"], 1);
+                    drop(probe);
+                    sql_faults += 1;
+                    frames
+                } else {
+                    peer.command(op, &body)
+                };
+                let after = read_row(&mut db, id);
+                if matches!(op, 30 | 41 | 44 | 40) {
+                    assert_eq!(
+                        frames
+                            .iter()
+                            .map(|f| (packet_key(f), &f[16..]))
+                            .collect::<Vec<_>>(),
+                        expected
+                            .iter()
+                            .map(|f| (packet_key(f), &f[16..]))
+                            .collect::<Vec<_>>(),
+                        "{variant}:{name}"
+                    );
+                    assets(&after, step);
+                    let changes = step["After"]["Revision"].as_i64().unwrap()
+                        - step["Before"]["Revision"].as_i64().unwrap();
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision - snap.revision,
+                        changes
+                    );
+                    assert_eq!(document(&mut db), doc);
+                    if changes == 0 {
+                        assert_eq!(before, after);
+                    }
+                    if op == 30 {
+                        if require(&frames, 1, 30)[0] == 1 {
+                            let ack = require(&frames, 1, 30);
+                            let add = u32::from_le_bytes(ack[4..8].try_into().unwrap());
+                            assert!(matches!(add, 1 | 5));
+                            assert_eq!(
+                                item_count(&after, 1) - item_count(&before, 1),
+                                i64::from(add)
+                            );
+                            gained += add;
+                        } else {
+                            denied += 1;
+                        }
+                    } else if op == 41 {
+                        assert_eq!(item_count(&before, 1) - item_count(&after, 1), 1);
+                        consumed += 1;
+                    }
+                    if variant == 0 {
+                        assert_eq!(
+                            store.account_snapshot(&account.id).unwrap().globals["AccountFixedMaterials"]
+                                [&account.id],
+                            original_pool
+                        );
+                        assert!(
+                            after.state().unwrap()["inventory"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .all(|i| i[0] != 363)
+                        );
+                    }
+                } else if op == 16 {
+                    assert_eq!(require(&frames, 1, 16), require(&expected, 1, 16));
+                } else if op == 42 {
+                    assert_eq!(require(&frames, 1, 42), require(&expected, 1, 42));
+                    assert_eq!(require(&frames, 0, 23), require(&expected, 0, 23));
+                }
+            }
+            let (peer, host) = connection.take().unwrap();
+            drop(peer);
+            host.stop();
+        }
+        assert_eq!(gained, 10);
+        assert_eq!(consumed, 1);
+        assert_eq!(sql_faults, 1);
+        assert_eq!(send_faults, 1);
+        assert!(denied >= 12);
+        println!(
+            "NATIVE_REVIVAL_REFILL_TCP_PASS cases=4 C30=42,7180,7181 coins-credit={gained} real-C41-spent={consumed} wrong-C44=true no-undefined-amount=true overflow-and-slot-guard=true SQL-retry=true source-N14-fault-real-close-after-ACK30=true relog=true"
+        );
+    }
+
+    #[test]
     #[ignore = "original ordinary life C40/C41: source legal and rejected real TCP/MySQL, split coins and fixed pool, free boss revival; Actions only"]
     fn actual_source_ordinary_life_revival_tcp() {
         let source = source();

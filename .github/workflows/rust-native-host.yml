@@ -238,6 +238,8 @@ jobs:
           require_marker CSHARP_ORDINARY_DUNGEON9_LOOT_SOURCE_PASS artifacts/auth/source.log
           parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_life_revival_tcp ordinary-life-revival-tcp NATIVE_ORDINARY_LIFE_TCP_PASS
           require_marker CSHARP_ORDINARY_LIFE_SOURCE_PASS artifacts/auth/source.log
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_revival_refill_tcp revival-refill-tcp NATIVE_REVIVAL_REFILL_TCP_PASS
+          require_marker CSHARP_REVIVAL_REFILL_SOURCE_PASS artifacts/auth/source.log
           parity ordinary3_session_transaction actual_csharp_ordinary_three_original_transport_failures_keep_each_prior_save ordinary3-publish-transaction NATIVE_ORDINARY3_PUBLISH_TRANSACTION_PASS
           parity ordinary3_session_transaction actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_new_grant ordinary3-receipt-transaction NATIVE_ORDINARY3_RECEIPT_TRANSACTION_PASS
           require_marker CSHARP_ORDINARY3_PUBLISH_SOURCE_PASS artifacts/auth/source.log
