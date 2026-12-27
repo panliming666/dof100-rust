@@ -141,6 +141,33 @@ impl NativeMysqlStore {
         })
     }
 
+    /// Source regular C34's selected character + exact colorless cube delta
+    /// in one world CAS. Cera is still reconciled without a Cera delta.
+    pub(crate) fn save_native_quest_cube_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        quest: u32,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|r| r.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if source_cera(before)? != source_cera(next)? {
+            return Err(StoreError::InvalidRecord);
+        }
+        let globals = crate::quest_shared_cube::updated_globals(expected, &next.account_id, quest)?
+            .ok_or(StoreError::InvalidRecord)?;
+        let result =
+            self.save_native_world_stage_inner(expected, before, next, &globals, true, true)?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     fn save_native_world_stage_inner(
         &self,
         expected: &NativeAccountSnapshot,

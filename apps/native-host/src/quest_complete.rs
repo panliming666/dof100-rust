@@ -2,6 +2,7 @@
 //! profession, pet, shared-account or max-level completion.
 use crate::{
     quest_progress::{NativeQuestProgressCatalog, NativeQuestProgressView},
+    quest_shared_cube as shared,
     quests::{NativeQuestCatalog, accepted_ids, ids},
     store::{
         CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
@@ -51,6 +52,23 @@ fn catalog() -> Result<&'static Rewards, StoreError> {
         .map_err(|_| invalid())?;
         if data.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
             || data.quests.len() != 112
+        {
+            return Err(invalid());
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+fn shared_catalog() -> Result<&'static Rewards, StoreError> {
+    static DATA: OnceLock<Result<Rewards, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let data: Rewards = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/quest-complete-shared-cubes.json"
+        ))
+        .map_err(|_| invalid())?;
+        if data.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+            || data.quests.keys().copied().collect::<Vec<_>>() != [3181, 3182, 3209]
         {
             return Err(invalid());
         }
@@ -219,7 +237,25 @@ fn plan(
     now: i64,
     missing_equipment: &mut usize,
 ) -> Result<Option<Candidate>, StoreError> {
-    let data = catalog()?;
+    let is_shared = shared::delta(id).is_some();
+    let data = if is_shared {
+        shared_catalog()?
+    } else {
+        catalog()?
+    };
+    let globals = if is_shared {
+        let Some(globals) = shared::updated_globals(snapshot, &row.account_id, id)? else {
+            return Ok(None);
+        };
+        Some(globals)
+    } else {
+        None
+    };
+    let logical = if is_shared {
+        crate::selection_switch::source_selected_runtime(snapshot, row)?
+    } else {
+        row.clone()
+    };
     let quests = NativeQuestCatalog::pinned()?;
     let progress = NativeQuestProgressCatalog::pinned()?;
     if row.level >= 100
@@ -239,7 +275,7 @@ fn plan(
     {
         return Ok(None);
     }
-    let state = row.state()?;
+    let state = logical.state()?;
     if state.get("blade_song").is_some_and(|v| !v.is_null()) {
         return Ok(None);
     }
@@ -304,7 +340,9 @@ fn plan(
             if bag[index].1 != item || crate::tutorial_flags::locked(&state, bag[index].0) {
                 continue;
             }
-            if (363..=374).contains(&bag[index].0) {
+            if (363..=374).contains(&bag[index].0)
+                && !(is_shared && item == shared::ITEM && bag[index].0 == shared::SLOT)
+            {
                 return Ok(None);
             }
             let used = bag[index].2.min(owed);
@@ -336,7 +374,12 @@ fn plan(
         }
     }
     for (index, &(item, count)) in award.items.iter().enumerate() {
-        if !place(data, progress, &state, &mut bag, item, count)? {
+        let placed = if is_shared && item == shared::ITEM {
+            shared::reward_cube(&state, &mut bag, count)
+        } else {
+            place(data, progress, &state, &mut bag, item, count)?
+        };
+        if !placed {
             let gear = |item: i64| {
                 data.item_cats.get(&item) == Some(&1)
                     || progress.reward_equipment(item as u32).0 >= 0
@@ -355,14 +398,14 @@ fn plan(
         }
     }
     if !costs.is_empty() || !award.items.is_empty() {
-        if bag.iter().any(|b| (363..=374).contains(&b.0)) {
+        if !is_shared && bag.iter().any(|b| (363..=374).contains(&b.0)) {
             return Ok(None);
         }
         if award.items.is_empty() {
             next = crate::period_inventory::write_remaining_inventory(&next, &bag, now)?;
         } else {
             let Some(received) =
-                crate::tutorial_flags::write_received_untimed(row, next, &bag, now, |item| {
+                crate::tutorial_flags::write_received_untimed(&logical, next, &bag, now, |item| {
                     data.item_cats
                         .contains_key(&item)
                         .then(|| crate::repair_catalog::max_durability(item as u32).ok())
@@ -416,7 +459,11 @@ fn plan(
     if candidate.level >= 100 {
         return Ok(None);
     }
-    candidate = crate::selection_switch::commit_projection(snapshot, row, &candidate, now)?;
+    candidate = if let Some(globals) = globals.as_ref() {
+        shared::physical_after(row, &candidate, snapshot, globals, now)?
+    } else {
+        crate::selection_switch::commit_projection(snapshot, row, &candidate, now)?
+    };
     Ok(Some(Candidate {
         next: candidate,
         exp: award.exp,
@@ -429,6 +476,8 @@ pub struct FinishResult {
     pub exp: u32,
     pub missing_equipment: usize,
     pub failure_code: u8,
+    pub shared_before: Option<(NativeAccountSnapshot, CharacterRecord)>,
+    pub feedback: Option<String>,
 }
 pub fn execute(
     store: &NativeMysqlStore,
@@ -439,12 +488,49 @@ pub fn execute(
     body: &[u8],
     now: i64,
 ) -> Result<FinishResult, StoreError> {
+    execute_scoped(
+        store,
+        FinishScope {
+            row,
+            account,
+            current,
+            phase,
+            body,
+            now,
+            selected_snapshot: None,
+        },
+    )
+}
+pub struct FinishScope<'a> {
+    pub row: Option<&'a CharacterRecord>,
+    pub account: Option<&'a str>,
+    pub current: bool,
+    pub phase: &'a str,
+    pub body: &'a [u8],
+    pub now: i64,
+    pub selected_snapshot: Option<&'a NativeAccountSnapshot>,
+}
+pub fn execute_scoped(
+    store: &NativeMysqlStore,
+    scope: FinishScope<'_>,
+) -> Result<FinishResult, StoreError> {
+    let FinishScope {
+        row,
+        account,
+        current,
+        phase,
+        body,
+        now,
+        selected_snapshot,
+    } = scope;
     let fail = || FinishResult {
         saved: None,
         quest: 0,
         exp: 0,
         missing_equipment: 0,
         failure_code: 7,
+        shared_before: None,
+        feedback: None,
     };
     if row.is_some() && (!current || row.is_some_and(|r| Some(r.account_id.as_str()) != account)) {
         return Ok(FinishResult {
@@ -462,15 +548,30 @@ pub fn execute(
     let choice = body.get(4..6).map_or(u16::MAX, |v| {
         u16::from_le_bytes(v.try_into().expect("two bytes"))
     });
+    let is_shared = shared::delta(id).is_some();
+    let feedback = if is_shared {
+        let Some(scope) = selected_snapshot else {
+            return Ok(fail());
+        };
+        shared::feedback(id, row, scope, now).ok().flatten()
+    } else {
+        None
+    };
     let mut missing_equipment = 0;
     let attempt = (|| {
         let snapshot = store.account_snapshot(account)?;
-        if !snapshot.characters.iter().any(|r| r == row) {
-            return Err(StoreError::RevisionConflict);
-        }
+        let physical = if is_shared {
+            let scope = selected_snapshot.ok_or(StoreError::RevisionConflict)?;
+            shared::physical_selected(scope, &snapshot, row)?
+        } else {
+            if !snapshot.characters.iter().any(|r| r == row) {
+                return Err(StoreError::RevisionConflict);
+            }
+            row.clone()
+        };
         let Some(candidate) = plan(
             &snapshot,
-            row,
+            &physical,
             id,
             choice,
             phase,
@@ -480,13 +581,19 @@ pub fn execute(
         else {
             return Ok(None);
         };
-        let saved = store.save_native_character_no_cera_delta_stage(&snapshot, &candidate.next)?;
+        let saved = if is_shared {
+            store.save_native_quest_cube_stage(&snapshot, &candidate.next, id)?
+        } else {
+            store.save_native_character_no_cera_delta_stage(&snapshot, &candidate.next)?
+        };
         Ok(Some(FinishResult {
             saved: Some(saved),
             quest: id,
             exp: candidate.exp,
             missing_equipment: 0,
             failure_code: 7,
+            shared_before: is_shared.then_some((snapshot, physical)),
+            feedback: None,
         }))
     })();
     match attempt {
@@ -494,9 +601,13 @@ pub fn execute(
         Ok(None) => Ok(FinishResult {
             quest: id,
             missing_equipment,
+            feedback,
             ..fail()
         }),
-        Err(StoreError::Unavailable | StoreError::RevisionConflict) => Ok(fail()),
+        Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
+            Ok(FinishResult { feedback, ..fail() })
+        }
+        Err(StoreError::InvalidRecord) if is_shared => Ok(FinishResult { feedback, ..fail() }),
         Err(error) => Err(error),
     }
 }
@@ -508,6 +619,17 @@ pub fn packets(
     exp: u32,
     now: i64,
 ) -> Result<Vec<EntryPacket>, StoreError> {
+    packets_with_pool(before, snapshot, row, quest, exp, now, None)
+}
+pub fn packets_with_pool(
+    before: &CharacterRecord,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    quest: u32,
+    exp: u32,
+    now: i64,
+    prior_snapshot: Option<&NativeAccountSnapshot>,
+) -> Result<Vec<EntryPacket>, StoreError> {
     let packet = |class, opcode, body, compressed| EntryPacket {
         class,
         opcode,
@@ -515,8 +637,18 @@ pub fn packets(
         compressed,
     };
     let mut result = Vec::new();
-    let old = crate::inventory::rows_at(&before.state()?, now)?;
-    let state = row.state()?;
+    let prior = if let Some(prior) = prior_snapshot {
+        crate::selection_switch::source_selected_runtime(prior, before)?
+    } else {
+        before.clone()
+    };
+    let after = if prior_snapshot.is_some() {
+        crate::selection_switch::source_selected_runtime(snapshot, row)?
+    } else {
+        row.clone()
+    };
+    let old = crate::inventory::rows_at(&prior.state()?, now)?;
+    let state = after.state()?;
     let bag = crate::inventory::rows_at(&state, now)?;
     let slots = old
         .iter()
@@ -623,6 +755,9 @@ pub fn failure_packets(result: &FinishResult) -> Result<Vec<EntryPacket>, StoreE
             ),
             true,
         )?;
+    }
+    if let Some(feedback) = result.feedback.as_ref() {
+        crate::mailbox_commands::activity(&mut packets, feedback, true)?;
     }
     Ok(packets)
 }

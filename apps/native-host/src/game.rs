@@ -1839,27 +1839,43 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     } else {
                         false
                     };
-                    let result = crate::quest_complete::execute(
+                    let result = crate::quest_complete::execute_scoped(
                         &services.store,
-                        session.selected.as_ref(),
-                        session.account.as_deref(),
-                        current,
-                        &session.room_runtime.phase,
-                        &packet.body,
-                        (now / 1000) as i64,
+                        crate::quest_complete::FinishScope {
+                            row: session.selected.as_ref(),
+                            account: session.account.as_deref(),
+                            current,
+                            phase: &session.room_runtime.phase,
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                            selected_snapshot: session.owner_snapshot.as_ref(),
+                        },
                     )
                     .map_err(db)?;
                     if let Some(saved) = result.saved {
                         let before = session.selected.as_ref().expect("completed selected owner");
-                        let packets = crate::quest_complete::packets(
-                            before,
-                            &saved.snapshot,
-                            &saved.character,
-                            result.quest,
-                            result.exp,
-                            (now / 1000) as i64,
-                        )
-                        .map_err(db)?;
+                        let packets =
+                            if let Some((prior, physical)) = result.shared_before.as_ref() {
+                                crate::quest_complete::packets_with_pool(
+                                    physical,
+                                    &saved.snapshot,
+                                    &saved.character,
+                                    result.quest,
+                                    result.exp,
+                                    (now / 1000) as i64,
+                                    Some(prior),
+                                )
+                            } else {
+                                crate::quest_complete::packets(
+                                    before,
+                                    &saved.snapshot,
+                                    &saved.character,
+                                    result.quest,
+                                    result.exp,
+                                    (now / 1000) as i64,
+                                )
+                            }
+                            .map_err(db)?;
                         session.room_runtime.accepted_quests =
                             crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
                                 .map_err(db)?;

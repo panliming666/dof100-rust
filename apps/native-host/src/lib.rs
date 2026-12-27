@@ -56,6 +56,7 @@ pub mod premium_state;
 pub mod quest_accept;
 pub mod quest_complete;
 pub mod quest_progress;
+mod quest_shared_cube;
 pub mod quests;
 mod repair_catalog;
 pub mod room_loading;
