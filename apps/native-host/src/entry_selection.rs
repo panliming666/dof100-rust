@@ -14,6 +14,17 @@ pub struct OrdinarySelectionBodies {
     pub area23: Vec<u8>,
     pub self24: Vec<u8>,
 }
+/// Original packet getters normalize fatigue transiently even when its earlier
+/// persistent daily write failed. Other fields continue to use the saved row.
+pub(crate) fn source_getter_selection_bodies(
+    row: &CharacterRecord,
+    now: i64,
+    legacy_room: bool,
+) -> Result<OrdinarySelectionBodies, StoreError> {
+    let mut view = row.clone();
+    view.state_json = crate::daily_fatigue::normalize_fatigue(&row.state()?, now)?.to_string();
+    ordinary_selection_bodies(&view, now, legacy_room)
+}
 pub fn ordinary_selection_bodies(
     row: &CharacterRecord,
     now: i64,

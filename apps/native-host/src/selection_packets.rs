@@ -6,7 +6,7 @@ use crate::{
     character_options::character_options,
     entry_actor::{ActorContext, detailed_actor, scene_actor},
     entry_dungeons::ozma_draft_body,
-    entry_selection::ordinary_selection_bodies,
+    entry_selection::source_getter_selection_bodies,
     entry_static::{TownLiteral, channel1_body},
     guild::{GuildRuntime, NativeGuildEntry},
     inventory::arad_inventory_body,
@@ -16,7 +16,7 @@ use crate::{
     quests::{NativeQuestCatalog, QuestEnvironment},
     skills::{NativeTpCatalog, skill19_body},
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
-    town_entry::{EntryPacket, ordinary_entry_packets_with_switch_guild},
+    town_entry::{EntryPacket, source_entry_packets_with_switch_guild},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::BTreeSet;
@@ -101,13 +101,10 @@ pub fn select_ack(
     context: SelectionPacketContext,
 ) -> Result<Vec<EntryPacket>, StoreError> {
     crate::town_entry::validate_ordinary_entry_character_with_switch(row)?;
-    let mut view = row.clone();
-    let state = crate::daily_fatigue::normalize_fatigue(&row.state()?, context.now)?;
-    view.state_json = state.to_string();
     Ok(vec![EntryPacket {
         class: 1,
         opcode: 4,
-        body: ordinary_selection_bodies(&view, context.now, context.legacy_room)?.reply4,
+        body: source_getter_selection_bodies(row, context.now, context.legacy_room)?.reply4,
         compressed: false,
     }])
 }
@@ -185,7 +182,7 @@ pub fn select_burst(
     out.push(packet(99, mailbox.before.to_le_bytes().to_vec()));
     out.push(packet(
         36,
-        ordinary_selection_bodies(row, context.now, context.legacy_room)?
+        source_getter_selection_bodies(row, context.now, context.legacy_room)?
             .fatigue36
             .to_vec(),
     ));
@@ -252,7 +249,7 @@ pub fn town_area(
     context: SelectionPacketContext,
 ) -> Result<Vec<EntryPacket>, StoreError> {
     checked(view)?;
-    let location = ordinary_selection_bodies(view.row, context.now, context.legacy_room)?;
+    let location = source_getter_selection_bodies(view.row, context.now, context.legacy_room)?;
     Ok(vec![
         packet(23, location.area23),
         packet(24, location.self24),
@@ -332,7 +329,7 @@ pub fn after_mail(
     mailbox: &TownMailbox,
 ) -> Result<Vec<EntryPacket>, StoreError> {
     let entry = guild(view, context)?;
-    let full = ordinary_entry_packets_with_switch_guild(
+    let full = source_entry_packets_with_switch_guild(
         view.snapshot,
         view.row,
         context.now,

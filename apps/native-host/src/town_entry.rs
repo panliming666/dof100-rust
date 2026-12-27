@@ -290,6 +290,45 @@ pub(crate) fn ordinary_entry_packets_with_switch_guild(
     mailbox: &TownMailbox,
     guild: NativeGuildEntry,
 ) -> Result<Vec<EntryPacket>, StoreError> {
+    switch_guild_packets(
+        snapshot,
+        row,
+        now,
+        (legacy_room, account_options_due),
+        mailbox,
+        guild,
+        false,
+    )
+}
+pub(crate) fn source_entry_packets_with_switch_guild(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+    legacy_room: bool,
+    account_options_due: bool,
+    mailbox: &TownMailbox,
+    guild: NativeGuildEntry,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    switch_guild_packets(
+        snapshot,
+        row,
+        now,
+        (legacy_room, account_options_due),
+        mailbox,
+        guild,
+        true,
+    )
+}
+fn switch_guild_packets(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+    flags: (bool, bool),
+    mailbox: &TownMailbox,
+    guild: NativeGuildEntry,
+    source_getters: bool,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let (legacy_room, account_options_due) = flags;
     validate_ordinary_entry_character_with_switch(row)?;
     if row.account_id != snapshot.account.id
         || !snapshot.characters.iter().any(|stored| stored == row)
@@ -314,14 +353,14 @@ pub(crate) fn ordinary_entry_packets_with_switch_guild(
             *stored = view.clone();
         }
     }
-    let mut out = ordinary_entry_packets_with_guild(
+    let mut out = guild_packets(
         &projected,
         &view,
         now,
-        legacy_room,
-        account_options_due,
+        (legacy_room, account_options_due),
         mailbox,
         guild,
+        source_getters,
     )?;
     let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?;
     let loadout = crate::skill_switch_projection::active_switch(row, now, premium.active(22, now))?;
@@ -360,6 +399,26 @@ pub(crate) fn ordinary_entry_packets_with_guild(
     mailbox: &TownMailbox,
     guild: NativeGuildEntry,
 ) -> Result<Vec<EntryPacket>, StoreError> {
+    guild_packets(
+        snapshot,
+        row,
+        now,
+        (legacy_room, account_options_due),
+        mailbox,
+        guild,
+        false,
+    )
+}
+fn guild_packets(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+    flags: (bool, bool),
+    mailbox: &TownMailbox,
+    guild: NativeGuildEntry,
+    source_getters: bool,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let (legacy_room, account_options_due) = flags;
     validate_ordinary_entry_character(row)?;
     pristine_account(snapshot)?;
     if row.account_id != snapshot.account.id || !snapshot.characters.iter().any(|r| r == row) {
@@ -394,7 +453,11 @@ pub(crate) fn ordinary_entry_packets_with_guild(
         region: 0,
     }
     .initial_notifications(catalog)?;
-    let location = ordinary_selection_bodies(row, now, legacy_room)?;
+    let location = if source_getters {
+        crate::entry_selection::source_getter_selection_bodies(row, now, legacy_room)?
+    } else {
+        ordinary_selection_bodies(row, now, legacy_room)?
+    };
     let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &snapshot.account.id)?;
     let context = ActorContext {
         region: 99,
