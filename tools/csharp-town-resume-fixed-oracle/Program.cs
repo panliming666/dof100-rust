@@ -277,7 +277,7 @@ try{
         object? lateProof=null;
         if(owner=="held"){
             var old=Capture();var first=await c.Exchange(35,late);var second=await c.Exchange(36,lateArea);var peer=await watcher.Probe();var unchanged=Capture();
-            if(first.Length!=0||second.Length!=0||peer.Any(f=>Opcode(f)==22)||old.Revision!=unchanged.Revision||s.X!=1050||s.Y!=494||s.Town!=54||s.Area!=1)throw new InvalidDataException("Original late room movement was not suppressed");
+            if(first.Length!=0||!second.Select(Opcode).SequenceEqual(new ushort[]{2,2,24})||peer.Any(f=>Opcode(f)==22)||old.Revision!=unchanged.Revision||s.X!=1050||s.Y!=494||s.Town!=54||s.Area!=1)throw new InvalidDataException("Original late room movement was not suppressed");
             var valid=Walk(1060,494);var validOrigin=await c.Exchange(35,valid);var validPeer=(await watcher.Probe()).Where(f=>Opcode(f)==22).ToArray();
             if(validPeer.Length!=1||s.X!=1060||s.Y!=494||Capture().Revision!=unchanged.Revision)throw new InvalidDataException("Original legal public movement control");
             lateProof=new{Before=old,After=unchanged,Body35=late,Body36=lateArea,Frames35=first,Frames36=second,Peer=peer,Valid=valid,ValidOrigin=validOrigin,ValidPeer=validPeer};

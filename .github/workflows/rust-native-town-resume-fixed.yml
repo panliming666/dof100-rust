@@ -253,7 +253,7 @@ jobs:
                   assert [op(f) for f in payloads(e['Frames'])]==[23,24] and not any(op(f) in (23,24) for f in payloads(e['Start']))
                   assert any(op(f)==2 for f in payloads(e['Observer']))
                   if owner=='held':
-                      x=e['Late'];assert x['Before']==x['After'] and not x['Frames35'] and not x['Frames36'] and not any(op(f)==22 for f in payloads(x['Peer']))
+                      x=e['Late'];assert x['Before']==x['After'] and not x['Frames35'] and [op(f) for f in payloads(x['Frames36'])]==[2,2,24] and not any(op(f)==22 for f in payloads(x['Peer']))
                       assert [op(f) for f in payloads(x['ValidPeer'])]==[22]
                       assert payloads(x['ValidPeer'])[0][1][:2]==struct.pack('<H',id)
                   else:assert e['Late'] is None
