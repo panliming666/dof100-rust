@@ -85,7 +85,8 @@ fn import(
         params! {"revision"=>revision,"globals"=>globals.to_string()},
     )
     .unwrap();
-    for (key, payload) in [("journey-unrelated-document", json!({"foreign":[3,2,1]}))] {
+    {
+        let (key, payload) = ("journey-unrelated-document", json!({"foreign":[3,2,1]}));
         sql.exec_drop(
             "INSERT INTO cn100_documents(document_key,revision,payload) VALUES(:key,7,:payload)",
             params! {"key"=>key,"payload"=>payload.to_string()},
