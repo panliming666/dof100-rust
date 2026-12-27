@@ -164,7 +164,7 @@ fn relation(npc: i32, entry: &Value, today: i32) -> Option<Vec<u8>> {
 pub fn body(row: &CharacterRecord, now: i64) -> Result<Vec<u8>, StoreError> {
     let root = row.state()?;
     let today = crate::journey::service_day(now)?;
-    let mut out = vec![0];
+    let mut out = vec![0u8];
     if let Some(records) = root.get("npc_favor_cn").and_then(Value::as_object) {
         // serde_json preserve_order retains the stored JSON object insertion
         // order, just as JsonObject's source enumeration does.
