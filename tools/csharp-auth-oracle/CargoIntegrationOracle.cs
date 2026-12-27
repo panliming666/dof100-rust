@@ -19,7 +19,6 @@ internal static class NativeCargoIntegrationOracle
         state["inventory"]=JsonSerializer.SerializeToNode(items.Select((item,index)=>new long[]{65+index,item,index+1}).Append([177,1065,5]).ToArray());
         string[] fields=["spirit_stone_inventory_week","raid_ticket_inventory_week","pc_room_inventory_day","special_item_inventory_week","monday_shop_inventory_week","cash_item_inventory_month"];
         string[] methods=["DungeonCountsWeek","RaidTicketWeek","FatigueDay","DungeonCountsWeek","ShopWeek","CashShopMonth"];
-        if(variant==0)state["adventure_item_expiry"]=new JsonArray("legacy damaged receipt");
         if(variant!=0){
             var at=variant is 1 or 7?now.AddMonths(-3):variant==3?now.AddMonths(3):now;
             for(int i=0;i<fields.Length;i++)state[fields[i]]=variant==4?(i==5?"000000":"00000000"):variant==5?(i==5?"200101":"20010101"):Stamp(methods[i],at);

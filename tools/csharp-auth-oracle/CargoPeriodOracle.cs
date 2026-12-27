@@ -116,7 +116,15 @@ internal static class NativeCargoPeriodOracle
                 expiryCases.Add(new{Name=$"expiry-{item}-{cargo}-{slot}-{variant}",State=JsonSerializer.SerializeToElement(state),Item=item,Slot=slot,Cargo=cargo,Now=expiryNow,Visible=!eligible||!expired});
             }
         }
-        Console.WriteLine($"CSHARP_CARGO_PERIOD_SOURCE_PASS rules={itemRules.Length} calendars={calendarCases.Count} visibility={visibilityCases.Count} expiry={expiryCases.Count} families=complete json=element,node boundary=CN06");
-        return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",ItemRules=itemRules,CalendarCases=calendarCases,VisibilityCases=visibilityCases,ExpiryCases=expiryCases};
+        var authority=new List<object>();
+        foreach(string field in new[]{"equipment_lock","inventory_locks","sort_lock","unsealed","durability","equipment_craft","change_ability","adventure_item_expiry"})
+            foreach(string raw in new[]{"null","{}","[]","\"damaged\"","true","0","{\"363\":null}","{\" +363 \":null}","{\"000363\":null}","{\"-363\":null}","{\"9\":null}"}){
+                var state=new JsonObject{["inventory"]=new JsonArray(),[field]=JsonNode.Parse(raw)};
+                object?[] args=[new CharRow(0,"period-source",0,"审计",100,9,state.ToJsonString()),null,null];
+                bool readable=(bool)typeof(CharStore).GetMethod("ReadFixedRows",Static)!.Invoke(null,args)!;
+                authority.Add(new{State=state,Readable=readable,Reason=args[2]});
+            }
+        Console.WriteLine($"CSHARP_CARGO_PERIOD_SOURCE_PASS rules={itemRules.Length} calendars={calendarCases.Count} visibility={visibilityCases.Count} expiry={expiryCases.Count} authority={authority.Count} families=complete json=element,node boundary=CN06");
+        return new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",ItemRules=itemRules,CalendarCases=calendarCases,VisibilityCases=visibilityCases,ExpiryCases=expiryCases,AuthorityCases=authority};
     }
 }

@@ -127,6 +127,32 @@ fn shared_index(item: i64) -> Option<usize> {
         .iter()
         .position(|kind| i64::from(kind.item()) == item)
 }
+/// Original shared-material authority audit, distinct from item visibility.
+/// A damaged expiry reader keeps an item, but cannot authorize a world write.
+pub fn validate_fixed_slot_metadata(state: &Value) -> Result<(), StoreError> {
+    for field in [
+        "equipment_lock",
+        "inventory_locks",
+        "sort_lock",
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+        "adventure_item_expiry",
+    ] {
+        if let Some(value) = state.get(field).filter(|v| !v.is_null()) {
+            let map = value.as_object().ok_or_else(invalid)?;
+            if map.keys().any(|k| {
+                !k.is_empty()
+                    && k.bytes().all(|b| b.is_ascii_digit())
+                    && k.parse::<u16>().is_ok_and(|v| (363..=374).contains(&v))
+            }) {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(())
+}
 fn projected_inventory(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -163,31 +189,7 @@ fn projected_inventory(
     {
         return Err(invalid());
     }
-    for field in [
-        "equipment_lock",
-        "inventory_locks",
-        "sort_lock",
-        "unsealed",
-        "durability",
-        "equipment_craft",
-        "change_ability",
-        "adventure_item_expiry",
-    ] {
-        if let Some(value) = state.get(field).filter(|v| !v.is_null()) {
-            let Some(map) = value.as_object() else {
-                if field == "adventure_item_expiry" {
-                    continue;
-                }
-                return Err(invalid());
-            };
-            if map
-                .keys()
-                .any(|k| k.parse::<u16>().is_ok_and(|v| (363..=374).contains(&v)))
-            {
-                return Err(invalid());
-            }
-        }
-    }
+    validate_fixed_slot_metadata(&state)?;
     for (index, count) in counts.iter().enumerate() {
         let count = count
             .as_i64()

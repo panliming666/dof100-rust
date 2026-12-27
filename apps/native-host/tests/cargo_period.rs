@@ -68,6 +68,16 @@ fn actual_csharp_inventory_period_and_expiration_readers() {
             );
         }
     }
+    let authority = data["AuthorityCases"].as_array().unwrap();
+    assert_eq!(authority.len(), 88);
+    for case in authority {
+        assert_eq!(
+            dof100_native_host::inventory::validate_fixed_slot_metadata(&case["State"]).is_ok(),
+            case["Readable"].as_bool().unwrap(),
+            "original shared-material authority audit {}",
+            case["State"]
+        );
+    }
     println!(
         "NATIVE_CARGO_PERIOD_CSHARP_PASS rules={} calendars={} visibility={} expiry={} families=complete json=element,node boundary=CN06",
         rules.len(),
