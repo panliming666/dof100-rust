@@ -158,6 +158,9 @@ impl RoomRuntime {
         next.pending_story_object = None;
         next.settlement_started = false;
         next.phase = "CharacterList".to_owned();
+        // C7 finishes with SendRosterAsync -> PublishPrivilegeRosterAsync,
+        // which clears this connection-local entry before publishing N1631.
+        next.privilege_buff_entry = 0;
         *self = next;
         Ok(())
     }
