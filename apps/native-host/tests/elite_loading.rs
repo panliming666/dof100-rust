@@ -123,6 +123,7 @@ fn actual_csharp_elite_save_command_refresh_and_peer_broadcasts() {
     assert_eq!(cases.len(), 48);
     let mut saved = 0;
     let mut refused = 0;
+    let mut failed_reloads = 0;
     let mut reloads = 0;
     let mut ignored = 0;
     for case in cases {
@@ -230,12 +231,20 @@ fn actual_csharp_elite_save_command_refresh_and_peer_broadcasts() {
         } else {
             refused += 1;
         }
+        failed_reloads +=
+            usize::from(plan.packets.iter().any(|packet| {
+                packet.class == 1 && packet.opcode == 1810 && packet.body == [0, 1, 0]
+            }));
         reloads += usize::from(plan.packets.len() > 1);
         ignored += usize::from(plan.packets.is_empty());
     }
+    assert!(
+        failed_reloads >= 1,
+        "actual saved preset with refused automatic details preserves the account save and peer notification"
+    );
     assert!(saved > 15 && refused > 10 && reloads >= 2 && ignored >= 4);
     println!(
-        "NATIVE_ELITE_SAVE_COMMAND_CSHARP_PASS cases={} saved={} refused={} squad-reloads={} ignored={} peer=actualTown siblingDungeon=excluded",
+        "NATIVE_ELITE_SAVE_COMMAND_CSHARP_PASS cases={} saved={} refused={} squad-reloads={} ignored={} failed-reloads={failed_reloads} peer=actualTown siblingDungeon=excluded",
         cases.len(),
         saved,
         refused,

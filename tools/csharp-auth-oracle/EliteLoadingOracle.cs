@@ -22,7 +22,7 @@ internal static class NativeEliteLoadingOracle
             var first=friends[0];if(variant==1)first=NativeAppearanceOracle.Row(first,7);if(variant>=32)first=NativeCraftOracle.Row(first,variant-30);
             var state=JsonNode.Parse(first.StateJson)!.AsObject();long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if(variant==2)state.Remove("skills");if(variant==3)state["skills"]=new JsonArray();if(variant==4)state["skills"]=new JsonArray(new JsonArray(101,1,1),new JsonArray(101,500,300),new JsonArray(174,0,0));
-            if(variant==5)first=first with{Name=""};if(variant==6)first=first with{Name=new string('x',31)};
+            if(variant==5)first=first with{Name=""};if(variant==6)first=first with{Name=new string('x',31)};if(variant==18)first=first with{Name=new string('y',31)};
             if(variant==7)state["equipment"]=JsonSerializer.SerializeToNode(Enumerable.Range(0,256).Select(_=>new long[]{11,101011020}).ToArray());
             if(variant==8)state["skills"]=JsonSerializer.SerializeToNode(Enumerable.Range(1,256).Select(id=>new int[]{id,1,1}).ToArray());
             if(variant==9)state["equipment_craft"]=new JsonObject{["999"]=null};if(variant==9)state["equipment"]=new JsonArray(new JsonArray(11,101011020),new JsonArray(11,101011020));
