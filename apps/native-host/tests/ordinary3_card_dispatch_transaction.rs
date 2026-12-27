@@ -894,7 +894,12 @@ mod host_tcp {
             while fences < 2 {
                 let frame = self.read();
                 if packet_key(&frame) == (1, 637) {
-                    assert!(matches!(&frame[16..], [1, 0] | [0, 1, 0]));
+                    assert!(
+                        matches!(&frame[16..], [1, 0] | [0, 1, 0]),
+                        "C{opcode} fence denied {:?}; prior frames {:?}",
+                        &frame[16..],
+                        frames.iter().map(|f| packet_key(f)).collect::<Vec<_>>()
+                    );
                     fences += 1;
                 } else {
                     frames.push(frame);
@@ -1717,6 +1722,7 @@ mod host_tcp {
         let mut source_faults = 0;
         for family in families {
             let variant = family["Variant"].as_u64().unwrap();
+            println!("mastery variant {variant} initial C4");
             let origin = &family["EntrySeed"];
             let id = origin["SelectedId"].as_u64().unwrap() as u16;
             let row = origin["Rows"]
@@ -1777,6 +1783,9 @@ mod host_tcp {
             let mut connection = Some((peer, host));
             for step in steps.iter().skip(1) {
                 let name = step["Name"].as_str().unwrap();
+                if name != "kill" {
+                    println!("mastery variant {variant} step {name}");
+                }
                 if name == "restart-select" {
                     break;
                 }
@@ -1910,6 +1919,7 @@ mod host_tcp {
                 drop(peer);
                 host.stop();
             }
+            println!("mastery variant {variant} restart C4");
             let (address, host) = start();
             let (peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
             let last = steps.last().unwrap();
