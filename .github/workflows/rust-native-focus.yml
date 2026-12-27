@@ -152,8 +152,13 @@ jobs:
           if os.environ['PROFILE'] == 'selection':
               warm = game['SelectionWarm']
               assert warm['SourceCommit'] == os.environ['SOURCE_COMMIT']
-              coverage['warm_cases'] = len(warm['Cases'])
-              assert coverage['warm_cases'] == 3
+              transport = game['SelectionTransport']
+              assert transport['SourceCommit'] == os.environ['SOURCE_COMMIT']
+              coverage.update(warm_main_cases=len(warm['Cases']), warm_other_cases=len(warm['OtherCases']), warm_total_cases=len(warm['Cases']) + len(warm['OtherCases']), selection_transport_cases=len(transport['Cases']))
+              assert coverage['warm_main_cases'] == 3
+              assert coverage['warm_other_cases'] == 2
+              assert coverage['warm_total_cases'] == 5
+              assert coverage['selection_transport_cases'] == 7
           elif os.environ['PROFILE'] == 'combat':
               families = game['OrdinaryThreePickupSelectedBoundaries']['Cases']
               commands = [command for family in families for command in family['Commands']]
@@ -161,14 +166,25 @@ jobs:
               assert coverage['pickup_selected_families'] == 7
               assert coverage['pickup_selected_commands'] == 14
               assert coverage['raw_selected_rejections'] == 14
+              publish = game['OrdinaryThreePublishFailures']['Cases']
+              receipt = game['OrdinaryThreeReceipt']['Cases']
+              coverage.update(combat_publish_cases=len(publish), combat_failed_publish_opcodes=sorted(case['FailedPublishOpcode'] for case in publish), receipt_families=len(receipt), receipt_commands=sum(len(family['Commands']) for family in receipt))
+              assert coverage['combat_publish_cases'] == 6
+              assert coverage['combat_failed_publish_opcodes'] == [14, 14, 37, 37, 38, 38]
+              assert coverage['receipt_families'] == 9
+              assert coverage['receipt_commands'] == 18
           else:
               claim = game['OrdinaryThreeCardClaim']
               publish = game['OrdinaryThreeSettlementPublishFailures']['Cases']
-              coverage.update(card_claim_families=len(claim['Cases']), card_service_families=len(claim['ServiceCases']), settlement_publish_cases=len(publish), failed_publish_opcodes=sorted(case['FailedPublishOpcode'] for case in publish))
+              network = game['OrdinaryThreeCardNetwork']['Cases']
+              opcodes = sorted(case['FailedPublishOpcode'] for case in publish)
+              coverage.update(card_claim_families=len(claim['Cases']), card_service_families=len(claim['ServiceCases']), card_network_families=len(network), card_network_commands=sum(len(family['Commands']) for family in network), settlement_publish_cases=len(publish), failed_publish_opcodes=opcodes, failed_publish_opcode_counts={str(opcode): opcodes.count(opcode) for opcode in sorted(set(opcodes))})
               assert coverage['card_claim_families'] == 32
               assert coverage['card_service_families'] == 7
-              assert coverage['settlement_publish_cases'] == 4
-              assert coverage['failed_publish_opcodes'] == [32, 34, 35, 37]
+              assert coverage['card_network_families'] == 4
+              assert coverage['card_network_commands'] == 15
+              assert coverage['settlement_publish_cases'] == 7
+              assert coverage['failed_publish_opcodes'] == [32, 34, 34, 35, 35, 37, 37]
           source_path.with_name('source-coverage.json').write_text(json.dumps(coverage, indent=2) + '\n', encoding='utf-8')
           print('FOCUSED_SOURCE_COVERAGE', json.dumps(coverage, separators=(',', ':')))
           sizes = {'profile': os.environ['PROFILE'], 'source_bytes': len(source_bytes), 'metadata_bytes': len(metadata_bytes)}
@@ -213,6 +229,8 @@ jobs:
               parity selection_transaction actual_csharp_selection_stage_sql_revisions_siblings_rollback_and_zero_read selection-stage-transaction NATIVE_SELECTION_STAGE_TRANSACTION_PASS CSHARP_SELECTION_MUTATIONS_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_session_sql_all_stages_packets_runtime_and_cached_document selection-session-transaction NATIVE_SELECTION_SESSION_SQL_CSHARP_PASS CSHARP_SELECTION_PACKETS_SOURCE_PASS
               parity selection_session_transaction actual_csharp_selection_session_sql_rejected_saves_and_transport_survivors selection-session-failure-transaction NATIVE_SELECTION_SESSION_FAILURE_SQL_CSHARP_PASS CSHARP_SELECTION_FAILURES_SOURCE_PASS
+              parity selection_session_transaction actual_csharp_selection_session_sql_warm_unregister_and_hud_cache selection-warm-transaction NATIVE_SELECTION_WARM_SQL_CSHARP_PASS CSHARP_SELECTION_WARM_SOURCE_PASS
+              parity selection_session_transaction actual_csharp_selection_session_sql_transport_prefix_and_durable_cache selection-transport-transaction NATIVE_SELECTION_TRANSPORT_SQL_CSHARP_PASS CSHARP_SELECTION_TRANSPORT_SOURCE_PASS
               parity selection_switch actual_csharp_selection_fixed_pool_commit_physical_bag_shape selection-fixed-shape NATIVE_SELECTION_FIXED_SHAPE_CSHARP_PASS CSHARP_SELECTION_FIXED_SHAPE_SOURCE_PASS
               parity selection_switch actual_csharp_selection_switch_mutator_order_and_physical_stages selection-switch NATIVE_SELECTION_SWITCH_CSHARP_PASS CSHARP_SELECTION_SWITCH_SOURCE_PASS
               parity selection_switch actual_csharp_switch_commit_fixed_pool_presence_and_direct_save_exclusion switch-commit-projection NATIVE_SWITCH_COMMIT_PROJECTION_CSHARP_PASS CSHARP_SELECTION_SWITCH_SOURCE_PASS
@@ -224,7 +242,7 @@ jobs:
               parity selection_allowance actual_csharp_selection_room_and_diamond_allowance_ledgers selection-allowance NATIVE_SELECTION_ALLOWANCE_CSHARP_PASS CSHARP_SELECTION_ALLOWANCE_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_complete_catalogue selection-sync-catalogue NATIVE_SELECTION_SYNC_CATALOGUE_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
               parity selection_sync actual_csharp_selection_account_sync_physical_plan_and_commit_boundary selection-sync NATIVE_SELECTION_SYNC_CSHARP_PASS CSHARP_SELECTION_SYNC_SOURCE_PASS
-              test "$parity_count" = 26
+              test "$parity_count" = 28
               ;;
             combat)
               parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS
@@ -239,7 +257,9 @@ jobs:
               parity ordinary3_session_transaction actual_csharp_ordinary_three_session_sql_failures_partial_commits_and_disconnects ordinary3-session-failure-transaction NATIVE_ORDINARY3_SESSION_FAILURE_TRANSACTION_PASS CSHARP_ORDINARY3_NETWORK_FAILURE_SOURCE_PASS
               parity ordinary3_session_transaction actual_csharp_ordinary_three_session_selected_wallet_and_fixed_pool_authorities ordinary3-selected-authority-transaction NATIVE_ORDINARY3_SELECTED_AUTHORITY_TRANSACTION_PASS CSHARP_ORDINARY3_SELECTED_BOUNDARY_SOURCE_PASS
               parity ordinary3_session_transaction actual_csharp_ordinary_three_pickup_stale_selected_rejection_keeps_socket_and_assets ordinary3-pickup-selected-transaction NATIVE_ORDINARY3_PICKUP_SELECTED_TRANSACTION_PASS CSHARP_ORDINARY3_PICKUP_SELECTED_BOUNDARY_SOURCE_PASS
-              test "$parity_count" = 12
+              parity ordinary3_session_transaction actual_csharp_ordinary_three_original_transport_failures_keep_each_prior_save ordinary3-publish-transaction NATIVE_ORDINARY3_PUBLISH_TRANSACTION_PASS CSHARP_ORDINARY3_PUBLISH_SOURCE_PASS
+              parity ordinary3_session_transaction actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_new_grant ordinary3-receipt-transaction NATIVE_ORDINARY3_RECEIPT_TRANSACTION_PASS CSHARP_ORDINARY3_RECEIPT_SOURCE_PASS
+              test "$parity_count" = 14
               ;;
             cards)
               parity ordinary3_settlement actual_csharp_ordinary_three_settlement_card_pools_and_packet_components ordinary3-settlement-components RUST_ORDINARY3_SETTLEMENT_COMPONENT_SOURCE_PASS CSHARP_ORDINARY3_CARD_UI_SOURCE_PASS
@@ -258,7 +278,8 @@ jobs:
               parity ordinary3_settlement_transaction actual_csharp_ordinary_three_settlement_original_transport_failures_keep_prior_commits ordinary3-settlement-publish-transaction NATIVE_ORDINARY3_SETTLEMENT_PUBLISH_TRANSACTION_PASS CSHARP_ORDINARY3_SETTLEMENT_PUBLISH_SOURCE_PASS
               parity ordinary3_card_session_transaction actual_csharp_ordinary_three_card_service_independent_sql_stages ordinary3-card-service-transaction RUST_ORDINARY3_CARD_SERVICE_SQL_SOURCE_PASS CSHARP_ORDINARY3_CARD_CLAIM_SOURCE_PASS
               parity ordinary3_card_session_transaction actual_csharp_ordinary_three_card_service_choice_timeout_exit_sql ordinary3-card-flow-transaction RUST_ORDINARY3_CARD_FLOW_SQL_SOURCE_PASS CSHARP_ORDINARY3_CARD_FLOW_SOURCE_PASS
-              test "$parity_count" = 16
+              parity ordinary3_card_dispatch_transaction full_dispatch::actual_csharp_ordinary_three_card_full_dispatch_sql_and_publications ordinary3-card-dispatch-transaction RUST_ORDINARY3_CARD_FULL_DISPATCH_SQL_SOURCE_PASS CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS
+              test "$parity_count" = 17
               ;;
             *) exit 2 ;;
           esac

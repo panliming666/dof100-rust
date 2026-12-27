@@ -1,5 +1,66 @@
 # Focused source parity delivery
 
+## Latest delivery: pending, transport and complete dispatch
+
+The current isolated worktree is
+`D:/dnf/rust-parity-audit/parallel-ci-pending`, branch
+`integration/parallel-ci-pending-20261227`, based on exact coordinator commit
+`1b899dda0dc4d4b7c14eab2a34bb6a52e7a59365`. The coordinator already integrated
+the prior slimming, 53-target and warm deliveries into its mainline. Apply only
+this latest follow-up commit on that baseline or a descendant; no old Source,
+business, test, library-registration or full-workflow file is replaced.
+
+This follow-up changes only `FocusedOracle.cs`, `rust-native-focus.yml` and this
+handoff. It retains all 54 previous exact tests and adds five existing original
+Source/Rust targets, for **59 total: selection 28, combat 14, cards 17**.
+
+| Profile | Additional original Source read | Output key | Exact Rust target |
+| --- | --- | --- | --- |
+| selection | Existing complete warm read, including OtherCases | `Game.SelectionWarm` | `selection_session_transaction::actual_csharp_selection_session_sql_warm_unregister_and_hud_cache` |
+| selection | `NativeSelectionTransportOracle.Read` | `Game.SelectionTransport` | `selection_session_transaction::actual_csharp_selection_session_sql_transport_prefix_and_durable_cache` |
+| combat | `NativeOrdinaryThreeNetworkOracle.ReadPublishFailures` | `Game.OrdinaryThreePublishFailures` | `ordinary3_session_transaction::actual_csharp_ordinary_three_original_transport_failures_keep_each_prior_save` |
+| combat | `NativeOrdinaryThreeReceiptOracle.Read` | `Game.OrdinaryThreeReceipt` | `ordinary3_session_transaction::actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_new_grant` |
+| cards | `NativeOrdinaryThreeCardNetworkOracle.Read` | `Game.OrdinaryThreeCardNetwork` | `ordinary3_card_dispatch_transaction::full_dispatch::actual_csharp_ordinary_three_card_full_dispatch_sql_and_publications` |
+
+The four added reads are actual four-argument asynchronous source methods in
+this baseline. The warm SQL case consumes the already complete warm component;
+no duplicate warm source run was added. CardNetwork now has its real dedicated
+Rust consumer, so it is collected in this batch (unlike the historical 53/54
+batch descriptions below). Component counts are selection 12, combat 12, cards
+9. StoryHunt-only sidecar, exact byte hash, current Rust SHA provenance and all
+existing isolated database names/env remain unchanged; full card dispatch uses
+`RUST_CARD_TEST_DATABASE`.
+
+`source-coverage.json` now records the current original generated structure:
+Warm main 3 plus OtherCases 2 (total 5), SelectionTransport 7; pickup-selected
+7 families/14 commands, original publish failures 6, receipt 9 families/18
+commands; card claims 32 plus ServiceCases 7, CardNetwork 4 families/15
+commands, C46 publish failures 7. The C46 opcode multiset is retained as
+`[32,34,34,35,35,37,37]`, with frequency statistics rather than collapsing the
+repeated level-specific cases to four unique opcodes. These counts match this
+exact source/test revision and must be synchronized with future original
+source/test additions; they are not permission to truncate arrays. All
+per-packet, per-state, raw JSON, SQL and transport assertions stay unchanged.
+
+## Observed previous run, not a result for this follow-up
+
+Run `52088773835` is fixed at coordinator `0e7926a75d7fb16046ab7c16b0d3202189640499`.
+It finished with 47/54 exact tests passing: selection 22/26, combat 11/12,
+cards 14/16. All three profiles generated their actual source and passed
+provenance/API/coverage checks. The seven failures and their log/attachment
+references are recorded separately in
+`D:/dnf/rust-parity-audit/ci-evidence-52088773835.md`. They concern packet-header
+sequence, nested JSON key ordering, inventory admission/inverse shape, a
+pickup Source ACK precondition, the old C46 write-count expectation, and a
+one-second mail timestamp difference. This group did not change those business,
+fixture or acceptance checks. In particular the old four-case C46 run is not
+evidence that this newer seven-case implementation failed.
+
+The previous run was not cancelled or rerun. This new 59-target commit still
+requires its own same-commit Actions run and the existing full gate. Local work
+was limited to source inspection and Git whitespace checks. Historical delivery
+details follow; the latest table and counts above take precedence.
+
 The initial A branch starts at `f210df7`. The latest warm-selection follow-up is
 in `D:/dnf/rust-parity-audit/parallel-ci-warm`, branch
 `integration/parallel-ci-warm-20261227`, based on coordinator mainline `e53943e`.

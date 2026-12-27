@@ -65,6 +65,7 @@ internal static class NativeFocusedOracle
                 Add("SelectionFragments",NativeSelectionFragmentsOracle.Read(connection,log,directory,prototype));
                 Add("SelectionPackets",await NativeSelectionPacketsOracle.Read(connection,log,directory,prototype));
                 Add("SelectionWarm",await NativeSelectionWarmOracle.Read(connection,log,directory,prototype));
+                Add("SelectionTransport",await NativeSelectionTransportOracle.Read(connection,log,directory,prototype));
                 Add("SelectionFailures",await NativeSelectionFailuresOracle.Read(connection,log,directory,prototype));
                 Add("SelectionFixedShape",NativeSelectionFixedShapeOracle.Read(connection,log,directory,prototype));
                 Add("SelectionStoryHunt",NativeSelectionStoryHuntOracle.Read(connection,log,directory,prototype));
@@ -80,6 +81,8 @@ internal static class NativeFocusedOracle
                 Add("OrdinaryThreeNetwork",await NativeOrdinaryThreeNetworkOracle.Read(connection,log,directory,prototype));
                 Add("OrdinaryThreeSelectedBoundaries",await NativeOrdinaryThreeNetworkOracle.ReadSelectedBoundaries(connection,log,directory,prototype));
                 Add("OrdinaryThreePickupSelectedBoundaries",await NativeOrdinaryThreeNetworkOracle.ReadPickupSelectedBoundaries(connection,log,directory,prototype));
+                Add("OrdinaryThreePublishFailures",await NativeOrdinaryThreeNetworkOracle.ReadPublishFailures(connection,log,directory,prototype));
+                Add("OrdinaryThreeReceipt",await NativeOrdinaryThreeReceiptOracle.Read(connection,log,directory,prototype));
                 Add("OrdinaryThreeNetworkFailures",await NativeOrdinaryThreeNetworkOracle.ReadFailures(connection,log,directory,prototype));
                 Add("OrdinaryThreePickupNetworkFailures",await NativeOrdinaryThreeNetworkOracle.ReadPickupFailures(connection,log,directory,prototype));
                 Add("OrdinaryThreePickupLoadFailures",await NativeOrdinaryThreeNetworkOracle.ReadPickupLoadFailures(connection,log,directory,prototype));
@@ -93,6 +96,7 @@ internal static class NativeFocusedOracle
                 Add("OrdinaryThreeCardFlow",await NativeOrdinaryThreeCardFlowOracle.Read(connection,log,directory,prototype));
                 Add("OrdinaryThreeCardCycle",await NativeOrdinaryThreeCardCycleOracle.Read(connection,log,directory,prototype));
                 Add("OrdinaryThreeCardSelection",await NativeOrdinaryThreeCardSelectionOracle.Read(connection,log,directory,prototype));
+                Add("OrdinaryThreeCardNetwork",await NativeOrdinaryThreeCardNetworkOracle.Read(connection,log,directory,prototype));
                 Add("OrdinaryThreeSettlementPublishFailures",await NativeOrdinaryThreeSettlementPublishOracle.Read(connection,log,directory,prototype));
                 Add("JourneyCardHandoff",await NativeJourneyCardHandoffOracle.Read(connection,log,directory,prototype));
                 break;
