@@ -121,8 +121,9 @@ internal static class NativeQuestAbandonProofOracle
         definitions.Add(("chalice-numeric-reader-catch",5654,Request(5654),27,false));
         definitions.Add(("default-accepted",3145,Request(3145),28,false));
         definitions.Add(("fallback-accepted",3145,Request(3145),29,false));
+        definitions.Add(("sibling-raw-changed",3145,Request(3145),30,false));
         var tasks=definitions.Select(s=>(Spec:s,FailAt:0)).ToList();
-        foreach(var spec in definitions.Where(s=>s.Name is "regular" or "chalice-remove" or "chalice-reduce" or "not-accepted" or "fault" or "positive-pool" or "positive-pool-chalice" or "stale-pool-same"))
+        foreach(var spec in definitions.Where(s=>s.Name is "regular" or "chalice-remove" or "chalice-reduce" or "not-accepted" or "fault" or "positive-pool" or "positive-pool-chalice" or "stale-pool-same" or "sibling-raw-changed"))
             for(int n=1;n<=(spec.Name is "chalice-remove" or "chalice-reduce" or "positive-pool-chalice"?6:spec.Name is "not-accepted" or "fault" or "stale-pool-same"?1:5);n++)tasks.Add((spec,n));
         foreach (var task in tasks)
         {
@@ -179,17 +180,22 @@ internal static class NativeQuestAbandonProofOracle
             if(spec.Variant is >=19 and <=23)row=SetCube(row.Id,spec.Variant==23?0:60);
             string query="SELECT snapshot_json FROM cn100_characters WHERE character_id="+row.Id;
             string siblingQuery="SELECT snapshot_json FROM cn100_characters WHERE character_id="+sibling.Id;
-            var cached=ReadJson(sql,query);var cachedGlobals=ReadJson(sql,"SELECT globals_json FROM cn100_world");
+            var cached=ReadJson(sql,query);var cachedSibling=ReadJson(sql,siblingQuery);var cachedGlobals=ReadJson(sql,"SELECT globals_json FROM cn100_world");
             long cachedRevision=Revision(sql);
             using var stream=new AbandonSendStream(failAt);
             var s=new GameSession{Authed=true,Account=row.AccountId,Selected=spec.Variant==13?null:row,Roster=fixture.Store.ListCharacters(row.AccountId),Phase=spec.Variant==17?"Dungeon":spec.Variant==18?"DungeonSelect":"Town",Perks=SoloPerks.Legacy,GamePort=10019,Stream=stream};
             s.AcceptedQuests.AddRange(CharStore.GetAcceptedQuests(row));
             s.PendingStoryWalk=(row.Id,123456,1,2,3);
+            var rosterBefore=s.Roster.ToArray();var acceptedBefore=s.AcceptedQuests.ToArray();
             var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
             if(s.Selected!=null&&spec.Variant!=24)register.Invoke(game,[s]);
             if(spec.Variant is >=21 and <=23){
                 long amount=spec.Variant==23?0:60;_=SetCube(sibling.Id,amount+30);
                 if(spec.Variant>=22)_=SetCube(sibling.Id,amount);
+            }
+            if(spec.Variant==30){
+                var side=fixture.Store.FindCharacter(sibling.Id)!;var change=JsonNode.Parse(side.StateJson)!.AsObject();
+                change["C32_sibling_probe"]=true;_=commit.Invoke(fixture.Store,[side,change.ToJsonString(),side.Level])??throw new InvalidDataException("Sibling old authority fixture");
             }
             var before=ReadJson(sql,query);var siblingBefore=ReadJson(sql,siblingQuery);
             var globalsBefore=ReadJson(sql,"SELECT globals_json FROM cn100_world");long rev=Revision(sql);
@@ -198,7 +204,7 @@ internal static class NativeQuestAbandonProofOracle
             var sendStates=new List<object>();
             stream.BeforeWrite=packet=>{
                 attempts.Add(packet);
-                sendStates.Add(new{Physical=ReadJson(sql,query),Revision=Revision(sql),Pending=s.PendingStoryWalk!=null,Selected=s.Selected,Accepted=s.AcceptedQuests.ToArray()});
+                sendStates.Add(new{Physical=ReadJson(sql,query),Revision=Revision(sql),Pending=s.PendingStoryWalk!=null,Selected=s.Selected,Accepted=s.AcceptedQuests.ToArray(),Roster=s.Roster.ToArray()});
                 if(stream.Attempts==failAt)attempted=packet;else frames.Add(packet);
             };
             bool sendFailed=false;
@@ -217,10 +223,23 @@ internal static class NativeQuestAbandonProofOracle
                 if(ack[16]==0&&frames.Count!=1||ack[16]==1&&frames.Count is not (5 or 6))throw new InvalidDataException("Source C32 packet order "+spec.Name);
                 if(spec.Variant is >=21 and <=24&&ack[16]!=0)throw new InvalidDataException("Source stale/retired accepted "+spec.Name);
             }
-            cases.Add(new{spec.Name,spec.Quest,spec.Body,spec.Fault,FailAt=failAt,Retired=spec.Variant==24,SelectedBefore=spec.Variant==13?null:row,SelectedAfter=s.Selected,AcceptedAfter=s.AcceptedQuests.ToArray(),PendingAfter=s.PendingStoryWalk!=null,
-                Cached=cached,CachedGlobals=cachedGlobals,CachedRevision=cachedRevision,PhysicalBefore=before,PhysicalAfter=ReadJson(sql,query),SiblingBefore=siblingBefore,SiblingAfter=ReadJson(sql,siblingQuery),
-                BeforeRevision=rev,AfterRevision=Revision(sql),BeforeGlobals=globalsBefore,AfterGlobals=ReadJson(sql,"SELECT globals_json FROM cn100_world"),
-                Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Frames=frames,Attempts=attempts,SendStates=sendStates});
+            var selectedAfter=s.Selected;var acceptedAfter=s.AcceptedQuests.ToArray();bool pendingAfter=s.PendingStoryWalk!=null;
+            var rosterAfter=s.Roster.ToArray();var physicalAfter=ReadJson(sql,query);var siblingAfter=ReadJson(sql,siblingQuery);
+            long afterRevision=Revision(sql);var globalsAfter=ReadJson(sql,"SELECT globals_json FROM cn100_world");
+            object? retry=null;
+            if(spec.Fault&&failAt==0){
+                stream.Position=0;stream.SetLength(0);
+                var retryFrames=new List<byte[]>();stream.BeforeWrite=packet=>retryFrames.Add(packet);
+                var args=new object?[core.GetParameters().Length];args[0]=stream;args[1]=s;args[2]="quest-abandon-proof-retry";args[3]=(ushort)32;args[4]=spec.Body;
+                await (Task)core.Invoke(game,args)!;
+                if(retryFrames.Count!=5||retryFrames[0][16]!=1||s.PendingStoryWalk!=null)
+                    throw new InvalidDataException("Source C32 SQL rollback retry");
+                retry=new{Frames=retryFrames,Physical=ReadJson(sql,query),Globals=ReadJson(sql,"SELECT globals_json FROM cn100_world"),Revision=Revision(sql),Selected=s.Selected,Accepted=s.AcceptedQuests.ToArray(),Roster=s.Roster.ToArray()};
+            }
+            cases.Add(new{spec.Name,spec.Quest,spec.Body,spec.Fault,FailAt=failAt,Retired=spec.Variant==24,SelectedBefore=spec.Variant==13?null:row,SelectedAfter=selectedAfter,AcceptedAfter=acceptedAfter,PendingAfter=pendingAfter,
+                Cached=cached,CachedSibling=cachedSibling,RosterBefore=rosterBefore,RosterAfter=rosterAfter,AcceptedBefore=acceptedBefore,CachedGlobals=cachedGlobals,CachedRevision=cachedRevision,PhysicalBefore=before,PhysicalAfter=physicalAfter,SiblingBefore=siblingBefore,SiblingAfter=siblingAfter,
+                BeforeRevision=rev,AfterRevision=afterRevision,BeforeGlobals=globalsBefore,AfterGlobals=globalsAfter,
+                Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Frames=frames,Attempts=attempts,SendStates=sendStates,Retry=retry});
         }
         File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit,RustCommit=rustCommit,Account=account,Cases=cases}));
         Console.WriteLine($"CSHARP_QUEST_ABANDON_PROOF_PASS cases={cases.Count} handler=C32 actual=dispatch-core mysql=true");

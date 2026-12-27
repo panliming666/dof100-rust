@@ -10,7 +10,7 @@ use crate::{
     town_entry::EntryPacket,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 // Original EpicQuests.Objectives.Locked, pinned source epic-quests-meta.json.
 const LOCKED: [u32; 33] = [
@@ -413,4 +413,30 @@ pub fn publish_session(
         }
         send(packet)
     })
+}
+
+pub struct AbandonCache<'a> {
+    pub selected: &'a mut Option<CharacterRecord>,
+    pub owner_snapshot: &'a mut Option<NativeAccountSnapshot>,
+    pub roster: &'a mut [CharacterRecord],
+    pub authority: &'a mut BTreeMap<u16, crate::selection_session::RequestedRoster>,
+    pub accepted: &'a mut Vec<u32>,
+}
+
+/// ApplyTicketRow changes the current Selected and its matching old Roster
+/// entry, not an unrelated character's cached raw/hidden material authority.
+pub fn adopt_saved(
+    saved: PreparedSessionCommand,
+    cache: AbandonCache<'_>,
+) -> Result<(), StoreError> {
+    let row = saved.character;
+    let view = crate::selection_session::RequestedRoster::from_physical(&saved.snapshot, &row)?;
+    *cache.accepted = accepted_ids(&row.state()?)?;
+    if let Some(cached) = cache.roster.iter_mut().find(|cached| cached.id == row.id) {
+        *cached = row.clone();
+    }
+    cache.authority.insert(row.id, view);
+    *cache.selected = Some(row);
+    *cache.owner_snapshot = Some(saved.snapshot);
+    Ok(())
 }

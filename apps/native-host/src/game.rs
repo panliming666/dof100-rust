@@ -3626,12 +3626,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let before = session.selected.clone().expect("selected C32");
                     let saved = result.saved.expect("saved C32");
                     let quest = result.quest.expect("accepted C32");
-                    session.room_runtime.accepted_quests =
-                        crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
-                            .map_err(db)?;
-                    session.selected = Some(saved.character);
-                    session.owner_snapshot = Some(saved.snapshot.clone());
-                    session.adopt_roster_snapshot(&saved.snapshot);
+                    crate::quest_abandon::adopt_saved(
+                        saved,
+                        crate::quest_abandon::AbandonCache {
+                            selected: &mut session.selected,
+                            owner_snapshot: &mut session.owner_snapshot,
+                            roster: &mut session.roster,
+                            authority: &mut session.roster_authority,
+                            accepted: &mut session.room_runtime.accepted_quests,
+                        },
+                    )
+                    .map_err(db)?;
                     let events = BTreeSet::new();
                     let environment = crate::quests::QuestEnvironment {
                         visible_events: &events,

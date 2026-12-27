@@ -3,10 +3,9 @@ use dof100_native_host::{
     auth::{AuthService, PendingLogins},
     auth_http::HostClock,
     game::{NativeGameConfig, NativeGameServer},
-    quest_abandon::{self, AbandonPublication, AbandonScope},
+    quest_abandon::{self, AbandonCache, AbandonPublication, AbandonScope},
     quests::QuestEnvironment,
     selection_session::RequestedRoster,
-    selection_switch::source_selected_runtime,
     store::{AccountRecord, CharacterRecord, NativeMysqlConfig, NativeMysqlStore},
     town_entry::EntryPacket,
 };
@@ -14,7 +13,7 @@ use dof100_wire::{MessageKey, NativeServerWriter};
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
     sync::Arc,
@@ -240,6 +239,7 @@ fn actual_csharp_quest_abandon_proof() {
     };
     let mut changes = 0;
     let mut failed_sends = 0;
+    let mut sql_retries = 0;
     for case in cases {
         let label = case["Name"].as_str().unwrap();
         let before = seed(&mut sql, &account, case);
@@ -248,11 +248,25 @@ fn actual_csharp_quest_abandon_proof() {
         cached.globals = case["CachedGlobals"].clone();
         let cached_row = row(&case["Cached"]);
         cached.characters[0] = cached_row.clone();
-        let authority = RequestedRoster::from_physical(&cached, &cached_row).unwrap();
-        let selected = (!case["SelectedBefore"].is_null()).then_some(cached_row.clone());
-        if selected.is_some() {
-            same(authority.row.clone(), row(&case["SelectedBefore"]));
+        cached.characters[1] = row(&case["CachedSibling"]);
+        let mut roster = cached.characters.clone();
+        let mut authorities = roster
+            .iter()
+            .map(|r| (r.id, RequestedRoster::from_physical(&cached, r).unwrap()))
+            .collect::<BTreeMap<_, _>>();
+        let mut selected = (!case["SelectedBefore"].is_null()).then_some(cached_row.clone());
+        let mut accepted: Vec<u32> =
+            serde_json::from_value(case["AcceptedBefore"].clone()).unwrap();
+        for (r, expected) in roster.iter().zip(case["RosterBefore"].as_array().unwrap()) {
+            same(authorities[&r.id].row.clone(), row(expected));
         }
+        if selected.is_some() {
+            same(
+                authorities[&cached_row.id].row.clone(),
+                row(&case["SelectedBefore"]),
+            );
+        }
+        let mut owner_snapshot = Some(cached);
         let fault = case["Fault"].as_bool().unwrap();
         if fault {
             sql.query_drop("CREATE TRIGGER quest_abandon_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual Rust quest abandon save failed'").unwrap();
@@ -273,7 +287,7 @@ fn actual_csharp_quest_abandon_proof() {
                     account: Some(&account.id),
                     body: &decode(&case["Body"]),
                     now,
-                    authority: selected.as_ref().map(|_| &authority),
+                    authority: selected.as_ref().and_then(|r| authorities.get(&r.id)),
                 },
             )
             .unwrap()
@@ -297,8 +311,10 @@ fn actual_csharp_quest_abandon_proof() {
             ..Default::default()
         });
         let mut pending = Some(json!([123456, 1, 2, 3]));
-        let mut selected_after = selected.as_ref().map(|_| authority.row.clone());
-        let mut send = |packet: EntryPacket| {
+        fn write_packet(
+            writer: &mut NativeServerWriter<FaultWriter>,
+            packet: EntryPacket,
+        ) -> io::Result<()> {
             writer.write_packet(
                 MessageKey {
                     class: packet.class,
@@ -307,36 +323,55 @@ fn actual_csharp_quest_abandon_proof() {
                 &packet.body,
                 packet.compressed,
             )
-        };
+        }
         let publication = if let Some(saved) = result.saved {
             changes += 1;
-            selected_after =
-                Some(source_selected_runtime(&saved.snapshot, &saved.character).unwrap());
+            quest_abandon::adopt_saved(
+                saved,
+                AbandonCache {
+                    selected: &mut selected,
+                    owner_snapshot: &mut owner_snapshot,
+                    roster: &mut roster,
+                    authority: &mut authorities,
+                    accepted: &mut accepted,
+                },
+            )
+            .unwrap();
             quest_abandon::publish_session(
                 AbandonPublication {
                     before: &before,
-                    snapshot: &saved.snapshot,
-                    row: &saved.character,
+                    snapshot: owner_snapshot.as_ref().unwrap(),
+                    row: selected.as_ref().unwrap(),
                     quest: result.quest.unwrap(),
                     now,
                     environment: &env,
                     pending: &mut pending,
                 },
-                &mut send,
+                |packet| write_packet(&mut writer, packet),
             )
         } else {
             assert_eq!(physical, before, "raw rejected row {label}");
-            send(EntryPacket {
-                class: 1,
-                opcode: 32,
-                body: vec![0, result.failure.unwrap(), 0],
-                compressed: false,
-            })
+            write_packet(
+                &mut writer,
+                EntryPacket {
+                    class: 1,
+                    opcode: 32,
+                    body: vec![0, result.failure.unwrap(), 0],
+                    compressed: false,
+                },
+            )
         };
-        if let Some(selected_after) = selected_after {
-            same(selected_after, row(&case["SelectedAfter"]));
+        if let Some(selected) = selected.as_ref() {
+            same(
+                authorities[&selected.id].row.clone(),
+                row(&case["SelectedAfter"]),
+            );
         } else {
             assert!(case["SelectedAfter"].is_null());
+        }
+        assert_eq!(json!(accepted), case["AcceptedAfter"], "{label}");
+        for (r, expected) in roster.iter().zip(case["RosterAfter"].as_array().unwrap()) {
+            same(authorities[&r.id].row.clone(), row(expected));
         }
         assert_eq!(pending.is_some(), case["PendingAfter"] == true, "{label}");
         if fail_at > 0 {
@@ -357,17 +392,82 @@ fn actual_csharp_quest_abandon_proof() {
         } else {
             publication.unwrap();
         }
+        let retry = &case["Retry"];
+        if !retry.is_null() {
+            let result = quest_abandon::execute_scoped(
+                &store,
+                AbandonScope {
+                    row: selected.as_ref(),
+                    account: Some(&account.id),
+                    body: &decode(&case["Body"]),
+                    now,
+                    authority: selected.as_ref().and_then(|r| authorities.get(&r.id)),
+                },
+            )
+            .unwrap();
+            assert!(result.failure.is_none());
+            quest_abandon::adopt_saved(
+                result.saved.unwrap(),
+                AbandonCache {
+                    selected: &mut selected,
+                    owner_snapshot: &mut owner_snapshot,
+                    roster: &mut roster,
+                    authority: &mut authorities,
+                    accepted: &mut accepted,
+                },
+            )
+            .unwrap();
+            quest_abandon::publish_session(
+                AbandonPublication {
+                    before: &before,
+                    snapshot: owner_snapshot.as_ref().unwrap(),
+                    row: selected.as_ref().unwrap(),
+                    quest: result.quest.unwrap(),
+                    now,
+                    environment: &env,
+                    pending: &mut pending,
+                },
+                |packet| write_packet(&mut writer, packet),
+            )
+            .unwrap();
+            let after = store.account_snapshot(&account.id).unwrap();
+            same(after.characters[0].clone(), row(&retry["Physical"]));
+            assert_eq!(after.characters[1], snapshot.characters[1]);
+            assert_eq!(json!(after.revision), retry["Revision"]);
+            assert_eq!(after.globals, retry["Globals"]);
+            same(
+                authorities[&cached_row.id].row.clone(),
+                row(&retry["Selected"]),
+            );
+            assert_eq!(json!(accepted), retry["Accepted"]);
+            for (r, expected) in roster.iter().zip(retry["Roster"].as_array().unwrap()) {
+                same(authorities[&r.id].row.clone(), row(expected));
+            }
+            assert!(pending.is_none());
+            sql_retries += 1;
+        }
         let writes = writer.into_inner();
-        compare(&writes.frames, &case["Frames"], label);
-        compare(&writes.attempts, &case["Attempts"], label);
+        let prefix = case["Frames"].as_array().unwrap().len();
+        let attempts = case["Attempts"].as_array().unwrap().len();
+        compare(&writes.frames[..prefix], &case["Frames"], label);
+        compare(&writes.attempts[..attempts], &case["Attempts"], label);
+        if retry.is_null() {
+            assert_eq!(writes.frames.len(), prefix);
+            assert_eq!(writes.attempts.len(), attempts);
+        } else {
+            compare(&writes.frames[prefix..], &retry["Frames"], label);
+            compare(&writes.attempts[attempts..], &retry["Frames"], label);
+        }
         for attempt in case["SendStates"].as_array().unwrap() {
             assert_eq!(attempt["Revision"], case["AfterRevision"], "{label}");
             assert_eq!(attempt["Physical"], case["PhysicalAfter"], "{label}");
             assert_eq!(attempt["Selected"], case["SelectedAfter"], "{label}");
             assert_eq!(attempt["Accepted"], case["AcceptedAfter"], "{label}");
+            assert_eq!(attempt["Roster"], case["RosterAfter"], "{label}");
         }
     }
     assert!(changes > 25 && failed_sends >= 30);
+    assert_eq!(sql_retries, 1);
     let initial = cases
         .iter()
         .find(|c| c["Name"] == "positive-pool" && c["FailAt"] == 0)
@@ -476,7 +576,7 @@ fn actual_csharp_quest_abandon_proof() {
     drop(stream);
     game.stop();
     println!(
-        "NATIVE_QUEST_ABANDON_PROOF_PASS cases={} saves={changes} failed-sends={failed_sends} handler=C32 native-tcp=true stale=true relogin=true retry=true",
+        "NATIVE_QUEST_ABANDON_PROOF_PASS cases={} saves={changes} failed-sends={failed_sends} sql-retries={sql_retries} handler=C32 native-tcp=true stale=true relogin=true retry=true",
         cases.len()
     );
 }

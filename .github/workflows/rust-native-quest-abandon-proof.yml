@@ -82,9 +82,10 @@ jobs:
           source_db="dnf100_game_source_$suffix"
           preview_db="dnf100_game_preview_$suffix"
           rust_db="dnf100_quest_abandon_rust_$suffix"
+          retired_db="dnf100_quest_abandon_rust_${suffix}9"
           {
             printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
-            for database in "$source_db" "$preview_db" "$rust_db"; do
+            for database in "$source_db" "$preview_db" "$rust_db" "$retired_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
             done
           } | sql
@@ -102,7 +103,7 @@ jobs:
             actual_csharp_quest_abandon_proof -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/quests/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/quests/rust.log
           grep -F 'NATIVE_QUEST_ABANDON_PROOF_PASS cases=' artifacts/quests/rust.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
+          RUST_QUEST_ABANDON_DATABASE="$retired_db" cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game::game_quest_abandon_owner_proof::actual_csharp_abandon_retired_native_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/quests/retired.log
           grep -F 'NATIVE_QUEST_ABANDON_RETIRED_PASS cases=3' artifacts/quests/retired.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
