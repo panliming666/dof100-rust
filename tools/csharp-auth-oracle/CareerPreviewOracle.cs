@@ -1,0 +1,113 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using FreshRoot;
+using MySqlConnector;
+
+internal static class NativeCareerPreviewOracle
+{
+    private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+    private const string SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+    private static JsonElement SqlJson(string connection,string query)
+    {
+        using var db=new MySqlConnection(connection);db.Open();
+        using var cmd=new MySqlCommand(query,db);
+        return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);
+    }
+    private static long Revision(string connection)
+    {
+        using var db=new MySqlConnection(connection);db.Open();
+        using var cmd=new MySqlCommand("SELECT revision FROM cn100_world WHERE singleton=1",db);
+        return Convert.ToInt64(cmd.ExecuteScalar());
+    }
+    private static JsonElement Physical(string connection,int id)=>SqlJson(connection,$"SELECT snapshot_json FROM cn100_characters WHERE character_id={id}");
+    private static JsonElement World(string connection)=>SqlJson(connection,"SELECT globals_json FROM cn100_world WHERE singleton=1");
+    private static async Task<byte[][]> Frames(MemoryStream stream)
+    {
+        stream.Position=0;var frames=new List<byte[]>();
+        while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
+        stream.SetLength(0);stream.Position=0;return frames.ToArray();
+    }
+    private static object Runtime(GameSession s)=>new{s.Phase,s.Town,s.Area,s.X,s.Y,s.Dir,s.PreDungeonTown,s.PreDungeonArea,s.PreDungeonX,s.PreDungeonY,s.PreDungeonDir,s.DungeonId,s.DungeonDifficulty,s.MapId,s.Room,s.BackpackInitSent,s.PlayerDead,s.NeedTownAvatarResend,s.TownAvatarRefreshPending,s.MaterialRunPaid,s.PetFatiguePaid,s.SettlementStarted,s.SettlementPublished,s.Op31Sent,s.CardScrollReady,s.CardLayoutReady};
+    internal static async Task Run(string outputFile)
+    {
+        var options=new MySqlConnectionStringBuilder(Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION"));
+        if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||!Regex.IsMatch(options.Database,"^dnf100_game_source_[0-9]+$")||string.IsNullOrEmpty(options.Password))throw new InvalidOperationException("Dedicated source fixture required");
+        if(Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=SourceCommit)throw new InvalidOperationException("Wrong CSharp commit");
+        var rustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";if(!Regex.IsMatch(rustCommit,"^[0-9a-f]{40}$"))throw new InvalidOperationException("Wrong Rust commit");
+        var output=Path.GetFullPath(outputFile);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"career-preview-source-log"));
+        var config=new AppConfig();CharStore.InitializeMySql(config);
+        var store=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"career-preview-source"));
+        if(store.Counts()!=(0,0)||!store.CreateAccount("preview_account","preview-test-only"))throw new InvalidOperationException("Source seed");
+        var prototype=store.CreateCharacter("preview_account","PreviewTest",0,0,0)!;
+        var sibling=store.CreateCharacter("preview_account","PreviewSibling",1,1,0)!;
+        var account=SqlJson(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='preview_account'");
+        var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
+        var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
+        var predispatch=typeof(GameServer).GetMethod("HandleCareerPreviewAsync",Private)!;
+        var cases=new List<object>();var gates=new List<object>();
+        foreach(int variant in new[]{0,1})
+        {
+            var fixture=NativeGameOracle.PreviewStore(options.ConnectionString,log,Path.Combine(Path.GetDirectoryName(output)!,"career-preview"));
+            var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var row=NativeSwitchLoadingOracle.Seed(fixture.Store,prototype,variant);
+            var seed=Physical(preview,row.Id);var siblingSeed=Physical(preview,sibling.Id);var beforeWorld=World(preview);var beforeRevision=Revision(preview);
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());
+            using var stream=new MemoryStream();
+            var session=new GameSession{Authed=true,Account=row.AccountId,Roster=fixture.Store.ListCharacters(row.AccountId),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+            var selectionBody=BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(role=>role.Id==row.Id)));
+            var steps=new List<object>();
+            try
+            {
+                await (Task)dispatch.Invoke(game,[stream,session,"preview-c4",(ushort)4,selectionBody])!;
+                var selection=await Frames(stream);
+                if(variant==0)
+                {
+                    async Task Gate(string name,ushort opcode,byte[] request)
+                    {
+                        var handled=await (Task<bool>)predispatch.Invoke(game,[stream,session,opcode,request])!;
+                        gates.Add(new{Name=name,Opcode=opcode,Body=request,Handled=handled,Phase=session.Phase,Dungeon=session.DungeonId,Map=session.MapId,Party=session.PartyId,Special=session.SpecialRunKind!=0||session.SpecialRunPartyId!=0,Current=(bool)typeof(GameServer).GetMethod("CurrentPlayer",Private)!.Invoke(game,[session])!,Frames=await Frames(stream)});
+                    }
+                    session.PartyId=1;await Gate("party15",15,BitConverter.GetBytes(7142u));await Gate("party16",16,[..BitConverter.GetBytes(7142u),0]);session.PartyId=0;
+                    session.SpecialRunKind=1;await Gate("special15",15,BitConverter.GetBytes(7142u));await Gate("special16",16,[..BitConverter.GetBytes(7142u),0]);session.SpecialRunKind=0;
+                    session.SpecialRunPartyId=1;await Gate("special-party15",15,BitConverter.GetBytes(7142u));await Gate("special-party16",16,[..BitConverter.GetBytes(7142u),0]);session.SpecialRunPartyId=0;
+                    session.Authed=false;await Gate("unauthed15",15,BitConverter.GetBytes(7142u));await Gate("unauthed16",16,[..BitConverter.GetBytes(7142u),0]);session.Authed=true;
+                    var phase=session.Phase;session.Phase="Roster";await Gate("roster15",15,BitConverter.GetBytes(7142u));await Gate("roster16",16,[..BitConverter.GetBytes(7142u),0]);session.Phase=phase;
+                }
+                byte[] selectionRequest=BitConverter.GetBytes(7142u), entry=[..selectionRequest,0,0x7f,0xff];
+                async Task Step(ushort opcode,byte[] body)
+                {
+                    var before=Runtime(session);var physical=Physical(preview,row.Id);var rev=Revision(preview);var globals=World(preview);
+                    await (Task)dispatch.Invoke(game,[stream,session,"career-preview",opcode,body])!;
+                    steps.Add(new{Opcode=opcode,Body=body,BeforeRuntime=before,Runtime=Runtime(session),PhysicalBefore=physical,PhysicalAfter=Physical(preview,row.Id),RevisionBefore=rev,RevisionAfter=Revision(preview),GlobalsBefore=globals,GlobalsAfter=World(preview),Frames=await Frames(stream)});
+                }
+                await Step(15,[..selectionRequest,1]);await Step(16,selectionRequest);await Step(16,[..selectionRequest,1]);await Step(15,selectionRequest);await Step(16,entry);
+                if(session.Phase!="DungeonSelect"||session.MapId!=76032)throw new InvalidDataException("Real preview entry did not select 76032");
+                await Step(15,selectionRequest);await Step(16,entry);
+                await Step(191,[1]);await Step(191,[12,34,56]);
+                await Step(37,[0xff,1,2]);await Step(37,[]);
+                foreach(ushort opcode in new ushort[]{38,39,41,46,682})await Step(opcode,[1,2,3,4]);
+                foreach(ushort opcode in new ushort[]{28,29,331,483,31,32,205,204,100,857,393,182,183,184,185,186,187,188,189,190,334,1498,1499,680,681,613,614,4,8,44,18,64})
+                    await Step(opcode,opcode switch {
+                        4=>BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(role=>role.Id==sibling.Id))),
+                        28=>[0,0,1,255,255,255,255,0],
+                        29=>[0,1,179,0,0,1,0],
+                        331=>[2,5,0,2,1,4,174,0,1,8],
+                        483=>[0,0],
+                        31=>[31,0,73,12],
+                        32=>[32,0,73,12],
+                        _=>[1,2,3,4,5,6,7,8]
+                    });
+                foreach(ushort opcode in new ushort[]{3,7,1715,1270,469,585,433,1959})
+                    if(await (Task<bool>)predispatch.Invoke(game,[stream,session,opcode,Array.Empty<byte>()])!)throw new InvalidDataException("Source whitelist mismatch");
+                await Step(42,[0xff,0,1]);
+                if(session.Phase!="Town"||session.DungeonId!=0||session.MapId!=0||!session.NeedTownAvatarResend||!session.TownAvatarRefreshPending)throw new InvalidDataException("Preview return runtime mismatch");
+                cases.Add(new{Variant=variant,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),PhysicalBefore=seed,Sibling=siblingSeed,BeforeGlobals=beforeWorld,BeforeRevision=beforeRevision,SelectionBody=selectionBody,SelectionFrames=selection,Steps=steps,Final=Physical(preview,row.Id),FinalWorld=World(preview),FinalRevision=Revision(preview)});
+            }
+            finally{session.Stream=null;unregister.Invoke(game,[session]);}
+        }
+        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit,RustCommit=rustCommit,Account=account,Cases=cases,Gates=gates},new JsonSerializerOptions{WriteIndented=false}));
+        Console.WriteLine($"CSHARP_CAREER_PREVIEW_SOURCE_PASS cases={cases.Count} C4=real C15/16/37/191/42=dispatch SQL=actual");
+    }
+}
