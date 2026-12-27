@@ -18,6 +18,7 @@ fn actual_csharp_tutorial_boss_check_actor_boundaries_and_completion() {
     assert_eq!(cases.len(), 183);
     let mut completed = 0;
     let mut failures = 0;
+    let mut empty_boss_loads = 0;
     for case in cases {
         let before: CharacterRecord =
             serde_json::from_value(case["PhysicalBeforeRow"].clone()).unwrap();
@@ -93,6 +94,16 @@ fn actual_csharp_tutorial_boss_check_actor_boundaries_and_completion() {
             if runtime.dungeon_id == 7115 {
                 assert_eq!(runtime, after);
             }
+            if case["BossRoomWasEmpty"] == true && matches!(case["Variant"].as_u64(), Some(2 | 4)) {
+                empty_boss_loads += 1;
+                assert!(runtime.op31_sent && runtime.settlement_started);
+                assert_eq!(before.state().unwrap()["tutorial_finished"], true);
+                assert_eq!(
+                    runtime, after,
+                    "empty boss room was already completed by actual C37"
+                );
+                assert_eq!(packets.len(), 1);
+            }
             if packets.len() == 2 {
                 completed += 1;
                 assert_eq!(packets[1], (0, 31, vec![0]));
@@ -106,9 +117,9 @@ fn actual_csharp_tutorial_boss_check_actor_boundaries_and_completion() {
             assert_eq!(packets, vec![(1, 117, vec![0, 20, 0])]);
         }
     }
-    assert_eq!((completed, failures), (34, 3));
+    assert_eq!((completed, failures, empty_boss_loads), (32, 3, 4));
     println!(
-        "NATIVE_TUTORIAL_BOSS_CHECK_CSHARP_PASS cases=183 routes=18 actor=offset2 N115=183-guards completed=34 no-exp=actual no-wear=actual no-drops=actual repeat=actual"
+        "NATIVE_TUTORIAL_BOSS_CHECK_CSHARP_PASS cases=183 routes=18 actor=offset2 N115=183-guards completed=32 empty-boss-already-completed-by-C37=4 no-exp=actual no-wear=actual no-drops=actual repeat=actual"
     );
 }
 
