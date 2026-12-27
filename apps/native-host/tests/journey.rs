@@ -385,8 +385,7 @@ fn actual_csharp_journey_pickup_grant_first_failure_repeat_and_fixed_tutorial_pa
                 case["BeforeRuntime"]["PickedDrops"]
                     .as_array()
                     .unwrap()
-                    .iter()
-                    .any(|key| key == case["Key"])
+                    .contains(&case["Key"])
             } else {
                 drop["Picked"].as_bool().unwrap()
             };
