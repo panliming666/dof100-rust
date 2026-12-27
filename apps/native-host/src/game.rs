@@ -3502,9 +3502,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services.activity_file.as_deref(),
                     )
                     .map_err(db)?;
+                    let phase = session.room_runtime.phase.clone();
                     let context = crate::skin_slot_unlock::Context {
                         current_owner: owner,
-                        phase: &session.room_runtime.phase,
+                        phase: &phase,
                         // This native host currently serves only ordinary game channels.
                         ordinary_channel: true,
                         now: (now / 1000) as i64,
@@ -3786,9 +3787,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.account.as_deref() == Some(row.account_id.as_str())
                     });
                     // Retired owners already take the original generic Fail20 above.
+                    let phase = session.room_runtime.phase.clone();
                     let context = crate::pet_rename::Context {
                         current_owner: owner,
-                        phase: &session.room_runtime.phase,
+                        phase: &phase,
                         now_ms: now as i64,
                         guild: (session.scene_guild, session.scene_circle),
                     };
@@ -3823,9 +3825,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.account.as_deref() == Some(row.account_id.as_str())
                     });
                     // Retired owners already take the original generic Fail20 above.
+                    let phase = session.room_runtime.phase.clone();
                     let context = crate::pet_bead::Context {
                         current_owner: owner,
-                        phase: &session.room_runtime.phase,
+                        phase: &phase,
                         now_ms: now as i64,
                         guild: (session.scene_guild, session.scene_circle),
                     };
@@ -3864,9 +3867,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         crate::purify::visible_purify_events(services.activity_file.as_deref())
                             .map_err(db)?;
                     let portable_ready_at = session.purify_ready_at.clone();
+                    let phase = session.room_runtime.phase.clone();
                     let context = crate::purify::Context {
                         current_owner: owner,
-                        phase: &session.room_runtime.phase,
+                        phase: &phase,
                         now: (now / 1000) as i64,
                         tick: services.clock.monotonic_millis()?,
                         ordinary_channel: true,
