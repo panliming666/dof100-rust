@@ -158,6 +158,11 @@ struct Session {
     adventure_cache: Option<crate::adventure_session::AdventureSession>,
     owner_snapshot: Option<crate::store::NativeAccountSnapshot>,
 }
+struct DispatchPost {
+    opcode: u16,
+    body: Vec<u8>,
+    now: u64,
+}
 
 fn refresh_completion_projection(
     writer: &mut NativeServerWriter<TcpStream>,
@@ -381,7 +386,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         adventure_cache: None,
         owner_snapshot: None,
     };
-    while !services.stop.load(Ordering::Acquire) {
+    let mut post_dispatch: Option<DispatchPost> = None;
+    loop {
+        if let Some(post) = post_dispatch.take() {
+            finish_town_appearance(
+                &mut writer,
+                &mut session,
+                services,
+                post.opcode,
+                &post.body,
+                post.now,
+            )?;
+        }
+        if services.stop.load(Ordering::Acquire) {
+            break;
+        }
         let now = services.clock.unix_millis()?;
         poll_town_door(&mut writer, &mut session, services, now)?;
         let wait = crate::town_movement::held_wait_millis(
@@ -416,6 +435,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         };
         stream.set_read_timeout(Some(Duration::from_millis(500)))?;
         let now = services.clock.unix_millis()?;
+        post_dispatch = Some(DispatchPost {
+            opcode: packet.key.opcode,
+            body: packet.body.clone(),
+            now,
+        });
         refresh_completion_projection(
             &mut writer,
             &mut session,
@@ -900,14 +924,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 };
                 if !valid_flag {
                     send(&mut writer, 1, 143, &[1, 0])?;
-                    finish_town_appearance(
-                        &mut writer,
-                        &mut session,
-                        services,
-                        143,
-                        &packet.body,
-                        now,
-                    )?;
                     continue;
                 }
                 if let Some(row) = session.selected.as_ref() {
@@ -929,14 +945,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             || (potion && row.state().map_err(db)?["tutorial_finished"] == true)
                         {
                             send(&mut writer, 1, 143, &[1, 0])?;
-                            finish_town_appearance(
-                                &mut writer,
-                                &mut session,
-                                services,
-                                143,
-                                &packet.body,
-                                now,
-                            )?;
                             continue;
                         }
                     }
@@ -997,14 +1005,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                     if potion { &[0, 20, 0] } else { &[1, 0] },
                                 )?;
                             }
-                            finish_town_appearance(
-                                &mut writer,
-                                &mut session,
-                                services,
-                                143,
-                                &packet.body,
-                                now,
-                            )?;
                             continue;
                         }
                         Err(StoreError::Unavailable) if packet.body[0] == 0 => {
@@ -1018,14 +1018,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 1,
                                 143,
                                 if potion { &[0, 20, 0] } else { &[1, 0] },
-                            )?;
-                            finish_town_appearance(
-                                &mut writer,
-                                &mut session,
-                                services,
-                                143,
-                                &packet.body,
-                                now,
                             )?;
                             continue;
                         }
@@ -1224,14 +1216,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             }
             _ => {}
         }
-        finish_town_appearance(
-            &mut writer,
-            &mut session,
-            services,
-            packet.key.opcode,
-            &packet.body,
-            now,
-        )?;
     }
     Ok(())
 }
