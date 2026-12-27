@@ -214,3 +214,37 @@ fn actual_csharp_selection_early_skill_packet_predicate_complete_resource() {
         cases.len()
     );
 }
+
+#[test]
+#[ignore = "actual pinned C# C4 AddExp(0) and direct-save skill grants; GitHub Actions only"]
+fn actual_csharp_selection_level_reconciliation_preserves_stale_switch_references() {
+    use dof100_native_host::selection_switch::reconcile_level_direct;
+    let source = source();
+    let cases = source["Game"]["SelectionSwitch"]["LevelCases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cases.len(), 18);
+    let mut changed = 0;
+    for case in cases {
+        let before = row(&case["Before"]);
+        let expected = row(&case["After"]);
+        let actual = reconcile_level_direct(&before).unwrap();
+        equal(&actual, &expected, case["Name"].as_str().unwrap());
+        assert_eq!(
+            actual.state().unwrap().get("skill_switch_cn"),
+            before.state().unwrap().get("skill_switch_cn"),
+            "direct C4 AddExp must not prune old missing avatar references"
+        );
+        if case["Changed"].as_bool().unwrap() {
+            changed += 1;
+        } else {
+            assert_eq!(actual, before);
+        }
+    }
+    assert_eq!(changed, 15);
+    println!(
+        "NATIVE_SELECTION_DIRECT_LEVEL_CSHARP_PASS cases={} changed={} header-vs-state=source grants=source stale-switch=retained",
+        cases.len(),
+        changed
+    );
+}

@@ -5,7 +5,7 @@ use crate::{
     daily_fatigue::normalize_fatigue,
     inventory::runtime_row,
     medal_rune::migrate_medals,
-    premium_reconcile::reconcile_growth,
+    premium_reconcile::{grant_growth_experience, reconcile_growth},
     premium_state::PremiumView,
     quests::NativeQuestCatalog,
     skill_switch_projection::{commit_has_parts, prune_missing_on_commit},
@@ -74,6 +74,26 @@ pub fn commit_projection(
     Ok(row)
 }
 
+/// Source C4 AddExp(account,id,0) is a direct SaveRosterRow operation. Its
+/// WithExpAndLevel growth grants do not run the switch commit hook.
+pub fn reconcile_level_direct(row: &CharacterRecord) -> Result<CharacterRecord, StoreError> {
+    use dof100_domain::native_level_progression::{experience_for_level, level_for_experience};
+    if level_for_experience(row.effective_experience()?) <= row.level {
+        return Ok(row.clone());
+    }
+    // The C4 trigger uses the record level, but AddExpToState separately uses
+    // the stored JSON level for its legacy minimum. They can disagree.
+    let state = row.state()?;
+    let old_level = state
+        .get("level")
+        .map_or(Some(1), Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .ok_or_else(invalid)?;
+    let saved = state.get("exp").and_then(Value::as_u64).unwrap_or(0);
+    let total =
+        saved.max(experience_for_level(old_level.clamp(1, 100) as u8).map_err(|_| invalid())?);
+    grant_growth_experience(row, total, level_for_experience(total))
+}
 pub struct SelectionCharacterPlan {
     pub character: CharacterRecord,
     /// Source RefreshDailyFatigue emitted its immediate N36 before SelectBurst.
@@ -97,7 +117,7 @@ fn commit_step(
     Ok(())
 }
 /// The currently implemented ordinary C4 migration chain, in original source
-/// order. Callers must separately account for source starter/level/reward/hunt/
+/// order. Callers must separately account for source starter/reward/hunt/
 /// allowance/dense-ore/shared-quest paths before admitting their trigger states.
 pub fn prepare_character(
     snapshot: &NativeAccountSnapshot,
@@ -107,7 +127,7 @@ pub fn prepare_character(
     if expected.account_id != snapshot.account.id {
         return Err(invalid());
     }
-    let mut row = expected.clone();
+    let mut row = reconcile_level_direct(expected)?;
     let mut commits = Vec::new();
     let premium = PremiumView::read(&snapshot.globals, &expected.account_id)?;
     let after = reconcile_growth(&row, &premium, now)?;

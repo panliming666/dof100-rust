@@ -54,12 +54,16 @@ internal static class NativeSelectionSwitchOracle
             var result=store.MarkLevel100HighestMailSent(row)??throw new InvalidOperationException("Actual fixed-pool mail marker rejected");
             commits.Add(new{Name=$"switch-snapshot-commit-{variant}",Now=now,Account=Account(store,row.AccountId),Characters=roster,Globals=world,AfterGlobals=World(preview),Before=before,DirectAfter=directAfter,Next=requested,After=Physical(preview,result.Id),FixedCount=amount});
         }
+        var levels=new List<object>();
+        foreach(int header in new[]{1,50,99})foreach(int storedLevel in new[]{1,99,100})foreach(int target in new[]{99,100}){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"selection-switch-level-preview"));var store=fixture.Store;var preview=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seeded=NativeSwitchLoadingOracle.Seed(store,prototype,2);var state=JsonNode.Parse(seeded.StateJson)!.AsObject();state["level"]=storedLevel;state["exp"]=CharStore.TotalExpForLevel(target);state[SkillSwitchCN.Key]!["Parts"]!.AsArray()[0]!["Mark"]=12345;Replace(store,seeded with{Level=header,StateJson=state.ToJsonString()});var before=Physical(preview,seeded.Id);var current=store.ListCharacters(seeded.AccountId).Single(row=>row.Id==seeded.Id);bool changed=CharStore.LevelForTotalExp(CharStore.GetExp(current))>current.Level;if(changed)store.AddExp(current.AccountId,current.Id,0);levels.Add(new{Name=$"switch-direct-level-{header}-{storedLevel}-{target}",Before=before,After=Physical(preview,seeded.Id),Changed=changed});
+        }
         var lights=((Lazy<HashSet<long>>)typeof(CharStore).GetField("VagabondLightsabers",Static)!.GetValue(null)!).Value;long firstLight=lights.Min();
         CharRow EarlyRow(int job,int branch,bool learned,int slot,long item)=>new(prototype.Id,prototype.AccountId,prototype.Slot,prototype.Name,100,job,new JsonObject{["grow_type"]=0x10+branch,["skills"]=new JsonArray(new JsonArray(33,learned?1:0,0),new JsonArray(95,learned?1:0,1)),["equipment"]=new JsonArray(new JsonArray(slot,item))}.ToJsonString());
         var earlyBase=EarlyRow(0,1,true,11,firstLight);var earlyItems=lights.Order().Concat(new[]{firstLight-1,lights.Max()+1}).Distinct().Select(item=>new{Item=item,Early=CharStore.WearsLearnedLightSword(EarlyRow(0,1,true,11,item))}).ToArray();var earlyCases=new List<object>();
         for(int job=0;job<16;job++)for(int branch=0;branch<16;branch++)foreach(bool learned in new[]{false,true}){var row=EarlyRow(job,branch,learned,11,firstLight);earlyCases.Add(new{Row=row,Early=CharStore.WearsLearnedLightSword(row)});}
         foreach(int job in new[]{0,11})foreach(int slot in new[]{11,25,12,32}){var row=EarlyRow(job,job==0?1:4,true,slot,firstLight);earlyCases.Add(new{Row=row,Early=CharStore.WearsLearnedLightSword(row)});}
         Console.WriteLine($"CSHARP_SELECTION_SWITCH_SOURCE_PASS stages={cases.Count} snapshot-commits={commits.Count} writers=actual fixedpool=actual mail=actual direct-save=no-prune");
-        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,CommitCases=commits,EarlyBase=earlyBase,EarlyItems=earlyItems,EarlyCases=earlyCases};
+        return new{SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Cases=cases,CommitCases=commits,EarlyBase=earlyBase,EarlyItems=earlyItems,EarlyCases=earlyCases,LevelCases=levels};
     }
 }
