@@ -165,6 +165,10 @@ fn actual_csharp_ordinary_three_combat_ground_experience_wear_and_clear() {
                 characters: roster,
             };
             let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+            assert_eq!(
+                case["BattlePassOpen"], false,
+                "explicit inactive battle-pass scope; all account progress is otherwise compared in BeforeWorld/AfterWorld"
+            );
             let loot: Vec<LootItem> = serde_json::from_value(case["ObservedLoot"].clone()).unwrap();
             // Component tapes above verify the random algorithm. These are actual
             // structured outcomes of unseeded Random.Shared, never response bytes.
@@ -198,7 +202,7 @@ fn actual_csharp_ordinary_three_combat_ground_experience_wear_and_clear() {
                 .collect::<Vec<_>>();
             let mut sample = None;
             let matched=(case["Now"].as_i64().unwrap()..=case["ClockAfter"].as_i64().unwrap()).any(|at|CombatEntropy::legal_outcomes().any(|wear|{
-            let plan=plan39_with_outcome(&snapshot,&row,&body,&OrdinaryCombatContext{runtime:&runtime,current_owner:case["CurrentOwner"].as_bool().unwrap(),now:at,wear,equipment_percent:100,world_percent:100},&loot).unwrap();let packets=plan.packets.iter().map(|p|(p.class,p.opcode,p.body.clone())).collect::<Vec<_>>();let expected_mastery=if frames.iter().any(|p|p.0==0&&p.1==37&&p.2.len()==91&&p.2[0]==100){Some(case["MasteryAfter"].as_u64().unwrap())}else{None};let same=plan.character.state().unwrap()==expected.state().unwrap()&&plan.globals==case["AfterWorld"]&&plan.runtime==expected_runtime&&packets==frames&&plan.last_mastery_experience==expected_mastery;
+            let plan=plan39_with_outcome(&snapshot,&row,&body,&OrdinaryCombatContext{runtime:&runtime,current_owner:case["CurrentOwner"].as_bool().unwrap(),battle_pass_open:case["BattlePassOpen"].as_bool().unwrap(),now:at,wear,equipment_percent:100,world_percent:100},&loot).unwrap();let packets=plan.packets.iter().map(|p|(p.class,p.opcode,p.body.clone())).collect::<Vec<_>>();let expected_mastery=if frames.iter().any(|p|p.0==0&&p.1==37&&p.2.len()==91&&p.2[0]==100){Some(case["MasteryAfter"].as_u64().unwrap())}else{None};let same=plan.character.state().unwrap()==expected.state().unwrap()&&plan.globals==case["AfterWorld"]&&plan.runtime==expected_runtime&&packets==frames&&plan.last_mastery_experience==expected_mastery;
             if sample.is_none(){sample=Some(serde_json::json!({"character":plan.character,"world":plan.globals,"runtime":plan.runtime,"packets":packets}));}same
         }));
             assert!(

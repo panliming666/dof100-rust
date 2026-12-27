@@ -440,6 +440,9 @@ fn maps() -> Result<&'static CombatMaps, StoreError> {
 pub struct OrdinaryCombatContext<'a> {
     pub runtime: &'a RoomRuntime,
     pub current_owner: bool,
+    /// Original Activities.Enabled(2520). New kills need its account planner
+    /// when enabled; absence of recommended-map status does not suppress it.
+    pub battle_pass_open: bool,
     pub now: i64,
     pub wear: CombatEntropy,
     pub equipment_percent: i32,
@@ -559,6 +562,7 @@ fn plan39_core(
         return Ok(out);
     };
     if snapshot.account.id != row.account_id
+        || context.battle_pass_open
         || !combat_supported(snapshot, row, runtime)?
         || monster.level != 5
         || monster.special != 0
