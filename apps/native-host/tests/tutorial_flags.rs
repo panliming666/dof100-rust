@@ -90,6 +90,7 @@ fn actual_csharp_tutorial_flags_cutscenes_and_c143_plans() {
     let mut rewards = 0;
     let mut denied = 0;
     let mut bag7115 = 0;
+    let mut rejected_setups = std::collections::BTreeSet::new();
     for case in commands {
         let selected: Option<CharacterRecord> =
             serde_json::from_value(case["Selected"].clone()).unwrap();
@@ -122,6 +123,24 @@ fn actual_csharp_tutorial_flags_cutscenes_and_c143_plans() {
             context,
         )
         .unwrap();
+        if !case["SetupCommitted"].as_bool().unwrap() {
+            assert_eq!(case["SetupAttempted"], true);
+            assert_eq!(case["SetupRejected"], true);
+            let candidate: CharacterRecord =
+                serde_json::from_value(case["SetupCandidate"].clone()).unwrap();
+            let physical_before: CharacterRecord =
+                serde_json::from_value(case["PhysicalBefore"].clone()).unwrap();
+            let physical_after: CharacterRecord =
+                serde_json::from_value(case["PhysicalAfter"].clone()).unwrap();
+            same_row(&physical_before, &physical_after);
+            assert_ne!(candidate.state().unwrap(), physical_before.state().unwrap());
+            same_row(selected.as_ref().unwrap(), &candidate);
+            assert!(
+                !plan.changed,
+                "rejected setup remains an in-memory rejection input"
+            );
+            rejected_setups.insert(case["Name"].as_str().unwrap().to_owned());
+        }
         assert_eq!(
             plan.globals, case["After"],
             "actual committed world {}",
@@ -190,6 +209,10 @@ fn actual_csharp_tutorial_flags_cutscenes_and_c143_plans() {
     assert!(
         changed >= 10 && rewards >= 8 && denied >= 5 && bag7115 >= 2,
         "all real receipt paths must execute"
+    );
+    assert_eq!(
+        json!(rejected_setups.into_iter().collect::<Vec<_>>()),
+        source["RejectedSetupNames"]
     );
     let malformed = source["MalformedWatched"].as_array().unwrap();
     assert_eq!(malformed.len(), 5);

@@ -10,6 +10,7 @@ internal static class NativeTutorialFlagsOracle
     internal const int Count=16;
     private static object File(CharStore store)=>typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;
     private static JsonElement World(string connection){using var db=new MySqlConnection(connection);db.Open();using var command=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",db);return JsonSerializer.Deserialize<JsonElement>((string)command.ExecuteScalar()!);}
+    private static JsonElement Physical(string connection,CharRow row){using var db=new MySqlConnection(connection);db.Open();using var command=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=@id AND account_id=@account",db);command.Parameters.AddWithValue("id",row.Id);command.Parameters.AddWithValue("account",row.AccountId);return JsonSerializer.Deserialize<JsonElement>((string)(command.ExecuteScalar()??throw new InvalidOperationException("Tutorial fixture physical character missing")));}
     private static byte[] Body(byte scope,uint flag,byte last=1){var body=new byte[6];body[0]=scope;BitConverter.GetBytes(flag).CopyTo(body,1);body[5]=last;return body;}
     internal static byte[][] Commands(int variant)=>variant==5?[Body(0,38),Body(0,38),Body(1,5),Body(1,5)]:[Body(1,5),Body(1,5),Body(0,102),Body(0,102),Array.Empty<byte>(),Body(0,103),Body(1,16),Body(2,3)];
     internal static CharRow Row(CharRow prototype,int variant)
@@ -45,16 +46,21 @@ internal static class NativeTutorialFlagsOracle
         {
             var row=Seed(fixture.Store,prototype,variant);var before=World(db);cases.Add(new{Name=$"tutorial-flags-{variant}",Variant=variant,Row=row,Globals=before,Flags=fixture.Store.GetAccountTutorialFlags(row.AccountId),Packet715=CharStore.AccountTutorialFlagsPacket(fixture.Store.GetAccountTutorialFlags(row.AccountId)),Watched=CharStore.GetWatchedCutscenes(row),Entry=CharStore.EntryCutsceneFlags(row),Other=fixture.Store.GetAccountTutorialFlags("tutorial_other_owner"),After=World(db),Commands=Commands(variant)});
         }
-        var commands=new List<object>();
+        var commands=new List<object>();var rejectedSetups=new List<string>();
         async Task Command(string name,int variant,string phase,uint dungeon,int room,bool current,byte[][] bodies,Action<JsonObject>? alter=null,bool selected=true)
         {
             var row=Seed(fixture.Store,prototype,variant);
-            if(alter!=null){var state=JsonNode.Parse(row.StateJson)!.AsObject();alter(state);var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;row=(CharRow)commit.Invoke(fixture.Store,[row,state.ToJsonString()])!;}
+            bool setupCommitted=true;CharRow? setupCandidate=null;
+            if(alter!=null){var state=JsonNode.Parse(row.StateJson)!.AsObject();alter(state);setupCandidate=row with{StateJson=state.ToJsonString()};var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;var committed=commit.Invoke(fixture.Store,[row,setupCandidate.StateJson]) as CharRow;setupCommitted=committed!=null;
+                // A rejected legacy candidate is an explicit in-memory input,
+                // never a claim that the original store accepted that state.
+                row=committed??setupCandidate;if(!setupCommitted)rejectedSetups.Add(name);
+            }
             var game=new GameServer(cfg,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var s=new GameSession{Authed=true,Account=row.AccountId,Selected=selected?row:null,Roster=fixture.Store.ListCharacters(row.AccountId),Stream=stream,Phase=phase,DungeonId=dungeon,Room=room,GamePort=10019,Perks=SoloPerks.Legacy,Town=38,Area=1};
             if(current&&selected)typeof(GameServer).GetMethod("RegisterOnline",Private)!.Invoke(game,[s]);
             try {
-                foreach(var body in bodies){stream.SetLength(0);stream.Position=0;var beforeRow=s.Selected;var before=World(db);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();await (Task)typeof(GameServer).GetMethod("DispatchAsync",Private)!.Invoke(game,[stream,s,name,(ushort)143,body])!;
-                    stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));commands.Add(new{Name=name,Variant=variant,Now=now,Phase=phase,Dungeon=dungeon,Room=room,Current=current,Body=body,Selected=beforeRow,Globals=before,AfterRow=s.Selected,After=World(db),Frames=frames});}
+                foreach(var body in bodies){stream.SetLength(0);stream.Position=0;var beforeRow=s.Selected;var before=World(db);var physicalBefore=Physical(db,row);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();await (Task)typeof(GameServer).GetMethod("DispatchAsync",Private)!.Invoke(game,[stream,s,name,(ushort)143,body])!;
+                    stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));commands.Add(new{Name=name,Variant=variant,Now=now,Phase=phase,Dungeon=dungeon,Room=room,Current=current,Body=body,Selected=beforeRow,Globals=before,AfterRow=s.Selected,After=World(db),Frames=frames,SetupAttempted=alter!=null,SetupCommitted=setupCommitted,SetupRejected=alter!=null&&!setupCommitted,SetupCandidate=setupCandidate,PhysicalBefore=physicalBefore,PhysicalAfter=Physical(db,row)});}
             } finally {s.Stream=null;if(current&&selected)typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[s]);}
         }
         await Command("town-scope-and-byte-limits",1,"Town",0,0,true,[Body(0,0),Body(0,0),Body(0,102),Body(0,103),Body(0,uint.MaxValue),Body(1,0),Body(1,15),Body(1,5),Body(1,5),Body(1,16),Body(1,255),Body(2,1),Body(0,7,0),[],[0],[0,38,0,0,0],[0,38,0,0,0,1,0]]);
@@ -74,7 +80,8 @@ internal static class NativeTutorialFlagsOracle
         await Command("retained-empty-expiry-blocks-write",8,"Dungeon",10001,0,true,[Body(0,38)],state=>state["adventure_item_expiry"]=new JsonObject{["65"]=new JsonArray()});
         await Command("effective-periods-and-lesson",8,"Dungeon",10001,0,true,[Body(0,38)],state=>{state["inventory"]!.AsArray().Add(new JsonArray(121,490020105,3));state["inventory"]!.AsArray().Add(new JsonArray(122,10316036,2));state["inventory"]!.AsArray().Add(new JsonArray(123,490710156,1));state["expert_job"]=new JsonObject{["id"]=1,["lesson_tool_slot"]=40};});
         var failed=new List<object>();foreach(var value in new JsonNode?[]{null,new JsonArray(-1),new JsonArray(256),new JsonArray("1"),JsonValue.Create(1)}){var state=JsonNode.Parse(prototype.StateJson)!.AsObject();state["watched_cutscenes"]=value?.DeepClone();var row=prototype with{StateJson=state.ToJsonString()};bool rejected=false;try{CharStore.GetWatchedCutscenes(row);}catch(Exception){rejected=true;}failed.Add(new{Row=row,Rejected=rejected});}
-        Console.WriteLine($"CSHARP_TUTORIAL_FLAGS_SOURCE_PASS profiles={cases.Count} commands={commands.Count} malformed={failed.Count} flags=actual cutscenes=history-only potion=atomic-receipt");
-        return new{Cases=cases,CommandCases=commands,MalformedWatched=failed,TutorialDungeons=TutorialCatalog.Layouts.Select(l=>l.Id).Order().ToArray(),PotionAck=S100LogBytes.Op143_Room3_12,PotionCategory=CharStore.CategoryRange(8474).ToString(),PotionDurability=RepairCatalog.MaxDurability(8474),EmptyFlags=fixture.Store.GetAccountTutorialFlags("")};
+        var rejectedNames=rejectedSetups.OrderBy(name=>name,StringComparer.Ordinal).ToArray();
+        Console.WriteLine($"CSHARP_TUTORIAL_FLAGS_SOURCE_PASS profiles={cases.Count} commands={commands.Count} malformed={failed.Count} setup-rejected={rejectedNames.Length} setup-names={string.Join(',',rejectedNames)} flags=actual cutscenes=history-only potion=atomic-receipt");
+        return new{Cases=cases,CommandCases=commands,RejectedSetupNames=rejectedNames,MalformedWatched=failed,TutorialDungeons=TutorialCatalog.Layouts.Select(l=>l.Id).Order().ToArray(),PotionAck=S100LogBytes.Op143_Room3_12,PotionCategory=CharStore.CategoryRange(8474).ToString(),PotionDurability=RepairCatalog.MaxDurability(8474),EmptyFlags=fixture.Store.GetAccountTutorialFlags("")};
     }
 }

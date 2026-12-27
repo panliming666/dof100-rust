@@ -179,6 +179,8 @@ fn actual_csharp_tutorial_commands_commit_noop_and_rollback() {
     let mut unselected = 0;
     let mut noops = 0;
     let mut stale_checked = false;
+    let mut rejected_setups = std::collections::BTreeSet::new();
+    let mut rejected_commands = 0;
     for (index, case) in source["Cases"].as_array().unwrap().iter().enumerate() {
         let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
         let (peer, foreign) = import(
@@ -209,6 +211,24 @@ fn actual_csharp_tutorial_commands_commit_noop_and_rollback() {
     let cases = source["CommandCases"].as_array().unwrap();
     assert_eq!(cases.len(), 52);
     for (index, case) in cases.iter().enumerate() {
+        if !case["SetupCommitted"].as_bool().unwrap() {
+            assert_eq!(case["SetupAttempted"], true);
+            assert_eq!(case["SetupRejected"], true);
+            let candidate: CharacterRecord =
+                serde_json::from_value(case["SetupCandidate"].clone()).unwrap();
+            let physical_before: CharacterRecord =
+                serde_json::from_value(case["PhysicalBefore"].clone()).unwrap();
+            let physical_after: CharacterRecord =
+                serde_json::from_value(case["PhysicalAfter"].clone()).unwrap();
+            same_row(&physical_before, &physical_after);
+            assert_ne!(candidate.state().unwrap(), physical_before.state().unwrap());
+            assert_eq!(case["Globals"], case["After"]);
+            // The original setup returned null. Keep this candidate in the
+            // 52-case dispatcher test, but never invent a successful SQL import.
+            rejected_setups.insert(case["Name"].as_str().unwrap().to_owned());
+            rejected_commands += 1;
+            continue;
+        }
         let selected: Option<CharacterRecord> =
             serde_json::from_value(case["Selected"].clone()).unwrap();
         let fallback: CharacterRecord =
@@ -285,8 +305,12 @@ fn actual_csharp_tutorial_commands_commit_noop_and_rollback() {
         }
         selected_commands += 1;
     }
-    assert_eq!(selected_commands, 50);
+    assert_eq!(selected_commands + rejected_commands, 50);
     assert_eq!(unselected, 2);
+    assert_eq!(
+        json!(rejected_setups.iter().collect::<Vec<_>>()),
+        source["RejectedSetupNames"]
+    );
     assert!(noops >= 15 && stale_checked);
     let mut rollback_kinds = Vec::new();
     for kind in ["potion", "scope1"] {
@@ -346,6 +370,7 @@ fn actual_csharp_tutorial_commands_commit_noop_and_rollback() {
     }
     assert_eq!(rollback_kinds, ["potion", "scope1"]);
     println!(
-        "NATIVE_TUTORIAL_FLAGS_TRANSACTION_PASS profiles=16 selected=50 unselected=2 noops={noops} rollback=potion,scope1 retries=2 stale=reject peers=preserved documents=preserved"
+        "NATIVE_TUTORIAL_FLAGS_TRANSACTION_PASS profiles=16 selected={selected_commands} unselected=2 setup-rejected={rejected_commands} setup-names={} noops={noops} rollback=potion,scope1 retries=2 stale=reject peers=preserved documents=preserved",
+        rejected_setups.into_iter().collect::<Vec<_>>().join(",")
     );
 }
