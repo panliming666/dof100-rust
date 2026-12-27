@@ -392,3 +392,95 @@ pub fn resolve_login_room_exit(
     runtime.position = home;
     Ok(true)
 }
+
+/// The source Selected object owns its own hidden fixed-material revision.
+/// A C8 roster refresh may replace RequestedRoster rows without replacing
+/// Selected. Do not derive this authority from the latest world read.
+#[derive(Clone)]
+pub struct SelectedResumeView {
+    selected: CharacterRecord,
+    logical: crate::selection_session::RequestedRoster,
+}
+impl SelectedResumeView {
+    /// Capture only after an actual selected role adoption (C4 or the
+    /// successful RememberTown save). The host still uses its physical rows
+    /// for other existing gameplay storage paths.
+    pub fn capture(
+        snapshot: &NativeAccountSnapshot,
+        selected: &CharacterRecord,
+    ) -> Result<Option<Self>, StoreError> {
+        let Some(physical) = snapshot
+            .characters
+            .iter()
+            .find(|r| r.id == selected.id && r.account_id == selected.account_id)
+        else {
+            return Ok(None);
+        };
+        if selected.account_id != snapshot.account.id {
+            return Ok(None);
+        }
+        let mut logical =
+            crate::selection_session::RequestedRoster::from_physical(snapshot, physical)?;
+        if selected.state_json != physical.state_json
+            && selected.state_json != logical.row.state_json
+        {
+            return Ok(None);
+        }
+        // Source CAS keeps the expected header. Do not silently adopt a
+        // newly fetched role header while deriving the cached logical view.
+        let mut row = selected.clone();
+        row.state_json = logical.row.state_json;
+        logical.row = row;
+        Ok(Some(Self {
+            selected: selected.clone(),
+            logical,
+        }))
+    }
+    pub fn matches_selected(&self, selected: &CharacterRecord) -> bool {
+        self.selected == *selected
+    }
+    pub fn unchanged_logical(&self, selected: &CharacterRecord, logical: &CharacterRecord) -> bool {
+        self.matches_selected(selected) && self.logical.row == *logical
+    }
+    /// Match the already acquired hidden token AND raw logical StateJson.
+    /// No positive-pool debit, ABA, or unrelated roster refresh can turn
+    /// a stale selected role into a fresh write.
+    pub fn authorized(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        selected: &CharacterRecord,
+    ) -> Result<Option<CharacterRecord>, StoreError> {
+        if !self.matches_selected(selected) || snapshot.account.id != selected.account_id {
+            return Ok(None);
+        }
+        let Some(current) = snapshot
+            .characters
+            .iter()
+            .find(|r| r.id == selected.id && r.account_id == selected.account_id)
+        else {
+            return Ok(None);
+        };
+        let current = crate::selection_session::RequestedRoster::from_physical(snapshot, current)?;
+        Ok((self.logical.fixed_revision == current.fixed_revision
+            && self.logical.row.state_json == current.row.state_json)
+            .then(|| self.logical.row.clone()))
+    }
+    pub fn fixed_revision(&self) -> Option<i64> {
+        self.logical.fixed_revision
+    }
+}
+
+/// Legacy zero-revision rows already use exact physical StateJson in the
+/// host. Preserve that existing path. A nonzero/positive fixed view requires
+/// the captured selected token, even if all counts have since fallen to zero.
+pub fn host_selected(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    cached: Option<&SelectedResumeView>,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let current = crate::selection_session::fixed_view_revision(snapshot, &selected.account_id)?;
+    if current.is_none() && cached.is_none_or(|v| v.fixed_revision().is_none()) {
+        return Ok(Some(selected.clone()));
+    }
+    cached.map_or(Ok(None), |v| v.authorized(snapshot, selected))
+}
