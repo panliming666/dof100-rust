@@ -243,8 +243,8 @@ fn commit_step(
     Ok(())
 }
 /// The currently implemented ordinary C4 migration chain, in original source
-/// order. The launcher configuration remains Legacy here. Callers must
-/// separately account for source story-hunt rewards before their admission.
+/// order. The launcher configuration remains Legacy here. Source story hunts
+/// include only the three pinned automatic retry paths.
 pub fn prepare_character(
     snapshot: &NativeAccountSnapshot,
     expected: &CharacterRecord,
@@ -269,6 +269,9 @@ pub fn prepare_character(
     }
     let after = NativeQuestCatalog::pinned()?.reconcile_accepted(&row)?;
     commit_step(snapshot, &mut row, after, now, &mut commits, "Accepted")?;
+    let hunts = crate::selection_story_hunt::resume_story_hunts(snapshot, &row, now)?;
+    row = hunts.character;
+    commits.extend(hunts.completed.iter().map(|_| "Hunt"));
     let (after, attempted) =
         crate::selection_allowance::apply_room_and_diamond(snapshot, &row, now, true, false)?;
     if attempted {
