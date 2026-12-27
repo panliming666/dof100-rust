@@ -19,7 +19,6 @@ use crate::{
     town_entry::{EntryPacket, ordinary_entry_packets_with_switch_guild},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use dof100_domain::FatigueDay;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
@@ -95,17 +94,15 @@ fn actor(
         None => scene_actor(view.row, &facts, context.now),
     }
 }
-/// ACK precedes RefreshDailyFatigue. Only the temporary date gate is bypassed;
-/// the body continues to use the source's pre-reset remaining/limit values.
+/// ACK precedes the persistent RefreshDailyFatigue. Its GetFatigue getter
+/// nevertheless normalizes a temporary view, including the old-day refill.
 pub fn select_ack(
     row: &CharacterRecord,
     context: SelectionPacketContext,
 ) -> Result<Vec<EntryPacket>, StoreError> {
     crate::town_entry::validate_ordinary_entry_character_with_switch(row)?;
     let mut view = row.clone();
-    let mut state = row.state()?;
-    state["fatigue_day"] =
-        crate::store::fatigue_day(FatigueDay::from_unix_seconds(context.now).ordinal()).into();
+    let state = crate::daily_fatigue::normalize_fatigue(&row.state()?, context.now)?;
     view.state_json = state.to_string();
     Ok(vec![EntryPacket {
         class: 1,
