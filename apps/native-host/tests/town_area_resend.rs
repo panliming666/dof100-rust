@@ -48,7 +48,7 @@ impl Client {
         }
         frame
     }
-    fn send(&mut self, opcode: u16, body: &[u8]) {
+    fn packet(&mut self, opcode: u16, body: &[u8]) -> Vec<u8> {
         let mut packet = vec![1];
         packet.extend(opcode.to_le_bytes());
         packet.extend((13u32 + body.len() as u32).to_le_bytes());
@@ -58,6 +58,15 @@ impl Client {
         packet.extend_from_slice(body);
         let checksum = dof100_wire::checksum(&packet[11..]);
         packet[7..11].copy_from_slice(&checksum.to_le_bytes());
+        packet
+    }
+    fn send(&mut self, opcode: u16, body: &[u8]) {
+        let packet = self.packet(opcode, body);
+        self.stream.write_all(&packet).unwrap();
+    }
+    fn send_pair(&mut self, a: u16, x: &[u8], b: u16, y: &[u8]) {
+        let mut packet = self.packet(a, x);
+        packet.extend(self.packet(b, y));
         self.stream.write_all(&packet).unwrap();
     }
     fn exchange(&mut self, opcode: u16, body: &[u8]) -> Vec<Vec<u8>> {
@@ -383,18 +392,23 @@ fn source_town_area_resend() {
     }
     {
         let mut duplicate = connect(auth_address, address, &source["Sessions"][1]);
-        assert!(
-            !duplicate
-                .exchange(4, &[0, 0])
-                .iter()
-                .any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1)
-        );
-        cases.push(case(
-            &mut duplicate,
-            &mut sql,
-            &source,
-            "duplicate-unselected",
-        ));
+        let before = snapshot(&mut sql);
+        duplicate.send_pair(4, &[0, 0], 132, &[1, 2]);
+        let mut end = [0];
+        match duplicate.stream.read(&mut end) {
+            Ok(0) => {}
+            Err(e) if e.kind() == io::ErrorKind::ConnectionReset => {}
+            other => panic!("duplicate selection must retire before queued C132: {other:?}"),
+        }
+        let after = snapshot(&mut sql);
+        assert_eq!(before, after);
+        let e = source["Cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["Name"] == "duplicate-queued-retired")
+            .unwrap();
+        cases.push(json!({"Name":"duplicate-queued-retired","Before":before,"After":after,"Frames":compare_all(&[],&e["Frames"],"duplicate-queued-retired")}));
     }
     c.exchange(1715, &[]);
     c.exchange(36, &area(38, 0, 622, 196));

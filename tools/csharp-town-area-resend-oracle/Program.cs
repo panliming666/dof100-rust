@@ -111,7 +111,15 @@ try
     }
     await Case(c,"private-empty",[],0);await Case(c,"private-short",[7],0);await Case(c,"private-long",new byte[1024],0);
     // Another live socket cannot claim the already registered character.
-    using(var duplicate=await Open("tcp_account","duplicate")){var denied=await duplicate.Exchange(4,[0,0]);if(denied.Any(f=>f[0]==1&&Opcode(f)==4&&f[16]==1))throw new InvalidDataException("Source duplicate role was accepted");await Case(duplicate,"duplicate-unselected",[1,2]);}
+    using(var duplicate=await Open("tcp_account","duplicate"))
+    {
+        var before=Capture();using var token=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await duplicate.SendPair(4,[0,0],132,[1,2],token.Token);var frames=new List<byte[]>();
+        try {while(true)frames.Add(await duplicate.Read(token.Token));}catch(EndOfStreamException){}catch(IOException){}
+        var after=Capture();
+        if(frames.Count!=0||!Equal(before,after))throw new InvalidDataException("Source duplicate selected or processed queued C132");
+        cases.Add(new{Name="duplicate-queued-retired",Body=new byte[]{1,2},Role=0,Before=before,After=after,BeforeRuntime=(object?)null,AfterRuntime=(object?)null,Frames=frames.ToArray()});
+    }
     await c.Exchange(1715,[]);await c.Exchange(36,Area(38,0,622,196));
     await Case(c,"public-empty",[],0);await c.Exchange(35,Move(650,210,2));await Case(c,"public-moved",[0,1,2,3,4,5,6],0);
     using var alien=await Open("foreign_account","peer");await CheckAck(alien,4,[0,0]);await alien.Exchange(36,Area(38,0,630,200));
@@ -183,13 +191,15 @@ sealed class NativeClient:IDisposable
     public TcpClient Client{get;}=new();
     ushort sequence;
     public async Task<byte[]> Read(CancellationToken token)=>await Wire.ReadServerFrameAsync(Client.GetStream(),token);
-    public async Task Send(ushort opcode,byte[] body,CancellationToken token)
+    byte[] Packet(ushort opcode,byte[] body)
     {
         byte[] frame=new byte[13+body.Length];frame[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(1),opcode);
         BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(3),frame.Length);BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(11),sequence++);
         body.CopyTo(frame,13);BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(7),Wire.Checksum(frame.AsSpan(11)));
-        await Client.GetStream().WriteAsync(frame,token);
+        return frame;
     }
+    public async Task Send(ushort opcode,byte[] body,CancellationToken token)=>await Client.GetStream().WriteAsync(Packet(opcode,body),token);
+    public async Task SendPair(ushort a,byte[] x,ushort b,byte[] y,CancellationToken token)=>await Client.GetStream().WriteAsync(Packet(a,x).Concat(Packet(b,y)).ToArray(),token);
     public async Task<byte[][]> Exchange(ushort opcode,byte[] body)
     {
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));await Send(opcode,body,timeout.Token);await Send(637,[],timeout.Token);
