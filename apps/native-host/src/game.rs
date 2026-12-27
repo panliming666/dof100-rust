@@ -1037,7 +1037,7 @@ fn run_ordinary_three(
         == Some(&session.peer);
     // This independent host currently exposes the original factory-default
     // activity/rate profile: date activity master off and GM rates at 100.
-    let context = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
+    let mut context = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
         opcode,
         body,
         current_owner,
@@ -1045,6 +1045,7 @@ fn run_ordinary_three(
         (session.scene_guild, session.scene_circle),
         session.arad_refresh_at,
     );
+    context.journey_visible = services.journey_schedule.enabled;
     if session.room_runtime.phase != "Dungeon" {
         let snapshot = session
             .owner_snapshot
@@ -1308,6 +1309,58 @@ fn journey_publish(
             )?;
         }
         session.journey_shown = saved.shown;
+    }
+    Ok(())
+}
+fn journey_rollover(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    if !services.journey_schedule.enabled {
+        return Ok(());
+    }
+    journey_time(session, services, now, false, false)?;
+    let current = current_town_owner(session, services)?;
+    let dismantled = if let Some(row) = session
+        .selected
+        .as_ref()
+        .filter(|_| current && session.room_runtime.phase == "Town")
+    {
+        services
+            .store
+            .account_snapshot(&row.account_id)
+            .map_err(db)?
+            .globals["AdventureAccounts"][&row.account_id]["JourneyDismantled"]
+            .as_i64()
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let decision = crate::journey::publish_decision(
+        session.selected.as_ref(),
+        &crate::journey::JourneyPublishContext {
+            phase: &session.room_runtime.phase,
+            current_owner: current,
+            visible312_389: true,
+            shown: session.journey_shown.as_ref(),
+            schedule: services.journey_schedule.revision,
+            dismantled,
+            rollover: true,
+        },
+        (now / 1000) as i64,
+    )
+    .map_err(db)?;
+    match decision {
+        crate::journey::PublishDecision::Clear => session.journey_shown = None,
+        crate::journey::PublishDecision::Unchanged => {}
+        crate::journey::PublishDecision::Refresh { login } => {
+            if login {
+                journey_login(session, services, now)?;
+            }
+            journey_publish(writer, session, services, now)?;
+        }
     }
     Ok(())
 }
@@ -1745,7 +1798,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 4, &[0, 20, 0])?;
                         continue;
                     };
-                    journey_time(&mut session, services, now, true, true)?;
                     if try_staged_selection(&mut writer, &mut session, services, selected.id, now)?
                     {
                         continue;
@@ -2387,10 +2439,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         session.entry_quest_pending = false;
                     }
+                    journey_rollover(&mut writer, &mut session, services, now)?;
                 }
                 7 if session.account.is_some() => {
-                    journey_time(&mut session, services, now, true, true)?;
                     remember_public_town(&mut session, services, now)?;
+                    journey_time(&mut session, services, now, true, true)?;
                     let old_ids = registered_rest_ids(&session, services)?;
                     let previous_selected = session.selected.as_ref().map(|row| row.id);
                     session.selected = None;

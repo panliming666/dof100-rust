@@ -3,6 +3,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
@@ -48,6 +50,23 @@ static byte[] Body(uint id,int size)
 static ushort Opcode(byte[] frame)=>BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1));
 static async Task<byte[]> Read(NetworkStream stream,CancellationToken token)=>await Wire.ReadServerFrameAsync(stream,token);
 
+// Seed an old account Journey book via genuine source types and source CAS.
+// The active C4 must roll day and week from this historical progress; the
+// inactive pass must leave it untouched. No private packet builder is used.
+const BindingFlags Hidden=BindingFlags.NonPublic|BindingFlags.Static;
+var auctionType=typeof(GameServer).GetNestedType("AuctionState",BindingFlags.NonPublic)!;
+var festivalType=typeof(GameServer).GetNestedType("Festival",BindingFlags.NonPublic)!;
+var oldAuction=JsonSerializer.SerializeToNode(Activator.CreateInstance(auctionType,true),auctionType)!.AsObject();
+var oldFestival=JsonSerializer.SerializeToNode(Activator.CreateInstance(festivalType,true),festivalType)!.AsObject();
+int day=(int)typeof(GameServer).GetMethod("FestivalDay",Hidden)!.Invoke(null,[DateTimeOffset.UtcNow])!;
+var oldBook=oldFestival["Journey"]!.AsObject();
+oldBook["Day"]=day-8;oldBook["LoginDay"]=day-8;oldBook["Week"]=(day-11)/7;
+oldBook["WeekLogins"]=4;oldBook["TodayProper"]=7;oldBook["TodayMonsters"]=81;oldBook["WeekProper"]=29;oldBook["WeekGrowth"]=11;oldBook["WeekRaids"]=3;
+oldBook["Version"]=11;oldBook["Progress"]![0]=9;oldBook["PeriodClaims"]=new JsonArray($"D{day-8}/0",$"W{(day-11)/7}/8");
+oldAuction["Festivals"]!["tcp_account"]=oldFestival;
+oldAuction["Festivals"]!["journey_foreign_owner"]=JsonSerializer.SerializeToNode(Activator.CreateInstance(festivalType,true),festivalType);
+store.ReadNativeDocument("auction-mailbox");
+store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(JsonSerializer.Deserialize(oldAuction.ToJsonString(),auctionType),auctionType));
 var initial=Capture();
 var pending=new AuthPending();
 var auth=new AuthHttpHost(store,log,pending);
@@ -139,6 +158,7 @@ try
         await Case("Town",681,Body(389,8),"malformed-389");
         await Task.Delay(80);
         await Case("Town",681,Body(312,4),"retry-312");
+        await Case("Town",1715,new byte[16],"same-period-heartbeat");
         await Case("Town",7,[],"exit");
         await Case("Roster",681,Body(389,4),"after-exit");
         sessions.Add(new{Master=master,Settings=settings,Visible=visible,LoginBody=loginBody,LoginReply=loginReply,RosterFrames=roster.Where(f=>Opcode(f)==108).ToArray(),RoleId=row.Id});
@@ -155,7 +175,7 @@ finally
 {
     auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;
 }
-if(cases.Count!=16||sessions.Count!=2)throw new InvalidDataException($"Incomplete original journey window: {cases.Count}");
+if(cases.Count!=18||sessions.Count!=2)throw new InvalidDataException($"Incomplete original journey window: {cases.Count}");
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Complete=true,Initial=initial,Sessions=sessions,Cases=cases}));
 Console.WriteLine($"CSHARP_JOURNEY_WINDOW_SOURCE_PASS cases={cases.Count} sessions={sessions.Count} SQL=actual TCP=actual journey=actual source={Pin} rust={rust}");
 

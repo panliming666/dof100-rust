@@ -139,12 +139,14 @@ fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -
             .iter()
             .any(|frame| frame[0] == 1 && op(frame) == 1 && frame[16] == 1)
     );
-    assert!(
-        client
-            .exchange(8, &[])
-            .iter()
-            .any(|frame| frame[0] == 0 && op(frame) == 2)
-    );
+    let roster = client.exchange(8, &[]);
+    assert!(roster.iter().any(|frame| frame[0] == 0 && op(frame) == 2));
+    let visibility: Vec<_> = roster.iter().filter(|f| op(f) == 108).collect();
+    let expected = source["RosterFrames"].as_array().unwrap();
+    assert_eq!(visibility.len(), expected.len());
+    for (frame, want) in visibility.iter().zip(expected) {
+        compare_frame(frame, want);
+    }
     client
 }
 fn snapshot(sql: &mut Conn) -> Value {
@@ -250,7 +252,7 @@ fn source_journey_window_tcp_sql() {
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     assert_eq!(source["Complete"], true);
-    assert_eq!(source["Cases"].as_array().unwrap().len(), 16);
+    assert_eq!(source["Cases"].as_array().unwrap().len(), 18);
     let database = std::env::var("RUST_JOURNEY_WINDOW_DATABASE").unwrap();
     assert!(
         database
@@ -290,7 +292,7 @@ fn source_journey_window_tcp_sql() {
             .iter()
             .filter(|c| c["Master"] == master)
             .collect();
-        assert_eq!(cases.len(), 8);
+        assert_eq!(cases.len(), 9);
         let first_time = cases[0]["Now"].as_u64().unwrap();
         let schedule = JourneySchedule::from_json(&session["Settings"].to_string()).unwrap();
         assert_eq!(schedule.enabled, master);
@@ -359,6 +361,17 @@ fn source_journey_window_tcp_sql() {
                 compare_frame(frame, want);
             }
             let after = snapshot(&mut sql);
+            if opcode == 4 && master {
+                let old = festival(&case["Before"]);
+                let new = festival(&case["After"]);
+                assert_eq!(old["Journey"]["Version"], 11);
+                assert_eq!(new["Journey"]["Version"], 12);
+                assert_eq!(new["Journey"]["Progress"][0], 10);
+                assert_eq!(new["Journey"]["TodayProper"], 0);
+                assert_eq!(new["Journey"]["TodayMonsters"], 0);
+                assert_eq!(new["Journey"]["WeekProper"], 0);
+                assert_eq!(festival(&after)["Journey"], new["Journey"]);
+            }
             if opcode == 681 {
                 for field in ["Accounts", "Characters", "Revision", "Globals"] {
                     assert_eq!(before[field], after[field], "C681 mutated unrelated SQL");
@@ -386,11 +399,11 @@ fn source_journey_window_tcp_sql() {
         drop(game);
         drop(auth);
     }
-    assert_eq!(evidence.len(), 16);
+    assert_eq!(evidence.len(), 18);
     std::fs::write(
         std::env::var("RUST_JOURNEY_WINDOW_EVIDENCE").unwrap(),
         serde_json::to_vec(&evidence).unwrap(),
     )
     .unwrap();
-    println!("NATIVE_JOURNEY_WINDOW_PASS cases=16 source=actual-TCP native=actual-TCP SQL=actual");
+    println!("NATIVE_JOURNEY_WINDOW_PASS cases=18 source=actual-TCP native=actual-TCP SQL=actual");
 }

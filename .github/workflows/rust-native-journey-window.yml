@@ -96,9 +96,53 @@ jobs:
           export CSHARP_JOURNEY_WINDOW_JSON="$evidence/source.json"
           export RUST_JOURNEY_WINDOW_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-journey-window-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_JOURNEY_WINDOW_JSON" 2>&1 | tee "$evidence/source.log"
-          grep -F 'CSHARP_JOURNEY_WINDOW_SOURCE_PASS cases=16 sessions=2 SQL=actual TCP=actual journey=actual' "$evidence/source.log"
+          grep -F 'CSHARP_JOURNEY_WINDOW_SOURCE_PASS cases=18 sessions=2 SQL=actual TCP=actual journey=actual' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test journey_window --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F 'NATIVE_JOURNEY_WINDOW_PASS cases=16' "$evidence/rust.log"
+          grep -F 'NATIVE_JOURNEY_WINDOW_PASS cases=18' "$evidence/rust.log"
+          python3 - <<'PY'
+          import base64, hashlib, json, os, zlib
+          from pathlib import Path
+          src_path=Path(os.environ['CSHARP_JOURNEY_WINDOW_JSON'])
+          rust_path=Path(os.environ['RUST_JOURNEY_WINDOW_EVIDENCE'])
+          src, rust=json.loads(src_path.read_bytes()),json.loads(rust_path.read_bytes())
+          assert src['SourceCommit']==os.environ['SOURCE_COMMIT'] and src['RustCommit']==os.environ['RUST_COMMIT']
+          assert src['Complete'] is True and len(src['Cases'])==len(rust)==18
+          def checksum(data):
+              state=0xffffffff
+              for byte in data:
+                  state^=byte
+                  for _ in range(8):
+                      state=(state>>1)^(0x4db89129 if state&1 else 0)
+              return (~state)&0xffffffff
+          def body(raw):
+              frame=base64.b64decode(raw)
+              assert int.from_bytes(frame[3:7],'little')==len(frame)
+              if frame[15]==1:
+                  assert frame[7:16]==bytes([1,0,0,0,0,0,0,0,1])
+                  return frame[:3],zlib.decompress(frame[16:])
+              assert frame[15]==0 and checksum(frame[11:])==int.from_bytes(frame[7:11],'little')
+              return frame[:3],frame[16:]
+          def festival(snap):
+              for doc in snap['Documents']:
+                  if doc['Key']=='auction-mailbox':
+                      return json.loads(doc['Raw'])['Festivals'].get('tcp_account',{})
+              return {}
+          for expected, actual in zip(src['Cases'],rust):
+              assert expected['Master']==actual['Master'] and expected['Name']==actual['Name']
+              assert [body(f) for f in expected['Frames']]==[body(f) for f in actual['Frames']]
+              if expected['Opcode']==681:
+                  for side in (expected,actual):
+                      assert all(side['Before'][key]==side['After'][key] for key in ('Revision','Globals','Accounts','Characters'))
+                  if expected['Master'] and expected['Phase']=='Town':
+                      a,b=festival(actual['After']),festival(expected['After'])
+                      assert a['Journey']==b['Journey'] and a['ExploreTime']==b['ExploreTime']
+                  else:
+                      assert actual['Before']==actual['After'] and expected['Before']==expected['After']
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':18,
+                 'files':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (src_path,rust_path)}}
+          rust_path.with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
+          print('NATIVE_JOURNEY_WINDOW_INDEPENDENT_PASS',proof)
+          PY
           printf '%s\n' "NATIVE_JOURNEY_WINDOW_FOCUSED_PASS source=$SOURCE_COMMIT rust=$RUST_COMMIT" > "$evidence/result.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
