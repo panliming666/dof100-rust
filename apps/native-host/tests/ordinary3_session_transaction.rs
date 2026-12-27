@@ -1190,7 +1190,7 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
     let cases = source["Game"]["OrdinaryThreeReceipt"]["Cases"]
         .as_array()
         .unwrap();
-    assert_eq!(cases.len(), 5);
+    assert_eq!(cases.len(), 8);
     let account: AccountRecord =
         serde_json::from_value(source["Game"]["InitialAccount"].clone()).unwrap();
     let metadata = &source["Game"]["OrdinaryThreeCombat"];
@@ -1200,6 +1200,7 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
     let mut early = 0;
     let mut wear_commits = 0;
     let mut journey_writes = 0;
+    let mut item_deltas = 0;
     let (mut stale, mut positive) = (0, 0);
     for family in cases {
         for case in family["Commands"].as_array().unwrap() {
@@ -1211,6 +1212,16 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
                 - case["BeforeDocumentRevision"].as_i64().unwrap();
             assert!(matches!(document_writes, 0 | 1));
             journey_writes += document_writes;
+            if case["CurrentReceiptPresent"] == true
+                && !case["VisibleDeltaBefore"].as_array().unwrap().is_empty()
+            {
+                assert_eq!(case["VisibleDeltaBefore"].as_array().unwrap().len(), 1);
+                assert!(case["Frames"].as_array().unwrap().iter().any(|frame| {
+                    let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+                    frame[0] == 0 && u16::from_le_bytes([frame[1], frame[2]]) == 14
+                }));
+                item_deltas += 1;
+            }
             if case["CurrentReceiptPresent"] == true {
                 assert_eq!(case["SelectedAfter"], case["CurrentBeforeRow"]);
             } else {
@@ -1374,8 +1385,9 @@ fn actual_csharp_ordinary_three_existing_receipt_resolves_current_row_without_ne
             count += 1;
         }
     }
-    assert_eq!(count, 10);
+    assert_eq!(count, 16);
     assert_eq!(journey_writes, 1);
+    assert_eq!(item_deltas, 2);
     assert_eq!((stale, positive), (0, 0));
     assert_eq!(early, 0);
     println!(

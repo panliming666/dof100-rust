@@ -293,6 +293,14 @@ fn selected_authority(
             .as_object_mut()
             .ok_or(StoreError::InvalidRecord)?
             .remove("dungeon_reward_receipts");
+        expected
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .remove("inventory");
+        actual
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .remove("inventory");
         actual
             .as_object_mut()
             .ok_or(StoreError::InvalidRecord)?
@@ -312,6 +320,10 @@ fn selected_authority(
                 .as_object_mut()
                 .ok_or(StoreError::InvalidRecord)?
                 .remove("dungeon_reward_receipts");
+            unprojected
+                .as_object_mut()
+                .ok_or(StoreError::InvalidRecord)?
+                .remove("inventory");
         }
         if unprojected != actual {
             return Err(StoreError::InvalidRecord);
@@ -538,8 +550,28 @@ where
         failure: None,
         caught: Vec::new(),
     };
+    let receipt_reader = if context.opcode == 43 && context.body.len() >= 4 {
+        let key = u32::from_le_bytes([
+            context.body[0],
+            context.body[1],
+            context.body[2],
+            context.body[3],
+        ]);
+        let receipt = format!(
+            "pickup:{}:{key}",
+            result.state.runtime.dungeon_entered_at_ticks
+        );
+        before.state().is_ok_and(|state| {
+            state
+                .get("dungeon_reward_receipts")
+                .and_then(Value::as_object)
+                .is_some_and(|receipts| receipts.contains_key(&receipt))
+        })
+    } else {
+        false
+    };
     let valid = result.state.snapshot.account.id == before.account_id
-        && selected_authority(&result.state.snapshot, &before, context.opcode == 43).is_ok()
+        && selected_authority(&result.state.snapshot, &before, receipt_reader).is_ok()
         && result.state.runtime.dungeon_id == 3
         && result.state.runtime.phase == "Dungeon";
     let completed = if !valid {
@@ -860,6 +892,71 @@ where
                     },
                 )
                 .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+                if drop.item != 0 {
+                    let previous = crate::period_inventory::effective_inventory(
+                        &original_row
+                            .state()
+                            .map_err(|error| failure(OrdinaryStage::Guard, error))?,
+                        now,
+                    );
+                    let returned_state = returned
+                        .state()
+                        .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+                    let granted =
+                        crate::period_inventory::effective_inventory(&returned_state, now)
+                            .into_iter()
+                            .filter(|row| row.1 == drop.item && !previous.contains(row))
+                            .collect::<Vec<_>>();
+                    if let Some(first) = granted.first() {
+                        let mut restored = original_runtime.clone();
+                        let restored_drop =
+                            restored.ground_drops.get_mut(&key).ok_or_else(|| {
+                                failure(OrdinaryStage::Guard, StoreError::InvalidRecord)
+                            })?;
+                        restored_drop.picked = true;
+                        restored_drop.slot = first.0;
+                        plan = plan43_grant(
+                            &result.state.snapshot,
+                            &returned,
+                            context.body,
+                            &OrdinaryPickupContext {
+                                runtime: &restored,
+                                store_ok: true,
+                                ..planning
+                            },
+                        )
+                        .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+                        let at = plan
+                            .packets
+                            .iter()
+                            .position(|p| p.class == 0 && p.opcode == 53)
+                            .unwrap_or(plan.packets.len());
+                        let mut tail = plan.packets.split_off(at);
+                        for (slot, item, count) in granted {
+                            let maximum = crate::repair_catalog::max_durability(
+                                u32::try_from(item).map_err(|_| {
+                                    failure(OrdinaryStage::Guard, StoreError::InvalidRecord)
+                                })?,
+                            )
+                            .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+                            plan.packets.push(EntryPacket {
+                                class: 0,
+                                opcode: 14,
+                                body: crate::ordinary3_pickup::item_update(
+                                    &returned_state,
+                                    slot,
+                                    item,
+                                    count,
+                                    maximum,
+                                )
+                                .map_err(|error| failure(OrdinaryStage::Guard, error))?,
+                                compressed: false,
+                            });
+                        }
+                        plan.packets.append(&mut tail);
+                        plan.journey_item_trigger = Some(drop.item);
+                    }
+                }
                 if plan.candidate.is_some() {
                     return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
                 }
