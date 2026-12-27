@@ -1,0 +1,475 @@
+//! Source town C35/C623, C36 and C15 for ordinary Elvengard and tutorial returns.
+use crate::{
+    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+    town_entry::EntryPacket,
+    town_exit::TownExitRuntime,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{collections::BTreeSet, sync::OnceLock};
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+#[derive(Clone, Default, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SeriaMotion {
+    pub character: u16,
+    pub x: i32,
+    pub y: i32,
+    pub speed: i32,
+    pub started: i64,
+}
+impl SeriaMotion {
+    pub fn due(&self) -> Result<i64, StoreError> {
+        if self.speed <= 0 {
+            return Err(invalid());
+        }
+        self.started
+            .checked_add(
+                (i64::from(327i32.wrapping_sub(self.y).max(0)) * 2000 + 3 * i64::from(self.speed)
+                    - 1)
+                    / (3 * i64::from(self.speed)),
+            )
+            .ok_or_else(invalid)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct TownMovementRuntime {
+    #[serde(flatten)]
+    pub location: TownExitRuntime,
+    pub backpack_init_sent: bool,
+    pub channel_entry_area_pending: bool,
+    pub in_login_room: bool,
+    pub seria_entry_town: u32,
+    pub seria_door_sent_until: i64,
+    pub seria_motion: Option<SeriaMotion>,
+    pub pending_story_walk: Option<Value>,
+}
+pub struct TownMovementContext<'a> {
+    pub current_owner: bool,
+    pub now: i64,
+    pub tick: i64,
+    pub runtime: &'a TownMovementRuntime,
+}
+pub struct TownMovementPlan {
+    pub character: Option<CharacterRecord>,
+    pub runtime: TownMovementRuntime,
+    pub packets: Vec<EntryPacket>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct BoxArea {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Region {
+    walkable: Vec<BoxArea>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct MovementRegion {
+    town: u32,
+    area: u32,
+    rule: Region,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Catalog {
+    schema: u8,
+    source_commit: String,
+    movement_regions: Vec<MovementRegion>,
+}
+fn catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let data: Catalog = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/town-movement-catalog.json"
+        ))
+        .map_err(|_| invalid())?;
+        if data.schema != 1 || data.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f" {
+            return Err(invalid());
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|error| *error)
+}
+pub fn metadata() -> Result<Value, StoreError> {
+    serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/town-movement-catalog.json"
+    ))
+    .map_err(|_| invalid())
+}
+fn packet(class: u8, opcode: u16, body: Vec<u8>, compressed: bool) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed,
+    }
+}
+fn u16_at(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
+}
+fn u32_at(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(
+        bytes[offset..offset + 4]
+            .try_into()
+            .expect("checked source packet range"),
+    )
+}
+fn on_mat(x: i32, y: i32) -> bool {
+    (363..513).contains(&x) && (327..=372).contains(&y)
+}
+fn outside_street(runtime: &TownMovementRuntime, x: i32, y: i32) -> Result<bool, StoreError> {
+    let location = &runtime.location;
+    let region = catalog()?
+        .movement_regions
+        .iter()
+        .find(|entry| entry.town == location.town && entry.area == location.area);
+    Ok(region.is_some_and(|entry| {
+        !entry.rule.walkable.iter().any(|area| {
+            x >= area.x && x <= area.x + area.width && y >= area.y && y <= area.y + area.height
+        })
+    }))
+}
+pub fn supports(town: u32, area: u32) -> bool {
+    town == 38 && area <= 6 || matches!(town, 130 | 142) && area == 0
+}
+fn finish(
+    row: Option<&CharacterRecord>,
+    runtime: TownMovementRuntime,
+    packets: Vec<EntryPacket>,
+) -> TownMovementPlan {
+    TownMovementPlan {
+        character: row.cloned(),
+        runtime,
+        packets,
+    }
+}
+fn scene(
+    row: &CharacterRecord,
+    runtime: &mut TownMovementRuntime,
+    packets: &mut Vec<EntryPacket>,
+) -> Result<(), StoreError> {
+    if !runtime.backpack_init_sent {
+        return Err(invalid());
+    }
+    packets.extend(crate::town_exit::location_packets(row, &runtime.location));
+    runtime.location.phase = "Town".to_owned();
+    if runtime.location.town != 38 || runtime.location.area != 1 {
+        runtime.in_login_room = false;
+    }
+    Ok(())
+}
+fn default_exit(
+    row: &CharacterRecord,
+    runtime: &mut TownMovementRuntime,
+    tick: i64,
+    packets: &mut Vec<EntryPacket>,
+) -> Result<(), StoreError> {
+    if row
+        .state()?
+        .get("last_public_town")
+        .is_some_and(Value::is_object)
+    {
+        return Err(invalid());
+    }
+    runtime.location.town = 38;
+    runtime.location.area = 0;
+    runtime.location.x = 622;
+    runtime.location.y = 196;
+    runtime.location.dir = 5;
+    runtime.seria_entry_town = 0;
+    runtime.seria_motion = None;
+    runtime.seria_door_sent_until = tick.checked_add(2000).ok_or_else(invalid)?;
+    scene(row, runtime, packets)
+}
+fn motion_valid(
+    row: Option<&CharacterRecord>,
+    runtime: &TownMovementRuntime,
+    motion: &SeriaMotion,
+    tick: i64,
+) -> bool {
+    row.is_some_and(|row| row.id == motion.character)
+        && runtime.location.phase == "Town"
+        && runtime.location.town == 38
+        && runtime.location.area == 1
+        && runtime.location.x == motion.x
+        && runtime.location.y >= motion.y
+        && runtime.location.y <= 372
+        && tick
+            .checked_sub(motion.started)
+            .is_some_and(|elapsed| (0..=4000).contains(&elapsed))
+}
+/// Original idle receive-loop wakeup interval; expired motions remain recorded.
+pub fn held_wait_millis(
+    row: Option<&CharacterRecord>,
+    runtime: &TownMovementRuntime,
+    tick: i64,
+) -> Result<u64, StoreError> {
+    let Some(motion) = runtime
+        .seria_motion
+        .as_ref()
+        .filter(|motion| motion_valid(row, runtime, motion, tick))
+    else {
+        return Ok(500);
+    };
+    Ok(motion.due()?.saturating_sub(tick).clamp(1, 500) as u64)
+}
+/// Called both after dispatch and on idle socket wakeup, before presence/readiness.
+pub fn poll_held(
+    row: Option<&CharacterRecord>,
+    context: &TownMovementContext<'_>,
+) -> Result<TownMovementPlan, StoreError> {
+    let mut runtime = context.runtime.clone();
+    let mut packets = Vec::new();
+    let Some(motion) = runtime
+        .seria_motion
+        .clone()
+        .filter(|motion| motion_valid(row, &runtime, motion, context.tick))
+    else {
+        return Ok(finish(row, runtime, packets));
+    };
+    if context.tick < motion.due()? {
+        return Ok(finish(row, runtime, packets));
+    }
+    let allowed = runtime.backpack_init_sent
+        && !runtime.channel_entry_area_pending
+        && runtime.pending_story_walk.is_none()
+        && context.current_owner
+        && row.is_some_and(|row| {
+            row.state().ok().is_some_and(|state| {
+                state.get("tutorial_finished").and_then(Value::as_bool) == Some(true)
+            })
+        });
+    runtime.seria_motion = None;
+    if allowed {
+        runtime.location.x = motion.x;
+        runtime.location.y = 327;
+        default_exit(
+            row.ok_or_else(invalid)?,
+            &mut runtime,
+            context.tick,
+            &mut packets,
+        )?;
+    }
+    Ok(finish(row, runtime, packets))
+}
+/// The owner gate mirrors DispatchCore's generic selected-character guard.
+/// Local movement is otherwise allowed in the original phase, including Dungeon.
+pub fn plan(
+    snapshot: &NativeAccountSnapshot,
+    row: Option<&CharacterRecord>,
+    opcode: u16,
+    body: &[u8],
+    context: &TownMovementContext<'_>,
+) -> Result<TownMovementPlan, StoreError> {
+    let mut runtime = context.runtime.clone();
+    let mut packets = Vec::new();
+    if row.is_some() && !context.current_owner {
+        packets.push(packet(1, opcode, vec![0, 20, 0], false));
+        return Ok(finish(row, runtime, packets));
+    }
+    if !matches!(opcode, 35 | 623 | 36 | 15) {
+        return Err(invalid());
+    }
+    if !supports(runtime.location.town, runtime.location.area) {
+        return Err(invalid());
+    }
+    if matches!(opcode, 35 | 623) {
+        if body.len() != if opcode == 35 { 7 } else { 13 } {
+            return Ok(finish(row, runtime, packets));
+        }
+        if opcode == 623 {
+            runtime.seria_motion = row
+                .filter(|_| {
+                    runtime.location.phase == "Town"
+                        && runtime.location.town == 38
+                        && runtime.location.area == 1
+                        && body[4] == 2
+                        && body[7] == 3
+                        && body[8..].iter().all(|byte| *byte == 0)
+                })
+                .and_then(|row| {
+                    let x = i32::from(u16_at(body, 0));
+                    let y = i32::from(u16_at(body, 2));
+                    let speed = i32::from(u16_at(body, 5));
+                    ((363..513).contains(&x)
+                        && (200..=372).contains(&y)
+                        && (1..=1000).contains(&speed))
+                    .then_some(SeriaMotion {
+                        character: row.id,
+                        x,
+                        y,
+                        speed,
+                        started: context.tick,
+                    })
+                });
+        } else if body[4] != 2 {
+            runtime.seria_motion = None;
+        }
+        if runtime.channel_entry_area_pending && runtime.location.phase == "Town" {
+            runtime.channel_entry_area_pending = false;
+        }
+        let x = i32::from(u16_at(body, 0));
+        let y = i32::from(u16_at(body, 2));
+        if runtime.seria_door_sent_until != 0
+            && runtime.seria_door_sent_until > context.tick
+            && runtime.location.phase == "Town"
+            && !(runtime.location.town == 38 && runtime.location.area == 1)
+            && on_mat(x, y)
+            && outside_street(&runtime, x, y)?
+        {
+            return Ok(finish(row, runtime, packets));
+        }
+        if runtime.pending_story_walk.is_some() {
+            return Err(invalid());
+        }
+        runtime.location.x = x;
+        runtime.location.y = y;
+        runtime.location.dir = body[4];
+        if let Some(row) = row.filter(|row| {
+            runtime.location.town == 38
+                && runtime.location.area == 1
+                && runtime.location.phase == "Town"
+                && runtime.backpack_init_sent
+                && on_mat(x, y)
+                && !runtime.channel_entry_area_pending
+                && context.current_owner
+                && row.state().ok().is_some_and(|state| {
+                    state.get("tutorial_finished").and_then(Value::as_bool) == Some(true)
+                })
+        }) {
+            default_exit(row, &mut runtime, context.tick, &mut packets)?;
+        }
+        return Ok(finish(row, runtime, packets));
+    }
+    if opcode == 36 {
+        if body.len() >= 9
+            && u32_at(body, 0) == u32::MAX - 1
+            && body[4] == 254
+            && u16_at(body, 5) == 0
+            && u16_at(body, 7) == 0
+        {
+            let mut fail = vec![0, 20, 0];
+            fail.extend(&body[..5]);
+            packets.push(packet(1, 36, fail, false));
+            return Ok(finish(row, runtime, packets));
+        }
+        runtime.seria_motion = None;
+        runtime.pending_story_walk = None;
+        let Some(row) = row else {
+            let mut fail = vec![0, 20, 0];
+            fail.extend(if body.len() >= 5 {
+                body[..5].to_vec()
+            } else {
+                vec![0; 5]
+            });
+            packets.push(packet(1, 36, fail, false));
+            return Ok(finish(None, runtime, packets));
+        };
+        if body.len() < 9 {
+            return Ok(finish(Some(row), runtime, packets));
+        }
+        if runtime.seria_door_sent_until > context.tick
+            && body.len() == 21
+            && u32_at(body, 10) == 38
+            && body[14] == 1
+            && matches!(u32_at(body, 16), 0 | u32::MAX)
+            && u32_at(body, 0) == 38
+            && body[4] == 0
+            && (570..=781).contains(&u16_at(body, 5))
+            && (171..=252).contains(&u16_at(body, 7))
+        {
+            return Ok(finish(Some(row), runtime, packets));
+        }
+        runtime.seria_door_sent_until = 0;
+        if runtime.channel_entry_area_pending {
+            runtime.channel_entry_area_pending = false;
+            runtime.location.town = 38;
+            runtime.location.area = 1;
+            runtime.location.x = 450;
+            runtime.location.y = 234;
+            runtime.location.dir = 5;
+        } else {
+            let target = u32_at(body, 0);
+            let area = u32::from(body[4]);
+            if !supports(target, area) {
+                return Err(invalid());
+            }
+            if row
+                .state()?
+                .get("last_public_town")
+                .is_some_and(Value::is_object)
+            {
+                return Err(invalid());
+            }
+            let prior = runtime.location.town;
+            runtime.location.town = target;
+            runtime.location.area = area;
+            runtime.location.x = i32::from(u16_at(body, 5));
+            runtime.location.y = i32::from(u16_at(body, 7));
+            if body.len() > 9 {
+                runtime.location.dir = body[9];
+            }
+            runtime.seria_entry_town = if target == 38 && area == 1 { prior } else { 0 };
+        }
+        scene(row, &mut runtime, &mut packets)?;
+        return Ok(finish(Some(row), runtime, packets));
+    }
+    if let Some(row) = row {
+        if runtime.location.phase == "Selected"
+            && row
+                .state()?
+                .get("tutorial_finished")
+                .and_then(Value::as_bool)
+                != Some(true)
+        {
+            runtime.location.phase = "TutorialPreview".to_owned();
+        }
+        if runtime.location.phase == "Town"
+            && runtime.location.town == 38
+            && runtime.location.area == 2
+        {
+            runtime.location.accepted_quests = crate::quests::accepted_ids(&row.state()?)?;
+            let source = crate::inventory::runtime_row(snapshot, row, context.now)?;
+            let quests = crate::quests::NativeQuestCatalog::pinned()?;
+            packets.push(packet(
+                0,
+                561,
+                crate::quest_progress::NativeQuestProgressView::new(
+                    &source,
+                    quests,
+                    crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
+                    context.now,
+                )?
+                .active561()?,
+                false,
+            ));
+            packets.push(packet(0, 342, quests.completed342_body(row)?, true));
+            let events = BTreeSet::new();
+            let environment = crate::quests::QuestEnvironment {
+                visible_events: &events,
+                sanctuary_week: -1,
+            };
+            packets.push(packet(
+                0,
+                21,
+                quests
+                    .entry_view(&source, &environment)?
+                    .available_quest21()
+                    .to_vec(),
+                false,
+            ));
+        }
+    }
+    packets.push(packet(1, 15, vec![1, 1, 0], false));
+    packets.push(packet(0, 27, vec![0; 47], false));
+    Ok(finish(row, runtime, packets))
+}

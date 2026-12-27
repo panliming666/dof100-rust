@@ -288,7 +288,10 @@ pub fn reward_counts_body(
     }
     Ok(body)
 }
-fn location_packets(row: &CharacterRecord, runtime: &TownExitRuntime) -> Vec<EntryPacket> {
+pub(crate) fn location_packets(
+    row: &CharacterRecord,
+    runtime: &TownExitRuntime,
+) -> Vec<EntryPacket> {
     let mut area = row.id.to_le_bytes().to_vec();
     area.extend(runtime.town.to_le_bytes());
     area.push(runtime.area as u8);
