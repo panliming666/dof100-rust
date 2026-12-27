@@ -642,7 +642,7 @@ where
         false,
         publisher,
     )?;
-    resume_story_card_mail(store, result, clock(), publisher)?;
+    resume_story_card_mail(store, result, clock, publisher)?;
     fragments(store, result, clock(), publisher)?;
     for stage in [
         SelectionStage::DenseOre,
@@ -754,6 +754,9 @@ where
             ticks: 0,
         },
         |event| {
+            let wrote = result.state.snapshot.revision != event.state.snapshot.revision
+                || result.state.auction.as_ref().map(|doc| doc.revision)
+                    != event.state.auction.as_ref().map(|doc| doc.revision);
             result.state.snapshot = event.state.snapshot;
             result.state.selected = Some(event.state.character);
             result.state.runtime = event.state.runtime;
@@ -762,7 +765,7 @@ where
                 result,
                 SelectionServiceStage::StoryCardMail(event.stage),
                 event.packets,
-                false,
+                wrote,
                 publisher,
             )
             .map_err(|failure| failure.error)
