@@ -448,6 +448,79 @@ fn source_town_presence() {
     println!(
         "NATIVE_PARTY_INVITATION_PASS cases=39 actual-source-expiry=true SQL=actual TCP=actual no-membership=true"
     );
+    let membership = source["MembershipCases"].as_array().unwrap();
+    assert_eq!(membership.len(), 26);
+    let mut membership_evidence = Vec::new();
+    for case in membership {
+        let name = case["Name"].as_str().unwrap();
+        let label = case["Label"].as_str().unwrap();
+        let opcode = case["Opcode"].as_u64().unwrap() as u16;
+        let now = case["Now"].as_u64().unwrap();
+        clock.0.store(now, Ordering::SeqCst);
+        clock
+            .1
+            .store(1_000_000 + now - first_time, Ordering::SeqCst);
+        let before = snapshot(&mut sql);
+        let frames = if opcode == 637 {
+            clients.get_mut(label).unwrap().probe()
+        } else {
+            clients
+                .get_mut(label)
+                .unwrap()
+                .exchange(opcode, &decode(&case["Body"]))
+        };
+        let scoped = frames
+            .iter()
+            .filter(|f| {
+                (f[0] == 0 && matches!(op(f), 7..=9 | 11 | 26))
+                    || (f[0] == 1 && matches!(op(f), 10..=13))
+            })
+            .collect::<Vec<_>>();
+        let expected = case["Frames"].as_array().unwrap();
+        assert_eq!(
+            scoped.len(),
+            expected.len(),
+            "{name}: actual {:?}",
+            scoped
+                .iter()
+                .map(|f| (f[0], op(f), &f[16..]))
+                .collect::<Vec<_>>()
+        );
+        for (frame, want) in scoped.iter().zip(expected) {
+            compare_frame(frame, want);
+        }
+        let after = snapshot(&mut sql);
+        if matches!(opcode, 10..=13 | 637) {
+            assert_eq!(
+                case["Before"], case["After"],
+                "{name}: original durable state"
+            );
+            assert_eq!(before, after, "{name}: native durable state");
+        }
+        if name == "leader-receives-member" {
+            let before_guard = snapshot(&mut sql);
+            let denied = clients
+                .get_mut("reconnect")
+                .unwrap()
+                .exchange(16, &[3, 0, 0, 0, 0]);
+            let reply = denied
+                .iter()
+                .filter(|f| f[0] == 1 && op(f) == 16)
+                .collect::<Vec<_>>();
+            assert_eq!(reply.len(), 1);
+            assert_eq!(&reply[0][16..], &[0, 20, 0]);
+            assert!(
+                !denied
+                    .iter()
+                    .any(|f| f[0] == 0 && matches!(op(f), 28 | 29 | 36)),
+                "group must not start a solo map"
+            );
+            assert_eq!(snapshot(&mut sql), before_guard);
+            println!("NATIVE_PARTY_SOLO_ADMISSION_CLOSED_PASS");
+        }
+        membership_evidence.push(json!({"Name":name,"Label":label,"Frames":scoped.iter().map(|f|STANDARD.encode(f)).collect::<Vec<_>>(),"Before":before,"After":after}));
+    }
+    println!("NATIVE_PARTY_MEMBERSHIP_PASS cases=26 SQL=actual TCP=actual no-udp-reports=true");
     assert_eq!(game.peer_delivery_failures(), 0);
     drop(clients);
     drop(game);
@@ -455,7 +528,7 @@ fn source_town_presence() {
     std::fs::write(
         std::env::var("RUST_TOWN_PRESENCE_EVIDENCE").unwrap(),
         serde_json::to_vec(
-            &json!({"Cases":evidence,"PartyCases":party_evidence,"PeerDeliveryFailures":0}),
+            &json!({"Cases":evidence,"PartyCases":party_evidence,"MembershipCases":membership_evidence,"PeerDeliveryFailures":0}),
         )
         .unwrap(),
     )

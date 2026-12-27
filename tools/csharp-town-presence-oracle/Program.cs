@@ -44,7 +44,7 @@ var game=new GameServer(cfg,store,log,pending);
 var defaults=game.Activities.Read();
 var settings=game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
 var gameLoop=game.RunAsync(listener,stop.Token);
-var sessions=new List<object>();var cases=new List<object>();var partyCases=new List<object>();
+var sessions=new List<object>();var cases=new List<object>();var partyCases=new List<object>();var membershipCases=new List<object>();
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 async Task<NativeClient> Open(string account,string label)
 {
@@ -93,6 +93,16 @@ async Task PartyCase(NativeClient client,string label,string name,ushort opcode,
     if(!scoped.Select(f=>(f[0],Opcode(f))).SequenceEqual(expected))throw new InvalidDataException($"Party source {name}: {string.Join(",",scoped.Select(f=>$"{f[0]}:{Opcode(f)}:{Convert.ToHexString(f.AsSpan(16))}"))}");
     if(opcode is 10 or 11 or 637 && JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidDataException($"Party source {name}: unexpected SQL commit");
     partyCases.Add(new{Name=name,Label=label,Opcode=opcode,Body=body,Now=now,Frames=scoped,Before=before,After=after});
+}
+async Task MembershipCase(NativeClient client,string label,string name,ushort opcode,byte[] body,params (byte Class,ushort Op)[] expected)
+{
+    var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
+    var frames=opcode==637?await client.Probe():await client.Exchange(opcode,body);
+    var after=Capture();
+    var scoped=frames.Where(f=>f[0]==0&&Opcode(f) is 7 or 8 or 9 or 11 or 26 || f[0]==1&&Opcode(f) is 10 or 11 or 12 or 13).ToArray();
+    if(!scoped.Select(f=>(f[0],Opcode(f))).SequenceEqual(expected))throw new InvalidDataException($"Membership source {name}: {string.Join(",",scoped.Select(f=>$"{f[0]}:{Opcode(f)}:{Convert.ToHexString(f.AsSpan(16))}"))}");
+    if(opcode is 10 or 11 or 12 or 13 or 637 && JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidDataException($"Membership source {name}: unexpected SQL commit");
+    membershipCases.Add(new{Name=name,Label=label,Opcode=opcode,Body=body,Now=now,Frames=scoped,Before=before,After=after});
 }
 try
 {
@@ -176,10 +186,41 @@ try
     await PartyCase(alien,"alien","new-invite-refusal",11,PartyRefuse(row.Id),(1,11));
     await PartyCase(reconnect,"reconnect","new-invite-refusal-delivery",637,[],(0,8));
 
+    var create=new byte[15];create[1]=1;create[2]=4;
+    var invalidCreate=(byte[])create.Clone();invalidCreate[2]=3;
+    await MembershipCase(reconnect,"reconnect","bad-capacity",12,invalidCreate,(1,12));
+    await MembershipCase(reconnect,"reconnect","create-single",12,create,(1,12),(0,9));
+    await MembershipCase(reconnect,"reconnect","create-duplicate",12,create,(1,12));
+    await MembershipCase(alien,"alien","creation-not-broadcast-foreign",637,[]);
+    await MembershipCase(reconnect,"reconnect","leader-invites",10,PartyRequest(foreign.Id),(1,10));
+    await MembershipCase(alien,"alien","leader-invite-delivery",637,[],(0,7));
+    await MembershipCase(alien,"alien","accept-leader-invite",11,PartyRefuse(row.Id,0),(1,11),(0,9),(0,26));
+    await MembershipCase(reconnect,"reconnect","leader-receives-member",637,[],(0,9),(0,26));
+    await MembershipCase(alien,"alien","duplicate-accept",11,PartyRefuse(row.Id,0),(1,11));
+    await MembershipCase(alien,"alien","member-leaves-self-not-raw-target",13,BitConverter.GetBytes((uint)row.Id),(1,13),(0,9));
+    await MembershipCase(reconnect,"reconnect","leader-remains",637,[],(0,9));
+    await MembershipCase(alien,"alien","already-left",13,BitConverter.GetBytes((uint)row.Id),(1,13));
+    await MembershipCase(alien,"alien","application-to-existing-leader",10,PartyRequest(row.Id),(1,10));
+    await MembershipCase(reconnect,"reconnect","application-delivery",637,[],(0,7));
+    await MembershipCase(reconnect,"reconnect","leader-accepts-application",11,PartyRefuse(foreign.Id,0),(1,11),(0,9));
+    await MembershipCase(alien,"alien","applicant-receives-members",637,[],(0,9));
+    await MembershipCase(reconnect,"reconnect","leader-leaves-self",13,BitConverter.GetBytes((uint)foreign.Id),(1,13),(0,9));
+    await MembershipCase(alien,"alien","remaining-member-becomes-leader",637,[],(0,9));
+    await MembershipCase(alien,"alien","last-member-leaves",13,new byte[4],(1,13),(0,9));
+    await MembershipCase(reconnect,"reconnect","no-party-invite",10,PartyRequest(foreign.Id),(1,10));
+    await MembershipCase(alien,"alien","no-party-invite-delivery",637,[],(0,7));
+    await MembershipCase(alien,"alien","accept-creates-new-party",11,PartyRefuse(row.Id,0),(1,11),(0,9));
+    await MembershipCase(reconnect,"reconnect","new-party-leader-publication",637,[],(0,9));
+    await MembershipCase(reconnect,"reconnect","leader-returns-roster",7,[]);
+    await MembershipCase(alien,"alien","roster-cleanup-remaining-member",637,[],(0,9));
+    await MembershipCase(alien,"alien","final-leave",13,new byte[4],(1,13),(0,9));
+
+
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=27||partyCases.Count!=39||sessions.Count!=4)throw new InvalidDataException("Source town fixture incomplete");
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Sessions=sessions,Cases=cases,PartyCases=partyCases,Owner=row.Id,Sibling=sibling.Id,Foreign=foreign.Id,Complete=true}));
+if(cases.Count!=27||partyCases.Count!=39||membershipCases.Count!=26||sessions.Count!=4)throw new InvalidDataException("Source town fixture incomplete");
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Sessions=sessions,Cases=cases,PartyCases=partyCases,MembershipCases=membershipCases,Owner=row.Id,Sibling=sibling.Id,Foreign=foreign.Id,Complete=true}));
+Console.WriteLine($"CSHARP_PARTY_MEMBERSHIP_SOURCE_PASS cases={membershipCases.Count} SQL=actual TCP=actual no-udp-reports=true");
 Console.WriteLine($"CSHARP_PARTY_INVITATION_SOURCE_PASS cases={partyCases.Count} actual-expiry=true SQL=actual TCP=actual");
 Console.WriteLine($"CSHARP_TOWN_PRESENCE_SOURCE_PASS cases={cases.Count} SQL=actual TCP=actual source={Pin} rust={rust}");
 record PhysicalDocument(string Key,long Revision,string Raw);

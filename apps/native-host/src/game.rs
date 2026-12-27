@@ -2393,8 +2393,12 @@ fn sync_town_presence(
         .lock()
         .map_err(|_| io::Error::other("town-view lock"))?;
     presence.retain_online(&online);
+    let mut failed = presence.cleanup_parties(&services.store, &online, (now / 1000) as i64)?;
+    if disconnected {
+        presence.forget_connection(session.peer);
+    }
     drop(online);
-    let failed = presence.sync(
+    failed += presence.sync(
         &services.store,
         session.peer,
         member,
@@ -2694,6 +2698,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 send(&mut writer, 1, packet.key.opcode, &body)?;
                 continue;
             }
+            // Town membership does not grant admission to a solo native run.
+            // Keep all group C16 requests closed until the shared battle path.
+            if packet.key.opcode == 16
+                && services
+                    .town_presence
+                    .lock()
+                    .map_err(|_| io::Error::other("town-view lock"))?
+                    .party_id(session.peer)
+                    != 0
+            {
+                send(&mut writer, 1, 16, &[0, 20, 0])?;
+                continue;
+            }
             if run_ordinary_card_dispatch(
                 &mut writer,
                 &mut session,
@@ -2720,10 +2737,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             match packet.key.opcode {
-                10 | 11
-                    if packet.body.get(2).is_none_or(|kind| matches!(kind, 0 | 15))
-                        && (packet.key.opcode == 10
-                            || packet.body.get(2).is_none_or(|kind| *kind == 0)) =>
+                10..=13
+                    if packet.key.opcode >= 12
+                        || (packet.body.get(2).is_none_or(|kind| matches!(kind, 0 | 15))
+                            && (packet.key.opcode == 10
+                                || packet.body.get(2).is_none_or(|kind| *kind == 0))) =>
                 {
                     let online = services
                         .online
@@ -2734,8 +2752,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .lock()
                         .map_err(|_| io::Error::other("town-view lock"))?;
                     presence.retain_online(&online);
+                    let mut failed =
+                        presence.cleanup_parties(&services.store, &online, (now / 1000) as i64)?;
                     drop(online);
-                    let failed = presence.party_invitation(
+                    failed += presence.party_invitation(
                         &services.store,
                         crate::town_presence::PartyInvitationCommand {
                             peer: session.peer,
@@ -2841,6 +2861,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         {
                             session.list_due = None;
                             publish_roster(&mut writer, &mut session, services, now)?;
+                        }
+                        if valid_report && packet.body[9..11] != [0, 0] {
+                            services
+                                .town_presence
+                                .lock()
+                                .map_err(|_| io::Error::other("town-view lock"))?
+                                .note_udp_report(session.peer);
                         }
                         send(&mut writer, 1, 2, &[1])?;
                     }
