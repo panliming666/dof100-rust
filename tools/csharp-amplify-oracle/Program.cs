@@ -60,7 +60,7 @@ foreach(var entry in metadata.OrderBy(x=>x.Key)){
         if(WeaponCraftCN.AllowAmp(role with{Level=(byte)level},item)){targets.Add([item,level]);break;}
     }
 }
-async Task Case(string name,int target=9,uint item=10135,int book=65,long code=1286,int count=2,byte action=0,int kind=0,int upgrade=0,byte choice=2,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false,bool expected=true,int failAfter=-1,bool eventEnabled=false,bool master=true,bool special=false){
+async Task Case(string name,int target=9,uint item=10135,int book=65,long code=1286,int count=2,byte action=0,int kind=0,int upgrade=0,byte choice=2,Action<JsonObject>? edit=null,byte[]? body=null,bool owner=true,bool fault=false,bool retry=false,string phase="Town",bool clean=false,bool opener=false,bool expected=true,int failAfter=-1,bool eventEnabled=false,bool master=true,bool special=false,string rawCase="",bool replaced=false,bool staleFixed=false,byte[]? retryBody=null,bool successRetry=false){
     ushort eventId=FestivalSupplies.EventOf(code);
     var enabled=eventEnabled&&eventId!=0;
     var prior=activities.Read();
@@ -76,14 +76,40 @@ async Task Case(string name,int target=9,uint item=10135,int book=65,long code=1
     if(!clean)state["equipment_craft"]![target.ToString()]!["UnknownField"]=123;
     edit?.Invoke(state);
     var seeded=(CharRow?)commitState.Invoke(store,[actual,state.ToJsonString()])??throw new InvalidDataException("Source seed "+name);
+    var selected=seeded;
+    if(rawCase!=""){
+        var file=typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;
+        var roles=((IEnumerable<CharRow>)file.GetType().GetProperty("Characters")!.GetValue(file)!).ToList();
+        int index=roles.FindIndex(r=>r.Id==seeded.Id);
+        string raw=rawCase.Contains("escaped")?seeded.StateJson.Replace("\"gold\"","\"\\u0067old\"",StringComparison.Ordinal):" \n"+seeded.StateJson;
+        var changed=rawCase=="header-only"?seeded with{Level=2}:seeded with{StateJson=raw};
+        typeof(CharStore).GetMethod("SaveRosterRow",Private)!.Invoke(store,[index,changed]);
+        var current=store.FindCharacter(seeded.Id)!;
+        if(current.StateJson!=changed.StateJson||current.Level!=changed.Level)throw new InvalidDataException("Source raw-only seed not retained "+rawCase);
+        if(rawCase.Contains("success"))selected=current;
+    }
+    if(staleFixed) {
+        var beforeRevision=selected.FixedMaterialRevision;
+        foreach(long fixedCount in new[]{4L,3L}) {
+            var peer=store.FindCharacter(sibling.Id)!;
+            var peerRoot=JsonNode.Parse(peer.StateJson)!.AsObject();
+            var bag=(JsonArray)peerRoot["inventory"]!;
+            var cube=bag.Select(x=>x!.AsArray()).Single(x=>x[0]!.GetValue<int>()==363);
+            cube[2]=fixedCount;
+            if(commitState.Invoke(store,[peer,peerRoot.ToJsonString()])==null)throw new InvalidDataException("Source fixed balance credit/debit rejected");
+        }
+        var current=store.FindCharacter(seeded.Id)!;
+        if(current.StateJson!=selected.StateJson||current.FixedMaterialRevision==beforeRevision)throw new InvalidDataException("Source same-count stale authority was not established");
+    }
     using var stream=new FaultStream(failAfter);
-    var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=seeded,Roster=store.ListCharacters(seeded.AccountId),Phase=phase,Town=38,Area=1,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
+    var s=new GameSession{Authed=true,Account=seeded.AccountId,Selected=selected,Roster=store.ListCharacters(seeded.AccountId),Phase=phase,Town=38,Area=1,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
     if(owner)online[seeded.Id]=s;
+    if(replaced)online[seeded.Id]=new GameSession{Authed=true,Account=seeded.AccountId,Selected=selected,Phase="Town",Stream=new MemoryStream(),Perks=SoloPerks.Legacy,GamePort=10019};
     if(special)s.SpecialRunKind=1;
 
     var request=body??Body(action,target,item,book,(uint)code,choice);
     async Task<object> Call(string command,bool fail){
-        var currentRequest=request;
+        var currentRequest=command=="first"?request:retryBody??request;
         var before=Physical(role.Id);var beforeSibling=Physical(sibling.Id);var beforeWorld=World();var logical=s.Selected;
         if(fail)Sql("CREATE TRIGGER amplify_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='amplify save fault'");
         stream.SetLength(0);stream.Position=0;long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();long tick=Environment.TickCount64;
@@ -99,10 +125,11 @@ async Task Case(string name,int target=9,uint item=10135,int book=65,long code=1
         while(copy.Position<copy.Length)frames.Add(await Wire.ReadServerFrameAsync(copy,CancellationToken.None));
         var afterRow=Physical(role.Id);
         if(afterRow.StateJson!=before.StateJson&&(code==10316417||CharStore.GoldAmplificationBook(code))){
-            var result=CharStore.GetCraftState(afterRow).GetValueOrDefault(target)??throw new InvalidDataException("Missing actual random result");
+            var actualTarget=BitConverter.ToUInt16(currentRequest,1);
+            var result=CharStore.GetCraftState(afterRow).GetValueOrDefault(actualTarget)??throw new InvalidDataException("Missing actual random result");
             randomObserved.Add(new{Name=name+"-"+command,Book=code,Type=result.Type,Upgrade=result.Upgrade});
         }
-        return new{Name=name+"-"+command,CurrentOwner=owner,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,ExpectedCommit=expected&&!fail&&!opener&&(!retry||command=="first"||fault),Request=currentRequest,Activity=activities.Read(),VisibleEvents=activities.VisibleEventIds().ToArray(),OrdinaryChannel=!special,Tick=tick,AfterTick=afterTick,ReadyBefore=readyBefore,ReadyAfter=readyAfter,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=afterRow,AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
+        return new{Name=name+"-"+command,CurrentOwner=owner&&!replaced,SelectedFixedRevision=logical!.FixedMaterialRevision,RawCase=rawCase,Replaced=replaced,Fault=fail,SendFailureAfter=failAfter,TransportError=transportError,TransportFailed=s.TransportFailed,WriteAttempts=stream.Attempts,ExpectedCommit=expected&&!fail&&!opener&&(!retry||command=="first"||fault||successRetry),Request=currentRequest,Activity=activities.Read(),VisibleEvents=activities.VisibleEventIds().ToArray(),OrdinaryChannel=!special,Tick=tick,AfterTick=afterTick,ReadyBefore=readyBefore,ReadyAfter=readyAfter,Phase=phase,Before=before,SelectedBefore=logical,BeforeSibling=beforeSibling,BeforeWorld=beforeWorld,After=afterRow,AfterSibling=Physical(sibling.Id),AfterWorld=World(),SelectedAfter=s.Selected,Frames=frames,NowMs=now,AfterMs=after,Account=Account()};
     }
     var sink=opener?openCases:cases;
     sink.Add(await Call("first",fault));
@@ -158,8 +185,12 @@ await Case("unowned",owner:false,expected:false);
 await Case("dungeon",phase:"Dungeon",expected:false);
 await Case("save-fault",fault:true,retry:true);
 await Case("repeated",retry:true);
-await Case("tcp-clean",clean:true);
-await Case("tcp-event-clean",code:490020766,eventEnabled:true,clean:true);
+void SecondTarget(JsonObject s){
+    ((JsonArray)s["inventory"]!).Add(new JsonArray(10,10136,1));
+    s["equipment_craft"]!["10"]=new JsonObject{{"Item",10136},{"Type",0},{"Value",44},{"Upgrade",0},{"Forge",1},{"Quality",0}};
+}
+await Case("tcp-clean",clean:true,edit:SecondTarget,retry:true,retryBody:Body(0,10,10136,65,1286,2),successRetry:true);
+await Case("tcp-event-clean",code:490020766,eventEnabled:true,clean:true,edit:SecondTarget,retry:true,retryBody:Body(0,10,10136,65,490020766,2),successRetry:true);
 for(int index=0;index<3;index++)await Case("transport-"+index,failAfter:index);
 await Case("open-basic",body:Open(65,1286),opener:true,retry:true);
 await Case("open-compact",body:Open(65,1286,true),opener:true);
@@ -173,7 +204,7 @@ await Case("random-type-replay",code:10316417,retry:true,choice:255);
 await Case("random-type-wrong-action",code:10316417,action:1,kind:1,expected:false);
 await Case("random-type-save-fault",code:10316417,fault:true,retry:true);
 for(int i=0;i<3;i++)await Case("random-type-transport-"+i,code:10316417,failAfter:i);
-await Case("tcp-random-type-clean",code:10316417,choice:255,clean:true);
+await Case("tcp-random-type-clean",code:10316417,choice:255,clean:true,edit:SecondTarget,retry:true,retryBody:Body(0,10,10136,65,10316417,255),successRetry:true);
 foreach(long id in goldIds){
     for(int i=0;i<32;i++){
         byte action=(byte)(i%2);
@@ -192,8 +223,18 @@ foreach(long id in goldIds){
 await Case("gold-replay",code:490710306,upgrade:4,eventEnabled:true,retry:true);
 await Case("gold-save-fault",code:490710306,upgrade:4,eventEnabled:true,fault:true,retry:true);
 for(int i=0;i<3;i++)await Case("gold-transport-"+i,code:490710306,eventEnabled:true,upgrade:4,failAfter:i);
-await Case("tcp-gold-clean",code:490710306,eventEnabled:true,upgrade:4,clean:true);
+await Case("tcp-gold-clean",code:490710306,eventEnabled:true,upgrade:4,clean:true,edit:s=>{SecondTarget(s);s["equipment_craft"]!["10"]!["Upgrade"]=4;},retry:true,retryBody:Body(0,10,10136,65,490710306,2),successRetry:true);
 await Case("open-random-type",code:10316417,body:Open(65,10316417),opener:true,retry:true);
+await Case("raw-space-stale",rawCase:"space-stale",expected:false);
+await Case("raw-escaped-stale",rawCase:"escaped-stale",expected:false);
+await Case("raw-escaped-success",rawCase:"escaped-success");
+await Case("header-only-stale",rawCase:"header-only");
+await Case("retired-peer",replaced:true,expected:false);
+await Case("ordered-last-attributes",count:1,edit:s=>s["durability"]=new JsonObject{{"65",3},{"67",7},{"66",4},{"68",8}});
+await Case("long-body",body:[..Body(0,9,10135,65,1286,2),0],expected:false);
+await Case("shared-fixed-positive-tcp",clean:true,edit:s=>{SecondTarget(s);((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3));},retry:true,retryBody:Body(0,10,10136,65,1286,2),successRetry:true);
+await Case("shared-fixed-stale-same-count",edit:s=>((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3)),staleFixed:true,expected:false);
+await Case("random-type-shared-fixed-stale",code:10316417,choice:255,edit:s=>((JsonArray)s["inventory"]!).Add(new JsonArray(363,3033,3)),staleFixed:true,expected:false);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rustCommit,Cases=cases,OpenCases=openCases,Rules=rules,Categories=categories,EligibleTargets=targets,GoldIds=goldIds,RandomObserved=randomObserved}));
 Console.WriteLine($"CSHARP_AMPLIFY_SOURCE_PASS cases={cases.Count} rules={rules.Count} open={openCases.Count} eligible={targets.Count} random={randomObserved.Count}");
 sealed class FaultStream(int failAfter):MemoryStream {

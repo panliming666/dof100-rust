@@ -63,6 +63,12 @@ type_match=re.search(r"rule\[1\]==6\?System\.Security\.Cryptography\.RandomNumbe
 bound_match=re.search(r"int draw=System\.Security\.Cryptography\.RandomNumberGenerator\.GetInt32\((\d+)\);",source)
 grade_match=re.search(r"int grade=bookItem==(\d+)\s*\? draw switch\{(.*?)\}\s*:\s*draw switch\{(.*?)\};",source,re.S)
 assert type_match and bound_match and grade_match and len(gold_ids)==5
+# Verify the original handler's call order, including the positive-count
+# CraftBagRow precheck, random type before ConsumeCraft, and gold grade after.
+amp_handler=source.split("public CraftOutcome UseAmplifyBook(",1)[1].split("public CraftOutcome PurifyEquipment(",1)[0]
+assert amp_handler.index("CraftBagRow(expected,root,inv,bookSlot,bookItem)") < amp_handler.index("int type=rule[1]") < amp_handler.index("!ConsumeCraft(inv,bookSlot,bookItem,rule[2])") < amp_handler.index("int draw=System.Security.Cryptography.RandomNumberGenerator.GetInt32")
+assert {v[2] for v in books.values()}=={1}
+print("AMPLIFY_SOURCE_DRAW_ORDER positive-slot -> type-draw -> consume -> gold-draw existing_books_cost=1")
 bound=int(bound_match[1])
 def bands(text):
     result=[]

@@ -1,7 +1,7 @@
 name: Native amplify source parity
 on:
   push:
-    branches: ['ci/m4-amplify-random-*', 'integration/prd-*-candidate-*']
+    branches: ['ci/m4-amplify-random-*', 'ci/m4-amplify-strict-*', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-amplify-oracle/**'
@@ -100,7 +100,7 @@ jobs:
           export AMPLIFY_SOURCE_JSON="$evidence/source.json"
           src="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
           dotnet run --no-build --configuration Release --project tools/csharp-amplify-oracle/Oracle.csproj "-p:CSharpSourceRoot=$src" -- "$AMPLIFY_SOURCE_JSON" | tee "$evidence/source.log"
-          grep -F 'CSHARP_AMPLIFY_SOURCE_PASS cases=485 rules=152 open=20 eligible=36296 random=220' "$evidence/source.log"
+          grep -F 'CSHARP_AMPLIFY_SOURCE_PASS cases=500 rules=152 open=20 eligible=36296 random=222' "$evidence/source.log"
           sha256sum "$AMPLIFY_SOURCE_JSON" > "$evidence/source.sha256"
           parity() {
             local test="$1" marker="$2"
@@ -111,7 +111,7 @@ jobs:
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test amplify --locked --offline random_book_boundaries_and_exact_source_probability -- --exact --nocapture | tee "$evidence/random-boundaries.log"
           grep -F 'NATIVE_AMPLIFY_RANDOM_BOUNDARIES_PASS domains=1..5,0..100 weighted=exact' "$evidence/random-boundaries.log"
           parity actual_csharp_amplify_sql_materials_and_native_frames NATIVE_AMPLIFY_SOURCE_PASS
-          grep -F 'NATIVE_AMPLIFY_OBSERVED_SOURCE_RNG_PASS cases=220' "$evidence/actual_csharp_amplify_sql_materials_and_native_frames.log"
+          grep -F 'NATIVE_AMPLIFY_OBSERVED_SOURCE_RNG_PASS cases=222' "$evidence/actual_csharp_amplify_sql_materials_and_native_frames.log"
           grep -F "NATIVE_AMPLIFY_OPEN_PASS cases=20 commits=0" "$evidence/actual_csharp_amplify_sql_materials_and_native_frames.log"
           parity real_native_host_amplify_and_relogin NATIVE_AMPLIFY_TCP_PASS
           parity real_native_host_amplify_event_and_relogin NATIVE_AMPLIFY_EVENT_TCP_PASS
