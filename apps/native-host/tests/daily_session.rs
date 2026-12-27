@@ -158,6 +158,30 @@ fn actual_csharp_daily_precommand_sql_frames_and_runtime_order() {
             STANDARD.decode(getter["Body"].as_str().unwrap()).unwrap()
         );
     }
+    let guards = family["RentalGuards"].as_array().unwrap();
+    assert_eq!(guards.len(), 4);
+    for (index, guard) in guards.iter().enumerate() {
+        let row: CharacterRecord = serde_json::from_value(guard["Row"].clone()).unwrap();
+        let runtime = RoomRuntime {
+            phase: "Town".to_owned(),
+            ..RoomRuntime::default()
+        };
+        assert_eq!(guard["Changed"], index < 3);
+        assert_eq!(guard["RefreshRentals"], index < 3);
+        if index > 0 {
+            assert_eq!(guard["LiteralBefore"], false);
+        }
+        assert_eq!(
+            dof100_native_host::daily_session::validate(
+                &row,
+                &runtime,
+                guard["Now"].as_i64().unwrap()
+            )
+            .is_err(),
+            index < 3,
+            "normalization canonicalizes escaped GrowthUntil before original rental suffix"
+        );
+    }
     let cases = family["Cases"]
         .as_array()
         .unwrap()

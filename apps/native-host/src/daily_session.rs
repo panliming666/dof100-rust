@@ -113,7 +113,6 @@ pub fn validate(row: &CharacterRecord, runtime: &RoomRuntime, now: i64) -> Resul
     let changed = crate::daily_fatigue::normalize_fatigue(&before, now)? != before;
     if changed
         && runtime.phase == "Town"
-        && row.state_json.contains("\"GrowthUntil\"")
         && before
             .get("equipment_craft")
             .and_then(serde_json::Value::as_object)
