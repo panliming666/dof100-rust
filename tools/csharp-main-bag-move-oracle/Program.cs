@@ -57,7 +57,6 @@ state["inventory_locks"]=new JsonObject{["132"]=true};
 state["equipment_lock"]=new JsonObject{["130"]=false};
 state["sort_lock"]=new JsonObject{["131"]=true};
 state["unsealed"]=new JsonObject{["125"]=new JsonObject{["count"]=1,["ids"]=new JsonArray(1),["w1"]=new JsonArray(2),["w2"]=new JsonArray(3)}};
-state["custom_slot_flags"]=new JsonObject{["125"]="opaque"};
 state["adventure_item_expiry"]=new JsonObject{["68"]=new JsonArray(prototype,deadlineA),
     ["70"]=new JsonArray(prototype,deadlineB),["71"]=new JsonArray(prototype,expired),["125"]=new JsonArray(3027,deadlineB)};
 state["personal_cargo_items"]=new JsonArray(new JsonArray(0,3027,1));
@@ -140,7 +139,7 @@ await Check("duplicate-stale-drag",Move(121,3027,122,3027),resync:true);
 await Check("empty-first-reverse",Move(121,uint.MaxValue,122,3027),moved:0);
 await Check("different-item-swap",Move(123,3030,124,3028),moved:0);
 await Check("repeat-stale-swap",Move(123,3030,124,3028),resync:true);
-await Check("opaque-metadata-prevents-merge",Move(125,3027,126,3027),moved:0);
+await Check("slot-metadata-prevents-merge",Move(125,3027,126,3027),moved:0);
 if(Count(125,3027)!=6||Count(126,3027)!=4||State(Physical(role.Id))["unsealed"]?["125"]==null||
     !JsonNode.DeepEquals(State(Physical(role.Id))["adventure_item_expiry"]?["126"],new JsonArray(3027,deadlineB)))
     throw new InvalidOperationException("Source metadata-preserving swap contract");
