@@ -755,9 +755,6 @@ fn run_ordinary_three(
         .store
         .account_snapshot(&row.account_id)
         .map_err(db)?;
-    if !snapshot.characters.iter().any(|actual| actual == &row) {
-        return Err(db(StoreError::RevisionConflict));
-    }
     let mut auction = services
         .auction
         .lock()
