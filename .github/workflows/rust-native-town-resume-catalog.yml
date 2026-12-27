@@ -97,9 +97,9 @@ jobs:
           export CSHARP_TOWN_RESUME_CATALOG_JSON="$evidence/source.json"
           export RUST_TOWN_RESUME_CATALOG_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-town-resume-catalog-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_TOWN_RESUME_CATALOG_JSON" 2>&1 | tee "$evidence/source.log"
-          grep -F 'CSHARP_TOWN_RESUME_CATALOG_TCP_PASS cases=39 exits=20 fallback=17 sql=2 sessions=78' "$evidence/source.log"
+          grep -F 'CSHARP_TOWN_RESUME_CATALOG_TCP_PASS cases=41 exits=20 fallback=17 sql=2 alternatives=2 sessions=82' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test town_resume_catalog_tcp --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F 'NATIVE_TOWN_RESUME_CATALOG_TCP_PASS cases=39 exits=20 fallback=17 sql=2 sessions=78' "$evidence/rust.log"
+          grep -F 'NATIVE_TOWN_RESUME_CATALOG_TCP_PASS cases=41 exits=20 fallback=17 sql=2 alternatives=2 sessions=82' "$evidence/rust.log"
           python3 - <<'PY'
           import base64,hashlib,json,os,zlib,struct
           from pathlib import Path
@@ -132,10 +132,14 @@ jobs:
           doors={e['Town']:e['Position'] for e in catalog['Exits']}
           assert len(doors)==20
           for d in (src,rust):
-              assert d['Complete'] and d['SourceCommit']==os.environ['SOURCE_COMMIT'] and d['RustCommit']==os.environ['RUST_COMMIT'] and len(d['Cases'])==39
+              assert d['Complete'] and d['SourceCommit']==os.environ['SOURCE_COMMIT'] and d['RustCommit']==os.environ['RUST_COMMIT'] and len(d['Cases'])==41
               assert {e['Expected']['Town'] for e in d['Cases'] if e['Reason']=='valid'}==set(doors)
-              assert sum(e['Valid'] for e in d['Cases'])==22 and sum(not e['Valid'] for e in d['Cases'])==17
+              assert sum(e['Valid'] for e in d['Cases'])==24 and sum(not e['Valid'] for e in d['Cases'])==17
               assert sum(e['Fault36'] for e in d['Cases'])==sum(e['Fault35'] for e in d['Cases'])==1
+              assert [e['Account'] for e in d['Cases'] if e['Reason']=='alternative-story']==['alt60','alt92']
+              for e in d['Cases']:
+                  if e['Account']=='alt60':assert 6212 in state(e['Before'],e['Role'])['completed_quests'] and 6201 not in state(e['Before'],e['Role'])['completed_quests']
+                  if e['Account']=='alt92':assert 12363 in state(e['Before'],e['Role'])['completed_quests'] and 12353 not in state(e['Before'],e['Role'])['completed_quests']
               for e in d['Cases']:
                   id=e['Role'];valid=e['Valid'];expected=e['Expected'];saved=e['Saved']
                   if valid:assert expected==doors[expected['Town']] and saved!=expected
@@ -150,12 +154,12 @@ jobs:
                       w=payloads(e[key])
                       assert [op(f) for f in w]==[23,24],(e['Account'],key,[op(f) for f in w])
                       b=w[0][1];assert struct.unpack('<HIBHHBB',b)==(id,expected['Town'],expected['Area'],expected['X'],expected['Y'],expected['Dir'],0),(e['Account'],key,b.hex())
-          assert len(src['Sessions'])==78
+          assert len(src['Sessions'])==82
           for a,b in zip(src['Cases'],rust['Cases']):
               assert (a['Account'],a['Reason'],a['Valid'],a['Expected'])==(b['Account'],b['Reason'],b['Valid'],b['Expected'])
               for k in ('Frames','Walk','DirectFrames'):assert payloads(a[k])==payloads(b[k])
               for k in ('Before','After','WalkAfter','Leave','DirectBefore','DirectAfter','Final'):assert state(a[k],a['Role'])==state(b[k],b['Role'])
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':39,'exits':20,'fallback':17,'sql_faults':2,'sessions':78,'scope':'ordinary login room public town restoration all frozen Source fixed doors, direct and C36 plus source invalid archive fallback','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':41,'exits':20,'fallback':17,'sql_faults':2,'alternatives':2,'sessions':82,'scope':'ordinary login room public town restoration all frozen Source fixed doors, direct and C36 plus source invalid archive fallback','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
           paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_TOWN_RESUME_CATALOG_INDEPENDENT_PASS',proof)
           PY

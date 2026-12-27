@@ -414,12 +414,14 @@ fn source_town_resume_catalog_tcp() {
     }
     drop(game);
     drop(auth);
-    assert_eq!(cases.len(), 39);
+    assert_eq!(cases.len(), 41);
     let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases});
     std::fs::write(
         std::env::var("RUST_TOWN_RESUME_CATALOG_EVIDENCE").unwrap(),
         serde_json::to_vec(&evidence).unwrap(),
     )
     .unwrap();
-    println!("NATIVE_TOWN_RESUME_CATALOG_TCP_PASS cases=39 exits=20 fallback=17 sql=2 sessions=78");
+    println!(
+        "NATIVE_TOWN_RESUME_CATALOG_TCP_PASS cases=41 exits=20 fallback=17 sql=2 alternatives=2 sessions=82"
+    );
 }

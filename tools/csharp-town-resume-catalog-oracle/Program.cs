@@ -90,6 +90,8 @@ Invalid("badquest",94,[],JsonSerializer.SerializeToNode(good),"quest");
 Invalid("forbid17",95,[6359],JsonSerializer.SerializeToNode(destinations[4].Exit),"source-town17-story");
 Invalid("forbid60",93,[],JsonSerializer.SerializeToNode(destinations[16].Exit),"source-town60-story");
 Invalid("forbid92",100,[],JsonSerializer.SerializeToNode(destinations[19].Exit),"source-town92-story");
+Valid("alt60",destinations[16].Exit,93,[6212],"alternative-story");
+Valid("alt92",destinations[19].Exit,100,[12363],"alternative-story");
 Physical Capture()
 {
     using var sql=new MySqlConnection(connection);sql.Open();
@@ -182,9 +184,9 @@ try{
     }
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=39||sessions.Count!=78)throw new InvalidDataException("Incomplete actual Source catalog");
+if(cases.Count!=41||sessions.Count!=82)throw new InvalidDataException("Incomplete actual Source catalog");
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Complete=true}));
-Console.WriteLine("CSHARP_TOWN_RESUME_CATALOG_TCP_PASS cases=39 exits=20 fallback=17 sql=2 sessions=78");
+Console.WriteLine("CSHARP_TOWN_RESUME_CATALOG_TCP_PASS cases=41 exits=20 fallback=17 sql=2 alternatives=2 sessions=82");
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);
 sealed class NativeClient:IDisposable
