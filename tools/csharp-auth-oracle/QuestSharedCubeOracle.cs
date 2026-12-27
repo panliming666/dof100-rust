@@ -92,7 +92,7 @@ internal static class NativeQuestSharedCubeOracle
                 var bag=CharStore.GetInventory(row).Where(x=>x.ItemId!=3037&&(!other||x.ItemId is not (3033 or 10100115))).Select(x=>new long[]{x.Slot,x.ItemId,x.Count}).ToList();
                 if(amount>0)bag.Add([367,3037,amount]);
                 if(other){bag.Add([363,3033,7]);bag.Add([369,10100115,3]);}
-                state["inventory"]=JsonSerializer.SerializeToNode(bag);return Save(row,state,row.Level);
+                state["inventory"]=JsonSerializer.SerializeToNode(bag.OrderBy(x=>x[0]));return Save(row,state,row.Level);
             }
             _=SetCube(actorId,spec.Cube,true);
             CharRow SeedRole(int id,ushort quest,int variant){
@@ -111,7 +111,7 @@ internal static class NativeQuestSharedCubeOracle
                 // Full bag must not merge into the target reward.
                 if(variant==7)bag.Add([178,10165054,5]);
                 if(variant==8)foreach(int slot in Enumerable.Range(9,32))bag.Add([slot,20002,1]);
-                root["inventory"]=JsonSerializer.SerializeToNode(bag);
+                root["inventory"]=JsonSerializer.SerializeToNode(bag.OrderBy(x=>x[0]));
                 return Save(row,root,level);
             }
             _=SeedRole(actorId,spec.Quest,spec.Variant);

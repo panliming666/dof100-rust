@@ -187,7 +187,7 @@ fn wire_cube(frames: &[Vec<u8>]) -> u32 {
 }
 fn open_selected(
     addr: std::net::SocketAddr,
-    auth: &AuthService,
+    auth: &AuthService<NativeMysqlStore>,
     owner: &str,
     mac: &str,
     idx: u8,
