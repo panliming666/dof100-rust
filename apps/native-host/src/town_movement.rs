@@ -270,6 +270,24 @@ pub fn plan(
     body: &[u8],
     context: &TownMovementContext<'_>,
 ) -> Result<TownMovementPlan, StoreError> {
+    plan_inner(Some(snapshot), row, opcode, body, context)
+}
+
+pub fn plan_unselected(
+    opcode: u16,
+    body: &[u8],
+    context: &TownMovementContext<'_>,
+) -> Result<TownMovementPlan, StoreError> {
+    plan_inner(None, None, opcode, body, context)
+}
+
+fn plan_inner(
+    snapshot: Option<&NativeAccountSnapshot>,
+    row: Option<&CharacterRecord>,
+    opcode: u16,
+    body: &[u8],
+    context: &TownMovementContext<'_>,
+) -> Result<TownMovementPlan, StoreError> {
     let mut runtime = context.runtime.clone();
     let mut packets = Vec::new();
     if row.is_some() && !context.current_owner {
@@ -279,7 +297,7 @@ pub fn plan(
     if !matches!(opcode, 35 | 623 | 36 | 15) {
         return Err(invalid());
     }
-    if !supports(runtime.location.town, runtime.location.area) {
+    if row.is_some() && !supports(runtime.location.town, runtime.location.area) {
         return Err(invalid());
     }
     if matches!(opcode, 35 | 623) {
@@ -438,7 +456,8 @@ pub fn plan(
             && runtime.location.area == 2
         {
             runtime.location.accepted_quests = crate::quests::accepted_ids(&row.state()?)?;
-            let source = crate::inventory::runtime_row(snapshot, row, context.now)?;
+            let source =
+                crate::inventory::runtime_row(snapshot.ok_or_else(invalid)?, row, context.now)?;
             let quests = crate::quests::NativeQuestCatalog::pinned()?;
             packets.push(packet(
                 0,

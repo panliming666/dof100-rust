@@ -6,11 +6,11 @@ use std::{
     io::{self, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub struct AuthHttpServer {
@@ -19,6 +19,11 @@ pub struct AuthHttpServer {
 }
 pub trait HostClock: Send + Sync {
     fn unix_millis(&self) -> io::Result<u64>;
+    fn monotonic_millis(&self) -> io::Result<i64> {
+        static START: OnceLock<Instant> = OnceLock::new();
+        i64::try_from(START.get_or_init(Instant::now).elapsed().as_millis())
+            .map_err(io::Error::other)
+    }
 }
 pub struct SystemHostClock;
 impl HostClock for SystemHostClock {

@@ -74,6 +74,18 @@ fn verify(case: &Value, account: &AccountRecord) -> usize {
         &context,
     )
     .unwrap();
+    let mut shared: dof100_native_host::room_loading::RoomRuntime =
+        serde_json::from_value(case["RoomBefore"].clone()).unwrap();
+    assert_eq!(shared.movement_view(), runtime, "one source movement view");
+    shared.apply_movement(actual.runtime.clone());
+    let mut source_after: dof100_native_host::room_loading::RoomRuntime =
+        serde_json::from_value(case["RoomAfter"].clone()).unwrap();
+    source_after.apply_movement(actual.runtime.clone());
+    assert_eq!(
+        shared, source_after,
+        "source retains unrelated room/run fields {}",
+        case["Name"]
+    );
     assert_eq!(
         serde_json::to_value(&actual.runtime).unwrap(),
         case["AfterRuntime"],

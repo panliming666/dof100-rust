@@ -141,6 +141,7 @@ impl Drop for NativeGameServer {
 }
 
 struct Session {
+    peer: u32,
     account: Option<String>,
     rejected: bool,
     list_due: Option<u64>,
@@ -270,6 +271,7 @@ fn finish_town_appearance(
     body: &[u8],
     now: u64,
 ) -> io::Result<()> {
+    poll_town_door(writer, session, services, now)?;
     if !session.room_runtime.town_avatar_refresh_pending
         || session.room_runtime.phase != "Town"
         || !matches!(opcode, 143 | 1715 | 35 | 623)
@@ -304,6 +306,47 @@ fn finish_town_appearance(
     Ok(())
 }
 
+fn poll_town_door(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    let view = session.room_runtime.movement_view();
+    let current_owner = if let Some(row) = session.selected.as_ref() {
+        services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?
+            .get(&row.id)
+            == Some(&session.peer)
+    } else {
+        false
+    };
+    let plan = crate::town_movement::poll_held(
+        session.selected.as_ref(),
+        &crate::town_movement::TownMovementContext {
+            current_owner,
+            now: (now / 1000) as i64,
+            tick: services.clock.monotonic_millis()?,
+            runtime: &view,
+        },
+    )
+    .map_err(db)?;
+    session.room_runtime.apply_movement(plan.runtime);
+    for packet in plan.packets {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    Ok(())
+}
+
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
     let _ownership = PeerOwnership {
         online: &services.online,
@@ -315,6 +358,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
     let mut writer = NativeServerWriter::new(stream.try_clone()?);
     send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
     let mut session = Session {
+        peer,
         account: None,
         rejected: false,
         list_due: None,
@@ -335,6 +379,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
     };
     while !services.stop.load(Ordering::Acquire) {
         let now = services.clock.unix_millis()?;
+        poll_town_door(&mut writer, &mut session, services, now)?;
+        let wait = crate::town_movement::held_wait_millis(
+            session.selected.as_ref(),
+            &session.room_runtime.movement_view(),
+            services.clock.monotonic_millis()?,
+        )
+        .map_err(db)?;
+        stream.set_read_timeout(Some(Duration::from_millis(wait)))?;
         if session.account.is_none() && session.list_due.is_some_and(|due| due > 0 && now >= due) {
             retry(&mut writer, &mut session)?;
         }
@@ -380,6 +432,42 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             continue;
         }
         match packet.key.opcode {
+            35 | 36 | 623 | 15 => {
+                let view = session.room_runtime.movement_view();
+                let context = crate::town_movement::TownMovementContext {
+                    current_owner: session.selected.is_some(),
+                    now: (now / 1000) as i64,
+                    tick: services.clock.monotonic_millis()?,
+                    runtime: &view,
+                };
+                let plan = if let Some(row) = session.selected.as_ref() {
+                    let snapshot = services
+                        .store
+                        .account_snapshot(&row.account_id)
+                        .map_err(db)?;
+                    crate::town_movement::plan(
+                        &snapshot,
+                        Some(row),
+                        packet.key.opcode,
+                        &packet.body,
+                        &context,
+                    )
+                } else {
+                    crate::town_movement::plan_unselected(packet.key.opcode, &packet.body, &context)
+                }
+                .map_err(db)?;
+                session.room_runtime.apply_movement(plan.runtime);
+                for packet in plan.packets {
+                    writer.write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )?;
+                }
+            }
             585 => {
                 if session.account.is_some() || session.rejected {
                     continue;

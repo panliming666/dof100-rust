@@ -31,6 +31,30 @@ pub(crate) fn combat_entropy() -> Result<crate::tutorial_combat::CombatEntropy, 
 }
 
 impl RoomRuntime {
+    pub fn movement_view(&self) -> crate::town_movement::TownMovementRuntime {
+        crate::town_movement::TownMovementRuntime {
+            location: self.exit_view(),
+            backpack_init_sent: self.backpack_init_sent,
+            channel_entry_area_pending: self.channel_entry_area_pending,
+            in_login_room: self.in_login_room,
+            seria_entry_town: self.seria_entry_town,
+            seria_door_sent_until: self.seria_door_sent_until,
+            seria_motion: self.seria_motion.clone(),
+            pending_story_walk: self.pending_story_walk.clone(),
+        }
+    }
+
+    pub fn apply_movement(&mut self, view: crate::town_movement::TownMovementRuntime) {
+        self.apply_exit(view.location);
+        self.backpack_init_sent = view.backpack_init_sent;
+        self.channel_entry_area_pending = view.channel_entry_area_pending;
+        self.in_login_room = view.in_login_room;
+        self.seria_entry_town = view.seria_entry_town;
+        self.seria_door_sent_until = view.seria_door_sent_until;
+        self.seria_motion = view.seria_motion;
+        self.pending_story_walk = view.pending_story_walk;
+    }
+
     pub fn exit_view(&self) -> TownExitRuntime {
         TownExitRuntime {
             phase: self.phase.clone(),
