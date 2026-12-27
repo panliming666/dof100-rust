@@ -2,6 +2,7 @@ use crate::{
     adventure::NativeAdventureProfile,
     auth::{ChannelHandoff, PendingLogins, normalize_mac},
     auth_http::{HostClock, SystemHostClock},
+    online_delivery::{PeerEndpoint, SharedWriter},
     roster::roster_body,
     store::{CharacterRecord, NativeMysqlStore, StoreError},
 };
@@ -11,8 +12,7 @@ use dof100_domain::native_encoded_name::{
 };
 use dof100_wire::{
     MessageKey, NativeCreation5Accepted, NativeCreation5Reply, NativeCreation5Request,
-    NativeLogin1Layout, NativeLogin585Layout, NativeSelection4Request, NativeServerWriter,
-    read_native_client_packet,
+    NativeLogin1Layout, NativeLogin585Layout, NativeSelection4Request, read_native_client_packet,
 };
 use serde_json::Value;
 use std::{
@@ -46,6 +46,7 @@ pub struct NativeGameServer {
     peer_counter: Arc<AtomicU32>,
     activity_file: Option<PathBuf>,
     journey_schedule_override: Option<crate::journey_schedule::JourneySchedule>,
+    peer_delivery_failures: Arc<AtomicU32>,
 }
 struct Services {
     store: Arc<NativeMysqlStore>,
@@ -56,6 +57,8 @@ struct Services {
     activity_file: Option<PathBuf>,
     stop: Arc<AtomicBool>,
     online: Mutex<BTreeMap<u16, u32>>,
+    peer_endpoints: Mutex<BTreeMap<u32, Arc<PeerEndpoint>>>,
+    peer_delivery_failures: Arc<AtomicU32>,
     /// The original dispatcher serializes commands across all game sessions.
     command_gate: Mutex<()>,
     /// One source GameServer owns one auction cache across every connection.
@@ -68,17 +71,35 @@ struct Services {
     town_resume: &'static crate::town_movement::resume::TownResumeCatalog,
 }
 struct PeerOwnership<'a> {
-    online: &'a Mutex<BTreeMap<u16, u32>>,
+    services: &'a Services,
+    endpoint: Arc<PeerEndpoint>,
     peer: u32,
 }
-impl Drop for PeerOwnership<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut online) = self.online.lock() {
+impl PeerOwnership<'_> {
+    fn retire(&self) {
+        self.endpoint.retire();
+        // Match recipient lookup lock order; startup failures can retire
+        // before ever taking the global command gate.
+        if let Ok(mut online) = self.services.online.lock()
+            && let Ok(mut endpoints) = self.services.peer_endpoints.lock()
+            && endpoints
+                .get(&self.peer)
+                .is_some_and(|current| Arc::ptr_eq(current, &self.endpoint))
+        {
+            endpoints.remove(&self.peer);
             online.retain(|_, peer| *peer != self.peer);
         }
     }
 }
+impl Drop for PeerOwnership<'_> {
+    fn drop(&mut self) {
+        self.retire();
+    }
+}
 impl NativeGameServer {
+    pub fn peer_delivery_failures(&self) -> u32 {
+        self.peer_delivery_failures.load(Ordering::Acquire)
+    }
     pub fn start(
         listener: TcpListener,
         store: Arc<NativeMysqlStore>,
@@ -212,6 +233,7 @@ impl NativeGameServer {
         }
         let town_resume = crate::town_movement::resume::TownResumeCatalog::pinned().map_err(db)?;
         let stop = Arc::new(AtomicBool::new(false));
+        let peer_delivery_failures = Arc::new(AtomicU32::new(0));
         let services = Arc::new(Services {
             store,
             pending,
@@ -221,6 +243,8 @@ impl NativeGameServer {
             activity_file: activity_file.clone(),
             stop: Arc::clone(&stop),
             online: Mutex::new(BTreeMap::new()),
+            peer_endpoints: Mutex::new(BTreeMap::new()),
+            peer_delivery_failures: Arc::clone(&peer_delivery_failures),
             command_gate: Mutex::new(()),
             auction: Mutex::new(None),
             pending_mail_headers: Mutex::new(BTreeSet::new()),
@@ -261,6 +285,7 @@ impl NativeGameServer {
             peer_counter,
             activity_file,
             journey_schedule_override,
+            peer_delivery_failures,
         })
     }
     pub fn stop(mut self) {
@@ -300,7 +325,7 @@ struct Session {
     scene_guild: u32,
     scene_circle: u32,
     completion_projection_character: Option<u16>,
-    adventure_cache: Option<crate::adventure_session::AdventureSession>,
+    endpoint: Arc<PeerEndpoint>,
     owner_snapshot: Option<crate::store::NativeAccountSnapshot>,
     rest_cache: Option<crate::town_rest::TownRestCache>,
     purify_ready_at: BTreeMap<i64, i64>,
@@ -383,7 +408,7 @@ fn leave_rest_ids_with_revision(
 }
 
 fn run_town_rest(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     operation: crate::store::TownRestOperation<'_>,
@@ -448,7 +473,7 @@ fn run_town_rest(
 }
 
 fn refresh_completion_projection(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     opcode: u16,
@@ -519,12 +544,7 @@ fn profile() -> io::Result<VerifiedNativeNameProfile> {
     VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "national text profile"))
 }
-fn send(
-    writer: &mut NativeServerWriter<TcpStream>,
-    class: u8,
-    opcode: u16,
-    body: &[u8],
-) -> io::Result<()> {
+fn send(writer: &mut SharedWriter, class: u8, opcode: u16, body: &[u8]) -> io::Result<()> {
     writer.write_packet(MessageKey { class, opcode }, body, false)
 }
 pub fn login_body(peer: u32, config: &NativeGameConfig) -> Vec<u8> {
@@ -539,7 +559,7 @@ pub fn login_body(peer: u32, config: &NativeGameConfig) -> Vec<u8> {
     body.extend([0; 20]);
     body
 }
-fn retry(writer: &mut NativeServerWriter<TcpStream>, session: &mut Session) -> io::Result<()> {
+fn retry(writer: &mut SharedWriter, session: &mut Session) -> io::Result<()> {
     session.list_due = Some(0);
     send(writer, 1, 8, &[0, 1, 0])?;
     let text = profile()?
@@ -554,7 +574,7 @@ fn retry(writer: &mut NativeServerWriter<TcpStream>, session: &mut Session) -> i
     Ok(())
 }
 fn finish_town_appearance(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     opcode: u16,
@@ -717,7 +737,7 @@ fn remember_public_town(session: &mut Session, services: &Services, now: u64) ->
 /// Adopt the Source intermediate physical/logical state before each scene
 /// write, so a failed transport keeps precisely the successful prefix.
 fn publish_town_movement(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     plan: crate::town_movement::ResumeMovementPlan,
@@ -794,7 +814,7 @@ fn publish_town_movement(
 }
 
 fn poll_town_door(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     now: u64,
@@ -815,23 +835,27 @@ fn poll_town_door(
     publish_town_movement(writer, session, services, plan, current_owner, now)
 }
 
-fn adopt_selection(session: &mut Session, state: &crate::selection_session::SelectionSessionState) {
+fn adopt_selection(
+    session: &mut Session,
+    state: &crate::selection_session::SelectionSessionState,
+) -> Result<(), StoreError> {
     session.selected = state.selected.clone();
     session.adopt_roster_snapshot(&state.snapshot);
     session.owner_snapshot = Some(state.snapshot.clone());
     session.room_runtime = state.runtime.clone();
-    session.adventure_cache = state.adventure.clone();
+    session.endpoint.set_adventure(state.adventure.clone())?;
     session.entry_quest_pending = state.entry_quest_sync_pending;
     session.guild_circles = state.guild_circles.clone();
     session.arad_refresh_at = state.arad_refresh_at;
     session.scene_guild = state.scene_guild;
     session.scene_circle = state.scene_circle;
+    Ok(())
 }
 
 /// The legacy entry transaction remains available for archive shapes whose
 /// additional source mutations have not yet entered the staged service.
 fn try_staged_selection(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     target: u16,
@@ -902,7 +926,7 @@ fn try_staged_selection(
         snapshot,
         selected: session.selected.clone(),
         runtime: session.room_runtime.clone(),
-        adventure: session.adventure_cache.clone(),
+        adventure: session.endpoint.adventure().map_err(db)?,
         auction: auction.clone(),
         guild_circles: session.guild_circles.clone(),
         arad_refresh_at: session.arad_refresh_at,
@@ -934,9 +958,10 @@ fn try_staged_selection(
         &requested,
         || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
         |publication, current| {
-            adopt_selection(session, &publication.state);
+            adopt_selection(session, &publication.state)?;
             *auction = publication.state.auction;
             if publication.stage == SelectionServiceStage::Unregister {
+                session.endpoint.bind(None)?;
                 let logical = session.selected.clone();
                 let physical = if authority_current {
                     // The raw logical view and transient revision matched.
@@ -1010,11 +1035,23 @@ fn try_staged_selection(
                         packet.compressed,
                     )
                     .map_err(|_| StoreError::Unavailable)?;
+                if publication.stage == SelectionServiceStage::AdventurePublish
+                    && packet.class == 0
+                    && packet.opcode == 1331
+                {
+                    share_account_profile(
+                        session,
+                        services,
+                        &publication.state.snapshot,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
+                }
             }
             Ok(())
         },
     );
-    adopt_selection(session, &result.state);
+    adopt_selection(session, &result.state).map_err(db)?;
     *auction = result.state.auction;
     if result.close_transport {
         return Err(db(result
@@ -1044,13 +1081,19 @@ fn try_staged_selection(
     Ok(true)
 }
 
-fn adopt_ordinary(session: &mut Session, state: &crate::ordinary3_session::OrdinarySessionState) {
+fn adopt_ordinary(
+    session: &mut Session,
+    state: &crate::ordinary3_session::OrdinarySessionState,
+) -> Result<(), StoreError> {
     session.selected = Some(state.character.clone());
     session.adopt_roster_snapshot(&state.snapshot);
     session.owner_snapshot = Some(state.snapshot.clone());
     session.room_runtime = state.runtime.clone();
-    session.adventure_cache = Some(state.adventure.clone());
+    session
+        .endpoint
+        .set_adventure(Some(state.adventure.clone()))?;
     session.journey_shown = state.journey_shown.clone();
+    Ok(())
 }
 
 fn adopt_daily(
@@ -1088,7 +1131,7 @@ fn adopt_daily(
 /// Source refreshes the old Selected before resolving any command, including
 /// invalid C4 indices. Current-day commands retain the zero-SQL fast path.
 fn refresh_daily_before_command(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     now: i64,
@@ -1169,7 +1212,7 @@ fn refresh_daily_before_command(
 /// Called only while command_gate is held. Refresh the shared world revision,
 /// retaining the source Selected row and the process-wide auction cache.
 fn run_ordinary_three(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     opcode: u16,
@@ -1238,8 +1281,9 @@ fn run_ordinary_three(
         character: row,
         runtime: session.room_runtime.clone(),
         adventure: session
-            .adventure_cache
-            .clone()
+            .endpoint
+            .adventure()
+            .map_err(db)?
             .ok_or_else(|| io::Error::other("missing ordinary adventure cache"))?,
         auction: auction.clone(),
         journey_shown: session.journey_shown.clone(),
@@ -1250,7 +1294,7 @@ fn run_ordinary_three(
         &context,
         || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
         |publication| {
-            adopt_ordinary(session, &publication.state);
+            adopt_ordinary(session, &publication.state)?;
             *auction = publication.state.auction;
             for packet in publication.packets {
                 writer
@@ -1267,7 +1311,7 @@ fn run_ordinary_three(
             Ok(())
         },
     );
-    adopt_ordinary(session, &result.state);
+    adopt_ordinary(session, &result.state).map_err(db)?;
     *auction = result.state.auction;
     if result.close_transport {
         return Err(db(result
@@ -1315,8 +1359,9 @@ fn ordinary_card_state(
         character: row,
         runtime: session.room_runtime.clone(),
         adventure: session
-            .adventure_cache
-            .clone()
+            .endpoint
+            .adventure()
+            .map_err(db)?
             .ok_or_else(|| io::Error::other("missing ordinary adventure cache"))?,
         auction,
         journey_shown: session.journey_shown.clone(),
@@ -1370,7 +1415,7 @@ fn ordinary_card_settlement_inputs(
 /// core, the ordinary rest/recovery hooks, the common adventure suffix and
 /// readiness. The socket must not repeat its legacy post_dispatch for it.
 fn run_ordinary_card_dispatch(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     opcode: u16,
@@ -1424,7 +1469,7 @@ fn run_ordinary_card_dispatch(
         &context,
         || ordinary_card_clock(services).unwrap_or(initial_clock),
         |publication| {
-            adopt_ordinary(session, &publication.state.ordinary);
+            adopt_ordinary(session, &publication.state.ordinary)?;
             session.rest_cache = publication.state.rest;
             *auction = publication.state.ordinary.auction;
             for packet in publication.packets {
@@ -1442,7 +1487,7 @@ fn run_ordinary_card_dispatch(
             Ok(())
         },
     );
-    adopt_ordinary(session, &result.state.ordinary);
+    adopt_ordinary(session, &result.state.ordinary).map_err(db)?;
     session.rest_cache = result.state.rest;
     *auction = result.state.ordinary.auction;
     if result.close_transport {
@@ -1457,7 +1502,7 @@ fn run_ordinary_card_dispatch(
 /// holds the same command gate used by manual claims. No rest, adventure or
 /// appearance suffix runs as a side effect of an idle automatic grant.
 fn poll_ordinary_card_locked(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
 ) -> io::Result<()> {
@@ -1490,7 +1535,7 @@ fn poll_ordinary_card_locked(
         },
         || ordinary_card_clock(services).unwrap_or(at).card,
         |publication| {
-            adopt_ordinary(session, &publication.state);
+            adopt_ordinary(session, &publication.state)?;
             *auction = publication.state.auction;
             for packet in publication.packets {
                 writer
@@ -1507,7 +1552,7 @@ fn poll_ordinary_card_locked(
             Ok(())
         },
     );
-    adopt_ordinary(session, &result.state);
+    adopt_ordinary(session, &result.state).map_err(db)?;
     *auction = result.state.auction;
     if result.close_transport {
         return Err(db(result
@@ -1643,7 +1688,7 @@ fn journey_login(session: &mut Session, services: &Services, now: u64) -> io::Re
     Ok(())
 }
 fn journey_publish(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     now: u64,
@@ -1706,7 +1751,7 @@ fn journey_publish(
     Ok(())
 }
 fn journey_rollover(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     now: u64,
@@ -1758,7 +1803,7 @@ fn journey_rollover(
     Ok(())
 }
 fn journey_request(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     body: &[u8],
@@ -1790,7 +1835,7 @@ fn journey_request(
 }
 
 fn journey_claim(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     body: &[u8],
@@ -1956,16 +2001,103 @@ fn bind_channel_handoff(
     Ok(true)
 }
 
+fn sync_peer_binding(session: &Session, services: &Services) -> io::Result<()> {
+    let owned = session
+        .selected
+        .as_ref()
+        .filter(|r| session.account.as_deref() == Some(r.account_id.as_str()));
+    let online = services
+        .online
+        .lock()
+        .map_err(|_| io::Error::other("online session lock"))?;
+    let binding = owned
+        .filter(|r| online.get(&r.id) == Some(&session.peer))
+        .map(|r| (r.account_id.as_str(), r.id));
+    session.endpoint.bind(binding).map_err(db)
+}
+
+/// Source OtherAdventureMembers and ShareAdventureProfile for unchanged-level
+/// entry and coin material publication only. Command serialization makes validation and
+/// delivery atomic with respect to online selection/retirement.
+fn share_account_profile(
+    session: &Session,
+    services: &Services,
+    snapshot: &crate::store::NativeAccountSnapshot,
+    now: i64,
+) -> io::Result<()> {
+    let peers = {
+        let online = services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?;
+        let endpoints = services
+            .peer_endpoints
+            .lock()
+            .map_err(|_| io::Error::other("peer registry lock"))?;
+        snapshot
+            .characters
+            .iter()
+            .filter_map(|row| {
+                if row.account_id != snapshot.account.id {
+                    return None;
+                }
+                let peer = *online.get(&row.id)?;
+                if peer == session.peer {
+                    return None;
+                }
+                Some((row.id, Arc::clone(endpoints.get(&peer)?)))
+            })
+            .collect::<Vec<_>>()
+    };
+    for (id, endpoint) in peers {
+        let Some(binding) = endpoint.binding().map_err(db)? else {
+            continue;
+        };
+        if binding.account != snapshot.account.id || binding.character != id {
+            continue;
+        }
+        if let Err(error) = endpoint.share_materials(&binding, snapshot, now) {
+            // A failed target socket cannot unwind the origin's committed
+            // wallet grant. Only that transport is closed; its own handler
+            // still owns town/rest/festival cleanup and online removal.
+            if endpoint.writer.retired() {
+                services
+                    .peer_delivery_failures
+                    .fetch_add(1, Ordering::AcqRel);
+                endpoint.retire();
+            } else {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
     let remote_ip = stream.peer_addr()?.ip();
-    let _ownership = PeerOwnership {
-        online: &services.online,
-        peer,
-    };
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_millis(500)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let mut writer = NativeServerWriter::new(stream.try_clone()?);
+    let endpoint = Arc::new(PeerEndpoint::new(stream.try_clone()?)?);
+    {
+        let mut endpoints = services
+            .peer_endpoints
+            .lock()
+            .map_err(|_| io::Error::other("peer registry lock"))?;
+        if endpoints.contains_key(&peer) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "native peer already registered",
+            ));
+        }
+        endpoints.insert(peer, Arc::clone(&endpoint));
+    }
+    let ownership = PeerOwnership {
+        services,
+        endpoint: Arc::clone(&endpoint),
+        peer,
+    };
+    let mut writer = endpoint.writer.clone();
     send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
     let mut session = Session {
         peer,
@@ -1991,7 +2123,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         scene_guild: 0,
         scene_circle: 0,
         completion_projection_character: None,
-        adventure_cache: None,
+        endpoint,
         owner_snapshot: None,
         rest_cache: None,
         purify_ready_at: BTreeMap::new(),
@@ -2018,6 +2150,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     &post.body,
                     post.now,
                 )?;
+                sync_peer_binding(&session, services)?;
                 drop(command_guard.take());
             }
             if services.stop.load(Ordering::Acquire) {
@@ -2079,6 +2212,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .lock()
                     .map_err(|_| io::Error::other("native command gate"))?,
             );
+            if writer.retired() {
+                // A peer send failure can retire this socket while its read
+                // thread is waiting for the serialized command gate.
+                break;
+            }
             post_dispatch = Some(DispatchPost {
                 opcode: packet.key.opcode,
                 body: packet.body.clone(),
@@ -2106,6 +2244,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 if packet.key.opcode != 393 {
                     let denial = if packet.key.opcode == 44 {
                         crate::pet_rename::item_use_rejection(&packet.body)
+                    } else if packet.key.opcode == 510 {
+                        vec![0, 4, 0]
                     } else {
                         vec![0, 20, 0]
                     };
@@ -2267,7 +2407,25 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )
                     .map_err(db)?
                     {
+                        let coin_snapshot = if result.coin_credited {
+                            result.prepared.as_ref().map(|s| s.snapshot.clone())
+                        } else {
+                            None
+                        };
                         if let Some(saved) = result.prepared {
+                            if result.coin_credited {
+                                session
+                                    .endpoint
+                                    .set_adventure(Some(
+                                        crate::adventure_session::AdventureSession::from_snapshot(
+                                            &saved.snapshot,
+                                            saved.character.id,
+                                            (now / 1000) as i64,
+                                        )
+                                        .map_err(db)?,
+                                    ))
+                                    .map_err(db)?;
+                            }
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
                             session.adopt_roster_snapshot(&saved.snapshot);
@@ -2281,6 +2439,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &response.body,
                                 response.compressed,
                             )?;
+                            if response.class == 0
+                                && response.opcode == 1331
+                                && let Some(snapshot) = coin_snapshot.as_ref()
+                            {
+                                share_account_profile(
+                                    &session,
+                                    services,
+                                    snapshot,
+                                    (now / 1000) as i64,
+                                )?;
+                            }
                         }
                     }
                 }
@@ -2367,9 +2536,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 19 => {
-                    if let Some(request) =
-                        crate::personal_cargo::parse_personal_request(&packet.body)
-                        && let Some(result) = crate::personal_cargo::execute_plain_move(
+                    let result = if let Some(request) =
+                        crate::account_cargo_moves::parse_request(&packet.body)
+                    {
+                        crate::account_cargo_moves::execute(
                             &services.store,
                             session.selected.as_ref(),
                             &session.room_runtime.phase,
@@ -2377,7 +2547,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             (now / 1000) as i64,
                         )
                         .map_err(db)?
+                    } else if let Some(request) =
+                        crate::personal_cargo::parse_personal_request(&packet.body)
                     {
+                        crate::personal_cargo::execute_plain_move(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &session.room_runtime.phase,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                    } else {
+                        None
+                    };
+                    if let Some(result) = result {
                         if let Some(saved) = result.prepared {
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
@@ -2688,17 +2872,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         Err(error) => return Err(db(error)),
                     };
+                    session.endpoint.bind(None).map_err(db)?;
                     online.retain(|_, owner| *owner != peer);
                     online.insert(selected.id, peer);
                     drop(online);
-                    session.adventure_cache = Some(
-                        crate::adventure_session::AdventureSession::from_snapshot(
-                            &prepared.snapshot,
-                            prepared.character.id,
-                            (now / 1000) as i64,
-                        )
-                        .map_err(db)?,
-                    );
+                    session
+                        .endpoint
+                        .set_adventure(Some(
+                            crate::adventure_session::AdventureSession::from_snapshot(
+                                &prepared.snapshot,
+                                prepared.character.id,
+                                (now / 1000) as i64,
+                            )
+                            .map_err(db)?,
+                        ))
+                        .map_err(db)?;
                     session
                         .room_runtime
                         .apply_ordinary_selection(
@@ -2750,6 +2938,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &packet.body,
                             packet.compressed,
                         )?;
+                        if packet.class == 0 && packet.opcode == 1331 {
+                            share_account_profile(
+                                &session,
+                                services,
+                                &prepared.snapshot,
+                                (now / 1000) as i64,
+                            )?;
+                        }
                     }
                     if services.journey_schedule.enabled {
                         journey_login(&mut session, services, now)?;
@@ -2768,8 +2964,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )? {
                         continue;
                     }
-                    let (Some(row), Some(cache)) =
-                        (session.selected.as_ref(), session.adventure_cache.as_ref())
+                    let cache = session.endpoint.adventure().map_err(db)?;
+                    let (Some(row), Some(cache)) = (session.selected.as_ref(), cache.as_ref())
                     else {
                         send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                         continue;
@@ -2798,7 +2994,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.owner_snapshot = Some(prepared.snapshot.clone());
                     session.adopt_roster_snapshot(&prepared.snapshot);
                     session.room_runtime = result.runtime;
-                    session.adventure_cache = Some(result.adventure);
+                    session
+                        .endpoint
+                        .set_adventure(Some(result.adventure))
+                        .map_err(db)?;
                     for packet in prepared.packets {
                         writer.write_packet(
                             MessageKey {
@@ -3090,27 +3289,43 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     } else {
                         false
                     };
-                    let result = crate::quest_complete::execute(
+                    let result = crate::quest_complete::execute_scoped(
                         &services.store,
-                        session.selected.as_ref(),
-                        session.account.as_deref(),
-                        current,
-                        &session.room_runtime.phase,
-                        &packet.body,
-                        (now / 1000) as i64,
+                        crate::quest_complete::FinishScope {
+                            row: session.selected.as_ref(),
+                            account: session.account.as_deref(),
+                            current,
+                            phase: &session.room_runtime.phase,
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                            selected_snapshot: session.owner_snapshot.as_ref(),
+                        },
                     )
                     .map_err(db)?;
                     if let Some(saved) = result.saved {
                         let before = session.selected.as_ref().expect("completed selected owner");
-                        let packets = crate::quest_complete::packets(
-                            before,
-                            &saved.snapshot,
-                            &saved.character,
-                            result.quest,
-                            result.exp,
-                            (now / 1000) as i64,
-                        )
-                        .map_err(db)?;
+                        let packets =
+                            if let Some((prior, physical)) = result.shared_before.as_ref() {
+                                crate::quest_complete::packets_with_pool(
+                                    physical,
+                                    &saved.snapshot,
+                                    &saved.character,
+                                    result.quest,
+                                    result.exp,
+                                    (now / 1000) as i64,
+                                    Some(prior),
+                                )
+                            } else {
+                                crate::quest_complete::packets(
+                                    before,
+                                    &saved.snapshot,
+                                    &saved.character,
+                                    result.quest,
+                                    result.exp,
+                                    (now / 1000) as i64,
+                                )
+                            }
+                            .map_err(db)?;
                         session.room_runtime.accepted_quests =
                             crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
                                 .map_err(db)?;
@@ -3302,9 +3517,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.adopt_roster_snapshot(snapshot);
                     }
                     let (exp, mastery) = crate::tutorial_level::exp_body(&result).map_err(db)?;
-                    if let (Some(total), Some(cache)) = (mastery, session.adventure_cache.as_mut())
+                    if let (Some(total), Some(mut cache)) =
+                        (mastery, session.endpoint.adventure().map_err(db)?)
                     {
                         cache.last_mastery_experience = total;
+                        session.endpoint.set_adventure(Some(cache)).map_err(db)?;
                     }
                     send(&mut writer, 0, 37, &exp)?;
                     if result.level > result.previous_level
@@ -3691,7 +3908,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .retain(|_, owner| *owner != peer);
                     session.purify_ready_at.clear();
                     session.selected = None;
-                    session.adventure_cache = None;
+                    session.endpoint.bind(None).map_err(db)?;
+                    session.endpoint.set_adventure(None).map_err(db)?;
                     session.journey_shown = None;
                     session.arad_refresh_at = 0;
                     session.completion_projection_character = None;
@@ -3760,9 +3978,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             crate::purify::visible_purify_events(services.activity_file.as_deref())
                                 .map_err(db)?;
                         let ready = session.purify_ready_at.clone();
+                        let phase = session.room_runtime.phase.clone();
                         let context = crate::purify::Context {
                             current_owner: owner,
-                            phase: &session.room_runtime.phase,
+                            phase: &phase,
                             now: (now / 1000) as i64,
                             tick: services.clock.monotonic_millis()?,
                             ordinary_channel: true,
@@ -3778,6 +3997,29 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         {
                             for reply in replies {
                                 send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                            }
+                        } else {
+                            let events = crate::amplify::visible_book_events(
+                                services.activity_file.as_deref(),
+                            )
+                            .map_err(db)?;
+                            let context = crate::amplify::Context {
+                                current_owner: owner,
+                                phase: &session.room_runtime.phase,
+                                now: (now / 1000) as i64,
+                                ordinary_channel: true,
+                                visible_events: &events,
+                            };
+                            if let Some(replies) = crate::amplify::open_dialog(
+                                session.selected.as_ref(),
+                                &packet.body,
+                                &context,
+                            )
+                            .map_err(db)?
+                            {
+                                for reply in replies {
+                                    send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                                }
                             }
                         }
                     }
@@ -3913,6 +4155,82 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                205 => {
+                    let owner = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    // Retired owners already take the original generic Fail20 above.
+                    let events =
+                        crate::amplify::visible_book_events(services.activity_file.as_deref())
+                            .map_err(db)?;
+                    let context = crate::amplify::Context {
+                        current_owner: owner,
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        ordinary_channel: true,
+                        visible_events: &events,
+                    };
+                    let outcome = crate::amplify::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?;
+                    if let Some(prepared) = outcome.prepared.as_ref() {
+                        session.selected = Some(prepared.character.clone());
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.roster = prepared.snapshot.characters.clone();
+                    }
+                    crate::amplify::publish(outcome, &context, |packet| {
+                        writer
+                            .write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                            .map_err(|_| StoreError::Unavailable)
+                    })
+                    .map_err(db)?;
+                }
+                510 => {
+                    let owner = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    // Retired owners already take the original generic Fail20 above.
+                    let context = crate::cera_package::Context {
+                        current_owner: owner,
+                        now: (now / 1000) as i64,
+                    };
+                    let outcome = crate::cera_package::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        &context,
+                    )
+                    .map_err(db)?;
+                    if let Some(prepared) = outcome.prepared.as_ref() {
+                        session.selected = Some(prepared.character.clone());
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.roster = prepared.snapshot.characters.clone();
+                    }
+                    crate::cera_package::publish(outcome, &context, |packet| {
+                        writer
+                            .write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                            .map_err(|_| StoreError::Unavailable)
+                    })
+                    .map_err(db)?;
+                }
                 637 => {
                     send(
                         &mut writer,
@@ -3952,11 +4270,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .and_then(|now| remember_public_town(&mut session, services, now));
     let cleanup = registered_rest_ids(&session, services)
         .and_then(|ids| leave_rest_ids(&mut session, services, &ids));
+    ownership.retire();
     result.and(remembered).and(cleanup)
 }
 
 fn publish_roster(
-    writer: &mut NativeServerWriter<TcpStream>,
+    writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     now: u64,

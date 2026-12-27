@@ -98,25 +98,33 @@ fn entry(dungeon: u32) -> Result<&'static Entry, StoreError> {
     if dungeon == 3 {
         return Ok(&catalog()?.ordinary3);
     }
-    if dungeon != 5 {
-        return Err(invalid());
-    }
-    static DATA: OnceLock<Result<Entry, StoreError>> = OnceLock::new();
-    DATA.get_or_init(|| {
-        let value: Entry =
-            serde_json::from_slice(crate::ordinary_catalog::DUNGEON5).map_err(|_| invalid())?;
-        if value.dungeon != dungeon
-            || value.entry_rule.is_some()
-            || !value.on_entry_candidates.is_empty()
-            || value.rooms.is_empty()
-            || value.first_map != value.rooms[0]
-        {
-            return Err(invalid());
-        }
-        Ok(value)
-    })
-    .as_ref()
-    .map_err(|error| *error)
+    let (index, route) = crate::ordinary_catalog::additional(dungeon).ok_or_else(invalid)?;
+    static DATA: [OnceLock<Result<Entry, StoreError>>; crate::ordinary_catalog::ADDITIONAL_COUNT] =
+        [const { OnceLock::new() }; crate::ordinary_catalog::ADDITIONAL_COUNT];
+    DATA[index]
+        .get_or_init(|| {
+            let value: Entry = serde_json::from_slice(route.metadata).map_err(|_| invalid())?;
+            if value.dungeon != dungeon
+                || value.entry_rule.is_some()
+                || !value.on_entry_candidates.is_empty()
+                || value.rooms.is_empty()
+                || value.first_map != value.rooms[0]
+                || !value.door.as_ref().is_some_and(|door| {
+                    door["Gate"] == 2
+                        && door["StartCost"] == 1
+                        && door["FixedDifficulty"] == 0
+                        && door["Fatigue"] == 0
+                        && door["Active"] == json!([])
+                        && door["Finished"] == json!([])
+                        && door["LockQuest"] == 0
+                })
+            {
+                return Err(invalid());
+            }
+            Ok(value)
+        })
+        .as_ref()
+        .map_err(|error| *error)
 }
 pub struct Ordinary3Context<'a, 'b> {
     pub selected: bool,

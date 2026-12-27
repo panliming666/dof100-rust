@@ -705,6 +705,7 @@ fn balance(state: &Value, key: &str) -> i64 {
         .map_or(0, |v| i64::from(v.max(0)))
 }
 pub struct MailClaim {
+    pub coin_credited: bool,
     pub prepared: Option<crate::store::PreparedSessionCommand>,
     pub packets: Vec<EntryPacket>,
 }
@@ -732,9 +733,20 @@ fn selected_wallet(mail: &Value, index: Option<usize>) -> bool {
     wallet(mail)
         && (index.is_none() || index == items(mail).iter().position(|a| !flag(a, "Claimed")))
 }
+const DANJIN_COIN: i64 = 490026073;
+fn journey_coin_letter(mail: &Value, i: usize) -> bool {
+    i == 0
+        && items(mail).len() == 1
+        && number(mail, "Gold") == 0
+        && number(mail, "Cera") == 0
+        && string(mail, "Sender") == "土罐"
+        && string(mail, "Title") == "阿拉德流浪之旅"
+        && string(mail, "Body") == "[与土罐携手 阿拉德流浪之旅]活动奖励已送达， 请注意查收。"
+        && number(&items(mail)[0], "ItemId") == DANJIN_COIN
+}
 fn allowed_plain_attachment(mail: &Value, i: usize) -> bool {
     let a = &items(mail)[i];
-    plain_range(number(a, "ItemId")).is_some()
+    (plain_range(number(a, "ItemId")).is_some() || journey_coin_letter(mail, i))
         && a["RawItem"].is_null()
         && a["Transfer"].is_null()
         && a["GmGear"].is_null()
@@ -808,7 +820,8 @@ fn mail_candidate(
     take_wallet: bool,
     now: i64,
 ) -> Result<Result<CharacterRecord, ClaimIssue>, StoreError> {
-    let projected = if attachment_indices.is_empty() {
+    let coin = attachment_indices.len() == 1 && journey_coin_letter(mail, attachment_indices[0]);
+    let projected = if attachment_indices.is_empty() || coin {
         row.clone()
     } else {
         crate::inventory::runtime_row(snapshot, row, now)?
@@ -834,9 +847,6 @@ fn mail_candidate(
         let a = &items(mail)[i];
         let item = number(a, "ItemId");
         let count = number(a, "Count");
-        let Some(start) = plain_range(item) else {
-            return Err(invalid());
-        };
         if !(1..=i64::from(i32::MAX)).contains(&count) {
             return Ok(Err(ClaimIssue {
                 item,
@@ -852,6 +862,13 @@ fn mail_candidate(
                 reason: "到账记录需要核对，未重复入账",
             }));
         }
+        if coin {
+            receipts.insert(key, json!(expiry));
+            continue;
+        }
+        let Some(start) = plain_range(item) else {
+            return Err(invalid());
+        };
         if !plain_place(&state, &mut bag, start, item, count) {
             return Ok(Err(ClaimIssue {
                 item,
@@ -865,7 +882,7 @@ fn mail_candidate(
         }
         receipts.insert(key, json!(expiry));
     }
-    if !attachment_indices.is_empty() {
+    if !attachment_indices.is_empty() && !coin {
         let Some(received) =
             crate::tutorial_flags::write_received_untimed(&projected, state, &bag, now, |item| {
                 plain_range(item).map(|_| 0)
@@ -1010,6 +1027,7 @@ fn claim_mail_inner(
 ) -> Result<Option<MailClaim>, StoreError> {
     let fail = || {
         Some(MailClaim {
+            coin_credited: false,
             prepared: None,
             packets: vec![packet(1, 95, vec![0, 20, 0])],
         })
@@ -1079,6 +1097,7 @@ fn claim_mail_inner(
     let mut prepared = None;
     let mut row = row;
     let mut claimed = Vec::new();
+    let mut coin_total = 0i64;
     let mut deferred = Vec::new();
     let mut stale = 0;
     for claim in claims {
@@ -1101,14 +1120,35 @@ fn claim_mail_inner(
                 continue;
             }
         };
-        let saved = match store.save_mail_wallet_stage(
-            &snapshot,
-            &candidate,
-            if take_wallet { number(m, "Cera") } else { 0 },
-        ) {
-            Ok(saved) => saved,
+        let coin = if indices.len() == 1 && journey_coin_letter(m, indices[0]) {
+            number(&items(m)[indices[0]], "Count")
+        } else {
+            0
+        };
+        let committed = if coin > 0 {
+            store.save_mail_danjin_coin_stage(&snapshot, &candidate, coin, now)
+        } else {
+            store.save_mail_wallet_stage(
+                &snapshot,
+                &candidate,
+                if take_wallet { number(m, "Cera") } else { 0 },
+            )
+        };
+        let saved = match committed {
+            Ok(saved) => {
+                coin_total += coin;
+                saved
+            }
             Err(_) => {
-                deferred.push(issue("到账记录未能保存，请重新打开邮箱后重试"));
+                deferred.push(if coin > 0 {
+                    ClaimIssue {
+                        item: DANJIN_COIN,
+                        tab: 0,
+                        reason: "冒险团入账未完成，请检查余额上限后重试",
+                    }
+                } else {
+                    issue("到账记录未能保存，请重新打开邮箱后重试")
+                });
                 continue;
             }
         };
@@ -1195,7 +1235,9 @@ fn claim_mail_inner(
             }
         }
         for (reason, count) in reasons {
-            let name = if reason.item > 0 {
+            let name = if reason.item == DANJIN_COIN {
+                "土罐的特制金币".into()
+            } else if reason.item > 0 {
                 format!("物品 {}", reason.item)
             } else {
                 "本次领取".to_owned()
@@ -1242,6 +1284,16 @@ fn claim_mail_inner(
         cera.extend((balance(&after, "cera") as u32).to_le_bytes());
         cera.extend([0; 8]);
         out.push(packet(0, 53, cera));
+        if coin_total > 0 {
+            let profile = crate::adventure::NativeAdventureProfile::from_snapshot(&snapshot, now)?;
+            let progress = crate::adventure_session::AdventureProgress::read(&snapshot, now)?;
+            out.push(packet(
+                0,
+                13,
+                crate::inventory::arad_inventory_body(&progress.materials)?,
+            ));
+            out.push(packet(0, 1331, profile.info_body(row.id, false)?));
+        }
         let mut lines = Vec::new();
         let gold = balance(&after, "gold") - balance(&before, "gold");
         let cera = balance(&after, "cera") - balance(&before, "cera");
@@ -1250,6 +1302,9 @@ fn claim_mail_inner(
         }
         if cera > 0 {
             lines.push(format!("点券增加 {cera}"));
+        }
+        if coin_total > 0 {
+            lines.push(format!("土罐的特制金币 ×{coin_total} 已存入冒险团共用材料"));
         }
         plain_bag_receipts(&mut out, &prior, &row, now)?;
         let origin = format!("邮箱 · {}", row.name);
@@ -1271,6 +1326,7 @@ fn claim_mail_inner(
         }
     }
     Ok(Some(MailClaim {
+        coin_credited: coin_total > 0,
         prepared,
         packets: out,
     }))

@@ -33,12 +33,12 @@ struct Catalog {
     items: Vec<ItemRule>,
 }
 fn catalog(dungeon: u32) -> Result<&'static Catalog, StoreError> {
-    if dungeon == 5 {
-        static DATA5: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
-        return DATA5
-            .get_or_init(|| {
-                serde_json::from_slice(crate::ordinary_catalog::DUNGEON5).map_err(|_| invalid())
-            })
+    if let Some((index, route)) = crate::ordinary_catalog::additional(dungeon) {
+        static DATA_EXTRA: [OnceLock<Result<Catalog, StoreError>>;
+            crate::ordinary_catalog::ADDITIONAL_COUNT] =
+            [const { OnceLock::new() }; crate::ordinary_catalog::ADDITIONAL_COUNT];
+        return DATA_EXTRA[index]
+            .get_or_init(|| serde_json::from_slice(route.metadata).map_err(|_| invalid()))
             .as_ref()
             .map_err(|error| *error);
     }

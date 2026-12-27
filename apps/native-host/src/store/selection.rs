@@ -160,6 +160,64 @@ impl NativeMysqlStore {
         })
     }
 
+    /// Source ReceiveMail -> CommitAdventureRewards for the narrow Journey
+    /// DanjinCoin letter. Role receipt and account-wide wallet share one
+    /// SaveFile, while the mailbox header remains its later independent CAS.
+    pub(crate) fn save_mail_danjin_coin_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        amount: i64,
+        now: i64,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|r| r.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if next.account_id != expected.account.id
+            || !(1..=i64::from(i32::MAX)).contains(&amount)
+            || source_cera(before)? != source_cera(next)?
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut globals = expected.globals.clone();
+        let previous = globals
+            .get("AdventureAccounts")
+            .and_then(|v| v.get(&expected.account.id));
+        let mut data = crate::adventure_account::normalized_account(previous, now)?;
+        let held = data["Materials"]["Festival"]["DanjinCoin"]
+            .as_i64()
+            .filter(|v| (0..=i64::from(i32::MAX)).contains(v))
+            .ok_or(StoreError::InvalidRecord)?;
+        let credited = held
+            .checked_add(amount)
+            .filter(|v| *v <= i64::from(i32::MAX))
+            .ok_or(StoreError::InvalidRecord)?;
+        data["Materials"]["Festival"]["DanjinCoin"] = serde_json::json!(credited);
+        let data = crate::adventure_account::account_challenges(previous, &data, now)?;
+        if globals.get("AdventureAccounts").is_none() {
+            globals["AdventureAccounts"] = serde_json::json!({});
+        }
+        globals["AdventureAccounts"]
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .insert(expected.account.id.clone(), data);
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     /// ReceiveMail's character receipt and shared account Cera are one
     /// SaveFile boundary. The mailbox document is deliberately independent.
     pub fn save_mail_wallet_stage(
@@ -264,6 +322,33 @@ impl NativeMysqlStore {
             true,
             CeraSaveMode::MirrorDebitedOwner,
         )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
+    /// Source regular C34's selected character + exact colorless cube delta
+    /// in one world CAS. Cera is still reconciled without a Cera delta.
+    pub(crate) fn save_native_quest_cube_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        quest: u32,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|r| r.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if source_cera(before)? != source_cera(next)? {
+            return Err(StoreError::InvalidRecord);
+        }
+        let globals = crate::quest_shared_cube::updated_globals(expected, &next.account_id, quest)?
+            .ok_or(StoreError::InvalidRecord)?;
+        let result =
+            self.save_native_world_stage_inner(expected, before, next, &globals, true, true)?;
         Ok(PreparedSessionCommand {
             snapshot: result.snapshot,
             character: result.character,

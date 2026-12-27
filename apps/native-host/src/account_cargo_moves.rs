@@ -1,0 +1,657 @@
+//! Source C19 account warehouse transfer; only the verified ordinary
+//! material/consumable binding families and legacy single prototype
+//! withdrawal are routed here. The account record and selected role share
+//! one world CAS. Live delivery to another socket is a separate boundary.
+use crate::{
+    account_cargo,
+    personal_cargo::{PersonalMoveResult, PersonalRequest, rows},
+    store::{
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
+    },
+    town_entry::EntryPacket,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+const PROTOTYPE: i64 = 10302653;
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+fn deposit_binding(item: i64) -> bool {
+    matches!(
+        item,
+        1065 | 6002 | 6004 | 3027 | 3028 | 3030 | 3142 | 3151 | 3156
+    )
+}
+
+fn plain_range(item: i64) -> Option<i32> {
+    match item {
+        1065 | 6002 | 6004 | PROTOTYPE => Some(65),
+        3027 | 3028 | 3030 | 3142 | 3151 | 3156 => Some(121),
+        3610 | 3619 => Some(233),
+        _ => None,
+    }
+}
+fn redirect_material(item: i64) -> bool {
+    // Source account-cargo policy has [free] for these six material templates.
+    // 3610/3619 have no free/account binding and must not redirect.
+    matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156)
+}
+type ItemStack = (i32, i64, i64);
+fn allowed_bag(state: &Value, item: i64, slot: i32) -> bool {
+    let Some(start) = plain_range(item) else {
+        return false;
+    };
+    ((start..=start + 31 + crate::tutorial_flags::expansion(state)).contains(&slot)
+        || (start == 65 && (3..=8).contains(&slot)))
+        && !crate::tutorial_flags::locked(state, slot)
+}
+fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
+    let name = if cargo {
+        "personal_cargo_items"
+    } else {
+        "inventory"
+    };
+    let Some(rows) = state[name].as_array() else {
+        return false;
+    };
+    let mut found = 0;
+    for r in rows {
+        let Some(a) = r.as_array() else {
+            continue;
+        };
+        if a.first().and_then(Value::as_i64) != Some(i64::from(stack.0)) {
+            continue;
+        }
+        if a.len() != 3 || a[1].as_i64() != Some(stack.1) || a[2].as_i64() != Some(stack.2) {
+            return false;
+        }
+        found += 1;
+    }
+    found == 1
+}
+fn slot_evidence(state: &Value, key: i32) -> bool {
+    fn same(text: &str, key: i32) -> bool {
+        !text.is_empty()
+            && text.bytes().all(|b| b.is_ascii_digit())
+            && text.parse::<i32>().ok() == Some(key)
+    }
+    fn nested(value: &Value, key: i32) -> bool {
+        match value {
+            Value::Object(map) => map.iter().any(|(k, v)| same(k, key) || nested(v, key)),
+            Value::Array(rows) => rows.iter().any(|r| nested(r, key)),
+            _ => {
+                value.as_i64() == Some(i64::from(key))
+                    || value.as_str().is_some_and(|s| same(s, key))
+            }
+        }
+    }
+    state.as_object().is_none_or(|root| {
+        root.iter().any(|(name, value)| {
+            !matches!(
+                name.as_str(),
+                "inventory"
+                    | "personal_cargo_items"
+                    | "skills"
+                    | "equipment"
+                    | "avatar_inventory"
+                    | "talisman_inventory"
+                    | "pet_inventory"
+                    | "accepted_quests"
+                    | "completed_quests"
+            ) && (same(name, key) || (value.is_array() || value.is_object()) && nested(value, key))
+        })
+    })
+}
+fn unmapped(state: &Value, cargo: bool) -> bool {
+    state.as_object().is_none_or(|root| {
+        root.keys().any(|name| {
+            if matches!(
+                name.as_str(),
+                "inventory"
+                    | "inventory_expansion_stage"
+                    | "inventory_locks"
+                    | "personal_cargo_items"
+                    | "personal_cargo_expansion_stage"
+                    | "avatar_inventory"
+                    | "talisman_inventory"
+                    | "pet_inventory"
+            ) || crate::account_cargo::stamp_fields().contains(&name.as_str())
+            {
+                return false;
+            }
+            let name = name.to_ascii_lowercase();
+            name.contains("unknown_slot")
+                || name.ends_with("_slot_metadata")
+                || (cargo && name.contains("personal_cargo"))
+                || (!cargo && (name.starts_with("inventory_") || name.starts_with("bag_")))
+        })
+    })
+}
+fn redirect_safe(state: &Value, cargo: bool, stack: ItemStack) -> bool {
+    let key = if cargo { 131072 + stack.0 } else { stack.0 };
+    redirect_material(stack.1)
+        && stack.2 > 0
+        && stack.2 <= i64::from(i32::MAX)
+        && (cargo || allowed_bag(state, stack.1, stack.0))
+        && !unmapped(state, cargo)
+        && !crate::tutorial_flags::locked(state, key)
+        && exact_triple(state, cargo, stack)
+        && !slot_evidence(state, key)
+}
+fn cargo_rows_write(state: &mut Value, rows: &[ItemStack], now: i64) -> Result<(), StoreError> {
+    use crate::period_inventory as periods;
+    let mut ordered = rows.to_vec();
+    ordered.sort_by_key(|r| r.0);
+    state["personal_cargo_items"] = serde_json::json!(ordered);
+    let calendar = periods::calendar(now);
+    for (flag, key, stamp) in [
+        (
+            periods::SPIRIT,
+            "spirit_stone_cargo_week",
+            calendar.thursday.as_str(),
+        ),
+        (
+            periods::RAID,
+            "raid_ticket_cargo_week",
+            calendar.saturday.as_str(),
+        ),
+        (periods::DAILY, "pc_room_cargo_day", calendar.day.as_str()),
+        (
+            periods::SPECIAL,
+            "special_item_cargo_week",
+            calendar.thursday.as_str(),
+        ),
+        (
+            periods::MONDAY,
+            "monday_shop_cargo_week",
+            calendar.monday.as_str(),
+        ),
+        (
+            periods::MONTHLY,
+            "cash_item_cargo_month",
+            calendar.month.as_str(),
+        ),
+    ] {
+        if rows.iter().any(|r| periods::classify(r.1) & flag != 0) {
+            state[key] = serde_json::json!(stamp);
+        } else {
+            state.as_object_mut().ok_or_else(invalid)?.remove(key);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub struct AccountRequest {
+    route: PersonalRequest,
+    original_source: u8,
+    original_destination: u8,
+}
+pub fn parse_request(body: &[u8]) -> Option<AccountRequest> {
+    if body.len() != 28 {
+        return None;
+    }
+    let from = body[0];
+    let to = body[11];
+    if from != 12 && to != 12 {
+        return None;
+    }
+    let alias = |list| if matches!(list, 36 | 37) { 0 } else { list };
+    let slot = |list, slot: u16| {
+        if list == 36 && (354..=358).contains(&slot) {
+            slot + 9
+        } else {
+            slot
+        }
+    };
+    Some(AccountRequest {
+        route: PersonalRequest {
+            source: alias(from),
+            source_slot: slot(from, u16::from_le_bytes(body[1..3].try_into().ok()?)),
+            destination: alias(to),
+            target: slot(to, u16::from_le_bytes(body[12..14].try_into().ok()?)),
+            count: u32::from_le_bytes(body[7..11].try_into().ok()?),
+            item: u32::from_le_bytes(body[3..7].try_into().ok()?),
+        },
+        original_source: from,
+        original_destination: to,
+    })
+}
+
+fn cargo_key(key: &str) -> bool {
+    key.trim_matches([' ', '\t', '\n', '\r', '\u{000b}', '\u{000c}'])
+        .parse::<i32>()
+        .is_ok_and(|n| (131072..196608).contains(&n))
+}
+fn attributes(state: &Value) -> Value {
+    let mut root = serde_json::Map::new();
+    for &name in account_cargo::attribute_fields() {
+        let mut found = serde_json::Map::new();
+        if let Some(map) = state.get(name).and_then(Value::as_object) {
+            found.extend(
+                map.iter()
+                    .filter(|(k, _)| cargo_key(k))
+                    .map(|(k, v)| (k.clone(), v.clone())),
+            );
+        }
+        root.insert(name.to_owned(), Value::Object(found));
+    }
+    Value::Object(root)
+}
+fn copy_stamps(target: &mut Value, source: &Value) -> Result<(), StoreError> {
+    let target = target.as_object_mut().ok_or_else(invalid)?;
+    for &name in account_cargo::stamp_fields() {
+        if let Some(v) = source
+            .get(name)
+            .filter(|v| !v.is_null() && !v.is_array() && !v.is_object())
+        {
+            target.insert(name.to_owned(), v.clone());
+        } else {
+            target.remove(name);
+        }
+    }
+    Ok(())
+}
+fn plain_projection(snapshot: &Value) -> bool {
+    snapshot.as_object().is_some_and(|v| {
+        v.keys().all(|k| {
+            matches!(k.as_str(), "Capacity" | "Gold" | "Items" | "Attributes")
+                || account_cargo::stamp_fields().contains(&k.as_str())
+        }) && snapshot.get("Attributes").is_none_or(|attrs| {
+            attrs.is_null()
+                || attrs.as_object().is_some_and(|map| {
+                    map.iter().all(|(k, v)| {
+                        account_cargo::attribute_fields().contains(&k.as_str()) && v.is_object()
+                    })
+                })
+        })
+    })
+}
+fn blocked_craft(state: &Value, slot: i32, item: i64) -> bool {
+    state
+        .get("equipment_craft")
+        .and_then(|v| v.get(slot.to_string()))
+        .is_some_and(|v| {
+            v.get("Item").and_then(Value::as_i64) == Some(item)
+                && (["PurifiedSoul", "Inherited", "BoundByWear"]
+                    .iter()
+                    .any(|k| v.get(*k).and_then(Value::as_bool) == Some(true))
+                    || v.get("Fusion").is_some_and(|v| !v.is_null())
+                    || v.get("GrowthUntil")
+                        .and_then(Value::as_i64)
+                        .is_some_and(|end| end > 0))
+        })
+}
+fn voucher_withdrawal(state: &Value, next: &mut Value, from: i32, to: i32) -> bool {
+    // The account policy denies new deposits of this trade-bound voucher.
+    // Only legacy single-copy withdrawals are implemented; do not apply
+    // personal-cargo's separate legacy split rule to account-owned stock.
+    const KEY: &str = "adventure_item_expiry";
+    let from = from.to_string();
+    let to = to.to_string();
+    let old = state[KEY].get(&from).filter(|v| !v.is_null()).cloned();
+    if let Some(entry) = &old
+        && !entry.as_array().is_some_and(|r| {
+            r.len() == 2
+                && r[0].as_i64() == Some(PROTOTYPE)
+                && r[1].as_i64().is_some_and(|end| end > 0)
+        })
+    {
+        return false;
+    }
+    if next.get(KEY).is_none_or(Value::is_null) {
+        next[KEY] = json!({});
+    }
+    let Some(map) = next[KEY].as_object_mut() else {
+        return false;
+    };
+    map.remove(&from);
+    if let Some(old) = old {
+        map.insert(to, old);
+    } else {
+        map.remove(&to);
+    }
+    if map.is_empty() {
+        next.as_object_mut().expect("object").remove(KEY);
+    }
+    true
+}
+struct Plan {
+    character: CharacterRecord,
+    globals: Value,
+    target: i32,
+}
+fn plan(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    request: PersonalRequest,
+    now: i64,
+) -> Result<Option<Plan>, StoreError> {
+    if row.account_id != snapshot.account.id {
+        return Ok(None);
+    }
+    let deposit = request.source == 0 && request.destination == 12;
+    if !(deposit || request.source == 12 && request.destination == 0) {
+        return Ok(None);
+    }
+    let item = i64::from(request.item);
+    let Some(start) = plain_range(item) else {
+        return Ok(None);
+    };
+    let voucher = item == PROTOTYPE;
+    let count = i64::from(request.count);
+    let cap = if voucher { 1 } else { i64::from(i32::MAX) };
+    if !(1..=cap).contains(&count) || (deposit && !deposit_binding(item)) {
+        return Ok(None);
+    }
+    let before = account_cargo::account_snapshot(&snapshot.globals, &row.account_id)?;
+    let Some(capacity) = before["Capacity"]
+        .as_i64()
+        .and_then(|n| i32::try_from(n).ok())
+        .filter(|n| (1..=65535).contains(n))
+    else {
+        return Ok(None);
+    };
+    let cargo_end = capacity - 1;
+    let physical = row.state()?;
+    let virtual_row = account_cargo::virtual_row(row, &before)?;
+    let state = crate::selection_switch::commit_view(snapshot, &virtual_row)?;
+    let mut bag = crate::tutorial_flags::inventory(&state, now);
+    let mut cargo = rows(&state, now)?;
+    let source_slot = i32::from(request.source_slot);
+    let (source, target) = if deposit {
+        (&mut bag, &mut cargo)
+    } else {
+        (&mut cargo, &mut bag)
+    };
+    if source.iter().filter(|r| r.0 == source_slot).count() != 1
+        || target.iter().map(|r| r.0).collect::<BTreeSet<_>>().len() != target.len()
+    {
+        return Ok(None);
+    }
+    let from = source
+        .iter()
+        .find(|r| r.0 == source_slot)
+        .copied()
+        .ok_or_else(invalid)?;
+    let from_key = if deposit {
+        source_slot
+    } else {
+        131072 + source_slot
+    };
+    if from.1 != item
+        || from.2 < count
+        || (voucher && from.2 != 1)
+        || crate::tutorial_flags::locked(&state, from_key)
+        || (deposit
+            && (source_slot < 3
+                || (177..=232).contains(&source_slot)
+                || blocked_craft(&state, source_slot, item)))
+        || (!deposit && !(0..=cargo_end).contains(&source_slot))
+    {
+        return Ok(None);
+    }
+    let allowed = |slot| {
+        if deposit {
+            (0..=cargo_end).contains(&slot) && !crate::tutorial_flags::locked(&state, 131072 + slot)
+        } else {
+            allowed_bag(&state, item, slot)
+        }
+    };
+    let mut target_slot = i32::from(request.target);
+    if request.target == u16::MAX {
+        if let Some(r) = target
+            .iter()
+            .find(|r| r.1 == item && r.2 <= cap - count && allowed(r.0))
+        {
+            target_slot = r.0;
+        } else {
+            let used = target.iter().map(|r| r.0).collect::<BTreeSet<_>>();
+            let (first, last) = if deposit {
+                (0, cargo_end)
+            } else {
+                (start, start + 31 + crate::tutorial_flags::expansion(&state))
+            };
+            target_slot = (first..=last)
+                .chain((3..=8).filter(|_| !deposit && start == 65))
+                .find(|slot| !used.contains(slot) && allowed(*slot))
+                .unwrap_or(-1);
+        }
+    } else if !deposit
+        && plain_projection(&before)
+        && allowed(target_slot)
+        && !target.iter().any(|r| r.0 == target_slot)
+        && redirect_safe(&state, true, from)
+        && !unmapped(&state, false)
+        && !slot_evidence(&state, target_slot)
+        && state["inventory"].as_array().is_some_and(|rows| {
+            !rows
+                .iter()
+                .any(|r| r.get(0).and_then(Value::as_i64) == Some(i64::from(target_slot)))
+        })
+    {
+        target_slot = target
+            .iter()
+            .filter(|r| {
+                r.1 == item
+                    && r.2 <= cap - count
+                    && allowed(r.0)
+                    && redirect_safe(&state, false, **r)
+            })
+            .map(|r| r.0)
+            .min()
+            .unwrap_or(target_slot);
+    }
+    if !allowed(target_slot) {
+        return Ok(None);
+    }
+    let old = target.iter().find(|r| r.0 == target_slot).copied();
+    if old.is_some_and(|r| r.1 != item || r.2 > cap - count) {
+        return Ok(None);
+    }
+    source.retain(|r| r.0 != source_slot);
+    if from.2 > count {
+        source.push((source_slot, item, from.2 - count));
+    }
+    let final_count = old.map_or(0, |r| r.2) + count;
+    target.retain(|r| r.0 != target_slot);
+    target.push((target_slot, item, final_count));
+    let mut next = crate::period_inventory::write_effective_inventory(&state, &bag, now)?;
+    cargo_rows_write(&mut next, &cargo, now)?;
+    if voucher && !voucher_withdrawal(&state, &mut next, from_key, target_slot) {
+        return Ok(None);
+    }
+    let mut actual_bag = crate::tutorial_flags::inventory(&next, now);
+    let mut actual_cargo = rows(&next, now)?;
+    bag.sort_unstable();
+    cargo.sort_unstable();
+    actual_bag.sort_unstable();
+    actual_cargo.sort_unstable();
+    if actual_bag != bag || actual_cargo != cargo {
+        return Ok(None);
+    }
+    let mut account_after = before.clone();
+    account_after["Items"] = next["personal_cargo_items"].clone();
+    copy_stamps(&mut account_after, &next)?;
+    account_after["Attributes"] = attributes(&next);
+    let mut original_snapshot =
+        json!({"Items":physical.get("personal_cargo_items"),"Attributes":attributes(&physical)});
+    copy_stamps(&mut original_snapshot, &physical)?;
+    let mut temp = row.clone();
+    temp.state_json = next.to_string();
+    let restored = account_cargo::virtual_row(&temp, &original_snapshot)?;
+    let mut restored = restored.state()?;
+    if physical
+        .get("personal_cargo_items")
+        .is_none_or(Value::is_null)
+    {
+        restored
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .remove("personal_cargo_items");
+    }
+    let character = crate::ordinary3_pickup::commit_candidate(snapshot, row, restored, now)?;
+    let mut globals = snapshot.globals.clone();
+    globals
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .entry("AccountCargoItems")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .insert(row.account_id.clone(), json!(account_after.to_string()));
+    Ok(Some(Plan {
+        character,
+        globals,
+        target: target_slot,
+    }))
+}
+fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+pub fn execute(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    phase: &str,
+    req: AccountRequest,
+    now: i64,
+) -> Result<Option<PersonalMoveResult>, StoreError> {
+    let request = req.route;
+    let mut fail = vec![0];
+    fail.extend(2u16.to_le_bytes());
+    fail.push(if selected.is_some() {
+        request.source
+    } else {
+        req.original_source
+    });
+    fail.push(if selected.is_some() {
+        request.destination
+    } else {
+        req.original_destination
+    });
+    fail.extend(request.item.to_le_bytes());
+    let reject = || PersonalMoveResult {
+        prepared: None,
+        packets: vec![packet(1, 19, fail.clone())],
+    };
+    if phase != "Town"
+        || selected.is_none()
+        || !((request.source == 0 && request.destination == 12)
+            || (request.source == 12 && request.destination == 0))
+    {
+        return Ok(Some(reject()));
+    }
+    let item = i64::from(request.item);
+    // Gold belongs to the separate GM wallet panel in this source revision.
+    // A gameplay C19 list12 request for template 0 is an item-move failure,
+    // not an invented gold transfer operation.
+    if item == 0 {
+        return Ok(Some(reject()));
+    }
+    if plain_range(item).is_none() {
+        return Ok(None);
+    }
+    let selected = selected.expect("checked");
+    let snapshot = store.account_snapshot(&selected.account_id)?;
+    let Some(row) = snapshot.characters.iter().find(|r| r.id == selected.id) else {
+        return Ok(Some(reject()));
+    };
+    let planned = if row == selected {
+        plan(&snapshot, row, request, now)?
+    } else {
+        None
+    };
+    let Some(planned) = planned else {
+        let mut rejected = reject();
+        if request.source == 0
+            && request.destination == 12
+            && deposit_binding(item)
+            && (3..=288).contains(&request.source_slot)
+            && request.count > 0
+        {
+            let state = row.state()?;
+            let source = i32::from(request.source_slot);
+            if allowed_bag(&state, item, source) {
+                let bag = crate::tutorial_flags::inventory(&state, now);
+                if bag.iter().filter(|r| r.0 == source).count() == 1
+                    && let Some(r) = bag.iter().find(|r| {
+                        r.0 == source && r.1 == item && r.2 > 0 && r.2 < i64::from(request.count)
+                    })
+                    && plan(
+                        &snapshot,
+                        row,
+                        PersonalRequest {
+                            count: r.2 as u32,
+                            ..request
+                        },
+                        now,
+                    )?
+                    .is_some()
+                {
+                    rejected.packets.push(packet(
+                        0,
+                        13,
+                        crate::inventory::main_bag_body(&snapshot, row, now)?,
+                    ));
+                    rejected.packets.push(packet(
+                        0,
+                        13,
+                        account_cargo::account_cargo_body(&snapshot, row, now)?,
+                    ));
+                    rejected.prepared = Some(PreparedSessionCommand {
+                        snapshot: snapshot.clone(),
+                        character: row.clone(),
+                        packets: Vec::new(),
+                    });
+                }
+            }
+        }
+        return Ok(Some(rejected));
+    };
+    let Ok(saved) =
+        store.save_native_world_stage(&snapshot, &planned.character, &planned.globals, true)
+    else {
+        return Ok(Some(reject()));
+    };
+    let mut ack = vec![1, request.source];
+    ack.extend(request.source_slot.to_le_bytes());
+    ack.extend(request.count.to_le_bytes());
+    ack.push(request.destination);
+    ack.extend((planned.target as u16).to_le_bytes());
+    let mut packets = vec![
+        packet(1, 19, ack),
+        packet(
+            0,
+            13,
+            crate::inventory::main_bag_body(&saved.snapshot, &saved.character, now)?,
+        ),
+        packet(
+            0,
+            13,
+            account_cargo::account_cargo_body(&saved.snapshot, &saved.character, now)?,
+        ),
+    ];
+    if redirect_material(item) {
+        let visible = crate::inventory::runtime_row(&saved.snapshot, &saved.character, now)?;
+        let view = crate::quest_progress::NativeQuestProgressView::new(
+            &visible,
+            crate::quests::NativeQuestCatalog::pinned()?,
+            crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
+            now,
+        )?
+        .active561()?;
+        if view.get(..4) != Some(0u32.to_le_bytes().as_slice()) {
+            packets.push(packet(0, 561, view));
+        }
+    }
+    Ok(Some(PersonalMoveResult {
+        prepared: Some(saved),
+        packets,
+    }))
+}

@@ -58,14 +58,12 @@ fn clear_inputs(dungeon: u32) -> Result<&'static [ClearInput], StoreError> {
     if dungeon == 3 {
         return Ok(&catalog()?.clear);
     }
-    if dungeon != 5 {
-        return Err(invalid());
-    }
-    static DATA: OnceLock<Result<ClearCatalog, StoreError>> = OnceLock::new();
-    let data = DATA
-        .get_or_init(|| {
-            serde_json::from_slice(crate::ordinary_catalog::DUNGEON5).map_err(|_| invalid())
-        })
+    let (index, route) = crate::ordinary_catalog::additional(dungeon).ok_or_else(invalid)?;
+    static DATA: [OnceLock<Result<ClearCatalog, StoreError>>;
+        crate::ordinary_catalog::ADDITIONAL_COUNT] =
+        [const { OnceLock::new() }; crate::ordinary_catalog::ADDITIONAL_COUNT];
+    let data = DATA[index]
+        .get_or_init(|| serde_json::from_slice(route.metadata).map_err(|_| invalid()))
         .as_ref()
         .map_err(|error| *error)?;
     Ok(&data.clear)

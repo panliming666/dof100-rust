@@ -30,7 +30,7 @@ use dof100_domain::FatigueDay;
 use dof100_domain::native_encoded_name::{
     VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
 };
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::OnceLock};
 
 pub struct EntryPacket {
     pub class: u8,
@@ -61,6 +61,44 @@ pub(crate) fn activity_body(text: &str, short: bool) -> Result<Vec<u8>, StoreErr
     body.extend((bytes.len() as u32).to_le_bytes());
     body.extend(bytes);
     Ok(body)
+}
+/// Conservative source-owned namespace. It includes every identifier-like
+/// literal from the pinned source (not just direct JsonNode indexers), so
+/// unsupported/deferred Source fields cannot masquerade as unknown extensions.
+/// Computed root names retain their reviewed prefixes. Unknown values stay in
+/// the physical JSON; this classification does not interpret, strip or rewrite them.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ReservedCharacterKeys {
+    schema: u32,
+    source_commit: String,
+    keys: Vec<String>,
+    prefixes: Vec<String>,
+}
+fn reserved_character_key(name: &str) -> Result<bool, StoreError> {
+    static CATALOG: OnceLock<Option<ReservedCharacterKeys>> = OnceLock::new();
+    let catalog = CATALOG
+        .get_or_init(|| {
+            let parsed: ReservedCharacterKeys = serde_json::from_str(include_str!(
+                "../resources/native-entry/character-reserved-keys.json"
+            ))
+            .ok()?;
+            (parsed.schema == 1
+                && parsed.source_commit == "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+                && parsed.keys.windows(2).all(|pair| pair[0] < pair[1])
+                && parsed.prefixes.iter().all(|prefix| !prefix.is_empty()))
+            .then_some(parsed)
+        })
+        .as_ref()
+        .ok_or_else(invalid)?;
+    Ok(catalog
+        .keys
+        .binary_search_by(|key| key.as_str().cmp(name))
+        .is_ok()
+        || catalog
+            .prefixes
+            .iter()
+            .any(|prefix| name.starts_with(prefix)))
 }
 pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), StoreError> {
     let state = row.state()?;
@@ -158,15 +196,13 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "last_public_town",
         "pending_story_card_mail",
     ];
-    if !(1..=100).contains(&row.level)
-        || row.job > 15
-        || state
-            .as_object()
-            .ok_or_else(invalid)?
-            .keys()
-            .any(|k| !KNOWN.contains(&k.as_str()))
-    {
+    if !(1..=100).contains(&row.level) || row.job > 15 {
         return Err(invalid());
+    }
+    for key in state.as_object().ok_or_else(invalid)?.keys() {
+        if !KNOWN.contains(&key.as_str()) && reserved_character_key(key)? {
+            return Err(invalid());
+        }
     }
     Ok(())
 }

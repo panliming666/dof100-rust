@@ -1,0 +1,209 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FreshRoot;
+using MySqlConnector;
+
+const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+if(args.Length!=1)throw new ArgumentException("Explicit output");
+Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+var output=Path.GetFullPath(args[0]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
+var options=new MySqlConnectionStringBuilder(connection);
+if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
+    !options.Database.StartsWith("dnf100_acmove_source_")||options.Database.Length<="dnf100_acmove_source_".Length||
+    !options.Database["dnf100_acmove_source_".Length..].All(char.IsAsciiDigit))
+    throw new InvalidOperationException("Isolated account cargo move source schema required");
+var config=new AppConfig();CharStore.InitializeMySql(config);
+var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"source-log"));
+var dir=Path.Combine(Path.GetDirectoryName(output)!,"source-world");
+var seedStore=new CharStore(config,log,dir);
+const string owner="acmove_test",otherOwner="acmove_other";const int prototype=10302653;
+if(seedStore.Counts()!=(0,0)||!seedStore.CreateAccount(owner,"test-account-move")||!seedStore.CreateAccount(otherOwner,"test-other-move"))
+    throw new InvalidOperationException("Fresh source schema required");
+var role=seedStore.CreateCharacter(owner,"共享仓库",0,0,0)!;
+var sibling=seedStore.CreateCharacter(owner,"另一角色",0,1,0)!;
+var other=seedStore.CreateCharacter(otherOwner,"独立账号",0,0,0)!;
+var capacity=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!;
+foreach(long item in new long[]{1065,6002,6004,3027,3028,3030,3142,3151,3156,3610,3619}){
+    if((long)capacity.Invoke(null,[item])! !=int.MaxValue||
+        AccountCargoPolicy.Allows(item,false)!=(item is not (3610 or 3619)))
+        throw new InvalidOperationException("Source ordinary binding/capacity changed "+item);
+}
+if(AccountCargoPolicy.Allows(0,false)||AccountCargoPolicy.Allows(prototype,false)||(long)capacity.Invoke(null,[(long)prototype])! !=1)
+    throw new InvalidOperationException("Source prototype boundary changed");
+using var sql=new MySqlConnection(connection);sql.Open();
+JsonNode Read(string command){using var q=new MySqlCommand(command,sql);return JsonNode.Parse((string)q.ExecuteScalar()!)!;}
+JsonNode Physical(int id)=>Read("SELECT snapshot_json FROM cn100_characters WHERE character_id="+id);
+long Rev(){using var cmd=new MySqlCommand("SELECT revision FROM cn100_world WHERE singleton=1",sql);return Convert.ToInt64(cmd.ExecuteScalar());}
+JsonNode World()=>Read("SELECT globals_json FROM cn100_world WHERE singleton=1");
+void Exec(string command){using var q=new MySqlCommand(command,sql);q.ExecuteNonQuery();}
+void WriteRole(int id,JsonNode data){using var q=new MySqlCommand("UPDATE cn100_characters SET snapshot_json=@row WHERE character_id=@id",sql);q.Parameters.AddWithValue("row",data.ToJsonString());q.Parameters.AddWithValue("id",id);q.ExecuteNonQuery();}
+JsonObject State(JsonNode row)=>JsonNode.Parse(row["StateJson"]!.GetValue<string>())!.AsObject();
+JsonObject Seal(int id)=>new(){["count"]=1,["ids"]=new JsonArray(id),["w1"]=new JsonArray(2),["w2"]=new JsonArray(3)};
+long deadline=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000,old=deadline-72000,personalDeadline=deadline+3600;
+var r=Physical(role.Id);var state=State(r);state["gold"]=123456;
+var bag=state["inventory"]!.AsArray();
+for(int i=bag.Count-1;i>=0;i--)if(bag[i]![0]!.GetValue<int>() is 65 or 67 or >=121 and <=128 or 233)bag.RemoveAt(i);
+bag.Add(new JsonArray(65,6002,6));bag.Add(new JsonArray(67,prototype,1));
+bag.Add(new JsonArray(121,3027,10));bag.Add(new JsonArray(122,3030,8));bag.Add(new JsonArray(124,3610,4));
+bag.Add(new JsonArray(125,3027,1));bag.Add(new JsonArray(128,3028,1));
+state["personal_cargo_items"]=new JsonArray(new JsonArray(0,3151,9),new JsonArray(3,10401,1),new JsonArray(6,prototype,1));
+state["unsealed"]=new JsonObject{["131075"]=Seal(1)};
+state["durability"]=new JsonObject{["131075"]=11};
+state["equipment_craft"]=new JsonObject{["131075"]=new JsonObject{["Item"]=10401,["Upgrade"]=2},
+    ["128"]=new JsonObject{["Item"]=3028,["BoundByWear"]=true}};
+state["change_ability"]=new JsonObject{["131075"]=new JsonArray(10401,65537)};
+state["adventure_item_expiry"]=new JsonObject{["67"]=new JsonArray(prototype,deadline),["131078"]=new JsonArray(prototype,personalDeadline)};
+state["inventory_locks"]=new JsonObject{["125"]=true,["126"]=true,["131076"]=true,["131077"]=true};
+r["StateJson"]=state.ToJsonString();WriteRole(role.Id,r);
+foreach(var who in new[]{sibling,other}){
+    var row=Physical(who.Id);var st=State(row);var inv=st["inventory"]!.AsArray();
+    for(int i=inv.Count-1;i>=0;i--)if(inv[i]![0]!.GetValue<int>() is 67 or 121 or 122 or 123)inv.RemoveAt(i);
+    inv.Add(new JsonArray(121,3027,who.Id==sibling.Id?1:2));
+    st["personal_cargo_items"]=new JsonArray(new JsonArray(1,3156,who.Id==sibling.Id?3:4));
+    row["StateJson"]=st.ToJsonString();WriteRole(who.Id,row);
+}
+var root=World().AsObject();
+root["AccountCargoCapacity"]??=new JsonObject();root["AccountCargoCapacity"]![owner]=8;root["AccountCargoCapacity"]![otherOwner]=8;
+root["AccountCargoItems"]??=new JsonObject();
+root["AccountCargoItems"]![owner]=new JsonObject{["Capacity"]=8,["Gold"]=12345,
+    ["Items"]=new JsonArray(new JsonArray(0,3027,5),new JsonArray(2,3142,7),new JsonArray(3,3610,2),
+        new JsonArray(4,3028,3),new JsonArray(6,prototype,1),new JsonArray(7,prototype,1)),
+    ["Attributes"]=new JsonObject{["unsealed"]=new JsonObject{["131076"]=Seal(2)},
+        ["adventure_item_expiry"]=new JsonObject{["131078"]=new JsonArray(prototype,deadline),["131079"]=new JsonArray(prototype,old)}}}.ToJsonString();
+root["AccountCargoItems"]![otherOwner]=new JsonObject{["Capacity"]=8,["Gold"]=777,
+    ["Items"]=new JsonArray(new JsonArray(0,3027,100)),["UnknownMetadata"]=new JsonObject{["Mark"]=1}}.ToJsonString();
+using(var write=new MySqlCommand("UPDATE cn100_world SET globals_json=@root WHERE singleton=1",sql)){
+    write.Parameters.AddWithValue("root",root.ToJsonString());write.ExecuteNonQuery();
+}
+var source=new CharStore(config,log,dir);
+var accounts=new[]{Read("SELECT snapshot_json FROM cn100_accounts WHERE account_id='acmove_test'"),Read("SELECT snapshot_json FROM cn100_accounts WHERE account_id='acmove_other'")};
+var initial=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id),Other=Physical(other.Id)};
+var game=new GameServer(config,source,log,new AuthPending());
+using var stream=new MemoryStream();
+GameSession Session(string owner)=>new(){Authed=true,Account=owner,Roster=source.ListCharacters(owner),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+var session=Session(owner);
+var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
+var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
+var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
+var cases=new List<object>();
+async Task<byte[][]> Call(ushort op,byte[] body){
+    stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,session,"account-cargo-move-source",op,body])!;
+    stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();
+}
+byte[] Move(byte from,ushort slot,uint item,uint count,byte to,ushort target){
+    var b=new byte[28];b[0]=from;BitConverter.GetBytes(slot).CopyTo(b,1);BitConverter.GetBytes(item).CopyTo(b,3);
+    BitConverter.GetBytes(count).CopyTo(b,7);b[11]=to;BitConverter.GetBytes(target).CopyTo(b,12);return b;
+}
+bool Frame(byte[] frame,byte cls,ushort op)=>frame[0]==cls&&BitConverter.ToUInt16(frame,1)==op;
+JsonObject Cargo(JsonNode globals,string owner)=>JsonNode.Parse(globals["AccountCargoItems"]![owner]!.GetValue<string>())!.AsObject();
+long Quantity(JsonNode? rows,int slot,long item)=>(rows as JsonArray??new()).Where(v=>v is JsonArray&&v[0]!.GetValue<int>()==slot&&v[1]!.GetValue<long>()==item).Sum(v=>v![2]!.GetValue<long>());
+JsonObject Canonical(JsonObject root,string key){
+    var result=new JsonObject();if(root[key] is JsonObject map)foreach(var (k,v) in map)
+        if(int.TryParse(k,out int pos)&&pos>=131072&&pos<196608)result[k]=v?.DeepClone();
+    return result;
+}
+async Task Check(string name,byte[] body,ushort? target=null,int select=-1,bool fault=false,bool resync=false,bool silent=false,string account=owner){
+    byte[][] selectedFrames=[];
+    if(session.Account!=account){session.Stream=null;unregister.Invoke(game,[session]);session=Session(account);}
+    if(select>=0){
+        if(session.Selected!=null)await Call(7,[]);
+        selectedFrames=(await Call(4,[(byte)select,0])).Where(f=>Frame(f,0,13)&&f.Length>16&&f[16]==12).ToArray();
+        if(!(bool)current.Invoke(game,[session])!||session.Phase!="Town"||selectedFrames.Length!=1)
+            throw new InvalidOperationException("Source C4 account cargo projection failed");
+    }
+    long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    var before=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id),Other=Physical(other.Id)};
+    if(fault)Exec("CREATE TRIGGER account_move_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='account move rollback fixture'");
+    byte[][] frames;
+    try{frames=await Call(19,body);}finally{if(fault)Exec("DROP TRIGGER account_move_fault");}
+    var after=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id),Other=Physical(other.Id)};
+    bool success=target.HasValue;
+    var prior=Cargo(before.Globals,account);var next=Cargo(after.Globals,account);
+    if(after.Revision!=before.Revision+(success?1:0)||!JsonNode.DeepEquals(prior["Gold"],next["Gold"])
+        ||!JsonNode.DeepEquals(before.Globals["AccountCargoCapacity"],after.Globals["AccountCargoCapacity"])
+        ||!JsonNode.DeepEquals(Cargo(before.Globals,account==owner?otherOwner:owner),Cargo(after.Globals,account==owner?otherOwner:owner)))
+        throw new InvalidOperationException("Source account cargo world/owner contract "+name);
+    if(silent){if(frames.Length!=0)throw new InvalidOperationException("Source silent C19 "+name);}
+    else{
+        byte src=body[0],dst=body[11];ushort srcSlot=BitConverter.ToUInt16(body,1);uint item=BitConverter.ToUInt32(body,3),count=BitConverter.ToUInt32(body,7);
+        if(session.Selected!=null){if(src is 36 or 37)src=0;if(dst is 36 or 37)dst=0;}
+        var expected=success?Packets.MoveItemspaceAck(src,srcSlot,count,dst,target!.Value):Packets.MoveItemspaceFail(2,src,dst,item);
+        if(frames.Length!=(success||resync?3:1)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
+            ((success||resync)&&(!Frame(frames[1],0,13)||frames[1][16]!=0||!Frame(frames[2],0,13)||frames[2][16]!=12)))
+            throw new InvalidOperationException("Source C19/N13 contract "+name);
+        if(success){
+            int active=session.Selected!.Id;
+            JsonNode oldRow=active==role.Id?before.Role:active==sibling.Id?before.Sibling:before.Other;
+            JsonNode newRow=active==role.Id?after.Role:active==sibling.Id?after.Sibling:after.Other;
+            var a=State(oldRow);var b=State(newRow);
+            if(!JsonNode.DeepEquals(a["personal_cargo_items"],b["personal_cargo_items"]))
+                throw new InvalidOperationException("Source personal cargo changed "+name);
+            foreach(string key in new[]{"unsealed","durability","equipment_craft","change_ability","adventure_item_expiry"})
+                if(!JsonNode.DeepEquals(Canonical(a,key),Canonical(b,key)))throw new InvalidOperationException("Source personal cargo attributes changed "+name);
+            bool deposit=src==0;
+            var fromOld=deposit?a["inventory"]:prior["Items"];var fromNew=deposit?b["inventory"]:next["Items"];
+            var toOld=deposit?prior["Items"]:a["inventory"];var toNew=deposit?next["Items"]:b["inventory"];
+            if(Quantity(fromNew,srcSlot,item)!=Quantity(fromOld,srcSlot,item)-count||
+                Quantity(toNew,target!.Value,item)!=Quantity(toOld,target.Value,item)+count)
+                throw new InvalidOperationException("Source asset count conservation "+name);
+        }
+    }
+    int activeId=session.Selected?.Id??0;
+    foreach(var (id,a,b) in new[]{(role.Id,before.Role,after.Role),(sibling.Id,before.Sibling,after.Sibling),(other.Id,before.Other,after.Other)})
+        if((!success||id!=activeId)&&!JsonNode.DeepEquals(a,b))throw new InvalidOperationException("Source other/failed character mutation "+name);
+    if(!success&&!JsonNode.DeepEquals(before.Globals,after.Globals))throw new InvalidOperationException("Source rejected world mutation "+name);
+    cases.Add(new{Name=name,Body=body,Fault=fault,Select=select,Account=account,Now=now,Before=before,After=after,Frames=frames,SelectedFrames=selectedFrames});
+}
+await Check("unselected",Move(0,121,3027,1,12,0));
+await Check("expired-account-withdraw",Move(12,7,prototype,1,0,67),select:0);
+await Check("gold-no-gameplay-deposit",Move(0,0,0,1,12,0));
+await Check("gold-no-gameplay-withdraw",Move(12,0,0,1,0,0));
+await Check("gold-zero-rejected",Move(0,0,0,0,12,0));
+await Check("gold-overflow-deposit-rejected",Move(0,0,0,uint.MaxValue,12,0));
+await Check("gold-overflow-withdraw-rejected",Move(12,0,0,uint.MaxValue,0,0));
+await Check("gold-repeat-rejected",Move(0,0,0,1,12,0));
+if(State(Physical(role.Id))["gold"]!.GetValue<int>()!=123456||Cargo(World(),owner)["Gold"]!.GetValue<long>()!=12345)
+    throw new InvalidOperationException("Native C19 changed source gold wallets");
+await Check("bound-deposit",Move(0,124,3610,1,12,1));
+await Check("prototype-binding",Move(0,67,prototype,1,12,1));
+await Check("locked-bag-source",Move(0,125,3027,1,12,0));
+await Check("locked-account-target",Move(0,121,3027,1,12,5));
+await Check("locked-account-source",Move(12,4,3028,1,0,123));
+await Check("locked-bag-target",Move(12,0,3027,1,0,126));
+await Check("bound-by-wear",Move(0,128,3028,1,12,4));
+await Check("wrong-template",Move(0,121,3030,1,12,0));
+await Check("wrong-route",Move(12,0,3027,1,2,0));
+await Check("stale-count-resync",Move(0,121,3027,99,12,0),resync:true);
+await Check("stale-count-locked-target",Move(0,121,3027,99,12,5));
+await Check("deposit-stack",Move(0,121,3027,3,12,0),target:0);
+await Check("deposit-auto",Move(0,121,3027,2,12,ushort.MaxValue),target:0);
+await Check("deposit-whole",Move(0,122,3030,8,12,1),target:1);
+await Check("withdraw-redirect",Move(12,0,3027,4,0,123),target:121);
+await Check("withdraw-auto-gear-tab",Move(12,1,3030,8,0,ushort.MaxValue),target:122);
+await Check("consumable-deposit",Move(0,65,6002,3,12,ushort.MaxValue),target:1);
+await Check("wrong-stack",Move(0,65,6002,1,12,0));
+await Check("consumable-withdraw",Move(12,1,6002,2,0,ushort.MaxValue),target:65);
+await Check("zero-count",Move(0,65,6002,0,12,1));
+await Check("closed-slot",Move(0,65,6002,1,12,8));
+await Check("rollback",Move(0,65,6002,2,12,1),fault:true);
+await Check("retry",Move(0,65,6002,2,12,1),target:1);
+await Check("legacy-bound-withdraw",Move(12,3,3610,2,0,233),target:233);
+await Check("sibling-withdraw",Move(12,0,3027,2,0,121),target:121,select:1);
+await Check("sibling-cargo-lock-local",Move(12,4,3028,1,0,122),target:122);
+await Check("sibling-deposit-back",Move(0,122,3028,1,12,4),target:4);
+await Check("legacy-prototype-single-withdraw",Move(12,6,prototype,1,0,67),target:67);
+if(!JsonNode.DeepEquals(State(Physical(sibling.Id))["adventure_item_expiry"]?["67"],new JsonArray(prototype,deadline))||
+    Cargo(World(),owner)["Attributes"]?["adventure_item_expiry"]?["131078"]!=null)
+    throw new InvalidOperationException("Source original account expiry not transferred");
+await Check("prototype-no-redeposit",Move(0,67,prototype,1,12,6));
+await Check("original-role-reselect",Move(12,0,3027,4,0,121),target:121,select:0);
+await Check("repeat-empty-row",Move(12,0,3027,1,0,121));
+await Check("legacy-list-alias",Move(37,65,6002,1,12,1),target:1);
+await Check("short-body",[0,12],silent:true);
+await Check("foreign-owner-independent-no-redirect",Move(12,0,3027,1,0,123),target:123,select:0,account:otherOwner);
+session.Stream=null;unregister.Invoke(game,[session]);
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Accounts=accounts,Initial=initial,Cases=cases}));
+Console.WriteLine($"CSHARP_ACCOUNT_CARGO_MOVE_SOURCE_PASS cases={cases.Count}");

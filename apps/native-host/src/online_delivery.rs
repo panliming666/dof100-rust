@@ -1,0 +1,289 @@
+//! One native writer and sequence cursor per connection. The registry only
+//! lends handles to that cursor; no recipient can allocate a second sequence.
+use crate::{
+    adventure::NativeAdventureProfile,
+    adventure_session::AdventureSession,
+    store::{NativeAccountSnapshot, StoreError},
+};
+use dof100_wire::{MessageKey, NativeServerWriter};
+use std::{
+    io,
+    net::{Shutdown, TcpStream},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+#[derive(Clone)]
+pub(crate) struct SharedWriter {
+    inner: Arc<Mutex<NativeServerWriter<TcpStream>>>,
+    socket: Arc<TcpStream>,
+    retired: Arc<AtomicBool>,
+}
+impl SharedWriter {
+    pub(crate) fn new(stream: TcpStream) -> io::Result<Self> {
+        let socket = Arc::new(stream.try_clone()?);
+        Ok(Self {
+            inner: Arc::new(Mutex::new(NativeServerWriter::new(stream))),
+            socket,
+            retired: Arc::new(AtomicBool::new(false)),
+        })
+    }
+    pub(crate) fn retired(&self) -> bool {
+        self.retired.load(Ordering::Acquire)
+    }
+    pub(crate) fn retire(&self) {
+        if !self.retired.swap(true, Ordering::AcqRel) {
+            let _ = self.socket.shutdown(Shutdown::Both);
+        }
+    }
+    pub(crate) fn write_packet(
+        &self,
+        key: MessageKey,
+        body: &[u8],
+        compressed: bool,
+    ) -> io::Result<()> {
+        if self.retired() {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "native output is closed",
+            ));
+        }
+        let result = {
+            let mut writer = match self.inner.lock() {
+                Ok(w) => w,
+                Err(_) => {
+                    self.retire();
+                    return Err(io::Error::other("native send lock"));
+                }
+            };
+            // Retirement can occur while this sender awaited the same cursor.
+            if self.retired() {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "native output is closed",
+                ));
+            }
+            writer.write_packet(key, body, compressed)
+        };
+        if result.is_err() {
+            self.retire();
+        }
+        result
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OwnerBinding {
+    pub account: String,
+    pub character: u16,
+    generation: u64,
+}
+#[derive(Default)]
+struct PeerState {
+    generation: u64,
+    binding: Option<OwnerBinding>,
+    adventure: Option<AdventureSession>,
+}
+pub(crate) struct PeerEndpoint {
+    pub writer: SharedWriter,
+    state: Mutex<PeerState>,
+}
+impl PeerEndpoint {
+    pub(crate) fn new(stream: TcpStream) -> io::Result<Self> {
+        Ok(Self {
+            writer: SharedWriter::new(stream)?,
+            state: Mutex::new(PeerState::default()),
+        })
+    }
+    pub(crate) fn adventure(&self) -> Result<Option<AdventureSession>, StoreError> {
+        Ok(self
+            .state
+            .lock()
+            .map_err(|_| StoreError::Unavailable)?
+            .adventure
+            .clone())
+    }
+    pub(crate) fn set_adventure(&self, cache: Option<AdventureSession>) -> Result<(), StoreError> {
+        self.state
+            .lock()
+            .map_err(|_| StoreError::Unavailable)?
+            .adventure = cache;
+        Ok(())
+    }
+    pub(crate) fn binding(&self) -> Result<Option<OwnerBinding>, StoreError> {
+        if self.writer.retired() {
+            return Ok(None);
+        }
+        Ok(self
+            .state
+            .lock()
+            .map_err(|_| StoreError::Unavailable)?
+            .binding
+            .clone())
+    }
+    /// Called only at the source command gate, using the existing online
+    /// character→peer map as the sole selection authority.
+    pub(crate) fn bind(&self, binding: Option<(&str, u16)>) -> Result<(), StoreError> {
+        let mut state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        let offered = if self.writer.retired() { None } else { binding };
+        if state
+            .binding
+            .as_ref()
+            .map(|b| (b.account.as_str(), b.character))
+            == offered
+        {
+            return Ok(());
+        }
+        state.generation = state
+            .generation
+            .checked_add(1)
+            .ok_or(StoreError::Unavailable)?;
+        let generation = state.generation;
+        state.binding = offered.map(|(account, character)| OwnerBinding {
+            account: account.to_owned(),
+            character,
+            generation,
+        });
+        Ok(())
+    }
+    pub(crate) fn retire(&self) {
+        self.writer.retire();
+        if let Ok(mut state) = self.state.lock() {
+            state.binding = None;
+            state.adventure = None;
+        }
+    }
+    /// Only an unchanged-level account profile (including C4 and Journey coin
+    /// materials) is admitted here. A changed adventure level needs the separate actor/
+    /// skill publication and must not be misrepresented as this narrow flow.
+    pub(crate) fn share_materials(
+        &self,
+        binding: &OwnerBinding,
+        snapshot: &NativeAccountSnapshot,
+        now: i64,
+    ) -> io::Result<bool> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("online publication state"))?;
+        if state.binding.as_ref() != Some(binding)
+            || self.writer.retired()
+            || snapshot.account.id != binding.account
+            || !snapshot
+                .characters
+                .iter()
+                .any(|r| r.id == binding.character && r.account_id == binding.account)
+        {
+            return Ok(false);
+        }
+        let Some(cache) = state
+            .adventure
+            .as_mut()
+            .filter(|c| c.owner == binding.character)
+        else {
+            return Ok(false);
+        };
+        let next = AdventureSession::from_snapshot(snapshot, binding.character, now)
+            .map_err(io::Error::other)?;
+        if cache.progress.level != next.progress.level {
+            return Ok(false);
+        }
+        if cache.progress.materials != next.progress.materials {
+            let body = crate::inventory::arad_inventory_body(&next.progress.materials)
+                .map_err(io::Error::other)?;
+            self.writer.write_packet(
+                MessageKey {
+                    class: 0,
+                    opcode: 13,
+                },
+                &body,
+                false,
+            )?;
+        }
+        // Source RememberAdventure changes the profile and login day but
+        // leaves the recipient's challenge/mastery view to its own hooks.
+        cache.progress = next.progress;
+        cache.day = next.day;
+        let profile =
+            NativeAdventureProfile::from_snapshot(snapshot, now).map_err(io::Error::other)?;
+        self.writer.write_packet(
+            MessageKey {
+                class: 0,
+                opcode: 1331,
+            },
+            &profile
+                .info_body(binding.character, false)
+                .map_err(io::Error::other)?,
+            false,
+        )?;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::Read, net::TcpListener, thread, time::Duration};
+    #[test]
+    fn shared_handles_allocate_one_sequence_cursor() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let first = SharedWriter::new(server).unwrap();
+        let second = first.clone();
+        let a = thread::spawn(move || {
+            for i in 0..100u16 {
+                first
+                    .write_packet(
+                        MessageKey {
+                            class: 0,
+                            opcode: 1331,
+                        },
+                        &i.to_le_bytes(),
+                        false,
+                    )
+                    .unwrap();
+            }
+        });
+        let b = thread::spawn(move || {
+            for i in 100..200u16 {
+                second
+                    .write_packet(
+                        MessageKey {
+                            class: 0,
+                            opcode: 13,
+                        },
+                        &i.to_le_bytes(),
+                        false,
+                    )
+                    .unwrap();
+            }
+        });
+        let mut payloads = std::collections::BTreeSet::new();
+        for sequence in 0..200u16 {
+            let mut header = [0; 16];
+            client.read_exact(&mut header).unwrap();
+            assert_eq!(u32::from_le_bytes(header[3..7].try_into().unwrap()), 18);
+            assert_eq!(
+                u16::from_le_bytes(header[11..13].try_into().unwrap()),
+                sequence
+            );
+            let mut body = [0; 2];
+            client.read_exact(&mut body).unwrap();
+            let mut checked = header[11..].to_vec();
+            checked.extend(body);
+            assert_eq!(
+                u32::from_le_bytes(header[7..11].try_into().unwrap()),
+                dof100_wire::checksum(&checked)
+            );
+            assert!(payloads.insert(u16::from_le_bytes(body)));
+        }
+        a.join().unwrap();
+        b.join().unwrap();
+        assert_eq!(payloads.len(), 200);
+    }
+}

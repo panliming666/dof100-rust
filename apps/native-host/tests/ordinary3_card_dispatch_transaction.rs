@@ -1704,12 +1704,37 @@ mod host_tcp {
     #[test]
     #[ignore = "actual pinned source directory plus live dungeon5 full TCP path and MySQL authority; Actions only"]
     fn actual_source_dungeon_five_complete_tcp() {
+        run_source_dungeon_base(5, 50, 8);
+    }
+    #[test]
+    #[ignore = "actual min-level and rejected SQL entry then complete dungeon6 real TCP/MySQL; Actions only"]
+    fn actual_source_dungeon_six_complete_tcp() {
+        dungeon_minimum_level(6, 5, "DungeonSixLow");
+        run_source_dungeon_base(6, 63, 7);
+    }
+    #[test]
+    #[ignore = "actual min-level, rejected SQL entry and pickup retry then complete dungeon7 real TCP/MySQL; Actions only"]
+    fn actual_source_dungeon_seven_complete_tcp() {
+        dungeon_minimum_level(7, 11, "DungeonSevenLow");
+        run_source_dungeon_base(7, 52, 7);
+    }
+    fn run_source_dungeon_base(dungeon: u32, expected_kills: i64, expected_rooms: usize) {
         let source = source();
         let game = &source["Game"];
-        let family = &game["OrdinaryThreeCardNetwork"]["DungeonFive"];
+        let family = &game["OrdinaryThreeCardNetwork"][match dungeon {
+            5 => "DungeonFive",
+            6 => "DungeonSix",
+            7 => "DungeonSeven",
+            _ => panic!("unexpected source base route"),
+        }];
         assert_eq!(family["OnEntryCandidates"], json!([]));
-        let metadata: Value =
-            serde_json::from_slice(dof100_native_host::ordinary_catalog::DUNGEON5).unwrap();
+        let metadata: Value = serde_json::from_slice(
+            dof100_native_host::ordinary_catalog::additional(dungeon)
+                .unwrap()
+                .1
+                .metadata,
+        )
+        .unwrap();
         let directory = dof100_native_host::ordinary_catalog::source_directory().unwrap();
         assert_eq!(
             directory, &family["Directory"],
@@ -1717,7 +1742,7 @@ mod host_tcp {
         );
         assert_eq!(
             metadata, family["Metadata"],
-            "map5 independently emitted immutable metadata"
+            "independently emitted immutable metadata"
         );
         let ids = directory["StoryIds"]
             .as_array()
@@ -1737,7 +1762,10 @@ mod host_tcp {
         assert!(
             entries
                 .iter()
-                .filter(|row| row["Dungeon"] != 3 && row["Dungeon"] != 5)
+                .filter(|row| row["Dungeon"] != 3
+                    && row["Dungeon"] != 5
+                    && row["Dungeon"] != 6
+                    && row["Dungeon"] != 7)
                 .all(
                     |row| !dof100_native_host::ordinary_catalog::native_ordinary(
                         row["Dungeon"].as_u64().unwrap() as u32
@@ -1785,7 +1813,7 @@ mod host_tcp {
         let (mut peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
         peer.command(1715, &[]);
         let before = read_row(&mut db, id);
-        let rejected = peer.command(16, &[5, 0, 0, 0, 0]);
+        let rejected = peer.command(16, &[dungeon as u8, 0, 0, 0, 0]);
         assert_eq!(require(&rejected, 1, 16), &[0, 20, 0]);
         assert_eq!(read_row(&mut db, id), before);
         peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
@@ -1796,13 +1824,25 @@ mod host_tcp {
         let mut visited = std::collections::BTreeSet::new();
         let mut frozen = None;
         let mut current_map = 0;
+        let mut sql_fault_attempts = 0;
+        let mut pickup_fault_attempts = 0;
         for step in steps.iter().skip(3) {
             let op = step["Opcode"].as_u64().unwrap() as u16;
             let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
             let name = step["Name"].as_str().unwrap();
             let before = read_row(&mut db, id);
             let rev_before = store.account_snapshot(&account.id).unwrap().revision;
-            let frames = peer.command(op, &body);
+            let frames = if name == "entry-sql-rejected" {
+                let mut probe = IdleProbe::new();
+                probe.enable();
+                let frames = peer.command(op, &body);
+                sql_fault_attempts = probe.attempts();
+                assert_eq!(sql_fault_attempts, 1);
+                drop(probe);
+                frames
+            } else {
+                peer.command(op, &body)
+            };
             let after = read_row(&mut db, id);
             let source_before: CharacterRecord =
                 serde_json::from_value(step["Before"]["Physical"].clone()).unwrap();
@@ -1818,6 +1858,14 @@ mod host_tcp {
                 b.effective_experience().unwrap() - a.effective_experience().unwrap()
             };
             match (op, name) {
+                (16, "entry-sql-rejected") => {
+                    assert_eq!(require(&frames, 1, 16), require(&source_frames, 1, 16));
+                    assert_eq!(before, after);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev_before
+                    );
+                }
                 (16, "entry-fixed-normal") => {
                     assert_eq!(require(&frames, 1, 16), require(&source_frames, 1, 16));
                     assert_eq!(require(&frames, 0, 28), require(&source_frames, 0, 28));
@@ -1864,7 +1912,7 @@ mod host_tcp {
                     assert_eq!(
                         xp_delta(&before, &after),
                         xp_delta(&source_before, &source_after),
-                        "map5 C39 XP actor {}",
+                        "ordinary C39 XP actor {}",
                         u32::from_le_bytes(body[..4].try_into().unwrap())
                     );
                     let count = u16::from_le_bytes(death[2..4].try_into().unwrap()) as usize;
@@ -1884,10 +1932,10 @@ mod host_tcp {
                         .unwrap();
                     assert_eq!(actor["Level"], metadata["Level"]);
                     kills += 1;
-                    for drop in death[4..4 + count * 161].chunks_exact(161) {
-                        let key = u32::from_le_bytes(drop[..4].try_into().unwrap());
-                        let item = u32::from_le_bytes(drop[6..10].try_into().unwrap());
-                        let amount = u32::from_le_bytes(drop[10..14].try_into().unwrap());
+                    for raw_drop in death[4..4 + count * 161].chunks_exact(161) {
+                        let key = u32::from_le_bytes(raw_drop[..4].try_into().unwrap());
+                        let item = u32::from_le_bytes(raw_drop[6..10].try_into().unwrap());
+                        let amount = u32::from_le_bytes(raw_drop[10..14].try_into().unwrap());
                         assert!(
                             amount > 0
                                 && (item == 0
@@ -1899,6 +1947,32 @@ mod host_tcp {
                         );
                         if !picked {
                             let pick_before = read_row(&mut db, id);
+                            if dungeon == 7 {
+                                let rev = store.account_snapshot(&account.id).unwrap().revision;
+                                let document_before = document(&mut db);
+                                let mut probe = IdleProbe::new();
+                                probe.enable();
+                                let rejected = peer.command(43, &key.to_le_bytes());
+                                pickup_fault_attempts = probe.attempts();
+                                assert_eq!(pickup_fault_attempts, 1);
+                                drop(probe);
+                                let source_failed = family["Pickups"][0]["Failed"]["Frames"]
+                                    .as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+                                    .collect::<Vec<_>>();
+                                assert_eq!(
+                                    require(&rejected, 1, 43),
+                                    require(&source_failed, 1, 43)
+                                );
+                                assert_eq!(read_row(&mut db, id), pick_before);
+                                assert_eq!(
+                                    store.account_snapshot(&account.id).unwrap().revision,
+                                    rev
+                                );
+                                assert_eq!(document(&mut db), document_before);
+                            }
                             let received = peer.command(43, &key.to_le_bytes());
                             assert_eq!(require(&received, 1, 43), &[1]);
                             let saved = read_row(&mut db, id);
@@ -1997,13 +2071,102 @@ mod host_tcp {
             pickup["Replay"]["After"]["Revision"]
         );
         assert_eq!(kills, family["KillerCommands"].as_i64().unwrap());
-        assert_eq!((kills, visited.len(), picked), (50, 8, true));
+        assert_eq!(
+            (kills, visited.len(), picked),
+            (expected_kills, expected_rooms, true)
+        );
+        assert_eq!(
+            sql_fault_attempts,
+            family["EntryFaultAttempts"].as_u64().unwrap()
+        );
+        assert_eq!(
+            pickup_fault_attempts,
+            family["PickupFaultAttempts"].as_u64().unwrap()
+        );
         drop(peer);
         host.stop();
         println!(
-            "NATIVE_ORDINARY_DUNGEON5_TCP_PASS directory={} kills={kills} rooms={} actual-pickup=true fixed-normal=true paid-fatigue=1 repeat-kill=true repeat-clear=true repeat-card=true exit-original-position=true",
+            "NATIVE_ORDINARY_DUNGEON{dungeon}_TCP_PASS directory={} kills={kills} rooms={} actual-pickup=true fixed-normal=true paid-fatigue=1 repeat-kill=true repeat-clear=true repeat-card=true exit-original-position=true entry-sql-fault-attempts={sql_fault_attempts} pickup-sql-fault-attempts={pickup_fault_attempts}",
             entries.len(),
             visited.len()
+        );
+    }
+
+    fn dungeon_minimum_level(dungeon: u32, minimum: u8, source_key: &str) {
+        let source = source();
+        let game = &source["Game"];
+        let low = &game["OrdinaryThreeCardNetwork"][source_key];
+        assert_eq!(low["Minimum"], minimum);
+        let account: AccountRecord =
+            serde_json::from_value(game["InitialAccount"].clone()).unwrap();
+        let origin = &low["EntrySeed"];
+        let id = origin["SelectedId"].as_u64().unwrap() as u16;
+        let row = origin["Rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["Id"] == id)
+            .unwrap();
+        let store = Arc::new(store());
+        let mut db = sql();
+        seed(
+            &mut db,
+            &account,
+            &json!({"PhysicalBeforeRow":row,"SourceOwnerRoster":origin["Rows"],"BeforeRevision":origin["Revision"],"BeforeWorld":origin["World"],"BeforeDocumentRevision":origin["DocumentRevision"],"MailboxBefore":origin["Mailbox"]}),
+        );
+        let now = ((low["NowTicks"].as_i64().unwrap() - 621_355_968_000_000_000) / 10_000) as u64;
+        let clock = Arc::new(Clock(AtomicU64::new(now)));
+        let pending = Arc::new(PendingLogins::default());
+        let auth = AuthService::new(store.clone(), pending.clone());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let host = NativeGameServer::start_with_clock(
+            listener,
+            store.clone(),
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock,
+        )
+        .unwrap();
+        let select = STANDARD.decode(low["Select"].as_str().unwrap()).unwrap();
+        let (mut peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
+        peer.command(1715, &[]);
+        peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
+        peer.command(35, &[194, 1, 74, 1, 2, 0, 0]);
+        peer.command(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
+        let before = read_row(&mut db, id);
+        assert_eq!(before.level, minimum - 1);
+        let rev = store.account_snapshot(&account.id).unwrap().revision;
+        let frames = peer.command(16, &[dungeon as u8, 0, 0, 0, 0]);
+        let source_frames = low["Frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(require(&frames, 1, 16), require(&source_frames, 1, 16));
+        assert_eq!(read_row(&mut db, id), before);
+        assert_eq!(store.account_snapshot(&account.id).unwrap().revision, rev);
+        let source_feedback = source_frames
+            .iter()
+            .filter(|f| packet_key(f) == (0, 488))
+            .map(|f| &f[16..])
+            .collect::<Vec<_>>();
+        let feedback = frames
+            .iter()
+            .filter(|f| packet_key(f) == (0, 488))
+            .map(|f| &f[16..])
+            .collect::<Vec<_>>();
+        assert_eq!(feedback, source_feedback);
+        drop(peer);
+        host.stop();
+        println!(
+            "NATIVE_ORDINARY_DUNGEON{dungeon}_LOW_TCP_PASS level={} min={minimum} source-feedback=true no-write=true",
+            minimum - 1
         );
     }
 }

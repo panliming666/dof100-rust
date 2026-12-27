@@ -1147,9 +1147,33 @@ fn actual_csharp_selection_ordinary_reconnect_native_tcp() {
     run_native_selection_tcp("reconnect");
 }
 
+#[test]
+#[ignore = "C585 trusted handoff and real C36/C35/C16 area boundary; GitHub Actions only"]
+fn actual_csharp_selection_reconnect_landing_native_tcp() {
+    run_native_selection_tcp("landing");
+}
+
+#[test]
+#[ignore = "opaque character extension raw and failed-save source native TCP, reserved known-field guard; GitHub Actions only"]
+fn actual_csharp_selection_opaque_extension_native_tcp() {
+    run_native_selection_tcp("opaque-raw");
+    run_native_selection_tcp("opaque-fault");
+    run_native_selection_tcp("opaque-guard");
+}
+
+#[test]
+#[ignore = "positive fixed pool and opaque character fields under real stale roster native TCP; GitHub Actions only"]
+fn actual_csharp_selection_opaque_positive_fixed_native_tcp() {
+    run_native_selection_tcp("opaque-positive");
+}
+
 fn run_native_selection_tcp(mode: &str) {
     let cold = mode == "cold";
-    let reconnect = mode == "reconnect";
+    let landing = mode == "landing";
+    let opaque_positive = mode == "opaque-positive";
+    let opaque = mode.starts_with("opaque-") && !opaque_positive;
+    let opaque_guard = mode == "opaque-guard";
+    let reconnect = mode == "reconnect" || landing;
     use dof100_native_host::{
         auth::{AuthService, PendingLogins},
         auth_http::{AuthHttpServer, HostClock},
@@ -1208,16 +1232,24 @@ fn run_native_selection_tcp(mode: &str) {
     let case = &source["Game"]["SelectionWarm"][match mode {
         "cold" => "ColdTcpCase",
         "reconnect" => "ReconnectTcpCase",
+        "landing" => "ReconnectLandingTcpCase",
+        "opaque-raw" => "OpaqueRawTcpCase",
+        "opaque-fault" => "OpaqueFaultTcpCase",
+        "opaque-guard" => "OpaqueReservedTcpCase",
+        "opaque-positive" => "OpaquePositiveTcpCase",
         _ => "TcpCase",
     }];
     if cold {
         assert_eq!(case["InputRoster"].as_array().unwrap().len(), 2);
-    } else if !reconnect {
+    } else if !reconnect && !opaque {
         assert!(case["RequestedFixedRevision"].as_i64().is_some());
         assert_ne!(case["RequestedFixedRevision"], case["CurrentFixedRevision"]);
     }
     let (store, mut sql) = database();
     let (initial, _) = seed(&mut sql, case);
+    let initial_row = initial.characters.first().unwrap().clone();
+    let initial_revision = initial.revision;
+    let initial_globals = initial.globals.clone();
     let owner = initial.account.id;
     let store = Arc::new(store);
     let clock = Arc::new(Clock {
@@ -1248,10 +1280,13 @@ fn run_native_selection_tcp(mode: &str) {
     )
     .unwrap();
     let mut connection = None;
+    let mut suspended_connection = None;
     let mut compared = 0;
     let mut selections = 0;
     let mut mutations = 0;
     let mut checkpoints = 0;
+    let mut opaque_rejects = 0;
+    let mut last_landing_checkpoint: Option<(i64, Value, CharacterRecord)> = None;
     let mut exits = 0;
     let mut first_arad = None;
     let operations = case["Operations"].as_array().unwrap();
@@ -1297,6 +1332,36 @@ fn run_native_selection_tcp(mode: &str) {
                 }
                 if request[..3] == [1, 4, 0] {
                     selections += 1;
+                    if opaque_guard {
+                        // Original Source can consume these known fields. Rust
+                        // deliberately must not treat them as opaque extension data.
+                        let expected = STANDARD
+                            .decode(operation["Responses"][0].as_str().unwrap())
+                            .unwrap();
+                        assert_eq!(&expected[..3], &[1, 4, 0]);
+                        assert_eq!(expected[16], 1);
+                        let reply = frame(stream);
+                        assert_eq!(&reply[..3], &[1, 4, 0]);
+                        assert_eq!(&reply[16..], &[0, 20, 0]);
+                        let barrier = frame(stream);
+                        assert_eq!(&barrier[..3], &[0, 146, 1]);
+                        assert_eq!(&barrier[16..], &[0]);
+                        let snapshot = store.account_snapshot(&owner).unwrap();
+                        assert_eq!(snapshot.revision, initial_revision);
+                        assert_eq!(snapshot.globals, initial_globals);
+                        assert_eq!(snapshot.characters[0], initial_row);
+                        assert!(dof100_native_host::town_entry::validate_ordinary_entry_character_with_switch(&initial_row).is_err());
+                        let mut row = initial_row.clone();
+                        let mut state = row.state().unwrap();
+                        state.as_object_mut().unwrap().remove("hope_maze");
+                        row.state_json = state.to_string();
+                        assert!(dof100_native_host::town_entry::validate_ordinary_entry_character_with_switch(&row).is_err(),"source computed key must remain reserved");
+                        state.as_object_mut().unwrap().remove("hope_ticket_123");
+                        row.state_json = state.to_string();
+                        assert!(dof100_native_host::town_entry::validate_ordinary_entry_character_with_switch(&row).is_ok(),"opaque nested reserved names are not top-level business fields");
+                        opaque_rejects += 1;
+                        break;
+                    }
                 }
                 if let Some(expected) = operation["Responses"].as_array() {
                     for (n, expected) in expected.iter().enumerate() {
@@ -1327,9 +1392,10 @@ fn run_native_selection_tcp(mode: &str) {
                         compared += 1;
                     }
                 }
-                if operation["Kind"] == "close-exchange" || (reconnect && request[..3] == [1, 3, 0])
+                if operation["Kind"] == "close-exchange"
+                    || ((reconnect || opaque) && request[..3] == [1, 3, 0])
                 {
-                    if reconnect {
+                    if reconnect || opaque {
                         exits += 1;
                     }
                     let mut end = [0];
@@ -1404,6 +1470,101 @@ fn run_native_selection_tcp(mode: &str) {
                 }
                 checkpoints += 1;
             }
+            "suspend-connection" => {
+                assert!(landing && suspended_connection.is_none());
+                suspended_connection = Some(connection.take().unwrap());
+            }
+            "resume-connection" => {
+                assert!(landing);
+                connection = Some(suspended_connection.take().unwrap());
+            }
+            "opaque-fault-on" | "opaque-fault-off" => {
+                assert!(opaque && !opaque_guard);
+                if operation["Kind"] == "opaque-fault-on" {
+                    sql.query_drop(format!("CREATE TRIGGER selection_opaque_fatigue_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF OLD.character_id={} AND JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.fatigue_day')<>JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.fatigue_day') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual opaque extension fatigue save rejected'; END IF; END",initial_row.id)).unwrap();
+                } else {
+                    sql.query_drop("DROP TRIGGER IF EXISTS selection_opaque_fatigue_fault")
+                        .unwrap();
+                }
+            }
+            "opaque-checkpoint" => {
+                assert!(opaque && !opaque_guard);
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                let actual = &snapshot.characters[0];
+                let expected: CharacterRecord =
+                    serde_json::from_value(operation["Row"].clone()).unwrap();
+                let label = operation["Label"].as_str().unwrap();
+                equal(actual, &expected, label);
+                assert_eq!(snapshot.globals, operation["Globals"]);
+                assert_eq!(snapshot.revision, operation["Revision"].as_i64().unwrap());
+                for key in [
+                    "unknown_test",
+                    "unknown_escaped",
+                    "unknown_bad_type",
+                    "last_public_town",
+                ] {
+                    assert_eq!(
+                        actual.state().unwrap()[key],
+                        initial_row.state().unwrap()[key],
+                        "{label} opaque values exact"
+                    );
+                }
+                if label.ends_with("raw") {
+                    assert_eq!(
+                        actual.state_json, initial_row.state_json,
+                        "{label} zero-save raw bytes"
+                    );
+                    assert_eq!(expected.state_json, initial_row.state_json);
+                    assert_eq!(snapshot.revision, initial_revision);
+                } else {
+                    assert_ne!(actual.state_json, initial_row.state_json);
+                    assert_eq!(snapshot.revision, initial_revision + 1);
+                }
+                checkpoints += 1;
+            }
+            "landing-checkpoint" => {
+                assert!(landing);
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                let row: CharacterRecord =
+                    serde_json::from_value(operation["Row"].clone()).unwrap();
+                let physical = snapshot.characters.iter().find(|v| v.id == row.id).unwrap();
+                equal(physical, &row, "reconnect landing durable character");
+                let label = operation["Label"].as_str().unwrap();
+                assert_eq!(
+                    snapshot.revision,
+                    operation["Revision"].as_i64().unwrap(),
+                    "{label} actual revision"
+                );
+                assert_eq!(
+                    snapshot.globals, operation["Globals"],
+                    "{label} actual globals"
+                );
+                if let Some((revision, globals, previous)) = &last_landing_checkpoint {
+                    if label.ends_with("no-write") || label == "replay-c36-keeps-login-room" {
+                        assert_eq!(snapshot.revision, *revision, "{label} must not save");
+                        assert_eq!(&snapshot.globals, globals);
+                        equal(
+                            physical,
+                            previous,
+                            "rejected/mismatched/expired handoff cannot mutate role",
+                        );
+                    }
+                    if label == "ordinary3-entered" {
+                        assert_eq!(
+                            physical.state().unwrap()["fatigue"].as_i64().unwrap() + 1,
+                            previous.state().unwrap()["fatigue"].as_i64().unwrap()
+                        );
+                        assert_eq!(
+                            snapshot.revision,
+                            *revision + 1,
+                            "ordinary3 fatigue debit exactly one write"
+                        );
+                    }
+                }
+                last_landing_checkpoint =
+                    Some((snapshot.revision, snapshot.globals, physical.clone()));
+                checkpoints += 1;
+            }
             "mutation" => {
                 let expected: CharacterRecord =
                     serde_json::from_value(operation["Row"].clone()).unwrap();
@@ -1414,6 +1575,12 @@ fn run_native_selection_tcp(mode: &str) {
                     .find(|row| row.id == expected.id)
                     .unwrap();
                 equal(physical, &expected, "old raw-equal fixture physical role");
+                if opaque_positive {
+                    assert_eq!(
+                        physical.state_json, expected.state_json,
+                        "opaque positive pool retains exact physical raw across external pool change"
+                    );
+                }
                 let mut globals = snapshot.globals;
                 let revision = operation["Revision"].as_i64().unwrap();
                 assert_eq!(
@@ -1436,6 +1603,31 @@ fn run_native_selection_tcp(mode: &str) {
             kind => panic!("unknown stale-positive native operation {kind}"),
         }
     }
+    if opaque_guard {
+        assert_eq!((selections, opaque_rejects), (1, 1));
+        drop(connection);
+        game.stop();
+        auth.stop();
+        println!(
+            "NATIVE_SELECTION_OPAQUE_RESERVED_GUARD_PASS known-exact-and-computed-refused=true no-write=true"
+        );
+        return;
+    }
+    if opaque {
+        assert_eq!((selections, exits, checkpoints), (2, 2, 2));
+        let snapshot = store.account_snapshot(&owner).unwrap();
+        let final_row: CharacterRecord = serde_json::from_value(case["Final"].clone()).unwrap();
+        equal(&snapshot.characters[0], &final_row, "opaque final");
+        assert_eq!(snapshot.revision, case["AfterRevision"].as_i64().unwrap());
+        assert_eq!(snapshot.globals, case["AfterGlobals"]);
+        drop(connection);
+        game.stop();
+        auth.stop();
+        println!(
+            "NATIVE_SELECTION_OPAQUE_TCP_CSHARP_PASS mode={mode} frames={compared} checkpoints={checkpoints} actual-http-tcp=true raw-zero-write=true opaque-preserved=true"
+        );
+        return;
+    }
     if cold {
         assert_eq!((selections, mutations, checkpoints), (3, 0, 3));
         drop(connection);
@@ -1450,7 +1642,9 @@ fn run_native_selection_tcp(mode: &str) {
         );
         return;
     }
-    if reconnect {
+    if landing {
+        assert_eq!((selections, mutations, exits, checkpoints), (6, 0, 3, 8));
+    } else if reconnect {
         assert_eq!((selections, mutations, exits), (3, 0, 2));
     } else {
         assert_eq!((selections, mutations), (2, 1));
@@ -1463,6 +1657,33 @@ fn run_native_selection_tcp(mode: &str) {
         .find(|row| row.id == final_row.id)
         .unwrap();
     equal(physical, &final_row, "stale-positive native final role");
+    if opaque_positive {
+        assert_eq!(
+            physical.state_json, final_row.state_json,
+            "opaque positive physical raw remains source-exact"
+        );
+        let state = physical.state().unwrap();
+        let original = initial_row.state().unwrap();
+        for key in [
+            "unknown_test",
+            "unknown_escaped",
+            "unknown_bad_type",
+            "last_public_town",
+        ] {
+            assert_eq!(
+                state[key], original[key],
+                "stale fixed pool cannot change opaque data"
+            );
+        }
+        assert!(
+            !state["inventory"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item[1] == 3033),
+            "fixed pool never materialized in physical row"
+        );
+    }
     assert_eq!(
         physical.state().unwrap()["town_rest_seconds"],
         if reconnect { 0 } else { 600 }
@@ -1472,6 +1693,18 @@ fn run_native_selection_tcp(mode: &str) {
     drop(connection);
     game.stop();
     auth.stop();
+    if opaque_positive {
+        println!(
+            "NATIVE_SELECTION_OPAQUE_POSITIVE_TCP_CSHARP_PASS selections={selections} mutations={mutations} frames={compared} raw-equal-hidden-stale=true opaque-preserved=true physical-pool-separated=true"
+        );
+        return;
+    }
+    if landing {
+        println!(
+            "NATIVE_SELECTION_RECONNECT_LANDING_TCP_CSHARP_PASS selections={selections} frames={compared} checkpoints={checkpoints} c585=authorized c35=clears-replay c36=area-corrected c16=ordinary3-entry no-write-mismatch-used-expired=true"
+        );
+        return;
+    }
     if reconnect {
         println!(
             "NATIVE_SELECTION_RECONNECT_TCP_CSHARP_PASS selections={selections} frames={compared} ordinary=true authorized-exit=true normal-exit-no-ticket=true"

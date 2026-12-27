@@ -197,30 +197,31 @@ fn loot_catalog(level: i32) -> Result<&'static Catalog, StoreError> {
     if level == 5 {
         return catalog();
     }
-    if level != 6 {
-        return Err(invalid());
-    }
-    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
-    DATA.get_or_init(|| {
-        let data: Catalog =
-            serde_json::from_slice(crate::ordinary_catalog::DUNGEON5).map_err(|_| invalid())?;
-        if data.schema != 1
-            || data.source_commit != crate::ordinary_catalog::SOURCE_COMMIT
-            || data.dungeon != 5
-            || data.level != 6
-            || !data.story_drop_without_accepted
-            || data.rules.rates.len() != 7
-            || data.rules.rarity.len() != 8
-            || data.rules.r#type.len() != 20
-            || data.rules.difficulty.len() != 25
-            || data.rules.party.len() != 20
-        {
-            return Err(invalid());
-        }
-        Ok(data)
-    })
-    .as_ref()
-    .map_err(|error| *error)
+    let (index, route) =
+        crate::ordinary_catalog::additional_for_level(level).ok_or_else(invalid)?;
+    static DATA: [OnceLock<Result<Catalog, StoreError>>;
+        crate::ordinary_catalog::ADDITIONAL_COUNT] =
+        [const { OnceLock::new() }; crate::ordinary_catalog::ADDITIONAL_COUNT];
+    DATA[index]
+        .get_or_init(|| {
+            let data: Catalog = serde_json::from_slice(route.metadata).map_err(|_| invalid())?;
+            if data.schema != 1
+                || data.source_commit != crate::ordinary_catalog::SOURCE_COMMIT
+                || data.dungeon != route.dungeon
+                || data.level != i32::from(route.monster_level)
+                || !data.story_drop_without_accepted
+                || data.rules.rates.len() != 7
+                || data.rules.rarity.len() != 8
+                || data.rules.r#type.len() != 20
+                || data.rules.difficulty.len() != 25
+                || data.rules.party.len() != 20
+            {
+                return Err(invalid());
+            }
+            Ok(data)
+        })
+        .as_ref()
+        .map_err(|error| *error)
 }
 pub fn combat_metadata() -> Result<Value, StoreError> {
     serde_json::from_slice(include_bytes!(
@@ -456,12 +457,12 @@ struct CombatMaps {
     maps: Vec<CombatMap>,
 }
 fn maps(dungeon: u32) -> Result<&'static CombatMaps, StoreError> {
-    if dungeon == 5 {
-        static DATA5: OnceLock<Result<CombatMaps, StoreError>> = OnceLock::new();
-        return DATA5
-            .get_or_init(|| {
-                serde_json::from_slice(crate::ordinary_catalog::DUNGEON5).map_err(|_| invalid())
-            })
+    if let Some((index, route)) = crate::ordinary_catalog::additional(dungeon) {
+        static DATA_EXTRA: [OnceLock<Result<CombatMaps, StoreError>>;
+            crate::ordinary_catalog::ADDITIONAL_COUNT] =
+            [const { OnceLock::new() }; crate::ordinary_catalog::ADDITIONAL_COUNT];
+        return DATA_EXTRA[index]
+            .get_or_init(|| serde_json::from_slice(route.metadata).map_err(|_| invalid()))
             .as_ref()
             .map_err(|error| *error);
     }
@@ -609,7 +610,7 @@ fn plan39_core(
     if snapshot.account.id != row.account_id
         || context.battle_pass_open
         || !combat_supported(snapshot, row, runtime)?
-        || monster.level != if runtime.dungeon_id == 3 { 5 } else { 6 }
+        || Some(monster.level) != crate::ordinary_catalog::monster_level(runtime.dungeon_id)
         || monster.special != 0
         || monster.friend
     {
