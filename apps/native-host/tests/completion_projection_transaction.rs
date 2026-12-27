@@ -6,6 +6,7 @@ use dof100_native_host::{
 use dof100_wire::{MessageKey, encode_native_server_packet};
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::{Value, json};
+use std::io::Read;
 
 fn database() -> String {
     let name = std::env::var("RUST_COMPLETION_TEST_DATABASE")
@@ -71,18 +72,34 @@ fn packets(actual: &[EntryPacket], expected: &Value) {
     for (actual, expected) in actual.iter().zip(expected) {
         let expected = decode(expected);
         let sequence = u16::from_le_bytes(expected[11..13].try_into().unwrap());
+        let encoded = encode_native_server_packet(
+            MessageKey {
+                class: actual.class,
+                opcode: actual.opcode,
+            },
+            sequence,
+            &actual.body,
+            actual.compressed,
+        )
+        .unwrap();
+        if actual.class == 0 && actual.opcode == 342 {
+            // The two implementations may choose different valid DEFLATE
+            // streams. Preserve every header flag and the full decoded body.
+            assert_eq!(&encoded[..3], &expected[..3]);
+            assert_eq!(&encoded[7..16], &expected[7..16]);
+            let mut rust = Vec::new();
+            let mut csharp = Vec::new();
+            flate2::read::ZlibDecoder::new(&encoded[16..])
+                .read_to_end(&mut rust)
+                .unwrap();
+            flate2::read::ZlibDecoder::new(&expected[16..])
+                .read_to_end(&mut csharp)
+                .unwrap();
+            assert_eq!(rust, csharp, "actual completion-projection full N342 body");
+            continue;
+        }
         assert_eq!(
-            encode_native_server_packet(
-                MessageKey {
-                    class: actual.class,
-                    opcode: actual.opcode
-                },
-                sequence,
-                &actual.body,
-                actual.compressed
-            )
-            .unwrap(),
-            expected,
+            encoded, expected,
             "actual completion-projection frame opcode{}",
             actual.opcode
         );
@@ -209,7 +226,15 @@ fn actual_csharp_completion_projection_commit_rollback_and_zero_write() {
     let cases = source["Game"]["CompletionProjection"]["Cases"]
         .as_array()
         .unwrap();
-    assert!(!cases.is_empty());
+    assert_eq!(cases.len(), 17);
+    let evidence = &cases[16]["FixedMaterialEvidence"];
+    assert_eq!(evidence["Quest"], 3346);
+    assert_eq!(evidence["Requirements"], json!([3033, 30, 3166, 10]));
+    assert_eq!(evidence["Held"], 30);
+    assert_eq!(evidence["PhysicalHeld"], 0);
+    assert_eq!(evidence["Remaining"], 2);
+    assert_eq!(evidence["PhysicalRemaining"], 3);
+    assert_eq!(evidence["PublishedRemaining"], 2);
     let store = NativeMysqlStore::initialize_empty(config()).unwrap();
     let mut sql = sql();
     let mut enabled = 0;
@@ -283,7 +308,9 @@ fn actual_csharp_completion_projection_commit_rollback_and_zero_write() {
         }
         enabled += 1;
     }
-    assert!(enabled > 0 && disabled > 0 && noops > 0 && writes > 0);
+    assert_eq!(enabled, 15);
+    assert_eq!(disabled, 2);
+    assert!(noops > 0 && writes > 0);
     let case = cases
         .iter()
         .find(|c| {
