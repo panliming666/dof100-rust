@@ -47,6 +47,29 @@ internal static class NativeTownRestOracle
         Console.WriteLine($"CSHARP_TOWN_REST_NETWORK_SOURCE_PASS chains={chains.Count} source=actual-dispatch-plus-appearance elapsed=trusted-fixture c7=save-or-real-failure c4=restore heartbeat=short-long-repeat c9=paid-inactive-free zero=actual");
         return new{Chains=chains,Worlds=worlds};
     }
+    internal static async Task<object> ReadExitReadiness(string connection,FileLog log,string output,CharRow prototype){
+        var chains=new List<object>();var worlds=new List<JsonElement>();var indices=new Dictionary<string,int>();
+        int Index(JsonElement world){string text=world.GetRawText();if(indices.TryGetValue(text,out int index))return index;index=worlds.Count;indices.Add(text,index);worlds.Add(world);return index;}
+        var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var appearance=typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",Private)!;
+        for(int variant=0;variant<2;variant++){
+            var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"town-rest-exit-ready-preview"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var seed=NativeOrdinaryThreeExitOracle.Seed(fixture.Store,prototype,0);seed=NativeSocialStateOracle.Seed(fixture.Store,seed,0);
+            var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var s=new GameSession{Authed=true,Account=seed.AccountId,Roster=fixture.Store.ListCharacters(seed.AccountId),Stream=stream,Phase="Roster",GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};var steps=new List<object>();
+            async Task Send(ushort opcode,byte[] body){
+                var row=Physical(sql,seed.Id);var world=World(sql);var before=Cache(game,s);bool pending=s.TownAvatarRefreshPending;long tick=Environment.TickCount64;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();stream.SetLength(0);stream.Position=0;
+                await (Task)dispatch.Invoke(game,[stream,s,"town-rest-exit-readiness",opcode,body])!;long coreTick=Environment.TickCount64;var coreCache=Cache(game,s);var coreFrames=await Frames(stream);stream.SetLength(0);stream.Position=0;
+                await (Task)appearance.Invoke(game,[stream,s,opcode,body])!;long afterTick=Environment.TickCount64;
+                steps.Add(new{Opcode=opcode,Body=body,Now=now,TickBefore=tick,CoreTickAfter=coreTick,TickAfter=afterTick,Input=row,Final=Physical(sql,seed.Id),WorldIndex=Index(world.Globals),AfterWorldIndex=Index(World(sql).Globals),CacheBefore=before,CoreCache=coreCache,CacheAfter=Cache(game,s),PendingBefore=pending,PendingAfter=s.TownAvatarRefreshPending,CoreFrames=coreFrames,AppearanceFrames=await Frames(stream)});
+            }
+            try{
+                await Send(4,BitConverter.GetBytes(checked((ushort)s.Roster.FindIndex(row=>row.Id==seed.Id))));s.Phase="Town";s.Town=38;s.Area=2;s.X=300;s.Y=250;s.Dir=5;await Send(16,[3,0,0,0,4]);await Send(37,[]);
+                if(s.Phase!="Dungeon"||s.DungeonId!=3)throw new InvalidDataException("Town rest readiness source did not load actual ordinary dungeon 3");
+                await Send(42,[]);await Send(variant==0?(ushort)1715:(ushort)143,[]);var heartbeat=new byte[16];heartbeat[13]=7;heartbeat[14]=8;heartbeat[15]=9;await Send(1715,heartbeat);await Send(1715,heartbeat);
+                chains.Add(new{Name=$"town-rest-exit-readiness-{variant}",Variant=variant,Steps=steps});
+            }finally{s.Stream=null;unregister.Invoke(game,[s]);}
+        }
+        Console.WriteLine($"CSHARP_TOWN_REST_EXIT_READINESS_SOURCE_PASS chains={chains.Count} source=actual-C4-C16-C37-C42-Dispatch-appearance order=core-update-then-appearance next-heartbeat=authoritative-stamina");return new{Chains=chains,Worlds=worlds};
+    }
     internal static async Task<object> Read(string connection,FileLog log,string output,CharRow prototype){
         var cases=new List<object>();var worlds=new List<JsonElement>();var indices=new Dictionary<string,int>();
         int WorldIndex(JsonElement world){string text=world.GetRawText();if(indices.TryGetValue(text,out int index))return index;index=worlds.Count;indices.Add(text,index);worlds.Add(world);return index;}
