@@ -6,7 +6,7 @@ use dof100_native_host::{
     game::{NativeGameConfig, NativeGameServer},
     store::{CharacterRecord, NativeMysqlStore},
 };
-use mysql::prelude::Queryable;
+use mysql::{Conn, prelude::Queryable};
 use serde_json::Value;
 use std::{
     io::{self, Read, Write},
@@ -112,10 +112,112 @@ fn actual_csharp_selection_additional_faults_native_tcp() {
         run(case);
     }
 }
+// These four names belong only to this fixture's isolated test schema.
+// Clean them on unwind as well as success so one genuine assertion failure
+// cannot poison later independent source gates.
+struct FaultFixtureCleanup {
+    sql: Conn,
+    done: bool,
+}
+impl FaultFixtureCleanup {
+    fn clean(&mut self) -> Result<(), mysql::Error> {
+        for statement in [
+            "DROP TRIGGER IF EXISTS selection_native_fault",
+            "DROP TRIGGER IF EXISTS selection_native_fault_world",
+            "DROP TABLE IF EXISTS selection_native_fault_audit",
+            "DROP TABLE IF EXISTS selection_native_fault_attempts",
+        ] {
+            self.sql.query_drop(statement)?;
+        }
+        self.done = true;
+        Ok(())
+    }
+}
+impl Drop for FaultFixtureCleanup {
+    fn drop(&mut self) {
+        if !self.done
+            && let Err(error) = self.clean()
+        {
+            eprintln!("selection fault fixture cleanup: {error}");
+        }
+    }
+}
+
+fn original_mail_clock(
+    operations: &[Value],
+    index: usize,
+    stage: &str,
+    owner: &str,
+    id: u16,
+) -> u64 {
+    let op = &operations[index];
+    let now = op["Now"].as_u64().unwrap();
+    if !matches!(stage, "Mail" | "MailDocument")
+        || !matches!(op["Kind"].as_str(), Some("exchange" | "close-exchange"))
+        || !bytes(&op["Request"]).starts_with(&[1, 4, 0])
+    {
+        return now;
+    }
+    let previous = operations[..index]
+        .iter()
+        .rev()
+        .find(|v| v["Kind"] == "checkpoint")
+        .unwrap();
+    let next = operations[index + 1..]
+        .iter()
+        .find(|v| v["Kind"] == "checkpoint")
+        .unwrap();
+    fn mails(checkpoint: &Value) -> &[Value] {
+        checkpoint["Documents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["Key"] == "auction-mailbox")
+            .and_then(|d| d["Payload"]["Mails"].as_array())
+            .map_or(&[][..], Vec::as_slice)
+    }
+    let before = mails(previous);
+    let created: Vec<_> = mails(next)
+        .iter()
+        .filter(|m| {
+            m["ToCharId"].as_u64() == Some(u64::from(id))
+                && m["ToAccount"].as_str() == Some(owner)
+                && m["Sender"] == "赛丽亚"
+                && m["Title"] == "满级奖励：最高天装备"
+                && !before.iter().any(|old| old["Id"] == m["Id"])
+        })
+        .collect();
+    if created.is_empty() {
+        return now;
+    }
+    assert_eq!(created.len(), 1, "{stage} original highest-level mail");
+    let mail = created[0];
+    let at = mail["CreatedAt"].as_i64().unwrap();
+    let request_seconds = i64::try_from(now / 1000).unwrap();
+    // Source C4 has multiple independent saves before mail publication;
+    // its actual wall clock may have crossed a second. Replay only the
+    // observed external clock, not the document contents or business result.
+    assert!((0..=3).contains(&(at - request_seconds)));
+    assert_eq!(mail["ExpiresAt"].as_i64().unwrap() - at, 30 * 86400);
+    assert_eq!(
+        dof100_native_host::journey::service_day(at).unwrap(),
+        dof100_native_host::journey::service_day(request_seconds).unwrap()
+    );
+    assert_eq!(at / 3600, request_seconds / 3600);
+    let anchored = now.max(u64::try_from(at).unwrap() * 1000);
+    assert!(anchored <= next["Now"].as_u64().unwrap());
+    anchored
+}
+
 fn run(case: &Value) {
     let stage = case["Stage"].as_str().unwrap();
     let id = case["TargetId"].as_u64().unwrap() as u16;
     let (store, mut sql) = database();
+    // Declared before the live hosts: they stop on unwind before cleanup.
+    let mut cleanup = FaultFixtureCleanup {
+        sql: database().1,
+        done: false,
+    };
     let (initial, initial_rows) = seed(&mut sql, case);
     let owner = initial.account.id;
     let mut store = Arc::new(store);
@@ -158,10 +260,12 @@ fn run(case: &Value) {
     let mut restarts = 0;
     let mut closed_faults = 0;
     let mut actual_attempts = 0;
-    for (index, op) in case["Operations"].as_array().unwrap().iter().enumerate() {
-        clock
-            .now
-            .store(op["Now"].as_u64().unwrap(), Ordering::SeqCst);
+    let operations = case["Operations"].as_array().unwrap();
+    for (index, op) in operations.iter().enumerate() {
+        clock.now.store(
+            original_mail_clock(operations, index, stage, &owner, id),
+            Ordering::SeqCst,
+        );
         clock
             .tick
             .store(op["Tick"].as_i64().unwrap(), Ordering::SeqCst);
@@ -342,14 +446,9 @@ fn run(case: &Value) {
             "actual native C4 final recovered physical row",
         );
     }
-    sql.query_drop("DROP TRIGGER IF EXISTS selection_native_fault_world")
-        .unwrap();
-    sql.query_drop("DROP TABLE IF EXISTS selection_native_fault_audit")
-        .unwrap();
-    sql.query_drop("DROP TABLE IF EXISTS selection_native_fault_attempts")
-        .unwrap();
     game.stop();
     auth.stop();
+    cleanup.clean().unwrap();
     println!(
         "NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage={stage} attempts={actual_attempts} closed={closed_faults} frames={compared} checkpoints={checkpoints} actual-sql=true fresh-host=true"
     );
