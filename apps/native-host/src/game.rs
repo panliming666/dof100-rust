@@ -2385,7 +2385,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             )?;
             if let Some(row) = session.selected.as_ref()
                 && !matches!(packet.key.opcode, 1 | 4 | 7 | 8 | 469 | 1542 | 1629 | 1715)
-                && !crate::skin_slot_unlock::matches(packet.key.opcode, &packet.body)
                 && services
                     .online
                     .lock()
@@ -2393,17 +2392,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .get(&row.id)
                     != Some(&peer)
             {
-                // C393 has no rejection frame, even for a retired owner.
-                if packet.key.opcode != 393 {
-                    let denial = if packet.key.opcode == 44 {
-                        crate::pet_rename::item_use_rejection(&packet.body)
-                    } else if packet.key.opcode == 510 {
-                        vec![0, 4, 0]
-                    } else {
-                        vec![0, 20, 0]
-                    };
-                    send(&mut writer, 1, packet.key.opcode, &denial)?;
-                }
+                // The source outer dispatch rejects a retired selected owner
+                // before C393 and skin handlers. Their unselected shapes
+                // remain the responsibility of the command handlers.
+                let denial = if packet.key.opcode == 44 {
+                    crate::pet_rename::item_use_rejection(&packet.body)
+                } else if packet.key.opcode == 510 {
+                    vec![0, 4, 0]
+                } else {
+                    vec![0, 20, 0]
+                };
+                send(&mut writer, 1, packet.key.opcode, &denial)?;
                 continue;
             }
             if run_ordinary_card_dispatch(
