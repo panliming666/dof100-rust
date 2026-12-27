@@ -49,7 +49,7 @@ fn packet(opcode: u16, body: impl Into<Vec<u8>>) -> EntryPacket {
         compressed: false,
     }
 }
-fn activity_body(text: &str, short: bool) -> Result<Vec<u8>, StoreError> {
+pub(crate) fn activity_body(text: &str, short: bool) -> Result<Vec<u8>, StoreError> {
     let bytes = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
         .map_err(|_| invalid())?
         .encode_text(text)

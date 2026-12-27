@@ -12,7 +12,7 @@ use std::io::Read;
 #[path = "support/appearance.rs"]
 mod appearance;
 
-fn compare(mut actual: Vec<u8>, expected: &[u8], label: &str) {
+pub(crate) fn compare(mut actual: Vec<u8>, expected: &[u8], label: &str) {
     assert_eq!(&actual[..3], &expected[..3], "frame type {label}");
     let opcode = u16::from_le_bytes(actual[1..3].try_into().unwrap());
     if actual[15] == 1 {

@@ -349,6 +349,73 @@ pub fn adventure_login(
     }
     Ok(out)
 }
+/// Same-owner C4 retains its displayed challenge/material state through a
+/// direct reselection; C7 is the operation that clears this source cache.
+pub fn adventure_login_cached(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+    previous: Option<&crate::adventure_session::AdventureSession>,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let Some(previous) = previous.filter(|p| p.owner == view.row.id) else {
+        return adventure_login(view, context);
+    };
+    let (snapshot, row) = getter_view(view)?;
+    let view = SelectionPacketView {
+        snapshot: &snapshot,
+        row: &row,
+    };
+    let account = normalized_account(
+        snapshot
+            .globals
+            .get("AdventureAccounts")
+            .and_then(|v| v.get(&row.account_id)),
+        context.now,
+    )?;
+    let profile = NativeAdventureProfile::from_snapshot(&snapshot, context.now)?;
+    let challenges = ChallengeCatalog::pinned()?.notification1763(&account, false)?;
+    let mut out = if previous.challenges.is_empty() {
+        vec![packet(1763, challenges)]
+    } else {
+        crate::adventure_session::challenge_changes(&previous.challenges, &challenges)?
+    };
+    if previous.progress.materials != account["Materials"] {
+        out.push(packet(13, arad_inventory_body(&account["Materials"])?));
+    }
+    out.push(packet(1331, profile.info_body(row.id, false)?));
+    if previous.progress.level != profile.level {
+        let arad = crate::arad_state::AradAccountState::read_native(account["AradState"].as_str())?;
+        let today = i32::try_from(
+            dof100_domain::FatigueDay::from_unix_seconds(context.now).ordinal() + 719_162,
+        )
+        .map_err(|_| invalid())?;
+        let overview = crate::arad_packets::AradOverview {
+            state: &arad,
+            characters: &snapshot.characters,
+            team_level: i32::from(profile.level),
+            team_coins: account["Coins"]
+                .as_i64()
+                .and_then(|v| i32::try_from(v).ok())
+                .ok_or_else(invalid)?,
+            today,
+            region: 0,
+        };
+        out.push(packet(1878, overview.skills()?));
+        let mut body = actor(view, context, Some(true))?;
+        crate::craft::NativeCraftView::read(&row.state()?)?.project_packet(0, 2, &mut body)?;
+        out.push(packet(2, body));
+    }
+    out.push(packet(
+        1762,
+        crate::elite::elite1762_body(&snapshot, context.now)?,
+    ));
+    if row.level >= 100 && crate::tutorial_combat::character_mastery(&snapshot.globals, &row)? > 0 {
+        out.push(crate::tutorial_combat::experience_packet(
+            &row,
+            &snapshot.globals,
+        )?);
+    }
+    Ok(out)
+}
 pub fn town_details(
     view: SelectionPacketView<'_>,
     context: SelectionPacketContext,
