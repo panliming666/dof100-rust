@@ -88,7 +88,16 @@ internal static class NativeCharacterOrderOracle
             if(w.Revision!=revision||!roster.Select(r=>(r.Id,r.FavoriteSlot)).SequenceEqual(order)||!roster.Select(r=>r.Slot).SequenceEqual(slots))
                 throw new InvalidDataException("source order witness "+label+" expected revision "+revision+" actual "+w.Revision);
             if(!entered){
-                if(!JsonNode.DeepEquals(JsonNode.Parse(w.Globals.GetRawText()),JsonNode.Parse(before.Globals.GetRawText())))throw new InvalidDataException("source C295 modified globals");
+                if(!JsonNode.DeepEquals(JsonNode.Parse(w.Globals.GetRawText()),JsonNode.Parse(before.Globals.GetRawText()))){
+                    void Diff(JsonNode? left,JsonNode? right,string path){
+                        if(JsonNode.DeepEquals(left,right))return;
+                        if(left is JsonObject lo&&right is JsonObject ro){foreach(string key in lo.Select(x=>x.Key).Union(ro.Select(x=>x.Key)))Diff(lo[key],ro[key],path+"."+key);return;}
+                        string old=left?.ToJsonString()??"<absent>",next=right?.ToJsonString()??"<absent>";
+                        Console.WriteLine($"CSHARP_CHARACTER_ORDER_GLOBAL_DIFF path={path} before={old} after={next}");
+                    }
+                    Diff(JsonNode.Parse(before.Globals.GetRawText()),JsonNode.Parse(w.Globals.GetRawText()),"Globals");
+                    throw new InvalidDataException("source C295 modified globals at "+label);
+                }
                 foreach(var row in physical){var old=all.Single(x=>x.Id==row.Id);if((row with{Slot=old.Slot,FavoriteSlot=old.FavoriteSlot})!=old)throw new InvalidDataException("source C295 touched non-order state");if(row.AccountId!=owner&&row!=old)throw new InvalidDataException("source C295 touched foreign row");}
                 if(JsonSerializer.Serialize(Documents(db))!=JsonSerializer.Serialize(docs))throw new InvalidDataException("source C295 modified documents");
             }
