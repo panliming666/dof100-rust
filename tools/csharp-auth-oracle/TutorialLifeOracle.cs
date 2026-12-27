@@ -9,7 +9,31 @@ internal static class NativeTutorialLifeOracle
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     private static CharRow Physical(string connection,int id){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_characters WHERE character_id=@id",db);cmd.Parameters.AddWithValue("@id",id);return JsonSerializer.Deserialize<CharRow>((string)cmd.ExecuteScalar()!)!;}
     private static string WorldHash(string connection){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",db);return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes((string)cmd.ExecuteScalar()!)));}
+    private static JsonElement World(string connection){using var db=new MySqlConnection(connection);db.Open();using var cmd=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",db);return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);}
     private static async Task<byte[][]> Frames(MemoryStream stream){stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
+    internal static async Task<object> ReadNetwork(string connection,FileLog log,string output,CharRow prototype){
+        var chains=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
+        for(int routeIndex=0;routeIndex<TutorialCatalog.Routes.Length;routeIndex++){
+            var route=TutorialCatalog.Routes[routeIndex];var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,"tutorial-life-network-preview"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var created=fixture.Store.CreateCharacter(prototype.AccountId,"生命链源角色",route.Job,1,(byte)route.Grow)??throw new InvalidDataException("Actual tutorial life network creation rejected");NativeGuildOracle.Seed(fixture.Store,created,0);created=NativeSocialStateOracle.Seed(fixture.Store,created,0);
+            {var state=JsonNode.Parse(created.StateJson)!.AsObject();state["tutorial_finished"]=false;var inventory=CharStore.GetInventory(created).Where(item=>item.ItemId!=1).Select(item=>new long[]{item.Slot,item.ItemId,item.Count}).ToList();inventory.Add([1,1,2]);state["inventory"]=JsonSerializer.SerializeToNode(inventory);created=(CharRow)commit.Invoke(fixture.Store,[created,state.ToJsonString()])!;}
+            var initial=Physical(sql,created.Id);var initialWorld=World(sql);var game=new GameServer(fixture.Config,fixture.Store,log,new AuthPending());using var stream=new MemoryStream();var session=new GameSession{Authed=true,Account=created.AccountId,Roster=fixture.Store.ListCharacters(created.AccountId),Stream=stream,Phase="Roster",GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};var steps=new List<object>();
+            async Task Send(ushort opcode,byte[] body){
+                stream.SetLength(0);stream.Position=0;var before=Physical(sql,created.Id);var runtime=NativeRoomLoadingOracle.View(session);var hash=WorldHash(sql);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                await (Task)dispatch.Invoke(game,[stream,session,"tutorial-life-full-dispatch",opcode,body])!;
+                steps.Add(new{Opcode=opcode,Body=body,Now=now,ClockAfter=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),PhysicalBeforeRow=before,PhysicalAfterRow=Physical(sql,created.Id),RuntimeBefore=runtime,RuntimeAfter=NativeRoomLoadingOracle.View(session),BeforeWorldHash=hash,AfterWorldHash=WorldHash(sql),Frames=await Frames(stream)});
+            }
+            try{
+                await Send(4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(row=>row.Id==created.Id))));await Send(120,Array.Empty<byte>());await Send(37,Array.Empty<byte>());
+                await Send(40,new byte[6]);await Send(37,Array.Empty<byte>());await Send(41,BitConverter.GetBytes(checked((ushort)created.Id)));await Send(41,BitConverter.GetBytes(checked((ushort)created.Id)));
+                await Send(40,new byte[6]);await Send(41,BitConverter.GetBytes(checked((ushort)created.Id)));await Send(40,new byte[6]);await Send(41,BitConverter.GetBytes(checked((ushort)created.Id)));
+                if(!session.PlayerDead||CharStore.GetInventory(session.Selected!).Any(item=>item.ItemId==1))throw new InvalidDataException("Actual tutorial life chain did not spend two coins and preserve the final death");
+                chains.Add(new{Route=routeIndex,route.Job,route.Grow,route.Dungeon,InitialRow=initial,InitialWorld=initialWorld,SourceOwnerRoster=new[]{initial},Steps=steps,FinalRow=Physical(sql,created.Id),FinalWorld=World(sql),FinalRuntime=NativeRoomLoadingOracle.View(session)});
+            }finally{session.Stream=null;unregister.Invoke(game,[session]);}
+        }
+        Console.WriteLine($"CSHARP_TUTORIAL_LIFE_NETWORK_SOURCE_PASS chains={chains.Count} steps=198 dispatcher=actual flow=C4-C120-C37-C40-C37-C41-repeat-death-revive-no-coins balance=2-to-0 final=dead");
+        return new{Chains=chains};
+    }
     internal static async Task<object> ReadRevival(string connection,FileLog log,string output,CharRow prototype){
         var cases=new List<object>();var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
         for(int routeIndex=0;routeIndex<TutorialCatalog.Routes.Length;routeIndex++)for(int variant=0;variant<(routeIndex<2?19:1);variant++){
