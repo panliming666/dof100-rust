@@ -261,6 +261,48 @@ fn retry(writer: &mut NativeServerWriter<TcpStream>, session: &mut Session) -> i
     }
     Ok(())
 }
+fn finish_town_appearance(
+    writer: &mut NativeServerWriter<TcpStream>,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    if !session.room_runtime.town_avatar_refresh_pending
+        || session.room_runtime.phase != "Town"
+        || !matches!(opcode, 143 | 1715 | 35 | 623)
+    {
+        return Ok(());
+    }
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(());
+    };
+    let (prepared, runtime) = services
+        .store
+        .prepare_town_exit_command(
+            row,
+            &session.room_runtime,
+            opcode,
+            body,
+            (now / 1000) as i64,
+            (session.scene_guild, session.scene_circle),
+        )
+        .map_err(db)?;
+    session.room_runtime = runtime;
+    for packet in prepared.packets {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    Ok(())
+}
+
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
     let _ownership = PeerOwnership {
         online: &services.online,
@@ -515,7 +557,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
             }
-            37 | 45 => {
+            37 | 42 | 45 => {
                 let Some(row) = session.selected.as_ref() else {
                     send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                     continue;
@@ -526,12 +568,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &session.room_runtime,
                         (now / 1000) as i64,
                     )
-                } else {
+                } else if packet.key.opcode == 45 {
                     services.store.prepare_room_transition(
                         row,
                         &session.room_runtime,
                         &packet.body,
                         (now / 1000) as i64,
+                    )
+                } else {
+                    services.store.prepare_town_exit_command(
+                        row,
+                        &session.room_runtime,
+                        42,
+                        &packet.body,
+                        (now / 1000) as i64,
+                        (session.scene_guild, session.scene_circle),
                     )
                 };
                 let (prepared, runtime) = match prepared {
@@ -564,6 +615,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 };
                 if !valid_flag {
                     send(&mut writer, 1, 143, &[1, 0])?;
+                    finish_town_appearance(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        143,
+                        &packet.body,
+                        now,
+                    )?;
                     continue;
                 }
                 if let Some(row) = session.selected.as_ref() {
@@ -585,6 +644,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             || (potion && row.state().map_err(db)?["tutorial_finished"] == true)
                         {
                             send(&mut writer, 1, 143, &[1, 0])?;
+                            finish_town_appearance(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                143,
+                                &packet.body,
+                                now,
+                            )?;
                             continue;
                         }
                     }
@@ -645,6 +712,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                     if potion { &[0, 20, 0] } else { &[1, 0] },
                                 )?;
                             }
+                            finish_town_appearance(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                143,
+                                &packet.body,
+                                now,
+                            )?;
                             continue;
                         }
                         Err(StoreError::Unavailable) if packet.body[0] == 0 => {
@@ -658,6 +733,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 1,
                                 143,
                                 if potion { &[0, 20, 0] } else { &[1, 0] },
+                            )?;
+                            finish_town_appearance(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                143,
+                                &packet.body,
+                                now,
                             )?;
                             continue;
                         }
@@ -850,6 +933,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             }
             _ => {}
         }
+        finish_town_appearance(
+            &mut writer,
+            &mut session,
+            services,
+            packet.key.opcode,
+            &packet.body,
+            now,
+        )?;
     }
     Ok(())
 }

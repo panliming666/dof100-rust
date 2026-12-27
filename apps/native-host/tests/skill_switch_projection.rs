@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 #[ignore = "actual pinned C# saved-loadout reader, live references and N1361; GitHub Actions only"]
 fn actual_csharp_skill_switch_live_references_and_full_ui() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source");
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["SkillSwitch"];
     assert_eq!(

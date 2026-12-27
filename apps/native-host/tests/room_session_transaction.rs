@@ -299,7 +299,80 @@ fn actual_csharp_room_session_commit_noop_rollback_and_retained_run() {
         }
     }
     assert!(rollback && receipts > 0 && noops > 0);
+    let mut exits = 0;
+    let mut exit_rollback = false;
+    for route in source["Game"]["TownExit"]["Cases"].as_array().unwrap() {
+        for case in route["Commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|case| case["Opcode"] == 42)
+        {
+            let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+            let expected: CharacterRecord =
+                serde_json::from_value(case["PhysicalAfterRow"].clone()).unwrap();
+            let view = serde_json::from_value(case["BeforeRuntime"].clone()).unwrap();
+            let mut runtime = RoomRuntime {
+                map_id: 43210,
+                room: 7,
+                dungeon_entered_at_ticks: 621355968000123456,
+                kills: 17,
+                op43_count: 9,
+                ..Default::default()
+            };
+            runtime
+                .killed_by_map
+                .insert(43210, [12, 34].into_iter().collect());
+            runtime.apply_exit(view);
+            import(&mut sql, &account, &row, &case["BeforeWorld"], 5000 + exits);
+            let before = image(&mut sql);
+            let changed = case["StorageChanged"].as_bool().unwrap();
+            let body = decode(&case["Body"]);
+            let now = case["Now"].as_i64().unwrap();
+            if changed && !exit_rollback {
+                sql.query_drop("CREATE TRIGGER exit_receipt_rollback BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='exit receipt rollback'").unwrap();
+                assert!(matches!(
+                    store.prepare_town_exit_command(&row, &runtime, 42, &body, now, (0, 0)),
+                    Err(StoreError::Unavailable)
+                ));
+                assert_eq!(image(&mut sql), before);
+                sql.query_drop("DROP TRIGGER exit_receipt_rollback")
+                    .unwrap();
+                exit_rollback = true;
+            }
+            if !changed {
+                no_update_triggers(&mut sql, true);
+            }
+            let (prepared, after) = store
+                .prepare_town_exit_command(&row, &runtime, 42, &body, now, (0, 0))
+                .unwrap();
+            if !changed {
+                no_update_triggers(&mut sql, false);
+                assert_eq!(image(&mut sql), before);
+            }
+            same_row(&prepared.character, &expected);
+            assert_eq!(prepared.snapshot.globals, case["AfterWorld"]);
+            packets(&prepared.packets, &case["Frames"]);
+            assert_eq!(
+                serde_json::to_value(after.exit_view()).unwrap(),
+                case["AfterRuntime"]
+            );
+            assert_eq!(after.map_id, runtime.map_id);
+            assert_eq!(
+                after.dungeon_entered_at_ticks,
+                runtime.dungeon_entered_at_ticks
+            );
+            assert_eq!(after.killed_by_map, runtime.killed_by_map);
+            assert_eq!(
+                (after.kills, after.op43_count),
+                (runtime.kills, runtime.op43_count)
+            );
+            exits += 1;
+        }
+    }
+    assert_eq!(exits, 36);
+    assert!(exit_rollback);
     println!(
-        "NATIVE_ROOM_SESSION_TRANSACTION_PASS loading={loading} completion=126 receipts={receipts} noops={noops} rollback=actual run=retained stale=rejected owner=isolated"
+        "NATIVE_ROOM_SESSION_TRANSACTION_PASS loading={loading} completion=126 exits={exits} receipts={receipts} noops={noops} rollback=actual,exit run=retained stale=rejected owner=isolated"
     );
 }

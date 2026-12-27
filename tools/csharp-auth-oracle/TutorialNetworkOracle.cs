@@ -29,6 +29,7 @@ internal static class NativeTutorialNetworkOracle
         byte[] back=route.Dungeon==7115?[1,255]:[checked((byte)first.X),checked((byte)first.Y)];
         return [(37,[]),(45,[0,0]),(120,[]),(37,[]),(37,[255,1,2]),
             (45,next),(37,[]),(143,[0,38,0,0,0,1]),(143,[0,38,0,0,0,1]),
-            (45,back),(37,[]),(45,back),(37,[])];
+            (45,back),(37,[]),(45,back),(37,[]),
+            (42,[]),(42,[255]),(120,[]),(37,[]),(45,[0,0]),(143,[255]),(143,[])];
     }
 }

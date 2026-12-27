@@ -12,6 +12,55 @@ pub struct PreparedSessionCommand {
 }
 
 impl NativeMysqlStore {
+    pub fn prepare_town_exit_command(
+        &self,
+        expected: &CharacterRecord,
+        runtime: &crate::room_loading::RoomRuntime,
+        opcode: u16,
+        body: &[u8],
+        now: i64,
+        guild: (u32, u32),
+    ) -> Result<(PreparedSessionCommand, crate::room_loading::RoomRuntime), StoreError> {
+        let mut next = runtime.clone();
+        let prepared = self.prepare_session_command(expected, |snapshot, row| {
+            let profile = crate::adventure::NativeAdventureProfile::from_snapshot(snapshot, now)?;
+            let premium =
+                crate::premium_state::PremiumView::read(&snapshot.globals, &snapshot.account.id)?;
+            let actor = crate::entry_actor::ActorContext {
+                region: 99,
+                channel: 14,
+                adventure_name: &profile.name,
+                adventure_level: profile.level,
+                has_room: true,
+                black_diamond: false,
+                skill_contract: premium.skill_contract(now),
+                speech_standing: crate::social_state::standing(
+                    &snapshot.globals,
+                    &snapshot.account.id,
+                    i32::from(row.id),
+                )?,
+                guild_id: guild.0,
+                guild_group: guild.1,
+            };
+            let view = runtime.exit_view();
+            let context = crate::town_exit::TownExitContext {
+                selected: true,
+                current_owner: true,
+                now,
+                runtime: &view,
+                actor: &actor,
+            };
+            let plan = if opcode == 42 {
+                crate::town_exit::plan(snapshot, row, body, &context)?
+            } else {
+                crate::town_exit::appearance_after_readiness(row, opcode, body, &context)?
+            };
+            next.apply_exit(plan.runtime);
+            Ok((snapshot.globals.clone(), plan.character, plan.packets))
+        })?;
+        Ok((prepared, next))
+    }
+
     pub fn prepare_room_loading(
         &self,
         expected: &CharacterRecord,

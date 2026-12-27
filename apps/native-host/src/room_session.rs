@@ -1,5 +1,8 @@
 //! Session adapters keep one authoritative room/run state across commands.
-use crate::{room_loading::RoomRuntime, room_transition::RoomTransitionRuntime, store::StoreError};
+use crate::{
+    room_loading::RoomRuntime, room_transition::RoomTransitionRuntime, store::StoreError,
+    town_exit::TownExitRuntime,
+};
 
 pub fn entered_at_ticks(unix_millis: u64) -> Result<i64, StoreError> {
     i64::try_from(unix_millis)
@@ -10,6 +13,51 @@ pub fn entered_at_ticks(unix_millis: u64) -> Result<i64, StoreError> {
 }
 
 impl RoomRuntime {
+    pub fn exit_view(&self) -> TownExitRuntime {
+        TownExitRuntime {
+            phase: self.phase.clone(),
+            dungeon_id: self.dungeon_id,
+            town: self.town,
+            area: self.area,
+            x: self.x,
+            y: self.y,
+            dir: self.dir,
+            pre_dungeon_town: self.pre_dungeon_town,
+            pre_dungeon_area: self.pre_dungeon_area,
+            pre_dungeon_x: self.pre_dungeon_x,
+            pre_dungeon_y: self.pre_dungeon_y,
+            pre_dungeon_dir: self.pre_dungeon_dir,
+            player_dead: self.player_dead,
+            need_town_avatar_resend: self.need_town_avatar_resend,
+            town_avatar_refresh_pending: self.town_avatar_refresh_pending,
+            privilege_buff_entry: self.privilege_buff_entry,
+            potion_ready_at: self.potion_ready_at.clone(),
+            pending_story_object: self.pending_story_object.clone(),
+            accepted_quests: self.accepted_quests.clone(),
+        }
+    }
+    pub fn apply_exit(&mut self, view: TownExitRuntime) {
+        self.phase = view.phase;
+        self.dungeon_id = view.dungeon_id;
+        self.town = view.town;
+        self.area = view.area;
+        self.x = view.x;
+        self.y = view.y;
+        self.dir = view.dir;
+        self.pre_dungeon_town = view.pre_dungeon_town;
+        self.pre_dungeon_area = view.pre_dungeon_area;
+        self.pre_dungeon_x = view.pre_dungeon_x;
+        self.pre_dungeon_y = view.pre_dungeon_y;
+        self.pre_dungeon_dir = view.pre_dungeon_dir;
+        self.player_dead = view.player_dead;
+        self.need_town_avatar_resend = view.need_town_avatar_resend;
+        self.town_avatar_refresh_pending = view.town_avatar_refresh_pending;
+        self.privilege_buff_entry = view.privilege_buff_entry;
+        self.potion_ready_at = view.potion_ready_at;
+        self.pending_story_object = view.pending_story_object;
+        self.accepted_quests = view.accepted_quests;
+    }
+
     pub fn transition_view(&self) -> RoomTransitionRuntime {
         RoomTransitionRuntime {
             phase: self.phase.clone(),

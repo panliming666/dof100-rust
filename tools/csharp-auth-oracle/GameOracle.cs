@@ -290,6 +290,7 @@ internal static class NativeGameOracle
                     foreach(var command in roomCommands){
                         preview.SetLength(0);preview.Position=0;
                         await (Task)dispatch.Invoke(probeGame,[preview,previewSession,"room-network-count",command.Opcode,command.Body])!;
+                        await (Task)typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(probeGame,[preview,previewSession,command.Opcode,command.Body])!;
                         preview.Position=0;int roomFrameCount=0;while(preview.Position<preview.Length){await Wire.ReadServerFrameAsync(preview,CancellationToken.None);roomFrameCount++;}roomCounts.Add(roomFrameCount);
                     }
                     int reentryCount=0;int reentryReadyCount=0;
@@ -336,6 +337,8 @@ internal static class NativeGameOracle
         var completionProjection=await NativeCompletionProjectionOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var tutorialCombat=await NativeTutorialCombatOracle.ReadCombat(options.ConnectionString,log,output,componentPrototype!);
         var tutorialNetworkChains=await NativeTutorialCombatOracle.ReadNetworkChains(options.ConnectionString,log,output,componentPrototype!);
+        var skillSwitch=await NativeSkillSwitchOracle.Read(options.ConnectionString,log,output,componentPrototype!);
+        var townExit=await NativeTownExitOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var tutorialGrowth=NativeTutorialCombatOracle.ReadGrowth();
         var tutorialCompletion=await NativeTutorialCombatOracle.ReadCompletion(options.ConnectionString,log,output,componentPrototype!);
         var roomTransition=await NativeRoomTransitionOracle.Read(options.ConnectionString,log,output,componentPrototype!);
@@ -350,7 +353,7 @@ internal static class NativeGameOracle
         var craftViews=await NativeCraftOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var medalRune=await NativeMedalRuneOracle.Read(options.ConnectionString,log,output,componentPrototype!);
         var cargoPeriods=NativeCargoPeriodOracle.Read();var personalCargo=NativePersonalCargoOracle.Read(componentPrototype!);var accountCargo=await NativeAccountCargoOracle.Read(options.ConnectionString,log,output,componentPrototype!);
-        return new{TutorialCombat=tutorialCombat,TutorialNetworkChains=tutorialNetworkChains,TutorialCompletion=tutorialCompletion,RoomLoading=roomLoading,TutorialGrowth=tutorialGrowth,RoomTransition=roomTransition,CompletionProjection=completionProjection,TutorialBootstrap=tutorialBootstrap,PremiumState=premiumState,SocialState=socialState,TutorialFlags=tutorialFlags,CargoPeriods=cargoPeriods,PersonalCargo=personalCargo,AccountCargo=accountCargo,MedalRune=medalRune,InitialAccount=initial,Operations=loginOperations,Role=role,MailItems=NativeMailOracle.Items(role),OzmaCases=NativeMailOracle.OzmaCases(role),Festivals=festivals,Guilds=guilds,Appearance=appearanceViews,Craft=craftViews,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
+        return new{SkillSwitch=skillSwitch,TownExit=townExit,TutorialCombat=tutorialCombat,TutorialNetworkChains=tutorialNetworkChains,TutorialCompletion=tutorialCompletion,RoomLoading=roomLoading,TutorialGrowth=tutorialGrowth,RoomTransition=roomTransition,CompletionProjection=completionProjection,TutorialBootstrap=tutorialBootstrap,PremiumState=premiumState,SocialState=socialState,TutorialFlags=tutorialFlags,CargoPeriods=cargoPeriods,PersonalCargo=personalCargo,AccountCargo=accountCargo,MedalRune=medalRune,InitialAccount=initial,Operations=loginOperations,Role=role,MailItems=NativeMailOracle.Items(role),OzmaCases=NativeMailOracle.OzmaCases(role),Festivals=festivals,Guilds=guilds,Appearance=appearanceViews,Craft=craftViews,AradCases=aradCases,AradProgressCases=aradProgressCases,AradSyncCases=aradSyncCases,AradMaterialCases=aradMaterialCases,AradPrepare=aradPrepare,TownTrace=townTrace,Constants=NativeEntryConstants.Read(),ChannelTime=channelTime,Entry=new{AradDefaults=new AradAccount(),BeforeWorld=beforeWorld,AfterWorld=afterWorld,Initial=entry,Ready143=ready143,Ready1715=ready1715,Repeated=repeated}};
     }
     private sealed record HttpResult(byte[] Body,byte[] Response);
 }

@@ -144,7 +144,7 @@ fn verify(case: &Value, account: &AccountRecord) -> bool {
 #[ignore = "actual C# tutorial exit, readiness hook and reward count readers; GitHub Actions only"]
 fn actual_csharp_tutorial_exit_return_readiness_and_counters() {
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 67_108_864);
+    assert!(std::fs::metadata(&path).unwrap().len() < 134_217_728);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["TownExit"];
     assert_eq!(metadata().unwrap(), data["Metadata"]);
