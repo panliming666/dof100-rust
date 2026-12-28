@@ -1,4 +1,5 @@
 //! Native host services, using the actual C# dev MySQL schema and credentials.
+pub(crate) mod absolute_avatar_four;
 pub mod account_cargo;
 pub mod account_cargo_moves;
 pub mod activity_control;
@@ -109,6 +110,7 @@ pub mod premium_reconcile;
 pub mod premium_state;
 pub mod private_chat;
 mod privilege_view;
+mod purgatory_transfer;
 pub mod purify;
 pub mod quest_abandon;
 pub mod quest_accept;
@@ -160,6 +162,7 @@ pub mod tutorial_flags;
 pub mod tutorial_level;
 pub mod tutorial_life;
 pub mod unseal;
+mod weekly_display;
 pub mod worn_inventory;
 
 pub(crate) mod sale;

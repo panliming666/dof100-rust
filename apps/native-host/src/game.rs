@@ -18,7 +18,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
-    net::{Ipv4Addr, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -44,6 +44,63 @@ pub struct NativeGameConfig {
     pub public_address: Ipv4Addr,
     pub relay_port: u16,
     pub roster_slots: u16,
+}
+
+/// Fixed diagnostic categories for the explicit local startup preflight.
+/// No underlying source/configuration error contents are reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeGamePreflightError {
+    Configuration,
+    Activity,
+    Operating,
+    Resource,
+}
+impl std::fmt::Display for NativeGamePreflightError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Configuration => "native preflight: invalid game configuration",
+            Self::Activity => "native preflight: invalid activity configuration",
+            Self::Operating => {
+                "native preflight: unsupported or unavailable operating configuration"
+            }
+            Self::Resource => "native preflight: required game resources unavailable",
+        })
+    }
+}
+impl std::error::Error for NativeGamePreflightError {}
+
+fn startup_activity_schedule(
+    activity_file: Option<PathBuf>,
+    journey_schedule_override: Option<crate::journey_schedule::JourneySchedule>,
+) -> io::Result<crate::live_activity_schedule::LiveActivitySchedule> {
+    crate::skin_slot_unlock::visible_coupon_events(activity_file.as_deref()).map_err(db)?;
+    crate::live_activity_schedule::LiveActivitySchedule::new(
+        activity_file,
+        journey_schedule_override,
+    )
+}
+
+fn validate_startup_config(address: SocketAddr, config: &NativeGameConfig) -> io::Result<()> {
+    if !address.ip().is_loopback() || config.relay_port == 0 || config.roster_slots > 50 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "native local listener configuration",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_startup_operating(store: &NativeMysqlStore) -> io::Result<Value> {
+    let operating = store.native_document("operating-settings-v1").map_err(db)?;
+    let pickup_rules =
+        crate::ordinary3_session::factory_pickup_rules(operating.as_ref()).map_err(db)?;
+    if !pickup_rules.as_array().is_some_and(Vec::is_empty) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "native factory profile requires empty pickup rules",
+        ));
+    }
+    Ok(pickup_rules)
 }
 
 struct NativeActivityInput {
@@ -113,6 +170,24 @@ impl Drop for PeerOwnership<'_> {
     }
 }
 impl NativeGameServer {
+    /// Run the same local game configuration and resource checks as
+    /// startup, without accepting connections or starting services.
+    pub fn preflight_local_startup(
+        store: &NativeMysqlStore,
+        address: SocketAddr,
+        config: &NativeGameConfig,
+        activity_file: Option<PathBuf>,
+    ) -> Result<(), NativeGamePreflightError> {
+        startup_activity_schedule(activity_file, None)
+            .map_err(|_| NativeGamePreflightError::Activity)?;
+        validate_startup_config(address, config)
+            .map_err(|_| NativeGamePreflightError::Configuration)?;
+        validate_startup_operating(store).map_err(|_| NativeGamePreflightError::Operating)?;
+        crate::town_movement::resume::TownResumeCatalog::pinned()
+            .map_err(|_| NativeGamePreflightError::Resource)?;
+        Ok(())
+    }
+
     pub fn peer_delivery_failures(&self) -> u32 {
         self.peer_delivery_failures.load(Ordering::Acquire)
     }
@@ -216,30 +291,11 @@ impl NativeGameServer {
             file: activity_file,
             journey: journey_schedule_override,
         } = activity;
-        crate::skin_slot_unlock::visible_coupon_events(activity_file.as_deref()).map_err(db)?;
-        let journey_schedule = crate::live_activity_schedule::LiveActivitySchedule::new(
-            activity_file.clone(),
-            journey_schedule_override.clone(),
-        )?;
-        if !listener.local_addr()?.ip().is_loopback()
-            || config.relay_port == 0
-            || config.roster_slots > 50
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "native local listener configuration",
-            ));
-        }
+        let journey_schedule =
+            startup_activity_schedule(activity_file.clone(), journey_schedule_override.clone())?;
+        validate_startup_config(listener.local_addr()?, &config)?;
         listener.set_nonblocking(true)?;
-        let operating = store.native_document("operating-settings-v1").map_err(db)?;
-        let pickup_rules =
-            crate::ordinary3_session::factory_pickup_rules(operating.as_ref()).map_err(db)?;
-        if !pickup_rules.as_array().is_some_and(Vec::is_empty) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "native factory profile requires empty pickup rules",
-            ));
-        }
+        let pickup_rules = validate_startup_operating(&store)?;
         let town_resume = crate::town_movement::resume::TownResumeCatalog::pinned().map_err(db)?;
         let stop = Arc::new(AtomicBool::new(false));
         let peer_delivery_failures = Arc::new(AtomicU32::new(0));
@@ -4837,6 +4893,91 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         })?;
                     }
                 }
+                782 => {
+                    // Source CurrentPlayer guard is silent without a current owner.
+                    if !current_town_owner(&session, services)? {
+                        continue;
+                    }
+                    let counts = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                    {
+                        let row = session
+                            .selected
+                            .as_ref()
+                            .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                        let rows = services
+                            .store
+                            .adventure_candidate_roles(&row.account_id)
+                            .map_err(db)?;
+                        match crate::weekly_display::low_level_counts(&rows, row, &packet.body) {
+                            Ok(body) => Some(body),
+                            Err(StoreError::InvalidRecord) => None,
+                            Err(error) => return Err(db(error)),
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(counts) = counts {
+                        send(&mut writer, 1, 782, &[1])?;
+                        send(&mut writer, 0, 706, &counts)?;
+                    } else {
+                        send(
+                            &mut writer,
+                            1,
+                            782,
+                            &crate::weekly_display::counts_failure(&packet.body),
+                        )?;
+                    }
+                }
+                783 => {
+                    if !current_town_owner(&session, services)? {
+                        continue;
+                    }
+                    let preference = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::weekly_display::choose(
+                                &services.store,
+                                &snapshot,
+                                row,
+                                &cache,
+                                (now / 1000) as i64,
+                                &packet.body,
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(preference) = preference {
+                        if let Some(saved) = preference.saved {
+                            session.owner_snapshot = Some(saved.clone());
+                            session.adopt_roster_snapshot(&saved);
+                        }
+                        send(&mut writer, 0, 708, &preference.body)?;
+                    } else {
+                        send(&mut writer, 1, 783, &[0, 1, 0])?;
+                    }
+                }
                 1468 => {
                     // Original C1468 is an owner-only display query, not the
                     // display edit or shop paths. The request carries no ID.
@@ -8725,6 +8866,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             continue;
                         }
                     }
+                    if let Some(replies) = crate::absolute_avatar_four::open_dialog(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        owner
+                            && session.room_runtime.phase == "Town"
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && services.activity_file.is_none(),
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        for reply in replies {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(replies) = crate::avatar_option_change::open_dialog(
                         session.selected.as_ref(),
                         &packet.body,
@@ -9085,6 +9242,33 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                     }
                 }
+                1113 => {
+                    let current = current_town_owner(&session, services)?
+                        && session.room_runtime.phase == "Town"
+                        && session.room_runtime.active_dungeon_route.is_none()
+                        && services.activity_file.is_none();
+                    let outcome = crate::absolute_avatar_four::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        current,
+                        (now / 1000) as i64,
+                        session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.replies {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
                 451 => {
                     let current = current_town_owner(&session, services)?
                         && session.room_runtime.phase == "Town"
@@ -9435,6 +9619,35 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services
                             .peer_delivery_failures
                             .fetch_add(failures, Ordering::AcqRel);
+                    }
+                }
+                1924 => {
+                    let context = crate::purgatory_transfer::Context {
+                        current: current_town_owner(&session, services)?
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && session.room_runtime.siroco_chain_quest == 0,
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::purgatory_transfer::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                     }
                 }
                 1721 => {
@@ -10177,6 +10390,9 @@ mod game_pet_hatch_proof;
 #[cfg(test)]
 #[path = "game_pet_moves_proof.rs"]
 mod game_pet_moves_proof;
+#[cfg(test)]
+#[path = "game_purgatory_transfer_proof.rs"]
+mod game_purgatory_transfer_proof;
 #[cfg(test)]
 #[path = "game_purify_ordinary_proof.rs"]
 mod game_purify_ordinary_proof;

@@ -1500,39 +1500,69 @@ pub(super) fn circle(
     if session.room_runtime.phase != "Town" || !current_town_owner(session, services)? {
         return fail(writer);
     }
-    let Some(binding) = session.endpoint.chat_binding().map_err(db)? else { return fail(writer); };
-    if !session.selected.as_ref().is_some_and(|r| r.id == binding.character && r.account_id == binding.account)
-        || !services.town_presence.lock().map_err(|_| io::Error::other("town membership lock"))?.current_town_binding(&binding)
+    let Some(binding) = session.endpoint.chat_binding().map_err(db)? else {
+        return fail(writer);
+    };
+    if !session
+        .selected
+        .as_ref()
+        .is_some_and(|r| r.id == binding.character && r.account_id == binding.account)
+        || !services
+            .town_presence
+            .lock()
+            .map_err(|_| io::Error::other("town membership lock"))?
+            .current_town_binding(&binding)
     {
         return fail(writer);
     }
-    let Some(command) = app::parse_circle(body).map_err(db)? else { return fail(writer); };
-    let Some((snapshot, row, roster)) = snapshot_for(services, &binding)? else { return fail(writer); };
+    let Some(command) = app::parse_circle(body).map_err(db)? else {
+        return fail(writer);
+    };
+    let Some((snapshot, row, roster)) = snapshot_for(services, &binding)? else {
+        return fail(writer);
+    };
     let now = (now / 1000) as i64;
-    let Some(view) = app::view_for(&snapshot, &row, &roster, now).map_err(db)? else { return fail(writer); };
+    let Some(view) = app::view_for(&snapshot, &row, &roster, now).map_err(db)? else {
+        return fail(writer);
+    };
     let action = command.action;
     if action == 11 {
         send(writer, 1, 1774, &circle_action(action, 0))?;
         let runtime = online_runtime(&peers(services)?, session.guild_circles.clone());
-        let packets = crate::guild_packets::application_show(&row, &view, now, &runtime).map_err(db)?
-            .into_iter().filter(|packet| packet.opcode != 70).collect::<Vec<_>>();
+        let packets = crate::guild_packets::application_show(&row, &view, now, &runtime)
+            .map_err(db)?
+            .into_iter()
+            .filter(|packet| packet.opcode != 70)
+            .collect::<Vec<_>>();
         publish(writer, &packets)?;
         session.guild_circles = view.group["Extension"]["Circles"].clone();
         return Ok(());
     }
     let receipt = session.guild_grade_receipts.key(row.id, 1774);
     let fingerprint = session.guild_grade_receipts.circle_fingerprint(body);
-    let request = app::CircleRequest { command, receipt: &receipt, fingerprint: &fingerprint, now };
-    let tick = services.clock.monotonic_millis()?;
-    let mut result = match app::circle_change(&services.store, &snapshot, &row, &roster, request, || {
-        Ok(services.guild_circle_attempts.lock().map_err(|_| StoreError::Unavailable)?.permit(&binding.account, tick))
-    }).map_err(db)? {
-        Ok(result) => result,
-        Err(message) => {
-            send(writer, 1, 1774, &circle_action(action, 1))?;
-            return publish(writer, &feedback(&message, true).map_err(db)?);
-        }
+    let request = app::CircleRequest {
+        command,
+        receipt: &receipt,
+        fingerprint: &fingerprint,
+        now,
     };
+    let tick = services.clock.monotonic_millis()?;
+    let mut result =
+        match app::circle_change(&services.store, &snapshot, &row, &roster, request, || {
+            Ok(services
+                .guild_circle_attempts
+                .lock()
+                .map_err(|_| StoreError::Unavailable)?
+                .permit(&binding.account, tick))
+        })
+        .map_err(db)?
+        {
+            Ok(result) => result,
+            Err(message) => {
+                send(writer, 1, 1774, &circle_action(action, 1))?;
+                return publish(writer, &feedback(&message, true).map_err(db)?);
+            }
+        };
     if let Some(saved) = result.saved.take() {
         adopt(session, saved);
     }
