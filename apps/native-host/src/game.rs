@@ -32,6 +32,8 @@ use std::{
 mod account_cargo_delivery;
 #[path = "game_adventure_warm_peer.rs"]
 mod adventure_warm_peer;
+#[path = "game_expert_shop.rs"]
+mod expert_shop_delivery;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -423,6 +425,7 @@ struct Session {
     rename_replay: Option<crate::character_rename::Replay>,
     order_replay: Option<crate::character_order::Replay>,
     terranium_window: Option<crate::terranium_sale::Window>,
+    epic_catalog_receipts: crate::epic_catalog::Receipts,
 }
 impl Session {
     /// Retain the source's logical fixed-material view alongside the physical
@@ -4019,6 +4022,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         rename_replay: None,
         order_replay: None,
         terranium_window: None,
+        epic_catalog_receipts: Default::default(),
     };
     let mut command_guard = None;
     let result = (|| -> io::Result<()> {
@@ -4134,6 +4138,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 break;
             }
             session.guild_grade_receipts.observe(packet.sequence)?;
+            session.epic_catalog_receipts.observe().map_err(db)?;
             guild_application_delivery::adopt_pending(&mut session)?;
             live_activity_delivery::refresh(&mut session, services)?;
             if matches!(packet.key.opcode, 4 | 6 | 7 | 13 | 30) {
@@ -4202,7 +4207,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // The source outer dispatch rejects a retired selected owner
                 // before C393 and skin handlers. Their unselected shapes
                 // remain the responsibility of the command handlers.
-                if matches!(packet.key.opcode, 118 | 119 | 1530)
+                if matches!(packet.key.opcode, 118 | 119 | 1530 | 592)
                     || (packet.key.opcode == 17 && crate::private_chat::is_named(&packet.body))
                 {
                     // Account privacy edits are authorized only for the active
@@ -5627,6 +5632,37 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             session.selected.as_ref(),
                             19,
                             Some(request),
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
+                    if let Some(request) = crate::pet_food_moves::parse(&packet.body) {
+                        let context = crate::pet_food_moves::Context {
+                            current: current_town_owner(&session, services)?
+                                && session.room_runtime.active_dungeon_route.is_none()
+                                && session.room_runtime.siroco_chain_quest == 0,
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                            guild: (session.scene_guild, session.scene_circle),
+                        };
+                        let outcome = crate::pet_food_moves::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
                             context,
                         )
                         .map_err(db)?;
@@ -8393,6 +8429,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                17 if crate::guild::application::readonly_chat(&packet.body)
+                    .map_err(db)?
+                    .is_some() =>
+                {
+                    let command = crate::guild::application::readonly_chat(&packet.body)
+                        .map_err(db)?
+                        .expect("checked guild read-only command");
+                    guild_application_delivery::readonly_chat(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        command,
+                        now,
+                    )?;
+                }
                 17 if crate::private_chat::is_named(&packet.body) => {
                     private_chat_delivery::run(
                         &mut writer,
@@ -9369,6 +9420,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                     }
                 }
+                590..=592 => {
+                    expert_shop_delivery::handle(
+                        &mut writer,
+                        &session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                    )?;
+                }
                 236 | 240 | 603 => {
                     let context = crate::expert_machine::Context {
                         current: session.selected.as_ref().is_some_and(|row| {
@@ -9475,6 +9535,33 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.adopt_roster_snapshot(&saved.snapshot);
                     }
                     for reply in outcome.replies {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
+                780 => {
+                    let owner = current_town_owner(&session, services)?
+                        && session.room_runtime.phase == "Town"
+                        && session.room_runtime.active_dungeon_route.is_none()
+                        && !session.room_runtime.player_dead;
+                    let outcome = crate::epic_catalog::execute(
+                        &services.store,
+                        crate::epic_catalog::Scope {
+                            selected: session.selected.as_ref(),
+                            expected: session.owner_snapshot.as_ref(),
+                            ordinary_owner: owner,
+                            now: (now / 1000) as i64,
+                            sequence: packet.sequence,
+                        },
+                        &mut session.epic_catalog_receipts,
+                        &packet.body,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.saved.as_ref() {
+                        session.selected = Some(saved.character.clone());
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
                         send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                     }
                 }

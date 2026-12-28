@@ -43,6 +43,13 @@ struct Pet {
     #[serde(default, skip_serializing_if = "zero")]
     exp_hundredths: u8,
 }
+/// Source PetInventory.Write's known record shape, shared by the ordinary
+/// food relocation after its complete known-field and count checks.
+pub(crate) fn canonical_pet_rows(rows: &[Value]) -> Result<Value, StoreError> {
+    let pets: Vec<Pet> =
+        serde_json::from_value(Value::Array(rows.to_vec())).map_err(|_| invalid())?;
+    serde_json::to_value(pets).map_err(|_| invalid())
+}
 fn eggs() -> Result<&'static Vec<u32>, StoreError> {
     type Catalog = Result<Vec<u32>, StoreError>;
     static DATA: OnceLock<Catalog> = OnceLock::new();
@@ -169,11 +176,11 @@ fn allowed(state: &Value, item: i64, slot: i32) -> Result<bool, StoreError> {
         || (start..=end.min(start + 31 + stage * 8)).contains(&slot))
 }
 #[derive(Clone, Copy)]
-struct Request {
-    source: i32,
-    list: u8,
-    target: u16,
-    context: u32,
+pub(crate) struct Request {
+    pub(crate) source: i32,
+    pub(crate) list: u8,
+    pub(crate) target: u16,
+    pub(crate) context: u32,
 }
 fn request(body: &[u8]) -> Option<Request> {
     if body.len() != 10 || body[0] != 0 {
@@ -185,6 +192,82 @@ fn request(body: &[u8]) -> Option<Request> {
         target: u16::from_le_bytes([body[4], body[5]]),
         context: u32::from_le_bytes(body[6..10].try_into().ok()?),
     })
+}
+// Preserve the already delivered advanced/Journey branches. This precise
+// ordinary source card has no extra material, activity or random outcome.
+const LEGACY_FIXED_BEAD: i64 = 10006118;
+fn ordinary_target_unlocked(state: &Value, req: Request) -> bool {
+    let slot = if req.list == 3 {
+        1000
+    } else {
+        i32::from(req.target)
+    };
+    let positions = if req.list == 3 {
+        vec![slot, 26, 65562]
+    } else {
+        vec![slot]
+    };
+    [
+        "equipment_lock",
+        "inventory_locks",
+        "sort_lock",
+        "pet_inventory_locks",
+        "pet_locks",
+        "adventure_item_expiry",
+    ]
+    .iter()
+    .all(|name| {
+        state.get(*name).filter(|v| !v.is_null()).is_none_or(|v| {
+            v.as_object().is_some_and(|m| {
+                !m.keys().any(|k| {
+                    k.parse::<i32>()
+                        .ok()
+                        .is_some_and(|p| positions.contains(&p))
+                })
+            })
+        })
+    })
+}
+fn ordinary_known_rows(state: &Value) -> bool {
+    state
+        .get("pet_inventory")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| {
+            rows.iter().all(|v| {
+                v.as_object().is_some_and(|m| {
+                    m.keys().all(|k| {
+                        matches!(
+                            k.as_str(),
+                            "Slot"
+                                | "Item"
+                                | "Serial"
+                                | "Name"
+                                | "Level"
+                                | "Exp"
+                                | "Satiety"
+                                | "EnchantCard"
+                                | "EnchantStage"
+                                | "ExpHundredths"
+                        )
+                    })
+                }) && v
+                    .get("ExpHundredths")
+                    .is_none_or(|v| v.as_u64().is_some_and(|n| n < 100))
+            })
+        })
+}
+fn ordinary_known_adult(pet: &Pet) -> Result<bool, StoreError> {
+    let Some(form) =
+        dof100_domain::native_pet_form_metadata::original_pet_form_source_metadata(pet.item)
+    else {
+        return Ok(false);
+    };
+    Ok(crate::pet_moves::known_adult(pet.item)?
+        && !form.raw.egg
+        && pet.serial > 0
+        && pet.level > 0
+        && form.raw.raw_maximum_level > 0
+        && pet.level <= form.raw.raw_maximum_level)
 }
 /// Caller may dispatch any supported Journey or mod bead before this ordinary
 /// catalog. Unrecognized source never receives an ordinary mutation.
@@ -214,6 +297,26 @@ fn plan(
     if !allowed(&state, bead.1, bead.0)? || row.level < rule.minimum_level {
         return Ok(None);
     }
+    let ordinary = bead.1 == LEGACY_FIXED_BEAD;
+    if ordinary
+        && (rule.card != 10006119
+            || !rule.materials.is_empty()
+            || !rule.targets.is_empty()
+            || !ordinary_known_rows(&state)
+            || !ordinary_target_unlocked(&state, req)
+            || crate::period_inventory::classify(bead.1) != 0
+            || state
+                .get("adventure_item_expiry")
+                .filter(|v| !v.is_null())
+                .is_some_and(|v| {
+                    v.as_object()
+                        .is_none_or(|m| m.contains_key(&bead.0.to_string()))
+                })
+            || inv.iter().map(|v| v.0).collect::<BTreeSet<_>>().len() != inv.len()
+            || !(1..=i64::from(i32::MAX)).contains(&bead.2))
+    {
+        return Ok(None);
+    }
     let mut pets: Vec<Pet> = state
         .get("pet_inventory")
         .filter(|v| !v.is_null())
@@ -231,6 +334,9 @@ fn plan(
     let Some(pet) = pets.iter_mut().find(|p| p.slot == slot) else {
         return Ok(None);
     };
+    if ordinary && !ordinary_known_adult(pet)? {
+        return Ok(None);
+    }
     if eggs()?.binary_search(&pet.item).is_ok()
         || pet.enchant_card == rule.card
         || (!rule.targets.is_empty() && !rule.targets.contains(&pet.item))
@@ -289,7 +395,11 @@ fn plan(
     };
     let mut state = next.state()?;
     state["pet_inventory"] = serde_json::to_value(pets).map_err(|_| invalid())?;
-    next.state_json = state.to_string();
+    next.state_json = if ordinary {
+        crate::pet_artifact_moves::source_state(&state)?
+    } else {
+        state.to_string()
+    };
     Ok(Some(next))
 }
 /// The generic C44 stackable click opens the pet-bead selection form and
@@ -375,32 +485,51 @@ pub fn execute(
     body: &[u8],
     context: &Context<'_>,
 ) -> Result<Outcome, StoreError> {
-    let reject = || Outcome {
+    let Some(request) = request(body) else {
+        return Ok(rejected());
+    };
+    execute_request(store, selected, request, context)
+}
+fn rejected() -> Outcome {
+    Outcome {
         prepared: None,
         before: None,
         request: None,
-    };
+    }
+}
+pub(crate) fn execute_request(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    request: Request,
+    context: &Context<'_>,
+) -> Result<Outcome, StoreError> {
     let Some(row) = selected.filter(|_| context.current_owner && context.phase == "Town") else {
-        return Ok(reject());
-    };
-    let Some(request) = request(body) else {
-        return Ok(reject());
+        return Ok(rejected());
     };
     let now = context.now_ms / 1000;
-    let Some(next) = plan(row, request, now)? else {
-        return Ok(reject());
+    let ordinary = crate::tutorial_flags::inventory(&row.state()?, now)
+        .iter()
+        .any(|v| v.0 == request.source && v.1 == LEGACY_FIXED_BEAD);
+    let next = match plan(row, request, now) {
+        Ok(Some(value)) => value,
+        Ok(None) => return Ok(rejected()),
+        Err(StoreError::InvalidRecord) if ordinary => return Ok(rejected()),
+        Err(error) => return Err(error),
     };
     let snap = store.account_snapshot(&row.account_id)?;
     let Some(physical) = snap.characters.iter().find(|r| r.id == row.id) else {
-        return Ok(reject());
+        return Ok(rejected());
     };
     if physical.state_json != row.state_json {
-        return Ok(reject());
+        return Ok(rejected());
     }
-    let next = crate::selection_switch::commit_projection(&snap, physical, &next, now)?;
+    let mut next = crate::selection_switch::commit_projection(&snap, physical, &next, now)?;
+    if ordinary {
+        next.state_json = crate::pet_artifact_moves::source_state(&next.state()?)?;
+    }
     let prepared = match store.save_native_world_stage(&snap, &next, &snap.globals, true) {
         Ok(value) => value,
-        Err(StoreError::Unavailable | StoreError::RevisionConflict) => return Ok(reject()),
+        Err(StoreError::Unavailable | StoreError::RevisionConflict) => return Ok(rejected()),
         Err(e) => return Err(e),
     };
     Ok(Outcome {
@@ -490,4 +619,83 @@ where
         2,
         crate::entry_actor::detailed_actor(row, &actor, true, now)?,
     ))
+}
+
+#[cfg(test)]
+mod ordinary_fixed_raw_tests {
+    use super::*;
+    use serde_json::json;
+    fn fixture() -> CharacterRecord {
+        let pets = json!([
+            {"Slot":1000,"Item":63000,"Serial":101,"Name":"小龙","Level":3,"Exp":33,"Satiety":77,"EnchantCard":0,"EnchantStage":0,"ExpHundredths":19},
+            {"Slot":0,"Item":63002,"Serial":102,"Name":"旁宠","Level":40,"Exp":1642,"Satiety":89,"EnchantCard":0,"EnchantStage":0},
+            {"Slot":216,"Item":25,"Serial":2,"Name":"","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}
+        ]);
+        CharacterRecord {
+            id: 1,
+            account_id: "fixture".into(),
+            slot: 0,
+            name: "fixture".into(),
+            level: 100,
+            job: 0,
+            state_json: json!({
+                "pet_inventory":pets,"inventory":[[65,10006118,2]],"gold":12345
+            })
+            .to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        }
+    }
+    fn request() -> Request {
+        Request {
+            source: 65,
+            list: 3,
+            target: 26,
+            context: 0,
+        }
+    }
+    #[test]
+    fn fixed_card_changes_only_original_eligible_pet_and_one_real_bead() {
+        let row = fixture();
+        let next = plan(&row, request(), 1790000000).unwrap().unwrap();
+        assert!(next.state_json.contains("\\u5C0F\\u9F99"));
+        let old = row.state().unwrap();
+        let checked = next.state().unwrap();
+        let mut expected = old["pet_inventory"].clone();
+        expected[0]["EnchantCard"] = json!(10006119);
+        expected[0]["EnchantStage"] = json!(0);
+        assert_eq!(checked["pet_inventory"], expected);
+        assert_eq!(checked["inventory"], json!([[65, 10006118, 1]]));
+        assert_eq!(checked["gold"], old["gold"]);
+        assert!(plan(&next, request(), 1790000000).unwrap().is_none());
+    }
+    #[test]
+    fn unknown_original_pet_fields_and_target_locks_never_rewrite() {
+        let row = fixture();
+        for (slot, key, value) in [
+            (0, "Item", json!(4294967294u32)),
+            (0, "Serial", json!(0)),
+            (0, "Expiry", json!(1)),
+            (1, "Unknown", json!("future")),
+        ] {
+            let mut modified = row.clone();
+            let mut state = row.state().unwrap();
+            state["pet_inventory"][slot][key] = value;
+            modified.state_json = state.to_string();
+            assert!(plan(&modified, request(), 1790000000).unwrap().is_none());
+        }
+        for field in [
+            "inventory_locks",
+            "pet_inventory_locks",
+            "equipment_lock",
+            "adventure_item_expiry",
+        ] {
+            let mut modified = row.clone();
+            let mut state = row.state().unwrap();
+            state[field] = json!({"1000":true});
+            modified.state_json = state.to_string();
+            assert!(plan(&modified, request(), 1790000000).unwrap().is_none());
+        }
+        assert_eq!(row, fixture());
+    }
 }

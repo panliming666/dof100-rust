@@ -1036,6 +1036,27 @@ pub(crate) fn management_notice(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ReadOnlyChat {
+    Members,
+    Status,
+}
+pub(crate) fn readonly_chat(body: &[u8]) -> Result<Option<ReadOnlyChat>, StoreError> {
+    if body.len() < 11 || !matches!(body[0], 2 | 3) {
+        return Ok(None);
+    }
+    let mut at = 7;
+    let Some(line) = read_text(body, &mut at, 154)?.filter(|_| at == body.len()) else {
+        return Ok(None);
+    };
+    let command = line.trim().split(' ').next().unwrap_or_default();
+    Ok(match command {
+        "公会成员" => Some(ReadOnlyChat::Members),
+        "公会信息" => Some(ReadOnlyChat::Status),
+        _ => None,
+    })
+}
+
 pub(crate) struct MemberPanel {
     pub view: GuildView,
     pub members: Vec<Value>,
@@ -1061,6 +1082,78 @@ pub(crate) fn member_panel(
         .map(|r| member(&book, r, now))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Some(MemberPanel { view, members }))
+}
+
+pub(crate) fn member_chat_lines(panel: &MemberPanel) -> Result<Vec<String>, StoreError> {
+    if panel.members.len() != panel.view.members.len() || panel.members.len() > 300 {
+        return Err(invalid());
+    }
+    panel
+        .view
+        .members
+        .iter()
+        .zip(&panel.members)
+        .map(|(row, member)| {
+            let title = if row.id == panel.view.leader.id {
+                "会长"
+            } else {
+                "会员"
+            };
+            Ok(format!(
+                "{title} {}，{} 级，本周贡献 {}。{}",
+                row.name,
+                row.level,
+                n(member, "Points")?,
+                s(member, "Memo")?
+            ))
+        })
+        .collect()
+}
+
+// Source Status is a projection of existing current guild and requester
+// fields. No inventory mutations, rewards, or other account holdings.
+pub(crate) fn guild_status_chat(
+    view: &GuildView,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<Result<String, &'static str>, StoreError> {
+    let m = &view.self_member;
+    let g = &view.group;
+    let (day, week, month) = period(now)?;
+    if n(m, "Week")? > week
+        || n(m, "Month")? > month
+        || n(m, "Login")? > day
+        || n(m, "Speech")? > day
+    {
+        return Ok(Err("请检查本机日期。"));
+    }
+    let tier = usize::try_from(n(g, "Tier")?).map_err(|_| invalid())?;
+    let title = ["", "初级", "中级", "高级", "守护之翼", "征服之翼"]
+        .get(tier)
+        .ok_or_else(invalid)?;
+    let xp = n(g, "Xp")?;
+    let level = (tier * 10).min(
+        1 + crate::guild_packets::GOALS
+            .iter()
+            .filter(|goal| xp >= **goal)
+            .count(),
+    );
+    let coins = crate::inventory::rows(&row.state()?)?
+        .iter()
+        .filter(|(_, item, _)| *item == 490011648)
+        .fold(0i64, |sum, (_, _, count)| sum.saturating_add(*count))
+        .clamp(0, i64::from(i32::MAX));
+    Ok(Ok(format!(
+        "{} · {title} {level} 级，{} 人，会长 {}。经验 {xp}，资金 {}，晶体 {}。本周 {}，本月 {}/1100，待领硬币 {}，持有 {coins}。",
+        s(g, "Name")?,
+        view.members.len(),
+        view.leader.name,
+        n(g, "Funds")?,
+        n(g, "Crystals")?,
+        n(m, "Points")?,
+        n(m, "Monthly")?,
+        n(m, "Due")?
+    )))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1714,4 +1807,41 @@ pub(crate) fn circle_change(
         guild: guild_id,
         previous_circles,
     }))
+}
+
+#[cfg(test)]
+mod readonly_chat_tests {
+    use super::*;
+
+    fn request(mode: u8, text: &str) -> Vec<u8> {
+        let data = codec().unwrap().encode_text(text).unwrap();
+        let mut body = vec![mode, 0, 0, 0, 0, 0, 0];
+        body.extend((data.len() as u32).to_le_bytes());
+        body.extend(data);
+        body
+    }
+
+    #[test]
+    fn guild_readonly_chat_source_shape_and_reserved_fallback() {
+        assert!(matches!(
+            readonly_chat(&request(2, "公会成员")).unwrap(),
+            Some(ReadOnlyChat::Members)
+        ));
+        assert!(matches!(
+            readonly_chat(&request(3, "公会信息  不使用参数")).unwrap(),
+            Some(ReadOnlyChat::Status)
+        ));
+        assert!(readonly_chat(&request(0, "公会成员")).unwrap().is_none());
+        assert!(readonly_chat(&request(6, "公会信息")).unwrap().is_none());
+        assert!(readonly_chat(&request(2, "公会领奖")).unwrap().is_none());
+        let mut padded = request(2, "公会成员");
+        padded.push(0);
+        assert!(readonly_chat(&padded).unwrap().is_none());
+        assert!(
+            crate::private_chat::public_request(&padded)
+                .unwrap()
+                .unwrap()
+                .reserved_command
+        );
+    }
 }

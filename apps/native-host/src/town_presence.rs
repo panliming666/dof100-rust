@@ -46,9 +46,84 @@ impl Member {
     }
 }
 
+/// Public source stall notice only: never a service, fee or private
+/// profession record. Zero fee is the only supported self-owned scope.
+#[derive(Clone, Copy)]
+pub(crate) struct ExpertShop {
+    pub grade: u8,
+    pub town: u32,
+    pub area: u32,
+    pub x: u16,
+    pub y: u16,
+}
+impl ExpertShop {
+    pub(crate) fn notice(self, actor: u16) -> Vec<u8> {
+        let mut body = vec![0];
+        body.extend(actor.to_le_bytes());
+        body.extend(1u32.to_le_bytes());
+        body.push(self.grade);
+        body.extend(self.town.to_le_bytes());
+        body.extend(self.area.to_le_bytes());
+        body.extend(self.x.to_le_bytes());
+        body.extend(self.y.to_le_bytes());
+        body.extend(0u32.to_le_bytes());
+        body.push(0);
+        body
+    }
+}
+// A generation alone is scoped to its originating endpoint. Two distinct
+// endpoints can hold otherwise equal binding values, so retain both proofs.
+struct ExpertOwner<B, E> {
+    binding: B,
+    endpoint: Arc<E>,
+}
+impl<B: PartialEq, E> ExpertOwner<B, E> {
+    fn same_endpoint(&self, endpoint: &Arc<E>) -> bool {
+        Arc::ptr_eq(&self.endpoint, endpoint)
+    }
+    fn matches(&self, binding: &B, endpoint: &Arc<E>) -> bool {
+        &self.binding == binding && self.same_endpoint(endpoint)
+    }
+}
+struct ExpertStall {
+    owner: ExpertOwner<OwnerBinding, PeerEndpoint>,
+    shop: ExpertShop,
+}
+impl ExpertStall {
+    fn current_for(&self, member: &Member) -> bool {
+        member.current()
+            && self.owner.matches(&member.binding, &member.endpoint)
+            && member.town == self.shop.town
+            && member.area == self.shop.area
+    }
+}
+#[cfg(test)]
+#[test]
+fn expert_stall_endpoint_identity_is_not_reusable() {
+    // No transport or external state: even otherwise equivalent generation
+    // values cannot make a newly allocated endpoint the original owner.
+    let old = Arc::new(42u8);
+    let replacement = Arc::new(42u8);
+    let original = ExpertOwner {
+        binding: (7u16, 1u64),
+        endpoint: old.clone(),
+    };
+    let new = ExpertOwner {
+        binding: (7u16, 1u64),
+        endpoint: replacement.clone(),
+    };
+    assert!(original.matches(&(7, 1), &old));
+    assert!(!original.matches(&(7, 1), &replacement));
+    assert!(!original.matches(&(7, 2), &old));
+    // A delayed cleanup of the old endpoint has no authority over the new.
+    assert!(!new.same_endpoint(&old));
+    assert!(new.matches(&(7, 1), &replacement));
+}
+
 #[derive(Default)]
 pub(crate) struct TownPresence {
     members: BTreeMap<u32, Member>,
+    expert_stalls: BTreeMap<u32, ExpertStall>,
     views: BTreeMap<u32, View>,
     invitations: BTreeMap<u16, Invitation>,
     parties: OrdinaryParties,
@@ -251,6 +326,125 @@ impl TownPresence {
             return None;
         }
         Some((peer, target.binding.clone()))
+    }
+
+    pub(crate) fn expert_owner_current(
+        &self,
+        peer: u32,
+        endpoint: &Arc<PeerEndpoint>,
+        binding: &OwnerBinding,
+        town: u32,
+        area: u32,
+    ) -> bool {
+        self.members.get(&peer).is_some_and(|member| {
+            member.current()
+                && &member.binding == binding
+                && Arc::ptr_eq(&member.endpoint, endpoint)
+                && member.town == town
+                && member.area == area
+        })
+    }
+
+    pub(crate) fn expert_current_shop(
+        &self,
+        peer: u32,
+        endpoint: &Arc<PeerEndpoint>,
+        binding: &OwnerBinding,
+    ) -> Option<ExpertShop> {
+        let member = self.members.get(&peer)?;
+        let stall = self.expert_stalls.get(&peer)?;
+        (stall.owner.matches(binding, endpoint) && stall.current_for(member)).then_some(stall.shop)
+    }
+
+    pub(crate) fn expert_open(
+        &mut self,
+        peer: u32,
+        endpoint: &Arc<PeerEndpoint>,
+        binding: &OwnerBinding,
+        shop: ExpertShop,
+    ) -> io::Result<u32> {
+        if !self.expert_owner_current(peer, endpoint, binding, shop.town, shop.area) {
+            return Err(io::Error::other("expert stall owner changed"));
+        }
+        self.expert_stalls.insert(
+            peer,
+            ExpertStall {
+                owner: ExpertOwner {
+                    binding: binding.clone(),
+                    endpoint: Arc::clone(endpoint),
+                },
+                shop,
+            },
+        );
+        self.expert_broadcast(
+            peer,
+            endpoint,
+            binding,
+            525,
+            &shop.notice(binding.character),
+        )
+    }
+
+    pub(crate) fn expert_remove(
+        &mut self,
+        peer: u32,
+        endpoint: &Arc<PeerEndpoint>,
+        binding: &OwnerBinding,
+    ) -> bool {
+        if self.expert_current_shop(peer, endpoint, binding).is_none() {
+            return false;
+        }
+        self.expert_stalls.remove(&peer);
+        true
+    }
+
+    pub(crate) fn expert_broadcast(
+        &self,
+        peer: u32,
+        endpoint: &Arc<PeerEndpoint>,
+        binding: &OwnerBinding,
+        opcode: u16,
+        body: &[u8],
+    ) -> io::Result<u32> {
+        let Some(origin) = self
+            .members
+            .get(&peer)
+            .filter(|m| m.current() && &m.binding == binding && Arc::ptr_eq(&m.endpoint, endpoint))
+        else {
+            return Ok(0);
+        };
+        let mut failures = 0;
+        for (&target_peer, target) in &self.members {
+            if !target.current() || !origin.shares(target) {
+                continue;
+            }
+            // Only an actually published same-town actor may acquire a
+            // public stall notice. New views receive it during actor replay.
+            if !self.views.get(&target_peer).is_some_and(|view| {
+                view.owner == target.binding
+                    && view.town == target.town
+                    && view.area == target.area
+                    && view.peers.contains(&binding.character)
+            }) {
+                continue;
+            }
+            if let Err(error) = target.send(opcode, body) {
+                if target.endpoint.writer.retired() {
+                    failures += 1;
+                } else {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(failures)
+    }
+
+    fn prune_expert_stalls(&mut self) {
+        self.expert_stalls.retain(|peer, stall| {
+            self.members
+                .get(peer)
+                .is_some_and(|member| stall.current_for(member))
+        });
     }
 
     pub(crate) fn current_town_binding(&self, binding: &OwnerBinding) -> bool {
@@ -818,6 +1012,7 @@ impl TownPresence {
         });
         self.members
             .retain(|id, m| m.current() && online.get(&m.binding.character) == Some(id));
+        self.prune_expert_stalls();
         // Views are disposable, owner-bound projections. Keep the still-current
         // owner's peer history for the next differential scene refresh, but do
         // not retain a view belonging to a departed or replaced owner.
@@ -932,6 +1127,13 @@ impl TownPresence {
             return false;
         }
         self.members.remove(&source);
+        if self
+            .expert_stalls
+            .get(&source)
+            .is_some_and(|stall| stall.owner.same_endpoint(endpoint))
+        {
+            self.expert_stalls.remove(&source);
+        }
         self.views.remove(&source);
         true
     }
@@ -953,6 +1155,7 @@ impl TownPresence {
             self.remove_source_view(source, endpoint)
         };
         self.members.retain(|_, member| member.current());
+        self.prune_expert_stalls();
         self.views.retain(|id, _| self.members.contains_key(id));
         let mut failures = self.prune_parties(store, now)?;
         let mut actors_cache = BTreeMap::new();
@@ -999,6 +1202,15 @@ impl TownPresence {
                         .map_err(|error| io::Error::other(*error))?;
                     for packet in packets {
                         target.send(2, packet)?;
+                    }
+                    // Same public town replay only; the original opening
+                    // snapshot is bound to the current owner generation.
+                    if let Some(stall) = self
+                        .expert_stalls
+                        .values()
+                        .find(|stall| stall.current_for(peer))
+                    {
+                        target.send(525, &stall.shop.notice(peer.binding.character))?;
                     }
                 }
                 if (reload || known != ids) && (!ids.is_empty() || !known.is_empty()) {

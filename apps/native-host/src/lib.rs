@@ -48,6 +48,7 @@ pub mod entry_actor;
 pub mod entry_dungeons;
 pub mod entry_selection;
 pub mod entry_static;
+pub(crate) mod epic_catalog;
 mod equipment_repair;
 pub mod event_skill;
 mod expert_enchant;
@@ -64,6 +65,8 @@ mod game_emblem_ordinary_proof;
 mod game_medal_gem_ordinary_proof;
 #[cfg(test)]
 mod game_medal_moves_ordinary_proof;
+#[cfg(test)]
+mod game_ordinary_pet_items_proof;
 #[cfg(test)]
 mod game_pet_artifact_ordinary_proof;
 pub mod guild;
@@ -114,6 +117,7 @@ pub mod personal_cargo_sort;
 mod pet_artifact_moves;
 pub mod pet_bead;
 mod pet_feed;
+mod pet_food_moves;
 mod pet_hatch;
 pub mod pet_inventory;
 mod pet_moves;

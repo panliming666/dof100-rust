@@ -42,9 +42,9 @@ void Account(string account){
 foreach(var account in new[]{"panel_owner","panel_member","panel_other","panel_guest","panel_bulk0","panel_bulk1","panel_bulk2","panel_bulk3"})Account(account);
 var owner=Create("panel_owner","PanelOwner",0);
 var member=Create("panel_member","PanelMember",0,1,0);
-rows.Add(member);rows.Add(Create("panel_owner","PanelAlt",1));
+rows.Add(member);var alt=Create("panel_owner","PanelAlt",1);rows.Add(alt);
 for(int i=0;i<4;i++)for(int j=0;j<16;j++)rows.Add(Create("panel_bulk"+i,"Panel"+i+j.ToString("00"),j,0,0));
-var other=Create("panel_other","PanelOther",0);_=Create("panel_guest","PanelGuest",0);
+var other=Create("panel_other","PanelOther",0);var guest=Create("panel_guest","PanelGuest",0);
 Physical Capture()
 {
     using var sql=new MySqlConnection(connection);sql.Open();
@@ -85,8 +85,21 @@ object Panel(CharRow row,bool memberOnline){
     };
 }
 var online=Panel(owner,true);var memberPanel=Panel(member,true);var offline=Panel(owner,false);
+// Exercise the actual source Status action (read-only) and exact source
+// GuildChatAsync member text using only synthetic current guild records.
+byte[] Text(string value)=>System.Text.Encoding.GetEncoding(54936).GetBytes(value);
+object ChatView(CharRow row,bool altOnline=false){
+    var current=Current(row);var view=store.GuildFor(current,now);
+    var status=store.GuildDo(current,GuildAction.Status,now);
+    if(status.Ok!=(view!=null))throw new InvalidDataException("Source status authorization mismatch");
+    (byte Group,byte Channel)? Presence(int id)=>id==member.Id||id==other.Id||(!altOnline&&id==owner.Id)||(altOnline&&id==alt.Id)?((byte)99,(byte)14):null;
+    var lines=view==null?new[]{"请先加入公会。"}:view.Members.Select(m=>$"{(m.Row.Id==view.Group.Leader?"会长":"会员")} {m.Row.Name}，{m.Row.Level} 级，本周贡献 {m.Member.Points}。{m.Member.Memo}").ToArray();
+    return new{Status=Text(status.Message),Members=lines.Select(Text).ToArray(),
+        Info=view==null?null:Packets.GuildInfo(view,99,Presence)};
+}
+var chatViews=new Dictionary<string,object>{{"Owner",ChatView(owner)},{"Member",ChatView(member)},{"Other",ChatView(other)},{"Guest",ChatView(guest)},{"Alt",ChatView(alt,true)}};
 var after=Capture();
 if(initial.Revision!=after.Revision||initial.Globals!=after.Globals||!initial.Accounts.SequenceEqual(after.Accounts)||!initial.Characters.SequenceEqual(after.Characters))throw new InvalidDataException("Panel modified source persistence");
-File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=now.ToUnixTimeSeconds(),Guild=1,Other=2,Online=online,Member=memberPanel,Offline=offline},new JsonSerializerOptions{WriteIndented=true}));
-Console.WriteLine("GUILD_PANEL_SOURCE_PASS members="+(rows.Count+1)+" pages=2");
+File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=now.ToUnixTimeSeconds(),Guild=1,Other=2,Online=online,Member=memberPanel,Offline=offline,ChatViews=chatViews},new JsonSerializerOptions{WriteIndented=true}));
+Console.WriteLine("GUILD_PANEL_SOURCE_PASS members="+(rows.Count+1)+" pages=2 chat_views="+chatViews.Count);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters);

@@ -468,6 +468,9 @@ fn actual_csharp_daily_precommand_transport_failure_retains_saved_role() {
     );
 }
 
+#[path = "support/synthetic_fixture.rs"]
+mod synthetic_fixture;
+
 #[path = "support/daily_quest_reset.rs"]
 mod daily_quest_reset;
 

@@ -17,7 +17,7 @@ fn invalid() -> StoreError {
 // The source PetInventory.Write uses the original JSON encoder. Preserve
 // the existing Unicode data, including the pet's name, as uppercase UTF-16
 // JSON escapes rather than changing the physical stored string.
-fn source_state(state: &Value) -> Result<String, StoreError> {
+pub(crate) fn source_state(state: &Value) -> Result<String, StoreError> {
     let raw = state.to_string();
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
