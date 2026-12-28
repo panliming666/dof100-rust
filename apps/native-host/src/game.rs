@@ -5353,7 +5353,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .map_err(db)?;
                         send(&mut writer, 1, 33, &crate::quest_arrival::ack())?;
                         let active = crate::quest_arrival::active(
-                            session.owner_snapshot.as_ref().expect("C33 committed snapshot"),
+                            session
+                                .owner_snapshot
+                                .as_ref()
+                                .expect("C33 committed snapshot"),
                             session.selected.as_ref().expect("C33 committed role"),
                             (now / 1000) as i64,
                         )

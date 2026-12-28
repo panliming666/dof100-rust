@@ -6,7 +6,8 @@ use crate::{
     room_loading::RoomRuntime,
     selection_session::RequestedRoster,
     store::{
-        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand, StoreError,
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
     },
 };
 use serde_json::{Value, json};

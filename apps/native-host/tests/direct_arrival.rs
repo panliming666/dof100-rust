@@ -385,8 +385,8 @@ fn source_direct_arrival() {
                     );
                 }
                 33 => {
-                    let actual_delta = after["Revision"].as_i64().unwrap()
-                        - before["Revision"].as_i64().unwrap();
+                    let actual_delta =
+                        after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap();
                     let source_delta = e["After"]["Revision"].as_i64().unwrap()
                         - e["Before"]["Revision"].as_i64().unwrap();
                     assert_eq!(actual_delta, source_delta, "{label} {name} revision");
