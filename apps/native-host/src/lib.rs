@@ -23,6 +23,7 @@ pub mod challenges;
 pub mod character_options;
 pub(crate) mod character_rename;
 pub mod closed_market;
+mod collect_box;
 pub mod completion_projection;
 pub mod craft;
 pub mod daily_fatigue;

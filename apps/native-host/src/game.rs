@@ -676,16 +676,21 @@ fn complete_entry_quest_sync(
         send(writer, 0, 21, view.available_quest21())?;
         send(writer, 0, 1370, &u32::from(row.level).to_le_bytes())?;
         session.entry_quest_pending = false;
-        // Source RestoreCollectBoxes sends all twelve grids after
-        // task sync, with the selected default theme (12) last.
-        // Pristine admission has no personal/shared box entries.
-        for group in 1..=12 {
-            send(
-                writer,
-                0,
-                1018,
-                &[group, u8::from(group == 12), 0, 0, 0, 0, 1, 0],
-            )?;
+        // Restore all twelve source views, selected theme last.
+        if let Some(view) = crate::collect_box::BoxView::read(row, &snapshot.globals).map_err(db)? {
+            for body in view.restore() {
+                send(writer, 0, 1018, &body)?;
+            }
+        } else {
+            for short in [false, true] {
+                send(
+                    writer,
+                    0,
+                    488,
+                    &crate::town_entry::activity_body("收集箱记录需要核对，已保留原物品。", short)
+                        .map_err(db)?,
+                )?;
+            }
         }
     }
     Ok(())
@@ -5818,6 +5823,44 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         })?;
                     }
                 }
+                1015..=1018 => {
+                    let current = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    let context = crate::collect_box::Context {
+                        current,
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|r| session.roster_authority.get(&r.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::collect_box::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        packet.key.opcode,
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(prepared) = &outcome.prepared {
+                        session.selected = Some(prepared.character.clone());
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.adopt_roster_snapshot(&prepared.snapshot);
+                    }
+                    crate::collect_box::publish(
+                        outcome,
+                        packet.key.opcode,
+                        (now / 1000) as i64,
+                        |class, opcode, body| {
+                            send(&mut writer, class, opcode, body)
+                                .map_err(|_| StoreError::Unavailable)
+                        },
+                    )
+                    .map_err(db)?;
+                }
                 507 if crate::instant_emotes::is_voucher_request(&packet.body) => {
                     if let Some(row) = session
                         .selected
@@ -7016,6 +7059,9 @@ mod game_bag_delete_proof;
 #[path = "game_event_skill_proof.rs"]
 mod game_event_skill_proof;
 
+#[cfg(test)]
+#[path = "game_collect_box_proof.rs"]
+mod game_collect_box_proof;
 #[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;
