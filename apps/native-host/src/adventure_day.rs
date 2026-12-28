@@ -161,6 +161,94 @@ fn arad_packets(
     Ok(packets)
 }
 
+/// The warm, already initialized owner UI only. A source C1395 can also
+/// flush mail, refresh login/challenges, initialize and advance Arad, or
+/// claim an award. Those paths are deliberately not admitted here.
+pub fn warm_owner_overview(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    cache: &AdventureSession,
+    now: i64,
+) -> Result<Option<Vec<EntryPacket>>, StoreError> {
+    let today = crate::journey::service_day(now)?;
+    let Some(physical) = snapshot.characters.iter().find(|r| r.id == row.id) else {
+        return Ok(None);
+    };
+    if row.account_id != snapshot.account.id
+        || physical.account_id != row.account_id
+        || physical.level != row.level
+        || cache.owner != row.id
+        || cache.day != today
+        || !crate::ordinary3_card_session::selected_matches_current(snapshot, row)?
+    {
+        return Ok(None);
+    }
+    // Source checks these raw queue names before opening the page. Also reject
+    // their parsed presence, so escaped legacy keys cannot bypass the guard.
+    for key in [
+        "pending_arad_conquest_mail",
+        "pending_adventure_weekly_mail",
+        "pending_title_section_mail",
+    ] {
+        if physical.state_json.contains(key)
+            || row.state_json.contains(key)
+            || physical.state()?.get(key).is_some()
+            || row.state()?.get(key).is_some()
+        {
+            return Ok(None);
+        }
+    }
+    let Some(previous) = account(snapshot) else {
+        return Ok(None);
+    };
+    let data = normalized_account(Some(previous), now)?;
+    if data["LoginDay"].as_i64() != Some(i64::from(today)) {
+        return Ok(None);
+    }
+    let arad = AradAccountState::read_native(data["AradState"].as_str())?;
+    // Campaign day is the source's separate Unix service-day index. Verify
+    // both periods before running its pure planner, which would otherwise draw.
+    let campaign_day =
+        i32::try_from(now.checked_add(7200).ok_or(StoreError::InvalidRecord)? / 86400)
+            .map_err(|_| StoreError::InvalidRecord)?;
+    if arad.campaign.day != campaign_day
+        || arad.campaign.week != campaign_day / 7
+        || !arad.campaign.runs.is_empty()
+        || arad.campaign.rest_until.values().any(|&end| end > 0)
+        || arad_globals(snapshot, now, None)? != snapshot.globals
+    {
+        return Ok(None);
+    }
+    let catalog = ChallengeCatalog::pinned()?;
+    let plan = catalog.refresh_roster(snapshot, now, AradCatalog::pinned()?)?;
+    if plan.changed || catalog.has_unclaimed_completed(&plan.account)? {
+        return Ok(None);
+    }
+    let challenge = catalog.notification1763(&data, false)?;
+    let next = AdventureSession::from_snapshot(snapshot, row.id, now)?;
+    if next.progress != cache.progress
+        || next.challenges != cache.challenges
+        || next.mastery_level != cache.mastery_level
+        || next.last_mastery_experience != cache.last_mastery_experience
+        || challenge != cache.challenges
+    {
+        return Ok(None);
+    }
+    let mut packets = arad_packets(snapshot, now)?;
+    // opening:true replaces the complete owner challenge page even if no
+    // challenge changed. The unchanged HUD means no extra material or level
+    // publication; reply:true opens the actual client panel.
+    packets.push(packet(1763, challenge));
+    let profile = NativeAdventureProfile::from_snapshot(snapshot, now)?;
+    packets.push(EntryPacket {
+        class: 1,
+        opcode: 1395,
+        body: profile.info_body(row.id, true)?,
+        compressed: false,
+    });
+    Ok(Some(packets))
+}
+
 /// Source NoteAdventureLogin, complete favor list, PublishAdventure
 /// and InitializeArad are separate persistence/publication stages. A failed
 /// send or SQL write retains exactly the successfully committed prefix.
