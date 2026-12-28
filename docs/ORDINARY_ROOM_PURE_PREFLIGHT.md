@@ -21,3 +21,18 @@ ORDINARY_ROOM_PREFLIGHT="$summary" cargo +1.88.0 test --locked --offline --manif
 ```
 
 仅明确执行该纯预检；不得因此运行旧全集或宣称任一 PRD 完整交付。摘要保存在当前本机私有临时文件，退出清理；不要上传原始目录或诊断工件。
+
+## 普通房间显示缓存预检
+
+独立第二模式调用固定源原有的纯内存显示转换，并以原函数产生的待加载标记构造六类合成缓存输入：首次、未确认重复、已确认、已确认重复、同格错图缓存、其他格缓存。没有真实角色或账号，未调用入场、确认加载的生产请求、战斗、资格判断或资产逻辑；缓存输入只存在于本地测试对象中，不是游戏进度证明。
+
+原 C# 与 Rust 分别调用各自已有显示转换，逐图每种情况仅输出观察次数、返回内容未变次数、存在待确认标记次数、标记与当前显示单元匹配次数四个聚合整数。内部显示内容从实际源函数产生，只用于内存比较，不输出原始包、长度、坐标、具体地图或怪物。聚合一致不代表逐帧或完整加载闭环通过；实际差异应保留，不能通过制造资格或修改生产规则迎合预检。
+
+使用前节的同一已验证 C# 工作副本及已构建工具，在私有临时文件流程中将最后两条命令替换为：
+
+```sh
+dotnet tools/csharp-ordinary-room-preflight/bin/Debug/net10.0/CN100.FullFeatureRegression.dll --visit-summary > "$summary"
+ORDINARY_ROOM_VISIT_PREFLIGHT="$summary" cargo +1.88.0 test --locked --offline --manifest-path apps/native-host/Cargo.toml --lib ordinary3_room::pure_visit_preflight::csharp_fixed_ordinary_visits -- --ignored --exact
+```
+
+只执行明确指定的测试；该工具不是新的游戏功能，也不触发 CI。

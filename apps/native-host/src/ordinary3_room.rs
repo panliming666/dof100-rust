@@ -523,3 +523,159 @@ mod pure_preflight {
         );
     }
 }
+
+#[cfg(test)]
+mod pure_visit_preflight {
+    use super::*;
+
+    const SOURCE: &str = "68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+    const ROUTES: [u32; 16] = [
+        3, 5, 6, 7, 8, 9, 1000, 101, 102, 103, 104, 190, 191, 192, 193, 194,
+    ];
+    const CASES: [&str; 6] = [
+        "initial",
+        "unconfirmed",
+        "confirmed",
+        "confirmedRepeat",
+        "mismatchedCache",
+        "otherCellCache",
+    ];
+    const COUNTS: [&str; 4] = ["observations", "unchanged", "pending", "pendingMatches"];
+
+    fn record(
+        counters: &mut [usize; 4],
+        original: &[u8],
+        result: &[u8],
+        runtime: &RoomRuntime,
+        pending: [u32; 3],
+    ) {
+        counters[0] += 1;
+        counters[1] += usize::from(original == result);
+        counters[2] += usize::from(runtime.pending_room.is_some());
+        counters[3] += usize::from(runtime.pending_room == Some(pending));
+    }
+
+    #[test]
+    #[ignore = "requires an explicit local visit summary from the fixed C# source"]
+    fn csharp_fixed_ordinary_visits() {
+        let path = std::env::var_os("ORDINARY_ROOM_VISIT_PREFLIGHT")
+            .expect("explicit local C# visit summary required");
+        let data = std::fs::read(path).expect("cannot read local visit summary");
+        assert!(
+            data.len() < 32_768,
+            "summary must contain aggregate counts only"
+        );
+        let source: Value = serde_json::from_slice(&data).expect("invalid visit summary JSON");
+        assert_eq!(source["schema"].as_u64(), Some(1), "summary schema");
+        assert!(
+            source["mode"].as_str() == Some("ordinaryVisit"),
+            "visit summary mode"
+        );
+        assert!(
+            source["sourceCommit"].as_str() == Some(SOURCE),
+            "source revision"
+        );
+        let rows = source["routes"].as_array().expect("missing route summary");
+        assert_eq!(rows.len(), ROUTES.len(), "fixed route count");
+
+        for (&dungeon, expected) in ROUTES.iter().zip(rows) {
+            assert_eq!(
+                expected["route"].as_u64(),
+                Some(u64::from(dungeon)),
+                "fixed route"
+            );
+            assert_eq!(
+                expected.as_object().map(|row| row.len()),
+                Some(2),
+                "aggregate route"
+            );
+            assert!(crate::ordinary_catalog::native_ordinary(dungeon));
+            let (cells, _) = base_catalog(dungeon).expect("registered base catalog");
+            assert!(!cells.is_empty(), "empty registered route {dungeon}");
+            let mut totals = [[0usize; 4]; 6];
+
+            for cell in cells {
+                let display = filtered(dungeon, cell.id, None).expect("base room display");
+                let empty = RoomRuntime {
+                    dungeon_id: dungeon,
+                    map_id: cell.id,
+                    ..RoomRuntime::default()
+                };
+                let mut current = empty.clone();
+                let initial = visit(&mut current, display.clone());
+                let pending = current
+                    .pending_room
+                    .expect("initial ordinary display has no pending cell");
+                assert!(pending[2] == cell.id, "ordinary display pending room");
+                record(&mut totals[0], &display, &initial, &current, pending);
+
+                let again = visit(&mut current, display.clone());
+                record(&mut totals[1], &display, &again, &current, pending);
+
+                // These are synthetic display-cache inputs only, not an actual
+                // load confirmation, gameplay run, or authorized role.
+                current.loaded_rooms.push(pending);
+                let confirmed = visit(&mut current, display.clone());
+                record(&mut totals[2], &display, &confirmed, &current, pending);
+                let repeated = visit(&mut current, display.clone());
+                record(&mut totals[3], &display, &repeated, &current, pending);
+
+                let other_room = cells
+                    .iter()
+                    .find(|candidate| candidate.id != cell.id)
+                    .expect("registered alternate room");
+                let mut wrong = empty.clone();
+                wrong
+                    .loaded_rooms
+                    .push([pending[0], pending[1], other_room.id]);
+                let mismatched = visit(&mut wrong, display.clone());
+                record(&mut totals[4], &display, &mismatched, &wrong, pending);
+
+                let elsewhere = cells
+                    .iter()
+                    .find(|candidate| {
+                        (u32::from(candidate.x), u32::from(candidate.y)) != (pending[0], pending[1])
+                    })
+                    .expect("registered alternate coordinate");
+                let mut other = empty;
+                other.loaded_rooms.push([
+                    u32::from(elsewhere.x),
+                    u32::from(elsewhere.y),
+                    elsewhere.id,
+                ]);
+                let unrelated = visit(&mut other, display.clone());
+                record(&mut totals[5], &display, &unrelated, &other, pending);
+            }
+
+            let cases = expected["cases"].as_array().expect("missing visit cases");
+            assert_eq!(cases.len(), CASES.len(), "fixed visit cases");
+            for (index, ((&name, actual), original)) in
+                CASES.iter().zip(totals).zip(cases).enumerate()
+            {
+                assert_eq!(
+                    original.as_object().map(|row| row.len()),
+                    Some(5),
+                    "aggregate case"
+                );
+                assert!(
+                    original["case"].as_str() == Some(name),
+                    "fixed visit case order"
+                );
+                for (field, value) in COUNTS.iter().zip(actual) {
+                    let source_count = original[*field].as_u64().expect("invalid aggregate count");
+                    assert_eq!(
+                        u64::try_from(value).expect("aggregate count width"),
+                        source_count,
+                        "source visit aggregate differs for route {dungeon}, case {index}, field {field}"
+                    );
+                }
+            }
+        }
+        println!(
+            "ORDINARY_ROOM_VISIT_PREFLIGHT_PASS routes={} cases={} fields={}",
+            ROUTES.len(),
+            CASES.len(),
+            COUNTS.len()
+        );
+    }
+}
