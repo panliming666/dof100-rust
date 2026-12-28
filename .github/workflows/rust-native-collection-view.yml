@@ -1,0 +1,163 @@
+name: Native ordinary own collection N561 source parity
+
+on:
+  push:
+    branches: ['ci/collection-view-*', 'integration/prd-*-candidate-*']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-collection-view-oracle/**'
+      - 'crates/domain/**'
+      - 'crates/wire/**'
+      - '.github/workflows/rust-native-collection-view.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-collection-view-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+
+jobs:
+  actual-fallback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify pinned revisions and format and lint the actual Rust target
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/collection-view
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git rev-parse HEAD > artifacts/collection-view/rust-commit.txt
+          git -C .csharp-reference rev-parse HEAD > artifacts/collection-view/source-commit.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test collection_view --locked --offline -- -D warnings
+      - name: Execute original CSharp TCP and isolated MySQL, then Rust native TCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/artifacts/collection-view"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-collection-view-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for index in 1 2 3; do
+              for database in "dnf100_collection_view_source_${suffix}${index}" "dnf100_collection_view_rust_${suffix}${index}"; do
+                printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+              done
+            done
+          } | sql
+          index=0
+          for profile in stacked short multi; do
+            index=$((index+1))
+            dir="$evidence/$profile"; mkdir -p "$dir"
+            export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=dnf100_collection_view_source_${suffix}${index};SSL Mode=None;AllowPublicKeyRetrieval=true"
+            export RUST_AUTH_TEST_PASSWORD="$password" RUST_COLLECTION_VIEW_DATABASE="dnf100_collection_view_rust_${suffix}${index}"
+            export CSHARP_COLLECTION_VIEW_JSON="$dir/source.json" RUST_COLLECTION_VIEW_EVIDENCE="$dir/rust-evidence.json"
+            dotnet run --project tools/csharp-collection-view-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_COLLECTION_VIEW_JSON" "$profile" 2>&1 | tee "$dir/source.log"
+            grep -F "CSHARP_COLLECTION_VIEW_PASS profile=$profile" "$dir/source.log"
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test collection_view --locked --offline -- --ignored --nocapture 2>&1 | tee "$dir/rust.log"
+            grep -F "NATIVE_COLLECTION_VIEW_PASS profile=$profile" "$dir/rust.log"
+          done
+          python3 - <<'PY'
+          import base64,hashlib,json,os
+          from pathlib import Path
+          root=Path(os.environ['GITHUB_WORKSPACE'])/'artifacts'/'collection-view'
+          def checksum(data):
+              crc=0xffffffff
+              for b in data:
+                  crc^=b
+                  for _ in range(8):crc=(crc>>1)^(0x4db89129 if crc&1 else 0)
+              return (~crc)&0xffffffff
+          def body(raw):
+              f=base64.b64decode(raw);assert len(f)==int.from_bytes(f[3:7],'little')
+              assert f[15]==0 and f[0]==0 and int.from_bytes(f[1:3],'little')==561
+              assert checksum(f[11:])==int.from_bytes(f[7:11],'little')
+              return f[16:]
+          def own(p):
+              assert len(p['Accounts'])==len(p['Characters'])==1
+              r=json.loads(p['Characters'][0]);assert r['AccountId']=='collection'
+              return json.loads(r['StateJson'])
+          keys=('accepted_quests','completed_quests','inventory','inventory_locks','gold','level','exp','job','grow_type','skills','wisdom_map_ready','npc_quest_ready','epic_hunt_counts')
+          hashes={}
+          for profile,quest,remaining,want in [
+              ('stacked',3229,0,[[177,10164820,18],[178,10164820,10]]),
+              ('short',3229,1,[[177,10164820,24]]),
+              ('multi',3291,0,[[177+i,10165048+i,1] for i in range(6)])
+          ]:
+              directory=root/profile
+              paths=[directory/name for name in ('source.json','rust-evidence.json')]
+              src,native=[json.loads(p.read_bytes()) for p in paths]
+              for proof in (src,native):
+                  assert proof['SourceCommit']==os.environ['SOURCE_COMMIT'] and proof['RustCommit']==os.environ['RUST_COMMIT']
+                  assert proof['Complete'] and proof['Profile']==profile and proof['Quest']==quest and proof['Remaining']==remaining
+                  assert [e['Label'] for e in proof['Cases']]==['normal','reconnect']
+                  for e in proof['Cases']:
+                      a,b=e['Before'],e['After'];old,new=own(a),own(b)
+                      assert old['accepted_quests']==new['accepted_quests']==[quest]
+                      assert old['inventory']==new['inventory']==want
+                      for k in keys:assert old.get(k)==new.get(k),k
+                      assert a['Accounts']==b['Accounts'] and a['Documents']==b['Documents']
+                      frames=[body(f) for f in e['Frames']];assert frames
+                      expected=(1).to_bytes(4,'little')+quest.to_bytes(2,'little')+remaining.to_bytes(4,'little')
+                      assert frames[-1]==expected
+              for a,b in zip(src['Cases'],native['Cases']):
+                  assert [body(f) for f in a['Frames']]==[body(f) for f in b['Frames']]
+                  for key in keys:assert own(a['After']).get(key)==own(b['After']).get(key),key
+              hashes[profile]={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+          proof={'source_commit':os.environ['SOURCE_COMMIT'],'rust_commit':os.environ['RUST_COMMIT'],'profiles':3,'C4':6,'quests':[3229,3291],'scope':'normal own existing historical collection display only; no asset or quest actions','files':hashes}
+          (root/'independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
+          print('NATIVE_COLLECTION_VIEW_INDEPENDENT_PASS',proof)
+          PY
+          printf '%s\n' "NATIVE_COLLECTION_VIEW_FOCUSED_PASS source=$SOURCE_COMMIT rust=$RUST_COMMIT" > "$evidence/result.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-collection-view-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/collection-view
+          if-no-files-found: error
