@@ -308,6 +308,15 @@ impl TownPresence {
         })
     }
     fn party_view(&self, store: &NativeMysqlStore, party: &Party, now: i64) -> io::Result<Vec<u8>> {
+        self.party_view_with_refresh(store, party, now, false)
+    }
+    fn party_view_with_refresh(
+        &self,
+        store: &NativeMysqlStore,
+        party: &Party,
+        now: i64,
+        refresh: bool,
+    ) -> io::Result<Vec<u8>> {
         let mut fatigue = Vec::new();
         for member in &party.members {
             let row = store
@@ -331,8 +340,12 @@ impl TownPresence {
                 .clamp(0, limit);
             fatigue.push(((limit - left) as u16, limit as u16));
         }
-        ordinary_party::view(party, 99, 14, &fatigue)
-            .ok_or_else(|| io::Error::other("invalid ordinary party view"))
+        if refresh {
+            ordinary_party::view_with_refresh(party, 99, 14, &fatigue, true)
+        } else {
+            ordinary_party::view(party, 99, 14, &fatigue)
+        }
+        .ok_or_else(|| io::Error::other("invalid ordinary party view"))
     }
     fn publish_party(&self, store: &NativeMysqlStore, party: &Party, now: i64) -> io::Result<u32> {
         if party.members.is_empty() {
@@ -529,6 +542,38 @@ impl TownPresence {
                 return Ok(0);
             }
             let target = u16::from_le_bytes([body[0], body[1]]);
+            if kind == 15 {
+                let Some(to) = self
+                    .members
+                    .values()
+                    .find(|m| m.binding.character == target && m.current())
+                else {
+                    deny()?;
+                    return Ok(0);
+                };
+                let target_party = self.current_party(&to.binding);
+                let same_party = self.current_party(&from.binding).filter(|party| {
+                    target_party.is_some_and(|other| other.id == party.id)
+                });
+                if (!from.shares(to) && same_party.is_none())
+                    || target_party.is_some_and(|party| party.id == u16::MAX)
+                {
+                    deny()?;
+                    return Ok(0);
+                }
+                // Only the local ordinary N9 refresh is supported. Never
+                // emit or restore any network endpoint or special party host.
+                if let Some(party) = same_party {
+                    let view = self.party_view_with_refresh(store, party, now / 1000, true)?;
+                    from.send(9, &view)?;
+                }
+                let mut packet = target.to_le_bytes().to_vec();
+                packet.extend([15, 0, 0, 0, 0]);
+                packet.extend(target_party.map_or(u16::MAX, |p| p.id).to_le_bytes());
+                from.send(7, &packet)?;
+                ack(&[1])?;
+                return Ok(0);
+            }
             let Some((&to_peer, to)) = self
                 .members
                 .iter()
@@ -539,13 +584,6 @@ impl TownPresence {
             };
             let mut to = to.clone();
             let mut to_peer = to_peer;
-            if kind == 15 {
-                let mut packet = target.to_le_bytes().to_vec();
-                packet.extend([15, 0, 0, 0, 0, 255, 255]);
-                from.send(7, &packet)?;
-                ack(&[1])?;
-                return Ok(0);
-            }
             if from.binding.account == to.binding.account {
                 deny()?;
                 return Ok(0);

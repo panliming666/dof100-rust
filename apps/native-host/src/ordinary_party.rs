@@ -115,21 +115,33 @@ pub(crate) fn view(
     channel: u8,
     fatigue: &[(u16, u16)],
 ) -> Option<Vec<u8>> {
+    view_with_refresh(party, group, channel, fatigue, false)
+}
+
+pub(crate) fn view_with_refresh(
+    party: &Party,
+    group: u8,
+    channel: u8,
+    fatigue: &[(u16, u16)],
+    refresh: bool,
+) -> Option<Vec<u8>> {
     if party.members.is_empty() || party.members.len() > 4 || fatigue.len() != party.members.len() {
         return None;
     }
     let mut body = vec![1, 0];
     body.extend(party.id.to_le_bytes());
     body.extend(party.id.to_le_bytes());
-    body.extend([group, channel, 0, 0, 0, 0, 1, 1, 4]);
+    body.extend([group, channel, 0, u8::from(refresh), 0, 0, 1, 1, 4]);
     body.extend([0; 24]);
-    body.push(party.members.len() as u8);
-    for (index, member) in party.members.iter().enumerate() {
-        body.push(index as u8);
-        body.extend(member.character.to_le_bytes());
-        body.extend([0; 10]);
+    if !refresh {
+        body.push(party.members.len() as u8);
+        for (index, member) in party.members.iter().enumerate() {
+            body.push(index as u8);
+            body.extend(member.character.to_le_bytes());
+            body.extend([0; 10]);
+        }
+        body.extend([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
-    body.extend([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     body.extend((fatigue.len() as u32).to_le_bytes());
     for &(used, limit) in fatigue {
         body.extend(used.to_le_bytes());

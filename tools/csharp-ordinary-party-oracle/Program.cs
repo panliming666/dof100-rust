@@ -66,25 +66,35 @@ byte[] Leave(int i){
     return (byte[])removal.Invoke(server,[member,old])!;
 }
 byte[] Realtime(int i){var s=sessions[i];return Packets.PartyRealtime(s.PartyId,parties.Members(s.PartyId).Select(m=>(m.Item2,s.X,s.Y)).ToList());}
+var menus=new Dictionary<string,byte[]>();var menuRefresh=new Dictionary<string,byte[]>();
+// Pinned HandlePlayerMenuAsync lawful response projection: actual source
+// PartyHub IDs; same-party local refresh uses the real NativePartyInfo.
+void Menu(string label,int from,int target){
+    var s=sessions[from];var t=sessions[target];
+    var reply=new List<byte>();Wire.PutU16(reply,(ushort)t.Selected!.Id);reply.Add(15);
+    Wire.PutU32(reply,0);Wire.PutU16(reply,t.PartyId==0?ushort.MaxValue:(ushort)t.PartyId);
+    menus[label]=reply.ToArray();
+    if(s.PartyId!=0&&s.PartyId==t.PartyId)menuRefresh[label]=(byte[])info.Invoke(server,[s,true])!;
+}
 var realtime=new Dictionary<string,byte[]>();
 void R(string label,int i)=>realtime[label]=Realtime(i);
-var solo=View(0);R("Solo",0);
+var solo=View(0);R("Solo",0);Menu("SoloTarget",0,4);
 sessions[0].PartyId=parties.Join(0,sessions[0].Account!,(uint)sessions[0].Selected!.Id).PartyId;
 parties.SetCapacity(sessions[0].PartyId,4);
 var created=View(0);R("Created",0);
-Join(0,1);var pair=View(0);R("Pair",0);sessions[1].X=625;sessions[1].Y=200;R("PairMoved",1);
+Join(0,1);var pair=View(0);R("Pair",0);Menu("PairTarget",0,1);sessions[1].X=625;sessions[1].Y=200;R("PairMoved",1);
 Join(0,2);var trio=View(0);
-Join(0,3);var full=View(0);R("Full",0);
+Join(0,3);var full=View(0);R("Full",0);Menu("PublicOther",4,0);
 sessions[4].PartyId=parties.Join(0,sessions[4].Account!,(uint)sessions[4].Selected!.Id).PartyId;
-parties.SetCapacity(sessions[4].PartyId,4);R("Other",4);R("FullAgainstOther",0);_=Leave(4);
+parties.SetCapacity(sessions[4].PartyId,4);R("Other",4);R("FullAgainstOther",0);Menu("OtherParty",4,0);_=Leave(4);
 var removedLeader=Leave(0);var promoted=View(1);R("AfterLeave",0);R("Promoted",1);
 var removedPeer=Leave(3);var remaining=View(1);
-_=Leave(2);var last=View(1);R("Last",1);R("Retired",2);
+_=Leave(2);var last=View(1);R("Last",1);R("Retired",2);Menu("Reentered",1,2);
 var removedLast=Leave(1);
-Join(4,0);var newPair=View(4);R("NewPair",4);
+Join(4,0);var newPair=View(4);R("NewPair",4);Menu("CrossTownTarget",0,4);
 File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
     IDs=sessions.Select(s=>s.Selected!.Id).ToArray(),Solo=solo,Created=created,Pair=pair,Trio=trio,Full=full,
     RemovedLeader=removedLeader,Promoted=promoted,RemovedPeer=removedPeer,Remaining=remaining,
-    Last=last,RemovedLast=removedLast,NewPair=newPair,Realtime=realtime},new JsonSerializerOptions{WriteIndented=true}));
-Console.WriteLine("ORDINARY_PARTY_SOURCE_PASS views=12 realtime="+realtime.Count);
+    Last=last,RemovedLast=removedLast,NewPair=newPair,Realtime=realtime,Menus=menus,MenuRefresh=menuRefresh},new JsonSerializerOptions{WriteIndented=true}));
+Console.WriteLine("ORDINARY_PARTY_SOURCE_PASS views=12 realtime="+realtime.Count+" menus="+menus.Count);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters);
