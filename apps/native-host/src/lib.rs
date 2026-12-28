@@ -198,6 +198,7 @@ pub mod tutorial_flags;
 pub mod tutorial_level;
 pub mod tutorial_life;
 pub mod unseal;
+mod watcher_balance;
 mod weekly_display;
 pub mod worn_inventory;
 

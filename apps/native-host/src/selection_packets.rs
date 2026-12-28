@@ -231,8 +231,10 @@ pub fn select_burst(
             715,
             crate::tutorial_flags::initial_flags715(&snapshot.globals, &row.account_id)?,
         ),
-        packet(2086, vec![0; 4]),
     ]);
+    if let Some(gauge) = crate::watcher_balance::read(&row.state()?) {
+        out.push(packet(2086, gauge.to_le_bytes().to_vec()));
+    }
     let mut service = vec![0; 77];
     service[0] = 1;
     service[1] = 1;
