@@ -112,7 +112,7 @@ jobs:
           phase=source-controlled
           source_status=0
           dotnet tools/csharp-natural-3145-preflight/bin/Debug/net10.0/CN100.FullFeatureRegression.dll "$NATURAL_PREFLIGHT_SOURCE_JSON" --controlled-3147 >"$evidence/source.log" 2>&1 || source_status=$?
-          grep -Ex 'CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=[a-z0-9-]{1,80}|CSHARP_CONTROLLED_3147_PASS rooms=6 kills=39 ready=1 settled=1 card=1 handin=1 controlled-prior=true' "$evidence/source.log" || true
+          grep -Ex 'CSHARP_CONTROLLED_3147_FAIL phase=[a-z0-9-]{1,80}|CSHARP_CONTROLLED_3147_PASS rooms=6 kills=39 ready=1 settled=1 card=1 handin=1 controlled-prior=true' "$evidence/source.log" || true
           test "$source_status" = 0
           grep -qxF 'CSHARP_CONTROLLED_3147_PASS rooms=6 kills=39 ready=1 settled=1 card=1 handin=1 controlled-prior=true' "$evidence/source.log"
           test -s "$NATURAL_PREFLIGHT_SOURCE_JSON"
