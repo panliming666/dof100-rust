@@ -503,3 +503,148 @@ where
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod synthetic_card_publication_test {
+    use super::*;
+    use crate::{
+        adventure_session::{AdventureProgress, AdventureSession},
+        room_loading::RoomRuntime,
+        store::{AccountRecord, CharacterRecord, NativeAccountSnapshot},
+    };
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    fn synthetic_result() -> CardSessionResult {
+        let character = CharacterRecord {
+            id: 1,
+            account_id: "synthetic".into(),
+            slot: 0,
+            name: "Synthetic".into(),
+            level: 1,
+            job: 0,
+            state_json: json!({"synthetic_marker": 7}).to_string(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        };
+        CardSessionResult {
+            state: OrdinarySessionState {
+                snapshot: NativeAccountSnapshot {
+                    revision: 2,
+                    globals: json!({}),
+                    account: AccountRecord {
+                        id: "synthetic".into(),
+                        created: 0,
+                        password_hash: None,
+                        other: BTreeMap::new(),
+                    },
+                    characters: vec![character.clone()],
+                },
+                character,
+                runtime: RoomRuntime::default(),
+                adventure: AdventureSession {
+                    owner: 1,
+                    day: 0,
+                    progress: AdventureProgress {
+                        level: 0,
+                        experience: 0,
+                        next: 0,
+                        capsule: 0,
+                        points: 0,
+                        point_units: 0,
+                        glory: 0,
+                        coins: 0,
+                        materials: json!({}),
+                    },
+                    challenges: vec![],
+                    mastery_level: 0,
+                    last_mastery_experience: 0,
+                },
+                auction: None,
+                journey_shown: None,
+            },
+            town_exit_requested: false,
+            close_transport: false,
+            failure: None,
+            caught: vec![],
+        }
+    }
+
+    #[test]
+    fn failed_publication_preserves_adopted_state() {
+        let mut result = synthetic_result();
+        let mut observed = vec![];
+        let mut publisher = |event: CardPublication| {
+            observed.push((
+                event.stage,
+                event.state.snapshot.revision,
+                event.state.character.state_json,
+            ));
+            if event.stage == CardStage::CorePacket {
+                Err(StoreError::Unavailable)
+            } else {
+                Ok(())
+            }
+        };
+        publish(&mut result, CardStage::AssetSave, vec![], &mut publisher).unwrap();
+        let next = json!({"synthetic_marker": 8}).to_string();
+        result.state.character.state_json = next.clone();
+        result.state.snapshot.characters[0].state_json = next.clone();
+        result.state.snapshot.revision = 3;
+        let failed =
+            publish(&mut result, CardStage::CorePacket, vec![], &mut publisher).unwrap_err();
+
+        assert_eq!(failed.stage, CardStage::CorePacket);
+        assert_eq!(failed.error, StoreError::Unavailable);
+        assert_eq!(
+            observed,
+            vec![
+                (
+                    CardStage::AssetSave,
+                    2,
+                    json!({"synthetic_marker": 7}).to_string()
+                ),
+                (CardStage::CorePacket, 3, next.clone()),
+            ]
+        );
+        assert_eq!(result.state.snapshot.revision, 3);
+        assert_eq!(result.state.character.state_json, next);
+        assert_eq!(
+            result.state.character.state_json,
+            result.state.snapshot.characters[0].state_json
+        );
+    }
+
+    #[test]
+    fn recoverable_failures_record_only_their_stage() {
+        let mut result = synthetic_result();
+        caught(
+            &mut result,
+            CardStage::MailDocument,
+            StoreError::Unavailable,
+        )
+        .unwrap();
+        caught(
+            &mut result,
+            CardStage::MailConfirm,
+            StoreError::RevisionConflict,
+        )
+        .unwrap();
+        assert_eq!(result.caught.len(), 2);
+        assert_eq!(result.caught[0].stage, CardStage::MailDocument);
+        assert_eq!(result.caught[0].error, StoreError::Unavailable);
+        assert_eq!(result.caught[1].stage, CardStage::MailConfirm);
+        assert_eq!(result.caught[1].error, StoreError::RevisionConflict);
+
+        let fatal =
+            caught(&mut result, CardStage::MailAlarm, StoreError::InvalidRecord).unwrap_err();
+        assert_eq!(fatal.stage, CardStage::MailAlarm);
+        assert_eq!(fatal.error, StoreError::InvalidRecord);
+        assert_eq!(result.caught.len(), 2);
+        assert_eq!(result.state.snapshot.revision, 2);
+        assert_eq!(
+            result.state.character.state_json,
+            json!({"synthetic_marker": 7}).to_string()
+        );
+    }
+}
