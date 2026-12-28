@@ -7118,3 +7118,7 @@ mod game_adventure_candidates_proof;
 #[cfg(test)]
 #[path = "game_weekly_roster_proof.rs"]
 mod game_weekly_roster_proof;
+
+#[cfg(test)]
+#[path = "game_character_settings_proof.rs"]
+mod game_character_settings_proof;

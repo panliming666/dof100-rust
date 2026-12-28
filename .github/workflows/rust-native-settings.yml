@@ -8,6 +8,8 @@ on:
       - 'apps/native-host/src/store/native_options.rs'
       - 'apps/native-host/src/store.rs'
       - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_character_settings_proof.rs'
+      - 'apps/native-host/src/game_weekly_roster_proof.rs'
       - 'tools/csharp-native-settings-oracle/**'
       - '.github/workflows/rust-native-settings.yml'
   workflow_dispatch:
@@ -88,12 +90,17 @@ jobs:
           test "$ready" = 1
           export RUST_SETTINGS_DATABASE="dnf100_settings_rust_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
           export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_SETTINGS_TCP_DATABASE="dnf100_settings_tcp_rust_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
           {
             printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
-            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$RUST_SETTINGS_DATABASE" "$RUST_SETTINGS_DATABASE"
+            for database in "$RUST_SETTINGS_DATABASE" "$RUST_SETTINGS_TCP_DATABASE"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
           } | sql
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline store::native_options::tests::settings_mysql_commit_reopen_and_failure -- --ignored --exact --nocapture 2>&1 | tee artifacts/character-settings/mysql.log
           grep -F 'NATIVE_SETTINGS_MYSQL_PASS owner-isolation=true persistence=true duplicate=true rollback=true' artifacts/character-settings/mysql.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline game::game_character_settings_proof::actual_native_settings_tcp_and_relogin -- --ignored --exact --nocapture 2>&1 | tee artifacts/character-settings/tcp.log
+          grep -F 'NATIVE_SETTINGS_TCP_PASS authenticated=true roster=true selected=true duplicate=true failure=true relogin=true' artifacts/character-settings/tcp.log
           sha256sum artifacts/character-settings/*.log > artifacts/character-settings/logs.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

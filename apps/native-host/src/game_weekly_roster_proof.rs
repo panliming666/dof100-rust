@@ -14,7 +14,7 @@ fn row(value: &Value) -> CharacterRecord {
 fn decode(value: &Value) -> Vec<u8> {
     STANDARD.decode(value.as_str().unwrap()).unwrap()
 }
-struct Clock(u64);
+pub(super) struct Clock(pub(super) u64);
 impl HostClock for Clock {
     fn unix_millis(&self) -> io::Result<u64> {
         Ok(self.0)
@@ -33,7 +33,7 @@ fn frame(stream: &mut TcpStream) -> Vec<u8> {
     }
     out
 }
-fn request(stream: &mut TcpStream, sequence: &mut u16, op: u16, body: &[u8]) {
+pub(super) fn request(stream: &mut TcpStream, sequence: &mut u16, op: u16, body: &[u8]) {
     let mut bytes = vec![0; 13 + body.len()];
     bytes[0] = 1;
     bytes[1..3].copy_from_slice(&op.to_le_bytes());
@@ -45,7 +45,7 @@ fn request(stream: &mut TcpStream, sequence: &mut u16, op: u16, body: &[u8]) {
     bytes[7..11].copy_from_slice(&checksum.to_le_bytes());
     stream.write_all(&bytes).unwrap();
 }
-fn barrier(stream: &mut TcpStream, seq: &mut u16) -> Vec<Vec<u8>> {
+pub(super) fn barrier(stream: &mut TcpStream, seq: &mut u16) -> Vec<Vec<u8>> {
     request(stream, seq, 637, &[]);
     let mut out = Vec::new();
     for _ in 0..400 {
@@ -57,7 +57,7 @@ fn barrier(stream: &mut TcpStream, seq: &mut u16) -> Vec<Vec<u8>> {
     }
     panic!("missing TCP barrier")
 }
-fn join(
+pub(super) fn join(
     addr: std::net::SocketAddr,
     store: Arc<NativeMysqlStore>,
     pending: Arc<PendingLogins>,
