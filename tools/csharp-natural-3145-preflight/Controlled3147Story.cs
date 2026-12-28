@@ -84,29 +84,64 @@ internal static class Controlled3147Story
         var seeded = (CharRow?)commit.Invoke(store, [currentBorn, state.ToJsonString(), InitialLevel]);
         phase("controlled-prior-readback-result");
         Require(seeded != null);
+        var saved = seeded!;
         var stored = capture();
         phase("controlled-prior-readback-row-projection");
-        Require(JsonSerializer.Serialize(role(stored)) == JsonSerializer.Serialize(seeded));
+        Require(JsonSerializer.Serialize(role(stored)) == JsonSerializer.Serialize(saved));
         phase("controlled-prior-readback-revision");
         Require(stored.Revision == physical.Revision + 1);
         phase("controlled-prior-readback-account");
         Require(stored.Accounts.SequenceEqual(physical.Accounts));
         phase("controlled-prior-readback-globals");
-        Require(stored.Globals == physical.Globals);
+        // Source CommitMySqlWorld reserializes its typed FileDb. Compare all
+        // complete persisted JSON values, not incidental object member order
+        // or string formatting. A genuine change still fails; only a finite
+        // known source field category is exposed for diagnosis.
+        var priorGlobals = JsonNode.Parse(physical.Globals)!.AsObject();
+        var savedGlobals = JsonNode.Parse(stored.Globals)!.AsObject();
+        if (!JsonNode.DeepEquals(priorGlobals, savedGlobals))
+        {
+            foreach (string field in new [] {
+                "AccountCera", "AccountFixedMaterials", "AccountFixedMaterialBlocks",
+                "AdventureAccounts", "AdventureGroups", "AccountTutorialFlags",
+                "PremiumExpirations", "SocialAccounts", "NextCharId"
+            })
+            {
+                if (priorGlobals.ContainsKey(field) != savedGlobals.ContainsKey(field)
+                    || !JsonNode.DeepEquals(priorGlobals[field], savedGlobals[field]))
+                {
+                    phase(field switch {
+                        "AccountCera" => "controlled-prior-globals-cera",
+                        "AccountFixedMaterials" => "controlled-prior-globals-fixed",
+                        "AccountFixedMaterialBlocks" => "controlled-prior-globals-fixed-blocks",
+                        "AdventureAccounts" => "controlled-prior-globals-adventure",
+                        "AdventureGroups" => "controlled-prior-globals-adventure-name",
+                        "AccountTutorialFlags" => "controlled-prior-globals-tutorial",
+                        "PremiumExpirations" => "controlled-prior-globals-premium",
+                        "SocialAccounts" => "controlled-prior-globals-social",
+                        "NextCharId" => "controlled-prior-globals-next-role",
+                        _ => "controlled-prior-globals-other"
+                    });
+                    Require(false);
+                }
+            }
+            phase("controlled-prior-globals-other");
+            Require(false);
+        }
         phase("controlled-prior-readback-documents");
         Require(stored.Documents.SequenceEqual(physical.Documents));
         phase("controlled-prior-readback-level-exp");
-        Require(seeded!.Level == InitialLevel && CharStore.GetExp(seeded) == CharStore.TotalExpForLevel(InitialLevel));
+        Require(saved.Level == InitialLevel && CharStore.GetExp(saved) == CharStore.TotalExpForLevel(InitialLevel));
         phase("controlled-prior-readback-fatigue");
-        Require(CharStore.GetFatigue(seeded) == CharStore.GetFatigue(born));
+        Require(CharStore.GetFatigue(saved) == CharStore.GetFatigue(born));
         phase("controlled-prior-readback-gold");
-        Require(CharStore.GetGold(seeded) == CharStore.GetGold(born));
+        Require(CharStore.GetGold(saved) == CharStore.GetGold(born));
         phase("controlled-prior-readback-cera");
-        Require(CharStore.GetCera(seeded) == CharStore.GetCera(born));
+        Require(CharStore.GetCera(saved) == CharStore.GetCera(born));
         phase("controlled-prior-readback-inventory");
-        Require(SameBag(Bag(born), seeded));
+        Require(SameBag(Bag(born), saved));
         phase("controlled-prior-observe");
-        _ = new Controlled3147Observation(seeded!);
+        _ = new Controlled3147Observation(saved);
     }
 
     internal static async Task<object> RunAsync(
