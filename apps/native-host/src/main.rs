@@ -1,3 +1,5 @@
+mod runtime_lock;
+
 use dof100_native_host::{
     activity_control::{ActivityControl, ActivityEntry},
     auth::{AuthService, PendingLogins},
@@ -132,11 +134,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] {
         println!(
-            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
+            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json> DNF100_RUNTIME_DIR=<absolute private local directory (Unix, optional)>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal runtime ownership (no database or listener):\n  --status (alias: status; reports only optional local lock, not readiness)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
         );
         return Ok(());
     }
     match args.as_slice() {
+        [command] if command == "--status" || command == "status" => {
+            println!(
+                "Native runtime status: {}",
+                runtime_lock::configured_status()?
+            );
+            return Ok(());
+        }
         [command] if command == "--preflight" || command == "preflight" => {
             return local_preflight();
         }
@@ -161,6 +170,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !args.is_empty() {
         return Err("use --help for native host configuration".into());
     }
+    let _runtime_lock = runtime_lock::acquire_configured()?;
     let config = local_database_config()?;
     let store = Arc::new(NativeMysqlStore::open(config)?);
     let (auth_address, game_address, game_config) = local_game_config()?;
