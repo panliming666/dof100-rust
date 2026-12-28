@@ -916,6 +916,7 @@ fn native_avatar_move_current_owner() {
             .enumerate()
             .map(|(slot, item)| json!([slot, item])),
     );
+    equipment.sort_by_key(|entry| entry[0].as_i64().unwrap());
     state["equipment"] = json!(equipment);
     state["worn_avatars"] = json!(
         BEAST_PARTS
@@ -1009,7 +1010,30 @@ fn native_avatar_move_current_owner() {
     assert!(avatar_move_ack(&frames, true));
     assert!(frames.iter().any(|f| own_visual(f, None, 1)));
     let restored = snapshot(&store, owner);
-    assert_eq!(restored.characters[0].state().unwrap(), state);
+    let restored_state = restored.characters[0].state().unwrap();
+    if restored_state != state {
+        let categories: std::collections::BTreeSet<_> =
+            [state.as_object(), restored_state.as_object()]
+                .into_iter()
+                .flatten()
+                .flat_map(|map| map.keys())
+                .filter(|key| state.get(*key) != restored_state.get(*key))
+                .map(|key| {
+                    if key.len() <= 48
+                        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    {
+                        key.as_str()
+                    } else {
+                        "other"
+                    }
+                })
+                .collect();
+        eprintln!(
+            "AVATAR_STATE_MISMATCH keys={}",
+            categories.into_iter().collect::<Vec<_>>().join(",")
+        );
+    }
+    assert!(restored_state == state);
     assert_eq!(restored.revision, removed.revision + 1);
     assert_eq!(restored.globals, original.globals);
     drop(stream);

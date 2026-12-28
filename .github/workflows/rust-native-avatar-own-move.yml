@@ -69,7 +69,7 @@ jobs:
           test "$ready" = 1
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test skill_training_proof native_beast_tcp::avatar_option_tcp::absolute_avatar_four_tcp::native_avatar_move_current_owner -- --ignored --exact --nocapture > "$private_log" 2>&1; then
             # Do not publish raw local fixture, environment, archive, or protocol logs.
-            grep -oE 'error\[E[0-9]+\]|(absolute_avatar_four_tcp|avatar_option_tcp|native_beast_tcp|skill_training_proof)\.rs:[0-9]+:[0-9]+|ABSOLUTE_GLOBAL_MISMATCH stage=[a-z_]+ keys=[A-Za-z0-9_,]* revision_delta=-?[0-9]+|test result: FAILED|test result: ok\.' "$private_log" | sort -u || true
+            grep -oE 'error\[E[0-9]+\]|(absolute_avatar_four_tcp|avatar_option_tcp|native_beast_tcp|skill_training_proof)\.rs:[0-9]+:[0-9]+|AVATAR_STATE_MISMATCH keys=[A-Za-z0-9_,]*|ABSOLUTE_GLOBAL_MISMATCH stage=[a-z_]+ keys=[A-Za-z0-9_,]* revision_delta=-?[0-9]+|test result: FAILED|test result: ok\.' "$private_log" | sort -u || true
             exit 1
           fi
           grep -Fx 'NATIVE_AVATAR_MOVE_OWN_PASS commits=2 denied=4 visual_cleared=true attributes_preserved=true relogins=1' "$private_log"
