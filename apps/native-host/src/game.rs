@@ -344,6 +344,7 @@ struct Session {
     previous_event_skill: Option<crate::event_skill::Previous>,
     recent_emotes: Vec<i32>,
     rename_replay: Option<crate::character_rename::Replay>,
+    order_replay: Option<crate::character_order::Replay>,
     terranium_window: Option<crate::terranium_sale::Window>,
 }
 impl Session {
@@ -3349,6 +3350,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         previous_event_skill: None,
         recent_emotes: Vec::new(),
         rename_replay: None,
+        order_replay: None,
         terranium_window: None,
     };
     let mut command_guard = None;
@@ -6223,6 +6225,65 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &packet.body,
                     )?;
                 }
+                295 => {
+                    let mut success = false;
+                    if session.selected.is_none()
+                        && matches!(
+                            session.room_runtime.phase.as_str(),
+                            "Connected" | "Roster" | "CharacterList"
+                        )
+                        && let Some(owner) = session.account.clone()
+                        && let Some(request) =
+                            crate::character_order::OrderRequest::read(&packet.body)
+                    {
+                        if let Some(replay) = &session.order_replay
+                            && replay.sequence == packet.sequence
+                            && replay.account == owner
+                            && replay.request == request
+                        {
+                            success = replay.success;
+                        } else {
+                            let mut cache = true;
+                            match services.store.change_character_order(
+                                &owner,
+                                &session.roster,
+                                &session.roster_authority,
+                                &request,
+                            ) {
+                                Ok(Some(snapshot)) => {
+                                    session.adopt_roster_snapshot(&snapshot);
+                                    session.owner_snapshot = Some(snapshot);
+                                    success = true;
+                                }
+                                Ok(None) => {}
+                                Err(
+                                    StoreError::Unavailable
+                                    | StoreError::RevisionConflict
+                                    | StoreError::InvalidRecord,
+                                ) => cache = false,
+                                Err(error) => return Err(db(error)),
+                            }
+                            if cache {
+                                session.order_replay = Some(crate::character_order::Replay {
+                                    sequence: packet.sequence,
+                                    account: owner,
+                                    request,
+                                    success,
+                                });
+                            }
+                        }
+                    }
+                    send(
+                        &mut writer,
+                        1,
+                        295,
+                        if success {
+                            &[1, 0, 0, 0, 0, 0, 0, 0]
+                        } else {
+                            &[0, 19, 0, 0, 0, 0, 0, 0]
+                        },
+                    )?;
+                }
                 135 => {
                     let mut success = false;
                     if session.selected.is_none()
@@ -7151,3 +7212,7 @@ mod game_weekly_roster_proof;
 #[cfg(test)]
 #[path = "game_character_settings_proof.rs"]
 mod game_character_settings_proof;
+
+#[cfg(test)]
+#[path = "game_role_order_proof.rs"]
+mod game_role_order_proof;

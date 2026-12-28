@@ -10,6 +10,7 @@ mod local_gold_trade;
 mod native_options;
 mod ordinary3;
 mod rename;
+mod role_order;
 mod roles;
 mod selection;
 mod session;
