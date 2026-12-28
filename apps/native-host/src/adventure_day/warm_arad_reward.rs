@@ -100,7 +100,7 @@ pub fn warm_arad_reward(
         runtime,
         guild,
     } = scope;
-    if warm_owner_overview(snapshot, row, cache, now)?.is_none() {
+    if warm_owner_overview_coin_operations(snapshot, row, cache, now)?.is_none() {
         return Ok(None);
     }
     let previous = account(snapshot).ok_or(StoreError::InvalidRecord)?;
@@ -112,7 +112,7 @@ pub fn warm_arad_reward(
     let next_data = account_challenges(Some(previous), &next_data, now)?;
     // Do not silently omit newly eligible challenge awards. Their staged
     // delivery must be supported before admitting that separate case.
-    if ChallengeCatalog::pinned()?.has_unclaimed_completed(&next_data)? {
+    if ChallengeCatalog::pinned()?.has_unclaimed_outside_coin_milestones(&next_data)? {
         return Ok(None);
     }
     let next = globals(snapshot, next_data);
@@ -134,7 +134,7 @@ pub fn warm_arad_reward(
         .get("AdventureAccounts")
         .and_then(|v| v.get(&snapshot.account.id))
         .ok_or(StoreError::InvalidRecord)?;
-    if ChallengeCatalog::pinned()?.has_unclaimed_completed(post_data)? {
+    if ChallengeCatalog::pinned()?.has_unclaimed_outside_coin_milestones(post_data)? {
         return Ok(None);
     }
     let overview = AradOverview {
