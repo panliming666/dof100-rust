@@ -399,7 +399,8 @@ fn source_adventure_display_edit() {
                         Err(error) => panic!("display fault connection {error}"),
                     }
                 }
-                sql.query_drop("DROP TRIGGER adventure_display_fault").unwrap();
+                sql.query_drop("DROP TRIGGER adventure_display_fault")
+                    .unwrap();
                 assert_eq!(closed, case["Closed"].as_bool().unwrap());
                 frames
             } else {
