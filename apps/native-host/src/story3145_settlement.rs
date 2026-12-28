@@ -7,7 +7,8 @@ use crate::{
     ordinary3_pickup::{commit_candidate, credit_gold, item_update, receive_gear, wallet},
     ordinary3_settlement::{
         CardDraw, OrdinaryCardRound, OrdinaryCardState, OrdinarySettlementContext,
-        OrdinarySettlementPlan, card_owners, clear_experience, clear_reward, draw_round, play_result,
+        OrdinarySettlementPlan, card_owners, clear_experience, clear_reward, draw_round,
+        play_result,
     },
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
     town_entry::EntryPacket,
@@ -66,11 +67,14 @@ fn exact_pending(state: &Value, key: &str, item: u32, gold: u32) -> bool {
         .and_then(Value::as_object)
         .is_some_and(|pending| {
             pending.len() == 1
-                && pending.get(key).and_then(Value::as_object).is_some_and(|entry| {
-                    entry.len() == 2
-                        && entry.get("item").and_then(Value::as_u64) == Some(u64::from(item))
-                        && entry.get("gold").and_then(Value::as_u64) == Some(u64::from(gold))
-                })
+                && pending
+                    .get(key)
+                    .and_then(Value::as_object)
+                    .is_some_and(|entry| {
+                        entry.len() == 2
+                            && entry.get("item").and_then(Value::as_u64) == Some(u64::from(item))
+                            && entry.get("gold").and_then(Value::as_u64) == Some(u64::from(gold))
+                    })
         })
 }
 
@@ -84,7 +88,10 @@ fn allowed_card(item: u32) -> Result<bool, StoreError> {
         .any(|row| row["Item"].as_u64() == Some(u64::from(item))))
 }
 
-fn round_draw(cards: &OrdinaryCardState, selected: &CharacterRecord) -> Result<CardDraw, StoreError> {
+fn round_draw(
+    cards: &OrdinaryCardState,
+    selected: &CharacterRecord,
+) -> Result<CardDraw, StoreError> {
     let round = cards.round.as_ref().ok_or_else(invalid)?;
     let item = cards.card_equipment;
     if round.members != [selected.id]
@@ -110,7 +117,11 @@ fn round_draw(cards: &OrdinaryCardState, selected: &CharacterRecord) -> Result<C
     if !(170..=23000).contains(&gold) || !allowed_card(item)? || !allowed_card(paid)? {
         return Err(invalid());
     }
-    Ok(CardDraw { free: item, paid, gold })
+    Ok(CardDraw {
+        free: item,
+        paid,
+        gold,
+    })
 }
 
 pub(crate) fn plan46(
@@ -139,8 +150,12 @@ pub(crate) fn plan46(
         return Ok(out);
     }
     let row = persisted(snapshot, selected)?;
-    if !crate::story3145_combat::settlement_ready(snapshot, row, context.runtime, context.current_owner)?
-        || body.len() != 16
+    if !crate::story3145_combat::settlement_ready(
+        snapshot,
+        row,
+        context.runtime,
+        context.current_owner,
+    )? || body.len() != 16
         || context.runtime.player_dead
         || context.runtime.entry_pet_serial != 0
         || row.level >= 100
@@ -197,8 +212,8 @@ pub(crate) fn plan46(
     let mut next = candidate.state()?;
     // Source CommitStoryClear reserves exactly the original frozen draw and
     // records this visit atomically with experience, before any result notice.
-    next["story_clear_entry"] = json!(ticks);
     next["pending_story_cards"] = json!({(key): {"item": draw.free, "gold": draw.gold}});
+    next["story_clear_entry"] = json!(ticks);
     candidate.state_json = next.to_string();
     out.candidate = Some(candidate.clone());
     out.candidate_globals = Some(snapshot.globals.clone());
@@ -215,12 +230,14 @@ pub(crate) fn plan46(
         .saturating_sub(ticks)
         .div_euclid(10_000)
         .clamp(0, i64::from(i32::MAX)) as u32;
-    out.packets.push(packet(0, 34, play_result(row.id, elapsed, body[10])));
+    out.packets
+        .push(packet(0, 34, play_result(row.id, elapsed, body[10])));
     out.packets.push(crate::tutorial_combat::experience_packet(
         &out.character,
         &out.globals,
     )?);
-    out.packets.push(packet(0, 35, clear_reward(award.experience, draw)?));
+    out.packets
+        .push(packet(0, 35, clear_reward(award.experience, draw)?));
     let quests = crate::quests::NativeQuestCatalog::pinned()?;
     let source = crate::inventory::runtime_row(snapshot, &out.character, context.now)?;
     out.packets.push(packet(
@@ -253,7 +270,10 @@ pub(crate) fn plan46(
         out.packets.push(packet(
             0,
             21,
-            quests.entry_view(&source, &environment)?.available_quest21().to_vec(),
+            quests
+                .entry_view(&source, &environment)?
+                .available_quest21()
+                .to_vec(),
         ));
     }
     let mut fatigue = context
@@ -291,10 +311,14 @@ pub(crate) fn plan_exit_free(
         persisted_document: context.persisted_mailbox.cloned(),
         runtime_document: context.mailbox.cloned(),
     };
-    if !context.current_owner || !context.runtime.settlement_published || out.cards.free_card_claimed {
+    if !context.current_owner
+        || !context.runtime.settlement_published
+        || out.cards.free_card_claimed
+    {
         return Ok(out);
     }
-    if !crate::story3145_combat::exit_ready(snapshot, row, context.runtime, context.current_owner)? {
+    if !crate::story3145_combat::exit_ready(snapshot, row, context.runtime, context.current_owner)?
+    {
         return Err(invalid());
     }
     let ticks = context.runtime.dungeon_entered_at_ticks;
@@ -311,7 +335,9 @@ pub(crate) fn plan_exit_free(
     let before_projection = crate::inventory::runtime_row(snapshot, row, context.now)?;
     let before = crate::tutorial_flags::inventory(&before_projection.state()?, context.now);
     let gold = i32::try_from(draw.gold).map_err(|_| invalid())?;
-    let balance = wallet(&state, "gold").checked_add(gold).ok_or_else(invalid)?;
+    let balance = wallet(&state, "gold")
+        .checked_add(gold)
+        .ok_or_else(invalid)?;
     let Some(mut next) = receive_gear(snapshot, row, i64::from(draw.free), context.now)? else {
         // Original full-bag mail path is deliberately not supported here.
         return Err(invalid());
@@ -319,7 +345,9 @@ pub(crate) fn plan_exit_free(
     if !exact_pending(&next, &key, draw.free, draw.gold) {
         return Err(invalid());
     }
-    next.as_object_mut().ok_or_else(invalid)?.remove("pending_story_cards");
+    next.as_object_mut()
+        .ok_or_else(invalid)?
+        .remove("pending_story_cards");
     if next.get("dungeon_reward_receipts").is_none() {
         next["dungeon_reward_receipts"] = json!({});
     }
@@ -338,7 +366,10 @@ pub(crate) fn plan_exit_free(
     let runtime_row = crate::selection_switch::source_selected_runtime(&projected, &candidate)?;
     let after_projection = crate::inventory::runtime_row(&projected, &candidate, context.now)?;
     let after = crate::tutorial_flags::inventory(&after_projection.state()?, context.now);
-    let added = after.iter().filter(|entry| !before.contains(entry)).collect::<Vec<_>>();
+    let added = after
+        .iter()
+        .filter(|entry| !before.contains(entry))
+        .collect::<Vec<_>>();
     if !before.iter().all(|entry| after.contains(entry)) || added.len() != 1 {
         return Err(invalid());
     }
@@ -383,7 +414,8 @@ pub(crate) fn plan_exit_free(
     wallet_packet[1] = 1;
     wallet_packet[9..13].copy_from_slice(&(balance as u32).to_le_bytes());
     out.packets.push(packet(0, 14, wallet_packet));
-    out.packets.push(packet(1, 71, card_owners(round, Some(row.id))));
+    out.packets
+        .push(packet(1, 71, card_owners(round, Some(row.id))));
     round.published_free.entry(row.id).or_default().insert(card);
     out.runtime.cards = out.cards.clone();
     Ok(out)
@@ -402,8 +434,21 @@ mod tests {
         assert!(!exact_pending(&exact, key, 7, 171));
         assert!(!exact_pending(&exact, "card:124", 7, 170));
         assert!(!exact_pending(&json!({}), key, 7, 170));
-        assert!(!exact_pending(&json!({"pending_story_cards": {(key): {"item": 7, "gold": 170, "count": 2}}}), key, 7, 170));
-        assert!(!no_entry(&json!({"dungeon_reward_receipts": {(key): true}}), "dungeon_reward_receipts", key));
-        assert!(!no_entry(&json!({"pending_story_card_mail": []}), "pending_story_card_mail", key));
+        assert!(!exact_pending(
+            &json!({"pending_story_cards": {(key): {"item": 7, "gold": 170, "count": 2}}}),
+            key,
+            7,
+            170
+        ));
+        assert!(!no_entry(
+            &json!({"dungeon_reward_receipts": {(key): true}}),
+            "dungeon_reward_receipts",
+            key
+        ));
+        assert!(!no_entry(
+            &json!({"pending_story_card_mail": []}),
+            "pending_story_card_mail",
+            key
+        ));
     }
 }

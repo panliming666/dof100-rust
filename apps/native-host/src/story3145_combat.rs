@@ -66,7 +66,10 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
         {
             return Err(invalid());
         }
-        let scoped = data.layouts.iter().filter(|entry| entry.layout.quest == QUEST);
+        let scoped = data
+            .layouts
+            .iter()
+            .filter(|entry| entry.layout.quest == QUEST);
         let selected = scoped.clone().next().ok_or_else(invalid)?;
         let layout = &selected.layout;
         if scoped.count() != 1
@@ -112,7 +115,8 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
                 }
             }
             if map.room_monster_count == 0
-                || map.actors.iter().filter(|actor| actor.eligible()).count() != map.room_monster_count
+                || map.actors.iter().filter(|actor| actor.eligible()).count()
+                    != map.room_monster_count
             {
                 return Err(invalid());
             }
@@ -133,7 +137,10 @@ fn layout(data: &Catalog) -> Result<&Ordinary3Layout, StoreError> {
         .ok_or_else(invalid)
 }
 fn room(data: &Catalog, map: u32) -> Result<&Room, StoreError> {
-    data.maps.iter().find(|entry| entry.map == map).ok_or_else(invalid)
+    data.maps
+        .iter()
+        .find(|entry| entry.map == map)
+        .ok_or_else(invalid)
 }
 
 /// Expected monster codes come from the same pinned original placement set,
@@ -211,15 +218,19 @@ pub(crate) fn route_supported(
     let Some(cell) = layout.rooms.iter().find(|cell| cell.id == runtime.map_id) else {
         return Ok(false);
     };
-    if !runtime.loaded_rooms.contains(&[u32::from(cell.x), u32::from(cell.y), cell.id]) {
+    if !runtime
+        .loaded_rooms
+        .contains(&[u32::from(cell.x), u32::from(cell.y), cell.id])
+    {
         return Ok(false);
     }
     let mut visited = BTreeSet::new();
     if runtime.loaded_rooms.iter().any(|loaded| {
         !visited.insert(loaded[2])
-            || !layout.rooms.iter().any(|entry| {
-                *loaded == [u32::from(entry.x), u32::from(entry.y), entry.id]
-            })
+            || !layout
+                .rooms
+                .iter()
+                .any(|entry| *loaded == [u32::from(entry.x), u32::from(entry.y), entry.id])
     }) {
         return Ok(false);
     }
@@ -229,7 +240,11 @@ pub(crate) fn route_supported(
             return Ok(false);
         }
         let actors = &room(data, *map)?.actors;
-        if dead.iter().any(|id| !actors.iter().any(|actor| actor.id == *id && actor.eligible())) {
+        if dead.iter().any(|id| {
+            !actors
+                .iter()
+                .any(|actor| actor.id == *id && actor.eligible())
+        }) {
             return Ok(false);
         }
         killed = killed.checked_add(dead.len()).ok_or_else(invalid)?;
@@ -244,14 +259,24 @@ pub(crate) fn route_supported(
     }) {
         return Ok(false);
     }
-    if state.get("wisdom_map_ready").and_then(|value| value.get("3145")).and_then(Value::as_bool) == Some(true) {
+    if state
+        .get("wisdom_map_ready")
+        .and_then(|value| value.get("3145"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
         if runtime.map_id != layout.target {
             return Ok(false);
         }
         let Some(dead) = runtime.killed_by_map.get(&layout.target) else {
             return Ok(false);
         };
-        if room(data, layout.target)?.actors.iter().filter(|actor| actor.eligible()).any(|actor| !dead.contains(&actor.id)) {
+        if room(data, layout.target)?
+            .actors
+            .iter()
+            .filter(|actor| actor.eligible())
+            .any(|actor| !dead.contains(&actor.id))
+        {
             return Ok(false);
         }
     }
@@ -265,10 +290,16 @@ pub(crate) fn actor_supported(
     current_owner: bool,
     actor: u32,
 ) -> Result<bool, StoreError> {
-    if !route_supported(snapshot, row, runtime, current_owner)? || runtime.settlement_started || runtime.settlement_published {
+    if !route_supported(snapshot, row, runtime, current_owner)?
+        || runtime.settlement_started
+        || runtime.settlement_published
+    {
         return Ok(false);
     }
-    Ok(room(catalog()?, runtime.map_id)?.actors.iter().any(|p| p.id == actor && p.eligible()))
+    Ok(room(catalog()?, runtime.map_id)?
+        .actors
+        .iter()
+        .any(|p| p.id == actor && p.eligible()))
 }
 fn terminal(
     snapshot: &NativeAccountSnapshot,
@@ -289,7 +320,10 @@ fn terminal(
     // Source requires the target room's actual enemy set, not all previous
     // rooms and never an unrelated friendly/scene placement.
     let actors = &room(data, runtime.map_id)?.actors;
-    Ok(actors.iter().filter(|actor| actor.eligible()).all(|actor| killed.contains(&actor.id)))
+    Ok(actors
+        .iter()
+        .filter(|actor| actor.eligible())
+        .all(|actor| killed.contains(&actor.id)))
 }
 pub(crate) fn target_ready(
     snapshot: &NativeAccountSnapshot,
@@ -297,11 +331,17 @@ pub(crate) fn target_ready(
     runtime: &RoomRuntime,
     current_owner: bool,
 ) -> Result<bool, StoreError> {
-    Ok(!runtime.settlement_started && !runtime.settlement_published
+    Ok(!runtime.settlement_started
+        && !runtime.settlement_published
         && terminal(snapshot, row, runtime, current_owner)?)
 }
 fn persisted_ready(row: &CharacterRecord) -> Result<bool, StoreError> {
-    Ok(row.state()?.get("wisdom_map_ready").and_then(|value| value.get("3145")).and_then(Value::as_bool) == Some(true))
+    Ok(row
+        .state()?
+        .get("wisdom_map_ready")
+        .and_then(|value| value.get("3145"))
+        .and_then(Value::as_bool)
+        == Some(true))
 }
 pub(crate) fn settlement_ready(
     snapshot: &NativeAccountSnapshot,
@@ -309,8 +349,10 @@ pub(crate) fn settlement_ready(
     runtime: &RoomRuntime,
     current_owner: bool,
 ) -> Result<bool, StoreError> {
-    Ok(runtime.settlement_started && !runtime.settlement_published
-        && persisted_ready(row)? && terminal(snapshot, row, runtime, current_owner)?)
+    Ok(runtime.settlement_started
+        && !runtime.settlement_published
+        && persisted_ready(row)?
+        && terminal(snapshot, row, runtime, current_owner)?)
 }
 pub(crate) fn exit_ready(
     snapshot: &NativeAccountSnapshot,
@@ -318,8 +360,10 @@ pub(crate) fn exit_ready(
     runtime: &RoomRuntime,
     current_owner: bool,
 ) -> Result<bool, StoreError> {
-    Ok(runtime.settlement_started && runtime.settlement_published
-        && persisted_ready(row)? && terminal(snapshot, row, runtime, current_owner)?)
+    Ok(runtime.settlement_started
+        && runtime.settlement_published
+        && persisted_ready(row)?
+        && terminal(snapshot, row, runtime, current_owner)?)
 }
 
 #[cfg(test)]

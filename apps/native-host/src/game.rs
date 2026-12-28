@@ -2779,44 +2779,52 @@ fn run_ordinary_card_dispatch(
     };
     let clock = || ordinary_card_clock(services).unwrap_or(initial_clock);
     let publish = |publication: crate::ordinary3_card_dispatch::CardDispatchPublication| {
-            adopt_ordinary(session, &publication.state.ordinary)?;
-            session.rest_cache = publication.state.rest;
-            if let crate::ordinary3_card_dispatch::CardDispatchStage::Common(
-                crate::ordinary3_session::OrdinaryStage::AdventureDay(stage),
-            ) = publication.stage
-            {
-                share_adventure_day_stage(
-                    session,
-                    services,
-                    stage,
-                    &publication.state.ordinary.snapshot,
-                    &publication.state.ordinary.adventure,
-                    (now / 1000) as i64,
+        adopt_ordinary(session, &publication.state.ordinary)?;
+        session.rest_cache = publication.state.rest;
+        if let crate::ordinary3_card_dispatch::CardDispatchStage::Common(
+            crate::ordinary3_session::OrdinaryStage::AdventureDay(stage),
+        ) = publication.stage
+        {
+            share_adventure_day_stage(
+                session,
+                services,
+                stage,
+                &publication.state.ordinary.snapshot,
+                &publication.state.ordinary.adventure,
+                (now / 1000) as i64,
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        }
+        *auction = publication.state.ordinary.auction;
+        for packet in publication.packets {
+            writer
+                .write_packet(
+                    MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
                 )
                 .map_err(|_| StoreError::Unavailable)?;
-            }
-            *auction = publication.state.ordinary.auction;
-            for packet in publication.packets {
-                writer
-                    .write_packet(
-                        MessageKey {
-                            class: packet.class,
-                            opcode: packet.opcode,
-                        },
-                        &packet.body,
-                        packet.compressed,
-                    )
-                    .map_err(|_| StoreError::Unavailable)?;
-            }
-            Ok(())
-        };
+        }
+        Ok(())
+    };
     let result = if story3145 {
         crate::ordinary3_card_dispatch::execute_story3145(
-            &services.store, dispatch_state, &context, clock, publish,
+            &services.store,
+            dispatch_state,
+            &context,
+            clock,
+            publish,
         )
     } else {
         crate::ordinary3_card_dispatch::execute(
-            &services.store, dispatch_state, &context, clock, publish,
+            &services.store,
+            dispatch_state,
+            &context,
+            clock,
+            publish,
         )
     };
     adopt_ordinary(session, &result.state.ordinary).map_err(db)?;

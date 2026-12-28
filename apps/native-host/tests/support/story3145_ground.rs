@@ -44,9 +44,7 @@ fn entries(value: &Value) -> &[Value] {
 
 fn category(rules: &Value, category: usize, kind: usize) -> bool {
     assert!(kind <= 3);
-    let factor = |key: &str, index: usize| {
-        rules[key][index].as_f64().expect("fixed original rate")
-    };
+    let factor = |key: &str, index: usize| rules[key][index].as_f64().expect("fixed original rate");
     let probability = factor("Rates", category + 2)
         * factor("Type", category * 4 + kind)
         * factor("Difficulty", category * 5)
@@ -73,9 +71,11 @@ fn rarities(rules: &Value) -> Vec<i64> {
 }
 
 fn provider_slots(catalog: &Value, level: i64, kind: usize, monster: u32) -> Vec<Provider> {
-    assert!(entries(&catalog["Monsters"])
-        .iter()
-        .any(|candidate| id(candidate) == monster));
+    assert!(
+        entries(&catalog["Monsters"])
+            .iter()
+            .any(|candidate| id(candidate) == monster)
+    );
     assert!(entries(&catalog["Independent"]).is_empty());
     assert!(catalog["StoryStones"].is_null() || entries(&catalog["StoryStones"]).is_empty());
     let rules = &catalog["Rules"];
@@ -103,16 +103,17 @@ fn provider_slots(catalog: &Value, level: i64, kind: usize, monster: u32) -> Vec
             .collect();
         let mut items = BTreeSet::new();
         for rarity in &possible_rarities {
-            let matched: Vec<_> = pool
-                .iter()
-                .filter(|row| num(&row[2]) == *rarity)
-                .collect();
+            let matched: Vec<_> = pool.iter().filter(|row| num(&row[2]) == *rarity).collect();
             if matched.is_empty() {
                 // The original stack fallback is rarity zero. Its weighted
                 // branch is used only when every matched candidate has positive
                 // weight; otherwise the source selects uniformly, including
                 // candidates whose separate weight is zero.
-                items.extend(pool.iter().filter(|row| num(&row[2]) == 0).map(|row| id(&row[0])));
+                items.extend(
+                    pool.iter()
+                        .filter(|row| num(&row[2]) == 0)
+                        .map(|row| id(&row[0])),
+                );
             } else {
                 items.extend(matched.iter().map(|row| id(&row[0])));
             }
@@ -154,7 +155,14 @@ fn provider_slots(catalog: &Value, level: i64, kind: usize, monster: u32) -> Vec
                 .expect("original book provider");
             let choices = entries(&pool["Choices"]);
             let total = num(&pool["Total"]);
-            assert!(total > 0 && choices.iter().map(|choice| num(&choice["Weight"])).sum::<i64>() == total);
+            assert!(
+                total > 0
+                    && choices
+                        .iter()
+                        .map(|choice| num(&choice["Weight"]))
+                        .sum::<i64>()
+                        == total
+            );
             let positive = choices
                 .iter()
                 .filter(|choice| num(&choice["Weight"]) > 0)
@@ -174,7 +182,10 @@ fn provider_slots(catalog: &Value, level: i64, kind: usize, monster: u32) -> Vec
 fn match_slots(actual: &[(u32, u32)], slots: &[Provider]) -> bool {
     let mut next = 0;
     for &(item, amount) in actual {
-        let Some(offset) = slots[next..].iter().position(|slot| slot.allows(item, amount)) else {
+        let Some(offset) = slots[next..]
+            .iter()
+            .position(|slot| slot.allows(item, amount))
+        else {
             return false;
         };
         next += offset + 1;
@@ -196,10 +207,12 @@ impl GroundObservation {
     pub fn new() -> Self {
         let rules: Value = serde_json::from_str(include_str!(
             "../../resources/native-entry/story3145-combat-catalog.json"
-        )).unwrap();
+        ))
+        .unwrap();
         let rooms: Value = serde_json::from_str(include_str!(
             "../../resources/native-entry/ordinary3-room-catalog.json"
-        )).unwrap();
+        ))
+        .unwrap();
         assert!(rules["SourceCommit"] == PIN && rooms["SourceCommit"] == PIN);
         assert!(rules["Schema"] == 1 && rooms["Schema"] == 1);
         assert!(rules["Quest"] == QUEST && rules["Dungeon"] == 3 && rooms["Dungeon"] == 3);
@@ -207,7 +220,8 @@ impl GroundObservation {
         let catalog_levels = entries(&rules["Levels"]);
         assert_eq!(catalog_levels.len(), 2);
         assert!(catalog_levels.iter().all(|catalog| catalog["Schema"] == 1
-            && catalog["SourceCommit"] == PIN && catalog["Dungeon"] == 3
+            && catalog["SourceCommit"] == PIN
+            && catalog["Dungeon"] == 3
             && catalog["StoryDropWithoutAccepted"] == false));
         assert!(catalog_levels.iter().any(|catalog| catalog["Level"] == 3));
         assert!(catalog_levels.iter().any(|catalog| catalog["Level"] == 5));
@@ -231,9 +245,11 @@ impl GroundObservation {
             .iter()
             .find(|layout| layout["Layout"]["Quest"] == QUEST)
             .expect("original current story route");
-        assert!(entries(&layout["Layout"]["Rooms"])
-            .iter()
-            .any(|room| id(&room["Id"]) == map));
+        assert!(
+            entries(&layout["Layout"]["Rooms"])
+                .iter()
+                .any(|room| id(&room["Id"]) == map)
+        );
         let map_data = entries(&self.rooms["Maps"])
             .iter()
             .find(|row| id(&row["Map"]) == map)
@@ -255,12 +271,17 @@ impl GroundObservation {
             .find(|catalog| num(&catalog["Level"]) == level)
             .expect("actual source actor level");
 
-        let mut notices = frames.iter().filter(|frame| frame[0] == 0 && super::op(frame) == 38);
+        let mut notices = frames
+            .iter()
+            .filter(|frame| frame[0] == 0 && super::op(frame) == 38);
         let frame = notices.next().expect("actual owned ground event");
         assert!(notices.next().is_none());
         assert!(frame.len() >= 25 && frame[15] == 0);
         let body = &frame[16..];
-        assert_eq!(u32::from(u16::from_le_bytes(body[..2].try_into().unwrap())), actor);
+        assert_eq!(
+            u32::from(u16::from_le_bytes(body[..2].try_into().unwrap())),
+            actor
+        );
         let count = usize::from(u16::from_le_bytes(body[2..4].try_into().unwrap()));
         let row_len = 4 + ROW_LENGTH + 4;
         assert_eq!(body.len(), 4 + count * row_len + 5);
@@ -270,7 +291,10 @@ impl GroundObservation {
             self.repeats += 1;
             return;
         }
-        assert!(self.actors.insert((map, actor)), "actual actor not credited twice");
+        assert!(
+            self.actors.insert((map, actor)),
+            "actual actor not credited twice"
+        );
         let slots = provider_slots(catalog, level, kind, monster);
         assert!(count <= slots.len());
         let mut actual = Vec::with_capacity(count);
@@ -281,7 +305,10 @@ impl GroundObservation {
             let trailer = &bytes[4 + ROW_LENGTH..];
             assert_eq!(trailer, &[255, 255, 0, 0], "actual own solo ground row");
             assert!(key > 0 && row.slot > 0 && row.quantity > 0);
-            assert!(self.keys.insert(key) && self.scenes.insert(row.slot), "unique unpicked ground");
+            assert!(
+                self.keys.insert(key) && self.scenes.insert(row.slot),
+                "unique unpicked ground"
+            );
             let maximum = if row.template == 0 {
                 0
             } else {
@@ -298,7 +325,10 @@ impl GroundObservation {
             );
             actual.push((row.template, row.quantity));
         }
-        assert!(match_slots(&actual, &slots), "only original reachable per-actor providers");
+        assert!(
+            match_slots(&actual, &slots),
+            "only original reachable per-actor providers"
+        );
         self.actual_rows += count;
     }
 

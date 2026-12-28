@@ -33,13 +33,27 @@ fn story_assets(row: &CharacterRecord) -> std::collections::BTreeMap<u64, u64> {
 
 fn story_projection(actual: &Value, expected: &Value, after_card: bool) {
     for key in [
-        "Id", "Job", "Level", "Exp", "Fatigue", "Tutorial", "Accepted", "Completed",
-        "Cera", "Equipment",
+        "Id",
+        "Job",
+        "Level",
+        "Exp",
+        "Fatigue",
+        "Tutorial",
+        "Accepted",
+        "Completed",
+        "Cera",
+        "Equipment",
     ] {
-        assert!(actual[key] == expected[key], "deterministic story projection");
+        assert!(
+            actual[key] == expected[key],
+            "deterministic story projection"
+        );
     }
     if !after_card {
-        assert!(actual["Gold"] == expected["Gold"], "ordinary gold preserved");
+        assert!(
+            actual["Gold"] == expected["Gold"],
+            "ordinary gold preserved"
+        );
         assert!(
             actual["Inventory"] == expected["Inventory"],
             "ordinary non-pickup inventory preserved"
@@ -135,15 +149,14 @@ fn story_fixture(cases: &[Value]) {
     assert_eq!(at, cases.len());
 }
 
-fn actual_story(
-    client: &mut Client,
-    sql: &mut Conn,
-    clock: &SystemHostClock,
-    source: &Value,
-) {
+fn actual_story(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, source: &Value) {
     assert!(
-        source["Rooms"] == 6 && source["Kills"] == 28 && source["Clear"] == 1
-            && source["Ready"] == 1 && source["Settled"] == 1 && source["Card"] == 1
+        source["Rooms"] == 6
+            && source["Kills"] == 28
+            && source["Clear"] == 1
+            && source["Ready"] == 1
+            && source["Settled"] == 1
+            && source["Card"] == 1
             && source["Reselect"] == 1,
         "same-run original successful source story"
     );
@@ -155,7 +168,11 @@ fn actual_story(
     story_fixture(cases);
     let admitted = source["Cases"].as_array().unwrap().last().unwrap();
     assert!(admitted["Name"] == "actual-story-entry");
-    assert_eq!(decode(&admitted["Body"])[4], 0, "actual original normal difficulty");
+    assert_eq!(
+        decode(&admitted["Body"])[4],
+        0,
+        "actual original normal difficulty"
+    );
     let mut kills = 0;
     let mut loads = 0;
     let mut clears = 0;
@@ -181,7 +198,10 @@ fn actual_story(
 
         let frames = client.exchange(opcode, &decode(&step["Body"]));
         println!("NATURAL_3145_STORY_CHECK {name} signals");
-        assert!(json!(signals(&frames)) == step["Signals"], "ordered source story signals");
+        assert!(
+            json!(signals(&frames)) == step["Signals"],
+            "ordered source story signals"
+        );
         verify_map(&frames, step);
         let after = snapshot(sql);
         let role = story_role(&after);
@@ -193,7 +213,9 @@ fn actual_story(
             // Existing original town exit publishers share the visible public
             // location prefix. Compare only this own-role return projection.
             for code in [23, 24] {
-                let frame = frames.iter().find(|frame| frame[0] == 0 && op(frame) == code)
+                let frame = frames
+                    .iter()
+                    .find(|frame| frame[0] == 0 && op(frame) == code)
                     .expect("own normal town return projection");
                 assert!(frame.len() >= 19 && frame[15] == 0 && frame[16..19] == [38, 0, 2]);
             }
@@ -215,10 +237,19 @@ fn actual_story(
             let notices = signals(&frames);
             assert!(notices.iter().any(|s| s["Class"] == 0 && s["Opcode"] == 38));
             assert!(notices.iter().any(|s| s["Class"] == 0 && s["Opcode"] == 37));
-            clears += notices.iter().filter(|s| s["Class"] == 0 && s["Opcode"] == 31).count();
+            clears += notices
+                .iter()
+                .filter(|s| s["Class"] == 0 && s["Opcode"] == 31)
+                .count();
             if kills == 28 {
-                let ready_at = notices.iter().position(|s| s["Class"] == 0 && s["Opcode"] == 561).unwrap();
-                let clear_at = notices.iter().position(|s| s["Class"] == 0 && s["Opcode"] == 31).unwrap();
+                let ready_at = notices
+                    .iter()
+                    .position(|s| s["Class"] == 0 && s["Opcode"] == 561)
+                    .unwrap();
+                let clear_at = notices
+                    .iter()
+                    .position(|s| s["Class"] == 0 && s["Opcode"] == 31)
+                    .unwrap();
                 assert!(ready_at < clear_at && story_ready(&role));
                 assert!(!story_ready(&prior));
                 became_ready += 1;
@@ -231,14 +262,21 @@ fn actual_story(
             ground.observe(step, &frames, true);
         }
         if step["Zero"] == true {
-            assert!(before == after, "native story duplicate altered physical state");
+            assert!(
+                before == after,
+                "native story duplicate altered physical state"
+            );
         }
         let prior_state = prior.state().unwrap();
         let state = role.state().unwrap();
         if name == "story-settlement" {
             println!("NATURAL_3145_STORY_CHECK {name} reservation");
             assert!(story_ready(&role));
-            let xp = state["exp"].as_u64().unwrap().checked_sub(prior_state["exp"].as_u64().unwrap()).unwrap();
+            let xp = state["exp"]
+                .as_u64()
+                .unwrap()
+                .checked_sub(prior_state["exp"].as_u64().unwrap())
+                .unwrap();
             assert_eq!(xp, source["ClearExperience"].as_u64().unwrap());
             let entry = state["story_clear_entry"].as_i64().unwrap();
             assert!(entry > 0 && prior_state["story_clear_entry"] != entry);
@@ -249,9 +287,19 @@ fn actual_story(
             let item = card["item"].as_u64().unwrap();
             let gold = card["gold"].as_u64().unwrap();
             let catalog = dof100_native_host::ordinary3_settlement::metadata().unwrap();
-            let pool = catalog["CardPools"].as_array().unwrap().iter()
-                .find(|p| p["Level"].as_u64() == Some(u64::from(prior.level))).unwrap();
-            assert!(pool["Items"].as_array().unwrap().iter().any(|v| v.as_u64() == Some(item)));
+            let pool = catalog["CardPools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["Level"].as_u64() == Some(u64::from(prior.level)))
+                .unwrap();
+            assert!(
+                pool["Items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v.as_u64() == Some(item))
+            );
             let level = u64::from(prior.level.max(1));
             assert!((level * 170..=level * 230).contains(&gold));
             assert!(state["dungeon_reward_receipts"].get(&key).is_none());
@@ -263,13 +311,23 @@ fn actual_story(
             let mut wanted = story_assets(&prior);
             *wanted.entry(*item).or_default() += 1;
             assert!(story_assets(&role) == wanted, "own free card exactly once");
-            assert_eq!(state["gold"].as_u64().unwrap_or(0), prior_state["gold"].as_u64().unwrap_or(0) + gold);
+            assert_eq!(
+                state["gold"].as_u64().unwrap_or(0),
+                prior_state["gold"].as_u64().unwrap_or(0) + gold
+            );
             assert!(state["pending_story_cards"].get(key).is_none());
             assert!(state["dungeon_reward_receipts"][key] == true);
             claimed = true;
         } else {
-            assert!(story_assets(&prior) == story_assets(&role), "no pickup or second card");
-            assert_eq!(state["gold"].as_u64().unwrap_or(0), prior_state["gold"].as_u64().unwrap_or(0), "no unrelated gold");
+            assert!(
+                story_assets(&prior) == story_assets(&role),
+                "no pickup or second card"
+            );
+            assert_eq!(
+                state["gold"].as_u64().unwrap_or(0),
+                prior_state["gold"].as_u64().unwrap_or(0),
+                "no unrelated gold"
+            );
         }
         if claimed {
             let (key, _, _) = settled.as_ref().unwrap();
@@ -280,7 +338,9 @@ fn actual_story(
     assert!(loads == 6 && kills == 28 && clears == 1 && became_ready == 1 && claimed);
     assert!(story_ready(&story_role(&snapshot(sql))));
     let drops = ground.finish();
-    println!("NATIVE_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops={drops} wear={wear}");
+    println!(
+        "NATIVE_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops={drops} wear={wear}"
+    );
 }
 
 #[test]

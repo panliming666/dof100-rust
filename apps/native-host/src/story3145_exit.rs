@@ -4,13 +4,20 @@ use crate::{
     ordinary3_exit::{self, Ordinary3ExitContext},
     ordinary3_exit_session::{self, OrdinaryExitStep},
     room_loading::RoomRuntime,
-    store::{CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, StoreError},
+    store::{AccountRecord, CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, StoreError},
     town_rest::TownRestCache,
 };
 use serde_json::Value;
 
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
+}
+
+fn same_account(left: &AccountRecord, right: &AccountRecord) -> bool {
+    left.id == right.id
+        && left.created == right.created
+        && left.password_hash == right.password_hash
+        && left.other == right.other
 }
 
 fn empty_pending(state: &Value, field: &str) -> bool {
@@ -50,7 +57,10 @@ fn current_solo_claim(row: &CharacterRecord, runtime: &RoomRuntime) -> bool {
         && round.rewards.len() == 1
         && round.rewards.get(&0) == Some(&cards.card_equipment)
         && round.gold.len() == 1
-        && round.gold.get(&0).is_some_and(|gold| (170..=23000).contains(gold))
+        && round
+            .gold
+            .get(&0)
+            .is_some_and(|gold| (170..=23000).contains(gold))
         && round.free_owners.len() == 1
         && round.free_owners.get(&cards.free_card_index) == Some(&0)
         && round.paid_owners.is_empty()
@@ -101,10 +111,15 @@ pub(crate) fn prepare_exit_after_card(
     let live = store.account_snapshot(&row.account_id)?;
     if live.account.id != row.account_id
         || live.revision != snapshot.revision
-        || live.account != snapshot.account
+        || !same_account(&live.account, &snapshot.account)
         || live.characters != snapshot.characters
         || live.globals != snapshot.globals
-        || live.characters.iter().filter(|current| current.id == row.id).count() != 1
+        || live
+            .characters
+            .iter()
+            .filter(|current| current.id == row.id)
+            .count()
+            != 1
         || !live.characters.iter().any(|current| current == row)
     {
         return Err(StoreError::RevisionConflict);
@@ -148,7 +163,7 @@ pub(crate) fn prepare_exit_after_card(
     if step.character != *row
         || step.runtime != planned.runtime
         || step.snapshot.revision != live.revision
-        || step.snapshot.account != live.account
+        || !same_account(&step.snapshot.account, &live.account)
         || step.snapshot.characters != live.characters
         || step.snapshot.globals != live.globals
         || step.rest_failed.is_some()
