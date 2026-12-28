@@ -1,0 +1,124 @@
+name: Native character order focused regression
+on:
+  push:
+    branches: ['feat/prd-role-order']
+    paths:
+      - 'apps/native-host/src/character_order.rs'
+      - 'apps/native-host/src/store/role_order.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_role_order_proof.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'tools/csharp-character-order-oracle/**'
+      - '.github/workflows/rust-native-character-order.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-character-order-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+jobs:
+  character-order:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile and compare only the native character order cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/character-order
+          git rev-parse HEAD > artifacts/character-order/rust-commit.txt
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = '68d38fbd5e2a26e6cbef6a500325a27299ddac1f'
+          git -C .csharp-reference rev-parse HEAD > artifacts/character-order/source-commit.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/src/character_order.rs apps/native-host/src/store/role_order.rs apps/native-host/src/game_role_order_proof.rs
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked character_order::tests -- --nocapture 2>&1 | tee artifacts/character-order/unit.log
+          grep -F 'test result: ok. 2 passed; 0 failed;' artifacts/character-order/unit.log
+          # Clippy builds the native-host library, but only diagnostics of the
+          # new role-order modules or the corresponding dispatcher arm gate this
+          # focused work package. Unrelated existing lint is retained as evidence.
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --locked --offline --message-format=json > artifacts/character-order/clippy.json
+          python3 - <<'PYTHON'
+          import json
+          from pathlib import Path
+          failures=[]
+          for line in Path('artifacts/character-order/clippy.json').read_text().splitlines():
+              if not line.startswith('{'): continue
+              event=json.loads(line)
+              msg=event.get('message',{})
+              if event.get('reason')!='compiler-message' or msg.get('level')!='warning': continue
+              for span in msg.get('spans',[]):
+                  if not span.get('is_primary'): continue
+                  filename=span.get('file_name','')
+                  context=' '.join(row.get('text','') for row in span.get('text',[]))
+                  if filename.endswith(('character_order.rs','store/role_order.rs')) or (filename.endswith('game.rs') and any(key in context for key in ('order_replay','change_character_order','character_order::'))):
+                      failures.append(msg.get('rendered') or msg.get('message'))
+          assert not failures, '\n'.join(failures)
+          PYTHON
+          export CSHARP_ROLE_ORDER_JSON="$GITHUB_WORKSPACE/artifacts/character-order/source.json"
+          dotnet run --project tools/csharp-character-order-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ROLE_ORDER_JSON" 2>&1 | tee artifacts/character-order/source.log
+          grep -F 'CSHARP_CHARACTER_ORDER_PASS cases=19' artifacts/character-order/source.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline character_order::source_tests::character_order_source_parity -- --ignored --exact --nocapture 2>&1 | tee artifacts/character-order/parity.log
+          grep -F 'NATIVE_CHARACTER_ORDER_SOURCE_PASS cases=19' artifacts/character-order/parity.log
+          sha256sum "$CSHARP_ROLE_ORDER_JSON" > artifacts/character-order/source.sha256
+      - name: Atomic placement and authenticated native host in isolated MySQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="role-order-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          export RUST_ROLE_ORDER_DATABASE="dnf100_role_order_rust_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          export RUST_ROLE_ORDER_TCP_DATABASE="dnf100_role_order_tcp_rust_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$RUST_ROLE_ORDER_DATABASE" "$RUST_ROLE_ORDER_TCP_DATABASE"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline store::role_order::tests::role_order_mysql_atomic_and_stale_authority -- --ignored --exact --nocapture 2>&1 | tee artifacts/character-order/mysql.log
+          grep -F 'NATIVE_CHARACTER_ORDER_MYSQL_PASS atomic=true owner=true stale=true noop=true reopen=true hidden-revision=true' artifacts/character-order/mysql.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline game::game_role_order_proof::native_role_order_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/character-order/tcp.log
+          grep -F 'NATIVE_CHARACTER_ORDER_TCP_PASS authenticated=true stale=true replay=true retry=true relogin=true' artifacts/character-order/tcp.log
+          sha256sum artifacts/character-order/*.log > artifacts/character-order/logs.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-character-order-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/character-order
+          retention-days: 7
