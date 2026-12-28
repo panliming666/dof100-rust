@@ -108,7 +108,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
           export GATE19_SOURCE_DIR="$GITHUB_WORKSPACE/artifacts/gate19"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_combat ordinary_catalog_ -- --nocapture 2>&1 | tee artifacts/gate19/registered-loot.log
@@ -217,6 +217,7 @@ jobs:
         run: |
           set -euo pipefail
           rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/{game,town_movement,ordinary_catalog,ordinary3_entry,ordinary3_combat,ordinary3_pickup,ordinary3_session,ordinary3_settlement,ordinary3_settlement_session}.rs apps/native-host/src/quests/auto_13050.rs apps/native-host/tests/{gate19_power,ordinary3_combat,ordinary3_card_dispatch_transaction}.rs 2>&1 | tee artifacts/gate19/format.log
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --offline --lib --test gate19_power --test ordinary3_combat --test ordinary3_card_dispatch_transaction -- -D warnings 2>&1 | tee artifacts/gate19/clippy.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

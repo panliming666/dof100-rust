@@ -5710,7 +5710,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                         packet.compressed,
                                     )
                                 })?;
-                                session.endpoint.set_adventure(Some(post.cache)).map_err(db)?;
+                                session
+                                    .endpoint
+                                    .set_adventure(Some(post.cache))
+                                    .map_err(db)?;
                             }
                         }
                     } else {
