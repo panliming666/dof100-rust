@@ -41,6 +41,7 @@ pub mod entry_selection;
 pub mod entry_static;
 mod equipment_repair;
 pub mod event_skill;
+mod expert_machine;
 pub mod festival;
 pub mod game;
 pub mod guild;
