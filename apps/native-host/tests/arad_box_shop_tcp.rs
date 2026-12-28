@@ -327,8 +327,10 @@ fn compare_gear_case(
     let weapon_only = source["OrdinaryWeaponHeroPower"] == true;
     let equip = name == "ordinary-reequip";
     let rejected = matches!(name, "ordinary-repeat" | "ordinary-reequip-repeat");
-    assert!(matches!(name, "ordinary-unequip" | "ordinary-repeat")
-        || weapon_only && matches!(name, "ordinary-reequip" | "ordinary-reequip-repeat"));
+    assert!(
+        matches!(name, "ordinary-unequip" | "ordinary-repeat")
+            || weapon_only && matches!(name, "ordinary-reequip" | "ordinary-reequip-repeat")
+    );
     println!("ARAD_GEAR_HERO_CASE {name}");
     let before = snapshot(sql);
     let own = gear_role(&before);
@@ -345,7 +347,14 @@ fn compare_gear_case(
     let part = source["Part"].as_i64().unwrap();
     let item = u32::try_from(source["Item"].as_u64().unwrap()).unwrap();
     let destination = source["Destination"].as_i64().unwrap();
-    assert!(destination >= 3 && if weapon_only { part == 11 } else { (12..=16).contains(&part) });
+    assert!(
+        destination >= 3
+            && if weapon_only {
+                part == 11
+            } else {
+                (12..=16).contains(&part)
+            }
+    );
     let catalog = dof100_native_host::arad_catalog::AradCatalog::pinned().unwrap();
     let item_power = i64::from(catalog.item_power(item));
     assert!(item_power > 0 && source["CatalogPower"] == item_power);
@@ -373,11 +382,21 @@ fn compare_gear_case(
             1
         );
     } else if equip {
-        let held: Vec<_> = before_state["inventory"].as_array().unwrap().iter()
-            .filter(|row| row[0] == destination).collect();
+        let held: Vec<_> = before_state["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row[0] == destination)
+            .collect();
         assert_eq!(held.len(), 1);
         assert!(held[0][1].as_u64() == Some(u64::from(item)) && held[0][2] == 1);
-        assert!(before_state["equipment"].as_array().unwrap().iter().all(|row| row[0] != part));
+        assert!(
+            before_state["equipment"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row[0] != part)
+        );
     }
     assert_eq!(step["Opcode"], 19);
     let actual = client.exchange(19, &decode(&step["Body"]));
@@ -426,7 +445,10 @@ fn compare_gear_case(
     );
     check_heroes(&actual[members], 0);
     assert_eq!(old_power - new_power, source_power - source_next_power);
-    assert_eq!(old_power - new_power, if equip { -item_power } else { item_power });
+    assert_eq!(
+        old_power - new_power,
+        if equip { -item_power } else { item_power }
+    );
     assert_eq!(
         after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
         2
@@ -458,8 +480,13 @@ fn compare_gear_case(
         let old_worn = prior_state["equipment"].as_array().unwrap();
         let new_worn = current_state["equipment"].as_array().unwrap();
         assert_eq!(new_worn.len(), old_worn.len() + 1);
-        assert_eq!(new_worn.iter().filter(|row| row[0] == part &&
-            row[1].as_u64() == Some(u64::from(item))).count(), 1);
+        assert_eq!(
+            new_worn
+                .iter()
+                .filter(|row| row[0] == part && row[1].as_u64() == Some(u64::from(item)))
+                .count(),
+            1
+        );
         assert!(old_worn.iter().all(|row| new_worn.contains(row)));
     } else {
         assert_eq!(new_bag.len(), old_bag.len() + 1);
@@ -471,7 +498,11 @@ fn compare_gear_case(
             let old_worn = prior_state["equipment"].as_array().unwrap();
             let new_worn = current_state["equipment"].as_array().unwrap();
             assert_eq!(old_worn.len(), new_worn.len() + 1);
-            assert!(new_worn.iter().all(|row| old_worn.contains(row) && row[0] != part));
+            assert!(
+                new_worn
+                    .iter()
+                    .all(|row| old_worn.contains(row) && row[0] != part)
+            );
         }
     }
     if weapon_only {
@@ -479,9 +510,15 @@ fn compare_gear_case(
         // durability; only the actual worn/bag metadata key moves.
         let worn_key = (65536 + part).to_string();
         let bag_key = destination.to_string();
-        let (old_key, new_key) = if equip { (&bag_key, &worn_key) } else { (&worn_key, &bag_key) };
+        let (old_key, new_key) = if equip {
+            (&bag_key, &worn_key)
+        } else {
+            (&worn_key, &bag_key)
+        };
         let mut durability = prior_state["durability"].as_object().unwrap().clone();
-        let value = durability.remove(old_key).expect("existing original weapon durability");
+        let value = durability
+            .remove(old_key)
+            .expect("existing original weapon durability");
         assert!(value == 45 && !durability.contains_key(new_key));
         durability.insert(new_key.clone(), value);
         assert!(current_state["durability"] == Value::Object(durability));
@@ -544,7 +581,10 @@ fn run_source_arad_fixture(gear_only: bool, weapon_only: bool) {
     assert_eq!(source["Complete"], true);
     let closed_only = source["ClosedOnly"] == true;
     let assault_closed = closed_only && source["AssaultClosed"] == true;
-    assert_eq!(source["OrdinaryGearHeroPower"] == true, gear_only && !weapon_only);
+    assert_eq!(
+        source["OrdinaryGearHeroPower"] == true,
+        gear_only && !weapon_only
+    );
     assert_eq!(source["OrdinaryWeaponHeroPower"] == true, weapon_only);
     if gear_only {
         assert_eq!(source["Cases"], if weapon_only { 4 } else { 2 });
@@ -567,10 +607,13 @@ fn run_source_arad_fixture(gear_only: bool, weapon_only: bool) {
         );
         if weapon_only {
             assert!(source["ControlledPreheld"] == true);
-            assert!(steps[4]["Name"] == "ordinary-reequip"
-                && steps[5]["Name"] == "ordinary-reequip-repeat"
-                && steps[4]["Body"] == steps[5]["Body"]
-                && steps[4]["Label"] == "gear" && steps[5]["Label"] == "gear");
+            assert!(
+                steps[4]["Name"] == "ordinary-reequip"
+                    && steps[5]["Name"] == "ordinary-reequip-repeat"
+                    && steps[4]["Body"] == steps[5]["Body"]
+                    && steps[4]["Label"] == "gear"
+                    && steps[5]["Label"] == "gear"
+            );
         }
     } else if closed_only {
         assert_eq!(source["Cases"], if assault_closed { 6 } else { 7 });
@@ -859,7 +902,9 @@ fn run_source_arad_fixture(gear_only: bool, weapon_only: bool) {
             }
             drop(clients);
             drop(game);
-            println!("NATIVE_ARAD_WEAPON_HERO_POWER_PASS cases=4 own-hero=1 controlled-preheld=1 moves=2 derived=2 reject=2");
+            println!(
+                "NATIVE_ARAD_WEAPON_HERO_POWER_PASS cases=4 own-hero=1 controlled-preheld=1 moves=2 derived=2 reject=2"
+            );
         } else {
             drop(clients);
             drop(game);
