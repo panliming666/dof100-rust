@@ -324,7 +324,11 @@ fn compare_gear_case(
     owner: &str,
 ) {
     let name = step["Name"].as_str().unwrap();
-    assert!(matches!(name, "ordinary-unequip" | "ordinary-repeat"));
+    let weapon_only = source["OrdinaryWeaponHeroPower"] == true;
+    let equip = name == "ordinary-reequip";
+    let rejected = matches!(name, "ordinary-repeat" | "ordinary-reequip-repeat");
+    assert!(matches!(name, "ordinary-unequip" | "ordinary-repeat")
+        || weapon_only && matches!(name, "ordinary-reequip" | "ordinary-reequip-repeat"));
     println!("ARAD_GEAR_HERO_CASE {name}");
     let before = snapshot(sql);
     let own = gear_role(&before);
@@ -341,10 +345,13 @@ fn compare_gear_case(
     let part = source["Part"].as_i64().unwrap();
     let item = u32::try_from(source["Item"].as_u64().unwrap()).unwrap();
     let destination = source["Destination"].as_i64().unwrap();
-    assert!((12..=16).contains(&part) && destination >= 3);
+    assert!(destination >= 3 && if weapon_only { part == 11 } else { (12..=16).contains(&part) });
     let catalog = dof100_native_host::arad_catalog::AradCatalog::pinned().unwrap();
     let item_power = i64::from(catalog.item_power(item));
     assert!(item_power > 0 && source["CatalogPower"] == item_power);
+    if weapon_only {
+        assert!(source["ControlledPreheld"] == true && item_power == 6);
+    }
     let before_state = role_state(&before);
     assert!(before_state["grow_type"] == 1 && role_state(&step["Before"])["grow_type"] == 1);
     if name == "ordinary-unequip" {
@@ -365,11 +372,20 @@ fn compare_gear_case(
                 .count(),
             1
         );
+    } else if equip {
+        let held: Vec<_> = before_state["inventory"].as_array().unwrap().iter()
+            .filter(|row| row[0] == destination).collect();
+        assert_eq!(held.len(), 1);
+        assert!(held[0][1].as_u64() == Some(u64::from(item)) && held[0][2] == 1);
+        assert!(before_state["equipment"].as_array().unwrap().iter().all(|row| row[0] != part));
     }
     assert_eq!(step["Opcode"], 19);
     let actual = client.exchange(19, &decode(&step["Body"]));
     let expected = step["Frames"].as_array().unwrap();
     println!("ARAD_GEAR_HERO_CHECK {name} signals");
+    if weapon_only {
+        assert!(!actual.iter().any(|f| f[0] == 0 && op(f) == 1331));
+    }
     assert_eq!(actual.len(), expected.len());
     for (frame, want) in actual.iter().zip(expected) {
         compare_frame(frame, want);
@@ -387,7 +403,7 @@ fn compare_gear_case(
     let (source_after, source_next_power) = existing_gear_hero(&step["After"], owner, own.id);
     assert_eq!(source_next_power, step["PowerAfter"].as_i64().unwrap());
     assert!(new_arad["Campaign"]["Day"] == source_after["Campaign"]["Day"]);
-    if name == "ordinary-repeat" {
+    if rejected {
         assert!(ack.is_none() && members.is_none() && presets.is_none());
         assert!(
             actual
@@ -410,7 +426,7 @@ fn compare_gear_case(
     );
     check_heroes(&actual[members], 0);
     assert_eq!(old_power - new_power, source_power - source_next_power);
-    assert_eq!(old_power - new_power, item_power);
+    assert_eq!(old_power - new_power, if equip { -item_power } else { item_power });
     assert_eq!(
         after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
         2
@@ -432,11 +448,44 @@ fn compare_gear_case(
     println!("ARAD_GEAR_HERO_CHECK {name} conservation");
     let old_bag = prior_state["inventory"].as_array().unwrap();
     let new_bag = current_state["inventory"].as_array().unwrap();
-    assert_eq!(new_bag.len(), old_bag.len() + 1);
-    let added: Vec<_> = new_bag.iter().filter(|row| row[0] == destination).collect();
-    assert_eq!(added.len(), 1);
-    assert!(added[0][1].as_u64() == Some(u64::from(item)) && added[0][2] == 1);
-    assert!(old_bag.iter().all(|row| new_bag.contains(row)));
+    if equip {
+        assert_eq!(old_bag.len(), new_bag.len() + 1);
+        let removed: Vec<_> = old_bag.iter().filter(|row| row[0] == destination).collect();
+        assert_eq!(removed.len(), 1);
+        assert!(removed[0][1].as_u64() == Some(u64::from(item)) && removed[0][2] == 1);
+        assert!(new_bag.iter().all(|row| old_bag.contains(row)));
+        assert!(new_bag.iter().all(|row| row[0] != destination));
+        let old_worn = prior_state["equipment"].as_array().unwrap();
+        let new_worn = current_state["equipment"].as_array().unwrap();
+        assert_eq!(new_worn.len(), old_worn.len() + 1);
+        assert_eq!(new_worn.iter().filter(|row| row[0] == part &&
+            row[1].as_u64() == Some(u64::from(item))).count(), 1);
+        assert!(old_worn.iter().all(|row| new_worn.contains(row)));
+    } else {
+        assert_eq!(new_bag.len(), old_bag.len() + 1);
+        let added: Vec<_> = new_bag.iter().filter(|row| row[0] == destination).collect();
+        assert_eq!(added.len(), 1);
+        assert!(added[0][1].as_u64() == Some(u64::from(item)) && added[0][2] == 1);
+        assert!(old_bag.iter().all(|row| new_bag.contains(row)));
+        if weapon_only {
+            let old_worn = prior_state["equipment"].as_array().unwrap();
+            let new_worn = current_state["equipment"].as_array().unwrap();
+            assert_eq!(old_worn.len(), new_worn.len() + 1);
+            assert!(new_worn.iter().all(|row| old_worn.contains(row) && row[0] != part));
+        }
+    }
+    if weapon_only {
+        // The original controlled existing weapon has its source-proved
+        // durability; only the actual worn/bag metadata key moves.
+        let worn_key = (65536 + part).to_string();
+        let bag_key = destination.to_string();
+        let (old_key, new_key) = if equip { (&bag_key, &worn_key) } else { (&worn_key, &bag_key) };
+        let mut durability = prior_state["durability"].as_object().unwrap().clone();
+        let value = durability.remove(old_key).expect("existing original weapon durability");
+        assert!(value == 45 && !durability.contains_key(new_key));
+        durability.insert(new_key.clone(), value);
+        assert!(current_state["durability"] == Value::Object(durability));
+    }
     for key in [
         "inventory",
         "equipment",
@@ -479,6 +528,10 @@ fn source_arad_box_shop() {
 }
 
 fn run_source_arad_box_shop(gear_only: bool) {
+    run_source_arad_fixture(gear_only, false);
+}
+
+fn run_source_arad_fixture(gear_only: bool, weapon_only: bool) {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_ARAD_BOX_SHOP_JSON").unwrap()).unwrap(),
     )
@@ -491,13 +544,14 @@ fn run_source_arad_box_shop(gear_only: bool) {
     assert_eq!(source["Complete"], true);
     let closed_only = source["ClosedOnly"] == true;
     let assault_closed = closed_only && source["AssaultClosed"] == true;
-    assert_eq!(source["OrdinaryGearHeroPower"] == true, gear_only);
+    assert_eq!(source["OrdinaryGearHeroPower"] == true, gear_only && !weapon_only);
+    assert_eq!(source["OrdinaryWeaponHeroPower"] == true, weapon_only);
     if gear_only {
-        assert_eq!(source["Cases"], 2);
+        assert_eq!(source["Cases"], if weapon_only { 4 } else { 2 });
         assert_eq!(source["Settings"]["MasterEnabled"], false);
         assert_eq!(source["Entries"].as_array().unwrap().len(), 1);
         let steps = source["Steps"].as_array().unwrap();
-        assert_eq!(steps.len(), 4);
+        assert_eq!(steps.len(), if weapon_only { 6 } else { 4 });
         assert!(
             steps[0]["Setup"] == true
                 && steps[0]["Opcode"] == 4
@@ -511,6 +565,13 @@ fn run_source_arad_box_shop(gear_only: bool) {
                 && steps[2]["Label"] == "gear"
                 && steps[3]["Label"] == "gear"
         );
+        if weapon_only {
+            assert!(source["ControlledPreheld"] == true);
+            assert!(steps[4]["Name"] == "ordinary-reequip"
+                && steps[5]["Name"] == "ordinary-reequip-repeat"
+                && steps[4]["Body"] == steps[5]["Body"]
+                && steps[4]["Label"] == "gear" && steps[5]["Label"] == "gear");
+        }
     } else if closed_only {
         assert_eq!(source["Cases"], if assault_closed { 6 } else { 7 });
         assert_eq!(source["Settings"]["MasterEnabled"], false);
@@ -594,6 +655,7 @@ fn run_source_arad_box_shop(gear_only: bool) {
     let mut clients: BTreeMap<String, Client> = BTreeMap::new();
     let mut proof = Vec::new();
     let mut compared = 0;
+    let mut weapon_baseline = None;
     for step in source["Steps"].as_array().unwrap() {
         let label = step["Label"].as_str().unwrap();
         if step["Disconnect"] == true {
@@ -641,6 +703,9 @@ fn run_source_arad_box_shop(gear_only: bool) {
             continue;
         }
         if gear_only {
+            if weapon_only && compared == 0 {
+                weapon_baseline = Some(snapshot(&mut sql));
+            }
             compare_gear_case(
                 clients.get_mut(label).unwrap(),
                 &mut sql,
@@ -774,12 +839,34 @@ fn run_source_arad_box_shop(gear_only: bool) {
         proof.push(json!({"Name":name,"FramesCompared":true,"FrameCount":actual.len(),"Before":before,"After":after,"Success":step["Success"]}));
     }
     if gear_only {
-        assert_eq!(compared, 2);
-        drop(clients);
-        drop(game);
-        println!(
-            "NATIVE_ARAD_GEAR_HERO_POWER_PASS cases=2 own-hero=1 unequip=1 derived=1 reject=1"
-        );
+        assert_eq!(compared, if weapon_only { 4 } else { 2 });
+        if weapon_only {
+            let before = weapon_baseline.expect("actual warm owned weapon baseline");
+            let after = snapshot(&mut sql);
+            let own = gear_role(&before);
+            let (_, power_before) = existing_gear_hero(&before, &owner, own.id);
+            let (_, power_after) = existing_gear_hero(&after, &owner, own.id);
+            assert_eq!(power_before, power_after);
+            assert!(world(&before) == world(&after));
+            let a = role_state(&before);
+            let b = role_state(&after);
+            assert!(a["durability"] == b["durability"]);
+            for field in ["inventory", "equipment"] {
+                let old = a[field].as_array().unwrap();
+                let new = b[field].as_array().unwrap();
+                assert_eq!(old.len(), new.len());
+                assert!(old.iter().all(|row| new.contains(row)));
+            }
+            drop(clients);
+            drop(game);
+            println!("NATIVE_ARAD_WEAPON_HERO_POWER_PASS cases=4 own-hero=1 controlled-preheld=1 moves=2 derived=2 reject=2");
+        } else {
+            drop(clients);
+            drop(game);
+            println!(
+                "NATIVE_ARAD_GEAR_HERO_POWER_PASS cases=2 own-hero=1 unequip=1 derived=1 reject=1"
+            );
+        }
         return;
     }
     if closed_only {
