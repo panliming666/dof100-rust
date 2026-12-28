@@ -9350,8 +9350,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         let mut dungeon = binding.is_some()
                             && runtime.phase == "Dungeon"
                             && crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
-                            && crate::ordinary_catalog::base_map(runtime.dungeon_id, runtime.map_id)
-                                .map_err(db)?
+                            && crate::ordinary_catalog::base_map(
+                                runtime.dungeon_id,
+                                runtime.map_id,
+                            )
+                            .map_err(db)?
                             && runtime.material_run_paid
                             && runtime.active_dungeon_route.is_none()
                             && runtime.pending_story_walk.is_none()
@@ -9376,7 +9379,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             }),
                             ordinary_dungeon: dungeon,
                             alive: !runtime.player_dead,
-                            settlement_started: runtime.settlement_started || runtime.settlement_published,
+                            settlement_started: runtime.settlement_started
+                                || runtime.settlement_published,
                             now: (now / 1000) as i64,
                             tick: services.clock.monotonic_millis()?,
                             fixed_revision: session

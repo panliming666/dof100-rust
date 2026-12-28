@@ -2,12 +2,15 @@
 //! Alice perfume only acknowledges the existing holding and updates its own
 //! runtime cooldown. Neither path fabricates HP, quest or APC effects.
 use crate::{
-    store::{CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand, StoreError},
+    store::{
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
+    },
     town_entry::EntryPacket,
 };
 use dof100_domain::native_alice_perfume_rule::{
-    ALICE_PERFUME, ObservedPerfumeHolding, PerfumeObservation, PerfumeRole,
-    PerfumeWindow, observe_alice_perfume,
+    ALICE_PERFUME, ObservedPerfumeHolding, PerfumeObservation, PerfumeRole, PerfumeWindow,
+    observe_alice_perfume,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -219,9 +222,10 @@ fn plan_perfume(
     if c.dungeon_role != Some(role) {
         return Ok(None);
     }
-    let mut owned = snapshot.characters.iter().filter(|v| {
-        v.id == selected.id && v.account_id == selected.account_id
-    });
+    let mut owned = snapshot
+        .characters
+        .iter()
+        .filter(|v| v.id == selected.id && v.account_id == selected.account_id);
     let Some(physical) = owned.next() else {
         return Ok(None);
     };
@@ -231,8 +235,7 @@ fn plan_perfume(
         selected.clone()
     };
     if owned.next().is_some()
-        || crate::selection_switch::source_selected_physical(snapshot, &runtime)?
-            != *physical
+        || crate::selection_switch::source_selected_physical(snapshot, &runtime)? != *physical
         || crate::selection_session::fixed_view_revision(snapshot, &selected.account_id)?
             != c.fixed_revision
     {
@@ -241,7 +244,8 @@ fn plan_perfume(
     let state = physical.state()?;
     let slot = i32::from(r.slot);
     let mut effective = crate::tutorial_flags::inventory(&state, c.now)
-        .into_iter().filter(|v| v.0 == slot);
+        .into_iter()
+        .filter(|v| v.0 == slot);
     let Some(stack) = effective.next() else {
         return Ok(None);
     };
@@ -272,15 +276,16 @@ fn plan_perfume(
         return Ok(None);
     };
     // Original held-count refresh only. No inventory plan or durable save.
-    let body = crate::ordinary3_pickup::item_update(
-        &state, slot, i64::from(r.item), stack.2, 0,
-    )?;
+    let body = crate::ordinary3_pickup::item_update(&state, slot, i64::from(r.item), stack.2, 0)?;
     let mut ack = vec![1];
     ack.extend(r.slot.to_le_bytes());
     ack.push(0);
     ack.extend(r.instance.to_le_bytes());
     ack.extend(r.item.to_le_bytes());
-    Ok(Some((window, vec![packet(1, 44, ack), packet(0, 14, body)])))
+    Ok(Some((
+        window,
+        vec![packet(1, 44, ack), packet(0, 14, body)],
+    )))
 }
 
 pub(crate) fn execute_perfume(
@@ -290,14 +295,19 @@ pub(crate) fn execute_perfume(
     c: PerfumeContext<'_>,
     ready: &mut BTreeMap<i64, i64>,
 ) -> Result<Outcome, StoreError> {
-    let Some(row) = selected.filter(|_| c.current && c.ordinary_dungeon && c.alive && !c.settlement_started) else {
+    let Some(row) =
+        selected.filter(|_| c.current && c.ordinary_dungeon && c.alive && !c.settlement_started)
+    else {
         return Ok(denied(r));
     };
     let snapshot = store.account_snapshot(&row.account_id)?;
     match plan_perfume(&snapshot, row, r, &c, ready) {
         Ok(Some((window, packets))) => {
             ready.insert(window.timer_key, window.ready_at);
-            Ok(Outcome { prepared: None, packets })
+            Ok(Outcome {
+                prepared: None,
+                packets,
+            })
         }
         Ok(None) | Err(StoreError::InvalidRecord | StoreError::RevisionConflict) => Ok(denied(r)),
         Err(error) => Err(error),
@@ -426,19 +436,43 @@ mod tests {
             },
             characters: vec![initial.clone()],
         };
-        let request = Request { slot:65, instance:1, item:ALICE_PERFUME };
+        let request = Request {
+            slot: 65,
+            instance: 1,
+            item: ALICE_PERFUME,
+        };
         let mut ready = BTreeMap::from([(0, 10000), (1, 20000)]);
         let context = || PerfumeContext {
-            current:true, dungeon_role:Some(role), ordinary_dungeon:true,
-            alive:true, settlement_started:false, now:1_700_000_000,
-            tick:10, fixed_revision:Some(3),
+            current: true,
+            dungeon_role: Some(role),
+            ordinary_dungeon: true,
+            alive: true,
+            settlement_started: false,
+            now: 1_700_000_000,
+            tick: 10,
+            fixed_revision: Some(3),
         };
-        let (window, replies) = plan_perfume(&snapshot, &initial, request, &context(), &ready).unwrap().unwrap();
+        let (window, replies) = plan_perfume(&snapshot, &initial, request, &context(), &ready)
+            .unwrap()
+            .unwrap();
         assert_eq!(window.timer_key, i64::from(ALICE_PERFUME).wrapping_neg());
         assert_eq!(window.ready_at, 1510);
         assert_eq!(replies.len(), 2);
-        assert_eq!((replies[0].class, replies[0].opcode, replies[0].body[0]), (1, 44, 1));
-        assert_eq!(replies[1].body, crate::ordinary3_pickup::item_update(&initial.state().unwrap(), 65, i64::from(ALICE_PERFUME), 2, 0).unwrap());
+        assert_eq!(
+            (replies[0].class, replies[0].opcode, replies[0].body[0]),
+            (1, 44, 1)
+        );
+        assert_eq!(
+            replies[1].body,
+            crate::ordinary3_pickup::item_update(
+                &initial.state().unwrap(),
+                65,
+                i64::from(ALICE_PERFUME),
+                2,
+                0
+            )
+            .unwrap()
+        );
         // The pure plan itself cannot change either inventory or timers.
         assert_eq!(ready, BTreeMap::from([(0, 10000), (1, 20000)]));
         assert_eq!(snapshot.characters, vec![initial.clone()]);
@@ -446,22 +480,59 @@ mod tests {
         ready.insert(window.timer_key, window.ready_at);
         let mut early = context();
         early.tick = 1509;
-        assert!(plan_perfume(&snapshot, &initial, request, &early, &ready).unwrap().is_none());
+        assert!(
+            plan_perfume(&snapshot, &initial, request, &early, &ready)
+                .unwrap()
+                .is_none()
+        );
         early.tick = 1510;
-        let (later, _) = plan_perfume(&snapshot, &initial, request, &early, &ready).unwrap().unwrap();
+        let (later, _) = plan_perfume(&snapshot, &initial, request, &early, &ready)
+            .unwrap()
+            .unwrap();
         assert_eq!(later.ready_at, 3010);
         assert_eq!((ready[&0], ready[&1]), (10000, 20000));
         for modified in [
-            PerfumeContext { current:false, ..context() },
-            PerfumeContext { dungeon_role:None, ..context() },
-            PerfumeContext { dungeon_role:Some(PerfumeRole {account:"other", character:initial.id}), ..context() },
-            PerfumeContext { ordinary_dungeon:false, ..context() },
-            PerfumeContext { alive:false, ..context() },
-            PerfumeContext { settlement_started:true, ..context() },
-            PerfumeContext { fixed_revision:None, ..context() },
-            PerfumeContext { fixed_revision:Some(4), ..context() },
+            PerfumeContext {
+                current: false,
+                ..context()
+            },
+            PerfumeContext {
+                dungeon_role: None,
+                ..context()
+            },
+            PerfumeContext {
+                dungeon_role: Some(PerfumeRole {
+                    account: "other",
+                    character: initial.id,
+                }),
+                ..context()
+            },
+            PerfumeContext {
+                ordinary_dungeon: false,
+                ..context()
+            },
+            PerfumeContext {
+                alive: false,
+                ..context()
+            },
+            PerfumeContext {
+                settlement_started: true,
+                ..context()
+            },
+            PerfumeContext {
+                fixed_revision: None,
+                ..context()
+            },
+            PerfumeContext {
+                fixed_revision: Some(4),
+                ..context()
+            },
         ] {
-            assert!(plan_perfume(&snapshot, &initial, request, &modified, &BTreeMap::new()).unwrap().is_none());
+            assert!(
+                plan_perfume(&snapshot, &initial, request, &modified, &BTreeMap::new())
+                    .unwrap()
+                    .is_none()
+            );
         }
         for inventory in [
             json!([]),
@@ -472,16 +543,44 @@ mod tests {
             let altered = row(30, json!({"inventory":inventory}));
             let mut own = snapshot.clone();
             own.characters[0] = altered.clone();
-            assert!(plan_perfume(&own,&altered,request,&context(),&BTreeMap::new()).unwrap().is_none());
+            assert!(
+                plan_perfume(&own, &altered, request, &context(), &BTreeMap::new())
+                    .unwrap()
+                    .is_none()
+            );
         }
-        let locked = row(30, json!({"inventory":[[65, ALICE_PERFUME, 2]],"inventory_locks":{"65":true}}));
+        let locked = row(
+            30,
+            json!({"inventory":[[65, ALICE_PERFUME, 2]],"inventory_locks":{"65":true}}),
+        );
         let mut own = snapshot.clone();
         own.characters[0] = locked.clone();
-        assert!(plan_perfume(&own,&locked,request,&context(),&BTreeMap::new()).unwrap().is_none());
+        assert!(
+            plan_perfume(&own, &locked, request, &context(), &BTreeMap::new())
+                .unwrap()
+                .is_none()
+        );
         let mut stale = initial.clone();
         stale.name = "stale".into();
-        assert!(plan_perfume(&snapshot,&stale,request,&context(),&BTreeMap::new()).unwrap().is_none());
-        assert!(plan_perfume(&snapshot,&initial,Request{slot:177,..request},&context(),&BTreeMap::new()).unwrap().is_none());
+        assert!(
+            plan_perfume(&snapshot, &stale, request, &context(), &BTreeMap::new())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            plan_perfume(
+                &snapshot,
+                &initial,
+                Request {
+                    slot: 177,
+                    ..request
+                },
+                &context(),
+                &BTreeMap::new()
+            )
+            .unwrap()
+            .is_none()
+        );
     }
 
     #[test]
@@ -679,7 +778,10 @@ mod tests {
             (1117, 46, 1, 2600152, 2),
         ] {
             let meta = original_expert_recipe_metadata(recipe).unwrap();
-            assert_eq!((meta.profession, meta.rank, meta.product, meta.count), (2, rank, item, 1));
+            assert_eq!(
+                (meta.profession, meta.rank, meta.product, meta.count),
+                (2, rank, item, 1)
+            );
             let item_key = item.to_string();
             let original = &products["Products"][item_key.as_str()];
             assert_eq!(original["Start"], 65);
@@ -687,21 +789,47 @@ mod tests {
             assert_eq!(original["Capacity"], i32::MAX);
             assert_eq!(original["Separate"], false);
             assert_eq!(rule(item), Some((level, group)));
-            assert_eq!(rule(item).unwrap().1, rule(if group == 0 { 8474 } else { 1113 }).unwrap().1);
-            let request = Request {slot:65,instance:1,item};
+            assert_eq!(
+                rule(item).unwrap().1,
+                rule(if group == 0 { 8474 } else { 1113 }).unwrap().1
+            );
+            let request = Request {
+                slot: 65,
+                instance: 1,
+                item,
+            };
             let state = json!({"inventory":[[65,item,2],[66,8,1]],"gold":7});
-            let existing = row(level,state.clone());
-            let (next,left) = plan(&existing,request,1800000000).unwrap().unwrap();
+            let existing = row(level, state.clone());
+            let (next, left) = plan(&existing, request, 1800000000).unwrap().unwrap();
             let mut expected = state.clone();
             expected["inventory"][0][2] = json!(1);
-            assert_eq!(left,1);
-            assert_eq!(next.state().unwrap(),expected);
-            assert_eq!(existing.state().unwrap(),state);
-            assert!(plan(&row(level-1,state.clone()),request,1800000000).unwrap().is_none());
+            assert_eq!(left, 1);
+            assert_eq!(next.state().unwrap(), expected);
+            assert_eq!(existing.state().unwrap(), state);
+            assert!(
+                plan(&row(level - 1, state.clone()), request, 1800000000)
+                    .unwrap()
+                    .is_none()
+            );
             let mut locked = state;
             locked["inventory_locks"] = json!({"65":true});
-            assert!(plan(&row(level,locked),request,1800000000).unwrap().is_none());
-            assert!(plan(&row(level,json!({"inventory":[[177,item,1]]})),Request{slot:177,..request},1800000000).unwrap().is_none());
+            assert!(
+                plan(&row(level, locked), request, 1800000000)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                plan(
+                    &row(level, json!({"inventory":[[177,item,1]]})),
+                    Request {
+                        slot: 177,
+                        ..request
+                    },
+                    1800000000
+                )
+                .unwrap()
+                .is_none()
+            );
         }
         for summon in [2600029, 2681922, 2600154, 10015717] {
             assert!(rule(summon).is_none());
