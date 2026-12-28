@@ -211,22 +211,40 @@ impl PeerEndpoint {
     /// Updated under the source command gate after authoritative selection
     /// and phase changes. A bound roster socket is not eligible for chat.
     pub(crate) fn set_chat_ready(&self, ready: bool) -> Result<(), StoreError> {
-        let mut state=self.state.lock().map_err(|_| StoreError::Unavailable)?;
-        state.chat_ready=ready && state.binding.is_some() && !self.writer.retired();
+        let mut state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        state.chat_ready = ready && state.binding.is_some() && !self.writer.retired();
         Ok(())
     }
     pub(crate) fn chat_binding(&self) -> Result<Option<OwnerBinding>, StoreError> {
-        let state=self.state.lock().map_err(|_| StoreError::Unavailable)?;
-        Ok(if state.chat_ready && !self.writer.retired() {state.binding.clone()} else {None})
+        let state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        Ok(if state.chat_ready && !self.writer.retired() {
+            state.binding.clone()
+        } else {
+            None
+        })
     }
     /// Deliver only to the same owner generation that passed recipient
     /// resolution and privacy checks; never reuse a switched socket.
-    pub(crate) fn publish_named_chat(&self,binding:&OwnerBinding,body:&[u8])->io::Result<bool>{
-        let state=self.state.lock().map_err(|_|io::Error::other("online chat state"))?;
-        if !state.chat_ready || state.binding.as_ref()!=Some(binding) || self.writer.retired() {
+    pub(crate) fn publish_named_chat(
+        &self,
+        binding: &OwnerBinding,
+        body: &[u8],
+    ) -> io::Result<bool> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("online chat state"))?;
+        if !state.chat_ready || state.binding.as_ref() != Some(binding) || self.writer.retired() {
             return Ok(false);
         }
-        self.writer.write_packet(MessageKey{class:0,opcode:crate::private_chat::NAMED_NOTICE},body,false)?;
+        self.writer.write_packet(
+            MessageKey {
+                class: 0,
+                opcode: crate::private_chat::NAMED_NOTICE,
+            },
+            body,
+            false,
+        )?;
         Ok(true)
     }
     /// Source ShareChallenges sends the complete changed account list to

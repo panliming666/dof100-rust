@@ -3052,7 +3052,13 @@ fn sync_peer_binding(session: &Session, services: &Services) -> io::Result<()> {
         .filter(|r| online.get(&r.id) == Some(&session.peer))
         .map(|r| (r.account_id.as_str(), r.id));
     session.endpoint.bind(binding).map_err(db)?;
-    session.endpoint.set_chat_ready(matches!(session.room_runtime.phase.as_str(), "Town" | "Dungeon")).map_err(db)
+    session
+        .endpoint
+        .set_chat_ready(matches!(
+            session.room_runtime.phase.as_str(),
+            "Town" | "Dungeon"
+        ))
+        .map_err(db)
 }
 
 fn sync_town_presence(
@@ -6119,7 +6125,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                 }
                 17 if crate::private_chat::is_named(&packet.body) => {
-                    private_chat_delivery::run(&mut writer, &mut session, services, &packet.body, now)?;
+                    private_chat_delivery::run(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
                 }
                 118 | 119 | 1530 if current_town_owner(&session, services)? => {
                     let owner = session.selected.as_ref().expect("current owner");

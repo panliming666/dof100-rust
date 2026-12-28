@@ -12,9 +12,9 @@ operation does not save a new revision.
 The account-wide list follows a player's own role switch. The
 recipient-side `private_message_allowed` privacy predicate uses only
 server-owned account identities and must be applied before delivering
-private chat. This patch provides the predicate and tests its direction
-and account scope; it does **not** implement the remaining private chat
-delivery feature F-085.
+private chat. The predicate's direction and account scope are tested. The local
+named-chat path also uses this check at delivery; see
+[Local named chat (F-085)](private-chat-local.md) for scope and evidence.
 
 The dedicated social privacy workflow compares 15 pinned C# account
 block edits using its real local MySQL storage, then exercises the Rust
