@@ -10,6 +10,8 @@ pub struct JourneySchedule {
     pub enabled: bool,
     pub weekly_enabled: bool,
     pub weekly_start_day: Option<i32>,
+    /// Exact isolated operator profile for a read-only existing contract.
+    pub privilege_read_only: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -51,6 +53,15 @@ impl JourneySchedule {
                 enabled: false,
                 weekly_enabled: false,
                 weekly_start_day: None,
+                // An ordinary source master switch may have 2484 enabled by
+                // default. Never activate the read-only projection unless
+                // the operator explicitly isolates it and turns both the
+                // purchase entry and implicit GoldenDust entry off.
+                privilege_read_only: snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| e.id == 2484 && e.enabled)
+                    && snapshot.events.iter().any(|e| e.id == 2483 && !e.enabled)
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled || e.id == 2484),
             })
         }
     }
@@ -105,15 +116,24 @@ impl JourneySchedule {
                 && snapshot.events.iter().any(|e| e.id == 389 && e.enabled),
             weekly_enabled,
             weekly_start_day,
+            privilege_read_only: false,
         })
     }
     pub fn visibility(&self) -> std::io::Result<Vec<u8>> {
+        self.visibility_for_roster(false)
+    }
+    /// A read-only account-specific roster view never enables the generic
+    /// activity packet or an unimplemented selected-character action.
+    pub(crate) fn visibility_for_roster(&self, owned: bool) -> std::io::Result<Vec<u8>> {
         let mut ids = vec![414u16, 462, 482, 2449];
         if self.enabled {
             ids.extend([312, 389]);
         }
         if self.weekly_enabled {
             ids.push(2208);
+        }
+        if self.privilege_read_only && owned {
+            ids.push(2484);
         }
         ids.sort_unstable();
         let mut raw = Vec::new();

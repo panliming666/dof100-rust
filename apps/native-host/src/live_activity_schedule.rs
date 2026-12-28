@@ -154,6 +154,19 @@ pub fn visibility_body(schedule: &JourneySchedule) -> io::Result<Vec<u8>> {
     }
 }
 
+/// Event 2484 is disclosed only in the roster of the authenticated owner of
+/// a verified live contract. It is never advertised in selected-town N108.
+pub(crate) fn roster_visibility_body(
+    schedule: &JourneySchedule,
+    owned: bool,
+) -> io::Result<Vec<u8>> {
+    if schedule.privilege_read_only && owned {
+        schedule.visibility_for_roster(true)
+    } else {
+        visibility_body(schedule)
+    }
+}
+
 #[derive(Default)]
 pub struct ActivitySession {
     seen_generation: Option<u64>,

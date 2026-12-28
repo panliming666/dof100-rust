@@ -98,6 +98,7 @@ pub mod pet_rename;
 pub(crate) mod plain_material_catalog;
 pub mod premium_reconcile;
 pub mod premium_state;
+mod privilege_view;
 pub mod private_chat;
 pub mod purify;
 pub mod quest_abandon;
