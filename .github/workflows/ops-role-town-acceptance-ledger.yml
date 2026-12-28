@@ -1,0 +1,46 @@
+name: Scoped role-town interface and visual acceptance ledger
+on:
+  push:
+    branches: ['feat/prd-role-town-acceptance-ledger']
+    paths:
+      - 'docs/evidence/O031_ROLE_TOWN_LEDGER.json'
+      - 'docs/O031_ROLE_TOWN_ACCEPTANCE_LEDGER.md'
+      - 'tools/check-role-town-acceptance-ledger.py'
+      - 'tools/test_check_role_town_acceptance_ledger.py'
+      - '.github/workflows/ops-role-town-acceptance-ledger.yml'
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Role-scope and reused read helper structural tests only
+        run: |
+          python3 -m unittest discover -s tools -p test_check_role_town_acceptance_ledger.py -v
+          python3 -m unittest discover -s tools -p test_check_ui_acceptance_ledger.py -v
+      - name: Confirm no graphical proof or complete O031 claim
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess
+          result = subprocess.run(["python3", "tools/check-role-town-acceptance-ledger.py",
+                                   "docs/evidence/O031_ROLE_TOWN_LEDGER.json"],
+                                  capture_output=True, text=True)
+          assert result.returncode == 0 and not result.stderr
+          v = json.loads(result.stdout)
+          assert v["structureValid"] is True
+          assert v["scopedParentCards"] == v["visualNotRunParentCards"] == 33
+          assert v["supplementalRecords"] == v["visualNotRunSupplementalRecords"] == 3
+          assert v["uniqueMergedReceipts"] == 25
+          assert v["uniqueIsolatedHostReceipts"] == 20 and v["uniqueComponentReceipts"] == 5
+          assert v["uniqueHistoricalReceipts"] == 11
+          assert v["interfaceNarrowParentCards"] == 25 and v["partialViewOnlyParentCards"] == 1
+          assert v["componentOrHistoryParentCards"] == 2 and v["notOpenParentCards"] == 5
+          assert v["visualPassedCards"] == 0 and v["completeO031"] is False
+          assert v["githubMetadataReverifiedByThisTool"] is False
+          print("O031_ROLE_LEDGER_STRUCTURE_PASS parents=33 supplemental=3 merged=25 host=20 component=5 historical=11 visual_pass=0 complete_O031=false")
+          PY
