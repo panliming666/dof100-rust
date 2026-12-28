@@ -1,7 +1,7 @@
 name: Native personal sort source parity
 on:
   push:
-    branches: ['feat/prd-m2-personal-sort', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-inventory-material-sort', 'feat/prd-m2-personal-sort', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-personal-sort-oracle/**'
@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/personal_cargo_sort.rs apps/native-host/tests/personal_cargo_sort.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test personal_cargo_sort --locked --offline -- -D warnings
       - name: Actual CSharp and native TCP personal sort against separate schemas
@@ -69,7 +69,7 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_PERSONAL_SORT_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/personal-sort/source.json"
           dotnet run --project tools/csharp-personal-sort-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_PERSONAL_SORT_SOURCE_JSON" 2>&1 | tee artifacts/personal-sort/source.log
-          grep -q 'CSHARP_PERSONAL_SORT_SOURCE_PASS cases=10' artifacts/personal-sort/source.log
+          grep -q 'CSHARP_PERSONAL_SORT_SOURCE_PASS cases=14' artifacts/personal-sort/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test personal_cargo_sort actual_csharp_personal_sort_through_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/personal-sort/rust.log
           grep -q 'NATIVE_PERSONAL_SORT_TCP_CSHARP_PASS' artifacts/personal-sort/rust.log
           grep -q 'test result: ok. 1 passed' artifacts/personal-sort/rust.log

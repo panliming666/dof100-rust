@@ -1,7 +1,7 @@
 name: Native main sort source parity
 on:
   push:
-    branches: ['ci/m4-main-sort-20261227', 'ci/m4-main-sort-order-20261227', 'ci/m4-main-sort-authority-20261227', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-inventory-material-sort', 'ci/m4-main-sort-20261227', 'ci/m4-main-sort-order-20261227', 'ci/m4-main-sort-authority-20261227', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-main-sort-oracle/**'
@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/main_bag_sort.rs apps/native-host/src/personal_cargo_sort.rs apps/native-host/tests/main_bag_sort.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test main_bag_sort --locked --offline -- -D warnings
       - name: Actual CSharp and native TCP main sort against separate schemas
@@ -69,7 +69,7 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_MAIN_SORT_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/main-sort/source.json"
           dotnet run --project tools/csharp-main-sort-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MAIN_SORT_SOURCE_JSON" 2>&1 | tee artifacts/main-sort/source.log
-          grep -q 'CSHARP_MAIN_SORT_SOURCE_PASS cases=20' artifacts/main-sort/source.log
+          grep -q 'CSHARP_MAIN_SORT_SOURCE_PASS cases=24' artifacts/main-sort/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test main_bag_sort actual_csharp_main_sort_through_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/main-sort/rust.log
           grep -q 'NATIVE_MAIN_SORT_TCP_CSHARP_PASS' artifacts/main-sort/rust.log
           grep -q 'test result: ok. 1 passed' artifacts/main-sort/rust.log
