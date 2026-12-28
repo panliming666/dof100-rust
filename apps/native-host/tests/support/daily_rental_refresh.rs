@@ -434,6 +434,15 @@ fn live_rollover(store: Arc<NativeMysqlStore>, case: &Value) {
     assert_rental_assets(&before_row, &after_row);
     assert_rental_assets(&expected, &after_row);
     let settle = fence(&mut stream, &mut seq);
+    eprintln!(
+        "F194 actual post-day settle opcodes={:?} n13_bodies={:?}",
+        settle.iter().map(|f| (f[0], op(f))).collect::<Vec<_>>(),
+        settle
+            .iter()
+            .filter(|f| f[0] == 0 && op(f) == 13)
+            .map(|f| f[16..].to_vec())
+            .collect::<Vec<_>>()
+    );
     assert!(!settle.iter().any(|f| f[0] == 0 && matches!(op(f), 36 | 13)));
     assert!(settle.iter().any(|f| f[0] == 0 && op(f) == 733));
     assert!(settle.iter().any(|f| f[0] == 0 && op(f) == 1331));
