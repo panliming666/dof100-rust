@@ -19,6 +19,7 @@ pub mod auth_http;
 mod avatar_dye;
 pub mod avatar_inventory;
 mod avatar_moves;
+pub(crate) mod avatar_option_change;
 pub mod bag_delete;
 mod branch_select;
 mod career_change;
