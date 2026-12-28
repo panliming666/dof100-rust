@@ -61,7 +61,6 @@ jobs:
           export MYSQL_ROOT_PASSWORD="$root_password"
           export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
           export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
-          export
           raw="$(mktemp -d "$RUNNER_TEMP/arad-box-shop.XXXXXXXX")"
           cid=""
           cleanup() {
