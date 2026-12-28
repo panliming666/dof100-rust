@@ -5372,6 +5372,121 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                777 => {
+                    let current = if let Some(row) = session.selected.as_ref() {
+                        services
+                            .online
+                            .lock()
+                            .map_err(|_| io::Error::other("online session lock"))?
+                            .get(&row.id)
+                            == Some(&peer)
+                    } else {
+                        false
+                    };
+                    let at = (now / 1000) as i64;
+                    let result = crate::career_change::execute(
+                        &services.store,
+                        crate::career_change::Scope {
+                            row: session.selected.as_ref(),
+                            account: session.account.as_deref(),
+                            current,
+                            phase: &session.room_runtime.phase,
+                            body: &packet.body,
+                            now: at,
+                        },
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result.saved {
+                        let before = session
+                            .selected
+                            .clone()
+                            .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                        let adventure = NativeAdventureProfile::from_snapshot(&saved.snapshot, at)
+                            .map_err(db)?;
+                        let actor = crate::ordinary3_exit_session::actor(
+                            &saved.snapshot,
+                            &saved.character,
+                            &adventure.name,
+                            adventure.level,
+                            at,
+                            (session.scene_guild, session.scene_circle),
+                        )
+                        .map_err(db)?;
+                        let packets = crate::career_change::success_packets(
+                            &saved.snapshot,
+                            &before,
+                            &saved.character,
+                            &actor,
+                            at,
+                        )
+                        .map_err(db)?;
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                .map_err(db)?;
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                        let mut summary_sent = false;
+                        for p in packets {
+                            if p.class == 0 && p.opcode == 2 {
+                                if summary_sent {
+                                    session.rest_cache = crate::town_rest_session::profile(
+                                        session.selected.as_ref(),
+                                        &session.room_runtime.phase,
+                                        session.rest_cache.as_ref(),
+                                        services.clock.monotonic_millis()?,
+                                        true,
+                                    )
+                                    .map_err(db)?;
+                                }
+                                summary_sent = true;
+                            }
+                            send_packet(&mut writer, p)?;
+                        }
+                        let row = session.selected.as_ref().expect("saved career owner");
+                        if let Some(cache) = session
+                            .endpoint
+                            .adventure()
+                            .map_err(db)?
+                            .filter(|cache| cache.owner == row.id)
+                            && cache.day == crate::journey::service_day(at).map_err(db)?
+                        {
+                            let post = crate::career_change::after_career_command(
+                                &saved.snapshot,
+                                row,
+                                &crate::adventure_session::AdventureCommandContext {
+                                    before: &before,
+                                    runtime: &session.room_runtime,
+                                    cache: &cache,
+                                    now: at,
+                                    guild: (session.scene_guild, session.scene_circle),
+                                },
+                            )
+                            .map_err(db)?;
+                            let physical = saved
+                                .snapshot
+                                .characters
+                                .iter()
+                                .find(|physical| physical.id == row.id)
+                                .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                            let synced = services
+                                .store
+                                .save_ordinary3_adventure(&saved.snapshot, physical, &post.globals)
+                                .map_err(db)?;
+                            session.owner_snapshot = Some(synced.snapshot.clone());
+                            session.adopt_roster_snapshot(&synced.snapshot);
+                            session.endpoint.set_adventure(Some(post.cache)).map_err(db)?;
+                            for p in post.packets {
+                                send_packet(&mut writer, p)?;
+                            }
+                            share_account_profile(&session, services, &synced.snapshot, at)?;
+                        }
+                    } else {
+                        for p in result.packets {
+                            send_packet(&mut writer, p)?;
+                        }
+                    }
+                }
                 1421 => {
                     let authority = session
                         .selected

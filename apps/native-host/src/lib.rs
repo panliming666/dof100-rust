@@ -19,6 +19,7 @@ mod avatar_dye;
 pub mod avatar_inventory;
 pub mod bag_delete;
 pub mod career_preview;
+mod career_change;
 pub mod cera_package;
 pub mod challenges;
 pub mod character_options;
