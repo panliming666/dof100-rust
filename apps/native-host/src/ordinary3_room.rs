@@ -423,3 +423,103 @@ pub fn plan(
         .push(packet(0, 36, fatigue(row, context.now)?));
     Ok(result)
 }
+
+#[cfg(test)]
+mod pure_preflight {
+    use super::*;
+    use serde_json::json;
+
+    const SOURCE: &str = "68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+    const ROUTES: [u32; 16] = [
+        3, 5, 6, 7, 8, 9, 1000, 101, 102, 103, 104, 190, 191, 192, 193, 194,
+    ];
+    const COUNTS: [&str; 6] = [
+        "rooms",
+        "uniqueRooms",
+        "knownCoordinates",
+        "uniqueCoordinates",
+        "roundTrips",
+        "bossRooms",
+    ];
+
+    #[test]
+    #[ignore = "requires an explicit local summary from the fixed C# source"]
+    fn csharp_fixed_ordinary_rooms() {
+        let path = std::env::var_os("ORDINARY_ROOM_PREFLIGHT")
+            .expect("explicit local C# summary required");
+        let data = std::fs::read(path).expect("cannot read local summary");
+        assert!(
+            data.len() < 16_384,
+            "summary must contain aggregate counts only"
+        );
+        let source: Value = serde_json::from_slice(&data).expect("invalid preflight summary JSON");
+        assert_eq!(source["schema"].as_u64(), Some(1), "summary schema");
+        assert!(
+            source["sourceCommit"].as_str() == Some(SOURCE),
+            "source revision"
+        );
+        let rows = source["routes"].as_array().expect("missing route summary");
+        assert_eq!(rows.len(), ROUTES.len(), "fixed route count");
+
+        for (&dungeon, expected) in ROUTES.iter().zip(rows) {
+            assert_eq!(
+                expected["route"].as_u64(),
+                Some(u64::from(dungeon)),
+                "fixed route"
+            );
+            assert_eq!(
+                expected.as_object().map(|row| row.len()),
+                Some(7),
+                "aggregate fields"
+            );
+            assert!(crate::ordinary_catalog::native_ordinary(dungeon));
+            let (cells, maps) = base_catalog(dungeon).expect("registered base catalog");
+            assert!(!cells.is_empty(), "empty registered route {dungeon}");
+            let mut ids = BTreeSet::new();
+            let mut coordinates = BTreeSet::new();
+            let mut round_trips = 0;
+            let mut bosses = 0;
+            for (index, cell) in cells.iter().enumerate() {
+                assert_eq!(
+                    maps.iter().filter(|map| map.map == cell.id).count(),
+                    1,
+                    "registered cell missing or ambiguous in route {dungeon}"
+                );
+                ids.insert(cell.id);
+                coordinates.insert((cell.x, cell.y));
+                if cells
+                    .iter()
+                    .enumerate()
+                    .find(|(_, candidate)| candidate.x == cell.x && candidate.y == cell.y)
+                    .is_some_and(|(i, candidate)| i == index && candidate.id == cell.id)
+                {
+                    round_trips += 1;
+                }
+                if crate::ordinary_catalog::base_boss(dungeon, cell.id).expect("boss catalog") {
+                    bosses += 1;
+                }
+            }
+            let actual = json!({
+                "rooms": cells.len(),
+                "uniqueRooms": ids.len(),
+                "knownCoordinates": cells.len(),
+                "uniqueCoordinates": coordinates.len(),
+                "roundTrips": round_trips,
+                "bossRooms": bosses
+            });
+            for field in COUNTS {
+                let source_count = expected[field].as_u64().expect("invalid aggregate count");
+                assert_eq!(
+                    actual[field].as_u64(),
+                    Some(source_count),
+                    "source aggregate differs for route {dungeon}, field {field}"
+                );
+            }
+        }
+        println!(
+            "ORDINARY_ROOM_PURE_PREFLIGHT_PASS routes={} fields={}",
+            ROUTES.len(),
+            COUNTS.len()
+        );
+    }
+}
