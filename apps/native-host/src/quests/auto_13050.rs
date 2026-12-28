@@ -195,7 +195,10 @@ mod auto_13050_tests {
             visible_events: &events,
             sanctuary_week: -1,
         };
-        assert!(!q.accept_conditions(&row(81, &[], &[]), 13050, &env).unwrap());
+        assert!(
+            !q.accept_conditions(&row(81, &[], &[]), 13050, &env)
+                .unwrap()
+        );
     }
 
     #[test]
@@ -233,12 +236,18 @@ mod auto_13050_tests {
             .hunt_kill_13050(&before, 101, 0, 1, true, false)
             .unwrap()
             .unwrap();
-        assert_eq!(first.state().unwrap()["epic_hunt_counts"]["13050"], json!([1, 0]));
+        assert_eq!(
+            first.state().unwrap()["epic_hunt_counts"]["13050"],
+            json!([1, 0])
+        );
         let next = q
             .hunt_kill_13050(&first, 102, 3, 2, true, true)
             .unwrap()
             .unwrap();
-        assert_eq!(next.state().unwrap()["epic_hunt_counts"]["13050"], json!([2, 1]));
+        assert_eq!(
+            next.state().unwrap()["epic_hunt_counts"]["13050"],
+            json!([2, 1])
+        );
         let mut last = next;
         let mut state = last.state().unwrap();
         state["epic_hunt_counts"] = json!({"13050": [129, 2], "99": [7]});
@@ -248,7 +257,10 @@ mod auto_13050_tests {
             .unwrap()
             .unwrap();
         let state = ready.state().unwrap();
-        assert_eq!(state["epic_hunt_counts"], json!({"13050": [130, 3], "99": [7]}));
+        assert_eq!(
+            state["epic_hunt_counts"],
+            json!({"13050": [130, 3], "99": [7]})
+        );
         assert_eq!(state["accepted_quests"], json!([3145, 13050]));
         assert_eq!(state["completed_quests"], json!([]));
         assert_eq!(state["gold"], 100);
