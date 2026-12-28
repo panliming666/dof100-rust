@@ -79,20 +79,29 @@ pub struct NativeMysqlConfig {
     options: Opts,
 }
 impl NativeMysqlConfig {
+    /// Validate only the explicit local storage target, without credentials,
+    /// constructing connection options, or making a database connection.
+    pub fn validate_local_target(address: SocketAddr, database: &str) -> Result<(), StoreError> {
+        if !address.ip().is_loopback()
+            || address.port() == 0
+            || database.is_empty()
+            || !database
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(StoreError::InvalidConfig);
+        }
+        Ok(())
+    }
+
     pub fn local(
         address: SocketAddr,
         database: &str,
         user: &str,
         password: String,
     ) -> Result<Self, StoreError> {
-        if !address.ip().is_loopback()
-            || address.port() == 0
-            || database.is_empty()
-            || user.is_empty()
-            || !database
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        {
+        Self::validate_local_target(address, database)?;
+        if user.is_empty() {
             return Err(StoreError::InvalidConfig);
         }
         let options: Opts = OptsBuilder::new()

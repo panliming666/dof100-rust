@@ -59,16 +59,36 @@ fn local_activity_update(revision: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn local_storage_target() -> Result<(SocketAddr, String), Box<dyn Error>> {
+    let address = match env::var("DNF100_DB_ADDRESS") {
+        Ok(value) => value,
+        Err(env::VarError::NotPresent) => "127.0.0.1:3306".to_owned(),
+        Err(env::VarError::NotUnicode(_)) => {
+            return Err("native local storage configuration".into());
+        }
+    };
+    let address: SocketAddr = address
+        .parse()
+        .map_err(|_| "native local storage configuration")?;
+    let database = setting("DNF100_DATABASE")?;
+    NativeMysqlConfig::validate_local_target(address, &database)?;
+    Ok((address, database))
+}
+
 fn local_database_config() -> Result<NativeMysqlConfig, Box<dyn Error>> {
-    let db_address: SocketAddr = env::var("DNF100_DB_ADDRESS")
-        .unwrap_or_else(|_| "127.0.0.1:3306".into())
-        .parse()?;
+    let (db_address, database) = local_storage_target()?;
     Ok(NativeMysqlConfig::local(
         db_address,
-        &setting("DNF100_DATABASE")?,
+        &database,
         &setting("DNF100_DB_USER")?,
         setting("DNF100_DB_PASSWORD")?,
     )?)
+}
+
+fn local_storage_check() -> Result<(), Box<dyn Error>> {
+    local_storage_target().map_err(|_| "native storage check: invalid local target")?;
+    println!("Native storage configuration: ok (local 100 edition MySQL target; no connection)");
+    Ok(())
 }
 
 fn local_network_setting(key: &str, default: &str) -> Result<String, Box<dyn Error>> {
@@ -158,11 +178,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] {
         println!(
-            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json> DNF100_RUNTIME_DIR=<absolute private local directory (Unix, optional)>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal network policy validation (no database or listener):\n  --check-network-config (alias: check-network-config)\nLocal runtime ownership (no database or listener):\n  --status (alias: status; reports only optional local lock, not readiness)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
+            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json> DNF100_RUNTIME_DIR=<absolute private local directory (Unix, optional)>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal storage target validation (no credentials or database connection):\n  --check-storage-config (alias: check-storage-config)\nLocal network policy validation (no database or listener):\n  --check-network-config (alias: check-network-config)\nLocal runtime ownership (no database or listener):\n  --status (alias: status; reports only optional local lock, not readiness)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
         );
         return Ok(());
     }
     match args.as_slice() {
+        [command] if command == "--check-storage-config" || command == "check-storage-config" => {
+            return local_storage_check();
+        }
         [command] if command == "--check-network-config" || command == "check-network-config" => {
             return local_network_check();
         }
