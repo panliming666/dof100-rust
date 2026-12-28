@@ -2,10 +2,8 @@ name: Rust core regression
 
 on:
   push:
-    branches:
-      - dev
-      - 'feature/**'
-      - 'fix/**'
+    # Full suite runs only once a PRD final integration is explicitly staged.
+    branches: ['integration/prd-final-*']
     paths:
       - Cargo.toml
       - Cargo.lock

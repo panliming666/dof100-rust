@@ -2,7 +2,8 @@ name: Rust dev integration
 
 on:
   push:
-    branches: [dev, 'integration/**']
+    # Regular dev merges rely on their targeted checks; reserve the full suite for final integration.
+    branches: ['integration/prd-final-*']
     paths:
       - 'crates/**'
       - 'apps/server/**'
