@@ -38,6 +38,8 @@ mod guild_creation_delivery;
 mod live_activity_delivery;
 #[path = "game_private_chat.rs"]
 mod private_chat_delivery;
+#[path = "game_rest_registration.rs"]
+mod rest_registration;
 #[path = "game_role_friends.rs"]
 mod role_friend_delivery;
 
@@ -455,13 +457,12 @@ struct DispatchPost {
 }
 
 fn registered_rest_ids(session: &Session, services: &Services) -> io::Result<Vec<u16>> {
-    Ok(services
-        .online
-        .lock()
-        .map_err(|_| io::Error::other("online session lock"))?
-        .iter()
-        .filter_map(|(&id, &peer)| (peer == session.peer).then_some(id))
-        .collect())
+    rest_registration::owned_ids(
+        &services.online,
+        &services.peer_endpoints,
+        session.peer,
+        &session.endpoint,
+    )
 }
 
 fn leave_rest_ids(session: &mut Session, services: &Services, ids: &[u16]) -> io::Result<()> {

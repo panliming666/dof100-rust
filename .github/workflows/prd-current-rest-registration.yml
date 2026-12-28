@@ -1,0 +1,25 @@
+name: Native current rest registration cleanup
+on:
+  push:
+    branches: [feat/prd-current-rest-registration]
+    paths:
+      - apps/native-host/src/game.rs
+      - apps/native-host/src/game_rest_registration.rs
+      - .github/workflows/prd-current-rest-registration.yml
+permissions:
+  contents: read
+jobs:
+  isolated-rest-registration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt
+      - name: Check affected formatting
+        run: rustfmt --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/game_rest_registration.rs
+      - name: Check current rest registration only
+        run: cargo test --manifest-path apps/native-host/Cargo.toml --locked --lib game::rest_registration::tests
