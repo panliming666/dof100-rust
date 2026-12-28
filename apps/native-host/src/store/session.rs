@@ -139,6 +139,35 @@ impl VerifiedStory3147Entry {
             || runtime.pending_story_walk.is_some()
             || runtime.accepted_quests.as_slice() != [3147]
         {
+            let category = if !current_owner
+                || self.account != snapshot.account.id
+                || self.account != row.account_id
+                || self.character != row.id
+            {
+                "route-owner-denied"
+            } else if snapshot.revision < self.revision
+                || !snapshot.characters.iter().any(|physical| physical == row)
+                || snapshot
+                    .characters
+                    .iter()
+                    .filter(|physical| physical.id == row.id)
+                    .count()
+                    != 1
+            {
+                "route-physical-denied"
+            } else if runtime.story3147_entry.as_ref() != Some(self)
+                || runtime.dungeon_entered_at_ticks != self.entered_ticks
+            {
+                "route-witness-denied"
+            } else if runtime.pending_story_object.is_some() || runtime.pending_story_walk.is_some()
+            {
+                "route-pending-event-denied"
+            } else if runtime.accepted_quests.as_slice() != [3147] {
+                "route-runtime-quests-denied"
+            } else {
+                "route-runtime-denied"
+            };
+            crate::story3147_movement::controlled_load_diagnostic(category);
             return Ok(false);
         }
         let state = row.state()?;
@@ -146,15 +175,22 @@ impl VerifiedStory3147Entry {
             || state["completed_quests"] != serde_json::json!([3145, 4873, 3157, 3054, 3146])
             || state["tutorial_finished"].as_bool() != Some(true)
         {
+            crate::story3147_movement::controlled_load_diagnostic("route-raw-quests-denied");
             return Ok(false);
         }
         let layout = crate::story3147_room::layout()?;
-        Ok(runtime.active_dungeon_route.as_ref()
+        let allowed = runtime.active_dungeon_route.as_ref()
             == Some(&serde_json::to_value(layout).map_err(|_| StoreError::InvalidRecord)?)
             && usize::try_from(runtime.room)
                 .ok()
                 .and_then(|i| layout.rooms.get(i))
-                .is_some_and(|room| room.id == runtime.map_id))
+                .is_some_and(|room| room.id == runtime.map_id);
+        crate::story3147_movement::controlled_load_diagnostic(if allowed {
+            "route-allowed"
+        } else {
+            "route-layout-denied"
+        });
+        Ok(allowed)
     }
 
     fn receipt_phase_matches(
@@ -171,6 +207,7 @@ impl VerifiedStory3147Entry {
         let Some(confirmed) =
             crate::story3147_pickup::confirmed_keys(snapshot, row, runtime, current_owner)?
         else {
+            crate::story3147_movement::controlled_load_diagnostic("ledger-identity-denied");
             return Ok(false);
         };
         let Some(current) = ReceiptVisit::from_ticks(self.entered_ticks) else {
@@ -203,18 +240,31 @@ impl VerifiedStory3147Entry {
         runtime: &crate::room_loading::RoomRuntime,
         current_owner: bool,
     ) -> Result<bool, StoreError> {
-        if !self.current_route_matches(snapshot, row, runtime, current_owner)?
-            || runtime.settlement_started
-            || runtime.settlement_published
-        {
+        if !self.current_route_matches(snapshot, row, runtime, current_owner)? {
+            return Ok(false);
+        }
+        if runtime.settlement_started || runtime.settlement_published {
+            crate::story3147_movement::controlled_load_diagnostic("scope-settlement-denied");
             return Ok(false);
         }
         let state = row.state()?;
-        Ok(crate::story3147_archive::pre_ready_shape(&state, self.previous_clear_entry)
-            && self.receipt_phase_matches(
-                snapshot, row, runtime, current_owner,
-                dof100_domain::native_ordinary_pickup_receipt::CardReceiptPhase::BeforeCurrentClaim,
-            )?)
+        if !crate::story3147_archive::pre_ready_shape(&state, self.previous_clear_entry) {
+            crate::story3147_movement::controlled_load_diagnostic("scope-pre-ready-denied");
+            return Ok(false);
+        }
+        let allowed = self.receipt_phase_matches(
+            snapshot,
+            row,
+            runtime,
+            current_owner,
+            dof100_domain::native_ordinary_pickup_receipt::CardReceiptPhase::BeforeCurrentClaim,
+        )?;
+        crate::story3147_movement::controlled_load_diagnostic(if allowed {
+            "scope-receipt-allowed"
+        } else {
+            "scope-receipt-denied"
+        });
+        Ok(allowed)
     }
 
     /// Recheck the same entry after the independent original readiness
@@ -978,6 +1028,13 @@ impl NativeMysqlStore {
                 privilege_until: 0,
             };
             let mut plan = crate::room_loading::plan_loading(Some(row), runtime, &context)?;
+            if story3147 {
+                crate::story3147_movement::controlled_load_diagnostic(if plan.accepted {
+                    "generic-loading-allowed"
+                } else {
+                    "generic-loading-denied"
+                });
+            }
             let mut character = row.clone();
             if plan.accepted {
                 if story3147 {

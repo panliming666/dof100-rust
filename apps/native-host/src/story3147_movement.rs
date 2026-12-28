@@ -9,6 +9,14 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+// Temporary controlled-fixture diagnostic. No record or packet data is emitted.
+pub(crate) fn controlled_load_diagnostic(category: &'static str) {
+    if std::env::var_os("CN100_CONTROLLED_3147_DIAG").as_deref() == Some(std::ffi::OsStr::new("1"))
+    {
+        eprintln!("NATIVE_CONTROLLED_3147_LOAD_CHECK {category}");
+    }
+}
+
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
@@ -78,23 +86,33 @@ pub(crate) fn loading_scope(
     runtime: &RoomRuntime,
     current_owner: bool,
 ) -> Result<bool, StoreError> {
-    if !crate::story3147_entry::room_scope(snapshot, row, runtime, current_owner)?
-        || !room_history_consistent(runtime)?
-    {
+    if !crate::story3147_entry::room_scope(snapshot, row, runtime, current_owner)? {
+        controlled_load_diagnostic("room-scope-denied");
+        return Ok(false);
+    }
+    if !room_history_consistent(runtime)? {
+        controlled_load_diagnostic("room-history-denied");
         return Ok(false);
     }
     let Some(current) = room_coordinates(runtime)? else {
+        controlled_load_diagnostic("room-coordinate-denied");
         return Ok(false);
     };
     let loaded = runtime.loaded_rooms.contains(&current);
-    Ok(match runtime.phase.as_str() {
+    let allowed = match runtime.phase.as_str() {
         "DungeonSelect" => match runtime.pending_room {
             Some(pending) => pending == current && !loaded,
             None => loaded,
         },
         "Dungeon" => loaded && runtime.pending_room.is_none() && !runtime.room_load,
         _ => false,
-    })
+    };
+    controlled_load_diagnostic(if allowed {
+        "room-loading-allowed"
+    } else {
+        "room-pending-denied"
+    });
+    Ok(allowed)
 }
 
 /// Check actual already-loaded current room identity before the ordinary

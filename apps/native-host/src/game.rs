@@ -7145,14 +7145,23 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             session.room_runtime.phase.as_str(),
                             "DungeonSelect" | "Dungeon"
                         );
+                    if active_story3147 && packet.key.opcode == 37 {
+                        crate::story3147_movement::controlled_load_diagnostic("game-entered");
+                    }
                     if active_story3147
                         && (packet.key.opcode == 42
                             || !story3147_current_town_owner(&session, services)?)
                     {
+                        if active_story3147 && packet.key.opcode == 37 {
+                            crate::story3147_movement::controlled_load_diagnostic("game-owner-denied");
+                        }
                         send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                         continue;
                     }
                     let Some(row) = session.selected.as_ref() else {
+                        if active_story3147 && packet.key.opcode == 37 {
+                            crate::story3147_movement::controlled_load_diagnostic("game-selected-denied");
+                        }
                         send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                         continue;
                     };
@@ -7248,6 +7257,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let (prepared, runtime) = match prepared {
                         Ok(prepared) => prepared,
                         Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                            if active_story3147 && packet.key.opcode == 37 {
+                                crate::story3147_movement::controlled_load_diagnostic("game-store-denied");
+                            }
                             send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                             continue;
                         }
