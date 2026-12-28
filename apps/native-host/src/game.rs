@@ -4465,6 +4465,73 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, opcode, &[0, 1, 0])?;
                     }
                 }
+                1491 => {
+                    // Earned account growth capsule can be redeemed only
+                    // by the current verified eligible same-level owner.
+                    let opcode = packet.key.opcode;
+                    let change = if packet.body.is_empty()
+                        && session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::adventure_day::warm_growth_capsule(
+                                &services.store,
+                                &snapshot,
+                                crate::adventure_day::WarmCapsuleScope {
+                                    row,
+                                    cache: &cache,
+                                    now: (now / 1000) as i64,
+                                    runtime: &session.room_runtime,
+                                    guild: (session.scene_guild, session.scene_circle),
+                                },
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(change) = change {
+                        if let Some((snapshot, character, cache)) = change.saved {
+                            session.room_runtime.accepted_quests =
+                                crate::quests::accepted_ids(&character.state().map_err(db)?)
+                                    .map_err(db)?;
+                            session.selected = Some(character);
+                            session.owner_snapshot = Some(snapshot.clone());
+                            session.adopt_roster_snapshot(&snapshot);
+                            session.endpoint.set_adventure(Some(cache)).map_err(db)?;
+                        }
+                        crate::town_title::publish(&change.packets, |packet| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                        })?;
+                    } else {
+                        send(&mut writer, 1, opcode, &[0, 1, 0])?;
+                    }
+                }
                 1395 => {
                     // Ordinary C4-initialized warm owner overview. All other
                     // C1395 paths remain unimplemented rather than imply a
