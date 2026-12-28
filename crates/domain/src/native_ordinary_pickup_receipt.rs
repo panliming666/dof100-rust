@@ -4,6 +4,8 @@
 //! canonical key is not a proof of ownership or a grant. Live observations
 //! must be supplied only with confirmed same-visit ground keys by the host;
 //! archived observations intentionally cannot become a live observation.
+pub mod third_visit;
+
 use std::{
     collections::BTreeSet,
     num::{NonZeroU32, NonZeroU64},

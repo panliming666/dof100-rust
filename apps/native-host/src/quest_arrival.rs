@@ -125,6 +125,7 @@ fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
     match id {
         // Ordinary first village meeting; the real 3145 hand-in is mandatory.
         4873 => Some(&[(38, 0)]),
+        10100 => Some(&[(39, 0)]),
         3159 | 3181 | 3221 | 3222 | 3330 => Some(&[(39, 4), (45, 2)]),
         3161 | 3165 | 3167 | 3173 | 3176 => Some(&[(40, 0), (40, 3)]),
         3166 | 3184 | 3186 | 3289 | 3329 => Some(&[(39, 0)]),
@@ -493,6 +494,68 @@ mod npc_tests {
                 assert!(plan_npc(&completed, &runtime, &body).unwrap().is_none());
             }
         }
+    }
+
+    #[test]
+    fn ordinary_side_dialogue_10100_uses_original_location_and_readiness_only() {
+        // Detached task-rule observations. The actual dispatcher still
+        // requires current selected ownership and the original physical save.
+        let id = 10100;
+        let mut row = character(id);
+        row.level = 17;
+        let body = meeting(id, 0);
+        let runtime = RoomRuntime {
+            phase: "Town".into(),
+            town: 39,
+            area: 0,
+            accepted_quests: vec![id],
+            ..RoomRuntime::default()
+        };
+        let original = row.state().unwrap();
+        assert!(request(&body));
+
+        let saved = plan_npc(&row, &runtime, &body).unwrap().unwrap().unwrap();
+        let mut expected = original.clone();
+        expected["npc_quest_ready"]["10100"] = json!(true);
+        assert_eq!(saved.state().unwrap(), expected);
+        assert!(
+            plan_npc(&saved, &runtime, &body)
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(row.state().unwrap(), original);
+
+        let mut invalid_runtime = runtime.clone();
+        invalid_runtime.area = 1;
+        assert!(plan_npc(&row, &invalid_runtime, &body).unwrap().is_none());
+        invalid_runtime = runtime.clone();
+        invalid_runtime.town = 40;
+        assert!(plan_npc(&row, &invalid_runtime, &body).unwrap().is_none());
+        invalid_runtime = runtime.clone();
+        invalid_runtime.phase = "Dungeon".into();
+        assert!(plan_npc(&row, &invalid_runtime, &body).unwrap().is_none());
+        invalid_runtime = runtime.clone();
+        invalid_runtime.accepted_quests.clear();
+        assert!(plan_npc(&row, &invalid_runtime, &body).unwrap().is_none());
+        assert!(plan_npc(&row, &runtime, &meeting(id, 1)).unwrap().is_none());
+
+        let mut under_level = row.clone();
+        under_level.level = 16;
+        // Original CharacterEligible and NpcQuests.Eligible do not apply
+        // the offer Minimum. An already accepted ordinary task stays usable.
+        assert!(plan_npc(&under_level, &runtime, &body).unwrap().is_some());
+        let mut stale = row.clone();
+        let mut state = original.clone();
+        state["accepted_quests"] = json!([]);
+        stale.state_json = state.to_string();
+        assert!(plan_npc(&stale, &runtime, &body).unwrap().is_none());
+        let mut completed = row.clone();
+        state = original.clone();
+        state["completed_quests"] = json!([id]);
+        completed.state_json = state.to_string();
+        assert!(plan_npc(&completed, &runtime, &body).unwrap().is_none());
+        assert_eq!(row.state().unwrap(), original);
     }
 
     #[test]

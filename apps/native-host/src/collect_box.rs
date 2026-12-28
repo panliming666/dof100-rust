@@ -99,7 +99,137 @@ pub(crate) struct BoxView {
     selected: u8,
     items: BTreeSet<i32>,
 }
+/// Original selected-theme contribution, observed only from an existing validated box.
+/// The client already derives these panel values from item IDs; do not apply
+/// them again to base stats or use this observation as proof of eligibility.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExistingCollectBoxBonus {
+    pub stats: i32,
+    pub attack: i32,
+    pub independent: i32,
+    pub element: i32,
+    pub resist: i32,
+    pub fame: i32,
+}
+
+fn slot_effect(group: u8, index: usize) -> ExistingCollectBoxBonus {
+    let effect = match group {
+        1 if index.is_multiple_of(3) => 1,
+        1 => 2,
+        2..=6 => 3,
+        7 if index.is_multiple_of(2) => 4,
+        7 => 5,
+        8 => 6,
+        9 if index < 5 => 4,
+        9 => 7,
+        10 | 12 if index < 5 => 8,
+        10 | 12 => 9,
+        11 if index < 5 => 10,
+        11 => 11,
+        _ => 0,
+    };
+    use ExistingCollectBoxBonus as Bonus;
+    match effect {
+        1 => Bonus {
+            stats: 6,
+            ..Bonus::default()
+        },
+        2 => Bonus {
+            stats: 12,
+            ..Bonus::default()
+        },
+        3 => Bonus {
+            attack: 8,
+            independent: 12,
+            ..Bonus::default()
+        },
+        4 => Bonus {
+            stats: 10,
+            ..Bonus::default()
+        },
+        5 => Bonus {
+            element: 2,
+            ..Bonus::default()
+        },
+        6 => Bonus {
+            attack: 12,
+            independent: 12,
+            ..Bonus::default()
+        },
+        7 => Bonus {
+            element: 2,
+            resist: 2,
+            ..Bonus::default()
+        },
+        8 => Bonus {
+            attack: 10,
+            independent: 10,
+            fame: 15,
+            ..Bonus::default()
+        },
+        9 => Bonus {
+            stats: 10,
+            element: 2,
+            fame: 20,
+            ..Bonus::default()
+        },
+        10 => Bonus {
+            attack: 5,
+            independent: 5,
+            fame: 8,
+            ..Bonus::default()
+        },
+        11 => Bonus {
+            stats: 5,
+            element: 1,
+            fame: 10,
+            ..Bonus::default()
+        },
+        _ => Bonus::default(),
+    }
+}
+
+/// Read only the currently selected, already existing physical role's box.
+/// Caller must establish current ownership; no state is materialized or modified.
+pub fn observe_existing_collect_box_bonus(
+    snapshot: &NativeAccountSnapshot,
+    current_role: &CharacterRecord,
+    current_owner: Option<bool>,
+) -> Result<Option<ExistingCollectBoxBonus>, StoreError> {
+    if current_owner != Some(true)
+        || current_role.id == 0
+        || current_role.account_id.is_empty()
+        || current_role.account_id != snapshot.account.id
+    {
+        return Ok(None);
+    }
+    let mut rows = snapshot
+        .characters
+        .iter()
+        .filter(|row| row.id == current_role.id);
+    if rows.next() != Some(current_role) || rows.next().is_some() {
+        return Ok(None);
+    }
+    Ok(BoxView::read(current_role, &snapshot.globals)?.map(|view| view.bonus()))
+}
+
 impl BoxView {
+    fn bonus(&self) -> ExistingCollectBoxBonus {
+        let mut total = ExistingCollectBoxBonus::default();
+        for (index, &item) in GROUPS[usize::from(self.selected - 1)].iter().enumerate() {
+            if item <= 0 || !self.items.contains(&item) {
+                continue;
+            }
+            let add = slot_effect(self.selected, index);
+            total.stats += add.stats;
+            total.attack += add.attack;
+            total.independent += add.independent;
+            total.element += add.element;
+            total.resist += add.resist;
+            total.fame += add.fame;
+        }
+        total
+    }
     pub(crate) fn read(row: &CharacterRecord, globals: &Value) -> Result<Option<Self>, StoreError> {
         let state = row.state()?;
         let personal = match state.get("collect_box") {
@@ -713,6 +843,121 @@ mod tests {
                 "SharedCollectBoxes",
                 "BattlePass"
             ]
+        );
+    }
+
+    #[test]
+    fn original_selected_theme_bonus_all_twelve_layouts() {
+        // Source CollectBoxCN.Pvf.cs Benefits: test-only existing holdings,
+        // not acquisition, new eligibility, or an applied stat contribution.
+        let expected = [
+            [150, 0, 0, 0, 0, 0],
+            [0, 96, 144, 0, 0, 0],
+            [0, 88, 132, 0, 0, 0],
+            [0, 72, 108, 0, 0, 0],
+            [0, 72, 108, 0, 0, 0],
+            [0, 72, 108, 0, 0, 0],
+            [50, 0, 0, 10, 0, 0],
+            [0, 108, 108, 0, 0, 0],
+            [50, 0, 0, 10, 10, 0],
+            [50, 50, 50, 10, 0, 175],
+            [25, 25, 25, 5, 0, 90],
+            [50, 50, 50, 10, 0, 175],
+        ];
+        let personal = GROUPS[..9]
+            .iter()
+            .flat_map(|slots| slots.iter().copied())
+            .filter(|item| *item > 0)
+            .collect::<Vec<_>>();
+        let account = GROUPS[9..]
+            .iter()
+            .flat_map(|slots| slots.iter().copied())
+            .filter(|item| *item > 0)
+            .collect::<Vec<_>>();
+        for (index, want) in expected.into_iter().enumerate() {
+            let role = row(json!({"collect_box":{"Selected":index + 1,"Items":personal}}));
+            let snapshot = snapshot(&role, json!({"SharedCollectBoxes":{"owner":account}}));
+            let old_globals = snapshot.globals.clone();
+            let bonus = observe_existing_collect_box_bonus(&snapshot, &role, Some(true))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                [
+                    bonus.stats,
+                    bonus.attack,
+                    bonus.independent,
+                    bonus.element,
+                    bonus.resist,
+                    bonus.fame
+                ],
+                want
+            );
+            assert_eq!(snapshot.characters[0], role);
+            assert_eq!(snapshot.globals, old_globals);
+        }
+    }
+
+    #[test]
+    fn existing_bonus_separates_role_selection_shared_owner_and_invalid_records() {
+        let a = row(json!({"collect_box":{"Selected":1,"Items":[10007322,10007327]}}));
+        let mut b = row(json!({"collect_box":{"Selected":10,"Items":[]}}));
+        b.id = 2;
+        b.slot = 1;
+        let mut snapshot = snapshot(
+            &a,
+            json!({"SharedCollectBoxes":{"owner":[490708048,490708053],"other":[490708049]}}),
+        );
+        snapshot.characters.push(b.clone());
+        let observe =
+            |role, owner| observe_existing_collect_box_bonus(&snapshot, role, owner).unwrap();
+        assert_eq!(
+            observe(&a, Some(true)),
+            Some(ExistingCollectBoxBonus {
+                stats: 18,
+                ..Default::default()
+            })
+        );
+        assert_eq!(
+            observe(&b, Some(true)),
+            Some(ExistingCollectBoxBonus {
+                stats: 10,
+                attack: 10,
+                independent: 10,
+                element: 2,
+                fame: 35,
+                ..Default::default()
+            })
+        );
+        assert_eq!(observe(&b, None), None);
+        assert_eq!(observe(&b, Some(false)), None);
+        let mut foreign = b.clone();
+        foreign.account_id = "other".into();
+        assert_eq!(observe(&foreign, Some(true)), None);
+        let stale = row(json!({}));
+        assert_eq!(observe(&stale, Some(true)), None);
+        snapshot.characters.push(b.clone());
+        assert_eq!(
+            observe_existing_collect_box_bonus(&snapshot, &b, Some(true)).unwrap(),
+            None
+        );
+        snapshot.characters.pop();
+        snapshot.globals = json!({"SharedCollectBoxes":{"owner":[490708048,490708048]}});
+        assert_eq!(
+            observe_existing_collect_box_bonus(&snapshot, &b, Some(true)).unwrap(),
+            None
+        );
+        snapshot.globals = json!({});
+        let default_role = row(json!({}));
+        snapshot.characters[0] = default_role.clone();
+        assert_eq!(
+            observe_existing_collect_box_bonus(&snapshot, &default_role, Some(true)).unwrap(),
+            Some(ExistingCollectBoxBonus::default())
+        );
+        let malformed = row(json!({"collect_box":{"Selected":1,"Items":[490708048]}}));
+        snapshot.characters[0] = malformed.clone();
+        assert_eq!(
+            observe_existing_collect_box_bonus(&snapshot, &malformed, Some(true)).unwrap(),
+            None
         );
     }
 }
