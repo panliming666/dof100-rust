@@ -260,7 +260,7 @@ pub(crate) struct PublicChat {
     pub reserved_command: bool,
 }
 pub(crate) fn is_public(body: &[u8]) -> bool {
-    matches!(body.first(), Some(0 | 3))
+    matches!(body.first(), Some(0 | 2 | 3))
 }
 pub(crate) fn public_request(body: &[u8]) -> Result<Option<PublicChat>, StoreError> {
     if body.len() < 11 || !is_public(body) {
@@ -322,7 +322,7 @@ pub(crate) fn public_packet(
     group: u8,
     origin: &str,
 ) -> Result<Option<EntryPacket>, StoreError> {
-    if !matches!(request.mode, 0 | 3) {
+    if !matches!(request.mode, 0 | 2 | 3) {
         return Ok(None);
     }
     let mut out = vec![request.mode];

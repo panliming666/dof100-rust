@@ -237,16 +237,22 @@ pub(super) fn public(
         return Ok(());
     };
     send(writer, message.class, message.opcode, &message.body)?;
-    // The current native ordinary dungeon does not support multiplayer scenes.
-    // Never invent peer visibility from a purported client room identifier.
-    if session.room_runtime.phase != "Town" {
-        return Ok(());
-    }
-    let neighbors = services
-        .town_presence
-        .lock()
-        .map_err(|_| io::Error::other("town membership lock"))?
-        .nearby_chat_bindings(&binding);
+    // Party speech uses the current server-owned ordinary membership, not
+    // the sender's requested scene, zone, party number, or header fields.
+    // Other public speech remains limited to the native public town view.
+    let neighbors = {
+        let town = services
+            .town_presence
+            .lock()
+            .map_err(|_| io::Error::other("town membership lock"))?;
+        if request.mode == 2 {
+            town.party_chat_bindings(&binding)
+        } else if session.room_runtime.phase == "Town" {
+            town.nearby_chat_bindings(&binding)
+        } else {
+            Vec::new()
+        }
+    };
     let candidates = {
         let online = services
             .online
