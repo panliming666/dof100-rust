@@ -169,10 +169,19 @@ fn compare_state(sql: &mut Conn, expected: &Value, owners: [&str; 2]) {
 }
 fn compare_frames(actual: &[Vec<u8>], expected: &Value) {
     let expected = expected.as_array().unwrap();
+    if actual.len() != expected.len() {
+        println!("ACCOUNT_CARGO_LIVE_COMPARE publication-count");
+    }
     assert_eq!(actual.len(), expected.len(), "source publication count");
     for (got, source) in actual.iter().zip(expected) {
         let exp = decode(source);
+        if got[..7] != exp[..7] {
+            println!("ACCOUNT_CARGO_LIVE_COMPARE frame-header");
+        }
         assert!(got[..7] == exp[..7], "source frame kind and size");
+        if got[13..] != exp[13..] {
+            println!("ACCOUNT_CARGO_LIVE_COMPARE frame-body");
+        }
         assert!(got[13..] == exp[13..], "source frame body");
     }
 }
@@ -197,6 +206,13 @@ fn actual_account_cargo_live_same_account_town() {
     let foreign = std::env::var("RUST_CARGO_LIVE_OTHER_ACCOUNT").unwrap();
     let login = std::env::var("RUST_CARGO_LIVE_LOGIN_PASSWORD").unwrap();
     let other_login = std::env::var("RUST_CARGO_LIVE_OTHER_PASSWORD").unwrap();
+    let actor_mac = std::env::var("RUST_CARGO_LIVE_ACTOR_MAC").unwrap();
+    let sibling_mac = std::env::var("RUST_CARGO_LIVE_SIBLING_MAC").unwrap();
+    let other_mac = std::env::var("RUST_CARGO_LIVE_OTHER_MAC").unwrap();
+    for id in [&actor_mac, &sibling_mac, &other_mac] {
+        assert!(random_suffix(id, "", 12));
+    }
+    assert!(actor_mac != sibling_mac && actor_mac != other_mac && sibling_mac != other_mac);
     assert!(
         db.strip_prefix("dnf100_cargolive_rust_")
             .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
@@ -274,9 +290,9 @@ fn actual_account_cargo_live_same_account_town() {
     )
     .unwrap();
     let mut peers = [
-        join(addr, &auth, &owner, &login, "aabbccddee40", now),
-        join(addr, &auth, &owner, &login, "aabbccddee41", now),
-        join(addr, &auth, &foreign, &other_login, "aabbccddee42", now),
+        join(addr, &auth, &owner, &login, &actor_mac, now),
+        join(addr, &auth, &owner, &login, &sibling_mac, now),
+        join(addr, &auth, &foreign, &other_login, &other_mac, now),
     ];
     for (i, p) in peers.iter_mut().enumerate() {
         p.select(u8::from(i == 1));
@@ -291,6 +307,7 @@ fn actual_account_cargo_live_same_account_town() {
         clock
             .0
             .store(case["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
+        println!("ACCOUNT_CARGO_LIVE_PHASE entry");
         if case["Leave"].as_bool().unwrap() {
             peers[1].call(7, &[]);
             peers[1].barrier();
@@ -301,26 +318,32 @@ fn actual_account_cargo_live_same_account_town() {
                 .into_iter()
                 .filter(|f| f[..3] == [0, 13, 0] && f.get(16) == Some(&12))
                 .collect::<Vec<_>>();
+            println!("ACCOUNT_CARGO_LIVE_PHASE selected-view");
             compare_frames(&selected, &case["SelectedFrames"]);
         }
         // Entry/roster effects have completed before this explicitly scoped
         // transfer. All transfer frames on all three streams are retained.
+        println!("ACCOUNT_CARGO_LIVE_PHASE before-boundary");
         for p in &mut peers {
             assert!(p.barrier().is_empty(), "no preexisting notifications");
         }
+        println!("ACCOUNT_CARGO_LIVE_PHASE before-assets");
         compare_state(&mut sql, &case["Before"], [&owner, &foreign]);
         let before = store.world_revision().unwrap();
         if case["Fault"].as_bool().unwrap() {
             sql.query_drop("CREATE TRIGGER cargo_live_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated warehouse rollback'").unwrap();
         }
         let origin = case["Peer"].as_u64().unwrap() as usize;
+        println!("ACCOUNT_CARGO_LIVE_PHASE command");
         peers[origin].call(19, &decode(&case["Body"]));
         let actual_origin = peers[origin].barrier();
+        println!("ACCOUNT_CARGO_LIVE_PHASE actor-compare");
         compare_frames(&actual_origin, &case["Frames"][origin]);
         for (i, p) in peers.iter_mut().enumerate() {
             if i == origin {
                 continue;
             }
+            println!("ACCOUNT_CARGO_LIVE_PHASE peer-compare");
             let got = p.barrier();
             compare_frames(&got, &case["Frames"][i]);
             peer_views += got.len();
@@ -328,10 +351,12 @@ fn actual_account_cargo_live_same_account_town() {
         if case["Fault"].as_bool().unwrap() {
             sql.query_drop("DROP TRIGGER cargo_live_fault").unwrap();
         }
+        println!("ACCOUNT_CARGO_LIVE_PHASE world");
         let delta = case["After"]["Revision"].as_i64().unwrap()
             - case["Before"]["Revision"].as_i64().unwrap();
         assert_eq!(store.world_revision().unwrap() - before, delta);
         committed += usize::from(case["Success"].as_bool().unwrap());
+        println!("ACCOUNT_CARGO_LIVE_PHASE after-assets");
         compare_state(&mut sql, &case["After"], [&owner, &foreign]);
     }
     drop(peers);

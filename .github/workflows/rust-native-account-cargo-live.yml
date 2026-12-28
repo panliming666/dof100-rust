@@ -51,6 +51,12 @@ jobs:
           export RUST_CARGO_LIVE_LOGIN_PASSWORD="$(openssl rand -hex 24)"
           export RUST_CARGO_LIVE_OTHER_ACCOUNT="peer_$(openssl rand -hex 4)"
           export RUST_CARGO_LIVE_OTHER_PASSWORD="$(openssl rand -hex 24)"
+          export RUST_CARGO_LIVE_ACTOR_MAC="$(openssl rand -hex 6)"
+          export RUST_CARGO_LIVE_SIBLING_MAC="$(openssl rand -hex 6)"
+          export RUST_CARGO_LIVE_OTHER_MAC="$(openssl rand -hex 6)"
+          echo "::add-mask::$RUST_CARGO_LIVE_ACTOR_MAC"
+          echo "::add-mask::$RUST_CARGO_LIVE_SIBLING_MAC"
+          echo "::add-mask::$RUST_CARGO_LIVE_OTHER_MAC"
           echo "::add-mask::$RUST_CARGO_LIVE_OTHER_ACCOUNT"
           echo "::add-mask::$RUST_CARGO_LIVE_OTHER_PASSWORD"
           echo "::add-mask::$MYSQL_ROOT_PASSWORD"
@@ -60,7 +66,7 @@ jobs:
           echo "::add-mask::$RUST_CARGO_LIVE_LOGIN_PASSWORD"
           # The GitHub console mask does not redact tee artifacts. Scrub
           # these temporary credentials before writing any diagnostic log.
-          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_CARGO_LIVE_SQL_USER/[redacted]/g" -e "s/$RUST_CARGO_LIVE_ACCOUNT/[redacted]/g" -e "s/$RUST_CARGO_LIVE_LOGIN_PASSWORD/[redacted]/g" -e "s/$RUST_CARGO_LIVE_OTHER_ACCOUNT/[redacted]/g" -e "s/$RUST_CARGO_LIVE_OTHER_PASSWORD/[redacted]/g"; }
+          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_CARGO_LIVE_SQL_USER/[redacted]/g" -e "s/$RUST_CARGO_LIVE_ACCOUNT/[redacted]/g" -e "s/$RUST_CARGO_LIVE_LOGIN_PASSWORD/[redacted]/g" -e "s/$RUST_CARGO_LIVE_OTHER_ACCOUNT/[redacted]/g" -e "s/$RUST_CARGO_LIVE_OTHER_PASSWORD/[redacted]/g" -e "s/$RUST_CARGO_LIVE_ACTOR_MAC/[redacted]/g" -e "s/$RUST_CARGO_LIVE_SIBLING_MAC/[redacted]/g" -e "s/$RUST_CARGO_LIVE_OTHER_MAC/[redacted]/g"; }
           fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-account-cargo-live-XXXXXX")"
           label="native-account-cargo-live-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
@@ -83,7 +89,7 @@ jobs:
           dotnet run --project tools/csharp-account-cargo-live-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_CARGO_LIVE_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_CARGO_LIVE_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
           grep -q '^CSHARP_ACCOUNT_CARGO_LIVE_PASS cases=8 committed=5 peerViews=4$' "$fixture_dir/source.log"
           echo 'CSHARP_ACCOUNT_CARGO_LIVE_PASS cases=8 committed=5 peerViews=4'
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo_live actual_account_cargo_live_same_account_town -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_CARGO_LIVE_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo_live actual_account_cargo_live_same_account_town -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_CARGO_LIVE_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; grep -E '^ACCOUNT_CARGO_LIVE_PHASE [a-z-]+$|^ACCOUNT_CARGO_LIVE_COMPARE [a-z-]+$|^ACCOUNT_CARGO_LIVE_FIELD [a-z_]+$' "$fixture_dir/rust.log" | tail -10 || true; exit 1; }
           grep -E '^NATIVE_ACCOUNT_CARGO_LIVE_PASS cases=8 committed=5 peerViews=4$' "$fixture_dir/rust.log"
           grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
           echo 'test result: ok. 1 passed'
