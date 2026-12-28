@@ -418,8 +418,9 @@ impl ReconcileCatalog {
         skills: &mut Vec<LearnedSkill>,
         views: (&[LearnedSkill], &[LearnedSkill]),
         spent: i64,
-        discount: bool,
+        policy: (bool, bool),
     ) -> i64 {
+        let (discount, legacy) = policy;
         let (shared, floors) = views;
         let awakening = self.awakening(row.job, grow);
         let protected = |id| id == self.basic_attack || id == awakening || expert_skill(id);
@@ -508,7 +509,7 @@ impl ReconcileCatalog {
         if refund > spent {
             return spent;
         }
-        if refund > 0 {
+        if legacy && refund > 0 {
             let mut accounted = 0i64;
             for skill in skills.iter() {
                 if expert_skill(skill.id) {
@@ -667,6 +668,73 @@ fn write_skills(state: &mut Value, skills: &[LearnedSkill], spent: i64) {
     rows.sort_by_key(|r| r[0]);
     state["skills"] = json!(rows);
     state["sp_spent"] = json!(spent.max(0));
+}
+
+
+/// Explicit ordinary first-branch choice. Unlike legacy login reconciliation,
+/// this is the authoritative transition that earns free rank overlap and
+/// branch-cap refunds. It never selects an event character or creates mail.
+pub(crate) fn ordinary_select_branch(
+    row: &CharacterRecord,
+    branch: u8,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let mut state = row.state()?;
+    let old = state
+        .get("grow_type")
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|v| u8::try_from(v).ok())
+        .ok_or_else(invalid)?;
+    let data = ReconcileCatalog::pinned()?;
+    if old != 0 || branch == 0 || !data.has_branch(row.job, branch) || matches!(row.job, 9 | 10) {
+        return Ok(None);
+    }
+    let mut skills = stored(&state);
+    let mut balance = state
+        .get("sp_spent")
+        .map_or(Ok(0), |v| v.as_i64().ok_or_else(invalid))?;
+    let level = i32::from(row.level);
+    if skills.is_empty() {
+        skills = data.initial(row.job, branch, level)?;
+    } else {
+        let previous = data.initial(row.job, 0, level)?;
+        let floors = data.initial(row.job, branch, level)?;
+        let discount = data.enabled(&state);
+        balance = data.branch_limits(
+            row,
+            branch,
+            &mut skills,
+            (&previous, &floors),
+            balance,
+            (discount, false),
+        );
+        for floor in &floors {
+            let Some(known) = skills.iter().find(|s| s.id == floor.id) else {
+                continue;
+            };
+            let start = rank(&previous, floor.id);
+            let end = known.rank.min(floor.rank);
+            if start >= end {
+                continue;
+            }
+            let Some(def) = data
+                .definition(row.job, floor.id, 0)
+                .filter(|d| !d.uses_tp)
+            else {
+                continue;
+            };
+            for learned in start + 1..=end {
+                balance = balance.wrapping_sub(i64::from(
+                    data.discounted_cost(discount, row.job, floor.id, &def, learned),
+                ));
+            }
+        }
+        data.grant(&mut skills, row.job, branch, level)?;
+    }
+    state["grow_type"] = json!(branch);
+    write_skills(&mut state, &skills, balance);
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    Ok(Some(next))
 }
 
 /// Original WithExpAndLevel, after the caller has calculated the trusted EXP
@@ -876,7 +944,7 @@ pub fn reconcile_growth(
             &mut skills,
             (&data.initial(row.job, 0, level)?, &floors),
             balance,
-            discount,
+            (discount, true),
         );
     }
     if premium.skill_contract_expired(now) {
@@ -978,4 +1046,90 @@ pub fn reconcile_growth(
     let mut planned = row.clone();
     planned.state_json = next.to_string();
     Ok(planned)
+}
+
+#[cfg(test)]
+mod branch_choice_tests {
+    use super::*;
+
+    fn paid() -> CharacterRecord {
+        let catalog = ReconcileCatalog::pinned().unwrap();
+        let mut skills = catalog.initial(0, 0, 20).unwrap();
+        skills.push(LearnedSkill {
+            id: 25,
+            rank: 2,
+            slot: 4,
+        });
+        let mut state = json!({
+            "grow_type": 0,
+            "gold": 500,
+            "completed_quests": [3145],
+            "accepted_quests": []
+        });
+        write_skills(&mut state, &skills, 30);
+        CharacterRecord {
+            id: 1,
+            account_id: "branch-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "fixture".into(),
+            level: 20,
+            job: 0,
+            state_json: state.to_string(),
+            other: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn explicit_branch_preserves_paid_higher_rank_and_refunds_overlap() {
+        let before = paid();
+        let next = ordinary_select_branch(&before, 2).unwrap().unwrap();
+        let state = next.state().unwrap();
+        assert_eq!(state["grow_type"], 2);
+        assert_eq!(state["sp_spent"], 15);
+        assert_eq!(state["gold"], 500);
+        assert!(
+            stored(&state)
+                .iter()
+                .any(|s| s.id == 25 && s.rank == 2 && s.slot == 4)
+        );
+        assert!(ordinary_select_branch(&next, 2).unwrap().is_none());
+        assert!(ordinary_select_branch(&before, 0).unwrap().is_none());
+        assert_eq!(before.state().unwrap()["sp_spent"], 30);
+    }
+
+    #[test]
+    fn explicit_cap_refund_and_legacy_guard_remain_distinct() {
+        let before = paid();
+        let new = ordinary_select_branch(&before, 5).unwrap().unwrap();
+        let state = new.state().unwrap();
+        assert_eq!(state["grow_type"], 5);
+        assert_eq!(state["sp_spent"], 0);
+        assert_eq!(rank(&stored(&state), 25), 0);
+        let data = ReconcileCatalog::pinned().unwrap();
+        let previous = data.initial(0, 0, 20).unwrap();
+        let floors = data.initial(0, 5, 20).unwrap();
+        let mut skills = stored(&before.state().unwrap());
+        // A mismatched historical ledger cannot prove its old refund.
+        let balance = data.branch_limits(
+            &before,
+            5,
+            &mut skills,
+            (&previous, &floors),
+            31,
+            (false, true),
+        );
+        assert_eq!(balance, 31);
+        assert_eq!(rank(&skills, 25), 2);
+        let balance = data.branch_limits(
+            &before,
+            5,
+            &mut skills,
+            (&previous, &floors),
+            31,
+            (false, false),
+        );
+        assert_eq!(balance, 1);
+        assert_eq!(rank(&skills, 25), 0);
+    }
 }
