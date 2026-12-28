@@ -552,9 +552,9 @@ impl TownPresence {
                     return Ok(0);
                 };
                 let target_party = self.current_party(&to.binding);
-                let same_party = self.current_party(&from.binding).filter(|party| {
-                    target_party.is_some_and(|other| other.id == party.id)
-                });
+                let same_party = self
+                    .current_party(&from.binding)
+                    .filter(|party| target_party.is_some_and(|other| other.id == party.id));
                 if (!from.shares(to) && same_party.is_none())
                     || target_party.is_some_and(|party| party.id == u16::MAX)
                 {
