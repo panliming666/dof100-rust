@@ -27,5 +27,5 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt
           rustfmt +1.88.0 --edition 2024 --check apps/native-host/tests/town_public_landing_boundary.rs
-          cargo +1.88.0 test --locked -p dof100-native-host --test town_public_landing_boundary -- --nocapture | tee public-landing.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test town_public_landing_boundary -- --nocapture | tee public-landing.log
           grep -F 'test result: ok. 4 passed; 0 failed' public-landing.log
