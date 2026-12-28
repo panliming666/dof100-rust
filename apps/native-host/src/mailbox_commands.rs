@@ -796,6 +796,64 @@ fn mail_item_name(item: i64) -> String {
         .map(|(name, _)| name.to_owned())
         .unwrap_or_else(|| format!("物品 {item}"))
 }
+// Original dedicated stock contains this legacy stone. Accept only an
+// existing canonical dedicated attachment with no supplemental item state;
+// unknown or timed raw formats must remain unclaimed.
+const RAW_MAIL_STONE: i64 = 100400000;
+fn raw_stone(mail: &Value, i: usize) -> Option<Vec<u8>> {
+    let a = &items(mail)[i];
+    if number(a, "ItemId") != RAW_MAIL_STONE
+        || items(mail).len() != 1
+        || !a["Transfer"].is_null()
+        || !a["GmGear"].is_null()
+        || online_mail(mail)
+    {
+        return None;
+    }
+    let raw = STANDARD.decode(a["RawItem"].as_str()?).ok()?;
+    (raw.len() == 153
+        && raw[2..6] == (RAW_MAIL_STONE as u32).to_le_bytes()
+        && raw[6..10] == 999999998u32.to_le_bytes()
+        && raw[10..114].iter().all(|&x| x == 0)
+        && raw[117..].iter().all(|&x| x == 0))
+    .then_some(raw)
+}
+fn place_raw_stone(state: &mut Value, raw: &[u8], count: i64) -> Result<(), ClaimIssue> {
+    let fail = |reason| ClaimIssue {
+        item: RAW_MAIL_STONE,
+        tab: 0,
+        reason,
+    };
+    let camps = &raw[114..117];
+    if count != 1
+        || camps.iter().any(|c| !(1..=5).contains(c))
+        || camps.iter().collect::<BTreeSet<_>>().len() != 3
+    {
+        return Err(fail("请核对附件资料或数量"));
+    }
+    let mut inventory = match state.get("talisman_inventory").filter(|v| !v.is_null()) {
+        None => Vec::new(),
+        Some(v) => v
+            .as_array()
+            .cloned()
+            .ok_or_else(|| fail("请核对附件资料或数量"))?,
+    };
+    let mut used = BTreeSet::new();
+    for item in &inventory {
+        let Some(slot) = item["Slot"].as_i64() else {
+            return Err(fail("请核对附件资料或数量"));
+        };
+        if !used.insert(slot) || !(0..=319).contains(&slot) || item["Item"].as_u64().is_none() {
+            return Err(fail("请核对附件资料或数量"));
+        }
+    }
+    let Some(slot) = (0..80).find(|slot| !used.contains(slot)) else {
+        return Err(fail("护石栏没有足够空位"));
+    };
+    inventory.push(json!({"Slot":slot,"Item":RAW_MAIL_STONE,"Sockets":STANDARD.encode(camps)}));
+    state["talisman_inventory"] = json!(inventory);
+    Ok(())
+}
 fn allowed_plain_attachment(mail: &Value, i: usize) -> bool {
     let a = &items(mail)[i];
     let item = number(a, "ItemId");
@@ -906,6 +964,7 @@ fn mail_candidate(
         return Ok(Err(issue("邮件状态有变化，请重新打开邮箱")));
     }
     let mut bag = crate::tutorial_flags::inventory(&state, now);
+    let mut bag_changed = false;
     for &i in attachment_indices {
         let a = &items(mail)[i];
         let item = number(a, "ItemId");
@@ -929,6 +988,13 @@ fn mail_candidate(
             receipts.insert(key, json!(expiry));
             continue;
         }
+        if let Some(raw) = raw_stone(mail, i) {
+            if let Err(reason) = place_raw_stone(&mut state, &raw, count) {
+                return Ok(Err(reason));
+            }
+            receipts.insert(key, json!(expiry));
+            continue;
+        }
         let Some(start) = plain_range(item) else {
             return Err(invalid());
         };
@@ -943,9 +1009,10 @@ fn mail_candidate(
                 },
             }));
         }
+        bag_changed = true;
         receipts.insert(key, json!(expiry));
     }
-    if !attachment_indices.is_empty() && !coin {
+    if bag_changed {
         let Some(received) =
             crate::tutorial_flags::write_received_untimed(&projected, state, &bag, now, |item| {
                 plain_range(item).map(|_| 0)
@@ -1139,10 +1206,10 @@ fn claim_mail_inner(
     for id_ in &claims {
         if let Some((at, index)) = find_claim(mails, *id_, &row, now) {
             let m = &mails[at];
-            if selected_attachments(m, index)
-                .into_iter()
-                .any(|i| !allowed_plain_attachment(m, i))
-            {
+            if selected_attachments(m, index).into_iter().any(|i| {
+                !(allowed_plain_attachment(m, i)
+                    || (string(m, "ToAccount") == row.account_id && raw_stone(m, i).is_some()))
+            }) {
                 return Ok(None);
             }
         }
@@ -1161,6 +1228,7 @@ fn claim_mail_inner(
     let mut row = row;
     let mut claimed = Vec::new();
     let mut coin_total = 0i64;
+    let mut raw_stones_received = 0i64;
     let mut deferred = Vec::new();
     let mut stale = 0;
     for claim in claims {
@@ -1183,6 +1251,12 @@ fn claim_mail_inner(
                 continue;
             }
         };
+        if indices.iter().any(|&i| raw_stone(m, i).is_some())
+            && crate::medal_rune::talisman_inventory(&candidate).is_err()
+        {
+            deferred.push(issue("背包变动未能保存，请稍后重试"));
+            continue;
+        }
         let coin = if indices.len() == 1 && journey_coin_letter(m, indices[0]) {
             number(&items(m)[indices[0]], "Count")
         } else {
@@ -1218,6 +1292,10 @@ fn claim_mail_inner(
         snapshot = saved.snapshot.clone();
         row = saved.character.clone();
         prepared = Some(saved);
+        raw_stones_received += indices
+            .iter()
+            .filter(|&&i| raw_stone(m, i).is_some())
+            .count() as i64;
         for index in indices {
             m["Items"][index]["Claimed"] = json!(true);
         }
@@ -1341,6 +1419,9 @@ fn claim_mail_inner(
             out.push(packet(0, 13, vec![c, 0, 0]));
         }
         out.push(packet(0, 13, crate::medal_rune::medal_inventory(&row)?));
+        if raw_stones_received > 0 {
+            out.push(packet(0, 13, crate::medal_rune::talisman_inventory(&row)?));
+        }
         let after = row.state()?;
         let before = prior.state()?;
         let mut cera = vec![1];
@@ -1368,6 +1449,12 @@ fn claim_mail_inner(
         }
         if coin_total > 0 {
             lines.push(format!("土罐的特制金币 ×{coin_total} 已存入冒险团共用材料"));
+        }
+        if raw_stones_received > 0 {
+            lines.push(format!(
+                "{} ×{raw_stones_received} 已存入护石栏",
+                mail_item_name(RAW_MAIL_STONE)
+            ));
         }
         plain_bag_receipts(&mut out, &prior, &row, now)?;
         let origin = format!("邮箱 · {}", row.name);

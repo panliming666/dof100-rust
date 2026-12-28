@@ -280,7 +280,7 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
         let expected: CharacterRecord = serde_json::from_value(c["Selected"].clone()).unwrap();
         let expected_sibling: CharacterRecord =
             serde_json::from_value(c["Sibling"].clone()).unwrap();
-        for key in ["gold", "cera", "mail_receipts"] {
+        for key in ["gold", "cera", "mail_receipts", "talisman_inventory"] {
             assert_eq!(
                 row.state().unwrap()[key],
                 expected.state().unwrap()[key],
