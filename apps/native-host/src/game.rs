@@ -327,6 +327,7 @@ struct Session {
     list_due: Option<u64>,
     options_sent: bool,
     adventure_sent: bool,
+    pending_adventure_name: Option<crate::adventure_name::Intent>,
     roster: Vec<CharacterRecord>,
     roster_authority: BTreeMap<u16, crate::selection_session::RequestedRoster>,
     selected: Option<CharacterRecord>,
@@ -895,6 +896,82 @@ fn visible_adventure_profile(
         challenges: challenge,
         profile: public,
     }))
+}
+
+/// Authenticated ordinary character-list name preview and one matching confirm.
+fn adventure_name_request(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now: i64,
+) -> io::Result<()> {
+    let pending = session.pending_adventure_name.take();
+    let fail = |writer: &mut SharedWriter| send(writer, 1, opcode, &[0, 1, 0]);
+    let Some(owner) = session.account.as_deref() else {
+        return fail(writer);
+    };
+    if session.rejected
+        || session.verified_mac.is_none()
+        || !session.options_sent
+        || session.selected.is_some()
+        || !matches!(
+            session.room_runtime.phase.as_str(),
+            "Connected" | "Roster" | "CharacterList"
+        )
+    {
+        return fail(writer);
+    }
+    let Some(request) = crate::adventure_name::parse(body) else {
+        return fail(writer);
+    };
+    if !crate::store::AccountRepository::account(services.store.as_ref(), owner)
+        .is_ok_and(|account| account.is_some_and(|record| record.id == owner))
+    {
+        return fail(writer);
+    }
+    if opcode == 1436 {
+        if !services
+            .store
+            .adventure_name(owner, &request.name, true, now)
+            .unwrap_or(false)
+        {
+            return fail(writer);
+        }
+        session.pending_adventure_name = Some(crate::adventure_name::Intent {
+            owner: owner.to_owned(),
+            name: request.name.clone(),
+        });
+    } else if pending
+        .as_ref()
+        .is_some_and(|intent| intent.matches(owner, &request))
+    {
+        let Ok(snapshot) = services.store.account_snapshot(owner) else {
+            return fail(writer);
+        };
+        let solitary = {
+            let online = services
+                .online
+                .lock()
+                .map_err(|_| io::Error::other("online session lock"))?;
+            snapshot.account.id == owner
+                && snapshot
+                    .characters
+                    .iter()
+                    .all(|row| !online.contains_key(&row.id))
+        };
+        if !solitary
+            || !services
+                .store
+                .adventure_name(owner, &request.name, false, now)
+                .map_err(db)?
+        {
+            return fail(writer);
+        }
+    }
+    // The source echo is not a new registration or rename authority.
+    send(writer, 1, opcode, &request.ack)
 }
 
 /// Career preview is an original outer route, before ordinary selected-owner
@@ -3822,6 +3899,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         list_due: None,
         options_sent: false,
         adventure_sent: false,
+        pending_adventure_name: None,
         roster: Vec::new(),
         roster_authority: BTreeMap::new(),
         selected: None,
@@ -8412,6 +8490,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             send(&mut writer, 0, 3, &[1, id[0], id[1], 1])?;
                         }
                     }
+                }
+                1430 | 1436 => {
+                    adventure_name_request(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )?;
                 }
                 684 => {
                     let name = packet
