@@ -1,0 +1,73 @@
+name: Native practice room domain source rules
+
+on:
+  push:
+    branches: ['ci/practice-domain-*']
+    paths:
+      - 'crates/domain/src/native_practice_room.rs'
+      - 'crates/domain/src/lib.rs'
+      - 'crates/domain/tests/native_practice_room.rs'
+      - '.github/workflows/rust-native-practice-domain.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-practice-domain-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  domain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - name: Check pinned original rule source and domain formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence=artifacts/practice-domain
+          mkdir -p "$evidence"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git rev-parse HEAD > "$evidence/rust-commit.txt"
+          git -C .csharp-reference rev-parse HEAD > "$evidence/source-commit.txt"
+          source_file='100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.FreeDuel.cs'
+          git -C .csharp-reference hash-object "$source_file" > "$evidence/source-blob.txt"
+          test "$(cat "$evidence/source-blob.txt")" = b8a595983ad92b90a6532dc9bc055d47282e3dcc
+          sha256sum ".csharp-reference/$source_file" | cut -d' ' -f1 > "$evidence/source-sha256.txt"
+          test "$(cat "$evidence/source-sha256.txt")" = cddbba5bf0045a29bc4f5c42f37183cc2c7c160f6e9b38fc73b86cc5f11ca39c
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path Cargo.toml
+          cargo +1.88.0 fmt --manifest-path Cargo.toml -p dof100-domain --check
+      - name: Verify isolated practice state transitions
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence=artifacts/practice-domain
+          cargo +1.88.0 clippy --manifest-path Cargo.toml -p dof100-domain --test native_practice_room --locked --offline -- -D warnings
+          cargo +1.88.0 test --manifest-path Cargo.toml -p dof100-domain --test native_practice_room --locked --offline -- --nocapture 2>&1 | tee "$evidence/rust.log"
+          grep -F 'NATIVE_PRACTICE_DOMAIN_PASS tests=6 disconnected_state_is_local=true host_route=false' "$evidence/rust.log"
+          grep -F 'test result: ok. 6 passed; 0 failed' "$evidence/rust.log"
+          printf '%s\n' "NATIVE_PRACTICE_DOMAIN_FOCUSED_PASS source=$SOURCE_COMMIT rust=$RUST_COMMIT scope=domain-only source-host=false native-host=false" > "$evidence/result.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-practice-domain-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/practice-domain
+          if-no-files-found: error

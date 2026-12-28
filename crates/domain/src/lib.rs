@@ -572,3 +572,4 @@ pub mod native_pet_sort_preview;
 pub mod native_title_history_display;
 
 pub mod native_adventure_mastery_level_display;
+pub mod native_practice_room;
