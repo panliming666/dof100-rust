@@ -203,3 +203,55 @@ pub fn observe_existing_destiny_school(
         _ => None,
     }
 }
+
+/// Already existing source trip observations, independently established by
+/// the caller from the same current owner and current session. No function
+/// here creates a trip or verifies a settlement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExistingDestinyTripObservation<'a> {
+    pub account: AccountId,
+    pub character: CharacterId,
+    pub same_current_session_trip: Option<bool>,
+    /// Original ActiveDestiny and matching live run reference, not a client
+    /// claim or an inferred selection.
+    pub source_active_trip: Option<bool>,
+    pub alive: Option<bool>,
+    pub ended: Option<bool>,
+    pub sins: i32,
+    pub bless: &'a [i32],
+}
+
+/// Observe only the original DestinyBoard.Additional percentage from an
+/// already existing matching trip and valid current book. This is neither
+/// a stage-clear/settlement predicate nor a reward computation. It does not
+/// include relics, stage points, period claims, mail or any state change.
+pub fn observe_existing_destiny_sin_rate(
+    context: DestinyReadContext,
+    book: Option<ExistingDestinyBook<'_>>,
+    trip: Option<ExistingDestinyTripObservation<'_>>,
+) -> Option<u8> {
+    let book = book?;
+    let profile = observe_existing_destiny_profile(context, Some(book))?;
+    let role = context.selected?;
+    let trip = trip?;
+    if context.ordinary_town != Some(false)
+        || trip.account != role.account
+        || trip.character != role.character
+        || trip.same_current_session_trip != Some(true)
+        || trip.source_active_trip != Some(true)
+        || trip.alive != Some(true)
+        || trip.ended != Some(false)
+        || trip.sins != profile.sin_total
+        || trip.bless != book.bless
+    {
+        return None;
+    }
+    Some(match trip.sins {
+        60_000.. => 50,
+        45_000.. => 40,
+        30_000.. => 30,
+        15_000.. => 20,
+        10_000.. => 10,
+        _ => 0,
+    })
+}
