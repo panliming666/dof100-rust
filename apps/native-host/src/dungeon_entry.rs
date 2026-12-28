@@ -208,6 +208,49 @@ mod tests {
         assert!(existing_profile(Some(json!({"id": 5}))).is_err());
     }
     #[test]
+    #[ignore = "requires the actual fixed-source pure ordinary profession digest"]
+    fn actual_source_existing_profession_display_matrix() {
+        use sha2::{Digest, Sha256};
+        let expected = std::env::var("CSHARP_EXPERT_DISPLAY_SHA256").unwrap();
+        assert!(expected.len() == 64 && expected.bytes().all(|b| b.is_ascii_hexdigit()));
+        let values = [
+            None,
+            Some(Value::Null),
+            Some(json!({"id":0,"giveups":2})),
+            Some(
+                json!({"id":1,"exp":500,"level":6,"machine_level":6,"durability":100,
+                "giveups":1,"recipes":[10015129]}),
+            ),
+            Some(json!({"id":2,"exp":500,"level":6,"giveups":1,"recipes":[2600149]})),
+            Some(
+                json!({"id":3,"exp":700,"level":8,"machine_level":7,"durability":100,"giveups":0}),
+            ),
+            Some(json!({"id":4,"exp":500,"level":6,"giveups":0,"recipes":[2600083]})),
+        ];
+        let mut digest = Sha256::new();
+        for (index, value) in values.into_iter().enumerate() {
+            let state = match value.clone() {
+                Some(v) => json!({"expert_job": v}),
+                None => json!({}),
+            };
+            let original = state.clone();
+            let projected = crate::expert_machine::details(&state).unwrap();
+            let packets = existing_profile(value).unwrap();
+            let views = packets
+                .iter()
+                .filter(|p| p.class == 0 && p.opcode == 205)
+                .collect::<Vec<_>>();
+            assert_eq!(views.len(), 1);
+            assert!(!views[0].compressed && views[0].body == projected);
+            assert_eq!(projected[1], index.saturating_sub(2) as u8);
+            assert_eq!(state, original);
+            digest.update(projected);
+        }
+        assert_eq!(format!("{:x}", digest.finalize()), expected);
+        println!("NATIVE_EXPERT_DISPLAY_PASS cases=7 professions=4 no_state=true");
+    }
+
+    #[test]
     fn ordinary_profile_reads_existing_source_known_jade_and_compass_rows() {
         use base64::{Engine, engine::general_purpose::STANDARD};
         // Same format-only inputs as the already-validated existing readers.

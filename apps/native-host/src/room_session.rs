@@ -420,6 +420,52 @@ mod synthetic_ordinary_session_projection_test {
     }
 
     #[test]
+    fn changed_loading_location_is_not_hidden_by_same_dungeon_identity() {
+        let mut runtime = RoomRuntime {
+            phase: "DungeonSelect".into(),
+            dungeon_id: 6,
+            map_id: 51,
+            dungeon_entered_at_ticks: 1,
+            x: 20,
+            room_load: true,
+            pending_room: Some([0, 0, 51]),
+            ..RoomRuntime::default()
+        };
+        let mut changed = runtime.movement_view();
+        changed.location.x = 21;
+        assert!(!runtime.unchanged_loading_location(&changed.location));
+        runtime.apply_movement(changed);
+        assert_eq!(runtime.x, 21);
+        assert_eq!(runtime.phase, "DungeonSelect");
+        assert_eq!(runtime.dungeon_id, 6);
+        assert!(runtime.story3147_entry.is_none());
+        assert!(runtime.story3148_entry.is_none());
+    }
+
+    #[test]
+    fn changed_loading_dungeon_applies_and_cannot_create_entry_authority() {
+        let mut runtime = RoomRuntime {
+            phase: "DungeonSelect".into(),
+            dungeon_id: 6,
+            map_id: 51,
+            dungeon_entered_at_ticks: 1,
+            room_load: true,
+            pending_room: Some([0, 0, 51]),
+            ..RoomRuntime::default()
+        };
+        let mut changed = runtime.movement_view();
+        changed.location.dungeon_id = 9;
+        assert!(!runtime.unchanged_loading_location(&changed.location));
+        runtime.apply_movement(changed);
+        assert_eq!(runtime.phase, "DungeonSelect");
+        assert_eq!(runtime.dungeon_id, 9);
+        assert!(runtime.story3147_entry.is_none());
+        assert!(runtime.story3147_terminal.is_none());
+        assert!(runtime.story3148_entry.is_none());
+        assert!(runtime.story3148_terminal.is_none());
+    }
+
+    #[test]
     fn deselection_clears_active_room_state_and_preserves_card_projection() {
         let mut runtime = synthetic_runtime();
         let before = runtime.cards.clone();

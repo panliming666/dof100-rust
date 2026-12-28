@@ -449,3 +449,50 @@ mod tests {
         assert!(!allowed_role(&row, place).unwrap());
     }
 }
+
+#[cfg(test)]
+mod source_quote_tests {
+    use super::*;
+
+    #[test]
+    fn original_all_ordinary_first_forge_level_quotes() {
+        // Original fixed C# observes only the nonportable first-step quote
+        // on detached templates. No equipment, role or rights are created.
+        fn mix(digest: &mut u64, value: u32) {
+            for byte in value.to_le_bytes() {
+                *digest = (*digest ^ u64::from(byte)).wrapping_mul(1_099_511_628_211);
+            }
+        }
+        let mut digest = 14_695_981_039_346_656_037u64;
+        let mut templates = 0;
+        let mut cases = 0;
+        let mut quoted = 0;
+        let mut rejected = 0;
+        for &(first, last, minimum, amount) in rules().unwrap() {
+            for item in first..=last {
+                templates += 1;
+                for level in 1..=100u8 {
+                    let actual = cost(item, level).unwrap();
+                    assert_eq!(actual, (level >= minimum).then_some(i64::from(amount)));
+                    if actual.is_some() {
+                        quoted += 1;
+                    } else {
+                        rejected += 1;
+                    }
+                    // None is no offer, never an authorized free forge.
+                    let quote = u32::try_from(actual.unwrap_or(0)).unwrap();
+                    mix(&mut digest, item);
+                    mix(&mut digest, u32::from(level));
+                    mix(&mut digest, quote);
+                    cases += 1;
+                }
+            }
+        }
+        assert_eq!(templates, 22_610);
+        assert_eq!(cases, 2_261_000);
+        assert_eq!(quoted, 2_237_335);
+        assert_eq!(rejected, 23_665);
+        assert_eq!(format!("{digest:016x}"), "90afef007190279b");
+        assert_eq!(cost(0, 1).unwrap(), None);
+    }
+}

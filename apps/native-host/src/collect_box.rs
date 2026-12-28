@@ -847,6 +847,86 @@ mod tests {
     }
 
     #[test]
+    fn original_collect_box_benefits_every_existing_subset() {
+        // Fixed source-only BoxView.Current proof, with detached existing
+        // sets. No character status, ownership, or collection grant is made.
+        fn add(digest: &mut u64, value: i32) {
+            for byte in value.to_le_bytes() {
+                *digest = (*digest ^ u64::from(byte)).wrapping_mul(1_099_511_628_211);
+            }
+        }
+        let all: BTreeSet<_> = GROUPS
+            .iter()
+            .flat_map(|group| group.iter().copied())
+            .filter(|&item| item > 0)
+            .collect();
+        assert_eq!(all.len(), 124);
+        let mut digest = 14_695_981_039_346_656_037u64;
+        let mut cases = 0;
+        for (index, group) in GROUPS.iter().enumerate() {
+            let selected = (index + 1) as u8;
+            let items: Vec<_> = group.iter().copied().filter(|&item| item > 0).collect();
+            assert!((1..=15).contains(&items.len()));
+            assert!(
+                items
+                    .iter()
+                    .all(|&item| group_for(i64::from(item)) == Some(selected))
+            );
+            let outside: BTreeSet<_> = all
+                .iter()
+                .copied()
+                .filter(|item| !items.contains(item))
+                .collect();
+            for mask in 0..(1usize << items.len()) {
+                let owned: BTreeSet<_> = items
+                    .iter()
+                    .enumerate()
+                    .filter(|(offset, _)| mask & (1usize << *offset) != 0)
+                    .map(|(_, &item)| item)
+                    .collect();
+                let view = BoxView {
+                    selected,
+                    items: owned.clone(),
+                };
+                let original = view.clone();
+                let result = view.bonus();
+                let expected_order = items
+                    .iter()
+                    .filter(|item| owned.contains(item))
+                    .flat_map(|item| item.to_le_bytes())
+                    .collect::<Vec<_>>();
+                let observed = view.body(selected);
+                assert_eq!(&observed[8..], expected_order);
+                assert_eq!(view, original);
+
+                let mixed = BoxView {
+                    selected,
+                    items: owned.union(&outside).copied().collect(),
+                };
+                let original_mixed = mixed.clone();
+                assert_eq!(mixed.bonus(), result);
+                assert_eq!(mixed.body(selected), observed);
+                assert_eq!(mixed, original_mixed);
+                for value in [
+                    i32::from(selected),
+                    mask as i32,
+                    result.stats,
+                    result.attack,
+                    result.independent,
+                    result.element,
+                    result.resist,
+                    result.fame,
+                ] {
+                    add(&mut digest, value);
+                }
+                cases += 1;
+            }
+        }
+        assert_eq!(cases, 46_080);
+        assert_eq!(format!("{digest:016x}"), "c1e5ab30a3a94f45");
+    }
+
+    #[test]
     fn original_selected_theme_bonus_all_twelve_layouts() {
         // Source CollectBoxCN.Pvf.cs Benefits: test-only existing holdings,
         // not acquisition, new eligibility, or an applied stat contribution.
