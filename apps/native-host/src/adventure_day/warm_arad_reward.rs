@@ -5,7 +5,7 @@ use crate::adventure_session::{AdventureCommandContext, after_tutorial_command};
 const COIN_LIMIT: i32 = 10_000;
 const CONNECT_REWARD: i32 = 100;
 
-fn login_due(state: &AradAccountState, today: i32) -> i32 {
+pub(super) fn login_due(state: &AradAccountState, today: i32) -> i32 {
     if state.connect_day >= today || state.roster.login_partial_day > today {
         0
     } else if state.roster.login_partial_day == today {
