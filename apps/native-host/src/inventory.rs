@@ -344,7 +344,7 @@ pub fn main_bag_body(
     for row in result {
         body.extend(row.encode());
     }
-    crate::craft::NativeCraftView::read(&state)?.project_packet(0, 13, &mut body)?;
+    crate::craft::NativeCraftView::read_display(&state)?.project_packet(0, 13, &mut body)?;
     Ok(body)
 }
 
@@ -432,6 +432,65 @@ mod synthetic_fixed_projection_defense_test {
             assert_eq!(u16::from_le_bytes([worn[14], worn[15]]), worn_expected);
             assert_eq!(snapshot.characters[0], before);
             assert_eq!(snapshot.globals, globals);
+        }
+    }
+
+    #[test]
+    fn ordinary_bag_and_personal_display_use_source_change_ability_keys_only() {
+        // Detached synthetic legacy display rows, not creation or eligibility.
+        let item = 10000u32;
+        let cases = [
+            (json!({"9":[item,1],"131072":[item,2]}), 1u32, 2u32),
+            (json!({"+0009 ":[item,3],"131072\0":[item,4]}), 3, 4),
+            (json!({"\u{00a0}9":[item,5],"131072\0 ":[item,6]}), 0, 0),
+            (json!({"9":[item,7],"131072":[item,8],"10":[item,4294967296u64],
+                    "0009":[item,9],"+131072":[item,10]}), 7, 8),
+            (json!({"9":[item,7],"131072":[item,8],"0009":[0,9],
+                    "+131072":[item,0]}), 7, 8),
+            (json!({"9":[item+1,1],"131072":[item+1,2]}), 0, 0),
+        ];
+        for (abilities, bag_expected, cargo_expected) in cases {
+            let mut snapshot = synthetic_snapshot();
+            let state = json!({
+                "inventory": [[9,item,1]],
+                "personal_cargo_items": [[0,item,1]],
+                "durability": {"9":7,"131072":6},
+                "equipment_craft": {"9":{"Item":item,"Upgrade":2},"131072":{"Item":item,"Upgrade":3}},
+                "change_ability": abilities,
+            });
+            snapshot.characters[0].state_json = state.to_string();
+            let original = snapshot.clone();
+            let row = &snapshot.characters[0];
+            let mutable_before = crate::craft::NativeCraftView::read(&state).unwrap();
+            let old_read = serde_json::to_value(&mutable_before.abilities).unwrap();
+            let mut baseline = state.clone();
+            baseline.as_object_mut().unwrap().remove("change_ability");
+            let mut baseline_snapshot = snapshot.clone();
+            baseline_snapshot.characters[0].state_json = baseline.to_string();
+            let bag = super::main_bag_body(&snapshot, row, 0).unwrap();
+            let bag_baseline = super::main_bag_body(
+                &baseline_snapshot, &baseline_snapshot.characters[0], 0,
+            ).unwrap();
+            let bag_row = bag[5..].chunks_exact(153)
+                .find(|r| u16::from_le_bytes([r[0],r[1]]) == 9).unwrap();
+            let bag_base = bag_baseline[5..].chunks_exact(153)
+                .find(|r| u16::from_le_bytes([r[0],r[1]]) == 9).unwrap();
+            let cargo = crate::personal_cargo::personal_cargo_body(row,0).unwrap();
+            let cargo_baseline = crate::personal_cargo::personal_cargo_body(
+                &baseline_snapshot.characters[0], 0,
+            ).unwrap();
+            assert_eq!(cargo.len(), 159);
+            let cargo_row = &cargo[5..158];
+            let cargo_base = &cargo_baseline[5..158];
+            for (actual, base, expected) in [(bag_row,bag_base,bag_expected),(cargo_row,cargo_base,cargo_expected)] {
+                assert_eq!(u32::from_le_bytes(actual[144..148].try_into().unwrap()), expected);
+                assert_eq!(&actual[..144], &base[..144]);
+                assert_eq!(&actual[148..], &base[148..]);
+            }
+            assert_eq!(serde_json::to_value(&crate::craft::NativeCraftView::read(&state).unwrap().abilities).unwrap(),old_read);
+            assert_eq!(snapshot.characters, original.characters);
+            assert_eq!(snapshot.globals, original.globals);
+            assert_eq!(snapshot.revision, original.revision);
         }
     }
 

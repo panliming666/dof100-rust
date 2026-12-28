@@ -107,6 +107,26 @@ fn weapon_trained(row: &CharacterRecord, state: &Value) -> Result<bool, StoreErr
     }
     Ok(rank > 0)
 }
+// The original SkinStorage.Warehouse calls WeaponRules.HasWeaponSkill,
+// which reads CharStore.GetSkills (including its known starter fallback).
+// Only observe precisely missing or empty old lists here. The selection
+// command keeps the original strict persisted-skill guard above.
+fn weapon_trained_for_display(row: &CharacterRecord, state: &Value) -> Result<bool, StoreError> {
+    let needed = match row.job {
+        0 | 9 => 33,
+        11 => 95,
+        _ => return Ok(false),
+    };
+    if state
+        .get("skills")
+        .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty))
+    {
+        return Ok(crate::skills::learned_skills(row)?
+            .iter()
+            .any(|&(id, rank, _)| id == needed && rank > 0));
+    }
+    weapon_trained(row, state)
+}
 fn allowed(kind: u8, id: i32, ids: &[i32]) -> bool {
     id == 0 || id > 0 && ids.contains(&id) && (kind <= 4)
 }
@@ -239,7 +259,7 @@ fn skin_packets_for(
     let state = row.state()?;
     let old = old.filter(|v| v.valid());
     let trained = if kinds.contains(&4) {
-        weapon_trained(row, &state)?
+        weapon_trained_for_display(row, &state)?
     } else {
         false
     };
@@ -483,5 +503,97 @@ mod tests {
             ..row
         };
         assert_eq!(weapon_choice(&wrong, &state).unwrap(), 0);
+    }
+
+    #[test]
+    fn original_skin_display_observes_known_missing_or_empty_starter_skills_only() {
+        let catalog = AradCatalog::pinned().unwrap();
+        // Isolated old-record observations. No skill grant, selection or
+        // character qualification is materialized by reading the display.
+        for (job, grow, expected) in [
+            (0, 0, false),
+            (0, 1, true),
+            (9, 0, true),
+            (11, 0, false),
+            (11, 4, true),
+        ] {
+            let template = CharacterRecord {
+                job,
+                state_json: json!({"grow_type": grow}).to_string(),
+                ..row()
+            };
+            let starter = crate::skills::learned_skills(&template).unwrap();
+            let known_weapon = catalog
+                .skins
+                .iter()
+                .find(|v| v.kind == 4 && v.job == job && v.trained == expected)
+                .unwrap()
+                .ids[0];
+            let explicit = CharacterRecord {
+                state_json: json!({"grow_type":grow,"skills":starter,"skin_choices_cn":{"4":[known_weapon]}}).to_string(),
+                ..template.clone()
+            };
+            let reference = skin_packets_for(&explicit, catalog, None, 4..=4).unwrap();
+            assert_eq!(
+                weapon_trained_for_display(&explicit, &explicit.state().unwrap()).unwrap(),
+                expected
+            );
+            for missing in [true, false] {
+                let mut state = json!({"grow_type":grow,"skin_choices_cn":{"4":[known_weapon]}});
+                if !missing {
+                    state["skills"] = json!([]);
+                }
+                let existing = CharacterRecord {
+                    state_json: state.to_string(),
+                    ..template.clone()
+                };
+                let prior = existing.clone();
+                assert_eq!(
+                    weapon_trained_for_display(&existing, &state).unwrap(),
+                    expected
+                );
+                let observed = skin_packets_for(&existing, catalog, None, 4..=4).unwrap();
+                assert_eq!(observed.len(), reference.len());
+                for (got, want) in observed.iter().zip(&reference) {
+                    assert_eq!(got.opcode, want.opcode);
+                    assert_eq!(got.body, want.body);
+                }
+                assert_eq!(existing, prior);
+                assert!(validated_choice(&existing, catalog, &form(4, &[known_weapon])).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn skin_display_neither_promotes_invalid_nonempty_rows_nor_replaces_action_guard() {
+        let catalog = AradCatalog::pinned().unwrap();
+        let make = |skills| CharacterRecord {
+            state_json: json!({"grow_type":1,"skills":skills}).to_string(),
+            ..row()
+        };
+        for skills in [json!(null), json!({})] {
+            let existing = make(skills);
+            assert!(skin_packets_for(&existing, catalog, None, 4..=4).is_err());
+            assert!(validated_choice(&existing, catalog, &form(4, &[27000])).is_err());
+        }
+        for skills in [
+            json!(["malformed"]),
+            json!([[33, 0, 0]]),
+            json!([[33, 1, 0], [33, 0, 0]]),
+        ] {
+            let existing = make(skills);
+            let state = existing.state().unwrap();
+            assert!(!weapon_trained_for_display(&existing, &state).unwrap());
+            assert_eq!(
+                weapon_trained_for_display(&existing, &state).unwrap(),
+                weapon_trained(&existing, &state).unwrap()
+            );
+        }
+        let trained = make(json!([[33, 1, 0]]));
+        assert!(weapon_trained_for_display(&trained, &trained.state().unwrap()).unwrap());
+        assert_eq!(
+            validated_choice(&trained, catalog, &form(4, &[28200])).unwrap(),
+            Some((4, vec![28200]))
+        );
     }
 }

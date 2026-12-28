@@ -52,7 +52,7 @@ pub fn rows(state: &Value, now: i64) -> Result<Vec<(i32, i64, i64)>, StoreError>
 // NumberStyles.Integer: ASCII space/tab/newlines, optional sign, and trailing
 // NULs after the entire number. Rust's Unicode trim accepts extra keys that
 // the source ignores. Do not use this compatibility parser for mutations.
-fn display_slot(raw: &str) -> Option<i32> {
+pub(crate) fn display_slot(raw: &str) -> Option<i32> {
     raw.trim_end_matches('\0')
         .trim_matches([' ', '\t', '\n', '\r', '\u{000b}', '\u{000c}'])
         .parse::<i32>()
@@ -155,6 +155,16 @@ pub(crate) fn apply_slot_seal(attributes: &mut [u8; 143], state: &Value, key: i3
 
 /// One UpdateItem14 core with the original cargo attribute remapping and craft.
 pub fn core_row(state: &Value, slot: i32, item: i64, count: i64) -> Result<[u8; 153], StoreError> {
+    core_row_with_display(state, slot, item, count, false)
+}
+
+fn core_row_with_display(
+    state: &Value,
+    slot: i32,
+    item: i64,
+    count: i64,
+    display: bool,
+) -> Result<[u8; 153], StoreError> {
     let canonical = 131072i32.wrapping_add(slot);
     let mut attributes = [0; 143];
     if (0..=65535).contains(&slot) {
@@ -180,7 +190,12 @@ pub fn core_row(state: &Value, slot: i32, item: i64, count: i64) -> Result<[u8; 
         attributes,
     }
     .encode();
-    NativeCraftView::read(state)?.apply_core(&mut core, canonical)?;
+    let craft = if display {
+        NativeCraftView::read_display(state)?
+    } else {
+        NativeCraftView::read(state)?
+    };
+    craft.apply_core(&mut core, canonical)?;
     Ok(core)
 }
 
@@ -192,7 +207,7 @@ pub fn personal_cargo_body(row: &CharacterRecord, now: i64) -> Result<Vec<u8>, S
     body.extend(cargo_capacity(&state).to_le_bytes());
     body.extend((items.len() as u16).to_le_bytes());
     for (slot, item, count) in items {
-        body.extend(core_row(&state, slot, item, count)?);
+        body.extend(core_row_with_display(&state, slot, item, count, true)?);
     }
     body.push(0);
     Ok(body)
@@ -222,7 +237,7 @@ fn move_range(item: i64) -> Option<i32> {
 fn ordinary_recovery(item: i64) -> bool {
     matches!(
         item,
-        8474 | 1107 | 1113 | 2660671 | 1110 | 1111 | 1116 | 1117
+        8 | 8474 | 1107 | 1113 | 2660671 | 1110 | 1111 | 1116 | 1117
     )
 }
 
@@ -1301,7 +1316,7 @@ mod source_auto_withdraw_tests {
         assert_eq!(snapshot.characters, before.characters);
         assert_eq!(snapshot.globals, before.globals);
         assert_eq!(snapshot.revision, before.revision);
-        assert!(!ordinary_recovery(8));
+        assert!(!ordinary_recovery(490008899));
         assert!(!redirect_material(i64::from(item)));
     }
 
@@ -1315,6 +1330,11 @@ mod source_auto_withdraw_tests {
         for item in [1110, 1111, 1116, 1117] {
             existing_ordinary_personal_move_case(item);
         }
+    }
+
+    #[test]
+    fn existing_group2_item_personal_move_preserves_quantity_and_scope() {
+        existing_ordinary_personal_move_case(8);
     }
 
     #[test]
@@ -1371,7 +1391,7 @@ mod ordinary_gear_consistency_tests {
     use serde_json::json;
     #[test]
     fn known_catalog_and_opaque_instance_boundary() {
-        for item in [8474, 1107, 1113, 2660671, 1110, 1111, 1116, 1117] {
+        for item in [8, 8474, 1107, 1113, 2660671, 1110, 1111, 1116, 1117] {
             assert!(ordinary_recovery(item));
             assert_eq!(plain_range(item), Some(65));
             assert_eq!(crate::period_inventory::classify(item), 0);

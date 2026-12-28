@@ -196,6 +196,8 @@ mod story3147_movement;
 mod story3147_pickup;
 mod story3147_ready;
 pub mod story3147_room;
+pub mod sky_castle_story_resource;
+pub mod sky_castle_story_combat;
 mod story3147_settlement;
 pub mod switch_commands;
 mod texture_ordinary;

@@ -216,6 +216,35 @@ impl NativeCraftView {
             medals: crate::medal_rune::medal_inventory_state(state)?,
         })
     }
+    /// Only for serializing already-held rows. Keep the existing mutable
+    /// view and all change-ability authorization paths unchanged.
+    pub(crate) fn read_display(state: &Value) -> Result<Self, StoreError> {
+        let mut view = Self::read(state)?;
+        let mut abilities = BTreeMap::new();
+        if let Some(rows) = state.get("change_ability").and_then(Value::as_object) {
+            for (key, value) in rows {
+                let Some(key) = crate::personal_cargo::display_slot(key) else {
+                    continue;
+                };
+                let Some(pair) = value.as_array().filter(|p| p.len() >= 2) else {
+                    continue;
+                };
+                // Original GetChangeAbility retains the valid prefix if a
+                // numeric conversion throws, and ignores non-pair entries.
+                let Some(item) = pair[0].as_u64().and_then(|n| u32::try_from(n).ok()) else {
+                    break;
+                };
+                let Some(packed) = pair[1].as_u64().and_then(|n| u32::try_from(n).ok()) else {
+                    break;
+                };
+                if item > 0 && packed != 0 {
+                    abilities.insert(key, ChangeAbility { item, packed });
+                }
+            }
+        }
+        view.abilities = abilities;
+        Ok(view)
+    }
     pub fn apply_core(&self, row: &mut [u8], key: i32) -> Result<(), StoreError> {
         if row.len() != 153 {
             return Err(invalid());
