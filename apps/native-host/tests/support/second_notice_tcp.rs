@@ -54,7 +54,7 @@ fn silent(frames: &[Vec<u8>]) {
     );
 }
 fn roster_fence(stream: &mut TcpStream, seq: &mut u16) -> Vec<Vec<u8>> {
-    request(stream, seq, 637, &[255]);
+    request(stream, seq, 637, &[]);
     let mut frames = Vec::new();
     loop {
         let f = frame(stream).expect("ordinary roster fence");
