@@ -893,3 +893,311 @@ fn run_shop_close(case: &Value) {
         if normal { "normal" } else { stage }
     );
 }
+
+const ROSTER_STATUS_TRANSPORT_TRIGGERS: [&str; 4] = [
+    "roster_status_transport_world",
+    "roster_status_transport_role",
+    "roster_status_transport_doc_update",
+    "roster_status_transport_doc_insert",
+];
+
+struct RosterStatusTransportCleanup {
+    sql: Conn,
+    done: bool,
+}
+impl RosterStatusTransportCleanup {
+    fn clean(&mut self) -> Result<(), mysql::Error> {
+        for name in ROSTER_STATUS_TRANSPORT_TRIGGERS {
+            self.sql
+                .query_drop(format!("DROP TRIGGER IF EXISTS {name}"))?;
+        }
+        self.sql
+            .query_drop("DROP TABLE IF EXISTS roster_status_transport_attempts")?;
+        self.done = true;
+        Ok(())
+    }
+}
+impl Drop for RosterStatusTransportCleanup {
+    fn drop(&mut self) {
+        fault_injector::reset();
+        if !self.done
+            && let Err(error) = self.clean()
+        {
+            eprintln!("C637 transport fixture cleanup: {error}");
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct RosterStatusTransportRaw {
+    world: (i64, String),
+    accounts: Vec<(String, i64, String)>,
+    rows: Vec<(u16, String, u16, String, i64, String)>,
+    documents: Vec<(String, i64, String)>,
+}
+fn roster_status_transport_raw(sql: &mut Conn) -> RosterStatusTransportRaw {
+    RosterStatusTransportRaw {
+        world: sql
+            .query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
+            .unwrap()
+            .unwrap(),
+        accounts: sql
+            .query("SELECT account_id,ordinal_value,snapshot_json FROM cn100_accounts ORDER BY ordinal_value")
+            .unwrap(),
+        rows: sql
+            .query("SELECT character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json FROM cn100_characters ORDER BY ordinal_value")
+            .unwrap(),
+        documents: sql
+            .query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key")
+            .unwrap(),
+    }
+}
+
+#[test]
+#[ignore = "original own-roster C637 normal/wrong-length actual socket write failure; Actions only"]
+fn actual_csharp_roster_status_transport_native_tcp() {
+    let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let family = &source["Game"]["SelectionTransport"];
+    assert_eq!(
+        family["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    let cases = family["RosterStatusCases"].as_array().unwrap();
+    assert_eq!(cases.len(), 2);
+    for case in cases {
+        run_roster_status_transport(case);
+    }
+}
+
+fn run_roster_status_transport(case: &Value) {
+    let mode = case["Mode"].as_str().unwrap();
+    let expected: &[u8] = match mode {
+        "normal" => &[1, 0],
+        "wrong-length" => &[0, 1, 0],
+        _ => panic!("unknown original C637 mode {mode}"),
+    };
+    let (store, mut sql) = database();
+    let mut cleanup = RosterStatusTransportCleanup {
+        sql: database().1,
+        done: false,
+    };
+    let (initial, _) = seed(&mut sql, case);
+    let owner = initial.account.id;
+    let mut store = Arc::new(store);
+    let clock = Arc::new(Clock {
+        now: AtomicU64::new(0),
+        tick: AtomicI64::new(0),
+    });
+    let start = |store: Arc<NativeMysqlStore>| {
+        let pending = Arc::new(PendingLogins::default());
+        let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let auth_address = auth_listener.local_addr().unwrap();
+        let auth = AuthHttpServer::start_with_clock(
+            auth_listener,
+            Arc::new(AuthService::new(Arc::clone(&store), Arc::clone(&pending))),
+            clock.clone(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let game = NativeGameServer::start_with_clock(
+            listener,
+            store,
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock.clone(),
+        )
+        .unwrap();
+        (auth, auth_address, game, address)
+    };
+    let (mut auth, mut auth_address, mut game, mut address) = start(Arc::clone(&store));
+    let mut connection: Option<TcpStream> = None;
+    let mut baseline = None;
+    let mut attempted = None;
+    let mut observed_error = None;
+    let mut compared = 0;
+    let mut checkpoints = 0;
+    let mut https = 0;
+    let mut probes = 0;
+    let mut failures = 0;
+    let mut restarts = 0;
+    let operations = case["Operations"].as_array().unwrap();
+    for (index, op) in operations.iter().enumerate() {
+        clock
+            .now
+            .store(op["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        clock
+            .tick
+            .store(op["Tick"].as_i64().unwrap(), Ordering::SeqCst);
+        match op["Kind"].as_str().unwrap() {
+            "http" => {
+                assert_eq!(
+                    http(auth_address, &bytes(&op["Body"])),
+                    bytes(&op["Response"])
+                );
+                https += 1;
+            }
+            "connect" => {
+                let mut stream = connect(address);
+                compared += compare(&mut stream, &op["Responses"], mode, index);
+                connection = Some(stream);
+            }
+            "exchange" | "transport-close" => {
+                let stream = connection.as_mut().unwrap();
+                let request = bytes(&op["Request"]);
+                if request[..3] == [1, 125, 2] {
+                    assert_eq!(
+                        &request[13..],
+                        if mode == "normal" { &[][..] } else { &[0][..] }
+                    );
+                    if op["Kind"] == "transport-close" {
+                        assert!(attempted.is_none());
+                        assert_eq!(op["ActualSourceWriteError"], true);
+                        assert_eq!(op["SourceNativeLog"], true);
+                        let frame = bytes(&op["AttemptedFrame"]);
+                        assert_eq!(&frame[..3], &[1, 125, 2]);
+                        assert_eq!(&frame[16..], expected);
+                        assert_eq!(
+                            u16::from_le_bytes(frame[11..13].try_into().unwrap()),
+                            op["SourceAttemptedSequence"].as_u64().unwrap() as u16
+                        );
+                        assert_eq!(
+                            frame[16..].len(),
+                            op["SourceAttemptedBodyLength"].as_u64().unwrap() as usize
+                        );
+                        assert_eq!(
+                            op["SourceAttemptTag"],
+                            if mode == "normal" {
+                                "transfer-roster-empty637"
+                            } else {
+                                "transfer-roster-rejected637"
+                            }
+                        );
+                        assert!(op["Responses"].as_array().unwrap().is_empty());
+                        fault_injector::arm(
+                            stream.local_addr().unwrap(),
+                            0,
+                            dof100_wire::MessageKey {
+                                class: 1,
+                                opcode: 637,
+                            },
+                            false,
+                        );
+                        attempted = Some(frame);
+                    } else {
+                        let replies = op["Responses"].as_array().unwrap();
+                        assert_eq!(replies.len(), 1);
+                        let frame = bytes(&replies[0]);
+                        assert_eq!(&frame[..3], &[1, 125, 2]);
+                        assert_eq!(&frame[16..], expected);
+                        probes += 1;
+                    }
+                }
+                stream.write_all(&request).unwrap();
+                compared += compare(stream, &op["Responses"], mode, index);
+                if op["Kind"] == "transport-close" || request[..3] == [1, 3, 0] {
+                    closed(stream, mode);
+                    connection = None;
+                    failures += usize::from(op["Kind"] == "transport-close");
+                }
+            }
+            "audit-on" => {
+                baseline = Some(roster_status_transport_raw(&mut sql));
+                sql.query_drop(
+                    "CREATE TABLE roster_status_transport_attempts (field VARCHAR(32)) ENGINE=MyISAM",
+                )
+                .unwrap();
+                for (name, action, table) in [
+                    (ROSTER_STATUS_TRANSPORT_TRIGGERS[0], "UPDATE", "cn100_world"),
+                    (
+                        ROSTER_STATUS_TRANSPORT_TRIGGERS[1],
+                        "UPDATE",
+                        "cn100_characters",
+                    ),
+                    (
+                        ROSTER_STATUS_TRANSPORT_TRIGGERS[2],
+                        "UPDATE",
+                        "cn100_documents",
+                    ),
+                    (
+                        ROSTER_STATUS_TRANSPORT_TRIGGERS[3],
+                        "INSERT",
+                        "cn100_documents",
+                    ),
+                ] {
+                    sql.query_drop(format!("CREATE TRIGGER {name} BEFORE {action} ON {table} FOR EACH ROW BEGIN INSERT INTO roster_status_transport_attempts VALUES('attempt'); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='read-only native C637 socket proof'; END")).unwrap();
+                }
+            }
+            "restart-host" => {
+                assert!(connection.is_none());
+                auth.stop();
+                game.stop();
+                let (error, frame) = fault_injector::finish();
+                assert!(matches!(
+                    error,
+                    io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::ConnectionReset
+                ));
+                compare_frame(frame, attempted.as_ref().unwrap(), mode);
+                observed_error = Some(error);
+                store = Arc::new(database().0);
+                (auth, auth_address, game, address) = start(Arc::clone(&store));
+                restarts += 1;
+            }
+            "checkpoint" => {
+                let raw = roster_status_transport_raw(&mut sql);
+                assert_eq!(&raw, baseline.as_ref().unwrap());
+                let snapshot = store.account_snapshot(&owner).unwrap();
+                assert_eq!(snapshot.revision, op["Revision"].as_i64().unwrap());
+                assert_eq!(snapshot.globals, op["Globals"]);
+                let expected_rows: Vec<CharacterRecord> =
+                    serde_json::from_value(op["Rows"].clone()).unwrap();
+                assert_eq!(raw.rows.len(), expected_rows.len());
+                for (i, ((id, owner, slot, name, ordinal, json), expected)) in
+                    raw.rows.iter().zip(&expected_rows).enumerate()
+                {
+                    let actual: CharacterRecord = serde_json::from_str(json).unwrap();
+                    assert_eq!(
+                        (*id, owner, *slot, name, *ordinal),
+                        (actual.id, &actual.account_id, actual.slot, &actual.name, i as i64)
+                    );
+                    equal(&actual, expected, mode);
+                }
+                let docs = Value::Array(
+                    raw.documents
+                        .iter()
+                        .map(|(key, revision, raw)| {
+                            serde_json::json!({
+                                "Key":key,"Revision":revision,"Payload":serde_json::from_str::<Value>(raw).unwrap()
+                            })
+                        })
+                        .collect(),
+                );
+                assert_eq!(docs, op["Documents"]);
+                assert_eq!(op["Attempts"], 0);
+                let count: u64 = sql
+                    .query_first("SELECT COUNT(*) FROM roster_status_transport_attempts")
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(count, 0);
+                checkpoints += 1;
+            }
+            kind => panic!("unexpected source C637 socket proof operation {kind}"),
+        }
+    }
+    assert_eq!((https, probes, failures, restarts, checkpoints), (2, 2, 1, 1, 6));
+    assert!(connection.is_none() && attempted.is_some() && observed_error.is_some());
+    game.stop();
+    auth.stop();
+    cleanup.clean().unwrap();
+    println!(
+        "NATIVE_ROSTER_STATUS_TRANSPORT_CSHARP_PASS mode={mode} frames={compared} checkpoints={checkpoints} received-prefix=0 actual-write-error={observed_error:?} actual-sql-attempts=0 fresh-host=true"
+    );
+}
