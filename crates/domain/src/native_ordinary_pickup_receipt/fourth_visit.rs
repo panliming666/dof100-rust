@@ -182,28 +182,41 @@ mod tests {
             next,
             &confirmed
         ));
-    }    #[test]
-    fn detached_fourth_observation_after_abandonment_keeps_all_old_keys() {
-        use super::super::third_visit::{observe_abandoned_visit,observe_baseline as two};
-        let prior=[("card:10",Some(true)),("card:20",Some(true)),("pickup:20:7",Some(true))];
-        let baseline=two(v(10),v(20),v(30),prior).unwrap();
-        let confirmed=BTreeSet::from([GroundReceiptKey::from_key(8).unwrap()]);
-        let mut attempted=prior.to_vec();
-        attempted.push(("pickup:30:8",Some(true)));
-        let history=observe_abandoned_visit(&baseline,v(30),attempted.iter().copied(),&confirmed).unwrap();
-        let mut closed=attempted.clone();
-        closed.push(("card:40",Some(true)));
-        closed.push(("pickup:40:9",Some(true)));
-        let fourth=observe_after_abandoned(&history,v(40),v(50),closed.iter().copied()).unwrap();
-        assert!(receipts_match(&fourth,v(50),CardReceiptPhase::BeforeCurrentClaim,closed.iter().copied(),&BTreeSet::new()));
-        assert!(observe_after_abandoned(&history,v(40),v(40),closed.iter().copied()).is_none());
-        let mut unknown=closed.clone();
-        unknown.push(("pickup:35:8",Some(true)));
-        assert!(observe_after_abandoned(&history,v(40),v(50),unknown).is_none());
-        let mut removed=closed;
-        removed.remove(3);
-        assert!(observe_after_abandoned(&history,v(40),v(50),removed).is_none());
-        assert!(observe_after_abandoned(&history,v(30),v(50),attempted).is_none());
     }
-
+    #[test]
+    fn detached_fourth_observation_after_abandonment_keeps_all_old_keys() {
+        use super::super::third_visit::{observe_abandoned_visit, observe_baseline as two};
+        let prior = [
+            ("card:10", Some(true)),
+            ("card:20", Some(true)),
+            ("pickup:20:7", Some(true)),
+        ];
+        let baseline = two(v(10), v(20), v(30), prior).unwrap();
+        let confirmed = BTreeSet::from([GroundReceiptKey::from_key(8).unwrap()]);
+        let mut attempted = prior.to_vec();
+        attempted.push(("pickup:30:8", Some(true)));
+        let history =
+            observe_abandoned_visit(&baseline, v(30), attempted.iter().copied(), &confirmed)
+                .unwrap();
+        let mut closed = attempted.clone();
+        closed.push(("card:40", Some(true)));
+        closed.push(("pickup:40:9", Some(true)));
+        let fourth =
+            observe_after_abandoned(&history, v(40), v(50), closed.iter().copied()).unwrap();
+        assert!(receipts_match(
+            &fourth,
+            v(50),
+            CardReceiptPhase::BeforeCurrentClaim,
+            closed.iter().copied(),
+            &BTreeSet::new()
+        ));
+        assert!(observe_after_abandoned(&history, v(40), v(40), closed.iter().copied()).is_none());
+        let mut unknown = closed.clone();
+        unknown.push(("pickup:35:8", Some(true)));
+        assert!(observe_after_abandoned(&history, v(40), v(50), unknown).is_none());
+        let mut removed = closed;
+        removed.remove(3);
+        assert!(observe_after_abandoned(&history, v(40), v(50), removed).is_none());
+        assert!(observe_after_abandoned(&history, v(30), v(50), attempted).is_none());
+    }
 }

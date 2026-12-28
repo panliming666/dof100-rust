@@ -130,12 +130,16 @@ pub(super) fn preflight(
     }
     let state = row.state()?;
     let abandoned = if state.get("story3147_abandoned_visits").is_some() {
-        let Some(history)=crate::story3147_abandoned::read_current(snapshot,row)? else {
+        let Some(history) = crate::story3147_abandoned::read_current(snapshot, row)? else {
             return Ok(None);
         };
         Some(history)
-    } else { None };
-    let source_shape=abandoned.as_ref().map_or(&state,|history|history.source_shape());
+    } else {
+        None
+    };
+    let source_shape = abandoned
+        .as_ref()
+        .map_or(&state, |history| history.source_shape());
     if state.get("accepted_quests") != Some(&json!([3148]))
         || !reselect_archive_observed(source_shape, row.job, row.level)
     {
@@ -152,9 +156,11 @@ pub(super) fn preflight(
     let Some(current) = ReceiptVisit::from_ticks(entered_ticks) else {
         return Ok(None);
     };
-    let Some(baseline) = (if let Some(history)=abandoned.as_ref() {
-        history.fourth_baseline(&state,current)
-    } else { observed_baseline(&state,current) }) else {
+    let Some(baseline) = (if let Some(history) = abandoned.as_ref() {
+        history.fourth_baseline(&state, current)
+    } else {
+        observed_baseline(&state, current)
+    }) else {
         return Ok(None);
     };
     // The actual fixed-source story-room loader validates every original
@@ -252,8 +258,15 @@ pub(super) fn candidate_matches(
         && old.get("npc_quest_ready") == new.get("npc_quest_ready")
         && old.get("story3147_abandoned_visits") == new.get("story3147_abandoned_visits")
         && (if observation.abandoned_history {
-            crate::story3148_archive::pre_ready_shape(&new,old.get("story_clear_entry").and_then(Value::as_i64).unwrap_or(0))
-        } else { reselect_archive_observed(&new, after.job, after.level) })
+            crate::story3148_archive::pre_ready_shape(
+                &new,
+                old.get("story_clear_entry")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+            )
+        } else {
+            reselect_archive_observed(&new, after.job, after.level)
+        })
         && receipts_match(
             &observation.baseline,
             current,

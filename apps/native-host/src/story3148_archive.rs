@@ -205,18 +205,19 @@ pub(super) fn meeting_shape_observed(
     level: u8,
     require_ready: bool,
 ) -> bool {
-    job == 9 && (8..70).contains(&level)
+    job == 9
+        && (8..70).contains(&level)
         && state["tutorial_finished"].as_bool() == Some(true)
         && state["accepted_quests"] == json!([4875])
-        && state["completed_quests"] == json!([3145,4873,3157,3054,3146,3147,3148])
+        && state["completed_quests"] == json!([3145, 4873, 3157, 3054, 3146, 3147, 3148])
         && state["wisdom_map_ready"] == json!({})
         && (state["npc_quest_ready"] == json!({"4875":true})
             || (!require_ready && state["npc_quest_ready"] == json!({})))
-        && no_pending(state,"pending_story_cards")
-        && no_pending(state,"pending_story_card_mail")
-        && state["story_clear_entry"].as_i64().is_some_and(|current| {
-            closed_four_receipts_observed(state,current)
-        })
+        && no_pending(state, "pending_story_cards")
+        && no_pending(state, "pending_story_card_mail")
+        && state["story_clear_entry"]
+            .as_i64()
+            .is_some_and(|current| closed_four_receipts_observed(state, current))
 }
 
 /// Live meeting/hand-in callers have the original current selected
@@ -227,15 +228,27 @@ pub(super) fn meeting_current(
     row: &crate::store::CharacterRecord,
     require_ready: bool,
 ) -> Result<bool, crate::store::StoreError> {
-    let state=row.state()?;
+    let state = row.state()?;
     if state.get("story3147_abandoned_visits").is_none() {
-        return Ok(meeting_shape_observed(&state,row.job,row.level,require_ready));
+        return Ok(meeting_shape_observed(
+            &state,
+            row.job,
+            row.level,
+            require_ready,
+        ));
     }
-    let Some(snapshot)=snapshot else { return Ok(false); };
-    let Some(history)=crate::story3147_abandoned::read_current(snapshot,row)? else {
+    let Some(snapshot) = snapshot else {
         return Ok(false);
     };
-    Ok(meeting_shape_observed(history.source_shape(),row.job,row.level,require_ready))
+    let Some(history) = crate::story3147_abandoned::read_current(snapshot, row)? else {
+        return Ok(false);
+    };
+    Ok(meeting_shape_observed(
+        history.source_shape(),
+        row.job,
+        row.level,
+        require_ready,
+    ))
 }
 
 fn meeting_handed_in_observed(state: &Value, level: u8) -> bool {
@@ -243,11 +256,11 @@ fn meeting_handed_in_observed(state: &Value, level: u8) -> bool {
     // ordinary C34 catch-up owns this floor. No level is edited here.
     level >= 11
         && state["accepted_quests"] == json!([])
-        && state["completed_quests"] == json!([3145,4873,3157,3054,3146,3147,3148,4875])
+        && state["completed_quests"] == json!([3145, 4873, 3157, 3054, 3146, 3147, 3148, 4875])
         && state["wisdom_map_ready"] == json!({})
         && state["npc_quest_ready"] == json!({})
-        && no_pending(state,"pending_story_cards")
-        && no_pending(state,"pending_story_card_mail")
+        && no_pending(state, "pending_story_cards")
+        && no_pending(state, "pending_story_card_mail")
 }
 
 pub(super) fn reselect_archive_observed(state: &Value, job: u8, level: u8) -> bool {
@@ -263,8 +276,8 @@ pub(super) fn reselect_archive_observed(state: &Value, job: u8, level: u8) -> bo
                 && task_shape(state, true)
                 && no_pending(state, "pending_story_cards")
                 && no_pending(state, "pending_story_card_mail")
-            || meeting_shape_observed(state,job,level,false)
-            || meeting_handed_in_observed(state,level))
+            || meeting_shape_observed(state, job, level, false)
+            || meeting_handed_in_observed(state, level))
 }
 
 #[cfg(test)]
@@ -294,34 +307,33 @@ mod tests {
     fn detached_original_next_meeting_requires_closed_prior_and_actual_ready_for_hand_in() {
         // Read-only structural observations. No runtime, owner, quest
         // command, new receipt, or eligible character is manufactured.
-        let state=json!({
+        let state = json!({
             "tutorial_finished":true,"accepted_quests":[4875],
             "completed_quests":[3145,4873,3157,3054,3146,3147,3148],
             "wisdom_map_ready":{},"npc_quest_ready":{},
             "story_clear_entry":40,
             "dungeon_reward_receipts":{"card:10":true,"card:20":true,"pickup:20:1":true,"card:30":true,"card:40":true}
         });
-        assert!(meeting_shape_observed(&state,9,8,false));
-        assert!(!meeting_shape_observed(&state,9,8,true));
-        assert!(reselect_archive_observed(&state,9,8));
-        let mut ready=state.clone();
-        ready["npc_quest_ready"]["4875"]=json!(true);
-        assert!(meeting_shape_observed(&ready,9,8,true));
-        let mut wrong=ready.clone();
-        wrong["completed_quests"]=json!([3145,4873,3157,3054,3146,3147]);
-        assert!(!meeting_shape_observed(&wrong,9,8,true));
-        wrong=ready.clone();
-        wrong["dungeon_reward_receipts"]["card:40"]=json!(false);
-        assert!(!meeting_shape_observed(&wrong,9,8,true));
-        let mut done=ready;
-        done["accepted_quests"]=json!([]);
-        done["completed_quests"]=json!([3145,4873,3157,3054,3146,3147,3148,4875]);
-        done["npc_quest_ready"]=json!({});
-        assert!(reselect_archive_observed(&done,9,11));
-        assert!(!reselect_archive_observed(&done,9,10));
-        assert!(!meeting_shape_observed(&done,9,11,true));
-        done["accepted_quests"]=json!([3149]);
-        assert!(!reselect_archive_observed(&done,9,11));
+        assert!(meeting_shape_observed(&state, 9, 8, false));
+        assert!(!meeting_shape_observed(&state, 9, 8, true));
+        assert!(reselect_archive_observed(&state, 9, 8));
+        let mut ready = state.clone();
+        ready["npc_quest_ready"]["4875"] = json!(true);
+        assert!(meeting_shape_observed(&ready, 9, 8, true));
+        let mut wrong = ready.clone();
+        wrong["completed_quests"] = json!([3145, 4873, 3157, 3054, 3146, 3147]);
+        assert!(!meeting_shape_observed(&wrong, 9, 8, true));
+        wrong = ready.clone();
+        wrong["dungeon_reward_receipts"]["card:40"] = json!(false);
+        assert!(!meeting_shape_observed(&wrong, 9, 8, true));
+        let mut done = ready;
+        done["accepted_quests"] = json!([]);
+        done["completed_quests"] = json!([3145, 4873, 3157, 3054, 3146, 3147, 3148, 4875]);
+        done["npc_quest_ready"] = json!({});
+        assert!(reselect_archive_observed(&done, 9, 11));
+        assert!(!reselect_archive_observed(&done, 9, 10));
+        assert!(!meeting_shape_observed(&done, 9, 11, true));
+        done["accepted_quests"] = json!([3149]);
+        assert!(!reselect_archive_observed(&done, 9, 11));
     }
-
 }

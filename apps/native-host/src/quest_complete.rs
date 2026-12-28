@@ -433,8 +433,9 @@ fn plan(
         || !quests.acceptance_character_eligible(row, id)?
         || !quests.finish_step_allowed(id, &active.iter().copied().collect(), &flags)
         || (id == 6595 && !quests.requirements_state(id, &flags))
-        || (id == 4875 && (!quests.requirements_state(id, &flags)
-            || !crate::story3148_archive::meeting_current(Some(snapshot), row, true)?))
+        || (id == 4875
+            && (!quests.requirements_state(id, &flags)
+                || !crate::story3148_archive::meeting_current(Some(snapshot), row, true)?))
     {
         return Ok(None);
     }
@@ -1043,15 +1044,14 @@ mod ordinary_10100_reward_tests {
     }
     #[test]
     fn original_4875_meeting_hand_in_catalog_row_is_not_a_new_grant() {
-        let catalog=catalog().unwrap();
-        let row=catalog.quests.get(&4875).unwrap().as_ref().unwrap();
-        assert_eq!(row.lv,8);
-        assert_eq!(row.exp,1012);
-        assert_eq!(row.epic,1);
-        assert_eq!(row.ign,0);
-        assert_eq!(row.gold,0);
+        let catalog = catalog().unwrap();
+        let row = catalog.quests.get(&4875).unwrap().as_ref().unwrap();
+        assert_eq!(row.lv, 8);
+        assert_eq!(row.exp, 1012);
+        assert_eq!(row.epic, 1);
+        assert_eq!(row.ign, 0);
+        assert_eq!(row.gold, 0);
         assert!(row.fix.is_empty() && row.sel.is_empty());
-        assert_eq!(catalog.gold_table[8],317);
+        assert_eq!(catalog.gold_table[8], 317);
     }
-
 }

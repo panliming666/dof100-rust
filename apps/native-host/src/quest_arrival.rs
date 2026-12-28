@@ -161,8 +161,12 @@ pub(crate) fn request(body: &[u8]) -> bool {
 /// dialogue flag. Same already-ready meeting is a read, not another save.
 /// None denotes rejection. Some(None) denotes a successful read-only retry.
 #[cfg(test)]
-fn plan_npc(row:&CharacterRecord,runtime:&RoomRuntime,body:&[u8]) -> Result<Option<Option<CharacterRecord>>,StoreError> {
-    plan_npc_current(row,runtime,body,None)
+fn plan_npc(
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    body: &[u8],
+) -> Result<Option<Option<CharacterRecord>>, StoreError> {
+    plan_npc_current(row, runtime, body, None)
 }
 
 fn plan_npc_current(
@@ -198,7 +202,7 @@ fn plan_npc_current(
     // requires actual completed 3148, not a detached accepted ID.
     if id == 4875
         && (!catalog.requirements_state(id, &done.iter().copied().collect())
-            || !crate::story3148_archive::meeting_current(snapshot,row,false)?)
+            || !crate::story3148_archive::meeting_current(snapshot, row, false)?)
     {
         return Ok(None);
     }
@@ -733,25 +737,32 @@ mod early_4873_negative {
     #[test]
     fn fourth_story_meeting_does_not_admit_a_detached_accepted_id() {
         let row = CharacterRecord {
-            id: 1, account_id: "detached".into(), slot: 0, favorite_slot: 0,
-            name: "Detached".into(), level: 1, job: 9,
+            id: 1,
+            account_id: "detached".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "Detached".into(),
+            level: 1,
+            job: 9,
             state_json: json!({"accepted_quests":[4875],"completed_quests":[]}).to_string(),
             other: BTreeMap::new(),
         };
-        let mut body=vec![33,0];
+        let mut body = vec![33, 0];
         body.extend(4875u16.to_le_bytes());
-        body.extend([0,0]);
+        body.extend([0, 0]);
         assert!(request(&body));
-        let mut runtime=RoomRuntime {
-            phase:"Town".into(), town:38, area:0, accepted_quests:vec![4875],
+        let mut runtime = RoomRuntime {
+            phase: "Town".into(),
+            town: 38,
+            area: 0,
+            accepted_quests: vec![4875],
             ..Default::default()
         };
-        assert!(plan_npc(&row,&runtime,&body).unwrap().is_none());
-        runtime.area=2;
-        assert!(plan_npc(&row,&runtime,&body).unwrap().is_none());
-        runtime.area=0;
-        runtime.phase="Dungeon".into();
-        assert!(plan_npc(&row,&runtime,&body).unwrap().is_none());
+        assert!(plan_npc(&row, &runtime, &body).unwrap().is_none());
+        runtime.area = 2;
+        assert!(plan_npc(&row, &runtime, &body).unwrap().is_none());
+        runtime.area = 0;
+        runtime.phase = "Dungeon".into();
+        assert!(plan_npc(&row, &runtime, &body).unwrap().is_none());
     }
-
 }

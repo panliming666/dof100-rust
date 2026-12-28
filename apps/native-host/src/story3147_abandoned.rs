@@ -50,10 +50,15 @@ impl HistoricalAbandonedVisits {
     ) -> Option<ClosedThreeVisitBaseline> {
         let completed = ReceiptVisit::from_ticks(state.get("story_clear_entry")?.as_i64()?)?;
         let receipts = state.get("dungeon_reward_receipts")?.as_object()?;
-        observe_after_abandoned(&self.latest, completed, current,
-            receipts.iter().map(|(name,value)|(name.as_str(),value.as_bool())))
+        observe_after_abandoned(
+            &self.latest,
+            completed,
+            current,
+            receipts
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_bool())),
+        )
     }
-
 }
 
 fn fields(map: &Map<String, Value>) -> bool {
@@ -398,26 +403,53 @@ mod tests {
                 .next_baseline(&state, ReceiptVisit::from_ticks(60).unwrap())
                 .is_none()
         );
-        assert!(finished.fourth_baseline(&state,ReceiptVisit::from_ticks(60).unwrap()).is_some());
-        assert!(finished.fourth_baseline(&state,ReceiptVisit::from_ticks(50).unwrap()).is_none());
+        assert!(
+            finished
+                .fourth_baseline(&state, ReceiptVisit::from_ticks(60).unwrap())
+                .is_some()
+        );
+        assert!(
+            finished
+                .fourth_baseline(&state, ReceiptVisit::from_ticks(50).unwrap())
+                .is_none()
+        );
         // Detached historical shape of the later fourth visit and the
         // following ordinary meeting; no entry or actual task is created.
-        state["story_clear_entry"]=json!(60);
-        state["dungeon_reward_receipts"]["card:60"]=json!(true);
-        state["dungeon_reward_receipts"]["pickup:60:9"]=json!(true);
-        state["tutorial_finished"]=json!(true);
-        state["accepted_quests"]=json!([4875]);
-        state["completed_quests"]=json!([3145,4873,3157,3054,3146,3147,3148]);
-        state["wisdom_map_ready"]=json!({});
-        state["npc_quest_ready"]=json!({});
-        let fourth=read_history(&state,"detached",1,12).unwrap();
-        assert!(crate::story3148_archive::meeting_shape_observed(fourth.source_shape(),9,8,false));
-        assert!(!crate::story3148_archive::meeting_shape_observed(fourth.source_shape(),9,8,true));
-        assert_eq!(state["dungeon_reward_receipts"]["pickup:30:8"],json!(true));
-        assert!(fourth.source_shape()["dungeon_reward_receipts"].get("pickup:30:8").is_none());
-        state["npc_quest_ready"]["4875"]=json!(true);
-        let ready=read_history(&state,"detached",1,12).unwrap();
-        assert!(crate::story3148_archive::meeting_shape_observed(ready.source_shape(),9,8,true));
+        state["story_clear_entry"] = json!(60);
+        state["dungeon_reward_receipts"]["card:60"] = json!(true);
+        state["dungeon_reward_receipts"]["pickup:60:9"] = json!(true);
+        state["tutorial_finished"] = json!(true);
+        state["accepted_quests"] = json!([4875]);
+        state["completed_quests"] = json!([3145, 4873, 3157, 3054, 3146, 3147, 3148]);
+        state["wisdom_map_ready"] = json!({});
+        state["npc_quest_ready"] = json!({});
+        let fourth = read_history(&state, "detached", 1, 12).unwrap();
+        assert!(crate::story3148_archive::meeting_shape_observed(
+            fourth.source_shape(),
+            9,
+            8,
+            false
+        ));
+        assert!(!crate::story3148_archive::meeting_shape_observed(
+            fourth.source_shape(),
+            9,
+            8,
+            true
+        ));
+        assert_eq!(state["dungeon_reward_receipts"]["pickup:30:8"], json!(true));
+        assert!(
+            fourth.source_shape()["dungeon_reward_receipts"]
+                .get("pickup:30:8")
+                .is_none()
+        );
+        state["npc_quest_ready"]["4875"] = json!(true);
+        let ready = read_history(&state, "detached", 1, 12).unwrap();
+        assert!(crate::story3148_archive::meeting_shape_observed(
+            ready.source_shape(),
+            9,
+            8,
+            true
+        ));
         state["dungeon_reward_receipts"]["pickup:30:8"] = json!(false);
         assert!(read_history(&state, "detached", 1, 12).is_none());
     }
