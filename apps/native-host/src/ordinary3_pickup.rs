@@ -611,8 +611,7 @@ fn source_power_rule(
     runtime: &RoomRuntime,
     body: &[u8],
 ) -> Result<Option<(&'static PowerObjectRule, &'static PowerRewardRule)>, StoreError> {
-    if !matches!(runtime.dungeon_id, 101 | 102)
-        || !crate::ordinary3_object::is_object_report(body)
+    if !matches!(runtime.dungeon_id, 101 | 102) || !crate::ordinary3_object::is_object_report(body)
     {
         return Ok(None);
     }
@@ -710,10 +709,7 @@ pub fn plan_gate19_power(
         "材料未能放入，请检查材料栏剩余空间。",
     )?;
     if !context.store_ok {
-        crate::ordinary3_entry::feedback(
-            &mut out.packets,
-            "材料未能放入，请检查材料栏剩余空间。",
-        )?;
+        crate::ordinary3_entry::feedback(&mut out.packets, "材料未能放入，请检查材料栏剩余空间。")?;
         return Ok(Some(out));
     }
     let state = row.state()?;
@@ -743,10 +739,7 @@ pub fn plan_gate19_power(
     let before = crate::tutorial_flags::inventory(&logical.state()?, context.now);
     let mut after = before.clone();
     if !place(&state, &mut after, item_rule, 1) {
-        crate::ordinary3_entry::feedback(
-            &mut out.packets,
-            "材料未能放入，请检查材料栏剩余空间。",
-        )?;
+        crate::ordinary3_entry::feedback(&mut out.packets, "材料未能放入，请检查材料栏剩余空间。")?;
         return Ok(Some(out));
     }
     let Some(written) = crate::tutorial_flags::write_received_items(
@@ -754,14 +747,10 @@ pub fn plan_gate19_power(
         state.clone(),
         &after,
         context.now,
-        |item| {
-            (item == reward.item).then_some(item_rule.durability)
-        },
-    )? else {
-        crate::ordinary3_entry::feedback(
-            &mut out.packets,
-            "材料未能放入，请检查材料栏剩余空间。",
-        )?;
+        |item| (item == reward.item).then_some(item_rule.durability),
+    )?
+    else {
+        crate::ordinary3_entry::feedback(&mut out.packets, "材料未能放入，请检查材料栏剩余空间。")?;
         return Ok(Some(out));
     };
     let mut next = written.state()?;
@@ -772,9 +761,10 @@ pub fn plan_gate19_power(
     next["dungeon_reward_receipts"][&receipt] = json!(true);
     let candidate = commit_candidate(snapshot, row, next, context.now)?;
     let logical_after = crate::inventory::runtime_row(snapshot, &candidate, context.now)?;
-    for (slot, item, count) in crate::tutorial_flags::inventory(&logical_after.state()?, context.now)
-        .into_iter()
-        .filter(|item| item.1 == reward.item && !before.contains(item))
+    for (slot, item, count) in
+        crate::tutorial_flags::inventory(&logical_after.state()?, context.now)
+            .into_iter()
+            .filter(|item| item.1 == reward.item && !before.contains(item))
     {
         out.packets.push(packet(
             0,

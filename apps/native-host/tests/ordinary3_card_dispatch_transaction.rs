@@ -4777,6 +4777,16 @@ mod host_tcp {
         base_loot_tapes(1000, "DungeonThousand", 63);
         run_source_dungeon_base(1000, 63, 7);
     }
+    #[test]
+    #[ignore = "pinned Gate19 source plus real native TCP/MySQL; Actions only"]
+    fn actual_source_gate19_101_complete_tcp() {
+        run_source_dungeon_base(101, 88, 11);
+    }
+    #[test]
+    #[ignore = "pinned Gate19 source plus real native TCP/MySQL; Actions only"]
+    fn actual_source_gate19_102_complete_tcp() {
+        run_source_dungeon_base(102, 80, 11);
+    }
     fn dungeon_request(dungeon: u32, difficulty: u8) -> [u8; 5] {
         let mut body = [0; 5];
         body[..4].copy_from_slice(&dungeon.to_le_bytes());
@@ -4867,6 +4877,7 @@ mod host_tcp {
     fn run_source_dungeon_base(dungeon: u32, expected_kills: i64, expected_rooms: usize) {
         let source = source();
         let game = &source["Game"];
+        let gate19 = matches!(dungeon, 101 | 102);
         let family = &game["OrdinaryThreeCardNetwork"][match dungeon {
             5 => "DungeonFive",
             6 => "DungeonSix",
@@ -4874,6 +4885,8 @@ mod host_tcp {
             8 => "DungeonEight",
             9 => "DungeonNine",
             1000 => "DungeonThousand",
+            101 => "DungeonGate19One",
+            102 => "DungeonGate19Two",
             _ => panic!("unexpected source base route"),
         }];
         assert_eq!(family["OnEntryCandidates"], json!([]));
@@ -4970,9 +4983,11 @@ mod host_tcp {
         let rejected = peer.command(16, &dungeon_request(dungeon, 0));
         assert_eq!(require(&rejected, 1, 16), &[0, 20, 0]);
         assert_eq!(read_row(&mut db, id), before);
-        peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
-        peer.command(35, &[194, 1, 74, 1, 2, 0, 0]);
-        peer.command(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
+        if !gate19 {
+            peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
+            peer.command(35, &[194, 1, 74, 1, 2, 0, 0]);
+            peer.command(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
+        }
         let mut kills = 0;
         let mut picked = false;
         let mut visited = std::collections::BTreeSet::new();
@@ -4985,6 +5000,10 @@ mod host_tcp {
         let mut paid_reward = None;
         let mut selector_count = 0;
         let mut rejected_progress = 0;
+        let mut power_attempts = 0;
+        let mut power_hits = 0;
+        let mut power_exhausted = 0;
+        let mut power_counts = std::collections::BTreeMap::new();
         for step in steps.iter().skip(3) {
             let op = step["Opcode"].as_u64().unwrap() as u16;
             let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
@@ -5032,6 +5051,57 @@ mod host_tcp {
                 b.effective_experience().unwrap() - a.effective_experience().unwrap()
             };
             match (op, name) {
+                (36, "gate19-entrance") => {
+                    assert_eq!(require(&frames, 0, 23), require(&source_frames, 0, 23));
+                    assert_eq!(
+                        after.state().unwrap()["last_public_town"],
+                        source_after.state().unwrap()["last_public_town"]
+                    );
+                }
+                (39, "power-attempt") => {
+                    assert!(gate19);
+                    let code = u32::from_le_bytes(body[..4].try_into().unwrap());
+                    let used = power_counts.entry((current_map, code)).or_insert(0i32);
+                    *used += 1;
+                    let count = |row: &CharacterRecord| -> i64 {
+                        row.state().unwrap()["inventory"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter(|r| r[1] == 3341)
+                            .map(|r| r[2].as_i64().unwrap())
+                            .sum()
+                    };
+                    let delta = count(&after) - count(&before);
+                    assert!((0..=1).contains(&delta));
+                    assert!(!frames.iter().any(|frame| packet_key(frame) == (0, 38)));
+                    if delta == 1 {
+                        power_hits += 1;
+                        assert!(!require(&frames, 0, 14).is_empty());
+                        let suffix = format!(":{current_map}:{code}:{used}");
+                        assert!(after.state().unwrap()["dungeon_reward_receipts"]
+                            .as_object()
+                            .unwrap()
+                            .iter()
+                            .any(|(key, value)| {
+                                key.starts_with("power:") && key.ends_with(&suffix) && value.as_bool() == Some(true)
+                            }));
+                    } else {
+                        assert!(frames.is_empty());
+                        assert_eq!(before, after);
+                    }
+                    power_attempts += 1;
+                }
+                (39, "power-exhausted") => {
+                    assert!(frames.is_empty());
+                    assert!(source_frames.is_empty());
+                    assert_eq!(before, after);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev_before
+                    );
+                    power_exhausted += 1;
+                }
                 (15, "selector-no-run") => {
                     assert_eq!(require(&frames, 1, 15), require(&source_frames, 1, 15));
                     assert_eq!(require(&frames, 0, 27), require(&source_frames, 0, 27));
@@ -5061,7 +5131,7 @@ mod host_tcp {
                         rev_before
                     );
                 }
-                (16, "entry-fixed-normal") => {
+                (16, "entry-fixed-normal" | "entry-selected-difficulty") => {
                     assert_eq!(require(&frames, 1, 16), require(&source_frames, 1, 16));
                     assert_eq!(require(&frames, 0, 28), require(&source_frames, 0, 28));
                     assert_eq!(require(&frames, 0, 29), require(&source_frames, 0, 29));
@@ -5325,8 +5395,16 @@ mod host_tcp {
             paid_fault_attempts,
             family["PaidFaultAttempts"].as_u64().unwrap()
         );
-        if matches!(dungeon, 9 | 1000) {
+        if matches!(dungeon, 9 | 1000) || gate19 {
             assert_eq!((selector_count, rejected_progress), (2, 4));
+        }
+        if gate19 {
+            assert_eq!(power_attempts, family["PowerAttempts"].as_i64().unwrap());
+            assert_eq!(power_exhausted, family["PowerExhausted"].as_i64().unwrap());
+            assert_eq!(power_attempts, if dungeon == 101 { 5 } else { 23 });
+            println!(
+                "NATIVE_GATE19_HOST_PASS dungeon={dungeon} attempts={power_attempts} exhausted={power_exhausted} observed-hits={power_hits} actual-tcp=true difficulty=4"
+            );
         }
         drop(peer);
         host.stop();
@@ -5374,9 +5452,10 @@ mod host_tcp {
             println!("NATIVE_ORDINARY_DUNGEON1000_RELOG_TCP_PASS assets-and-receipts=true");
         }
         println!(
-            "NATIVE_ORDINARY_DUNGEON{dungeon}_TCP_PASS directory={} kills={kills} rooms={} actual-pickup=true fixed-normal=true paid-fatigue=1 repeat-kill=true repeat-clear=true repeat-card=true exit-original-position=true entry-sql-fault-attempts={sql_fault_attempts} pickup-sql-fault-attempts={pickup_fault_attempts} card-sql-fault-attempts={card_fault_attempts} paid-sql-fault-attempts={paid_fault_attempts} selectors-no-run={selector_count} stale-or-phase-guards={rejected_progress}",
+            "NATIVE_ORDINARY_DUNGEON{dungeon}_TCP_PASS directory={} kills={kills} rooms={} actual-pickup=true fixed-normal={} paid-fatigue=1 repeat-kill=true repeat-clear=true repeat-card=true exit-original-position=true entry-sql-fault-attempts={sql_fault_attempts} pickup-sql-fault-attempts={pickup_fault_attempts} card-sql-fault-attempts={card_fault_attempts} paid-sql-fault-attempts={paid_fault_attempts} selectors-no-run={selector_count} stale-or-phase-guards={rejected_progress}",
             entries.len(),
-            visited.len()
+            visited.len(),
+            !gate19
         );
     }
 

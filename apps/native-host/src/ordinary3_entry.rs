@@ -144,9 +144,11 @@ fn entry(dungeon: u32) -> Result<&'static Entry, StoreError> {
                                         && gate["Alternative"] == 0
                                 })
                                 && value.difficulty_bodies.len() == 5
-                                && value.difficulty_bodies.iter().enumerate().all(
-                                    |(index, body)| usize::from(body.difficulty) == index,
-                                )
+                                && value
+                                    .difficulty_bodies
+                                    .iter()
+                                    .enumerate()
+                                    .all(|(index, body)| usize::from(body.difficulty) == index)
                                 && value.difficulty_bodies[0].body28 == value.body28
                         } else {
                             door["Gate"] == 2 && door["FixedDifficulty"] == 0
@@ -715,7 +717,6 @@ pub fn plan(
     Ok(finish(character, runtime, packets, true))
 }
 
-
 #[cfg(test)]
 mod gate19_admission {
     use super::*;
@@ -765,7 +766,10 @@ mod gate19_admission {
                     None
                 );
                 assert!(remember_admitted(&row, &runtime, dungeon, difficulty).unwrap());
-                assert_eq!(selected_difficulty(dungeon, difficulty).unwrap(), difficulty);
+                assert_eq!(
+                    selected_difficulty(dungeon, difficulty).unwrap(),
+                    difficulty
+                );
                 let rejected =
                     save_failed_for_request(&row, &runtime, dungeon, difficulty).unwrap();
                 assert_eq!(rejected.runtime.dungeon_difficulty, difficulty);

@@ -449,8 +449,7 @@ pub fn roll_loot(
             && source.difficulty == context.difficulty
     }) {
         for rule in &source.rows {
-            if loot.len() >= usize::from(u8::MAX)
-                || loot.iter().any(|item| item.item == rule.item)
+            if loot.len() >= usize::from(u8::MAX) || loot.iter().any(|item| item.item == rule.item)
             {
                 continue;
             }

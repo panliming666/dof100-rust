@@ -367,7 +367,6 @@ fn ordinary_catalog_all_registered_provider_resources() {
     println!("RUST_ORDINARY_CATALOG_PROVIDER_PASS placements={placements}");
 }
 
-
 #[test]
 #[ignore = "actual original Gate19 provider tapes, generated in focused Actions only"]
 fn gate19_actual_source_loot_tapes() {

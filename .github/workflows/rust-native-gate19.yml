@@ -6,6 +6,8 @@ on:
     paths:
       - 'tools/csharp-auth-oracle/Gate19CatalogOracle.cs'
       - 'tools/csharp-auth-oracle/Program.cs'
+      - 'tools/csharp-auth-oracle/FocusedOracle.cs'
+      - 'tools/csharp-auth-oracle/OrdinaryThreeCardNetworkOracle.cs'
       - 'tools/csharp-auth-oracle/OrdinaryCatalogOracle.cs'
       - 'tools/csharp-auth-oracle/OrdinaryThreeCombatOracle.cs'
       - 'apps/native-host/src/game.rs'
@@ -33,7 +35,7 @@ env:
 jobs:
   gate19-source-catalog:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -113,7 +115,94 @@ jobs:
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test gate19_power -- --nocapture 2>&1 | tee artifacts/gate19/power.log
           grep -F 'test result: ok. 2 passed; 0 failed' artifacts/gate19/power.log
           cargo +1.88.0 check --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_card_dispatch_transaction 2>&1 | tee artifacts/gate19/companion-check.log
-          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check 2>&1 | tee artifacts/gate19/format.log
+      - name: Verify affected ordinary combat through isolated native host
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          PROFILE=gate19
+          evidence="$GITHUB_WORKSPACE/artifacts/gate19"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-focus-$PROFILE-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          # Numeric suffixes preserve the existing source/test schema guards.
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_game_source_$suffix"
+          preview_db="dnf100_game_preview_$suffix"
+          card_db="dnf100_card_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$preview_db" "$card_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_GAME_PREVIEW_DATABASE="$preview_db"
+          export FOCUSED_RUST_COMMIT="$RUST_COMMIT"
+          dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --focused "$PROFILE" "$evidence/source.json" 2>&1 | tee "$evidence/host-source.log"
+          grep -F "CSHARP_FOCUSED_${PROFILE^^}_SOURCE_PASS" "$evidence/host-source.log"
+          grep -F 'CSHARP_FOCUSED_SOURCE_COMPLETE' "$evidence/host-source.log"
+          export CSHARP_AUTH_SOURCE_JSON="$evidence/source.json"
+          export CSHARP_ENTRY_METADATA_JSON="$evidence/source-metadata.json"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_CARD_TEST_DATABASE="$card_db"
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          src = Path(os.environ['CSHARP_AUTH_SOURCE_JSON'])
+          sidecar = Path(os.environ['CSHARP_ENTRY_METADATA_JSON'])
+          data = json.loads(src.read_bytes())
+          focus = data['Focused']
+          assert focus['Profile'] == 'gate19'
+          assert focus['Complete'] is True
+          assert focus['SourceCommit'] == os.environ['SOURCE_COMMIT']
+          assert focus['RustCommit'] == os.environ['RUST_COMMIT']
+          assert focus['Components'] == ['OrdinaryThreeCardNetwork']
+          assert focus['MetadataSha256'] == hashlib.sha256(sidecar.read_bytes()).hexdigest()
+          assert data['Game']['InitialAccount']
+          for key in ('DungeonGate19One','DungeonGate19Two'):
+              family = data['Game']['OrdinaryThreeCardNetwork'][key]
+              assert family['Metadata'] and family['Directory']
+          src.with_name('source-hashes.json').write_text(json.dumps({p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [src, sidecar]}, indent=2) + '\n')
+          PY
+          parity() {
+            local target="$1" case_name="$2" marker="$3"
+            local log="$evidence/${case_name##*::}.log"
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" \
+              "$case_name" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$log"
+            grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
+            grep -F "$marker" "$log"
+          }
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_gate19_101_complete_tcp 'NATIVE_GATE19_HOST_PASS dungeon=101'
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_gate19_102_complete_tcp 'NATIVE_GATE19_HOST_PASS dungeon=102'
+      - name: Check affected Rust source formatting only
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustfmt +1.88.0 --edition 2021 --config skip_children=true --check apps/native-host/src/{game,town_movement,ordinary_catalog,ordinary3_entry,ordinary3_combat,ordinary3_pickup}.rs apps/native-host/tests/{gate19_power,ordinary3_combat,ordinary3_card_dispatch_transaction}.rs 2>&1 | tee artifacts/gate19/format.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

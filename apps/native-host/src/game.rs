@@ -1793,7 +1793,8 @@ fn run_gate19_power_object(
     let row = crate::selection_switch::source_selected_physical(previous, &logical).map_err(db)?;
     let owner = ordinary_card_owner(session, services)?;
     let fixed_revision =
-        crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id).map_err(db)?;
+        crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)
+            .map_err(db)?;
     let current = session
         .roster_authority
         .get(&selected.id)
@@ -1813,7 +1814,8 @@ fn run_gate19_power_object(
         &context,
         &mut crate::ordinary3_combat::TrustedLootRandom,
     )
-    .map_err(db)? else {
+    .map_err(db)?
+    else {
         return Ok(false);
     };
     if let Some(candidate) = plan.candidate.as_ref() {
