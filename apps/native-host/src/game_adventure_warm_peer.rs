@@ -1,5 +1,5 @@
 //! Current warm Adventure views and strictly bounded ordinary preferences.
-//! Only verified source skill/preset notices may be delivered to a current peer.
+//! Only verified source skill/preset/weekly display notices may be delivered to a current peer.
 use super::*;
 use crate::{
     adventure_session::AdventureSession,
@@ -91,7 +91,9 @@ impl DualWarm {
         notice: &EntryPacket,
     ) -> io::Result<()> {
         if notice.class != 0
-            || !matches!(notice.opcode, 1878 | 1879)
+            || !(matches!(notice.opcode, 1878 | 1879)
+                || (notice.opcode == 708
+                    && crate::adventure_account::valid_weekly_dungeons_selection(&notice.body)))
             || notice.compressed
             || !self.still_current(session, services, snapshot)?
         {
@@ -116,7 +118,7 @@ impl DualWarm {
         if !self.still_current(session, services, snapshot)? {
             return Ok(());
         }
-        // Source sends precisely this skill/preset notification to the current
+        // Source sends precisely this preference notification to the current
         // other account member; no profile cache is adopted or refreshed.
         if self
             .other
@@ -329,4 +331,70 @@ pub(super) fn edit(
         dual.publish_preference(session, services, &saved, &notice)?;
     }
     send(writer, 1, opcode, &ack.body)
+}
+
+pub(super) fn weekly(
+    session: &mut Session,
+    services: &Services,
+    writer: &mut SharedWriter,
+    body: &[u8],
+    now: i64,
+) -> io::Result<()> {
+    if !current_town_owner(session, services)? {
+        return Ok(());
+    }
+    let rejected = |writer: &mut SharedWriter| send(writer, 1, 783, &[0, 1, 0]);
+    if session.room_runtime.phase != "Town"
+        || !session.room_runtime.backpack_init_sent
+        || session.entry_quest_pending
+        || session.arad_refresh_at != 0
+        || session.arad_region != 0
+    {
+        return rejected(writer);
+    }
+    let (Some(row), Ok(Some(cache))) = (session.selected.as_ref(), session.endpoint.adventure())
+    else {
+        return rejected(writer);
+    };
+    let Ok(snapshot) = services.store.account_snapshot(&row.account_id) else {
+        return rejected(writer);
+    };
+    let live = live_roles(services, &snapshot)?;
+    let dual = if live.iter().all(|(_, peer)| *peer == session.peer) {
+        None
+    } else {
+        let Some((dual, _)) = dual_plan(session, services, &snapshot, row, &cache, now, live)?
+        else {
+            return rejected(writer);
+        };
+        if !dual.still_current(session, services, &snapshot)? {
+            return rejected(writer);
+        }
+        Some(dual)
+    };
+    // The existing weekly preference transaction requires a current warm
+    // account, a valid selection and exact unchanged normalized account data.
+    // It modifies only the five stored display preferences, never eligibility.
+    let Some(preference) =
+        crate::weekly_display::choose(&services.store, &snapshot, row, &cache, now, body)
+            .map_err(db)?
+    else {
+        return rejected(writer);
+    };
+    let saved = preference.saved.as_ref().unwrap_or(&snapshot);
+    if preference.saved.is_some() {
+        session.owner_snapshot = Some(saved.clone());
+        session.adopt_roster_snapshot(saved);
+    }
+    send(writer, 0, 708, &preference.body)?;
+    if let Some(dual) = dual {
+        let notice = EntryPacket {
+            class: 0,
+            opcode: 708,
+            body: preference.body.to_vec(),
+            compressed: false,
+        };
+        dual.publish_preference(session, services, saved, &notice)?;
+    }
+    Ok(())
 }
