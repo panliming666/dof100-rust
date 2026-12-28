@@ -173,9 +173,30 @@ struct Growth {
     remainder: u8,
 }
 fn grow(old: Growth, satiety: u8) -> Result<Growth, StoreError> {
+    // The actual ordinary settlement remains exactly one paid fatigue and
+    // zero rate. No other source artifact is admitted by its owner guard.
+    observed_growth_candidate(old, satiety, 1, 0)
+}
+
+/// Original PetProgress.Grow arithmetic within the already-verified ordinary
+/// non-evolving level-50 scope, for an independently validated existing pet
+/// state and previously observed source rate. This does not inspect/activate
+/// artifacts, check a paid ledger, grant XP, evolve a form, or mutate a role.
+/// Source has precisely three +10 rules (one per color); nonzero production
+/// eligibility remains deliberately closed. The normal caller above is zero.
+fn observed_growth_candidate(
+    old: Growth,
+    satiety: u8,
+    fatigue: i32,
+    observed_rate: u32,
+) -> Result<Growth, StoreError> {
     let c = catalog()?;
     let level = usize::from(old.level);
-    if !(1..=50).contains(&level) || old.remainder >= 100 || satiety > 100 {
+    if !(1..=50).contains(&level)
+        || old.remainder >= 100
+        || satiety > 100
+        || !matches!(observed_rate, 0 | 10 | 20 | 30)
+    {
         return Err(invalid());
     }
     let floor = if level == 1 {
@@ -187,7 +208,7 @@ fn grow(old: Growth, satiety: u8) -> Result<Growth, StoreError> {
     if old.exp < floor || old.exp > cap || (level < 50 && old.exp >= c.thresholds[level - 1]) {
         return Err(invalid());
     }
-    if satiety == 0 {
+    if fatigue <= 0 || satiety == 0 {
         return Ok(old);
     }
     if level == 50 {
@@ -196,20 +217,22 @@ fn grow(old: Growth, satiety: u8) -> Result<Growth, StoreError> {
             ..old
         });
     }
-    // Exactly one real ordinary-3 entry debit. The proved simple forms have no
-    // worn experience artifact, and source retains the already earned fraction.
-    let exp = old.exp.checked_add(1).ok_or_else(invalid)?.min(cap);
-    let level = if exp >= c.thresholds[level - 1] {
-        old.level + 1
-    } else {
-        old.level
-    };
+    // Carry only the existing same-pet hundredths. Integer math is exact;
+    // cap the candidate before converting back to the stored u32 field.
+    let fatigue = u64::try_from(fatigue).map_err(|_| invalid())?;
+    let amount = fatigue * (100 + u64::from(observed_rate)) + u64::from(old.remainder);
+    let exp = (u64::from(old.exp) + amount / 100).min(u64::from(cap)) as u32;
+    let mut next_level = level;
+    while next_level < 50 && exp >= c.thresholds[next_level - 1] {
+        next_level += 1;
+    }
     Ok(Growth {
-        level,
+        level: next_level as u8,
         exp,
-        remainder: if exp == cap { 0 } else { old.remainder },
+        remainder: if exp == cap { 0 } else { (amount % 100) as u8 },
     })
 }
+
 struct PetChange {
     row: CharacterRecord,
     old: Growth,
@@ -599,6 +622,85 @@ mod tests {
             .is_err()
         );
     }
+    #[test]
+    fn original_observed_rates_and_hundredths_arithmetic_only() {
+        // Source catalogue confirms one +10 rule in each color; the actual
+        // host still admits only the zero-rate production path. These are
+        // arithmetic observations, not item, eligibility, or fatigue grants.
+        let mut current = Growth {
+            level: 1,
+            exp: 0,
+            remainder: 0,
+        };
+        for n in 1..=10 {
+            current = observed_growth_candidate(current, 100, 1, 10).unwrap();
+            assert_eq!(current.exp, n + n / 10);
+            assert_eq!(u32::from(current.remainder), (n * 10) % 100);
+        }
+        let start = Growth {
+            level: 1,
+            exp: 1,
+            remainder: 85,
+        };
+        assert_eq!(
+            observed_growth_candidate(start, 1, 1, 20).unwrap(),
+            Growth {
+                level: 2,
+                exp: 3,
+                remainder: 5
+            }
+        );
+        assert_eq!(
+            observed_growth_candidate(start, 1, 1, 30).unwrap(),
+            Growth {
+                level: 2,
+                exp: 3,
+                remainder: 15
+            }
+        );
+        assert_eq!(observed_growth_candidate(start, 0, 1, 30).unwrap(), start);
+        for fatigue in [0, -1] {
+            assert_eq!(
+                observed_growth_candidate(start, 100, fatigue, 30).unwrap(),
+                start
+            );
+        }
+        assert_eq!(
+            observed_growth_candidate(start, 100, 1, 0).unwrap(),
+            grow(start, 100).unwrap()
+        );
+        let cap = catalog().unwrap().thresholds[48];
+        let nearing = Growth {
+            level: 49,
+            exp: cap - 1,
+            remainder: 75,
+        };
+        let capped = Growth {
+            level: 50,
+            exp: cap,
+            remainder: 0,
+        };
+        assert_eq!(
+            observed_growth_candidate(nearing, 100, 1, 30).unwrap(),
+            capped
+        );
+        assert_eq!(
+            observed_growth_candidate(start, 100, i32::MAX, 30).unwrap(),
+            capped
+        );
+        assert_eq!(
+            observed_growth_candidate(capped, 100, 1, 10).unwrap(),
+            capped
+        );
+        for rate in [1, 9, 11, 31, u32::MAX] {
+            assert!(observed_growth_candidate(start, 100, 1, rate).is_err());
+        }
+        let grown = observed_growth_candidate(start, 100, 10, 30).unwrap();
+        assert_eq!(grown.exp, 14);
+        assert_eq!(grown.remainder, 85);
+        assert!(grown.level > start.level + 1);
+    }
+
     #[test]
     fn no_direct_serial_substitution_or_artifact_growth() {
         let r=CharacterRecord{id:1,account_id:"fixture".into(),slot:0,name:"fixture".into(),level:17,job:0,state_json:json!({"pet_inventory":[{"Slot":1000,"Item":63008,"Serial":101,"Name":"pet","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}]}).to_string(),favorite_slot:0,other:Default::default()};

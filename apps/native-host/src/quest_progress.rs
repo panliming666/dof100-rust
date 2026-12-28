@@ -123,6 +123,34 @@ fn count(state: &Value, key: &str, id: u32) -> i64 {
         .and_then(Value::as_i64)
         .unwrap_or(0)
 }
+/// Original EpicQuests.ClearRemaining uses a typed nullable Int32 read.
+/// Unlike other counter families, an existing malformed or out-of-range
+/// clear count is not an earned clear and must not be clamped to success.
+fn clear_remaining_from_state(
+    state: &Value,
+    id: u32,
+    goal: i32,
+) -> Result<u32, StoreError> {
+    let root = state.as_object().ok_or_else(invalid)?;
+    let count = match root.get("quest_clear_counts") {
+        None | Some(Value::Null) => 0,
+        Some(section) => {
+            let section = section.as_object().ok_or_else(invalid)?;
+            match section.get(&id.to_string()) {
+                None | Some(Value::Null) => 0,
+                Some(value) => value
+                    .as_i64()
+                    .and_then(|n| i32::try_from(n).ok())
+                    .ok_or_else(invalid)?,
+            }
+        }
+    };
+    if goal < 0 {
+        return Err(invalid());
+    }
+    Ok((goal - count.clamp(0, goal)) as u32)
+}
+
 fn flag(state: &Value, key: &str, id: u32) -> bool {
     state
         .get(key)
@@ -468,8 +496,7 @@ impl<'a> NativeQuestProgressView<'a> {
     }
     fn clear(&self, id: u32) -> Result<u32, StoreError> {
         let goal = self.catalog.clears.get(&id).ok_or_else(invalid)?.count;
-        let have = count(&self.state, "quest_clear_counts", id).clamp(0, i64::from(goal));
-        Ok((i64::from(goal) - have) as u32)
+        clear_remaining_from_state(&self.state, id, goal)
     }
     fn title(&self, id: u32) -> Result<u32, StoreError> {
         if let Some(past) = self.catalog.title_history.get(&id) {
@@ -909,5 +936,50 @@ impl NativeQuestProgressCatalog {
     pub(crate) fn reward_equipment(&self, id: u32) -> (i32, i32) {
         let (slot, rarity, _) = self.equipment(id);
         (slot, rarity)
+    }
+}
+
+
+#[cfg(test)]
+mod typed_clear_progress_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn detached_original_int32_values_keep_the_original_clamp_and_defaults() {
+        for (state, expected) in [
+            (json!({}), 3),
+            (json!({"quest_clear_counts":null}), 3),
+            (json!({"quest_clear_counts":{}}), 3),
+            (json!({"quest_clear_counts":{"1":null}}), 3),
+            (json!({"quest_clear_counts":{"1":i32::MIN}}), 3),
+            (json!({"quest_clear_counts":{"1":-1}}), 3),
+            (json!({"quest_clear_counts":{"1":0}}), 3),
+            (json!({"quest_clear_counts":{"1":1}}), 2),
+            (json!({"quest_clear_counts":{"1":3}}), 0),
+            (json!({"quest_clear_counts":{"1":i32::MAX}}), 0),
+        ] {
+            let original = state.clone();
+            assert_eq!(clear_remaining_from_state(&state, 1, 3).unwrap(), expected);
+            assert_eq!(state, original);
+        }
+    }
+
+    #[test]
+    fn malformed_clear_counts_are_not_displayed_as_earned_progress() {
+        // Detached field values only, not character or task state.
+        for state in [
+            json!({"quest_clear_counts":[]}),
+            json!({"quest_clear_counts":1}),
+            json!({"quest_clear_counts":{"1":"3"}}),
+            json!({"quest_clear_counts":{"1":true}}),
+            json!({"quest_clear_counts":{"1":[]}}),
+            json!({"quest_clear_counts":{"1":{}}}),
+            json!({"quest_clear_counts":{"1":1.0}}),
+            json!({"quest_clear_counts":{"1":2147483648_i64}}),
+            json!({"quest_clear_counts":{"1":-2147483649_i64}}),
+        ] {
+            assert!(clear_remaining_from_state(&state, 1, 3).is_err());
+        }
     }
 }
