@@ -50,6 +50,42 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
+/// Existing ordinary medal categories only; no new asset or compatibility inference.
+pub(crate) fn ordinary_medal(item: u32) -> Result<bool, StoreError> {
+    Ok(catalog()?.medals.contains(&item)
+        && !crate::medal_rune::MedalRuneCatalog::pinned()?.hidden(i64::from(item)))
+}
+pub(crate) fn ordinary_gem(item: u32) -> Result<bool, StoreError> {
+    Ok(catalog()?.gems.contains_key(&item)
+        && crate::period_inventory::classify(i64::from(item)) == 0)
+}
+/// Old empty storage is valid for relocating an existing medal, not for opening
+/// a socket. Reject unknown or duplicate existing attributes without changing it.
+pub(crate) fn ordinary_gems(value: &str) -> Result<bool, StoreError> {
+    if value.is_empty() {
+        return Ok(true);
+    }
+    let Some(bytes) = crate::medal_rune::hex8(value) else {
+        return Ok(false);
+    };
+    let mut seen = BTreeSet::new();
+    for chunk in bytes.chunks_exact(2) {
+        let n = i16::from_le_bytes(chunk.try_into().map_err(|_| invalid())?);
+        if n == 0 {
+            continue;
+        }
+        if n < 0 {
+            return Ok(false);
+        }
+        let Some(attributes) = catalog()?.gems.get(&(89999 + n as u32)) else {
+            return Ok(false);
+        };
+        if attributes.iter().any(|v| !seen.insert(v)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 #[cfg(test)]
 pub(crate) fn metadata() -> Result<Value, StoreError> {
     catalog()?;
