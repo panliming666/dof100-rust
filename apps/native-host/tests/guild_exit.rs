@@ -1,9 +1,24 @@
-use base64::{Engine,engine::general_purpose::STANDARD};
-use dof100_domain::native_encoded_name::{VerifiedNativeNameProfile,VERIFIED_NATIVE_NAME_PROFILE_ID};
-use dof100_native_host::{auth::{AuthService,PendingLogins},auth_http::HostClock,game::{NativeGameConfig,NativeGameServer},store::{AccountRecord,CharacterRecord,NativeMysqlConfig,NativeMysqlStore}};
-use mysql::{Conn,OptsBuilder,params,prelude::Queryable};
-use serde_json::{Value,json};
-use std::{io::{self,Read,Write},net::{Ipv4Addr,SocketAddr,TcpListener,TcpStream},sync::{Arc,atomic::{AtomicU64,Ordering}},time::Duration};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_domain::native_encoded_name::{
+    VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+};
+use dof100_native_host::{
+    auth::{AuthService, PendingLogins},
+    auth_http::HostClock,
+    game::{NativeGameConfig, NativeGameServer},
+    store::{AccountRecord, CharacterRecord, NativeMysqlConfig, NativeMysqlStore},
+};
+use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+use serde_json::{Value, json};
+use std::{
+    io::{self, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 struct Clock(AtomicU64, AtomicU64);
 impl HostClock for Clock {
     fn unix_millis(&self) -> io::Result<u64> {
@@ -127,47 +142,114 @@ fn decode(value: &Value) -> Vec<u8> {
     STANDARD.decode(value.as_str().unwrap()).unwrap()
 }
 
-
-fn encoded(text:&str)->Vec<u8>{
-    let data=VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap().encode_text(text).unwrap();
-    let mut body=(data.len() as u32).to_le_bytes().to_vec();body.extend(data);body
+fn encoded(text: &str) -> Vec<u8> {
+    let data = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
+        .unwrap()
+        .encode_text(text)
+        .unwrap();
+    let mut body = (data.len() as u32).to_le_bytes().to_vec();
+    body.extend(data);
+    body
 }
-fn chat(text:&str)->Vec<u8>{let mut body=vec![2,0,0,0,0,0,0];body.extend(encoded(text));body}
-fn request(group:u8,name:&str)->Vec<u8>{let mut body=vec![group];body.extend(encoded(name));body}
-fn body(frames:&[Vec<u8>],class:u8,opcode:u16)->Option<&[u8]>{frames.iter().rfind(|f|f[0]==class&&op(f)==opcode).map(|f|&f[16..])}
-fn ack(frames:&[Vec<u8>],opcode:u16,expected:&[u8]){assert_eq!(body(frames,1,opcode).unwrap(),expected);}
-fn feedback(frames:&[Vec<u8>],case:&Value){
-    if case["Feedback"].is_null(){return;}
-    let raw=decode(&case["Feedback"]);let mut text=vec![2];text.extend((raw.len() as u32).to_le_bytes());text.extend(raw);
-    let mut short=text.clone();short[0]=3;let actual=frames.iter().filter(|f|f[0]==0&&op(f)==488).map(|f|f[16..].to_vec()).collect::<Vec<_>>();
-    assert_eq!(actual,vec![text,short],"{}",case["Label"]);
+fn chat(text: &str) -> Vec<u8> {
+    let mut body = vec![2, 0, 0, 0, 0, 0, 0];
+    body.extend(encoded(text));
+    body
 }
-fn detail(frames:&[Vec<u8>],expected:&str){
-    let mut text=vec![2];text.extend(encoded(expected));assert_eq!(body(frames,0,488).unwrap(),text);
-    assert!(!frames.iter().any(|f|f[0]==1&&op(f)==17));
+fn request(group: u8, name: &str) -> Vec<u8> {
+    let mut body = vec![group];
+    body.extend(encoded(name));
+    body
 }
-fn physical(store:&NativeMysqlStore,before:i64,case:&Value){
-    let expected:Value=serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
-    assert_eq!(store.world_globals().unwrap()["Guilds"],expected["Guilds"],"{}",case["Label"]);
-    assert_eq!(store.world_revision().unwrap()-before,case["After"]["Revision"].as_i64().unwrap()-case["Before"]["Revision"].as_i64().unwrap(),"{}",case["Label"]);
+fn body(frames: &[Vec<u8>], class: u8, opcode: u16) -> Option<&[u8]> {
+    frames
+        .iter()
+        .rfind(|f| f[0] == class && op(f) == opcode)
+        .map(|f| &f[16..])
 }
-fn exited(frames:&[Vec<u8>]){assert_eq!(body(frames,0,127).unwrap(),[0]);assert_eq!(body(frames,0,151).unwrap(),[]);}
-fn exit(client:&mut Client,store:&NativeMysqlStore,sql:&mut Conn,case:&Value,request:&[u8],chat_mode:bool)->Vec<Vec<u8>>{
-    let before=store.world_revision().unwrap();
-    if case["Fault"].as_bool().unwrap(){sql.query_drop("CREATE TRIGGER guild_exit_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild exit fault'").unwrap();}
-    let frames=client.exchange(if chat_mode{17}else{153},request);
-    if case["Fault"].as_bool().unwrap(){sql.query_drop("DROP TRIGGER guild_exit_fault").unwrap();}
-    if chat_mode{assert!(!frames.iter().any(|f|f[0]==1&&op(f)==17));}else{ack(&frames,153,&decode(&case["Ack"]));}
-    feedback(&frames,case);physical(store,before,case);frames
+fn ack(frames: &[Vec<u8>], opcode: u16, expected: &[u8]) {
+    assert_eq!(body(frames, 1, opcode).unwrap(), expected);
 }
-fn reapply(client:&mut Client,store:&NativeMysqlStore,case:&Value){
-    let before=store.world_revision().unwrap();let frames=client.exchange(348,&encoded("青云Guild1"));
-    ack(&frames,348,&decode(&case["Ack"]));feedback(&frames,case);physical(store,before,case);
+fn feedback(frames: &[Vec<u8>], case: &Value) {
+    if case["Feedback"].is_null() {
+        return;
+    }
+    let raw = decode(&case["Feedback"]);
+    let mut text = vec![2];
+    text.extend((raw.len() as u32).to_le_bytes());
+    text.extend(raw);
+    let mut short = text.clone();
+    short[0] = 3;
+    let actual = frames
+        .iter()
+        .filter(|f| f[0] == 0 && op(f) == 488)
+        .map(|f| f[16..].to_vec())
+        .collect::<Vec<_>>();
+    assert_eq!(actual, vec![text, short], "{}", case["Label"]);
 }
-fn owner_view(owner:&mut Client,case:&Value){assert_eq!(body(&owner.probe(),0,70).unwrap(),decode(&case["Info"]));}
+fn detail(frames: &[Vec<u8>], expected: &str) {
+    let mut text = vec![2];
+    text.extend(encoded(expected));
+    assert_eq!(body(frames, 0, 488).unwrap(), text);
+    assert!(!frames.iter().any(|f| f[0] == 1 && op(f) == 17));
+}
+fn physical(store: &NativeMysqlStore, before: i64, case: &Value) {
+    let expected: Value = serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        store.world_globals().unwrap()["Guilds"],
+        expected["Guilds"],
+        "{}",
+        case["Label"]
+    );
+    assert_eq!(
+        store.world_revision().unwrap() - before,
+        case["After"]["Revision"].as_i64().unwrap() - case["Before"]["Revision"].as_i64().unwrap(),
+        "{}",
+        case["Label"]
+    );
+}
+fn exited(frames: &[Vec<u8>]) {
+    assert_eq!(body(frames, 0, 127).unwrap(), [0]);
+    assert!(body(frames, 0, 151).unwrap().is_empty());
+}
+fn exit(
+    client: &mut Client,
+    store: &NativeMysqlStore,
+    sql: &mut Conn,
+    case: &Value,
+    request: &[u8],
+    chat_mode: bool,
+) -> Vec<Vec<u8>> {
+    let before = store.world_revision().unwrap();
+    if case["Fault"].as_bool().unwrap() {
+        sql.query_drop("CREATE TRIGGER guild_exit_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild exit fault'").unwrap();
+    }
+    let frames = client.exchange(if chat_mode { 17 } else { 153 }, request);
+    if case["Fault"].as_bool().unwrap() {
+        sql.query_drop("DROP TRIGGER guild_exit_fault").unwrap();
+    }
+    if chat_mode {
+        assert!(!frames.iter().any(|f| f[0] == 1 && op(f) == 17));
+    } else {
+        ack(&frames, 153, &decode(&case["Ack"]));
+    }
+    feedback(&frames, case);
+    physical(store, before, case);
+    frames
+}
+fn reapply(client: &mut Client, store: &NativeMysqlStore, case: &Value) {
+    let before = store.world_revision().unwrap();
+    let frames = client.exchange(348, &encoded("青云Guild1"));
+    ack(&frames, 348, &decode(&case["Ack"]));
+    feedback(&frames, case);
+    physical(store, before, case);
+}
+fn owner_view(owner: &mut Client, case: &Value) {
+    assert_eq!(body(&owner.probe(), 0, 70).unwrap(), decode(&case["Info"]));
+}
 #[test]
-#[ignore="pinned C# guild exit and grade authority; isolated native TCP/MySQL"]
-fn source_guild_exit_kick_rank_and_service_day_cooldown(){
+#[ignore = "pinned C# guild exit and grade authority; isolated native TCP/MySQL"]
+fn source_guild_exit_kick_rank_and_service_day_cooldown() {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_GUILD_EXIT_JSON").unwrap()).unwrap(),
     )
@@ -229,41 +311,125 @@ fn source_guild_exit_kick_rank_and_service_day_cooldown(){
     )
     .unwrap();
 
-
-    let (mut owner,_)=open(&auth,address,"guild_owner","aabbccddee10",now);
-    let (_other,_)=open(&auth,address,"guild_other","aabbccddee11",now);
-    let (mut deputy,_)=open(&auth,address,"guild_deputy","aabbccddee12",now);
-    let (_peer,_)=open(&auth,address,"guild_peer","aabbccddee13",now);
-    let (mut member,_)=open(&auth,address,"guild_member","aabbccddee14",now);
-    let (mut leave,_)=open(&auth,address,"guild_leave","aabbccddee15",now);
-    let (mut chatter,_)=open(&auth,address,"guild_chat","aabbccddee16",now);
-    let cases=source["Cases"].as_array().unwrap();assert_eq!(cases.len(),12);
-    ack(&owner.exchange(153,&request(1,"GuildOwner")),153,&[0,106,0]);
-    let _=exit(&mut owner,&store,&mut sql,&cases[0],&request(99,"GuildOwner"),false);
-    let _=exit(&mut member,&store,&mut sql,&cases[1],&chat("公会移除 GuildOwner"),true);
-    let _=exit(&mut deputy,&store,&mut sql,&cases[2],&request(99,"GuildPeer"),false);
-    let _=exit(&mut deputy,&store,&mut sql,&cases[3],&request(99,"GuildOwner"),false);
-    let _=exit(&mut deputy,&store,&mut sql,&cases[4],&request(99,"GuildOther"),false);
-    let _=exit(&mut deputy,&store,&mut sql,&cases[5],&request(99,"GuildMember"),false);
-    assert!(body(&member.probe(),0,151).is_none());
-    let _=exit(&mut deputy,&store,&mut sql,&cases[6],&request(99,"GuildMember"),false);
-    exited(&member.probe());owner_view(&mut owner,&cases[6]);
-    assert_eq!(body(&member.exchange(352,&[]),1,352).unwrap(),[0,23,0]);
-    reapply(&mut member,&store,&cases[7]);let _=owner.probe();
-    let frames=exit(&mut leave,&store,&mut sql,&cases[8],&request(0,""),false);
-    exited(&frames);owner_view(&mut owner,&cases[8]);
-    reapply(&mut leave,&store,&cases[9]);
-    let before=store.world_revision().unwrap();
-    detail(&chatter.exchange(17,&chat("退出公会")),"次日 6 点前无法重新加入。60 秒内输入“确认退会 青云Guild1”继续。");
-    detail(&chatter.exchange(17,&chat("确认退会 OtherGuild")),"确认已失效，请重新核对公会名。");
-    let _=chatter.exchange(17,&chat("退出公会"));clock.1.fetch_add(60_001,Ordering::SeqCst);
-    detail(&chatter.exchange(17,&chat("确认退会 青云Guild1")),"确认已失效，请重新核对公会名。");
-    assert_eq!(store.world_revision().unwrap(),before);
-    let _=chatter.exchange(17,&chat("退出公会"));
-    let frames=exit(&mut chatter,&store,&mut sql,&cases[10],&chat("确认退会 青云Guild1"),true);
-    exited(&frames);owner_view(&mut owner,&cases[10]);
-    clock.0.fetch_add(86_400_000,Ordering::SeqCst);
-    let _=leave.probe();
-    reapply(&mut leave,&store,&cases[11]);
+    let (mut owner, _) = open(&auth, address, "guild_owner", "aabbccddee10", now);
+    let (_other, _) = open(&auth, address, "guild_other", "aabbccddee11", now);
+    let (mut deputy, _) = open(&auth, address, "guild_deputy", "aabbccddee12", now);
+    let (_peer, _) = open(&auth, address, "guild_peer", "aabbccddee13", now);
+    let (mut member, _) = open(&auth, address, "guild_member", "aabbccddee14", now);
+    let (mut leave, _) = open(&auth, address, "guild_leave", "aabbccddee15", now);
+    let (mut chatter, _) = open(&auth, address, "guild_chat", "aabbccddee16", now);
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 12);
+    ack(
+        &owner.exchange(153, &request(1, "GuildOwner")),
+        153,
+        &[0, 106, 0],
+    );
+    let _ = exit(
+        &mut owner,
+        &store,
+        &mut sql,
+        &cases[0],
+        &request(99, "GuildOwner"),
+        false,
+    );
+    let _ = exit(
+        &mut member,
+        &store,
+        &mut sql,
+        &cases[1],
+        &chat("公会移除 GuildOwner"),
+        true,
+    );
+    let _ = exit(
+        &mut deputy,
+        &store,
+        &mut sql,
+        &cases[2],
+        &request(99, "GuildPeer"),
+        false,
+    );
+    let _ = exit(
+        &mut deputy,
+        &store,
+        &mut sql,
+        &cases[3],
+        &request(99, "GuildOwner"),
+        false,
+    );
+    let _ = exit(
+        &mut deputy,
+        &store,
+        &mut sql,
+        &cases[4],
+        &request(99, "GuildOther"),
+        false,
+    );
+    let _ = exit(
+        &mut deputy,
+        &store,
+        &mut sql,
+        &cases[5],
+        &request(99, "GuildMember"),
+        false,
+    );
+    assert!(body(&member.probe(), 0, 151).is_none());
+    let _ = exit(
+        &mut deputy,
+        &store,
+        &mut sql,
+        &cases[6],
+        &request(99, "GuildMember"),
+        false,
+    );
+    exited(&member.probe());
+    owner_view(&mut owner, &cases[6]);
+    assert_eq!(
+        body(&member.exchange(352, &[]), 1, 352).unwrap(),
+        [0, 23, 0]
+    );
+    reapply(&mut member, &store, &cases[7]);
+    let _ = owner.probe();
+    let frames = exit(
+        &mut leave,
+        &store,
+        &mut sql,
+        &cases[8],
+        &request(0, ""),
+        false,
+    );
+    exited(&frames);
+    owner_view(&mut owner, &cases[8]);
+    reapply(&mut leave, &store, &cases[9]);
+    let before = store.world_revision().unwrap();
+    detail(
+        &chatter.exchange(17, &chat("退出公会")),
+        "次日 6 点前无法重新加入。60 秒内输入“确认退会 青云Guild1”继续。",
+    );
+    detail(
+        &chatter.exchange(17, &chat("确认退会 OtherGuild")),
+        "确认已失效，请重新核对公会名。",
+    );
+    let _ = chatter.exchange(17, &chat("退出公会"));
+    clock.1.fetch_add(60_001, Ordering::SeqCst);
+    detail(
+        &chatter.exchange(17, &chat("确认退会 青云Guild1")),
+        "确认已失效，请重新核对公会名。",
+    );
+    assert_eq!(store.world_revision().unwrap(), before);
+    let _ = chatter.exchange(17, &chat("退出公会"));
+    let frames = exit(
+        &mut chatter,
+        &store,
+        &mut sql,
+        &cases[10],
+        &chat("确认退会 青云Guild1"),
+        true,
+    );
+    exited(&frames);
+    owner_view(&mut owner, &cases[10]);
+    clock.0.fetch_add(86_400_000, Ordering::SeqCst);
+    let _ = leave.probe();
+    reapply(&mut leave, &store, &cases[11]);
     println!("GUILD_EXIT_NATIVE_PASS cases=12 hierarchy=true cooldown=true peer=true");
 }
