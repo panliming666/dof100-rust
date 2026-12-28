@@ -303,15 +303,26 @@ fn existing_gear_hero(snapshot: &Value, owner: &str, id: u16) -> (Value, i64) {
     let account = &data["AdventureAccounts"][owner];
     let arad: Value = serde_json::from_str(account["AradState"].as_str().unwrap()).unwrap();
     let heroes = arad["Roster"]["Heroes"].as_array().unwrap();
-    let own: Vec<_> = heroes.iter().filter(|hero| hero["Id"].as_u64() == Some(u64::from(id))).collect();
+    let own: Vec<_> = heroes
+        .iter()
+        .filter(|hero| hero["Id"].as_u64() == Some(u64::from(id)))
+        .collect();
     assert_eq!(own.len(), 1, "actual existing owner hero");
     let power = own[0]["BasePower"].as_i64().unwrap();
     assert!(account["Coins"] == 0 && arad["TutorialGift"] == false);
-    assert!(arad["Campaign"]["Day"].as_i64().unwrap() >= 0 && arad["Campaign"]["Runs"] == json!([]));
+    assert!(
+        arad["Campaign"]["Day"].as_i64().unwrap() >= 0 && arad["Campaign"]["Runs"] == json!([])
+    );
     (arad, power)
 }
 
-fn compare_gear_case(client: &mut Client, sql: &mut Conn, source: &Value, step: &Value, owner: &str) {
+fn compare_gear_case(
+    client: &mut Client,
+    sql: &mut Conn,
+    source: &Value,
+    step: &Value,
+    owner: &str,
+) {
     let name = step["Name"].as_str().unwrap();
     assert!(matches!(name, "ordinary-unequip" | "ordinary-repeat"));
     println!("ARAD_GEAR_HERO_CASE {name}");
@@ -335,9 +346,13 @@ fn compare_gear_case(client: &mut Client, sql: &mut Conn, source: &Value, step: 
     if name == "ordinary-unequip" {
         assert!(old_power >= item_power && before_state["inventory"] == json!([]));
         assert_eq!(
-            before_state["equipment"].as_array().unwrap().iter().filter(|row| {
-                row[0] == part && row[1].as_u64() == Some(u64::from(item))
-            }).count(), 1
+            before_state["equipment"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| { row[0] == part && row[1].as_u64() == Some(u64::from(item)) })
+                .count(),
+            1
         );
     }
     assert_eq!(step["Opcode"], 19);
@@ -348,7 +363,9 @@ fn compare_gear_case(client: &mut Client, sql: &mut Conn, source: &Value, step: 
     for (frame, want) in actual.iter().zip(expected) {
         compare_frame(frame, want);
     }
-    let ack = actual.iter().position(|f| f[0] == 1 && op(f) == 19 && f.get(16) == Some(&1));
+    let ack = actual
+        .iter()
+        .position(|f| f[0] == 1 && op(f) == 19 && f.get(16) == Some(&1));
     let members = actual.iter().position(|f| f[0] == 0 && op(f) == 1880);
     let presets = actual.iter().position(|f| f[0] == 0 && op(f) == 1879);
     let after = snapshot(sql);
@@ -361,20 +378,36 @@ fn compare_gear_case(client: &mut Client, sql: &mut Conn, source: &Value, step: 
     assert!(new_arad["Campaign"]["Day"] == source_after["Campaign"]["Day"]);
     if name == "ordinary-repeat" {
         assert!(ack.is_none() && members.is_none() && presets.is_none());
-        assert!(actual.iter().any(|f| f[0] == 1 && op(f) == 19 && f.get(16) == Some(&0)));
+        assert!(
+            actual
+                .iter()
+                .any(|f| f[0] == 1 && op(f) == 19 && f.get(16) == Some(&0))
+        );
         assert!(old_power == new_power && source_power == source_next_power);
         assert!(before == after && step["Before"] == step["After"]);
         return;
     }
     let (ack, members, presets) = (ack.unwrap(), members.unwrap(), presets.unwrap());
     assert!(ack < members && members + 1 == presets && presets + 1 == actual.len());
-    assert_eq!(actual.iter().filter(|f| f[0] == 0 && op(f) == 1880).count(), 1);
-    assert_eq!(actual.iter().filter(|f| f[0] == 0 && op(f) == 1879).count(), 1);
+    assert_eq!(
+        actual.iter().filter(|f| f[0] == 0 && op(f) == 1880).count(),
+        1
+    );
+    assert_eq!(
+        actual.iter().filter(|f| f[0] == 0 && op(f) == 1879).count(),
+        1
+    );
     check_heroes(&actual[members], 0);
     assert_eq!(old_power - new_power, source_power - source_next_power);
     assert_eq!(old_power - new_power, item_power);
-    assert_eq!(after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(), 2);
-    assert_eq!(step["After"]["Revision"].as_i64().unwrap() - step["Before"]["Revision"].as_i64().unwrap(), 2);
+    assert_eq!(
+        after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
+        2
+    );
+    assert_eq!(
+        step["After"]["Revision"].as_i64().unwrap() - step["Before"]["Revision"].as_i64().unwrap(),
+        2
+    );
     for field in ["Accounts", "Documents"] {
         assert!(before[field] == after[field] && step["Before"][field] == step["After"][field]);
     }
@@ -386,7 +419,15 @@ fn compare_gear_case(client: &mut Client, sql: &mut Conn, source: &Value, step: 
     let source_prior = role_state(&step["Before"]);
     let source_current = role_state(&step["After"]);
     println!("ARAD_GEAR_HERO_CHECK {name} conservation");
-    for key in ["inventory", "equipment", "durability", "unsealed", "equipment_craft", "change_ability", "skill_switch_cn"] {
+    for key in [
+        "inventory",
+        "equipment",
+        "durability",
+        "unsealed",
+        "equipment_craft",
+        "change_ability",
+        "skill_switch_cn",
+    ] {
         assert!(prior_state[key] == source_prior[key] && current_state[key] == source_current[key]);
         if let Some(value) = current_state.get(key) {
             prior_state[key] = value.clone();
@@ -395,10 +436,17 @@ fn compare_gear_case(client: &mut Client, sql: &mut Conn, source: &Value, step: 
         }
     }
     assert!(prior_state == current_state);
-    let hero = old_arad["Roster"]["Heroes"].as_array_mut().unwrap().iter_mut()
-        .find(|h| h["Id"].as_u64() == Some(u64::from(own.id))).unwrap();
+    let hero = old_arad["Roster"]["Heroes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|h| h["Id"].as_u64() == Some(u64::from(own.id)))
+        .unwrap();
     hero["BasePower"] = json!(new_power);
-    assert!(old_arad == new_arad, "only actual existing own hero changed");
+    assert!(
+        old_arad == new_arad,
+        "only actual existing own hero changed"
+    );
     let mut before_world = world(&before);
     let after_world = world(&after);
     before_world["AdventureAccounts"][owner]["AradState"] =
@@ -432,10 +480,19 @@ fn run_source_arad_box_shop(gear_only: bool) {
         assert_eq!(source["Entries"].as_array().unwrap().len(), 1);
         let steps = source["Steps"].as_array().unwrap();
         assert_eq!(steps.len(), 4);
-        assert!(steps[0]["Setup"] == true && steps[0]["Opcode"] == 4 &&
-            steps[1]["Setup"] == true && steps[1]["Opcode"] == 1715);
-        assert!(steps[2]["Name"] == "ordinary-unequip" && steps[3]["Name"] == "ordinary-repeat" &&
-            steps[2]["Body"] == steps[3]["Body"] && steps[2]["Label"] == "gear" && steps[3]["Label"] == "gear");
+        assert!(
+            steps[0]["Setup"] == true
+                && steps[0]["Opcode"] == 4
+                && steps[1]["Setup"] == true
+                && steps[1]["Opcode"] == 1715
+        );
+        assert!(
+            steps[2]["Name"] == "ordinary-unequip"
+                && steps[3]["Name"] == "ordinary-repeat"
+                && steps[2]["Body"] == steps[3]["Body"]
+                && steps[2]["Label"] == "gear"
+                && steps[3]["Label"] == "gear"
+        );
     } else if closed_only {
         assert_eq!(source["Cases"], if assault_closed { 6 } else { 7 });
         assert_eq!(source["Settings"]["MasterEnabled"], false);
@@ -566,7 +623,13 @@ fn run_source_arad_box_shop(gear_only: bool) {
             continue;
         }
         if gear_only {
-            compare_gear_case(clients.get_mut(label).unwrap(), &mut sql, &source, step, &owner);
+            compare_gear_case(
+                clients.get_mut(label).unwrap(),
+                &mut sql,
+                &source,
+                step,
+                &owner,
+            );
             compared += 1;
             continue;
         }
@@ -696,7 +759,9 @@ fn run_source_arad_box_shop(gear_only: bool) {
         assert_eq!(compared, 2);
         drop(clients);
         drop(game);
-        println!("NATIVE_ARAD_GEAR_HERO_POWER_PASS cases=2 own-hero=1 unequip=1 derived=1 reject=1");
+        println!(
+            "NATIVE_ARAD_GEAR_HERO_POWER_PASS cases=2 own-hero=1 unequip=1 derived=1 reject=1"
+        );
         return;
     }
     if closed_only {
