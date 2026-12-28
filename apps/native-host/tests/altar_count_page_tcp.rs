@@ -350,11 +350,7 @@ fn source_altar_count_page_tcp() {
     ] {
         let mut client = connect(auth_addr, game_addr, session(&source, label));
         let select = client.exchange(4, &slot.to_le_bytes());
-        assert!(
-            select
-                .iter()
-                .any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1)
-        );
+        assert!(select.iter().any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1));
         let _ = client.exchange(1715, &[]);
         let scene = client.exchange(36, &decode(&source["TownBody"]));
         prelude(&scene, &preludes[prelude_index], slot, 0);
