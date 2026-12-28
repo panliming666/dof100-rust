@@ -6441,6 +6441,51 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         },
                     )?;
                 }
+                501 => {
+                    let now_seconds = (now / 1000) as i64;
+                    let result = crate::character_rename::activate_ticket(
+                        &services.store,
+                        crate::character_rename::ActivationScope {
+                            selected: session.selected.as_ref(),
+                            account: session.account.as_deref(),
+                            current_owner: current_town_owner(&session, services)?,
+                            phase: &session.room_runtime.phase,
+                            expected: session.owner_snapshot.as_ref(),
+                            now: now_seconds,
+                        },
+                        &packet.body,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result {
+                        session.selected = Some(saved.prepared.character.clone());
+                        session.owner_snapshot = Some(saved.prepared.snapshot.clone());
+                        session.room_runtime.accepted_quests = crate::quests::accepted_ids(
+                            &saved.prepared.character.state().map_err(db)?,
+                        )
+                        .map_err(db)?;
+                        if let Some(row) = session
+                            .roster
+                            .iter_mut()
+                            .find(|row| row.id == saved.prepared.character.id)
+                        {
+                            *row = saved.prepared.character.clone();
+                            session.roster_authority.insert(
+                                row.id,
+                                crate::selection_session::RequestedRoster::from_physical(
+                                    &saved.prepared.snapshot,
+                                    row,
+                                )
+                                .map_err(db)?,
+                            );
+                        }
+                        for body in saved.item_diffs(now_seconds).map_err(db)? {
+                            send(&mut writer, 0, 14, &body)?;
+                        }
+                        send(&mut writer, 1, 501, &[1])?;
+                    } else {
+                        send(&mut writer, 1, 501, &[0, 20, 0])?;
+                    }
+                }
                 135 => {
                     let mut success = false;
                     if session.selected.is_none()
@@ -7516,3 +7561,6 @@ mod game_role_order_proof;
 #[cfg(test)]
 #[path = "game_roster_image_proof.rs"]
 mod game_roster_image_proof;
+#[cfg(test)]
+#[path = "game_rename_activation_proof.rs"]
+mod game_rename_activation_proof;
