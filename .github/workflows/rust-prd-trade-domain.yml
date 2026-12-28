@@ -6,6 +6,9 @@ on:
       - crates/domain/src/trade.rs
       - crates/domain/tests/trade.rs
       - crates/domain/src/lib.rs
+      - apps/native-host/src/store/local_gold_trade.rs
+      - apps/native-host/src/store.rs
+      - apps/native-host/tests/local_gold_trade.rs
       - .github/workflows/rust-prd-trade-domain.yml
   workflow_dispatch:
 permissions:
@@ -29,3 +32,44 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           rustup toolchain install 1.85.0 --profile minimal
           cargo +1.85.0 test -p dof100-domain --test trade --locked --offline
+  local-gold-trade-mysql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    if: ${{ github.repository == 'panliming666/dof100-rust' && toJSON(github.event.repository.private) == 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Focused local MySQL transaction regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.88.0 --profile minimal
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          export RUST_LOCAL_TRADE_PASSWORD="$(openssl rand -hex 24)"
+          export RUST_LOCAL_TRADE_DATABASE="dnf100_local_trade_${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}"
+          echo "::add-mask::$MYSQL_ROOT_PASSWORD"
+          echo "::add-mask::$RUST_LOCAL_TRADE_PASSWORD"
+          label="local-gold-trade-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          trap 'if [[ "$(docker inspect --format "{{index .Config.Labels \"dof100-audit\"}}" "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi' EXIT
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          { printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$RUST_LOCAL_TRADE_PASSWORD"; printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$RUST_LOCAL_TRADE_DATABASE" "$RUST_LOCAL_TRADE_DATABASE"; } | sql
+          mkdir -p artifacts/local-trade
+          git rev-parse HEAD > artifacts/local-trade/rust-commit.txt
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test local_gold_trade -- local_gold_trade_mysql_atomicity_and_receipt --ignored --exact --nocapture 2>&1 | tee artifacts/local-trade/test.log
+          grep -q 'LOCAL_GOLD_TRADE_MYSQL_PASS' artifacts/local-trade/test.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: local-gold-trade-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/local-trade
