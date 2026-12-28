@@ -28,6 +28,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "game_private_chat.rs"]
+mod private_chat_delivery;
+
 #[derive(Clone)]
 pub struct NativeGameConfig {
     pub public_address: Ipv4Addr,
@@ -343,6 +346,7 @@ struct Session {
     paid_skill_cubes: Option<crate::event_skill::Receipt>,
     previous_event_skill: Option<crate::event_skill::Previous>,
     recent_emotes: Vec<i32>,
+    last_chat_tick: Option<i64>,
     rename_replay: Option<crate::character_rename::Replay>,
     order_replay: Option<crate::character_order::Replay>,
     terranium_window: Option<crate::terranium_sale::Window>,
@@ -3047,7 +3051,8 @@ fn sync_peer_binding(session: &Session, services: &Services) -> io::Result<()> {
     let binding = owned
         .filter(|r| online.get(&r.id) == Some(&session.peer))
         .map(|r| (r.account_id.as_str(), r.id));
-    session.endpoint.bind(binding).map_err(db)
+    session.endpoint.bind(binding).map_err(db)?;
+    session.endpoint.set_chat_ready(matches!(session.room_runtime.phase.as_str(), "Town" | "Dungeon")).map_err(db)
 }
 
 fn sync_town_presence(
@@ -3349,6 +3354,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         paid_skill_cubes: None,
         previous_event_skill: None,
         recent_emotes: Vec::new(),
+        last_chat_tick: None,
         rename_replay: None,
         order_replay: None,
         terranium_window: None,
@@ -3527,7 +3533,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // The source outer dispatch rejects a retired selected owner
                 // before C393 and skin handlers. Their unselected shapes
                 // remain the responsibility of the command handlers.
-                if matches!(packet.key.opcode, 118 | 119 | 1530) {
+                if matches!(packet.key.opcode, 118 | 119 | 1530)
+                    || (packet.key.opcode == 17 && crate::private_chat::is_named(&packet.body))
+                {
                     // Account privacy edits are authorized only for the active
                     // owner. A retired selected socket receives no edit result.
                     continue;
@@ -6109,6 +6117,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .map_err(|_| StoreError::Unavailable)
                     })
                     .map_err(db)?;
+                }
+                17 if crate::private_chat::is_named(&packet.body) => {
+                    private_chat_delivery::run(&mut writer, &mut session, services, &packet.body, now)?;
                 }
                 118 | 119 | 1530 if current_town_owner(&session, services)? => {
                     let owner = session.selected.as_ref().expect("current owner");

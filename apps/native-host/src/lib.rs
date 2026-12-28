@@ -80,6 +80,7 @@ pub mod pet_inventory;
 pub mod pet_rename;
 pub mod premium_reconcile;
 pub mod premium_state;
+pub mod private_chat;
 pub mod purify;
 pub mod quest_abandon;
 pub mod quest_accept;
