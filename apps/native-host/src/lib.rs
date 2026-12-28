@@ -42,6 +42,7 @@ pub mod entry_static;
 mod equipment_repair;
 pub mod event_skill;
 mod expert_machine;
+mod expert_production;
 mod expert_recipe;
 pub mod festival;
 pub mod game;

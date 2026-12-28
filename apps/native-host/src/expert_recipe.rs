@@ -10,12 +10,12 @@ use std::{
 };
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "PascalCase")]
-struct Formula {
-    job: u8,
-    rank: u8,
-    product: i32,
-    count: i32,
-    inputs: Vec<i32>,
+pub(crate) struct Formula {
+    pub(crate) job: u8,
+    pub(crate) rank: u8,
+    pub(crate) product: i32,
+    pub(crate) count: i32,
+    pub(crate) inputs: Vec<i32>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -53,6 +53,9 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     })
     .as_ref()
     .map_err(|e| *e)
+}
+pub(crate) fn formula(id: i64) -> Result<Option<&'static Formula>, StoreError> {
+    Ok(catalog()?.formulas.get(&id))
 }
 #[cfg(test)]
 pub(crate) fn metadata() -> Result<Value, StoreError> {
